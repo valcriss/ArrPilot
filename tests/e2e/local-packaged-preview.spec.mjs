@@ -5358,6 +5358,45 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await page.getByRole("button", { name: "Continuer" }).click();
     await page.getByLabel("Code de vérification").fill(demo.code);
     await page.getByRole("button", { name: "Continuer" }).click();
+    const accountSecurity = page.getByRole("region", {
+      name: "Sécurité de mon compte",
+    });
+    await expect(
+      accountSecurity.getByText(
+        "Aucun événement enregistré dans cette période.",
+      ),
+    ).toBeVisible();
+    const securityResponse = await page.request.get(
+      demo.url + "/api/v1/private/account-security",
+    );
+    expect(securityResponse.status()).toBe(200);
+    expect(await securityResponse.json()).toEqual({
+      count: 0,
+      truncated: false,
+      items: [],
+    });
+    // Synthetic projection for the rendered state only; the true transaction
+    // and scope are verified by the SQLite and auth-storage suites.
+    await page.route("**/api/v1/private/account-security", (route) =>
+      route.fulfill({
+        json: {
+          count: 1,
+          truncated: false,
+          items: [
+            {
+              id: "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1d",
+              code: "mfa-enrolled",
+              observedAtMs: Date.now(),
+            },
+          ],
+        },
+      }),
+    );
+    await accountSecurity.getByRole("button", { name: "Actualiser" }).click();
+    await expect(
+      accountSecurity.getByText("Second facteur activé"),
+    ).toBeVisible();
+    await page.unroute("**/api/v1/private/account-security");
     const id = "arr-00000000-0000-0000-0000-000000000001";
     let active = false,
       writeEnabled = false,

@@ -1,4 +1,9 @@
 import {
+  accountSecurityCodes,
+  type AccountSecurityCode,
+  type AccountSecurityHistory,
+} from "./local-account-security-events.js";
+import {
   securityNotificationCodes,
   type SecurityNotificationCode,
 } from "./local-notification-types.js";
@@ -12,7 +17,10 @@ import {
 } from "./local-calendar-notification-types.js";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { withArrConnectionWrite as write } from "./arr-active-connection.js";
+import {
+  withArrConnectionRead as read,
+  withArrConnectionWrite as write,
+} from "./arr-active-connection.js";
 import type {
   NotificationCategory,
   NotificationCode,
@@ -593,6 +601,54 @@ function signedInNotificationActor(
     row.expiry - row.created <= 30 * day &&
     now - row.last < day
   );
+}
+/** Account events require the exact current MFA session, irrespective of any
+ * source grants. The actor is never returned, nor is there an admin bypass. */
+export function readAccountSecurityNotificationsUnderLease(
+  file: string,
+  actor: string,
+  digest: Uint8Array,
+): AccountSecurityHistory | null {
+  const now = Date.now();
+  if (
+    typeof actor !== "string" ||
+    actor.length < 1 ||
+    actor.length > 128 ||
+    !(digest instanceof Uint8Array) ||
+    digest.length !== 32 ||
+    !time(now)
+  )
+    return null;
+  return read(file, (db) => {
+    if (!signedInNotificationActor(db, actor, digest, now)) return null;
+    const count = Number(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM arr_account_security_notifications WHERE user_id=? AND observed_at_ms BETWEEN ? AND ?",
+        )
+        .get(actor, now - 30 * day, now)?.n ?? 0,
+    );
+    const items = db
+      .prepare(
+        "SELECT id,code,observed_at_ms FROM arr_account_security_notifications WHERE user_id=? AND observed_at_ms BETWEEN ? AND ? ORDER BY observed_at_ms DESC,id DESC LIMIT 30",
+      )
+      .all(actor, now - 30 * day, now)
+      .map((row) => {
+        if (
+          typeof row.id !== "string" ||
+          !uuid.test(row.id) ||
+          !accountSecurityCodes.includes(row.code as AccountSecurityCode) ||
+          !time(row.observed_at_ms)
+        )
+          throw Error("ACCOUNT_SECURITY_EVIDENCE");
+        return {
+          id: row.id,
+          code: row.code as AccountSecurityCode,
+          observedAtMs: row.observed_at_ms,
+        };
+      });
+    return { count, items, truncated: count > items.length };
+  });
 }
 export function markSourceNotificationUnderLease(
   file: string,

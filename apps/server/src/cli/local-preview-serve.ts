@@ -429,6 +429,8 @@ export async function runLocalPreviewServe(
           }
           routes = createLocalWebLoginRoutes({
             privateReadiness: () => lease.readLocalReadiness(),
+            readAccountSecurityNotifications: (actor, digest) =>
+              lease.readAccountSecurityNotifications(actor, digest),
             ...(metricsAuthorize
               ? {
                   privateMetrics: {
@@ -472,17 +474,18 @@ export async function runLocalPreviewServe(
                 ? resolveWebSession(token, lease.readWebSession)
                 : null;
             },
-            page: sourceSetup
-              ? {
-                  ...bundle,
-                  html: bundle.html.replace(
-                    "data-packaged-preview>",
-                    "data-packaged-preview data-private-source-setup" +
-                      (consent ? " data-private-mcp-catalogue" : "") +
-                      ">",
-                  ),
-                }
-              : bundle,
+            page: {
+              ...bundle,
+              html: bundle.html.replace(
+                "data-packaged-preview>",
+                "data-packaged-preview data-private-account-security" +
+                  (sourceSetup ? " data-private-source-setup" : "") +
+                  (sourceSetup && consent
+                    ? " data-private-mcp-catalogue"
+                    : "") +
+                  ">",
+              ),
+            },
             ...(sourceSetup
               ? {
                   privateSourceSetup: true,

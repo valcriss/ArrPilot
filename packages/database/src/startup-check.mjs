@@ -635,6 +635,18 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => false),
+      readAccountSecurityNotifications: (actor, digest) =>
+        scope
+          .run(async () => {
+            const { readAccountSecurityNotificationsUnderLease } =
+              await import("./local-notifications.js");
+            return readAccountSecurityNotificationsUnderLease(
+              lease.database,
+              actor,
+              digest,
+            );
+          })
+          .catch(() => null),
       maintainNotificationRetention: () =>
         scope
           .run(async () => {

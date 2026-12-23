@@ -1,3 +1,4 @@
+import { recordAccountSecurityNotification } from "./local-account-security-events.js";
 import { maintainNotificationRetentionUnderLease } from "./local-notification-retention.js";
 import {
   claimCalendarObservationWindowUnderLease,
@@ -29,6 +30,7 @@ import {
   setCalendarNotificationPreferenceUnderLease,
   recordBackupNotificationsUnderLease,
   recordSecurityNotificationUnderLease,
+  readAccountSecurityNotificationsUnderLease,
 } from "./local-notifications.js";
 import {
   recordMcpToolObservationUnderLease,
@@ -2375,6 +2377,114 @@ test("independent notification retention prunes expired evidence and inactive cu
       "delete",
     );
     expect(maintainNotificationRetentionUnderLease(f.file)).toBe(0);
+  } finally {
+    f.close();
+  }
+});
+
+test("account security events are retained and projected only to the exact current MFA owner, never external routes", () => {
+  const f = fixture();
+  try {
+    const digest = Buffer.alloc(32, 7),
+      other = Buffer.alloc(32, 8);
+    f.db.exec(
+      "CREATE TABLE _prisma_migrations (id TEXT PRIMARY KEY,finished_at TEXT,rolled_back_at TEXT); INSERT INTO _prisma_migrations VALUES('fixture','2026',NULL)",
+    );
+    const factorId = randomUUID();
+    const vault = createSecretEnvelope(
+      "fixture",
+      new Map([["fixture", Buffer.alloc(32, 32)]]),
+    );
+    f.db.prepare("INSERT INTO totp_factors VALUES (?,?,?,1,2,0)").run(
+      factorId,
+      "observer",
+      vault.seal(Buffer.alloc(20, 12), {
+        purpose: "totp",
+        ownerId: "observer",
+        recordId: factorId,
+      }),
+    );
+    for (const [actor, d] of [
+      ["admin", digest],
+      ["observer", other],
+    ] as const)
+      f.db
+        .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+        .run(
+          randomUUID(),
+          actor,
+          d,
+          f.now() - 1000,
+          f.now() - 100,
+          f.now() + 60 * m,
+        );
+    recordAccountSecurityNotification(
+      f.db,
+      "admin",
+      "arr-read-grant-activated",
+      f.now(),
+    );
+    f.advance(1);
+    recordAccountSecurityNotification(
+      f.db,
+      "observer",
+      "arr-source-grant-revoked",
+      f.now(),
+    );
+    expect(
+      readAccountSecurityNotificationsUnderLease(
+        f.file,
+        "admin",
+        digest,
+      )?.items.map((x) => x.code),
+    ).toEqual(["arr-read-grant-activated"]);
+    expect(
+      readAccountSecurityNotificationsUnderLease(
+        f.file,
+        "observer",
+        other,
+      )?.items.map((x) => x.code),
+    ).toEqual(["arr-source-grant-revoked"]);
+    expect(
+      readAccountSecurityNotificationsUnderLease(f.file, "observer", digest),
+    ).toBeNull();
+    expect(
+      readAccountSecurityNotificationsUnderLease(f.file, "admin", other),
+    ).toBeNull();
+    expect(
+      readLocalSystemHealthUnderLease(f.file, "admin", digest)?.notifications
+        ?.items,
+    ).toEqual([]);
+    const route: DeliveryRouteBinding = {
+      id: randomUUID(),
+      digest: "a".repeat(64),
+      actorId: "admin",
+      source: null,
+      channel: "webhook",
+      mode: "individual",
+      recipientDigest: null,
+      timeZone: "UTC",
+      hour: 9,
+    };
+    expect(
+      approveNotificationRouteUnderLease(f.file, "admin", digest, route),
+    ).toBe(true);
+    expect(enqueueNotificationDeliveriesUnderLease(f.file, [route])).toBe(0);
+    f.db
+      .prepare(
+        "UPDATE web_sessions SET revoked_at_ms=? WHERE user_id='observer'",
+      )
+      .run(f.now());
+    expect(
+      readAccountSecurityNotificationsUnderLease(f.file, "observer", other),
+    ).toBeNull();
+    f.advance(366 * 86400000 + 1);
+    expect(maintainNotificationRetentionUnderLease(f.file)).toBe(2);
+    expect(
+      f.db
+        .prepare("SELECT count(*) AS n FROM arr_account_security_notifications")
+        .get()?.n,
+    ).toBe(0);
   } finally {
     f.close();
   }

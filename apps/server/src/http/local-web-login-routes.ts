@@ -797,6 +797,10 @@ function makeConsentSessionGuard(
 export function createLocalWebLoginRoutes(
   options: Readonly<{
     privateReadiness?: () => Promise<boolean>;
+    readAccountSecurityNotifications?: (
+      actor: string,
+      digest: Uint8Array,
+    ) => Promise<unknown>;
     privateMetrics?: Readonly<{
       authorize: (rawHeaders: readonly string[]) => boolean;
       read: () => Promise<string | null>;
@@ -1089,6 +1093,7 @@ export function createLocalWebLoginRoutes(
   const {
     privateMetrics,
     privateReadiness,
+    readAccountSecurityNotifications,
     port,
     login,
     resolveSession,
@@ -1317,6 +1322,64 @@ export function createLocalWebLoginRoutes(
     }
 
     try {
+      if (request.url === "/api/v1/private/account-security") {
+        if (
+          request.method !== "GET" ||
+          !readAccountSecurityNotifications ||
+          !isSessionIssued
+        )
+          return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (!token || !isSessionIssued(token)) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (!session) return reply(response, 401);
+        const digest = readWebSessionDigest(token);
+        if (!digest) return reply(response, 401);
+        let result: unknown;
+        try {
+          result = await readAccountSecurityNotifications(
+            session.userId,
+            digest,
+          );
+        } finally {
+          digest.fill(0);
+        }
+        if (
+          !isSessionIssued(token) ||
+          (await resolveSession(token))?.userId !== session.userId ||
+          !isSessionIssued(token)
+        )
+          return reply(response, 401);
+        const schema = z
+          .strictObject({
+            count: z.int().min(0).max(256),
+            truncated: z.boolean(),
+            items: z
+              .array(
+                z.strictObject({
+                  id: z.uuidv4(),
+                  code: z.enum([
+                    "mfa-enrolled",
+                    "arr-read-grant-activated",
+                    "arr-write-grant-activated",
+                    "arr-write-grant-revoked",
+                    "arr-source-grant-revoked",
+                  ]),
+                  observedAtMs: z.int().positive(),
+                }),
+              )
+              .max(30),
+          })
+          .refine(
+            (v) =>
+              v.count >= v.items.length &&
+              v.truncated === v.count > v.items.length,
+          );
+        const checked = schema.safeParse(result);
+        return checked.success
+          ? reply(response, 200, undefined, checked.data)
+          : reply(response, 503);
+      }
       if (request.url === mcpConnectionCheckPath && checkMcpConnection) {
         if (request.method !== "GET") return reply(response, 405);
         const token = cookies.read("session", request.rawHeaders);

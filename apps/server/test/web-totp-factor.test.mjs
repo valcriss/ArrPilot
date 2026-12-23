@@ -253,6 +253,16 @@ test("confirming a pending admin factor also consumes its first code", async (t)
   assert.equal(await confirm(factorId, "359152"), true);
   assert.equal(step(), 2);
   assert.equal(await confirm(factorId, "359152"), false);
+  assert.deepEqual(
+    withDb((db) =>
+      db
+        .prepare(
+          "SELECT user_id,code,observed_at_ms FROM arr_account_security_notifications",
+        )
+        .all(),
+    ).map((x) => ({ ...x })),
+    [{ user_id: admin.id, code: "mfa-enrolled", observed_at_ms: now() }],
+  );
   assert.equal(
     await lease.consumeWebTotpFactor(admin.id, "359152", vault.open, now),
     false,

@@ -568,6 +568,11 @@ export function assertDatabaseSchema(databasePath) {
     for (const [name, columns, pk] of [
       ["arr_security_notifications", "id,code,slot,observed_at_ms", 1],
       [
+        "arr_account_security_notifications",
+        "id,user_id,code,observed_at_ms",
+        1,
+      ],
+      [
         "arr_calendar_observations",
         "instance_id,activation_id,identity_digest,media_kind,observed_at_ms,air_at,cinema_date,digital_date,physical_date,file_state,finale_type",
         3,
@@ -601,6 +606,24 @@ export function assertDatabaseSchema(databasePath) {
         "DATABASE_SCHEMA_LAYOUT",
       );
     }
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_account_security_owner_idx' AND type='index'",
+        )
+        .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_account_security_retention_idx' AND type='index'",
+          )
+          .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM pragma_foreign_key_list('arr_account_security_notifications') WHERE \"from\"='user_id' AND \"table\"='user_accounts' AND on_delete='CASCADE'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     requireSchema(
       db
         .prepare(

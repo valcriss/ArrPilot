@@ -1458,9 +1458,20 @@ administrateur MFA Web/MCP globale, sans filtre utilisateur par source ;
 elles sont conservées dans une table interne séparée et ne peuvent pas
 être transmises par une ancienne route SMTP/webhook. Elles signalent
 une limitation observée, pas l'identité ni la malveillance d'un acteur.
-Le reste de SEC-016 (événements personnels MFA/grants/password, réutilisation
-OAuth confirmée, révocation massive et autres incidents explicites)
-reste à compléter.
+Les confirmations MFA réussies et les activations/retraits de droits Arr
+produisent une preuve personnelle dans la même transaction que le changement.
+Le propriétaire (session locale MFA encore valide) voit les 30 derniers
+événements conservés sur 30 jours dans « Sécurité de mon compte », en français
+ou anglais. Ni un autre utilisateur ni la supervision administrative globale
+ne peut les consulter ; il ne s'agit pas de données exportables par une
+route SMTP/webhook ou par consentement de lecture MCP. Aucun identifiant Arr,
+email, IP, secret ou empreinte de jeton n'est projeté. 256 événements au plus
+par compte et 20 000 en tout, rétention 366 jours, sans retour sur l'historique
+antérieur à la migration. Les refus et répétitions ne produisent pas de faux
+événements. La modification/réinitialisation de mot de passe n'est pas encore
+proposée par ce runtime ; le client OAuth local n'émet pas de refresh token.
+Les notifications correspondantes, les révocations massives et les autres
+incidents explicites restent à compléter avec leur preuve effective.
 
 ### Notifications calendrier à partir d'observations natives
 

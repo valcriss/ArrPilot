@@ -26,6 +26,7 @@ model Role {
 }
 
 model UserAccount {
+  accountSecurityNotifications ArrAccountSecurityNotification[]
   notificationDeliveryRoutes ArrNotificationDeliveryRoute[] @relation("NotificationDeliveryRecipient")
   notificationDeliveryApprovals ArrNotificationDeliveryRoute[] @relation("NotificationDeliveryApprover")
   notificationDeliveries ArrNotificationDelivery[]
@@ -744,4 +745,15 @@ model ArrSecurityNotification {
   @@unique([code,slot])
   @@index([observedAtMs],map:"arr_security_notification_retention_idx")
   @@map("arr_security_notifications")
+}
+
+model ArrAccountSecurityNotification {
+  id String @id
+  userId String @map("user_id")
+  code String
+  observedAtMs BigInt @map("observed_at_ms")
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@index([userId,observedAtMs(sort:Desc),id(sort:Desc)],map:"arr_account_security_owner_idx")
+  @@index([observedAtMs],map:"arr_account_security_retention_idx")
+  @@map("arr_account_security_notifications")
 }

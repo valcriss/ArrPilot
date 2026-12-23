@@ -1,3 +1,4 @@
+import { accountSecurityStatements } from "./local-account-security-events.js";
 import { randomUUID } from "node:crypto";
 import type { Buffer } from "node:buffer";
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
@@ -196,24 +197,33 @@ export async function confirmPendingAdminTotpUnderStartupLease(
 
   try {
     return await runScoped(() =>
-      withExistingDatabase(canonical, false, async (db) => {
-        const clockMs = now();
-        if (!Number.isSafeInteger(clockMs) || clockMs < 0) return false;
-        const confirmedAtMs = BigInt(clockMs);
-        const age = confirmedAtMs - createdAtMs;
-        if (age < 0n || age >= confirmationLifetimeMs) return false;
+      withExistingDatabase(canonical, false, (db) =>
+        db.$transaction(async (tx) => {
+          const clockMs = now();
+          if (!Number.isSafeInteger(clockMs) || clockMs < 0) return false;
+          const confirmedAtMs = BigInt(clockMs);
+          const age = confirmedAtMs - createdAtMs;
+          if (age < 0n || age >= confirmationLifetimeMs) return false;
 
-        const step = matchTotpStep(seed, code, clockMs, null);
-        // A step from before factor creation cannot prove this enrollment.
-        if (step === null || step < createdAtMs / 30_000n || !mayWrite())
-          return false;
+          const step = matchTotpStep(seed, code, clockMs, null);
+          // A step from before factor creation cannot prove this enrollment.
+          if (step === null || step < createdAtMs / 30_000n || !mayWrite())
+            return false;
 
-        const result = await db.totpFactor.updateMany({
-          where: { ...pending, createdAtMs },
-          data: { confirmedAtMs, lastAcceptedStep: step },
-        });
-        return result.count === 1;
-      }),
+          const result = await tx.totpFactor.updateMany({
+            where: { ...pending, createdAtMs },
+            data: { confirmedAtMs, lastAcceptedStep: step },
+          });
+          if (result.count !== 1) return false;
+          for (const { sql, params } of accountSecurityStatements(
+            userId,
+            "mfa-enrolled",
+            clockMs,
+          ))
+            await tx.$executeRawUnsafe(sql, ...params);
+          return true;
+        }),
+      ),
     );
   } finally {
     seed.fill(0);

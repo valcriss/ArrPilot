@@ -13,6 +13,7 @@ const staleCalendarBinding = `NOT EXISTS (
 const predicates = [
   ["arr_notification_events", "observed_at_ms<?"],
   ["arr_security_notifications", "observed_at_ms<?"],
+  ["arr_account_security_notifications", "observed_at_ms<?"],
   ["arr_calendar_observations", "observed_at_ms<?"],
 ] as const;
 
