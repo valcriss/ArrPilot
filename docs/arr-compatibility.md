@@ -690,3 +690,7 @@ Current activation, permission, scoped browser session and verified
 transport are checked; a rejected active binding never falls back to
 draft credentials. Opening the panels does not contact Arr, and no
 download or command is dispatched.
+
+The active setup release-search action additionally requires the configured
+local administrator with confirmed second factor on every admission. A
+source read grant alone never authorizes interactive searches for observers.

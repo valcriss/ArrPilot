@@ -295,6 +295,25 @@ export function createActiveArrConnections(
       if (!activeArrReviewInput.safeParse(input).success) return denied;
       const pin = approval.find(input.draftId);
       if (!pin) return denied;
+      // AUTH-002: ordinary read grants do not authorize an observer's
+      // interactive release search. This setup surface currently supports
+      // the configured local administrator only for that explicit action.
+      const guarded: Permission = {
+        ...permission,
+        stillSignedIn: async () => {
+          if (!(await permission.stillSignedIn()) || permission.signal.aborted)
+            return false;
+          if (input.review !== "releases") return true;
+          const role = await store.readAdministratorInstallation(actor);
+          return (
+            role.state === "available" &&
+            role.report.administrator === "configured" &&
+            role.report.secondFactor === "confirmed" &&
+            !permission.signal.aborted
+          );
+        },
+      };
+      if (!(await guarded.stillSignedIn())) return denied;
       const digest = Buffer.from(pin.keySha256, "hex");
       try {
         const binding = () =>
@@ -310,14 +329,14 @@ export function createActiveArrConnections(
         if (
           !initial ||
           permission.signal.aborted ||
-          !(await permission.stillSignedIn())
+          !(await guarded.stillSignedIn())
         )
           return denied;
-        const result = await reviewActive(actor, scope, input, permission);
+        const result = await reviewActive(actor, scope, input, guarded);
         const current = await binding();
         return current?.revision === initial.revision &&
           !permission.signal.aborted &&
-          (await permission.stillSignedIn())
+          (await guarded.stillSignedIn())
           ? result
           : denied;
       } finally {

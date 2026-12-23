@@ -26,6 +26,9 @@ function fixture() {
       revision: "a".repeat(64),
     })),
     readApprovedArrDraftKey: vi.fn(async () => Buffer.from(key)),
+    readAdministratorInstallation: vi.fn<
+      Options["store"]["readAdministratorInstallation"]
+    >(async () => ({ state: "forbidden" })),
     readActiveArrBinding: vi.fn<Options["store"]["readActiveArrBinding"]>(
       async () => null,
     ),
@@ -459,4 +462,75 @@ test("active review validation covers each exact read-only route, rejects arbitr
       review,
     ).toBe(false);
   }
+});
+
+test("an active observer or deconfigured administrator cannot use interactive release review, even with a source read grant", async () => {
+  const f = fixture();
+  const binding = {
+    id: draftId,
+    kind: "sonarr" as const,
+    baseUrl,
+    revision: "a".repeat(64),
+  };
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  f.store.readActiveArrKey.mockImplementation(async () => Buffer.from(key));
+  const q = activeArrReviewInput.parse({
+    action: "review",
+    draftId,
+    review: "releases",
+    query: {
+      source: draftId,
+      target: {
+        kind: "episode",
+        seriesId: 8,
+        episodeId: 91,
+        seasonNumber: 1,
+        episodeNumber: 1,
+      },
+    },
+  });
+  expect(
+    await f.activation("observer", f.token.token, "browser", q, f.permission),
+  ).toEqual({ state: "denied" });
+  expect(f.paths).toEqual([]);
+  expect(f.store.readActiveArrBinding).not.toHaveBeenCalled();
+  f.store.readAdministratorInstallation.mockResolvedValue({
+    state: "available",
+    report: {
+      database: "verified",
+      administrator: "configured",
+      secondFactor: "confirmed",
+    },
+  });
+  f.reviewBodies.set("/api/v3/episode?seriesId=8", [
+    { id: 91, seriesId: 8, seasonNumber: 1, episodeNumber: 1 },
+  ]);
+  f.reviewBodies.set("/api/v3/release?episodeId=91", []);
+  const result = await f.activation(
+    "admin",
+    f.token.token,
+    "browser",
+    q,
+    f.permission,
+  );
+  expect(result).toMatchObject({
+    state: "review",
+    result: { status: "empty" },
+  });
+  expect(f.paths).toEqual([
+    "/api/v3/system/status",
+    "/api/v3/episode?seriesId=8",
+    "/api/v3/release?episodeId=91",
+  ]);
+  f.paths.length = 0;
+  f.onRead.callback = () => {
+    if (f.paths.at(-1)?.includes("/episode?"))
+      f.store.readAdministratorInstallation.mockResolvedValue({
+        state: "forbidden",
+      });
+  };
+  expect(
+    await f.activation("admin", f.token.token, "browser", q, f.permission),
+  ).toEqual({ state: "denied" });
+  expect(f.paths).not.toContain("/api/v3/release?episodeId=91");
 });

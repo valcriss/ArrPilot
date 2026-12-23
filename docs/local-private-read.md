@@ -744,7 +744,9 @@ historique (y compris depuis une entrée de file), preuves média, recherche
 interactive explicite de releases et pagination Radarr. Les panneaux ne
 lancent aucune lecture ou recherche à leur ouverture : choisir la source
 et utiliser le bouton de lecture/recherche. Une recherche interactive
-peut interroger les indexeurs configurés par Arr, mais la consultation,
+peut interroger les indexeurs configurés par Arr ; sur cet écran local,
+seul l’administrateur configuré avec second facteur confirmé peut la lancer.
+Un droit de lecture observateur n’accorde aucune recherche interactive. La consultation,
 préparation et confirmation de sélection ne déclenchent aucun téléchargement.
 
 Ces vues utilisent exclusivement le binding actif et le droit courant,
