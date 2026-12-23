@@ -49,6 +49,12 @@ import {
   createTargetedSearchBatchExecution,
   targetedBatchExecuteQuery,
 } from "./active-arr-targeted-batch-execution.js";
+import {
+  createCommandMigrationReview,
+  readCommandGateInput,
+  prepareCommandGateInput,
+  confirmCommandGateInput,
+} from "./command-migration-review.js";
 import { createPrivateCommandReconciliation } from "./private-command-reconciliation.js";
 import { createPrivateCommandObservation } from "./private-command-observation.js";
 import { privateCommandStatusInput } from "./private-command-status.js";
@@ -112,6 +118,9 @@ export const activeArrInput = z.discriminatedUnion("action", [
     operation: commandJournalOperation.optional(),
     summaryDays: commandJournalSummaryDays.optional(),
   }),
+  readCommandGateInput,
+  prepareCommandGateInput,
+  confirmCommandGateInput,
   prepareTargetedAccessInput,
   confirmTargetedAccessInput,
   targetedSearchExecuteInput,
@@ -221,6 +230,7 @@ export function createActiveArrConnections(
   const withDraft = createPrivateRead(options);
   const journal = createPrivateCommandJournal(store);
   const targetedAccess = createActiveTargetedAccess(options);
+  const gateReview = createCommandMigrationReview(store);
   const commandStatus = createPrivateCommandObservation(
     { ...options, store: activeArrBindingStore(options) },
     store,
@@ -430,6 +440,12 @@ export function createActiveArrConnections(
       input.action === "preference-save"
     )
       return preference.web(actor, input, permission, sessionToken);
+    if (
+      input.action === "command-gate" ||
+      input.action === "command-gate-prepare" ||
+      input.action === "command-gate-confirm"
+    )
+      return gateReview(actor, sessionToken, scope, input, permission);
     if (
       input.action === "targeted-access-prepare" ||
       input.action === "targeted-access-confirm"

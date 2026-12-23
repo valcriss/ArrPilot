@@ -542,3 +542,199 @@ test("activation requires exact draft, fresh authenticated admin session and exp
   );
   await reopened.release();
 });
+
+test("only an explicit fresh administrator review of a genuinely empty migration ledger releases its hold; restored/history remains held", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "arrpilot-empty-migration-review-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const key = createSecretEnvelope(
+    "fixture",
+    new Map([["fixture", Buffer.alloc(32, 32)]]),
+  );
+  const digest = Buffer.alloc(32, 15);
+  for (const scenario of ["empty", "history", "restored"]) {
+    const file = join(dir, scenario + ".db");
+    applyMigrations(file);
+    await enableDatabaseWal(file);
+    const sql = (work) => {
+      const db = new DatabaseSync(file);
+      try {
+        return work(db);
+      } finally {
+        db.close();
+      }
+    };
+    const now = Date.now();
+    sql((db) => {
+      const insert = db.prepare(
+        "INSERT INTO user_accounts (id,email_normalized,is_active,role_key,created_at) VALUES (?,?,1,?,CURRENT_TIMESTAMP)",
+      );
+      insert.run("admin", "admin@example.invalid", "administrator");
+      insert.run("member", "member@example.invalid", "user");
+      db.prepare(
+        "INSERT INTO totp_factors VALUES('factor','admin',?,1,2,0)",
+      ).run(
+        key.seal(Buffer.alloc(20, 12), {
+          purpose: "totp",
+          ownerId: "admin",
+          recordId: "factor",
+        }),
+      );
+      db.prepare(
+        "INSERT INTO web_sessions VALUES('session','admin',?,?,?, ?,NULL)",
+      ).run(digest, now - 1000, now - 500, now + 60000);
+      db.exec(
+        "INSERT INTO arr_instances(id,kind,name,is_enabled) VALUES('fixture-source','sonarr','Fixture',1); INSERT INTO arr_instance_grants VALUES('admin','fixture-source','write');",
+      );
+    });
+    let lease = await acquireStartupDatabase(file);
+    assert.equal(lease.status, "verified");
+    try {
+      assert.deepEqual(
+        await lease.readCommandMigrationReview("admin", digest),
+        { state: "fresh", canConfirmEmptyMigration: false, reviewedAt: null },
+      );
+      assert.equal(
+        await lease.confirmEmptyCommandMigrationReview("admin", digest),
+        false,
+      );
+      if (scenario === "history") {
+        assert.equal(
+          (
+            await lease.runArrCommandLedger("admin", "reserve", {
+              sourceId: "fixture-source",
+              operationId: randomUUID(),
+              operation: "targeted-search",
+              channel: "web",
+              target: {
+                kind: "episode",
+                seriesId: 8,
+                episodeId: 91,
+                seasonNumber: 1,
+                episodeNumber: 1,
+              },
+            })
+          ).state,
+          "recorded",
+        );
+      }
+      sql((db) =>
+        db
+          .prepare(
+            "UPDATE arr_command_ledger_state SET write_hold=1,hold_reason=? WHERE id=1",
+          )
+          .run(scenario === "restored" ? "restored" : "migration-review"),
+      );
+      const review = await lease.readCommandMigrationReview("admin", digest);
+      assert.equal(
+        review.state,
+        scenario === "restored" ? "restored" : "migration-review",
+      );
+      assert.equal(review.canConfirmEmptyMigration, scenario === "empty");
+      assert.equal(
+        await lease.readCommandMigrationReview("member", digest),
+        null,
+      );
+      assert.equal(
+        await lease.confirmEmptyCommandMigrationReview("member", digest),
+        false,
+      );
+      assert.equal(
+        await lease.confirmEmptyCommandMigrationReview(
+          "admin",
+          Buffer.alloc(32),
+        ),
+        false,
+      );
+      sql((db) =>
+        db
+          .prepare("UPDATE web_sessions SET revoked_at_ms=? WHERE id='session'")
+          .run(Date.now()),
+      );
+      assert.equal(
+        await lease.confirmEmptyCommandMigrationReview("admin", digest),
+        false,
+      );
+      sql((db) =>
+        db
+          .prepare(
+            "UPDATE web_sessions SET revoked_at_ms=NULL WHERE id='session'",
+          )
+          .run(),
+      );
+      assert.equal(
+        await lease.confirmEmptyCommandMigrationReview("admin", digest),
+        scenario === "empty",
+      );
+      const witness = sql((db) =>
+        db
+          .prepare(
+            "SELECT reviewer_id,reviewed_at_ms,evidence FROM arr_command_migration_review",
+          )
+          .all(),
+      );
+      assert.equal(witness.length, scenario === "empty" ? 1 : 0);
+      if (scenario === "empty") {
+        assert.equal(witness[0].reviewer_id, "admin");
+        assert.equal(witness[0].evidence, "empty-migration-journal");
+        assert.deepEqual(
+          await lease.readCommandMigrationReview("admin", digest),
+          {
+            state: "migration-reviewed",
+            canConfirmEmptyMigration: false,
+            reviewedAt: new Date(witness[0].reviewed_at_ms).toISOString(),
+          },
+        );
+        assert.equal(
+          await lease.confirmEmptyCommandMigrationReview("admin", digest),
+          false,
+        );
+        assert.equal(
+          sql(
+            (db) =>
+              db.prepare("SELECT count(*) AS n FROM arr_command_intents").get()
+                .n,
+          ),
+          0,
+        );
+      } else {
+        assert.equal(
+          sql(
+            (db) =>
+              db
+                .prepare(
+                  "SELECT write_hold FROM arr_command_ledger_state WHERE id=1",
+                )
+                .get().write_hold,
+          ),
+          1,
+        );
+      }
+    } finally {
+      await lease.release();
+    }
+    if (scenario === "empty") {
+      resetRestoredAccess(file);
+      assert.deepEqual(
+        sql((db) => ({
+          ...db
+            .prepare(
+              "SELECT write_hold,hold_reason FROM arr_command_ledger_state WHERE id=1",
+            )
+            .get(),
+        })),
+        { write_hold: 1, hold_reason: "restored" },
+      );
+      // The old administrative witness is historical only. Restoration
+      // revokes sessions and independently holds command dispatch.
+      assert.equal(
+        sql(
+          (db) =>
+            db
+              .prepare("SELECT count(*) AS n FROM arr_command_migration_review")
+              .get().n,
+        ),
+        1,
+      );
+    }
+  }
+});

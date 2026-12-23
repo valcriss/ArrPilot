@@ -6563,9 +6563,62 @@ function attachActiveReviewPanels(row,item) {
   row.append(notice);for(const p of panels)row.append(p.panel);
   return clear;
 }
+function attachCommandGateReview(){
+  const section=document.createElement("section"),title=document.createElement("h3"),
+    read=document.createElement("button"),prepare=document.createElement("button"),confirm=document.createElement("button"),cancel=document.createElement("button"),note=document.createElement("p");
+  const french=fixtureLocale()==="fr", phrase=(fr,en)=>french?fr:en;
+  section.id="command-gate-review";
+  title.textContent=phrase("Verrou de sécurité des commandes","Command safety hold");
+  read.type=prepare.type=confirm.type=cancel.type="button";note.setAttribute("role","status");
+  read.textContent=phrase("Vérifier le verrou de commande","Check command hold");
+  prepare.textContent=phrase("Préparer la revue de migration vide","Prepare empty migration review");
+  confirm.textContent=phrase("Confirmer la levée du verrou de migration","Confirm release of migration hold");
+  cancel.textContent=phrase("Annuler","Cancel");
+  let proof=null,deadline=0;
+  function reset(){proof=null;prepare.hidden=confirm.hidden=cancel.hidden=true;}
+  reset();
+  function display(review){
+    reset();
+    if(review?.state==="migration-review"&&review.canConfirmEmptyMigration===true){
+      note.textContent=phrase("Journal de migration vide. Le verrou peut être levé par confirmation explicite ; les autorisations de source et les confirmations de recherches restent indépendantes.","Empty migration journal. The hold may be released explicitly; source authorizations and launch confirmations remain independent.");
+      prepare.hidden=false;
+    }else if(review?.state==="migration-review"){
+      note.textContent=phrase("Le journal contient un historique : cette revue ne peut pas lever le verrou.","The journal contains history: this review cannot release the hold.");
+    }else if(review?.state==="restored"){
+      note.textContent=phrase("Verrou de restauration : aucune levée par ce parcours.","Restoration hold: this workflow cannot release it.");
+    }else if(review?.state==="fresh"||review?.state==="migration-reviewed"){
+      note.textContent=review.state==="migration-reviewed"?phrase("Revue de migration enregistrée. Aucun lancement effectué.","Migration review recorded. No command was sent."):phrase("Aucun verrou de migration ou de restauration.","No migration or restoration hold.");
+    }else note.textContent=phrase("État non vérifié ou autorisation indisponible.","State unverified or authorization unavailable.");
+  }
+  async function request(action,value){return activeSourceRequest(action,undefined,value);}
+  function busy(value){read.disabled=prepare.disabled=confirm.disabled=cancel.disabled=value;}
+  read.addEventListener("click",async()=>{
+    reset();busy(true);
+    try{const r=await request("command-gate");display(r.state==="command-gate"?r.review:null);}
+    catch{display(null);}finally{busy(false);}
+  });
+  prepare.addEventListener("click",async()=>{
+    reset();busy(true);
+    try{const r=await request("command-gate-prepare");
+      if(r.state==="command-gate-preview"&&r.effect==="release-empty-migration-hold-only"&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(r.proof)&&Number.isSafeInteger(r.expiresInMs)&&r.expiresInMs>0&&r.expiresInMs<=120000){
+        proof=r.proof;deadline=performance.now()+r.expiresInMs;confirm.hidden=cancel.hidden=false;
+        note.textContent=phrase("Cette confirmation lève uniquement le verrou de migration sur un journal vide. Elle ne lance aucune recherche, ne change aucun droit et n'autorise aucun accès à une source.","This confirmation releases only the migration hold for an empty journal. It does not launch a search, change permissions or authorize source access.");
+      }else display(null);
+    }catch{display(null);}finally{busy(false);}
+  });
+  confirm.addEventListener("click",async()=>{
+    if(!proof||performance.now()>=deadline||!section.isConnected){display(null);return;}
+    const current=proof;reset();busy(true);
+    try{const r=await request("command-gate-confirm",current);display(r.state==="command-gate-reviewed"?r.review:null);}
+    catch{display(null);}finally{busy(false);}
+  });
+  cancel.addEventListener("click",()=>{reset();note.textContent=phrase("Revue annulée. Aucun changement.","Review cancelled. No change.");});
+  section.append(title,read,prepare,confirm,cancel,note);rows.before(section);
+}
 async function renderActiveSources() {
   const result=await activeSourceRequest("list");
   if(result.state!=="listed") throw new Error("unavailable");
+  attachCommandGateReview();
   for(const item of result.items) {
     const row=document.createElement("li"),label=document.createElement("p"),button=document.createElement("button"),output=document.createElement("p");
     label.textContent=item.name+" · "+item.kind+" · "+(item.state==="active-targeted-search"?"Active (recherches ciblées autorisées)":"Active (lecture seule)")+" · version au dernier test "+item.version;
@@ -6757,6 +6810,7 @@ async function load() {
   if (payload.disposableTitleDiscoveryAvailable) disposableTitleBatch = makeFixtureAdditionBatch(true, payload.seriesBatchRehearsalAvailable === true);
   else if (payload.fixtureAdditionBatchAvailable) additionBatch = makeFixtureAdditionBatch();
   updateTargets();
+  document.querySelector("#command-gate-review")?.remove();
   rows.replaceChildren();
   privateReadGroupHost.replaceChildren();
   const privateReadGroup = payload.privateReadAvailable &&
