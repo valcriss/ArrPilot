@@ -327,6 +327,35 @@ export function assertDatabaseSchema(databasePath) {
     db.prepare(
       "SELECT id, command_id, observed_at_ms, state, reason, origin FROM arr_command_events LIMIT 0",
     );
+    requireSchema(
+      table.get("arr_scheduled_search_drafts") &&
+        table.get("arr_scheduled_search_draft_targets"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT id,creator_id,instance_id,activation_id,write_epoch,mode,status,version,created_at_ms,next_run_ms,interval_ms,per_run,per_day,cooldown_ms FROM arr_scheduled_search_drafts LIMIT 0",
+    );
+    db.prepare(
+      "SELECT draft_id,ordinal,target_key,target_kind,media_id,item_id,tmdb_id,season_number,episode_number,profile_revision,priority FROM arr_scheduled_search_draft_targets LIMIT 0",
+    );
+    requireSchema(
+      !db
+        .prepare(
+          "SELECT 1 FROM arr_scheduled_search_drafts WHERE status NOT IN ('draft','cancelled') LIMIT 1",
+        )
+        .get() &&
+        db
+          .prepare(
+            `SELECT count(*) AS n FROM pragma_foreign_key_list('arr_scheduled_search_drafts') WHERE "to"='id' AND on_delete='SET NULL' AND on_update='RESTRICT' AND (("from"='creator_id' AND "table"='user_accounts') OR ("from"='instance_id' AND "table"='arr_instances'))`,
+          )
+          .get()?.n === 2 &&
+        db
+          .prepare(
+            `SELECT 1 FROM pragma_foreign_key_list('arr_scheduled_search_draft_targets') WHERE "from"='draft_id' AND "table"='arr_scheduled_search_drafts' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     const commandGate = db
       .prepare(
         "SELECT id, write_hold, hold_reason FROM arr_command_ledger_state",

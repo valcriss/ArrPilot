@@ -483,3 +483,15 @@ export {
   type DemoArrDiagnosticReport,
   type DemoArrDiagnosticSource,
 } from "./demo-arr-source-diagnostics.js";
+
+export {
+  scheduledSearchLimits,
+  validSearchRule,
+  previewScheduledSearch,
+  type SearchRuleMode,
+  type SearchRuleTarget,
+  type SearchRule,
+  type SearchRuleObservation,
+  type SearchRuleReview,
+  type SearchRulePreview,
+} from "./scheduled-search-preview.js";

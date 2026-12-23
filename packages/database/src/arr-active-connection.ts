@@ -3,6 +3,11 @@ import { isIP } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import type { SecretEnvelopeContext } from "@arrpilot/security";
+import {
+  parseScheduledSearchDraft,
+  type ScheduledSearchDraft,
+  type ScheduledSearchDraftList,
+} from "./scheduled-search-draft.js";
 import { isSupportedWalEngine } from "./wal-maintenance.mjs";
 import type {
   PrivateArrDraftBinding,
@@ -91,6 +96,293 @@ function signedInAdministrator(
     expiry - created <= 30 * day &&
     now - last < day
   );
+}
+
+/** Saving a disabled draft creates no scheduled-search authorization. Recheck
+ * the current account, MFA session, activation and interactive write grant
+ * before persisting. The draft is deliberately not exposed through a route. */
+export function createScheduledSearchDraftUnderLease(
+  canonical: string,
+  actor: string,
+  raw: unknown,
+  digest: Uint8Array,
+): ScheduledSearchDraft | null {
+  const config = parseScheduledSearchDraft(raw);
+  if (
+    !config ||
+    typeof actor !== "string" ||
+    !(digest instanceof Uint8Array) ||
+    digest.length !== 32
+  )
+    return null;
+  return write(canonical, (db) => {
+    const now = Date.now();
+    if (
+      config.nextRunMs <= now ||
+      !signedInAdministrator(db, actor, digest, now)
+    )
+      return null;
+    const binding = db
+      .prepare(
+        `
+      SELECT i.kind FROM arr_instances i
+      JOIN arr_instance_connections c ON c.instance_id=i.id
+      JOIN arr_instance_grants g ON g.instance_id=i.id AND g.user_id=?
+      JOIN arr_targeted_search_grants t ON t.user_id=g.user_id AND t.instance_id=g.instance_id
+        AND t.activation_id=c.activation_id
+      WHERE i.id=? AND i.is_enabled=1 AND g.level='write'
+        AND c.activation_id=? AND t.write_epoch=?
+        AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id)
+    `,
+      )
+      .get(actor, config.sourceId, config.activationId, config.writeEpoch);
+    if (
+      !binding ||
+      !["sonarr", "radarr"].includes(String(binding.kind)) ||
+      config.targets.some(
+        ({ target }) =>
+          (binding.kind === "radarr") !== (target.kind === "film"),
+      )
+    )
+      return null;
+    const count = db
+      .prepare(
+        "SELECT count(*) AS n FROM arr_scheduled_search_drafts WHERE creator_id=? AND instance_id=? AND status='draft'",
+      )
+      .get(actor, config.sourceId)?.n;
+    if (typeof count !== "number" || count >= 20) return null;
+    const id = randomUUID();
+    db.prepare(
+      `INSERT INTO arr_scheduled_search_drafts
+      (id,creator_id,instance_id,activation_id,write_epoch,mode,created_at_ms,next_run_ms,interval_ms,per_run,per_day,cooldown_ms)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(
+      id,
+      actor,
+      config.sourceId,
+      config.activationId,
+      config.writeEpoch,
+      config.mode,
+      now,
+      config.nextRunMs,
+      config.intervalMs,
+      config.perRun,
+      config.perDay,
+      config.cooldownMs,
+    );
+    const insert = db.prepare(`INSERT INTO arr_scheduled_search_draft_targets
+      (draft_id,ordinal,target_key,target_kind,media_id,item_id,tmdb_id,season_number,episode_number,profile_revision,priority)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+    for (const [
+      ordinal,
+      { key, target, profileRevision, priority },
+    ] of config.targets.entries()) {
+      if (target.kind === "film")
+        insert.run(
+          id,
+          ordinal,
+          key,
+          target.kind,
+          target.movieId,
+          target.movieId,
+          target.tmdbId,
+          null,
+          null,
+          profileRevision,
+          priority,
+        );
+      else
+        insert.run(
+          id,
+          ordinal,
+          key,
+          target.kind,
+          target.seriesId,
+          target.episodeId,
+          null,
+          target.seasonNumber,
+          target.episodeNumber,
+          profileRevision,
+          priority,
+        );
+    }
+    return {
+      ...config,
+      id,
+      creatorId: actor,
+      status: "draft",
+      version: 1,
+      createdAtMs: now,
+      execution: "not-attempted",
+    };
+  });
+}
+
+/** Draft read does not expose a source to a caller whose activation or grant
+ * has changed. Reconstruct the exact target identity and fail on corruption. */
+export function readScheduledSearchDraftUnderLease(
+  canonical: string,
+  actor: string,
+  id: string,
+  digest: Uint8Array,
+): ScheduledSearchDraft | null {
+  if (
+    typeof actor !== "string" ||
+    typeof id !== "string" ||
+    !epochPattern.test(id) ||
+    !(digest instanceof Uint8Array) ||
+    digest.length !== 32
+  )
+    return null;
+  return read(canonical, (db) => {
+    if (!signedInAdministrator(db, actor, digest, Date.now())) return null;
+    const d = db
+      .prepare(
+        `SELECT d.*,i.kind FROM arr_scheduled_search_drafts d
+      JOIN arr_instances i ON i.id=d.instance_id AND i.is_enabled=1
+      JOIN arr_instance_connections c ON c.instance_id=i.id AND c.activation_id=d.activation_id
+      JOIN arr_instance_grants g ON g.instance_id=i.id AND g.user_id=d.creator_id AND g.level='write'
+      JOIN arr_targeted_search_grants t ON t.instance_id=g.instance_id AND t.user_id=g.user_id
+        AND t.activation_id=c.activation_id AND t.write_epoch=d.write_epoch
+      WHERE d.id=? AND d.creator_id=? AND d.status='draft' AND NOT EXISTS(
+        SELECT 1 FROM arr_instance_drafts p WHERE p.instance_id=i.id)`,
+      )
+      .get(id, actor);
+    if (!d || d.version !== 1 || typeof d.created_at_ms !== "number")
+      return null;
+    const rows = db
+      .prepare(
+        `SELECT * FROM arr_scheduled_search_draft_targets WHERE draft_id=? ORDER BY ordinal LIMIT 26`,
+      )
+      .all(id);
+    const config = parseScheduledSearchDraft({
+      sourceId: d.instance_id,
+      activationId: d.activation_id,
+      writeEpoch: d.write_epoch,
+      mode: d.mode,
+      nextRunMs: d.next_run_ms,
+      intervalMs: d.interval_ms,
+      perRun: d.per_run,
+      perDay: d.per_day,
+      cooldownMs: d.cooldown_ms,
+      targets: rows.map((r) => ({
+        profileRevision: r.profile_revision,
+        priority: r.priority,
+        target:
+          r.target_kind === "film"
+            ? { kind: "film", movieId: r.media_id, tmdbId: r.tmdb_id }
+            : {
+                kind: "episode",
+                seriesId: r.media_id,
+                episodeId: r.item_id,
+                seasonNumber: r.season_number,
+                episodeNumber: r.episode_number,
+              },
+      })),
+    });
+    if (
+      !config ||
+      rows.some(
+        (r, index) =>
+          r.ordinal !== index ||
+          r.target_key !== config.targets[index]?.key ||
+          (d.kind === "radarr") !== (r.target_kind === "film"),
+      ) ||
+      !["sonarr", "radarr"].includes(String(d.kind))
+    )
+      return null;
+    return {
+      ...config,
+      id,
+      creatorId: actor,
+      status: "draft",
+      version: 1,
+      createdAtMs: d.created_at_ms,
+      execution: "not-attempted",
+    };
+  });
+}
+
+/** An owner can find and cancel their own stale drafts after a grant change.
+ * The stale listing contains only an opaque ID and creation time, never
+ * target/profile details, permissions or source credentials. */
+export function listScheduledSearchDraftsUnderLease(
+  canonical: string,
+  actor: string,
+  sourceId: string,
+  digest: Uint8Array,
+): ScheduledSearchDraftList | null {
+  if (
+    typeof actor !== "string" ||
+    typeof sourceId !== "string" ||
+    !idPattern.test(sourceId) ||
+    !(digest instanceof Uint8Array) ||
+    digest.length !== 32
+  )
+    return null;
+  return read(canonical, (db) => {
+    if (!signedInAdministrator(db, actor, digest, Date.now())) return null;
+    const rows = db
+      .prepare(
+        `SELECT d.id,d.created_at_ms,
+       EXISTS(SELECT 1 FROM arr_instances i JOIN arr_instance_connections c ON c.instance_id=i.id
+         JOIN arr_instance_grants g ON g.instance_id=i.id AND g.user_id=d.creator_id AND g.level='write'
+         JOIN arr_targeted_search_grants t ON t.instance_id=g.instance_id AND t.user_id=g.user_id
+         WHERE i.id=d.instance_id AND i.is_enabled=1 AND c.activation_id=d.activation_id
+         AND t.activation_id=c.activation_id AND t.write_epoch=d.write_epoch
+         AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts p WHERE p.instance_id=i.id)) AS is_current
+      FROM arr_scheduled_search_drafts d WHERE d.creator_id=? AND d.instance_id=? AND d.status='draft'
+      ORDER BY d.created_at_ms,d.id LIMIT 21`,
+      )
+      .all(actor, sourceId);
+    if (rows.length > 20) return null;
+    const result: Array<ScheduledSearchDraftList[number]> = [];
+    for (const r of rows) {
+      if (
+        typeof r.id !== "string" ||
+        !epochPattern.test(r.id) ||
+        typeof r.created_at_ms !== "number" ||
+        !Number.isSafeInteger(r.created_at_ms) ||
+        r.created_at_ms < 1 ||
+        ![0, 1].includes(Number(r.is_current))
+      )
+        return null;
+      result.push({
+        id: r.id,
+        createdAtMs: r.created_at_ms,
+        visibility: r.is_current === 1 ? "current" : "stale",
+      });
+    }
+    return result;
+  });
+}
+
+/** Cancellation never requires continued source write access, but always
+ * requires ownership and a current authenticated administrator session. */
+export function cancelScheduledSearchDraftUnderLease(
+  canonical: string,
+  actor: string,
+  id: string,
+  digest: Uint8Array,
+): boolean {
+  if (
+    typeof actor !== "string" ||
+    typeof id !== "string" ||
+    !epochPattern.test(id) ||
+    !(digest instanceof Uint8Array) ||
+    digest.length !== 32
+  )
+    return false;
+  return write(canonical, (db) => {
+    if (!signedInAdministrator(db, actor, digest, Date.now())) return false;
+    return (
+      db
+        .prepare(
+          "UPDATE arr_scheduled_search_drafts SET status='cancelled',version=version+1 WHERE id=? AND creator_id=? AND status='draft' AND version=1",
+        )
+        .run(id, actor).changes === 1
+    );
+  });
 }
 
 /** A migration witness releases only an empty migration-created ledger.

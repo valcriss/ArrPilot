@@ -371,3 +371,34 @@ reference without exposing other owners or inventing unattempted items.
 Group dispatch is ordered and bounded, with no automatic resume or retry
 of uncertain commands. Native acceptance remains distinct from transfer
 or file evidence.
+
+### Scheduled searches: disabled configuration foundation (MIS-007 / QUA-007)
+
+A scheduled-search draft persists one exact source activation, interactive
+write epoch, author, explicit missing/upgrade mode, selected native identities,
+profile-revision digests, priority order, proposed next execution and limits.
+The initial configuration is conservative: 1–25 explicit identities, up to 10
+per run and 50 per rolling 24 hours, at least 24 hours between attempts on a
+content and one scheduled execution per instance. The draft's proposed daily
+(or less frequent) cadence is not a running schedule.
+
+Draft storage is under the same verified startup lease and immediate durable
+SQLite transaction as local source admission. It requires the current MFA
+administrator session and exact enabled source/write grant. Read is scoped to
+that owner and current activation/epoch; revocation blocks stale reads and
+new submissions. Cancellation requires the current owner/session but does
+not need continuing source write access. The database permits only draft or
+cancelled states: there is no promotion, scheduler consent, native command,
+session reuse, or dispatch path in this tranche. Restore cannot turn a draft
+into an active rule and an old activation/epoch cannot authorize a new one.
+
+A pure, non-executing eligibility preview evaluates a hypothetical separate
+scheduler consent, current creator permission, bound source/epoch/version,
+maintenance, ledger hold, quotas, native evidence freshness and exact target
+identity. It excludes active/ambiguous queues and commands, unknown profiles,
+changed profile digests, non-monitored/excluded/achieved targets and cooldown.
+It is not a reservation or live authorization. The future execution path must
+derive observations from verified native data, reserve atomically across
+owners and rules, use distinct scheduler provenance and inspect the same
+state again before any dispatch. Unknown results must never be replayed.
+No UI/MCP creation or automatic execution is exposed by this foundation.

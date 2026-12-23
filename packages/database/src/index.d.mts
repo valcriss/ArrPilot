@@ -48,3 +48,10 @@ export type LocalInstallationInspection = Readonly<{
 export function inspectLocalInstallation(
   file: string,
 ): Promise<LocalInstallationInspection>;
+
+export type {
+  ScheduledSearchDraft,
+  ScheduledSearchDraftList,
+  ScheduledDraftConfiguration,
+  ScheduledDraftTarget,
+} from "./scheduled-search-draft.js";
