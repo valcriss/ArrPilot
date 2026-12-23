@@ -13,6 +13,7 @@ import {
 } from "./arr-active-connection.js";
 import {
   readSchedulerApprovalUnderLease as preview,
+  readSchedulerInventoryUnderLease as inventory,
   listSchedulerRulesUnderLease as listRules,
   listSchedulerMaintenanceUnderLease as listMaintenance,
   listSchedulerReceiptsUnderLease as listReceipts,
@@ -919,6 +920,58 @@ test("persistent admin maintenance atomically blocks due claim and admission des
       true,
     );
     expect(health(f.file, r.ruleId)?.maintenance).toBe(false);
+  } finally {
+    f.close();
+  }
+});
+
+test("read-only inventory requires a current active source grant, exposes only actor-owned rules and source-local windows and no bindings or claim secrets", () => {
+  const f = fixture();
+  try {
+    const { r } = f.rule();
+    const window = maintenance(
+      f.file,
+      "owner",
+      {
+        sourceId: f.source,
+        startsAtMs: f.at() + day + 60000,
+        durationMs: 60000,
+        repeatMs: 0,
+        endsAtMs: f.at() + day + 120000,
+      },
+      f.token,
+    );
+    expect(window).toBeTruthy();
+    expect(inventory(f.file, "owner", f.source)).toMatchObject({
+      rules: [{ ruleId: r.ruleId, binding: "current", latestRun: null }],
+      windows: [{ id: window, active: false }],
+      rulesTruncated: false,
+      windowsTruncated: false,
+    });
+    expect(inventory(f.file, "other", f.source)).toMatchObject({
+      rules: [],
+      windows: [{ id: window }],
+    });
+    expect(inventory(f.file, "owner", "arr-" + randomUUID())).toBeNull();
+    f.advance(day);
+    const run = claim(f.file, r.ruleId, f.obs());
+    if (run.state !== "claimed") throw Error("claim");
+    expect(
+      inventory(f.file, "owner", f.source)?.rules[0]?.latestRun,
+    ).toMatchObject({ id: run.runId, state: "claimed", durationMs: null });
+    expect(JSON.stringify(inventory(f.file, "owner", f.source))).not.toMatch(
+      /claimId|claimDigest|activationId|writeEpoch|configurationDigest|profileRevision|creatorId|fixture.invalid/u,
+    );
+    f.db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id=? AND instance_id=?",
+      )
+      .run("other", f.source);
+    expect(inventory(f.file, "other", f.source)).toBeNull();
+    f.db
+      .prepare("UPDATE arr_instances SET is_enabled=0 WHERE id=?")
+      .run(f.source);
+    expect(inventory(f.file, "owner", f.source)).toBeNull();
   } finally {
     f.close();
   }

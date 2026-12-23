@@ -614,3 +614,134 @@ test("non-loopback resources and issuers cannot be configured", () => {
     }),
   ).toThrow(/exact loopback/);
 });
+
+test("scheduler inventory exposes only two consultative tools and rejects wrong source and malformed private data", async () => {
+  let revoked = false;
+  const observedAtMs = 1800000000000;
+  const inventory = {
+    source,
+    observedAtMs,
+    rules: [],
+    rulesTruncated: false,
+    windows: [],
+    windowsTruncated: false,
+  };
+  const readSchedulerInventory = vi
+    .fn<
+      NonNullable<
+        Parameters<
+          typeof createLocalMcpPrivateCatalogueEndpoint
+        >[0]["readSchedulerInventory"]
+      >
+    >()
+    .mockResolvedValue(inventory);
+  const endpoint = createLocalMcpPrivateCatalogueEndpoint({
+    resourceOrigin: origin,
+    issuer,
+    verifier: {
+      verifyAccessToken: async (token) => {
+        if (revoked || token !== "approved-client")
+          throw new OAuthError(OAuthErrorCode.InvalidToken, "Invalid token");
+        return {
+          token,
+          clientId: "local-reader",
+          resource,
+          scopes: ["library:read"],
+          expiresAt: Math.floor(Date.now() / 1000) + 60,
+        };
+      },
+    },
+    readPage: async () => null,
+    readSchedulerInventory,
+  });
+  async function post(method: string, params?: unknown) {
+    const res = await endpoint.fetch(
+      new Request(resource, {
+        method: "POST",
+        body: testMessage(method, params),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+          Authorization: "Bearer approved-client",
+        },
+      }),
+    );
+    if (res.status !== 200) return { status: res.status };
+    if (res.headers.get("content-type")?.startsWith("text/event-stream")) {
+      const line = (await res.text())
+        .split("\n")
+        .find((x) => x.startsWith("data: "));
+      if (!line) throw Error("missing event");
+      return JSON.parse(line.slice(6)) as unknown;
+    }
+    return res.json() as Promise<unknown>;
+  }
+  try {
+    expect(await post("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining([
+          expect.objectContaining({
+            name: "get_scheduler_status",
+            annotations: expect.objectContaining({
+              readOnlyHint: true,
+              destructiveHint: false,
+            }),
+          }),
+          expect.objectContaining({
+            name: "get_maintenance_windows",
+            annotations: expect.objectContaining({
+              readOnlyHint: true,
+              destructiveHint: false,
+            }),
+          }),
+        ]),
+      },
+    });
+    const call = (name: string, args: unknown = { source }) =>
+      post("tools/call", { name, arguments: args });
+    expect(await call("get_scheduler_status")).toMatchObject({
+      result: {
+        structuredContent: {
+          source,
+          observedAtMs,
+          rules: [],
+          rulesTruncated: false,
+        },
+      },
+    });
+    expect(await call("get_maintenance_windows")).toMatchObject({
+      result: {
+        structuredContent: {
+          source,
+          observedAtMs,
+          windows: [],
+          windowsTruncated: false,
+        },
+      },
+    });
+    expect(await call("get_maintenance_windows")).not.toHaveProperty(
+      "result.structuredContent.rules",
+    );
+    expect(await call("get_scheduler_status")).not.toHaveProperty(
+      "result.structuredContent.windows",
+    );
+    expect(
+      await call("get_scheduler_status", {
+        source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    const count = readSchedulerInventory.mock.calls.length;
+    expect(
+      await call("get_scheduler_status", { source, action: "cancel" }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(await call("cancel_maintenance_window")).not.toHaveProperty(
+      "result.structuredContent",
+    );
+    expect(readSchedulerInventory).toHaveBeenCalledTimes(count);
+    revoked = true;
+    expect(await call("get_scheduler_status")).toEqual({ status: 401 });
+  } finally {
+    await endpoint.close();
+  }
+});

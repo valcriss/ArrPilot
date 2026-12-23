@@ -2063,6 +2063,10 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           (t) => t.name === "read_local_arr_personal_preference",
         ),
       );
+      for (const name of ["get_scheduler_status", "get_maintenance_windows"]) {
+        const tool = activeTools.tools.find((t) => t.name === name);
+        assert.equal(tool?.annotations?.readOnlyHint, true);
+      }
       const personalTool = "read_local_arr_personal_preference";
       const chosen = sources.sonarr,
         other = sources.radarr;
@@ -2425,6 +2429,57 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             ": exact assignment, native wanted, queue and linked history without search; explicit synthetic release search only.\n",
         );
         const before = sources[kind].hits.length;
+        const startsAtMs = Date.now() + 86400000;
+        const createdWindow = await active({
+          action: "scheduled-maintenance-create",
+          draftId: id,
+          startsAtMs,
+          durationMs: 60000,
+          repeatMs: 0,
+          endsAtMs: startsAtMs + 60000,
+        });
+        assert.equal(createdWindow.state, "scheduled-maintenance-created");
+        const webWindows = await active({
+          action: "scheduled-maintenance-list",
+          draftId: id,
+        });
+        assert.equal(webWindows.state, "scheduled-maintenance-windows");
+        const mcpWindows = await activeClient.callTool({
+          name: "get_maintenance_windows",
+          arguments: { source: id },
+        });
+        assert.notEqual(mcpWindows.isError, true);
+        assert.deepEqual(
+          mcpWindows.structuredContent.windows,
+          webWindows.windows,
+        );
+        assert.equal(
+          mcpWindows.structuredContent.windows[0].id,
+          createdWindow.windowId,
+        );
+        const scheduler = await activeClient.callTool({
+          name: "get_scheduler_status",
+          arguments: { source: id },
+        });
+        assert.notEqual(scheduler.isError, true);
+        assert.deepEqual(scheduler.structuredContent.rules, []);
+        assert.equal(
+          (
+            await active({
+              action: "scheduled-maintenance-cancel",
+              draftId: id,
+              windowId: createdWindow.windowId,
+            })
+          ).state,
+          "scheduled-maintenance-cancelled",
+        );
+        const cancelled = await activeClient.callTool({
+          name: "get_maintenance_windows",
+          arguments: { source: id },
+        });
+        assert.notEqual(cancelled.isError, true);
+        assert.ok(cancelled.structuredContent.windows[0].cancelledAtMs);
+        assert.equal(sources[kind].hits.length, before);
         const webJournal = await active({ action: "journal", draftId: id });
         assert.equal(webJournal.state, "journal");
         assert.equal(webJournal.next, null);
@@ -2555,6 +2610,11 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             arguments: { source: id },
           })
           .then(
+            (result) => assert.equal(result.isError, true),
+            (error) => assert.equal(error.name, "UnauthorizedError"),
+          );
+        for (const name of ["get_scheduler_status", "get_maintenance_windows"])
+          await activeClient.callTool({ name, arguments: { source: id } }).then(
             (result) => assert.equal(result.isError, true),
             (error) => assert.equal(error.name, "UnauthorizedError"),
           );

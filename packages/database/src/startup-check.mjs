@@ -404,6 +404,18 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      readSchedulerInventory: (actor, source) =>
+        scope
+          .run(async () => {
+            const { readSchedulerInventoryUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return readSchedulerInventoryUnderLease(
+              lease.database,
+              actor,
+              source,
+            );
+          })
+          .catch(() => null),
       listSchedulerMaintenance: (actor, source, digest) =>
         scope
           .run(async () => {
