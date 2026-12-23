@@ -8,6 +8,8 @@ import {
   createVerifiedArrFixtureRegistration,
   createVerifiedArrReferences,
   createVerifiedArrStatus,
+  createVerifiedArrVersionStatus,
+  createVerifiedArrUpdates,
   projectSupervisionHealth,
   projectSupervisionStorage,
   createVerifiedPrivateWebCatalogue,
@@ -1143,4 +1145,54 @@ test("supervision redacts native details and distinguishes warning and critical 
       encode([{ freeSpace: 101, totalSpace: 100, path: "private" }]),
     ),
   ).toEqual({ state: "unavailable" });
+});
+
+test("version status observes configured branch and update GET requires valid secure source consent before a bounded request", async () => {
+  const f = fixture();
+  f.reply.body = Buffer.from(
+    JSON.stringify({
+      appName: "Sonarr",
+      version: "4.0.20.3014",
+      branch: "main",
+      startupPath: "private-fixture",
+    }),
+  );
+  const permission = {
+    signal: new AbortController().signal,
+    canContinue: async () => true,
+  };
+  expect(await createVerifiedArrVersionStatus(f)(input, permission)).toEqual({
+    state: "reachable",
+    version: "4.0.20.3014",
+    branch: "main",
+  });
+  const u = fixture();
+  u.reply.body = Buffer.from(
+    JSON.stringify([
+      {
+        version: "4.0.21.1",
+        branch: "main",
+        latest: true,
+        installed: false,
+        installable: true,
+        url: "https://fixture.invalid/private",
+      },
+    ]),
+  );
+  const updates = createVerifiedArrUpdates(u, "4.0.20.3014", "main");
+  expect(await updates(input)).toEqual({ state: "read-denied" });
+  expect(
+    await updates(input, { ...permission, canContinue: async () => false }),
+  ).toEqual({ state: "read-denied" });
+  expect(u.connect).not.toHaveBeenCalled();
+  expect(await updates(input, permission)).toEqual({
+    state: "available",
+    candidateVersion: "4.0.21.1",
+  });
+  expect(u.exchange).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ method: "GET", path: "/arr/api/v3/update" }),
+    256 * 1024,
+    expect.any(AbortSignal),
+  );
+  expect(u.key.every((byte) => byte === 0)).toBe(true);
 });

@@ -1,4 +1,8 @@
 import type {
+  ServiceVersionEvidence,
+  ServiceVersionSummary,
+} from "./arr-service-version-types.js";
+import type {
   HealthSample,
   ObservedHealthState,
   aggregateObservedHealth,
@@ -16,7 +20,10 @@ export type HealthAlertEvidence = Readonly<{
   latency: "normal" | "warning" | "unknown";
 }>;
 export type HealthObservationInput = HealthSample &
-  Readonly<{ alertEvidence?: HealthAlertEvidence }>;
+  Readonly<{
+    alertEvidence?: HealthAlertEvidence;
+    versionEvidence?: ServiceVersionEvidence;
+  }>;
 export type HealthAlertSummary = Readonly<{
   id: string;
   code: HealthAlertCode;
@@ -84,6 +91,7 @@ export type HealthHistory = Readonly<{
   trend?: HealthTrend;
   incidentTotals?: HealthIncidentTotals;
   alerts?: readonly HealthAlertSummary[];
+  versions?: ServiceVersionSummary;
   latest:
     | (HealthSample & Readonly<{ stale: boolean; state: ObservedHealthState }>)
     | null;

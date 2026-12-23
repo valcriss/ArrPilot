@@ -1,3 +1,4 @@
+import { pruneServiceVersions } from "./arr-service-versions.js";
 import type { DatabaseSync } from "node:sqlite";
 import { withArrConnectionWrite as write } from "./arr-active-connection.js";
 import {
@@ -69,6 +70,7 @@ export function maintainHealthRollupsUnderLease(
     return null;
   const closedThrough = Math.floor((now - minute) / hour) * hour;
   return write(file, (db) => {
+    pruneServiceVersions(db, now);
     const candidates = db
       .prepare(
         `WITH slots AS (

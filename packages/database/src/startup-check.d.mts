@@ -439,6 +439,9 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       ) => Promise<
         import("./arr-health-types.js").HealthCollectorBinding | null
       >;
+      readonly readServiceUpdateDue: (
+        binding: import("./arr-health-types.js").HealthCollectorBinding,
+      ) => Promise<boolean>;
       readonly recordHealthObservation: (
         binding: import("./arr-health-types.js").HealthCollectorBinding,
         sample: import("./arr-health-types.js").HealthObservationInput,

@@ -117,6 +117,8 @@ model ArrInstance {
   healthObservations ArrHealthObservation[]
   healthTrackers ArrHealthTracker[]
   healthIncidents ArrHealthIncident[]
+  serviceVersions ArrServiceVersionObservation[]
+  serviceUpdates ArrServiceUpdateObservation[]
 
   @@map("arr_instances")
 }
@@ -539,4 +541,32 @@ model ArrMcpDailyStatistic {
   latencyMaxMs Int @map("latency_max_ms")
   @@id([dayStartMs,tool,actor,client])
   @@map("arr_mcp_daily_statistics")
+}
+
+model ArrServiceVersionObservation {
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  hourStartMs BigInt @map("hour_start_ms")
+  observedAtMs BigInt @map("observed_at_ms")
+  sampleAtMs BigInt @map("sample_at_ms")
+  version String
+  branch String
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([instanceId,activationId,hourStartMs])
+  @@index([hourStartMs],map:"arr_service_version_retention_idx")
+  @@map("arr_service_version_observations")
+}
+model ArrServiceUpdateObservation {
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  dayStartMs BigInt @map("day_start_ms")
+  checkedAtMs BigInt @map("checked_at_ms")
+  installedVersion String @map("installed_version")
+  branch String
+  state String
+  candidateVersion String? @map("candidate_version")
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([instanceId,activationId,dayStartMs])
+  @@index([dayStartMs],map:"arr_service_update_retention_idx")
+  @@map("arr_service_update_observations")
 }

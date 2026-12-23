@@ -435,6 +435,14 @@ export async function acquireStartupDatabase(databasePath) {
             return readHealthCollectorBindingUnderLease(lease.database, source);
           })
           .catch(() => null),
+      readServiceUpdateDue: (binding) =>
+        scope
+          .run(async () => {
+            const { readServiceUpdateDueUnderLease } =
+              await import("./arr-health-observation.js");
+            return readServiceUpdateDueUnderLease(lease.database, binding);
+          })
+          .catch(() => false),
       recordHealthObservation: (binding, sample) =>
         scope
           .run(async () => {

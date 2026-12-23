@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  branchFamily,
+  testedReadReference,
+} from "./service-version-projection.js";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 type Store = Pick<
   Extract<
@@ -53,6 +57,160 @@ const trendBucket = z.strictObject({
   latency: latencyShape,
   quantilePrecisionMs: z.union([z.literal(0), z.literal(100)]),
 });
+const serviceVersion = z.string().regex(/^(?:\d{1,5}\.){3}\d{1,5}$/u);
+const serviceBranch = z.enum([
+  "main",
+  "master",
+  "stable",
+  "develop",
+  "beta",
+  "nightly",
+  "dev",
+  "unknown",
+]);
+const versionObservation = z.strictObject({
+  version: serviceVersion,
+  branch: serviceBranch,
+  observedAtMs: time,
+});
+export const privateVersionSummaryOutput = z.strictObject({
+  kind: z.enum(["sonarr", "radarr"]),
+  activationVersion: serviceVersion,
+  observed: versionObservation.extend({ stale: z.boolean() }).nullable(),
+  activationCompatibility: z.enum([
+    "matches-activation",
+    "changed-since-activation",
+    "unknown",
+  ]),
+  update: z.strictObject({
+    state: z.enum(["available", "current", "unknown"]),
+    checkedAtMs: time.nullable(),
+    checkedVersion: serviceVersion.nullable(),
+    checkedBranch: serviceBranch.nullable(),
+    candidateVersion: serviceVersion.nullable(),
+    stale: z.boolean(),
+  }),
+  history: z.array(versionObservation).max(30),
+  historyTruncated: z.boolean(),
+  referenceVersion: serviceVersion.optional(),
+  referenceState: z
+    .enum(["pinned-read-reference", "not-pinned", "unknown"])
+    .optional(),
+  configuredBranchFamily: z
+    .enum(["stable", "beta", "development", "unknown"])
+    .optional(),
+  officialReleasesUrl: z
+    .enum([
+      "https://github.com/Sonarr/Sonarr/releases",
+      "https://github.com/Radarr/Radarr/releases",
+    ])
+    .optional(),
+});
+export const privateVersionInput = z.strictObject({ source });
+export const privateVersionToolOutput = privateVersionSummaryOutput.extend({
+  source,
+  observedAtMs: time,
+});
+function compareVersions(a: string, b: string) {
+  const aa = a.split(".").map(Number),
+    bb = b.split(".").map(Number);
+  for (let i = 0; i < 4; i++) {
+    const diff = aa[i]! - bb[i]!;
+    if (diff) return Math.sign(diff);
+  }
+  return 0;
+}
+function withReference(v: z.infer<typeof privateVersionSummaryOutput>) {
+  const current = v.observed && !v.observed.stale ? v.observed : null;
+  return {
+    ...v,
+    referenceVersion: testedReadReference[v.kind],
+    referenceState: current
+      ? current.version === testedReadReference[v.kind]
+        ? ("pinned-read-reference" as const)
+        : ("not-pinned" as const)
+      : ("unknown" as const),
+    officialReleasesUrl:
+      v.kind === "sonarr"
+        ? ("https://github.com/Sonarr/Sonarr/releases" as const)
+        : ("https://github.com/Radarr/Radarr/releases" as const),
+    configuredBranchFamily: current
+      ? branchFamily(current.branch)
+      : ("unknown" as const),
+  };
+}
+function matchesVersions(
+  v: z.infer<typeof privateVersionSummaryOutput>,
+  now: number,
+) {
+  const o = v.observed,
+    u = v.update;
+  if (
+    o &&
+    (o.observedAtMs > now || (!o.stale && now - o.observedAtMs > 120000))
+  )
+    return false;
+  if (
+    v.activationCompatibility !==
+    (!o || o.stale
+      ? "unknown"
+      : o.version === v.activationVersion
+        ? "matches-activation"
+        : "changed-since-activation")
+  )
+    return false;
+  if (
+    v.history.some(
+      (h, i) =>
+        h.observedAtMs > now ||
+        (i > 0 && h.observedAtMs >= v.history[i - 1]!.observedAtMs),
+    )
+  )
+    return false;
+  if (
+    (u.checkedAtMs === null) !== (u.checkedVersion === null) ||
+    (u.checkedAtMs === null) !== (u.checkedBranch === null)
+  )
+    return false;
+  const expectedStale =
+    u.checkedAtMs !== null &&
+    (!o ||
+      o.stale ||
+      o.version !== u.checkedVersion ||
+      o.branch !== u.checkedBranch ||
+      now - u.checkedAtMs >= 86400000);
+  if (
+    (u.checkedAtMs !== null && u.checkedAtMs > now) ||
+    u.stale !== expectedStale ||
+    (u.state === "available" &&
+      (!o ||
+        o.stale ||
+        u.stale ||
+        u.checkedAtMs === null ||
+        u.checkedBranch === "unknown" ||
+        !u.candidateVersion ||
+        compareVersions(u.candidateVersion, o.version) <= 0)) ||
+    (u.state === "current" &&
+      (!o ||
+        o.stale ||
+        u.stale ||
+        u.checkedAtMs === null ||
+        u.checkedBranch === "unknown")) ||
+    (u.state !== "available" && u.candidateVersion !== null)
+  )
+    return false;
+  const reference = withReference(v);
+  return (
+    (v.referenceVersion === undefined ||
+      v.referenceVersion === reference.referenceVersion) &&
+    (v.referenceState === undefined ||
+      v.referenceState === reference.referenceState) &&
+    (v.configuredBranchFamily === undefined ||
+      v.configuredBranchFamily === reference.configuredBranchFamily) &&
+    (v.officialReleasesUrl === undefined ||
+      v.officialReleasesUrl === reference.officialReleasesUrl)
+  );
+}
 export const privateHealthHistoryInput = z.strictObject({
   source,
   days: z
@@ -63,6 +221,7 @@ export const privateHealthHistoryInput = z.strictObject({
 export const privateHealthHistoryOutput = z.strictObject({
   source,
   observedAtMs: time,
+  versions: privateVersionSummaryOutput.optional(),
   days: z.union([z.literal(1), z.literal(7), z.literal(30), z.literal(365)]),
   windowBasis: z.literal("utc-calendar-days").optional(),
   quantilePrecisionMs: z.literal(100).optional(),
@@ -245,6 +404,8 @@ export function matchesHealthHistory(
   return (
     result.source === input.source &&
     result.days === input.days &&
+    (!result.versions ||
+      matchesVersions(result.versions, result.observedAtMs)) &&
     matchesTrend(result, input) &&
     matchesIncidentTotals(result) &&
     (!result.alerts ||
@@ -321,6 +482,8 @@ export function createPrivateHealthHistory(store: Store) {
               q.data.trendPage,
             )),
       );
+      if (out.success && out.data.versions)
+        out.data.versions = withReference(out.data.versions);
       return out.success &&
         matchesHealthHistory(out.data, q.data) &&
         !p.signal.aborted &&

@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   readHealthCollectorBindingUnderLease as bind,
+  readServiceUpdateDueUnderLease as updateDue,
   recordHealthObservationUnderLease as record,
   readHealthHistoryUnderLease as history,
 } from "./arr-health-observation.js";
@@ -759,6 +760,171 @@ test("MCP daily callback statistics aggregate exact counts/latency and require a
       f.db.prepare("SELECT count(*) AS n FROM arr_mcp_daily_statistics").get()
         ?.n,
     ).toBe(1);
+  } finally {
+    f.close();
+  }
+});
+
+test("version status records observed version not activation baseline, hourly snapshots and daily update proof are scoped and expire honestly", () => {
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    expect(history(f.file, "observer", f.source, 1)?.versions).toMatchObject({
+      activationVersion: b.version,
+      observed: null,
+      activationCompatibility: "unknown",
+      update: { state: "unknown", checkedAtMs: null },
+    });
+    expect(updateDue(f.file, b)).toBe(true);
+    function sample(version: string, withUpdate = false) {
+      return {
+        state:
+          version === b.version
+            ? ("operational" as const)
+            : ("incompatible" as const),
+        observedAtMs: f.now(),
+        latencyMs: 20,
+        versionEvidence: {
+          status: { version, branch: "master" as const, observedAtMs: f.now() },
+          ...(withUpdate
+            ? {
+                update: {
+                  checkedAtMs: f.now(),
+                  state: "available" as const,
+                  candidateVersion: "7.0.4.1",
+                },
+              }
+            : {}),
+        },
+      };
+    }
+    expect(record(f.file, b, sample(b.version, true))).toBe("recorded");
+    const v = history(f.file, "observer", f.source, 1)?.versions;
+    expect(v).toMatchObject({
+      observed: { version: b.version, branch: "master", stale: false },
+      activationCompatibility: "matches-activation",
+      update: {
+        state: "available",
+        checkedVersion: b.version,
+        checkedBranch: "master",
+        candidateVersion: "7.0.4.1",
+        stale: false,
+      },
+    });
+    expect(updateDue(f.file, b)).toBe(false);
+    f.advance(m);
+    expect(record(f.file, b, sample(b.version))).toBe("recorded");
+    expect(
+      f.db
+        .prepare("SELECT count(*) AS n FROM arr_service_version_observations")
+        .get()?.n,
+    ).toBe(1);
+    expect(
+      history(f.file, "observer", f.source, 1)?.versions?.observed
+        ?.observedAtMs,
+    ).toBe(f.now());
+    f.advance(m);
+    expect(
+      record(f.file, b, {
+        state: "auth-rejected",
+        observedAtMs: f.now(),
+        latencyMs: 20,
+      }),
+    ).toBe("recorded");
+    expect(history(f.file, "observer", f.source, 1)?.versions).toMatchObject({
+      observed: { version: b.version, stale: true },
+      activationCompatibility: "unknown",
+      update: { state: "unknown", candidateVersion: null, stale: true },
+    });
+    f.advance(60 * m);
+    expect(
+      record(f.file, b, { ...sample("7.0.4.1"), state: "operational" }),
+    ).toBe("denied");
+    expect(record(f.file, b, sample("7.0.4.1"))).toBe("recorded");
+    expect(history(f.file, "observer", f.source, 1)?.versions).toMatchObject({
+      observed: { version: "7.0.4.1", stale: false },
+      activationVersion: b.version,
+      activationCompatibility: "changed-since-activation",
+      update: { state: "unknown", candidateVersion: null, stale: true },
+      history: [{ version: "7.0.4.1" }, { version: b.version }],
+    });
+    f.advance(86400000);
+    expect(updateDue(f.file, b)).toBe(true);
+    f.db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id='observer' AND instance_id=?",
+      )
+      .run(f.source);
+    expect(history(f.file, "observer", f.source, 1)).toBeNull();
+    f.db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id='admin' AND instance_id=?",
+      )
+      .run(f.source);
+    expect(updateDue(f.file, b)).toBe(false);
+    expect(record(f.file, b, sample(b.version))).toBe("denied");
+  } finally {
+    f.close();
+  }
+});
+
+test("version proof retention is bounded and prior activation history is not visible", () => {
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    expect(
+      record(f.file, b, {
+        state: "operational",
+        observedAtMs: f.now(),
+        latencyMs: 20,
+        versionEvidence: {
+          status: {
+            version: b.version,
+            branch: "master",
+            observedAtMs: f.now(),
+          },
+          update: {
+            checkedAtMs: f.now(),
+            state: "current",
+            candidateVersion: null,
+          },
+        },
+      }),
+    ).toBe("recorded");
+    expect(history(f.file, "admin", f.source, 1)?.versions?.update.state).toBe(
+      "current",
+    );
+    expect(() =>
+      f.db
+        .prepare(
+          "INSERT INTO arr_service_version_observations VALUES(?,?,?,?,?,?,?)",
+        )
+        .run(
+          f.source,
+          b.activationId,
+          Math.floor(f.now() / 3600000) * 3600000 + 3600000,
+          f.now(),
+          f.now(),
+          "invalid",
+          "master",
+        ),
+    ).toThrow();
+    f.advance(367 * 86400000);
+    rollup(f.file);
+    expect(
+      f.db
+        .prepare("SELECT count(*) AS n FROM arr_service_version_observations")
+        .get()?.n,
+    ).toBe(0);
+    expect(
+      f.db
+        .prepare("SELECT count(*) AS n FROM arr_service_update_observations")
+        .get()?.n,
+    ).toBe(0);
+    expect(history(f.file, "admin", f.source, 1)?.versions).toMatchObject({
+      observed: null,
+      update: { state: "unknown", checkedAtMs: null },
+    });
   } finally {
     f.close();
   }

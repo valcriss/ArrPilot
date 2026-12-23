@@ -2141,6 +2141,9 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         "get_instance_performance",
         "get_supervision_history",
         "get_active_health_alerts",
+        "get_service_versions",
+        "get_available_updates",
+        "get_version_compatibility",
       ]) {
         const tool = activeTools.tools.find((t) => t.name === name);
         assert.equal(tool?.annotations?.readOnlyHint, true);
@@ -2688,6 +2691,23 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.notEqual(health.isError, true);
         assert.equal(health.structuredContent.statistics.coverageRatio, 0);
         assert.equal(health.structuredContent.latest, null);
+        for (const name of [
+          "get_service_versions",
+          "get_available_updates",
+          "get_version_compatibility",
+        ]) {
+          const versions = await activeClient.callTool({
+            name,
+            arguments: { source: id },
+          });
+          assert.notEqual(versions.isError, true);
+          assert.equal(versions.structuredContent.observed, null);
+          assert.equal(
+            versions.structuredContent.activationCompatibility,
+            "unknown",
+          );
+          assert.equal(versions.structuredContent.update.state, "unknown");
+        }
         const alerts = await activeClient.callTool({
           name: "get_active_health_alerts",
           arguments: { source: id },
@@ -2853,6 +2873,9 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "get_instance_performance",
           "get_supervision_history",
           "get_active_health_alerts",
+          "get_service_versions",
+          "get_available_updates",
+          "get_version_compatibility",
         ])
           await activeClient.callTool({ name, arguments: { source: id } }).then(
             (result) => assert.equal(result.isError, true),

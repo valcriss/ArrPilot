@@ -15,6 +15,8 @@ import type { createLocalMcpSupervisionReader } from "../application/local-mcp-s
 import {
   privateHealthHistoryInput,
   privateHealthHistoryOutput,
+  privateVersionInput,
+  privateVersionToolOutput,
   matchesHealthHistory,
 } from "../application/private-health-history.js";
 import {
@@ -1003,6 +1005,74 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               return {
                 content: [{ type: "text", text: JSON.stringify(out.data) }],
                 structuredContent: out.data,
+              };
+            },
+          );
+        for (const [name, description] of [
+          [
+            "get_service_versions",
+            "Read the actually observed installed Arr version, configured branch and bounded observed version history.",
+          ],
+          [
+            "get_available_updates",
+            "Read the last native same-branch update evidence; disabled, failed, absent or stale evidence is unknown. A candidate is never a recommendation to install.",
+          ],
+          [
+            "get_version_compatibility",
+            "Compare the observed version with the last activation test and exact pinned read-only reference, without claiming compatibility for untested versions or capabilities.",
+          ],
+        ] as const)
+          server.registerTool(
+            name,
+            {
+              description:
+                description +
+                " One currently authorized active source. No live request, URL, release note, update, restart or configuration change.",
+              inputSchema: privateVersionInput,
+              outputSchema: privateVersionToolOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const query = { source: input.source, days: 1 as const };
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              let result: unknown = null;
+              try {
+                if (authInfo && !signal.aborted)
+                  result = await health(authInfo, query, signal);
+              } catch {
+                /* redact */
+              }
+              const out = privateHealthHistoryOutput.safeParse(result);
+              if (
+                !out.success ||
+                !out.data.versions ||
+                signal.aborted ||
+                !matchesHealthHistory(out.data, query)
+              )
+                return {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: "Source not visible or version evidence unavailable.",
+                    },
+                  ],
+                };
+              const summary = privateVersionToolOutput.parse({
+                ...out.data.versions,
+                source: out.data.source,
+                observedAtMs: out.data.observedAtMs,
+              });
+              return {
+                content: [{ type: "text", text: JSON.stringify(summary) }],
+                structuredContent: summary,
               };
             },
           );

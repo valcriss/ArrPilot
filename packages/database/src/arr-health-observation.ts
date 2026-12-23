@@ -1,4 +1,11 @@
 import {
+  validServiceVersionEvidence,
+  recordServiceVersionEvidence,
+  readServiceVersionSummary,
+  serviceUpdateDue,
+  pruneServiceVersions,
+} from "./arr-service-versions.js";
+import {
   updateHealthAlerts,
   validHealthAlertEvidence,
   readActiveHealthAlerts,
@@ -172,6 +179,17 @@ export function recordHealthObservationUnderLease(
     sample.observedAtMs <= 0 ||
     !stateValues.includes(sample.state) ||
     sample.state === "maintenance" ||
+    (sample.versionEvidence !== undefined &&
+      (!validServiceVersionEvidence(
+        sample.observedAtMs,
+        sample.versionEvidence,
+      ) ||
+        sample.state === "unavailable" ||
+        sample.state === "auth-rejected" ||
+        (sample.versionEvidence.status.version !== b.version &&
+          sample.state !== "incompatible") ||
+        (sample.versionEvidence.update !== undefined &&
+          sample.versionEvidence.status.version !== b.version))) ||
     (sample.alertEvidence !== undefined &&
       !validHealthAlertEvidence(sample.alertEvidence)) ||
     !(
@@ -279,6 +297,9 @@ export function recordHealthObservationUnderLease(
       sample.alertEvidence,
     );
     pruneHealthAlerts(db, now);
+    pruneServiceVersions(db, now);
+    if (sample.versionEvidence)
+      recordServiceVersionEvidence(db, b, at, sample.versionEvidence);
     // Raw retention is coordinated by the rollup maintenance transaction.
     // Never delete an observation before its complete-hour contribution.
     db.prepare(
@@ -286,6 +307,24 @@ export function recordHealthObservationUnderLease(
     ).run(now - 366 * day);
     return "recorded";
   });
+}
+export function readServiceUpdateDueUnderLease(
+  file: string,
+  b: HealthCollectorBinding,
+): boolean {
+  const now = Date.now();
+  if (
+    !b ||
+    !sourcePattern.test(b.sourceId) ||
+    !activationPattern.test(b.activationId) ||
+    typeof b.actorId !== "string" ||
+    !Number.isSafeInteger(now)
+  )
+    return false;
+  return read(
+    file,
+    (db) => !!currentBinding(db, b) && serviceUpdateDue(db, b, now),
+  );
 }
 function readVisibleActivation(
   db: DatabaseSync,
@@ -419,9 +458,17 @@ export function readHealthHistoryUnderLease(
         "SELECT state,observed_at_ms,latency_ms FROM arr_health_observations WHERE instance_id=? AND activation_id=? ORDER BY slot DESC LIMIT 1",
       )
       .get(source, activation);
+    const versions = readServiceVersionSummary(
+      db,
+      source,
+      activation,
+      now,
+      latest ? Number(latest.observed_at_ms) : null,
+    );
     return {
       source,
       observedAtMs: now,
+      ...(versions ? { versions } : {}),
       days,
       ...(long
         ? {

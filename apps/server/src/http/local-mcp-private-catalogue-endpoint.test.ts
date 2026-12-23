@@ -662,6 +662,26 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     latest: null,
     incidents: [],
     incidentsTruncated: false,
+    versions: {
+      kind: "sonarr" as const,
+      activationVersion: "4.0.20.3014",
+      observed: null,
+      activationCompatibility: "unknown" as const,
+      update: {
+        state: "unknown" as const,
+        checkedAtMs: null,
+        checkedVersion: null,
+        checkedBranch: null,
+        candidateVersion: null,
+        stale: false,
+      },
+      history: [],
+      historyTruncated: false,
+      referenceVersion: "4.0.20.3014",
+      referenceState: "unknown" as const,
+      configuredBranchFamily: "unknown" as const,
+      officialReleasesUrl: "https://github.com/Sonarr/Sonarr/releases" as const,
+    },
   };
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
     resourceOrigin: origin,
@@ -824,6 +844,31 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
         },
       },
     });
+    for (const name of [
+      "get_service_versions",
+      "get_available_updates",
+      "get_version_compatibility",
+    ]) {
+      expect(await call(name)).toMatchObject({
+        result: {
+          structuredContent: {
+            source,
+            observed: null,
+            activationVersion: "4.0.20.3014",
+            update: { state: "unknown" },
+            referenceState: "unknown",
+          },
+        },
+      });
+      expect(
+        await call(name, {
+          source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
+        }),
+      ).not.toHaveProperty("result.structuredContent");
+      expect(
+        await call(name, { source, action: "install" }),
+      ).not.toHaveProperty("result.structuredContent");
+    }
     const count = readSchedulerInventory.mock.calls.length;
     expect(
       await call("get_scheduler_status", { source, action: "cancel" }),

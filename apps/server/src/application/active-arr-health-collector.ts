@@ -1,8 +1,16 @@
-import type { acquireStartupDatabase } from "@arrpilot/database";
+import {
+  isKnownServiceBranch,
+  testedReadReference,
+} from "./service-version-projection.js";
+import type {
+  ServiceVersionEvidence,
+  acquireStartupDatabase,
+} from "@arrpilot/database";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
 import {
-  createVerifiedArrStatus,
+  createVerifiedArrVersionStatus,
+  createVerifiedArrUpdates,
   createVerifiedSupervisionHealth,
   createVerifiedSupervisionStorage,
   type VerifiedArrConnect,
@@ -17,6 +25,7 @@ type Store = Pick<
   | "listHealthCollectorSources"
   | "readHealthCollectorBinding"
   | "recordHealthObservation"
+  | "readServiceUpdateDue"
   | "readActiveArrBinding"
   | "readActiveArrKey"
 >;
@@ -29,11 +38,13 @@ export function createActiveArrHealthCollector({
   approval,
   openEnvelope,
   connect,
+  checkUpdates = false,
 }: {
   store: Store;
   approval: ReturnType<typeof parsePrivateArrApproval>;
   openEnvelope: ReturnType<typeof createSecretEnvelope>["open"];
   connect?: VerifiedArrConnect;
+  checkUpdates?: boolean;
 }) {
   async function observe(source: string, outer: AbortSignal) {
     const pin = approval.find(source);
@@ -94,7 +105,11 @@ export function createActiveArrHealthCollector({
       };
       const perm = { signal, canContinue: guard };
       const began = performance.now();
-      const status = await createVerifiedArrStatus(options)(target, perm);
+      const status = await createVerifiedArrVersionStatus(options)(
+        target,
+        perm,
+      );
+      const statusAt = Date.now();
       const latencyMs = Math.round(performance.now() - began);
       const evidence: {
         nativeHealth: "normal" | "warning" | "critical" | "unknown";
@@ -106,7 +121,13 @@ export function createActiveArrHealthCollector({
           ? v
           : ("unknown" as const);
       let state: HealthState;
+      let versionEvidence: ServiceVersionEvidence | undefined;
       if (status.state === "reachable") {
+        const branch = "branch" in status ? status.branch : "unknown";
+        versionEvidence = {
+          status: { version: status.version, branch, observedAtMs: statusAt },
+        };
+
         if (status.version !== first.version) state = "incompatible";
         else {
           const health = await createVerifiedSupervisionHealth(options)(
@@ -140,12 +161,41 @@ export function createActiveArrHealthCollector({
       else if (status.state === "timeout" || status.state === "unavailable")
         state = "unavailable";
       else state = "unknown";
+      if (
+        checkUpdates &&
+        versionEvidence &&
+        status.state === "reachable" &&
+        status.version === first.version &&
+        status.version === testedReadReference[first.kind] &&
+        isKnownServiceBranch(versionEvidence.status.branch) &&
+        (await store.readServiceUpdateDue(first)) &&
+        (await guard())
+      ) {
+        const update = await createVerifiedArrUpdates(
+          options,
+          status.version,
+          versionEvidence.status.branch,
+        )(target, perm);
+        versionEvidence = {
+          ...versionEvidence,
+          update: {
+            checkedAtMs: Date.now(),
+            state:
+              update.state === "available" || update.state === "current"
+                ? update.state
+                : "unknown",
+            candidateVersion:
+              update.state === "available" ? update.candidateVersion : null,
+          },
+        };
+      }
       if (!(await guard())) return;
       await store.recordHealthObservation(first, {
         observedAtMs: Date.now(),
         state,
         latencyMs: Math.min(60000, Math.max(0, latencyMs)),
         alertEvidence: evidence,
+        ...(versionEvidence ? { versionEvidence } : {}),
       });
     } catch {
       /* a failed collector operation implies missing coverage */

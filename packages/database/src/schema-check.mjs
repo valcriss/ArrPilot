@@ -466,6 +466,43 @@ export function assertDatabaseSchema(databasePath) {
         .get()?.n === 4,
       "DATABASE_SCHEMA_LAYOUT",
     );
+    for (const [name, columns, index] of [
+      [
+        "arr_service_version_observations",
+        "instance_id,activation_id,hour_start_ms,observed_at_ms,sample_at_ms,version,branch",
+        "arr_service_version_retention_idx",
+      ],
+      [
+        "arr_service_update_observations",
+        "instance_id,activation_id,day_start_ms,checked_at_ms,installed_version,branch,state,candidate_version",
+        "arr_service_update_retention_idx",
+      ],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === 3 &&
+          db
+            .prepare(
+              "SELECT 1 FROM sqlite_schema WHERE name=? AND type='index'",
+            )
+            .get(index) &&
+          db
+            .prepare(
+              "SELECT 1 FROM pragma_foreign_key_list('" +
+                name +
+                "') WHERE \"from\"='instance_id' AND \"table\"='arr_instances' AND \"to\"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'",
+            )
+            .get(),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
     const schedulerForeignKey = db
       .prepare(
         `SELECT 1 FROM pragma_foreign_key_list('arr_command_intents') WHERE "from"='scheduler_run_id' AND "table"='arr_scheduled_search_runs' AND "to"='id' AND on_delete='RESTRICT' AND on_update='RESTRICT'`,

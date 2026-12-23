@@ -90,6 +90,13 @@ export async function runLocalPreviewServe(
       return 2;
     }
     const healthEnabled = env.ARRPILOT_HEALTH_MONITOR === "1";
+    const checkUpdates = env.ARRPILOT_VERSION_UPDATES === "1";
+    if (checkUpdates && !healthEnabled) {
+      io.stderr(
+        "Version update checks require the explicitly enabled private health monitor.\n",
+      );
+      return 2;
+    }
     if (healthEnabled && (!activeSources || !approval)) {
       io.stderr(
         "Health monitoring requires explicitly active local sources and a pinned source approval file.\n",
@@ -264,6 +271,7 @@ export async function runLocalPreviewServe(
           const consent = runtime?.pending ?? privateMcpConsent;
           if (healthEnabled && approval) {
             const collect = createActiveArrHealthCollector({
+              checkUpdates,
               store: lease,
               approval,
               openEnvelope: vault.open,
