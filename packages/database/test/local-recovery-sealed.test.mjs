@@ -146,6 +146,8 @@ test("previews an encrypted archive without exposing identities or leaving plain
       commandWritesHeld: 1,
       scheduledRulesSuspended: 0,
       schedulerRunsQuarantined: 0,
+      healthIncidentsQuarantined: 0,
+      healthTrackersCleared: 0,
     },
   });
   assert.equal(JSON.stringify(preview).includes(marker), false);

@@ -5390,6 +5390,26 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       async (route) => {
         const input = route.request().postDataJSON();
         actions.push(input.action);
+        if (input.action === "health-history") {
+          expect(input.draftId).toBe(id);
+          return route.fulfill({
+            json: {
+              state: "health-history",
+              result: {
+                source: id,
+                days: input.days,
+                statistics: {
+                  coverageRatio: 0,
+                  availableRatio: null,
+                  latency: null,
+                },
+                latest: null,
+                incidents: [],
+                incidentsTruncated: false,
+              },
+            },
+          });
+        }
         if (input.action === "command-gate")
           return route.fulfill({
             json: {
@@ -6174,6 +6194,19 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await expect(
       page.getByText("Lecture vérifiée : 1 médias. Série de recette"),
     ).toBeVisible();
+    await page.getByRole("button", { name: "Consulter la santé" }).click();
+    await expect(
+      page.getByText(
+        /Inconnue \(pas de mesure récente\).*Couverture 0 %.*Disponibilité observée hors maintenance Inconnue/u,
+      ),
+    ).toBeVisible();
+    await page.getByLabel("Période de supervision").selectOption("7");
+    await page.getByRole("button", { name: "Consulter la santé" }).click();
+    await expect(
+      page.getByText(
+        /Les périodes non observées ne sont pas comptées comme disponibles/u,
+      ),
+    ).toBeVisible();
     expect(reviews).toEqual([]);
     const wanted = page.locator("details").filter({
       has: page.getByText("Manquants et qualité cible", { exact: true }),
@@ -6532,6 +6565,8 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "test",
       "activate",
       "read",
+      "health-history",
+      "health-history",
       "journal",
       "command-status",
       "journal",

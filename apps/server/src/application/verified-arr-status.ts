@@ -389,6 +389,66 @@ export function projectSchedulerStorage(bytes: Uint8Array) {
     return { state: "unavailable" } as const;
   }
 }
+/** Supervision projection deliberately keeps warnings distinct from an
+ * operational API. No provider messages, disk labels or paths are returned. */
+export function projectSupervisionHealth(bytes: Uint8Array) {
+  try {
+    const rows = z
+      .array(z.object({ type: z.enum(["ok", "notice", "warning", "error"]) }))
+      .max(256)
+      .parse(
+        JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+      );
+    return {
+      state: rows.some((r) => r.type === "warning" || r.type === "error")
+        ? "degraded"
+        : "normal",
+    } as const;
+  } catch {
+    return { state: "unavailable" } as const;
+  }
+}
+export function projectSupervisionStorage(bytes: Uint8Array) {
+  try {
+    const rows = z
+      .array(
+        z.object({
+          freeSpace: z.number().int().nonnegative(),
+          totalSpace: z.number().int().positive(),
+        }),
+      )
+      .min(1)
+      .max(256)
+      .parse(
+        JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+      );
+    if (rows.some((r) => r.freeSpace > r.totalSpace))
+      return { state: "unavailable" } as const;
+    return {
+      state: rows.some((r) => r.freeSpace / r.totalSpace < 0.1)
+        ? "degraded"
+        : "normal",
+    } as const;
+  } catch {
+    return { state: "unavailable" } as const;
+  }
+}
+export function createVerifiedSupervisionHealth(options: Options) {
+  return createVerifiedRead(
+    options,
+    "/api/v3/health",
+    (_kind, bytes) => projectSupervisionHealth(bytes),
+    128 * 1024,
+  );
+}
+export function createVerifiedSupervisionStorage(options: Options) {
+  return createVerifiedRead(
+    options,
+    "/api/v3/diskspace",
+    (_kind, bytes) => projectSupervisionStorage(bytes),
+    128 * 1024,
+  );
+}
 export function createVerifiedSchedulerHealth(options: Options) {
   return createVerifiedRead(
     options,

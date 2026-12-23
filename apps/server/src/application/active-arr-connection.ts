@@ -1,3 +1,4 @@
+import { createPrivateHealthHistory } from "./private-health-history.js";
 import {
   privateWantedInput,
   privateWantedOutput,
@@ -119,6 +120,11 @@ export const activeArrInput = z.discriminatedUnion("action", [
     proof: z.string().regex(/^\d{13}\.[0-9a-f]{64}$/u),
   }),
   z.strictObject({ action: z.literal("read"), draftId }),
+  z.strictObject({
+    action: z.literal("health-history"),
+    draftId,
+    days: z.union([z.literal(1), z.literal(7)]).default(1),
+  }),
   z.strictObject({
     action: z.literal("command-status"),
     draftId,
@@ -260,6 +266,7 @@ export function createActiveArrConnections(
   const { store, approval } = options;
   const withDraft = createPrivateRead(options);
   const journal = createPrivateCommandJournal(store);
+  const healthHistory = createPrivateHealthHistory(store);
   const targetedAccess = createActiveTargetedAccess(options);
   const gateReview = createCommandMigrationReview(store);
   const commandStatus = createPrivateCommandObservation(
@@ -493,6 +500,16 @@ export function createActiveArrConnections(
       !(await permission.stillSignedIn())
     )
       return { state: "denied" } as const;
+    if (input.action === "health-history") {
+      const value = await healthHistory(
+        actor,
+        { source: input.draftId, days: input.days },
+        permission,
+      );
+      return value
+        ? { state: "health-history" as const, result: value }
+        : { state: "denied" as const };
+    }
     if (
       input.action === "preference-read" ||
       input.action === "preference-save"

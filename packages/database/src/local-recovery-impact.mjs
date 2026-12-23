@@ -106,6 +106,25 @@ function quarantineScheduler(db, now) {
   ).run(t);
 }
 
+function hasHealth(db) {
+  return !!db
+    .prepare(
+      "SELECT 1 FROM sqlite_schema WHERE name='arr_health_trackers' AND type='table'",
+    )
+    .get();
+}
+function quarantineHealth(db, now) {
+  if (!hasHealth(db)) return;
+  const t = now();
+  if (!Number.isSafeInteger(t) || t < 1)
+    throw Error("RECOVERY_HEALTH_CLOCK_INVALID");
+  // An archive cannot establish that an old outage resolved. Preserve evidence
+  // and terminate its observation history explicitly, not as recovery.
+  db.prepare(
+    "UPDATE arr_health_incidents SET closed_at_ms=max(opened_at_ms,?),resolution='restored' WHERE closed_at_ms IS NULL",
+  ).run(t);
+  db.exec("DELETE FROM arr_health_trackers");
+}
 export function resetRestoredAccess(file, now = Date.now) {
   const db = new DatabaseSync(file, { allowExtension: false });
   try {
@@ -133,6 +152,7 @@ export function resetRestoredAccess(file, now = Date.now) {
     }
     quarantineCommands(db, now);
     quarantineScheduler(db, now);
+    quarantineHealth(db, now);
     // Restored credentials are retained, but become inactive drafts. A fresh
     // operator approval and a successful connection test are mandatory.
     if (
@@ -194,6 +214,15 @@ export function previewRestoreImpact(file, archive, format, installationKey) {
                 "arr_scheduled_search_runs",
                 "WHERE state='claimed'",
               ),
+            }
+          : {}),
+        ...(hasHealth(db)
+          ? {
+              healthIncidentsQuarantined: count(
+                "arr_health_incidents",
+                "WHERE closed_at_ms IS NULL",
+              ),
+              healthTrackersCleared: count("arr_health_trackers"),
             }
           : {}),
         ...(hasCommandLedger(db)

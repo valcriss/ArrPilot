@@ -1,4 +1,9 @@
 import {
+  privateHealthHistoryInput,
+  privateHealthHistoryOutput,
+  matchesHealthHistory,
+} from "../application/private-health-history.js";
+import {
   privateSchedulerInventoryInput,
   privateSchedulerStatusOutput,
   privateMaintenanceWindowsOutput,
@@ -242,6 +247,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readQualityProfiles?: ReadQualityProfiles;
   readCommandJournal?: ReadCommandJournal;
   readSchedulerInventory?: PrivateCatalogue["readSchedulerInventory"];
+  readHealthHistory?: PrivateCatalogue["readHealthHistory"];
   readCommandStatus?: ReadCommandStatus;
   reconcileCommandReceipt?: ReconcileCommandReceipt;
   readMediaEvidence?: ReadMediaEvidence;
@@ -729,6 +735,49 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return {
               content: [{ type: "text", text: JSON.stringify(output.data) }],
               structuredContent: output.data,
+            };
+          },
+        );
+      const health = options.readHealthHistory;
+      if (health)
+        server.registerTool(
+          "get_instance_health",
+          {
+            description:
+              "Consult persisted health observations for one currently authorized active instance (last 1 or 7 days). Includes latest observed status, observation coverage, operational and available ratios excluding maintenance, status-check latency summary and confirmed incidents. Unknown periods are not counted as available. No live native request or configuration change.",
+            inputSchema: privateHealthHistoryInput,
+            outputSchema: privateHealthHistoryOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: unknown = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await health(authInfo, input, signal);
+            } catch {
+              /* redact */
+            }
+            const out = privateHealthHistoryOutput.safeParse(result);
+            if (
+              !out.success ||
+              signal.aborted ||
+              !matchesHealthHistory(out.data, input)
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
             };
           },
         );
