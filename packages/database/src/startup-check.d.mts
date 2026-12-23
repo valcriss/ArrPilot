@@ -329,6 +329,31 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         ) => Buffer | null,
         revision: unknown,
       ) => Promise<Buffer | null>;
+      /** Internal write-specific active permit. Never substitute a read binding.
+       * The application must additionally verify confirmation and write authorization. */
+      readonly readActiveArrWriteBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        digest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<PrivateArrDraftBinding | null>;
+      readonly readActiveArrWriteKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        digest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+      ) => Promise<Buffer | null>;
       /** Private stamp only. The caller must supply its server-approved address. */
       readonly readPrivateArrDraftBinding: (
         actorId: unknown,

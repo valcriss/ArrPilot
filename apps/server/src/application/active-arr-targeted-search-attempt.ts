@@ -1,0 +1,141 @@
+import { z } from "zod";
+import type { acquireStartupDatabase } from "@arrpilot/database";
+import type { createSecretEnvelope } from "@arrpilot/security";
+import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
+import { createCommandLedgerCoordinator } from "./command-ledger-coordinator.js";
+import { createVerifiedTargetedSearchTransport } from "./verified-targeted-search-command.js";
+import { isolatedReleaseTarget } from "./isolated-arr-release-projection.js";
+
+type Store = Pick<
+  Extract<
+    Awaited<ReturnType<typeof acquireStartupDatabase>>,
+    { status: "verified" }
+  >,
+  "readActiveArrWriteBinding" | "readActiveArrWriteKey" | "runArrCommandLedger"
+>;
+type Connect = NonNullable<
+  Parameters<typeof createVerifiedTargetedSearchTransport>[0]["connect"]
+>;
+const attempt = z.strictObject({
+  sourceId: z
+    .string()
+    .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
+  revision: z.string().regex(/^[0-9a-f]{64}$/u),
+  operationId: z.uuidv4(),
+  channel: z.enum(["web", "mcp"]),
+  target: isolatedReleaseTarget,
+});
+type Authorization = Readonly<{
+  signal: AbortSignal;
+  /** Trusted caller revalidates the explicit execution confirmation, exact
+   * session/grant, source write approval epoch, and fresh target eligibility.
+   * A read-only preparation receipt alone is not such authorization. */
+  stillAuthorized: () => Promise<boolean>;
+}>;
+/** Internal composition: the caller must supply an already confirmed and
+ * authorized single-target dispatch. This module is not installed into any
+ * Web/MCP route, never raises a read-only grant, and accepts no URL, key, raw
+ * command body or arbitrary native endpoint. Command admission remains
+ * durable and duplicate-safe, including across actors. */
+export function createActiveArrTargetedSearchAttempt({
+  approval,
+  store,
+  openEnvelope,
+  connect,
+}: {
+  approval: ReturnType<typeof parsePrivateArrApproval>;
+  store: Store;
+  openEnvelope: ReturnType<typeof createSecretEnvelope>["open"];
+  connect?: Connect;
+}) {
+  const notSubmitted = { state: "not-submitted" } as const;
+  return async (actor: string, raw: unknown, permission: Authorization) => {
+    const q = attempt.safeParse(raw);
+    if (!q.success || !actor || !permission || permission.signal.aborted)
+      return notSubmitted;
+    const pin = approval.find(q.data.sourceId);
+    if (!pin) return notSubmitted;
+    const digest = Buffer.from(pin.keySha256, "hex");
+    let coordinatorEntered = false;
+    try {
+      const current = () =>
+        store.readActiveArrWriteBinding(
+          actor,
+          q.data.sourceId,
+          pin.baseUrl,
+          pin.address,
+          digest,
+          openEnvelope,
+        );
+      const authorized = async () =>
+        !permission.signal.aborted &&
+        (await permission.stillAuthorized()) &&
+        !permission.signal.aborted;
+      if (!(await authorized())) return notSubmitted;
+      const snapshot = await current();
+      if (
+        !snapshot ||
+        snapshot.id !== q.data.sourceId ||
+        snapshot.baseUrl !== pin.baseUrl ||
+        snapshot.revision !== q.data.revision ||
+        (q.data.target.kind === "film") !== (snapshot.kind === "radarr") ||
+        !(await authorized())
+      )
+        return notSubmitted;
+      const canContinue = async () => {
+        if (!(await authorized())) return false;
+        const fresh = await current();
+        return (
+          fresh?.id === snapshot.id &&
+          fresh.revision === snapshot.revision &&
+          fresh.kind === snapshot.kind &&
+          fresh.baseUrl === snapshot.baseUrl &&
+          (await authorized())
+        );
+      };
+      const transport = createVerifiedTargetedSearchTransport({
+        admit: approval.admit,
+        ...(connect ? { connect } : {}),
+        readKey: async (id, signal) =>
+          id !== snapshot.id || signal.aborted || !(await canContinue())
+            ? null
+            : store.readActiveArrWriteKey(
+                actor,
+                id,
+                pin.baseUrl,
+                pin.address,
+                digest,
+                openEnvelope,
+                snapshot.revision,
+              ),
+      })(
+        {
+          kind: snapshot.kind === "radarr" ? "Radarr" : "Sonarr",
+          instanceId: snapshot.id,
+          storedBaseUrl: snapshot.baseUrl,
+          addresses: [pin.address],
+        },
+        { signal: permission.signal, canContinue },
+      );
+      // The exact validated target is captured by the durable coordinator.
+      coordinatorEntered = true;
+      return await createCommandLedgerCoordinator(
+        store,
+        canContinue,
+        transport,
+      )(actor, {
+        sourceId: q.data.sourceId,
+        operationId: q.data.operationId,
+        channel: q.data.channel,
+        target: q.data.target,
+        operation: "targeted-search",
+      });
+    } catch {
+      return coordinatorEntered
+        ? { state: "needs-reconciliation" as const }
+        : notSubmitted;
+    } finally {
+      digest.fill(0);
+    }
+  };
+}

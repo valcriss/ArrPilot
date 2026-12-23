@@ -198,6 +198,7 @@ export function readActiveArrMaterialUnderLease(
   digest: Uint8Array,
   open: Open,
   revision?: string,
+  requireWrite = false,
 ): PrivateArrDraftBinding | Buffer | null {
   if (
     typeof id !== "string" ||
@@ -215,7 +216,7 @@ export function readActiveArrMaterialUnderLease(
         .prepare(
           `
       SELECT i.id, i.kind, c.base_url AS baseUrl, c.api_key_envelope AS envelope,
-        c.activated_at_ms AS activated, c.version,c.activation_id AS activationId
+        c.activated_at_ms AS activated, c.version,c.activation_id AS activationId, g.level AS level, r.key AS role
       FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id
       JOIN arr_instance_grants g ON g.instance_id=i.id
       JOIN user_accounts u ON u.id=g.user_id JOIN roles r ON r.key=u.role_key
@@ -229,6 +230,7 @@ export function readActiveArrMaterialUnderLease(
       if (
         !row ||
         (row.kind !== "sonarr" && row.kind !== "radarr") ||
+        (requireWrite && (row.level !== "write" || row.role === "observer")) ||
         typeof row.baseUrl !== "string" ||
         typeof row.envelope !== "string"
       )

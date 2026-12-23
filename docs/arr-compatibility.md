@@ -774,3 +774,12 @@ download clients, with an empty feed and automatic indexer search disabled.
 Actual native proof remains a CI requirement. Consent, source write activation,
 global conflicts, atomic admission and a user-facing dispatch route are
 separate requirements; no existing read grant is expanded.
+
+The internal coordinator composition additionally retrieves the approved
+source and current activation through **write-specific** SQLite readers
+before reserve, claim, key delivery and native dispatch. Read-only activation
+cannot open a write key or reserve an intent. The explicit execution
+authorization and current source write-approval lifecycle are still
+trusted caller requirements; no existing route grants write access. The
+local fixture exercises loss of the current grant and an exact admitted
+receipt without retry.
