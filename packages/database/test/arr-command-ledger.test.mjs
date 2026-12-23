@@ -434,7 +434,8 @@ test("additive migration preserves prior accounts and sets a review hold for exi
       !String(path).includes("20261223071500_arr_personal_media_preferences") &&
       !String(path).includes("20261223093000_arr_targeted_search_grants") &&
       !String(path).includes("20261223102000_arr_command_reconciliation") &&
-      !String(path).includes("20261223103200_arr_command_batch_link"),
+      !String(path).includes("20261223103200_arr_command_batch_link") &&
+      !String(path).includes("20261223105400_arr_empty_migration_review"),
   });
   const schema = join(dir, "old.prisma");
   await writeFile(schema, 'datasource db {\n provider = "sqlite"\n }\n');

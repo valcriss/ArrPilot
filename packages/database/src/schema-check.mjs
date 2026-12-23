@@ -314,7 +314,8 @@ export function assertDatabaseSchema(databasePath) {
     requireSchema(
       table.get("arr_command_ledger_state") &&
         table.get("arr_command_intents") &&
-        table.get("arr_command_events"),
+        table.get("arr_command_events") &&
+        table.get("arr_command_migration_review"),
       "DATABASE_SCHEMA_LAYOUT",
     );
     db.prepare(
@@ -331,6 +332,16 @@ export function assertDatabaseSchema(databasePath) {
         "SELECT id, write_hold, hold_reason FROM arr_command_ledger_state",
       )
       .all();
+    const migrationReview = db
+      .prepare(
+        "SELECT id,reviewer_id,reviewed_at_ms,evidence FROM arr_command_migration_review",
+      )
+      .all();
+    const migrationReviewFk = db
+      .prepare(
+        `SELECT 1 FROM pragma_foreign_key_list('arr_command_migration_review') WHERE "from"='reviewer_id' AND "table"='user_accounts' AND "to"='id' AND on_delete='SET NULL' AND on_update='RESTRICT'`,
+      )
+      .get();
     const unresolvedIndex = db
       .prepare(
         `SELECT name FROM pragma_index_list('arr_command_intents') WHERE name = 'arr_command_unresolved_target_key' AND "unique" = 1 AND partial = 1`,
@@ -390,6 +401,17 @@ export function assertDatabaseSchema(databasePath) {
             ["migration-review", "restored"].includes(
               commandGate[0].hold_reason,
             ))) &&
+        migrationReviewFk &&
+        migrationReview.length <= 1 &&
+        migrationReview.every(
+          (r) =>
+            r.id === 1 &&
+            r.evidence === "empty-migration-journal" &&
+            typeof r.reviewed_at_ms === "number" &&
+            Number.isSafeInteger(r.reviewed_at_ms) &&
+            r.reviewed_at_ms > 0 &&
+            commandGate[0].hold_reason !== "migration-review",
+        ) &&
         unresolvedIndex &&
         JSON.stringify(unresolvedColumns.map((c) => c.name)) ===
           JSON.stringify(["instance_id", "target_kind", "item_id"]) &&

@@ -5344,7 +5344,8 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     const id = "arr-00000000-0000-0000-0000-000000000001";
     let active = false,
       writeEnabled = false,
-      batchMode = false;
+      batchMode = false,
+      gateReviewed = false;
     const planRef = "cbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1c";
     const batchRef = "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1c";
     const selectedTarget = {
@@ -5384,6 +5385,42 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       async (route) => {
         const input = route.request().postDataJSON();
         actions.push(input.action);
+        if (input.action === "command-gate")
+          return route.fulfill({
+            json: {
+              state: "command-gate",
+              review: {
+                state: gateReviewed ? "migration-reviewed" : "migration-review",
+                canConfirmEmptyMigration: !gateReviewed,
+                reviewedAt: gateReviewed ? "2026-12-23T00:00:00Z" : null,
+              },
+            },
+          });
+        if (input.action === "command-gate-prepare") {
+          expect(gateReviewed).toBe(false);
+          return route.fulfill({
+            json: {
+              state: "command-gate-preview",
+              proof: planRef,
+              expiresInMs: 120000,
+              effect: "release-empty-migration-hold-only",
+            },
+          });
+        }
+        if (input.action === "command-gate-confirm") {
+          expect(input.proof).toBe(planRef);
+          gateReviewed = true;
+          return route.fulfill({
+            json: {
+              state: "command-gate-reviewed",
+              review: {
+                state: "migration-reviewed",
+                canConfirmEmptyMigration: false,
+                reviewedAt: "2026-12-23T00:00:00Z",
+              },
+            },
+          });
+        }
         if (input.action === "activate") {
           expect(input.proof).toBe("fixture-proof");
           active = true;
@@ -5920,6 +5957,25 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       },
     );
     await page.getByRole("link", { name: "Configurer une instance" }).click();
+    await page
+      .getByRole("button", { name: "Vérifier le verrou de commande" })
+      .click();
+    await expect(page.getByText(/Journal de migration vide/u)).toBeVisible();
+    const gateConfirm = page.getByRole("button", {
+      name: "Confirmer la levée du verrou de migration",
+    });
+    await expect(gateConfirm).toBeHidden();
+    await page
+      .getByRole("button", { name: "Préparer la revue de migration vide" })
+      .click();
+    await expect(gateConfirm).toBeVisible();
+    expect(actions).not.toContain("command-gate-confirm");
+    await gateConfirm.click();
+    await expect(
+      page.getByText(
+        "Revue de migration enregistrée. Aucun lancement effectué.",
+      ),
+    ).toBeVisible();
     const testButton = page.getByRole("button", {
       name: "Tester pour activer en lecture seule",
     });
@@ -6215,6 +6271,9 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     ).toHaveCount(0);
     expect(fallbackReads).toBe(0);
     expect(actions.filter((a) => a !== "list")).toEqual([
+      "command-gate",
+      "command-gate-prepare",
+      "command-gate-confirm",
       "test",
       "activate",
       "read",

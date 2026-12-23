@@ -9,6 +9,7 @@ import type {
   ActiveArrSource,
   ActiveArrWriteBinding,
   TargetedSearchAccess,
+  CommandMigrationReview,
 } from "./startup-check.mjs";
 
 type Open = (encoded: string, context: SecretEnvelopeContext) => Buffer | null;
@@ -90,6 +91,106 @@ function signedInAdministrator(
     expiry - created <= 30 * day &&
     now - last < day
   );
+}
+
+/** A migration witness releases only an empty migration-created ledger.
+ * Restored backups and even one historical receipt require independent
+ * review, not a bypass. No source authorization, command or native read. */
+function migrationReview(db: DatabaseSync): CommandMigrationReview | null {
+  const gate = db
+    .prepare(
+      "SELECT write_hold,hold_reason FROM arr_command_ledger_state WHERE id=1",
+    )
+    .get();
+  const witness = db
+    .prepare(
+      "SELECT reviewed_at_ms,evidence FROM arr_command_migration_review WHERE id=1",
+    )
+    .get();
+  if (
+    !gate ||
+    (witness &&
+      (witness.evidence !== "empty-migration-journal" ||
+        typeof witness.reviewed_at_ms !== "number" ||
+        !Number.isSafeInteger(witness.reviewed_at_ms) ||
+        witness.reviewed_at_ms < 1))
+  )
+    return null;
+  const reviewedAt = witness
+    ? new Date(witness.reviewed_at_ms as number).toISOString()
+    : null;
+  if (gate.write_hold === 0 && gate.hold_reason === "fresh")
+    return {
+      state: witness ? "migration-reviewed" : "fresh",
+      canConfirmEmptyMigration: false,
+      reviewedAt,
+    };
+  if (gate.write_hold !== 1) return null;
+  if (gate.hold_reason === "restored")
+    return { state: "restored", canConfirmEmptyMigration: false, reviewedAt };
+  if (gate.hold_reason !== "migration-review" || witness) return null;
+  const history = db.prepare("SELECT 1 FROM arr_command_intents LIMIT 1").get();
+  return {
+    state: "migration-review",
+    canConfirmEmptyMigration: !history,
+    reviewedAt: null,
+  };
+}
+export function readCommandMigrationReviewUnderLease(
+  canonical: string,
+  actor: string,
+  digest: Uint8Array,
+) {
+  if (
+    typeof actor !== "string" ||
+    !(digest instanceof Uint8Array) ||
+    digest.length !== 32
+  )
+    return null;
+  return read(canonical, (db) =>
+    signedInAdministrator(db, actor, digest, Date.now())
+      ? migrationReview(db)
+      : null,
+  );
+}
+export function confirmEmptyCommandMigrationReviewUnderLease(
+  canonical: string,
+  actor: string,
+  digest: Uint8Array,
+) {
+  if (
+    typeof actor !== "string" ||
+    !(digest instanceof Uint8Array) ||
+    digest.length !== 32
+  )
+    return false;
+  return write(canonical, (db) => {
+    const now = Date.now();
+    if (
+      !Number.isSafeInteger(now) ||
+      now < 1 ||
+      !signedInAdministrator(db, actor, digest, now)
+    )
+      return false;
+    const review = migrationReview(db);
+    if (
+      review?.state !== "migration-review" ||
+      !review.canConfirmEmptyMigration
+    )
+      return false;
+    // The global gate + empty journal were observed in this same immediate
+    // transaction; no send/reservation is admitted by this operation.
+    db.prepare(
+      "INSERT INTO arr_command_migration_review(id,reviewer_id,reviewed_at_ms,evidence) VALUES(1,?,?,'empty-migration-journal')",
+    ).run(actor, now);
+    const changed = db
+      .prepare(
+        "UPDATE arr_command_ledger_state SET write_hold=0,hold_reason='fresh' WHERE id=1 AND write_hold=1 AND hold_reason='migration-review' AND NOT EXISTS(SELECT 1 FROM arr_command_intents)",
+      )
+      .run();
+    if (changed.changes !== 1) throw Error("ARR_COMMAND_MIGRATION_REVIEW_CAS");
+    return true;
+  });
 }
 
 /** Atomic local activation: signed-in administrator, exact tested draft,

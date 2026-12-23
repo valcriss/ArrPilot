@@ -85,6 +85,11 @@ export type PrivateArrDraftBinding = Readonly<{
 
 export type ActiveArrWriteBinding = PrivateArrDraftBinding &
   Readonly<{ writeEpoch: string }>;
+export type CommandMigrationReview = Readonly<{
+  state: "fresh" | "migration-review" | "migration-reviewed" | "restored";
+  canConfirmEmptyMigration: boolean;
+  reviewedAt: string | null;
+}>;
 export type TargetedSearchAccess = Readonly<{
   revision: string;
   writeEpoch: string | null;
@@ -377,6 +382,14 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         revision: unknown,
         writeEpoch: unknown,
       ) => Promise<Buffer | null>;
+      readonly readCommandMigrationReview: (
+        actor: string,
+        sessionDigest: Uint8Array,
+      ) => Promise<CommandMigrationReview | null>;
+      readonly confirmEmptyCommandMigrationReview: (
+        actor: string,
+        sessionDigest: Uint8Array,
+      ) => Promise<boolean>;
       readonly readTargetedSearchAccess: (
         actor: string,
         id: string,
