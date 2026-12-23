@@ -34,6 +34,25 @@ import {
   episodeMonitoringReceiptOutput,
   matchesEpisodeMonitoringReview,
 } from "./episode-monitoring-web-contract.js";
+import { createActiveMovieMonitoringExecution } from "./active-movie-monitoring-execution.js";
+import {
+  createActiveMovieMonitoringAccess,
+  statusMovieMonitoringAccessInput,
+  prepareMovieMonitoringAccessInput,
+  confirmMovieMonitoringAccessInput,
+} from "./active-movie-monitoring-access.js";
+import {
+  inspectMovieMonitoringWebInput,
+  prepareMovieMonitoringWebInput,
+  executeMovieMonitoringWebInput,
+  readMovieMonitoringReceiptWebInput,
+  reconcileMovieMonitoringReceiptWebInput,
+  movieMonitoringInspectionOutput,
+  movieMonitoringReviewOutput,
+  movieMonitoringExecutionOutput,
+  movieMonitoringReceiptOutput,
+  matchesMovieMonitoringReview,
+} from "./movie-monitoring-web-contract.js";
 import {
   privateSonarrSeriesPreparationInput,
   privateSonarrSeriesPreparationOutput,
@@ -326,6 +345,14 @@ export const activeArrInput = z.discriminatedUnion("action", [
   executeEpisodeMonitoringWebInput,
   readEpisodeMonitoringReceiptWebInput,
   reconcileEpisodeMonitoringReceiptWebInput,
+  statusMovieMonitoringAccessInput,
+  prepareMovieMonitoringAccessInput,
+  confirmMovieMonitoringAccessInput,
+  inspectMovieMonitoringWebInput,
+  prepareMovieMonitoringWebInput,
+  executeMovieMonitoringWebInput,
+  readMovieMonitoringReceiptWebInput,
+  reconcileMovieMonitoringReceiptWebInput,
   targetedSearchExecuteInput,
   z
     .strictObject({
@@ -478,6 +505,11 @@ export function createActiveArrConnections(
         typeof createActiveEpisodeMonitoringExecution
       >[0]["monitorConnect"]
     >;
+    movieMonitorConnect?: NonNullable<
+      Parameters<
+        typeof createActiveMovieMonitoringExecution
+      >[0]["monitorConnect"]
+    >;
   },
 ) {
   const { store, approval } = options;
@@ -503,6 +535,22 @@ export function createActiveArrConnections(
   const episodeMonitorAccess =
     createActiveEpisodeMonitoringAccess(seriesOptions);
   const episodeMonitor = createActiveEpisodeMonitoringExecution(seriesOptions);
+  // The pinned Radarr native proof verifies just the exact movie editor PUT,
+  // not collection monitoring, search, or other movie operations.
+  const movieMonitorOptions = {
+    store,
+    approval,
+    openEnvelope: options.openEnvelope,
+    ...(options.connect ? { connect: options.connect } : {}),
+    ...(options.movieMonitorConnect
+      ? { monitorConnect: options.movieMonitorConnect }
+      : {}),
+    nativeQualified: () => true,
+  };
+  const movieMonitorAccess =
+    createActiveMovieMonitoringAccess(movieMonitorOptions);
+  const movieMonitor =
+    createActiveMovieMonitoringExecution(movieMonitorOptions);
   const gateReview = createCommandMigrationReview(store);
   const commandStatus = createPrivateCommandObservation(
     { ...options, store: activeArrBindingStore(options) },
@@ -1252,6 +1300,86 @@ export function createActiveArrConnections(
           input.action === "episode-monitoring-reconcile"
             ? await episodeMonitor.reconcileReceipt(cap, input.query)
             : await episodeMonitor.readReceipt(cap, input.query),
+        );
+        return r.success &&
+          (r.data.state === "not-submitted" ||
+            (r.data.receipt.source === input.draftId &&
+              r.data.receipt.operationId === input.query.operationId))
+          ? r.data
+          : { state: "not-submitted" as const };
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (
+      input.action === "movie-monitoring-access-status" ||
+      input.action === "movie-monitoring-access-prepare" ||
+      input.action === "movie-monitoring-access-confirm"
+    ) {
+      const result = await movieMonitorAccess(
+        actor,
+        sessionToken,
+        scope,
+        input,
+        permission,
+      );
+      if (result.state === "movie-monitoring-access-changed")
+        movieMonitor.clearSource(input.draftId);
+      return result;
+    }
+    if (
+      input.action === "movie-monitoring-inspect" ||
+      input.action === "movie-monitoring-prepare" ||
+      input.action === "movie-monitoring-confirm" ||
+      input.action === "movie-monitoring-receipt" ||
+      input.action === "movie-monitoring-reconcile"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "not-submitted" as const };
+      try {
+        const cap = {
+          actor,
+          scope,
+          channel: "web" as const,
+          sessionDigest: digest,
+          permission,
+        };
+        if (input.action === "movie-monitoring-inspect") {
+          const r = movieMonitoringInspectionOutput.safeParse(
+            await movieMonitor.inspect(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state === "not-submitted" ||
+              (r.data.source === input.draftId &&
+                r.data.nativeMovieId === input.query.nativeMovieId &&
+                r.data.tmdbId === input.query.tmdbId))
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "movie-monitoring-prepare") {
+          const r = movieMonitoringReviewOutput.safeParse(
+            await movieMonitor.prepare(cap, input.query),
+          );
+          return r.success && matchesMovieMonitoringReview(r.data, input.query)
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "movie-monitoring-confirm") {
+          const r = movieMonitoringExecutionOutput.safeParse(
+            await movieMonitor.execute(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state !== "journal-result" ||
+              !("receipt" in r.data.result) ||
+              (r.data.result.receipt.source === input.draftId &&
+                r.data.result.receipt.operationId === input.query.proof))
+            ? r.data
+            : { state: "needs-reconciliation" as const };
+        }
+        const r = movieMonitoringReceiptOutput.safeParse(
+          input.action === "movie-monitoring-reconcile"
+            ? await movieMonitor.reconcileReceipt(cap, input.query)
+            : await movieMonitor.readReceipt(cap, input.query),
         );
         return r.success &&
           (r.data.state === "not-submitted" ||

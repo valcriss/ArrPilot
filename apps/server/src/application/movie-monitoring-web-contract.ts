@@ -152,3 +152,18 @@ export const reconcileMovieMonitoringReceiptWebInput = z
     query: movieMonitoringReceiptQuery,
   })
   .refine((v) => v.draftId === v.query.source);
+export function matchesMovieMonitoringReview(raw: unknown, query: unknown) {
+  const r = movieMonitoringReviewOutput.safeParse(raw),
+    q = movieMonitoringPrepareQuery.safeParse(query);
+  if (!r.success || !q.success) return false;
+  const v = r.data;
+  if (v.state === "not-submitted") return true;
+  return (
+    v.source === q.data.source &&
+    v.tmdbId === q.data.tmdbId &&
+    v.nativeMovieId === q.data.nativeMovieId &&
+    (v.state === "already-configured"
+      ? v.monitored === q.data.monitored
+      : v.after === q.data.monitored)
+  );
+}
