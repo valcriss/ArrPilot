@@ -71,7 +71,8 @@ async function eventually(fn, label, timeout = 40_000) {
   throw Error("Native proof did not converge: " + label);
 }
 async function main() {
-  const [binary, version, certFile, keyFile, caFile] = process.argv.slice(2);
+  const [binary, version, certFile, keyFile, caFile, databaseFile] =
+    process.argv.slice(2);
   assert.equal(version, "4.0.20.3014");
   assert.ok(binary && certFile && keyFile && caFile);
   await requireIsolation();
@@ -242,7 +243,18 @@ async function main() {
     assert.ok(refreshed.seasons.every((s) => s.monitored === false));
     assert.ok(fixture.requestKinds().includes("new-season"));
     if (process.env.ARRPILOT_NATIVE_EPISODE_MONITORING_PROOF === "1")
-      await assertNativeSonarrEpisodeMonitoring(api, seriesId, fictionalTvdbId);
+      await assertNativeSonarrEpisodeMonitoring(
+        api,
+        seriesId,
+        fictionalTvdbId,
+        {
+          databaseFile,
+          apiKey,
+          key: await readFile(keyFile),
+          cert: await readFile(certFile),
+          ca: await readFile(caFile, "utf8"),
+        },
+      );
     const commands = await api("command");
     assert.ok(
       !commands.some((c) => /search/i.test(c.name ?? c.commandName ?? "")),

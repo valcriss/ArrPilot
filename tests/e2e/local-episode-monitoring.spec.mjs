@@ -233,15 +233,13 @@ for (const uncertain of [false, true])
                   proof: undoProof,
                   undoOf: reviewProof,
                   expiresInMs: 120000,
-                  episodes: episodes
-                    .slice(0, 2)
-                    .map((e) => ({
-                      seasonNumber: e.seasonNumber,
-                      episodeNumber: e.episodeNumber,
-                      before: true,
-                      after: false,
-                      hasFile: e.hasFile,
-                    })),
+                  episodes: episodes.slice(0, 2).map((e) => ({
+                    seasonNumber: e.seasonNumber,
+                    episodeNumber: e.episodeNumber,
+                    before: true,
+                    after: false,
+                    hasFile: e.hasFile,
+                  })),
                   includeSpecials: true,
                   seriesActivationRequested: false,
                   searchRequested: false,
