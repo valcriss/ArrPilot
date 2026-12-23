@@ -11,6 +11,7 @@ type OpenRequest = Readonly<{
   targetedSearch?: true;
   supervisionRead?: true;
   mediaSearch?: true;
+  mediaAdd?: true;
   sources: readonly string[];
 }>;
 type Decision =
@@ -24,6 +25,7 @@ type Decision =
       targetedSearch?: true | undefined;
       supervisionRead?: true | undefined;
       mediaSearch?: true | undefined;
+      mediaAdd?: true | undefined;
     };
 type Entry = OpenRequest & {
   handle: string;
@@ -38,6 +40,9 @@ type ConsentOptions = {
   readScope: (owner: string) => Promise<ReadonlySet<string> | null>;
   readTargetedScope?: (owner: string) => Promise<ReadonlySet<string> | null>;
   readMediaSearchScope?: (owner: string) => Promise<ReadonlySet<string> | null>;
+  readMediaAdditionScope?: (
+    owner: string,
+  ) => Promise<ReadonlySet<string> | null>;
   now?: () => number;
 };
 
@@ -45,6 +50,7 @@ function createConsentRequests({
   readScope,
   readTargetedScope,
   readMediaSearchScope,
+  readMediaAdditionScope,
   now = Date.now,
 }: ConsentOptions) {
   const handles = new Map<string, Entry>();
@@ -73,6 +79,8 @@ function createConsentRequests({
       providers.has(input.providerRequest) ||
       !/^[A-Za-z0-9_-]{1,128}$/u.test(input.providerRequest) ||
       !input.accountId ||
+      (input.mediaAdd === true &&
+        (!input.mediaSearch || !readMediaAdditionScope)) ||
       (input.mediaSearch === true &&
         (!readMediaSearchScope ||
           input.supervisionRead === true ||
@@ -118,11 +126,13 @@ function createConsentRequests({
   async function preview(accountId: string, handle: string) {
     const entry = current(handle, accountId);
     if (entry?.phase !== "pending") return null;
-    const allowed = await (entry.mediaSearch === true
-      ? readMediaSearchScope?.(accountId)
-      : entry.targetedSearch === true
-        ? readTargetedScope?.(accountId)
-        : readScope(accountId));
+    const allowed = await (entry.mediaAdd === true
+      ? readMediaAdditionScope?.(accountId)
+      : entry.mediaSearch === true
+        ? readMediaSearchScope?.(accountId)
+        : entry.targetedSearch === true
+          ? readTargetedScope?.(accountId)
+          : readScope(accountId));
     if (
       !allowed ||
       current(handle, accountId) !== entry ||
@@ -132,17 +142,19 @@ function createConsentRequests({
     return {
       client: entry.client,
       scope:
-        entry.mediaSearch === true
-          ? ("library:read media:search" as const)
-          : entry.supervisionRead === true
-            ? ("library:read supervision:read" as const)
-            : entry.targetedSearch === true
-              ? ("downloads:write library:read preferences:read releases:search" as const)
-              : entry.preferencesWrite === true
-                ? ("library:read preferences:read preferences:write" as const)
-                : entry.preferencesRead === true
-                  ? ("library:read preferences:read" as const)
-                  : ("library:read" as const),
+        entry.mediaAdd === true
+          ? ("library:read media:add media:search" as const)
+          : entry.mediaSearch === true
+            ? ("library:read media:search" as const)
+            : entry.supervisionRead === true
+              ? ("library:read supervision:read" as const)
+              : entry.targetedSearch === true
+                ? ("downloads:write library:read preferences:read releases:search" as const)
+                : entry.preferencesWrite === true
+                  ? ("library:read preferences:read preferences:write" as const)
+                  : entry.preferencesRead === true
+                    ? ("library:read preferences:read" as const)
+                    : ("library:read" as const),
       ...(entry.renewalAvailable === true
         ? { renewalAvailable: true as const }
         : {}),
@@ -172,6 +184,7 @@ function createConsentRequests({
         (request.supervisionRead === true) !==
           (entry.supervisionRead === true) ||
         (request.mediaSearch === true) !== (entry.mediaSearch === true) ||
+        (request.mediaAdd === true) !== (entry.mediaAdd === true) ||
         ((entry.preferencesWrite === true ||
           entry.targetedSearch === true ||
           entry.supervisionRead === true ||
@@ -190,11 +203,13 @@ function createConsentRequests({
       return false;
     entry.phase = "checking";
     try {
-      const allowed = await (entry.mediaSearch === true
-        ? readMediaSearchScope?.(accountId)
-        : entry.targetedSearch === true
-          ? readTargetedScope?.(accountId)
-          : readScope(accountId));
+      const allowed = await (entry.mediaAdd === true
+        ? readMediaAdditionScope?.(accountId)
+        : entry.mediaSearch === true
+          ? readMediaSearchScope?.(accountId)
+          : entry.targetedSearch === true
+            ? readTargetedScope?.(accountId)
+            : readScope(accountId));
       if (
         !allowed ||
         !(await stillOwner()) ||
@@ -215,6 +230,7 @@ function createConsentRequests({
               ...(entry.mediaSearch === true
                 ? { mediaSearch: true as const }
                 : {}),
+              ...(entry.mediaAdd === true ? { mediaAdd: true as const } : {}),
               ...(entry.supervisionRead === true
                 ? { supervisionRead: true as const }
                 : {}),
@@ -257,9 +273,11 @@ function createConsentRequests({
     // Keep an exhausted request reserved until the short expiry.
     if (value.kind === "deny") return { decision: value };
     try {
-      const currentScope = await (entry.mediaSearch === true
-        ? readMediaSearchScope?.(entry.accountId)
-        : readScope(entry.accountId));
+      const currentScope = await (entry.mediaAdd === true
+        ? readMediaAdditionScope?.(entry.accountId)
+        : entry.mediaSearch === true
+          ? readMediaSearchScope?.(entry.accountId)
+          : readScope(entry.accountId));
       if (
         currentScope &&
         value.sources.every((id) => currentScope.has(id)) &&
@@ -285,7 +303,8 @@ export function createLocalFixtureConsentRequests(options: ConsentOptions) {
       input.preferencesWrite === true ||
       input.targetedSearch === true ||
       input.supervisionRead === true ||
-      input.mediaSearch === true
+      input.mediaSearch === true ||
+      input.mediaAdd === true
         ? null
         : open(input),
     preview,
@@ -305,6 +324,7 @@ export function createLocalPrivateWebConsentRequests(
     enableTargetedSearch?: boolean;
     enableSupervision?: boolean;
     enableMediaSearch?: boolean;
+    enableMediaAdd?: boolean;
   },
 ) {
   const { open, preview, decide, take } = createConsentRequests(options);
@@ -316,7 +336,8 @@ export function createLocalPrivateWebConsentRequests(
       (input.preferencesWrite === true && !options.enablePreferenceWrite) ||
       (input.targetedSearch === true && !options.enableTargetedSearch) ||
       (input.supervisionRead === true && !options.enableSupervision) ||
-      (input.mediaSearch === true && !options.enableMediaSearch)
+      (input.mediaSearch === true && !options.enableMediaSearch) ||
+      (input.mediaAdd === true && !options.enableMediaAdd)
         ? null
         : open({ ...input, renewalAvailable: false }),
     preview,
@@ -355,6 +376,9 @@ export function createLocalPrivateWebConsentRequests(
           : {}),
         ...(result.decision.mediaSearch === true && result.sessionDigest
           ? { mediaSearch: true as const, sessionDigest: result.sessionDigest }
+          : {}),
+        ...(result.decision.mediaAdd === true && result.sessionDigest
+          ? { mediaAdd: true as const, sessionDigest: result.sessionDigest }
           : {}),
         ...(result.decision.supervisionRead === true && result.sessionDigest
           ? {

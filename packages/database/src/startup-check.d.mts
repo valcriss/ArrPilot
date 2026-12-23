@@ -1,3 +1,11 @@
+export type ActiveMovieAdditionBinding = Readonly<{
+  id: string;
+  kind: "radarr";
+  baseUrl: string;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+}>;
 export type MovieAdditionReceipt = {
   operationId: string;
   source: string | null;
@@ -93,6 +101,7 @@ export type ActiveArrSource = Readonly<{
   name: string;
   version: string;
   state: "active-read-only" | "active-targeted-search";
+  movieAdditionEnabled?: true;
 }>;
 export type PrivateArrDraftBinding = Readonly<{
   id: string;
@@ -428,6 +437,33 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         writeEpoch: unknown,
       ) => Promise<Buffer | null>;
 
+      readonly readActiveMovieAdditionBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveMovieAdditionBinding | null>;
+      readonly readActiveMovieAdditionKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
       readonly readSchedulerReceipt: (
         operationId: string,
       ) => Promise<
@@ -809,6 +845,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       readonly runArrMovieAdditionLedger: (
         actor: unknown,
         action:
+          | "access"
           | "grant"
           | "revoke"
           | "reserve"
@@ -820,6 +857,14 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         value: unknown,
         token: unknown,
       ) => Promise<
+        | {
+            state: "access";
+            enabled: boolean;
+            activationId: string;
+            revision: string;
+            writeEpoch: string | null;
+            writeHeld: boolean;
+          }
         | {
             state:
               | "invalid"

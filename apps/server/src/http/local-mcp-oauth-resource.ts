@@ -40,6 +40,7 @@ export function createLocalMcpOAuthResource({
   enableTargetedSearch = false,
   enableSupervision = false,
   enableMediaSearch = false,
+  enableMediaAdd = false,
   read,
 }: {
   resourceOrigin: string;
@@ -51,6 +52,7 @@ export function createLocalMcpOAuthResource({
   enableTargetedSearch?: boolean;
   enableSupervision?: boolean;
   enableMediaSearch?: boolean;
+  enableMediaAdd?: boolean;
   read: (request: Request, auth: AuthInfo) => Promise<Response>;
 }) {
   const expectedOrigin = loopbackOrigin(resourceOrigin);
@@ -80,6 +82,7 @@ export function createLocalMcpOAuthResource({
         : []),
       ...(enableSupervision ? ["supervision:read"] : []),
       ...(enableMediaSearch ? ["media:search"] : []),
+      ...(enableMediaSearch && enableMediaAdd ? ["media:add"] : []),
     ],
     resourceName,
   });
@@ -103,7 +106,10 @@ export function createLocalMcpOAuthResource({
     expectedResource: resource,
     resourceMetadataUrl: resourceMetadata.href,
   });
-  return async (request: Request): Promise<Response> => {
+  return async (
+    request: Request,
+    onAuthorized?: (auth: AuthInfo) => void,
+  ): Promise<Response> => {
     const url = new URL(request.url);
     const origin = request.headers.get("origin");
     if (url.origin !== expectedOrigin || (origin && origin !== expectedOrigin))
@@ -121,6 +127,7 @@ export function createLocalMcpOAuthResource({
         ? new Request(resource.href)
         : request,
     );
+    if (!(authorized instanceof Response)) onAuthorized?.(authorized);
     const result =
       authorized instanceof Response
         ? authorized

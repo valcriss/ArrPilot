@@ -12,6 +12,7 @@ export type LocalFixtureReadConsent = Readonly<{
   targetedSearch?: true;
   supervisionRead?: true;
   mediaSearch?: true;
+  mediaAdd?: true;
   sources: readonly string[];
 }>;
 
@@ -20,6 +21,7 @@ function verifiedBinding(auth: AuthInfo) {
   const consentId = auth.extra?.["consentId"];
   const supervision = auth.scopes.includes("supervision:read");
   const mediaSearch = auth.scopes.includes("media:search");
+  const mediaAdd = auth.scopes.includes("media:add");
   const targeted =
     auth.scopes.includes("releases:search") &&
     auth.scopes.includes("downloads:write");
@@ -33,6 +35,7 @@ function verifiedBinding(auth: AuthInfo) {
     !auth.scopes.includes("library:read") ||
     auth.scopes.includes("releases:search") !==
       auth.scopes.includes("downloads:write") ||
+    (mediaAdd && !mediaSearch) ||
     (mediaSearch &&
       (supervision ||
         targeted ||
@@ -54,7 +57,8 @@ function verifiedBinding(auth: AuthInfo) {
         Number(auth.scopes.includes("preferences:write")) +
         (targeted ? 2 : 0) +
         Number(supervision) +
-        Number(mediaSearch)
+        Number(mediaSearch) +
+        Number(mediaAdd)
   )
     return null;
   return {
@@ -66,6 +70,7 @@ function verifiedBinding(auth: AuthInfo) {
     targetedSearch: targeted,
     supervisionRead: supervision,
     mediaSearch,
+    mediaAdd,
   };
 }
 
@@ -101,6 +106,7 @@ export function createLocalMcpOAuthReadBinding({
           current.targetedSearch !== binding.targetedSearch ||
           current.supervisionRead !== binding.supervisionRead ||
           current.mediaSearch !== binding.mediaSearch ||
+          current.mediaAdd !== binding.mediaAdd ||
           fresh?.token !== auth.token ||
           fresh.expiresAt !== auth.expiresAt ||
           fresh.resource?.href !== auth.resource?.href
@@ -116,6 +122,7 @@ export function createLocalMcpOAuthReadBinding({
           (consent.targetedSearch === true) !== binding.targetedSearch ||
           (consent.supervisionRead === true) !== binding.supervisionRead ||
           (consent.mediaSearch === true) !== binding.mediaSearch ||
+          (consent.mediaAdd === true) !== binding.mediaAdd ||
           consent.sources.length > 32 ||
           !consent.sources.every((id) => demoSourceIdPattern.test(id))
         )

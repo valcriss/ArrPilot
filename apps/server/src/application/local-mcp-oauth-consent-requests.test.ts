@@ -356,3 +356,51 @@ test("media search consent selects only the current Radarr scope and cannot be w
   eligible = new Set(["radarr-demo"]);
   expect(await mgr.take(input.providerRequest)).toBeNull();
 });
+
+test("movie addition cannot be approved by a metadata-only checkbox or stale grant", async () => {
+  let eligible = new Set(["radarr-demo"]);
+  const mgr = createLocalPrivateWebConsentRequests({
+    readScope: async () => new Set(input.sources),
+    enableMediaSearch: true,
+    enableMediaAdd: true,
+    readMediaSearchScope: async () => new Set(["radarr-demo"]),
+    readMediaAdditionScope: async () => eligible,
+  });
+  expect(mgr.open({ ...input, mediaAdd: true })).toBeNull();
+  const handle = mgr.open({ ...input, mediaSearch: true, mediaAdd: true })!;
+  expect(await mgr.preview("owner", handle)).toMatchObject({
+    scope: "library:read media:add media:search",
+    sources: ["radarr-demo"],
+  });
+  const guard = async () => true,
+    digest = () => new Uint8Array(32).fill(7);
+  const approve = {
+    kind: "approve" as const,
+    sources: ["radarr-demo"],
+    mediaSearch: true as const,
+  };
+  expect(
+    await mgr.decideBound("owner", handle, approve, guard, guard, digest),
+  ).toBe(false);
+  expect(
+    await mgr.decideBound(
+      "owner",
+      handle,
+      { ...approve, mediaAdd: true },
+      guard,
+      guard,
+    ),
+  ).toBe(false);
+  expect(
+    await mgr.decideBound(
+      "owner",
+      handle,
+      { ...approve, mediaAdd: true },
+      guard,
+      guard,
+      digest,
+    ),
+  ).toBe(true);
+  eligible = new Set();
+  expect(await mgr.take(input.providerRequest)).toEqual({ kind: "deny" });
+});

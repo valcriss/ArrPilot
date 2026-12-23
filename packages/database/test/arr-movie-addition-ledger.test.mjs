@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Buffer } from "node:buffer";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -70,7 +71,7 @@ async function fixture(t) {
       "https://fixture.invalid",
       envelope.seal(Buffer.from("fictional-key"), {
         purpose: "arr-api-key",
-        ownerId: source,
+        ownerId: "arrpilot-instance",
         recordId: source,
       }),
       "127.0.0.1",
@@ -116,6 +117,33 @@ async function fixture(t) {
     sql,
     call: (action, value, a = owner, d = token) =>
       lease.runArrMovieAdditionLedger(a, action, value, d),
+    binding: (
+      a = owner,
+      d = token,
+      digest = createHash("sha256").update("fictional-key").digest(),
+    ) =>
+      lease.readActiveMovieAdditionBinding(
+        a,
+        source,
+        "https://fixture.invalid",
+        "127.0.0.1",
+        digest,
+        d,
+        envelope.open,
+      ),
+    key: (b, a = owner, d = token) =>
+      lease.readActiveMovieAdditionKey(
+        a,
+        source,
+        "https://fixture.invalid",
+        "127.0.0.1",
+        createHash("sha256").update("fictional-key").digest(),
+        d,
+        envelope.open,
+        b.revision,
+        b.activationId,
+        b.writeEpoch,
+      ),
     async reopen() {
       await lease.release();
       lease = await acquireStartupDatabase(file);
@@ -126,16 +154,47 @@ async function fixture(t) {
     },
   };
 }
+async function grantArgs(f, a = owner, d = token) {
+  const access = await f.call("access", { source }, a, d);
+  assert.equal(access.state, "access");
+  return {
+    source,
+    activationId: access.activationId,
+    revision: access.revision,
+    expectedEpoch: access.writeEpoch,
+  };
+}
 test("explicit independent TMDB grants, exact durable receipts and single native admission; revocation forbids retry", async (t) => {
   const f = await fixture(t);
   assert.equal((await f.call("reserve", baseIntent)).state, "denied");
-  const g = await f.call("grant", { source, activationId: active });
-  assert.equal(g.state, "granted");
-  const i = { ...baseIntent, writeEpoch: g.writeEpoch };
+  assert.equal(await f.binding(), null);
+  const args = await grantArgs(f);
   assert.equal(
-    (await f.call("grant", { source, activationId: active })).state,
-    "replayed",
+    (await f.call("grant", { ...args, revision: "f".repeat(64) })).state,
+    "denied",
   );
+  const g = await f.call("grant", args);
+  assert.equal(g.state, "granted");
+  const binding = await f.binding();
+  assert.equal(binding.activationId, active);
+  assert.equal(binding.writeEpoch, g.writeEpoch);
+  assert.equal(binding.revision, args.revision);
+  assert.equal(await f.binding(other, otherToken), null);
+  assert.equal(await f.binding(owner, Buffer.alloc(32)), null);
+  assert.equal(await f.binding(owner, token, Buffer.alloc(32)), null);
+  assert.equal(
+    await f.key({
+      ...binding,
+      writeEpoch: "00000000-0000-4000-8000-000000000000",
+    }),
+    null,
+  );
+  const key = await f.key(binding);
+  assert.equal(key.toString(), "fictional-key");
+  key.fill(0);
+
+  const i = { ...baseIntent, writeEpoch: g.writeEpoch };
+  assert.equal((await f.call("grant", args)).state, "denied");
   assert.deepEqual(
     f.sql(
       (db) =>
@@ -163,7 +222,7 @@ test("explicit independent TMDB grants, exact durable receipts and single native
   assert.equal((await f.call("reserve", i)).state, "replayed");
   const g2 = await f.call(
     "grant",
-    { source, activationId: active },
+    await grantArgs(f, other, otherToken),
     other,
     otherToken,
   );
@@ -191,7 +250,19 @@ test("explicit independent TMDB grants, exact durable receipts and single native
     f.call("admit", { intent: i, claimId }),
   ]);
   assert.equal(admissions.filter((x) => x.state === "admitted").length, 1);
-  assert.equal((await f.call("revoke", { source })).state, "revoked");
+  const revokeArgs = await grantArgs(f);
+  assert.equal(
+    (
+      await f.call("revoke", {
+        ...revokeArgs,
+        expectedEpoch: "00000000-0000-4000-8000-000000000000",
+      })
+    ).state,
+    "denied",
+  );
+  assert.equal((await f.call("revoke", revokeArgs)).state, "revoked");
+  assert.equal(await f.key(binding), null);
+  assert.equal(await f.binding(), null);
   assert.equal(
     (
       await f.call("settle", {
@@ -216,7 +287,7 @@ test("explicit independent TMDB grants, exact durable receipts and single native
       native_movie_id: null,
     },
   );
-  const g3 = await f.call("grant", { source, activationId: active });
+  const g3 = await f.call("grant", await grantArgs(f));
   assert.notEqual(g3.writeEpoch, g.writeEpoch);
   assert.equal(
     (
@@ -309,7 +380,7 @@ test("explicit independent TMDB grants, exact durable receipts and single native
 });
 test("verified 201 evidence can settle once, but no second movie or download is claimed", async (t) => {
   const f = await fixture(t),
-    g = await f.call("grant", { source, activationId: active }),
+    g = await f.call("grant", await grantArgs(f)),
     i = { ...baseIntent, writeEpoch: g.writeEpoch, mode: "automatic-search" };
   assert.equal((await f.call("reserve", i)).state, "reserved");
   const c = await f.call("claim", i);

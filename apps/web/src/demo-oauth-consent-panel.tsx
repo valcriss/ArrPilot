@@ -20,6 +20,7 @@ type Preview = {
   targetedSearch: boolean;
   supervisionRead: boolean;
   mediaSearch: boolean;
+  mediaAdd: boolean;
 };
 
 export function readDemoOAuthConsentHandle(): string | null {
@@ -39,6 +40,7 @@ function readPreview(input: unknown): Preview {
     (input.scope !== "library:read" &&
       input.scope !== "library:read supervision:read" &&
       input.scope !== "library:read media:search" &&
+      input.scope !== "library:read media:add media:search" &&
       input.scope !== "library:read preferences:read" &&
       input.scope !== "library:read preferences:read preferences:write" &&
       input.scope !==
@@ -62,9 +64,13 @@ function readPreview(input: unknown): Preview {
     preferencesRead:
       input.scope !== "library:read" &&
       input.scope !== "library:read supervision:read" &&
-      input.scope !== "library:read media:search",
+      input.scope !== "library:read media:search" &&
+      input.scope !== "library:read media:add media:search",
     supervisionRead: input.scope === "library:read supervision:read",
-    mediaSearch: input.scope === "library:read media:search",
+    mediaSearch:
+      input.scope === "library:read media:search" ||
+      input.scope === "library:read media:add media:search",
+    mediaAdd: input.scope === "library:read media:add media:search",
     preferencesWrite:
       input.scope === "library:read preferences:read preferences:write",
     targetedSearch:
@@ -92,6 +98,7 @@ export function DemoOAuthConsentPanel({
   const [targetedSearch, setTargetedSearch] = useState(false);
   const [supervisionRead, setSupervisionRead] = useState(false);
   const [mediaSearch, setMediaSearch] = useState(false);
+  const [mediaAdd, setMediaAdd] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [state, setState] = useState<
     "loading" | "ready" | "approved" | "denied" | "error"
@@ -125,6 +132,7 @@ export function DemoOAuthConsentPanel({
           setTargetedSearch(false);
           setSupervisionRead(false);
           setMediaSearch(false);
+          setMediaAdd(false);
           setPreview(data);
           setState("ready");
         }
@@ -152,7 +160,8 @@ export function DemoOAuthConsentPanel({
           (preview.preferencesWrite && !preferencesWrite) ||
           (preview.targetedSearch && !targetedSearch) ||
           (preview.supervisionRead && !supervisionRead) ||
-          (preview.mediaSearch && !mediaSearch)))
+          (preview.mediaSearch && !mediaSearch) ||
+          (preview.mediaAdd && !mediaAdd)))
     )
       return;
     const controller = new AbortController();
@@ -179,6 +188,7 @@ export function DemoOAuthConsentPanel({
               ...(preview.mediaSearch && mediaSearch
                 ? { mediaSearch: true }
                 : {}),
+              ...(preview.mediaAdd && mediaAdd ? { mediaAdd: true } : {}),
               ...(preview.supervisionRead && supervisionRead
                 ? { supervisionRead: true }
                 : {}),
@@ -221,15 +231,17 @@ export function DemoOAuthConsentPanel({
           <p>
             {t(
               privateCatalogue
-                ? preview?.mediaSearch
-                  ? "privateMediaSearchNote"
-                  : preview?.supervisionRead
-                    ? "privateSupervisionNote"
-                    : preview?.targetedSearch
-                      ? "privateConsentTargetedSearchNote"
-                      : preview?.preferencesWrite
-                        ? "privateConsentWriteNote"
-                        : "privateConsentNote"
+                ? preview?.mediaAdd
+                  ? "privateMediaAddNote"
+                  : preview?.mediaSearch
+                    ? "privateMediaSearchNote"
+                    : preview?.supervisionRead
+                      ? "privateSupervisionNote"
+                      : preview?.targetedSearch
+                        ? "privateConsentTargetedSearchNote"
+                        : preview?.preferencesWrite
+                          ? "privateConsentWriteNote"
+                          : "privateConsentNote"
                 : "demoConsentNote",
             )}
           </p>
@@ -332,6 +344,18 @@ export function DemoOAuthConsentPanel({
               </label>
             </p>
           )}
+          {preview.mediaAdd && (
+            <p>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={mediaAdd}
+                  onChange={(event) => setMediaAdd(event.target.checked)}
+                />{" "}
+                {t("privateMediaAddConsent")}
+              </label>
+            </p>
+          )}
           {preview.supervisionRead && (
             <p>
               <label>
@@ -365,7 +389,8 @@ export function DemoOAuthConsentPanel({
                 (preview.preferencesWrite && !preferencesWrite) ||
                 (preview.targetedSearch && !targetedSearch) ||
                 (preview.supervisionRead && !supervisionRead) ||
-                (preview.mediaSearch && !mediaSearch)
+                (preview.mediaSearch && !mediaSearch) ||
+                (preview.mediaAdd && !mediaAdd)
               }
               onClick={() => decide("approve")}
             >

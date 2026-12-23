@@ -1,4 +1,12 @@
 import {
+  movieAdditionPrepareQuery,
+  movieAdditionConfirmQuery,
+  movieAdditionReceiptQuery,
+  movieAdditionReviewOutput,
+  movieAdditionExecutionOutput,
+  movieAdditionReceiptOutput,
+} from "../application/active-movie-addition-execution.js";
+import {
   privateRadarrMoviePreparationInput,
   privateRadarrMoviePreparationOutput,
 } from "../application/private-radarr-movie-preparation.js";
@@ -293,6 +301,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readReleases?: ReadReleases;
   readRadarrLookup?: PrivateCatalogue["readRadarrLookup"];
   readRadarrMoviePreparation?: PrivateCatalogue["readRadarrMoviePreparation"];
+  prepareMovieAddition?: PrivateCatalogue["prepareMovieAddition"];
+  executeMovieAddition?: PrivateCatalogue["executeMovieAddition"];
+  readMovieAdditionReceipt?: PrivateCatalogue["readMovieAdditionReceipt"];
   readQueuePair?: ReadQueuePair;
   readPersonalPreference?: ReturnType<
     typeof createLocalMcpPersonalPreferenceReader
@@ -1877,9 +1888,17 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       const lookup = options.readRadarrLookup;
+      const mediaAdd =
+        !!authInfo &&
+        authInfo.scopes.length === 3 &&
+        authInfo.scopes.includes("library:read") &&
+        authInfo.scopes.includes("media:search") &&
+        authInfo.scopes.includes("media:add");
+
       if (
         lookup &&
-        authInfo?.scopes.length === 2 &&
+        authInfo &&
+        (authInfo.scopes.length === 2 || mediaAdd) &&
         authInfo.scopes.includes("media:search") &&
         authInfo.scopes.includes("library:read")
       )
@@ -1933,7 +1952,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       if (
         preparation &&
         lookup &&
-        authInfo?.scopes.length === 2 &&
+        authInfo &&
+        (authInfo.scopes.length === 2 || mediaAdd) &&
         authInfo.scopes.includes("media:search") &&
         authInfo.scopes.includes("library:read")
       )
@@ -1985,6 +2005,141 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+      if (
+        mediaAdd &&
+        authInfo &&
+        options.prepareMovieAddition &&
+        options.executeMovieAddition &&
+        options.readMovieAdditionReceipt
+      ) {
+        const auth = authInfo;
+        server.registerTool(
+          "review_movie_addition",
+          {
+            description:
+              "Request a short-lived review for one exact selected TMDB film and explicit profileId, folderId, tagIds, minimumAvailability and mode. Requires separate media:add consent and active source grant. Radarr may consult external metadata. Shows exact settings and opaque proof. It makes no persistent command or native write. Present the complete result and obtain the user's explicit confirmation before calling add_movie with the proof. A prior consultative prepare_movie_addition response does not approve an addition.",
+            inputSchema: movieAdditionPrepareQuery,
+            outputSchema: movieAdditionReviewOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = movieAdditionReviewOutput.safeParse(
+              await options.prepareMovieAddition!(auth, input, signal),
+            );
+            if (
+              !r.success ||
+              signal.aborted ||
+              r.data.state !== "movie-addition-review" ||
+              r.data.source !== input.source ||
+              r.data.tmdbId !== input.tmdbId
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Addition review unavailable or not authorized.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(r.data) }],
+              structuredContent: r.data,
+            };
+          },
+        );
+        server.registerTool(
+          "add_movie",
+          {
+            description:
+              "ONLY after the user explicitly confirms this exact review, submit the unchanged source and one-use proof returned by review_movie_addition. Adds the film to the selected Radarr source; monitored/search modes may lead to downloads. Fresh binding, exact TMDB duplicate and current settings are checked again. A previously confirmed or ambiguous outcome is not automatically retried. A registered film or search requested is not proof of download or import. No implicit profile changes, deletion or alternative source.",
+            inputSchema: movieAdditionConfirmQuery,
+            outputSchema: movieAdditionExecutionOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(70000),
+            ]);
+            const r = movieAdditionExecutionOutput.safeParse(
+              await options.executeMovieAddition!(auth, input, signal),
+            );
+            if (
+              !r.success ||
+              signal.aborted ||
+              (r.data.state === "journal-result" &&
+                "receipt" in r.data.result &&
+                (r.data.result.receipt.source !== input.source ||
+                  r.data.result.receipt.operationId !== input.proof))
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Addition outcome unconfirmed. Read receipt; never retry automatically.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(r.data) }],
+              structuredContent: r.data,
+            };
+          },
+        );
+        server.registerTool(
+          "get_movie_addition_receipt",
+          {
+            description:
+              "Read the owner-only recorded receipt for the exact source and operation ID (the review proof). Does not contact Radarr or resend a command. An unavailable receipt does not prove absence; unknown may require reconciliation. Download is not verified.",
+            inputSchema: movieAdditionReceiptQuery,
+            outputSchema: movieAdditionReceiptOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(10000),
+            ]);
+            const r = movieAdditionReceiptOutput.safeParse(
+              await options.readMovieAdditionReceipt!(auth, input, signal),
+            );
+            if (
+              !r.success ||
+              signal.aborted ||
+              r.data.state !== "movie-addition-receipt" ||
+              r.data.receipt.operationId !== input.operationId ||
+              r.data.receipt.source !== input.source
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Receipt not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(r.data) }],
+              structuredContent: r.data,
+            };
+          },
+        );
+      }
       const readReleases = options.readReleases;
       if (readReleases)
         server.registerTool(
@@ -2047,6 +2202,10 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       enablePreferences: options.readPersonalPreference !== undefined,
       enableSupervision: options.readSystemHealth !== undefined,
       enableMediaSearch: options.readRadarrLookup !== undefined,
+      enableMediaAdd:
+        options.prepareMovieAddition !== undefined &&
+        options.executeMovieAddition !== undefined &&
+        options.readMovieAdditionReceipt !== undefined,
       enablePreferenceWrite:
         options.writePersonalPreference !== undefined &&
         options.readPersonalPreference !== undefined,

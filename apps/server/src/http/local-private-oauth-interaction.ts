@@ -8,6 +8,7 @@ import {
   localPrivateTargetedSearchScope,
   localPrivateSupervisionScope,
   localPrivateMediaSearchScope,
+  localPrivateMediaAddScope,
   parsePrivateOAuthScope,
 } from "../application/local-private-oauth-provider.js";
 
@@ -61,6 +62,7 @@ export function createLocalPrivateOAuthInteraction({
   enableTargetedSearch = false,
   enableSupervision = false,
   enableMediaSearch = false,
+  enableMediaAdd = false,
 }: {
   provider: Provider;
   accountId: string;
@@ -77,6 +79,7 @@ export function createLocalPrivateOAuthInteraction({
   enableTargetedSearch?: boolean;
   enableSupervision?: boolean;
   enableMediaSearch?: boolean;
+  enableMediaAdd?: boolean;
 }) {
   const handles = new Map<string, { handle: string; expiresAt: number }>();
   const sources = [...sourceIds];
@@ -92,6 +95,7 @@ export function createLocalPrivateOAuthInteraction({
       enableTargetedSearch,
       enableSupervision,
       enableMediaSearch,
+      enableMediaAdd,
     );
     if (
       req.method !== "GET" ||
@@ -132,8 +136,12 @@ export function createLocalPrivateOAuthInteraction({
               accountId,
               client: clientId,
               sources,
-              ...(scope === localPrivateMediaSearchScope
+              ...(scope === localPrivateMediaSearchScope ||
+              scope === localPrivateMediaAddScope
                 ? { mediaSearch: true as const }
+                : {}),
+              ...(scope === localPrivateMediaAddScope
+                ? { mediaAdd: true as const }
                 : {}),
               ...(scope === localPrivateSupervisionScope
                 ? { supervisionRead: true as const }
@@ -146,7 +154,8 @@ export function createLocalPrivateOAuthInteraction({
                 : {}),
               ...(scope !== localPrivateOAuthScope &&
               scope !== localPrivateSupervisionScope &&
-              scope !== localPrivateMediaSearchScope
+              scope !== localPrivateMediaSearchScope &&
+              scope !== localPrivateMediaAddScope
                 ? { preferencesRead: true as const }
                 : {}),
             })
@@ -167,7 +176,8 @@ export function createLocalPrivateOAuthInteraction({
       (decision.preferencesRead === true) !==
         (scope !== localPrivateOAuthScope &&
           scope !== localPrivateSupervisionScope &&
-          scope !== localPrivateMediaSearchScope) ||
+          scope !== localPrivateMediaSearchScope &&
+          scope !== localPrivateMediaAddScope) ||
       (decision.preferencesWrite === true) !==
         (scope === localPrivatePreferenceWriteScope) ||
       (decision.targetedSearch === true) !==
@@ -175,7 +185,9 @@ export function createLocalPrivateOAuthInteraction({
       (decision.supervisionRead === true) !==
         (scope === localPrivateSupervisionScope) ||
       (decision.mediaSearch === true) !==
-        (scope === localPrivateMediaSearchScope)
+        (scope === localPrivateMediaSearchScope ||
+          scope === localPrivateMediaAddScope) ||
+      (decision.mediaAdd === true) !== (scope === localPrivateMediaAddScope)
     ) {
       await provider.interactionFinished(
         req,

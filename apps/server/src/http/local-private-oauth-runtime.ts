@@ -91,6 +91,9 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readRadarrMoviePreparation?: NonNullable<
     Endpoint["readRadarrMoviePreparation"]
   >;
+  prepareMovieAddition?: NonNullable<Endpoint["prepareMovieAddition"]>;
+  executeMovieAddition?: NonNullable<Endpoint["executeMovieAddition"]>;
+  readMovieAdditionReceipt?: NonNullable<Endpoint["readMovieAdditionReceipt"]>;
   readQueuePair?: NonNullable<Endpoint["readQueuePair"]>;
   readPersonalPreference?: NonNullable<Endpoint["readPersonalPreference"]>;
   writePersonalPreference?: NonNullable<Endpoint["writePersonalPreference"]>;
@@ -128,6 +131,9 @@ export async function startLocalPrivateOAuthRuntime(
     proxy &&
     (options.readRadarrLookup ||
       options.readRadarrMoviePreparation ||
+      options.prepareMovieAddition ||
+      options.executeMovieAddition ||
+      options.readMovieAdditionReceipt ||
       options.readSystemHealth ||
       options.readMcpStatistics ||
       options.recordToolObservation ||
@@ -143,6 +149,22 @@ export async function startLocalPrivateOAuthRuntime(
   const enableTargetedSearch = options.executeTargetedSearch !== undefined;
   const enableSupervision = options.readSystemHealth !== undefined;
   const enableMediaSearch = options.readRadarrLookup !== undefined;
+  const enableMediaAdd = !!(
+    options.prepareMovieAddition &&
+    options.executeMovieAddition &&
+    options.readMovieAdditionReceipt
+  );
+  if (
+    (options.prepareMovieAddition ||
+      options.executeMovieAddition ||
+      options.readMovieAdditionReceipt) &&
+    (!enableMediaAdd ||
+      !enableMediaSearch ||
+      !options.readRadarrMoviePreparation)
+  )
+    throw Error(
+      "Movie addition requires complete independent capability and metadata scope",
+    );
   if (options.readRadarrMoviePreparation && !enableMediaSearch)
     throw Error("Movie preparation requires separate media search scope");
   if (options.readMcpStatistics && !enableSupervision)
@@ -305,6 +327,13 @@ export async function startLocalPrivateOAuthRuntime(
                     options.readRadarrMoviePreparation,
                 }
               : {}),
+            ...(enableMediaAdd
+              ? {
+                  prepareMovieAddition: options.prepareMovieAddition!,
+                  executeMovieAddition: options.executeMovieAddition!,
+                  readMovieAdditionReceipt: options.readMovieAdditionReceipt!,
+                }
+              : {}),
             ...(options.readMcpStatistics
               ? { readMcpStatistics: options.readMcpStatistics }
               : {}),
@@ -345,6 +374,7 @@ export async function startLocalPrivateOAuthRuntime(
         enableTargetedSearch,
         enableSupervision,
         enableMediaSearch,
+        enableMediaAdd,
       },
       proxy ? "https:" : "http:",
     );
@@ -359,6 +389,7 @@ export async function startLocalPrivateOAuthRuntime(
       enableTargetedSearch,
       enableSupervision,
       enableMediaSearch,
+      enableMediaAdd,
     });
     readToken = createLocalPrivateOAuthTokenReader({
       resource,
@@ -370,6 +401,7 @@ export async function startLocalPrivateOAuthRuntime(
       enableTargetedSearch,
       enableSupervision,
       enableMediaSearch,
+      enableMediaAdd,
     });
     return Object.freeze({
       issuer: issuerOrigin,

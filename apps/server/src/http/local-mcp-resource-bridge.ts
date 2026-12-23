@@ -86,13 +86,40 @@ export async function serveLocalMcpResource(
     const method = request.method ?? "GET";
     if ((method === "GET" || method === "HEAD") && size > 0) return reply(400);
     if (signal.signal.aborted) return;
+    const payload = size ? new Uint8Array(Buffer.concat(chunks)) : undefined;
     const result = await endpoint.fetch(
       new Request(new URL(path, origin), {
         method,
         headers,
-        ...(size ? { body: new Uint8Array(Buffer.concat(chunks)) } : {}),
+        ...(payload ? { body: payload } : {}),
         signal: signal.signal,
       }),
+      (auth) => {
+        // Only a fully authenticated direct local media:add tool call may
+        // outlive the default eight-second idle socket deadline. The body
+        // was already bounded; native execution has its own 70s deadline.
+        if (
+          transport !== "direct-loopback" ||
+          method !== "POST" ||
+          path !== "/mcp" ||
+          !payload ||
+          [...auth.scopes].sort().join(" ") !==
+            "library:read media:add media:search"
+        )
+          return;
+        try {
+          const message = JSON.parse(Buffer.from(payload).toString("utf8"));
+          if (
+            message?.method === "tools/call" &&
+            ["review_movie_addition", "add_movie"].includes(
+              message.params?.name,
+            )
+          )
+            response.setTimeout(75000);
+        } catch {
+          /* Invalid JSON retains the default idle deadline. */
+        }
+      },
     );
     const body = Buffer.from(await result.arrayBuffer());
     if (!signal.signal.aborted)

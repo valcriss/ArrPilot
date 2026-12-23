@@ -1,4 +1,19 @@
 import {
+  createActiveMovieAdditionExecution,
+  prepareMovieAdditionWebInput,
+  executeMovieAdditionWebInput,
+  readMovieAdditionReceiptWebInput,
+  movieAdditionReviewOutput,
+  movieAdditionExecutionOutput,
+  movieAdditionReceiptOutput,
+} from "./active-movie-addition-execution.js";
+import {
+  createActiveMovieAdditionAccess,
+  statusMovieAdditionAccessInput,
+  prepareMovieAdditionAccessInput,
+  confirmMovieAdditionAccessInput,
+} from "./active-movie-addition-access.js";
+import {
   privateRadarrMoviePreparationInput,
   privateRadarrMoviePreparationOutput,
 } from "./private-radarr-movie-preparation.js";
@@ -212,6 +227,12 @@ export const activeArrInput = z.discriminatedUnion("action", [
   cancelSchedulerMaintenanceInput,
   prepareTargetedAccessInput,
   confirmTargetedAccessInput,
+  statusMovieAdditionAccessInput,
+  prepareMovieAdditionAccessInput,
+  confirmMovieAdditionAccessInput,
+  prepareMovieAdditionWebInput,
+  executeMovieAdditionWebInput,
+  readMovieAdditionReceiptWebInput,
   targetedSearchExecuteInput,
   z
     .strictObject({
@@ -335,6 +356,9 @@ export function createActiveArrConnections(
     commandConnect?: NonNullable<
       Parameters<typeof createTargetedSearchExecution>[0]["commandConnect"]
     >;
+    movieConnect?: NonNullable<
+      Parameters<typeof createActiveMovieAdditionExecution>[0]["movieConnect"]
+    >;
   },
 ) {
   const { store, approval } = options;
@@ -346,6 +370,8 @@ export function createActiveArrConnections(
     ? createPrivateSystemHealth(store, options.systemHealthRuntime)
     : undefined;
   const targetedAccess = createActiveTargetedAccess(options);
+  const movieAdditionAccess = createActiveMovieAdditionAccess(options);
+  const movieAddition = createActiveMovieAdditionExecution(options);
   const gateReview = createCommandMigrationReview(store);
   const commandStatus = createPrivateCommandObservation(
     { ...options, store: activeArrBindingStore(options) },
@@ -796,6 +822,73 @@ export function createActiveArrConnections(
       input.action === "targeted-access-confirm"
     )
       return targetedAccess(actor, sessionToken, scope, input, permission);
+    if (
+      input.action === "movie-addition-access-status" ||
+      input.action === "movie-addition-access-prepare" ||
+      input.action === "movie-addition-access-confirm"
+    ) {
+      const result = await movieAdditionAccess(
+        actor,
+        sessionToken,
+        scope,
+        input,
+        permission,
+      );
+      if (result.state === "movie-addition-access-changed")
+        movieAddition.clearSource(input.draftId);
+      return result;
+    }
+    if (
+      input.action === "movie-addition-prepare" ||
+      input.action === "movie-addition-confirm" ||
+      input.action === "movie-addition-receipt"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "not-submitted" as const };
+      try {
+        const cap = {
+          actor,
+          scope,
+          channel: "web" as const,
+          sessionDigest: digest,
+          permission,
+        };
+        if (input.action === "movie-addition-prepare") {
+          const result = movieAdditionReviewOutput.safeParse(
+            await movieAddition.prepare(cap, input.query),
+          );
+          return result.success &&
+            (result.data.state === "not-submitted" ||
+              (result.data.source === input.draftId &&
+                result.data.tmdbId === input.query.tmdbId))
+            ? result.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "movie-addition-confirm") {
+          const result = movieAdditionExecutionOutput.safeParse(
+            await movieAddition.execute(cap, input.query),
+          );
+          return result.success &&
+            (result.data.state !== "journal-result" ||
+              !("receipt" in result.data.result) ||
+              (result.data.result.receipt.source === input.draftId &&
+                result.data.result.receipt.operationId === input.query.proof))
+            ? result.data
+            : { state: "needs-reconciliation" as const };
+        }
+        const result = movieAdditionReceiptOutput.safeParse(
+          await movieAddition.readReceipt(cap, input.query),
+        );
+        return result.success &&
+          (result.data.state === "not-submitted" ||
+            (result.data.receipt.source === input.draftId &&
+              result.data.receipt.operationId === input.query.operationId))
+          ? result.data
+          : { state: "not-submitted" as const };
+      } finally {
+        digest.fill(0);
+      }
+    }
     if (input.action === "targeted-search-execute")
       return executeTargeted(actor, scope, input.query, "web", permission);
     if (input.action === "targeted-batch-execute")

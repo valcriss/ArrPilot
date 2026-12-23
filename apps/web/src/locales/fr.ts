@@ -408,6 +408,10 @@ export default {
     "Recherche de métadonnées et prévisualisation consultative d’ajout via une source Radarr active. Radarr peut consulter son fournisseur externe ; aucune recherche de release, aucun ajout, aucune autorisation ni téléchargement.",
   privateMediaSearchConsent:
     "J’autorise la recherche de métadonnées et les prévisualisations consultatives via les sources sélectionnées.",
+  privateMediaAddNote:
+    "Le client MCP peut demander un ajout de film Radarr après confirmation explicite de chaque sélection ; les modes surveillés peuvent entraîner des téléchargements futurs. Aucun droit de suppression ou modification implicite.",
+  privateMediaAddConsent:
+    "J’autorise les ajouts de films explicitement confirmés via les sources sélectionnées.",
   privateSupervisionNote:
     "Cette autorisation distincte donne accès aux agrégats de supervision globale ArrPilot (processus, base et compteurs administratifs), sans secrets ni modification.",
   privateSupervisionConsent:

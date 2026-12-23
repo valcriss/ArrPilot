@@ -399,6 +399,10 @@ export default {
     "Interactive metadata lookup and consultative movie-addition preview through an active Radarr source. Radarr may consult its external provider; no release search, addition, authorization or download.",
   privateMediaSearchConsent:
     "I authorize metadata lookup and consultative movie previews through the selected sources.",
+  privateMediaAddNote:
+    "The MCP client can request a Radarr movie addition after explicit confirmation of each selection; monitored modes may cause future downloads. No deletion or implicit modification access.",
+  privateMediaAddConsent:
+    "I authorize explicitly confirmed movie additions through the selected sources.",
   privateSupervisionNote:
     "This separate grant allows reading ArrPilot-wide supervision aggregates (process, database and administrative counters), without secrets or changes.",
   privateSupervisionConsent: "Authorize read-only ArrPilot-wide supervision",

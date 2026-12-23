@@ -5,6 +5,7 @@ type SourceBinding = Readonly<{
   id: string;
   revision: string;
   writeEpoch?: string;
+  activationId?: string;
 }>;
 type Consent = Readonly<{
   id: string;
@@ -15,6 +16,7 @@ type Consent = Readonly<{
   targetedSearch?: true;
   supervisionRead?: true;
   mediaSearch?: true;
+  mediaAdd?: true;
   sources: readonly string[];
 }>;
 type Activation = Consent &
@@ -39,6 +41,7 @@ const maxGrants = 32;
 export function createLocalMcpPrivateConsent({
   readBinding,
   readTargetedBinding,
+  readMovieAdditionBinding,
   clock = Date.now,
 }: {
   readBinding: (
@@ -48,6 +51,11 @@ export function createLocalMcpPrivateConsent({
   readTargetedBinding?: (
     accountId: string,
     source: string,
+  ) => Promise<SourceBinding | null>;
+  readMovieAdditionBinding?: (
+    accountId: string,
+    source: string,
+    digest: Uint8Array,
   ) => Promise<SourceBinding | null>;
   clock?: () => number;
 }) {
@@ -73,6 +81,19 @@ export function createLocalMcpPrivateConsent({
   const live = (id: string, grant: Grant) =>
     !closed && grants.get(id) === grant && grant.expiresAt > now();
 
+  async function movieBinding(
+    accountId: string,
+    source: string,
+    sessionDigest?: () => Uint8Array | null,
+  ) {
+    const d = sessionDigest?.();
+    if (!d || !readMovieAdditionBinding) return null;
+    try {
+      return await readMovieAdditionBinding(accountId, source, d);
+    } finally {
+      d.fill(0);
+    }
+  }
   async function activate(input: Activation): Promise<boolean> {
     try {
       const time = now();
@@ -85,6 +106,10 @@ export function createLocalMcpPrivateConsent({
         [input.id, input.clientId, input.accountId].some(
           (id) => !id || id.length > 128,
         ) ||
+        (input.mediaAdd === true &&
+          (!input.mediaSearch ||
+            !input.sessionDigest ||
+            !readMovieAdditionBinding)) ||
         (input.mediaSearch === true &&
           (!input.sessionDigest ||
             input.supervisionRead === true ||
@@ -121,15 +146,18 @@ export function createLocalMcpPrivateConsent({
           const binding = await readBinding(accountId, source);
           if (binding?.id !== source || !binding.revision) return false;
           const write =
-            input.targetedSearch === true
-              ? await readTargetedBinding?.(accountId, source)
-              : null;
+            input.mediaAdd === true
+              ? await movieBinding(accountId, source, input.sessionDigest)
+              : input.targetedSearch === true
+                ? await readTargetedBinding?.(accountId, source)
+                : null;
           if (
-            input.targetedSearch === true &&
+            (input.targetedSearch === true || input.mediaAdd === true) &&
             (!write ||
               write.id !== source ||
               write.revision !== binding.revision ||
-              !write.writeEpoch)
+              !write.writeEpoch ||
+              (input.mediaAdd === true && !write.activationId))
           )
             return false;
           sources.set(
@@ -138,6 +166,9 @@ export function createLocalMcpPrivateConsent({
               id: binding.id,
               revision: binding.revision,
               ...(write?.writeEpoch ? { writeEpoch: write.writeEpoch } : {}),
+              ...(write?.activationId
+                ? { activationId: write.activationId }
+                : {}),
             }),
           );
         }
@@ -164,6 +195,9 @@ export function createLocalMcpPrivateConsent({
               }
             : {}),
           ...(input.mediaSearch === true ? { mediaSearch: true as const } : {}),
+          ...(input.mediaAdd === true && input.sessionDigest
+            ? { mediaAdd: true as const, sessionDigest: input.sessionDigest }
+            : {}),
           ...(input.targetedSearch === true
             ? { targetedSearch: true as const }
             : {}),
@@ -189,16 +223,20 @@ export function createLocalMcpPrivateConsent({
       for (const [source, snapshot] of grant.sources) {
         const binding = await readBinding(grant.accountId, source);
         const write =
-          grant.targetedSearch === true
-            ? await readTargetedBinding?.(grant.accountId, source)
-            : null;
+          grant.mediaAdd === true
+            ? await movieBinding(grant.accountId, source, grant.sessionDigest)
+            : grant.targetedSearch === true
+              ? await readTargetedBinding?.(grant.accountId, source)
+              : null;
         if (
           binding?.id === source &&
           binding.revision === snapshot.revision &&
-          (grant.targetedSearch !== true ||
+          ((grant.targetedSearch !== true && grant.mediaAdd !== true) ||
             (write?.id === source &&
               write.revision === snapshot.revision &&
-              write.writeEpoch === snapshot.writeEpoch))
+              write.writeEpoch === snapshot.writeEpoch &&
+              (grant.mediaAdd !== true ||
+                write.activationId === snapshot.activationId)))
         )
           observed.push(source);
         // Never restore authorization merely by reverting stale configuration.
@@ -221,6 +259,7 @@ export function createLocalMcpPrivateConsent({
           ? { supervisionRead: true as const }
           : {}),
         ...(grant.mediaSearch === true ? { mediaSearch: true as const } : {}),
+        ...(grant.mediaAdd === true ? { mediaAdd: true as const } : {}),
         ...(grant.targetedSearch === true
           ? { targetedSearch: true as const }
           : {}),
@@ -234,10 +273,48 @@ export function createLocalMcpPrivateConsent({
   return {
     activate,
     read,
-    /** Only the explicitly approved global supervision grant may obtain its
-     * originating Web-session digest for the administrator-only read. The
-     * caller independently revalidates the token and current consent before
-     * and after the database snapshot; the digest never leaves the server. */
+    /** Only an explicit movie-addition grant obtains its originating MFA
+     * session digest. Callers independently revalidate the token and live
+     * source binding before any operation; the digest never leaves the server. */
+    movieAdditionDigest(auth: AuthInfo, source: string, signal: AbortSignal) {
+      const id = auth.extra?.["consentId"],
+        actor = auth.extra?.["accountId"],
+        deadline = auth.expiresAt;
+      if (
+        typeof id !== "string" ||
+        typeof actor !== "string" ||
+        deadline === undefined ||
+        !Number.isSafeInteger(deadline) ||
+        auth.scopes.length !== 3 ||
+        !auth.scopes.includes("library:read") ||
+        !auth.scopes.includes("media:search") ||
+        !auth.scopes.includes("media:add") ||
+        signal.aborted
+      )
+        return null;
+      const grant = grants.get(id),
+        snapshot = grant?.sources.get(source);
+      if (
+        !grant ||
+        !snapshot ||
+        grant.accountId !== actor ||
+        grant.clientId !== auth.clientId ||
+        grant.mediaAdd !== true ||
+        !grant.sessionDigest ||
+        !snapshot.activationId ||
+        !snapshot.writeEpoch
+      )
+        return null;
+      try {
+        return live(id, grant) &&
+          deadline > Math.floor(now() / 1000) &&
+          !signal.aborted
+          ? grant.sessionDigest()
+          : null;
+      } catch {
+        return null;
+      }
+    },
     supervisionDigest(auth: AuthInfo, signal: AbortSignal) {
       const id = auth.extra?.["consentId"],
         actor = auth.extra?.["accountId"],

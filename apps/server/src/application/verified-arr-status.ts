@@ -1,3 +1,9 @@
+import { createHash } from "node:crypto";
+import {
+  movieAdditionIntent,
+  bindMovieAdditionEvidence,
+  type MovieAdditionEvidence,
+} from "./radarr-addition-contract.js";
 import {
   privateRadarrMoviePreparationInput,
   projectRadarrMoviePreparation,
@@ -1703,5 +1709,178 @@ export function createVerifiedPrivateCatalogueRows(options: Options) {
       permit,
     );
     return current.state === "selection" ? current.rows : null;
+  };
+}
+
+const sortedJson = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(sortedJson)
+    : value && typeof value === "object"
+      ? Object.fromEntries(
+          Object.entries(value)
+            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+            .map(([k, v]) => [k, sortedJson(v)]),
+        )
+      : value;
+/** Only an exact positive metadata identity and a currently absent native
+ * registration can yield internal evidence. The private root path and native
+ * selected profile digest are never returned by a public reader. */
+export function createVerifiedRadarrMovieAdditionEvidenceReader(
+  options: Options,
+) {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    raw: unknown,
+  ): Promise<MovieAdditionEvidence | null> => {
+    const parsed = movieAdditionIntent.safeParse(raw);
+    if (
+      !permit ||
+      !parsed.success ||
+      input.kind !== "Radarr" ||
+      parsed.data.source !== input.instanceId ||
+      !(await permit.canContinue())
+    )
+      return null;
+    const intent = parsed.data;
+    const status = await createVerifiedArrStatus(options)(input, permit);
+    if (
+      status.state !== "reachable" ||
+      status.version !== privateRadarrLookupVersion ||
+      !(await permit.canContinue())
+    )
+      return null;
+    const registration = await createVerifiedRead(
+      options,
+      `/api/v3/movie?tmdbId=${intent.tmdbId}`,
+      (_k, body) => ({
+        state: "movie-registration" as const,
+        result: readExactRadarrRegistration(intent.tmdbId, body),
+      }),
+      256 * 1024,
+    )(input, permit);
+    if (
+      registration.state !== "movie-registration" ||
+      registration.result?.state !== "not-observed" ||
+      !(await permit.canContinue())
+    )
+      return null;
+    const q = {
+        source: intent.source,
+        query: { mode: "tmdb" as const, id: intent.tmdbId },
+      },
+      path = privateRadarrLookupPath(q);
+    if (!path) return null;
+    const meta = await createVerifiedRead(
+      { ...options, timeoutMs: privateRadarrLookupTimeoutMs },
+      path,
+      (_k, body) => ({
+        state: "lookup-result" as const,
+        result: projectPrivateRadarrLookup(q, body),
+      }),
+      maxPrivateRadarrLookupBytes,
+    )(input, permit);
+    if (
+      meta.state !== "lookup-result" ||
+      meta.result?.state !== "observed" ||
+      meta.result.candidates.length !== 1 ||
+      meta.result.conflicting !== 0 ||
+      meta.result.truncated ||
+      !(await permit.canContinue())
+    )
+      return null;
+    const movie = meta.result.candidates[0];
+    if (
+      !movie ||
+      movie.tmdbId !== intent.tmdbId ||
+      movie.reportedNativeId !== null ||
+      movie.excluded === true
+    )
+      return null;
+    const readBytes = (path: ArrReadPath, limit: number) =>
+      createVerifiedRead(
+        options,
+        path,
+        (_k, body) => ({ state: "reference-bytes" as const, body }),
+        limit,
+      )(input, permit);
+    const profiles = await readBytes("/api/v3/qualityprofile", 256 * 1024);
+    if (profiles.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const folders = await readBytes("/api/v3/rootfolder", maxArrStatusBytes);
+    if (folders.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const tags = await readBytes("/api/v3/tag", 128 * 1024);
+    if (tags.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const refs = readRadarrPreparationReferences(
+      profiles.body,
+      folders.body,
+      tags.body,
+    );
+    if (!refs) return null;
+    const selectedProfile = refs.profiles.find(
+        (r) => r.id === intent.profileId,
+      ),
+      selectedFolder = refs.folders.find((r) => r.id === intent.folderId),
+      selectedTags = refs.tags.filter((r) => intent.tagIds.includes(r.id));
+    if (
+      !selectedProfile ||
+      !selectedFolder ||
+      selectedTags.length !== intent.tagIds.length
+    )
+      return null;
+    try {
+      const decode = (b: Uint8Array): unknown =>
+        JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(b));
+      const profileRows = z
+          .array(z.object({ id: z.int().positive() }).passthrough())
+          .max(64)
+          .safeParse(decode(profiles.body)),
+        folderRows = z
+          .array(
+            z.object({
+              id: z.int().positive(),
+              path: z.string().min(1).max(256),
+            }),
+          )
+          .max(64)
+          .safeParse(decode(folders.body));
+      if (!profileRows.success || !folderRows.success) return null;
+      const profile = profileRows.data.filter((p) => p.id === intent.profileId),
+        folder = folderRows.data.filter((f) => f.id === intent.folderId);
+      if (
+        profile.length !== 1 ||
+        folder.length !== 1 ||
+        !profile[0] ||
+        !folder[0]
+      )
+        return null;
+      const evidence: MovieAdditionEvidence = {
+        source: intent.source,
+        activationId: intent.activationId,
+        writeEpoch: intent.writeEpoch,
+        tmdbId: intent.tmdbId,
+        title: movie.title,
+        year: movie.year,
+        profile: {
+          id: selectedProfile.id,
+          label: selectedProfile.label,
+          nativeDigest: createHash("sha256")
+            .update(JSON.stringify(sortedJson(profile[0])))
+            .digest("hex"),
+        },
+        folder: { id: selectedFolder.id, path: folder[0].path },
+        tags: selectedTags,
+        observedRegistration: "not-observed",
+        excluded: false,
+      };
+      return bindMovieAdditionEvidence(intent, evidence) &&
+        (await permit.canContinue())
+        ? evidence
+        : null;
+    } catch {
+      return null;
+    }
   };
 }

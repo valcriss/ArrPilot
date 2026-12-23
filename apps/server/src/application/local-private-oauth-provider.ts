@@ -12,6 +12,7 @@ export const localPrivatePreferenceWriteScope =
   "library:read preferences:read preferences:write";
 export const localPrivateSupervisionScope = "library:read supervision:read";
 export const localPrivateMediaSearchScope = "library:read media:search";
+export const localPrivateMediaAddScope = "library:read media:add media:search";
 export const localPrivateTargetedSearchScope =
   "downloads:write library:read preferences:read releases:search";
 export function parsePrivateOAuthScope(
@@ -21,12 +22,19 @@ export function parsePrivateOAuthScope(
   enableTargetedSearch = false,
   enableSupervision = false,
   enableMediaSearch = false,
+  enableMediaAdd = false,
 ) {
   if (value === localPrivateOAuthScope) return localPrivateOAuthScope;
   if (typeof value !== "string") return null;
   const values = value.split(" ");
   if (new Set(values).size !== values.length) return null;
   const canonical = [...values].sort().join(" ");
+  if (
+    enableMediaSearch &&
+    enableMediaAdd &&
+    canonical === localPrivateMediaAddScope
+  )
+    return localPrivateMediaAddScope;
   if (enableMediaSearch && canonical === localPrivateMediaSearchScope)
     return localPrivateMediaSearchScope;
   if (enableSupervision && canonical === localPrivateSupervisionScope)
@@ -72,6 +80,7 @@ export function createLocalPrivateOAuthProviderConfig(
     enableTargetedSearch = false,
     enableSupervision = false,
     enableMediaSearch = false,
+    enableMediaAdd = false,
   }: {
     issuer: string;
     resource: URL;
@@ -84,6 +93,7 @@ export function createLocalPrivateOAuthProviderConfig(
     enableTargetedSearch?: boolean;
     enableSupervision?: boolean;
     enableMediaSearch?: boolean;
+    enableMediaAdd?: boolean;
   },
   resourceProtocol: "http:" | "https:" = "http:",
 ) {
@@ -172,6 +182,7 @@ export function createLocalPrivateOAuthProviderConfig(
               localPrivateOAuthScope,
               ...(enableSupervision ? ["supervision:read"] : []),
               ...(enableMediaSearch ? ["media:search"] : []),
+              ...(enableMediaSearch && enableMediaAdd ? ["media:add"] : []),
               ...(enablePreferences ? [localPrivatePreferencesScope] : []),
               ...(enablePreferences && enablePreferenceWrite
                 ? ["preferences:write"]
@@ -236,6 +247,7 @@ export function createLocalPrivateOAuthTokenReader({
   enableTargetedSearch = false,
   enableSupervision = false,
   enableMediaSearch = false,
+  enableMediaAdd = false,
 }: {
   resource: URL;
   clientId: string;
@@ -249,6 +261,7 @@ export function createLocalPrivateOAuthTokenReader({
     targetedSearch?: true;
     supervisionRead?: true;
     mediaSearch?: true;
+    mediaAdd?: true;
   } | null>;
   now?: () => number;
   enablePreferences?: boolean;
@@ -256,6 +269,7 @@ export function createLocalPrivateOAuthTokenReader({
   enableTargetedSearch?: boolean;
   enableSupervision?: boolean;
   enableMediaSearch?: boolean;
+  enableMediaAdd?: boolean;
 }) {
   const audience = resource.href;
   return async (token: string): Promise<AuthInfo | null> => {
@@ -269,6 +283,7 @@ export function createLocalPrivateOAuthTokenReader({
         enableTargetedSearch,
         enableSupervision,
         enableMediaSearch,
+        enableMediaAdd,
       );
       if (
         !record?.isValid ||
@@ -289,7 +304,8 @@ export function createLocalPrivateOAuthTokenReader({
         (consent.preferencesRead === true) !==
           (scope !== localPrivateOAuthScope &&
             scope !== localPrivateSupervisionScope &&
-            scope !== localPrivateMediaSearchScope) ||
+            scope !== localPrivateMediaSearchScope &&
+            scope !== localPrivateMediaAddScope) ||
         (consent.preferencesWrite === true) !==
           (scope === localPrivatePreferenceWriteScope) ||
         (consent.targetedSearch === true) !==
@@ -297,7 +313,9 @@ export function createLocalPrivateOAuthTokenReader({
         (consent.supervisionRead === true) !==
           (scope === localPrivateSupervisionScope) ||
         (consent.mediaSearch === true) !==
-          (scope === localPrivateMediaSearchScope) ||
+          (scope === localPrivateMediaSearchScope ||
+            scope === localPrivateMediaAddScope) ||
+        (consent.mediaAdd === true) !== (scope === localPrivateMediaAddScope) ||
         !Number.isSafeInteger(time) ||
         record.exp <= Math.floor(time / 1000)
       )

@@ -380,6 +380,103 @@ export async function acquireStartupDatabase(databasePath) {
                 );
               })
               .catch(() => null),
+      readActiveMovieAdditionBinding: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        sessionDigest,
+        open,
+      ) => {
+        if (
+          typeof actor !== "string" ||
+          typeof id !== "string" ||
+          typeof url !== "string" ||
+          typeof address !== "string" ||
+          !(keyDigest instanceof Uint8Array) ||
+          keyDigest.byteLength !== 32 ||
+          !(sessionDigest instanceof Uint8Array) ||
+          sessionDigest.byteLength !== 32 ||
+          typeof open !== "function"
+        )
+          return Promise.resolve(null);
+        const key = new Uint8Array(keyDigest),
+          session = new Uint8Array(sessionDigest);
+        return scope
+          .run(async () => {
+            const { readActiveMovieAdditionMaterialUnderLease } =
+              await import("./arr-active-connection.js");
+            return readActiveMovieAdditionMaterialUnderLease(
+              lease.database,
+              actor,
+              id,
+              url,
+              address,
+              key,
+              session,
+              open,
+            );
+          })
+          .catch(() => null)
+          .finally(() => {
+            key.fill(0);
+            session.fill(0);
+          });
+      },
+      readActiveMovieAdditionKey: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        sessionDigest,
+        open,
+        revision,
+        activationId,
+        writeEpoch,
+      ) => {
+        if (
+          typeof actor !== "string" ||
+          typeof id !== "string" ||
+          typeof url !== "string" ||
+          typeof address !== "string" ||
+          !(keyDigest instanceof Uint8Array) ||
+          keyDigest.byteLength !== 32 ||
+          !(sessionDigest instanceof Uint8Array) ||
+          sessionDigest.byteLength !== 32 ||
+          typeof open !== "function" ||
+          typeof revision !== "string" ||
+          typeof activationId !== "string" ||
+          typeof writeEpoch !== "string"
+        )
+          return Promise.resolve(null);
+        const key = new Uint8Array(keyDigest),
+          session = new Uint8Array(sessionDigest);
+        return scope
+          .run(async () => {
+            const { readActiveMovieAdditionMaterialUnderLease } =
+              await import("./arr-active-connection.js");
+            return readActiveMovieAdditionMaterialUnderLease(
+              lease.database,
+              actor,
+              id,
+              url,
+              address,
+              key,
+              session,
+              open,
+              revision,
+              activationId,
+              writeEpoch,
+            );
+          })
+          .catch(() => null)
+          .finally(() => {
+            key.fill(0);
+            session.fill(0);
+          });
+      },
       readSchedulerReceipt: (operationId) =>
         scope
           .run(async () => {

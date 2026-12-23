@@ -6879,8 +6879,25 @@ test("active Radarr metadata lookup is explicit and clears results on editing or
     await page.getByLabel("Code de vérification").fill(demo.code);
     await page.getByRole("button", { name: "Continuer" }).click();
     const id = "arr-00000000-0000-0000-0000-000000000001",
-      calls = [];
-    let denied = false;
+      calls = [],
+      writeCalls = [],
+      accessProof = "11111111-2222-4333-8444-555555555555",
+      movieProof = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+    let denied = false,
+      granted = false,
+      submitted = false;
+    const additionReceipt = () => ({
+      operationId: movieProof,
+      source: id,
+      tmdbId: 420,
+      state: "accepted",
+      reason: "native-accepted",
+      nativeMovieId: 81,
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+      searchRequested: false,
+      download: "not-verified",
+    });
     await page.route("**/api/v1/demo/instance-drafts", async (route) => {
       const response = await route.fetch(),
         body = await response.json();
@@ -6891,7 +6908,88 @@ test("active Radarr metadata lookup is explicit and clears results on editing or
     });
     await page.route("**/api/v1/local/active-arr-connections", (route) => {
       const q = route.request().postDataJSON();
-      if (q.action !== "list") return route.fulfill({ status: 404 });
+      if (q.action !== "list") {
+        writeCalls.push(q);
+        if (q.action === "movie-addition-access-status")
+          return route.fulfill({
+            json: {
+              state: "movie-addition-access-status",
+              enabled: granted,
+              writeHeld: false,
+            },
+          });
+        if (
+          q.action === "movie-addition-access-prepare" &&
+          q.enable === true &&
+          !granted
+        )
+          return route.fulfill({
+            json: {
+              state: "movie-addition-access-preview",
+              enable: true,
+              proof: accessProof,
+              expiresInMs: 120000,
+              effect: "allow-explicit-movie-addition-only",
+            },
+          });
+        if (
+          q.action === "movie-addition-access-confirm" &&
+          q.proof === accessProof &&
+          q.enable === true
+        ) {
+          granted = true;
+          return route.fulfill({
+            json: { state: "movie-addition-access-changed", enabled: true },
+          });
+        }
+        if (q.action === "movie-addition-prepare" && granted)
+          return route.fulfill({
+            json: {
+              state: "movie-addition-review",
+              source: id,
+              tmdbId: 420,
+              proof: movieProof,
+              expiresInMs: 120000,
+              movie: { title: "Film nouveau fictif", year: 2025 },
+              settings: {
+                profile: { id: 2, label: "HD" },
+                folder: { id: 3, label: "films" },
+                tags: [],
+                minimumAvailability: "announced",
+                mode: "unmonitored",
+                monitored: false,
+                searchRequested: false,
+              },
+              authorization: "confirmation-required",
+            },
+          });
+        if (
+          q.action === "movie-addition-confirm" &&
+          q.query.proof === movieProof &&
+          granted &&
+          !submitted
+        ) {
+          submitted = true;
+          return route.fulfill({
+            json: {
+              state: "journal-result",
+              result: { state: "recorded", receipt: additionReceipt() },
+            },
+          });
+        }
+        if (
+          q.action === "movie-addition-receipt" &&
+          q.query.operationId === movieProof &&
+          submitted
+        )
+          return route.fulfill({
+            json: {
+              state: "movie-addition-receipt",
+              receipt: additionReceipt(),
+            },
+          });
+        return route.fulfill({ status: 404 });
+      }
       return route.fulfill({
         json: {
           state: "listed",
@@ -6978,6 +7076,30 @@ test("active Radarr metadata lookup is explicit and clears results on editing or
       });
     });
     await page.getByRole("link", { name: "Configurer une instance" }).click();
+    expect(writeCalls).toEqual([]);
+    await page
+      .getByRole("button", { name: "Vérifier l’autorisation d’ajout de films" })
+      .click();
+    await expect(
+      page.getByText("Ajout de films non autorisé.", { exact: true }),
+    ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Autoriser l’ajout de films" })
+      .click();
+    await expect(page.getByText(/Aucun ajout maintenant/u)).toBeVisible();
+    expect(granted).toBe(false);
+    await page
+      .getByRole("button", { name: "Confirmer le changement d’autorisation" })
+      .click();
+    await expect.poll(() => granted).toBe(true);
+    // The successful grant refreshes the source rows. Wait for the old
+    // confirmation panel to disappear before opening a newly rendered panel.
+    await expect(page.getByText(/Aucun ajout maintenant/u)).toBeHidden();
+    expect(writeCalls.map((q) => q.action)).toEqual([
+      "movie-addition-access-status",
+      "movie-addition-access-prepare",
+      "movie-addition-access-confirm",
+    ]);
     const heading = page.getByText("Rechercher de nouveaux films dans Radarr", {
       exact: true,
     });
@@ -7069,6 +7191,46 @@ test("active Radarr metadata lookup is explicit and clears results on editing or
         },
       },
     });
+    const request = page.getByRole("button", {
+      name: "Demander une confirmation d’ajout",
+    });
+    const confirmMovie = page.getByRole("button", {
+      name: "Confirmer l’ajout dans Radarr",
+    });
+    expect(writeCalls).toHaveLength(3);
+    await expect(confirmMovie).toBeHidden();
+    await request.click();
+    await expect(confirmMovie).toBeVisible();
+    expect(submitted).toBe(false);
+    expect(writeCalls[3]).toEqual({
+      action: "movie-addition-prepare",
+      draftId: id,
+      query: calls[2].query,
+    });
+    await page.getByRole("button", { name: "Annuler cette revue" }).click();
+    await expect(confirmMovie).toBeHidden();
+    expect(submitted).toBe(false);
+    await request.click();
+    await expect(confirmMovie).toBeVisible();
+    await confirmMovie.click();
+    await expect(
+      page.getByText(/Film inscrit dans Radarr, ID natif 81/u),
+    ).toBeVisible();
+    expect(submitted).toBe(true);
+    expect(
+      writeCalls.filter((q) => q.action === "movie-addition-confirm"),
+    ).toEqual([
+      {
+        action: "movie-addition-confirm",
+        draftId: id,
+        query: { source: id, proof: movieProof },
+      },
+    ]);
+    await page.getByRole("button", { name: "Relire le reçu d’ajout" }).click();
+    await expect
+      .poll(() => writeCalls.at(-1)?.action)
+      .toBe("movie-addition-receipt");
+    await expect(confirmMovie).toBeHidden();
     await term.fill("421");
     await expect(
       page

@@ -278,3 +278,85 @@ test("metadata search consent cannot inherit other privileges and remains bound 
     false,
   );
 });
+
+test("addition consent binds the originating MFA session and irreversibly drops a changed write epoch", async () => {
+  let epoch = "epoch1";
+  const digest = () => new Uint8Array(32).fill(7);
+  const readBinding = async (_actor: string, id: string) => ({
+    id,
+    revision: "v1",
+  });
+  const policy = createLocalMcpPrivateConsent({
+    readBinding,
+    readMovieAdditionBinding: async (_actor, id, token) =>
+      id === movies && token[0] === 7
+        ? { id, revision: "v1", activationId: "activation1", writeEpoch: epoch }
+        : null,
+    clock: () => 1000,
+  });
+  const input = {
+    ...grant,
+    sources: [movies],
+    sessionDigest: digest,
+    stillSignedIn: async () => true,
+    mediaSearch: true as const,
+    mediaAdd: true as const,
+  };
+  expect(
+    await policy.activate({
+      ...grant,
+      sources: [movies],
+      sessionDigest: digest,
+      stillSignedIn: input.stillSignedIn,
+      mediaAdd: true,
+    }),
+  ).toBe(false);
+  expect(
+    await policy.activate({
+      ...grant,
+      sources: [movies],
+      stillSignedIn: input.stillSignedIn,
+      mediaSearch: true,
+      mediaAdd: true,
+    }),
+  ).toBe(false);
+  expect(await policy.activate({ ...input, sources: [series] })).toBe(false);
+  expect(await policy.activate(input)).toBe(true);
+  const auth = {
+    token: "opaque",
+    clientId: grant.clientId,
+    scopes: ["library:read", "media:add", "media:search"],
+    expiresAt: 200,
+    extra: { consentId: grant.id, accountId: grant.accountId },
+  };
+  const signal = new AbortController().signal;
+  expect(await policy.read(grant.id)).toMatchObject({
+    mediaSearch: true,
+    mediaAdd: true,
+    sources: [movies],
+  });
+  expect(policy.movieAdditionDigest(auth, movies, signal)).toEqual(digest());
+  expect(policy.movieAdditionDigest(auth, series, signal)).toBeNull();
+  expect(
+    policy.movieAdditionDigest(
+      { ...auth, scopes: ["library:read", "media:search"] },
+      movies,
+      signal,
+    ),
+  ).toBeNull();
+  expect(
+    policy.movieAdditionDigest(
+      { ...auth, clientId: "different" },
+      movies,
+      signal,
+    ),
+  ).toBeNull();
+  expect(
+    policy.movieAdditionDigest({ ...auth, expiresAt: 1 }, movies, signal),
+  ).toBeNull();
+  epoch = "epoch2";
+  expect(await policy.read(grant.id)).toBeNull();
+  epoch = "epoch1";
+  expect(await policy.read(grant.id)).toBeNull();
+  expect(policy.movieAdditionDigest(auth, movies, signal)).toBeNull();
+});

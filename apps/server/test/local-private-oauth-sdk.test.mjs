@@ -15,6 +15,7 @@ import { Provider, errors } from "oidc-provider";
 import { createLocalMcpAdminConsentCatalogue } from "../dist/application/local-mcp-private-arr.js";
 import { startArrHttpsDraftFixture } from "./arr-https-draft-fixture.mjs";
 import { Buffer } from "node:buffer";
+import { createLocalVerifiedMovieAdditionChannel } from "../dist/network/local-verified-radarr-movie-addition-channel.js";
 import { createLocalPrivateWebConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
 import { runLocalPreviewServe } from "../dist/cli/local-preview-serve.js";
 import { startProxiedMcpFixture } from "./proxied-mcp-fixture.mjs";
@@ -32,7 +33,12 @@ const scope = "library:read";
 const sonarr = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1";
 const radarr = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2";
 
-async function verifyWebConsentAndCatalogue(t, viaProxy, mediaSearch = false) {
+async function verifyWebConsentAndCatalogue(
+  t,
+  viaProxy,
+  mediaSearch = false,
+  movieAddition = false,
+) {
   const f = await localPreviewFixture(t);
   const s = await startArrHttpsDraftFixture("sonarr", {
     datedEpisodes: true,
@@ -43,6 +49,7 @@ async function verifyWebConsentAndCatalogue(t, viaProxy, mediaSearch = false) {
     datedMovies: true,
     releaseSearch: true,
     metadataLookup: mediaSearch,
+    movieAddition,
   });
   t.after(r.close);
   const fixtures = new Map([
@@ -58,6 +65,132 @@ async function verifyWebConsentAndCatalogue(t, viaProxy, mediaSearch = false) {
   let runtime;
   let edge;
   const liveKeyReads = new Map();
+  const activationId = "11111111-2222-4333-8444-555555555555";
+  let writeEpoch = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+  const claimId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  let granted = true;
+  let receipt = null;
+  let admitted = false;
+  const movieStore = {
+    async listActiveArrSources(owner) {
+      return owner === f.adminId
+        ? [{ id: radarr, kind: "radarr", movieAdditionEnabled: granted }]
+        : [];
+    },
+    async readActiveMovieAdditionBinding(
+      owner,
+      id,
+      url,
+      address,
+      digest,
+      session,
+    ) {
+      const row = fixtures.get(id);
+      if (
+        !granted ||
+        owner !== f.adminId ||
+        id !== radarr ||
+        row?.binding.expectedBaseUrl !== url ||
+        address !== "127.0.0.1" ||
+        !row.binding.digest.equals(digest) ||
+        session?.byteLength !== 32
+      )
+        return null;
+      return {
+        id,
+        kind: "radarr",
+        baseUrl: url,
+        revision: row.revision,
+        activationId,
+        writeEpoch,
+      };
+    },
+    async readActiveMovieAdditionKey(
+      owner,
+      id,
+      url,
+      address,
+      digest,
+      session,
+      _open,
+      revision,
+      activation,
+      epoch,
+    ) {
+      const b = await this.readActiveMovieAdditionBinding(
+        owner,
+        id,
+        url,
+        address,
+        digest,
+        session,
+      );
+      if (
+        !b ||
+        b.revision !== revision ||
+        b.activationId !== activation ||
+        b.writeEpoch !== epoch
+      )
+        return null;
+      liveKeyReads.set(id, (liveKeyReads.get(id) ?? 0) + 1);
+      return Buffer.from(r.apiKey, "ascii");
+    },
+    async runArrMovieAdditionLedger(owner, action, raw, session) {
+      if (owner !== f.adminId || session?.byteLength !== 32)
+        return { state: "denied" };
+      if (action === "read")
+        return receipt && raw.operationId === receipt.operationId
+          ? { state: "observed", receipt }
+          : { state: "denied" };
+      if (!granted) return { state: "denied" };
+      if (action === "reserve") {
+        if (receipt) return { state: "replayed", receipt };
+        receipt = {
+          operationId: raw.operationId,
+          source: raw.source,
+          tmdbId: raw.tmdbId,
+          state: "reserved",
+          reason: "confirmed",
+          nativeMovieId: null,
+          createdAtMs: Date.now(),
+          updatedAtMs: Date.now(),
+          searchRequested: false,
+          download: "not-verified",
+        };
+        return { state: "reserved", receipt };
+      }
+      if (action === "claim" && receipt?.operationId === raw.operationId) {
+        receipt = { ...receipt, state: "dispatching", reason: "claimed" };
+        return { state: "claimed", claimId, receipt };
+      }
+      if (
+        action === "admit" &&
+        raw.claimId === claimId &&
+        raw.intent.operationId === receipt?.operationId &&
+        !admitted
+      ) {
+        admitted = true;
+        return { state: "admitted" };
+      }
+      if (
+        action === "settle" &&
+        admitted &&
+        raw.claimId === claimId &&
+        raw.intent.operationId === receipt?.operationId
+      ) {
+        const accepted = raw.outcome.state === "accepted";
+        receipt = {
+          ...receipt,
+          state: accepted ? "accepted" : "outcome-unknown",
+          reason: accepted ? "native-accepted" : "transport-unknown",
+          nativeMovieId: accepted ? raw.outcome.nativeMovieId : null,
+          updatedAtMs: Date.now(),
+        };
+        return { state: "recorded", receipt };
+      }
+      return { state: "denied" };
+    },
+  };
   const catalogue = createLocalMcpAdminConsentCatalogue(
     {
       approval: {
@@ -126,9 +259,18 @@ async function verifyWebConsentAndCatalogue(t, viaProxy, mediaSearch = false) {
     undefined,
     undefined,
     mediaSearch ? async (actor) => actor === f.adminId : undefined,
+    movieAddition ? movieStore : undefined,
+    movieAddition ? createLocalVerifiedMovieAdditionChannel(r.ca) : undefined,
   );
   const pending = createLocalPrivateWebConsentRequests({
     readScope: (owner) => catalogue.readScope(owner),
+    ...(movieAddition
+      ? {
+          enableMediaAdd: true,
+          readMediaAdditionScope: (owner) =>
+            catalogue.readMediaAdditionScope(owner),
+        }
+      : {}),
     ...(mediaSearch
       ? {
           enableMediaSearch: true,
@@ -142,7 +284,11 @@ async function verifyWebConsentAndCatalogue(t, viaProxy, mediaSearch = false) {
   const protocol = createLocalOAuthFixtureProtocol({
     accounts: new Map(),
     redirectUri,
-    scope: mediaSearch ? "library:read media:search" : scope,
+    scope: movieAddition
+      ? "library:read media:add media:search"
+      : mediaSearch
+        ? "library:read media:search"
+        : scope,
   });
   const stopping = new AbortController();
   const address = Promise.withResolvers();
@@ -192,6 +338,14 @@ async function verifyWebConsentAndCatalogue(t, viaProxy, mediaSearch = false) {
         readSonarrCalendar: catalogue.readPage.readSonarrCalendar,
         readDestination: catalogue.readPage.readDestination,
         readReleases: catalogue.readPage.readReleases,
+        ...(movieAddition
+          ? {
+              prepareMovieAddition: catalogue.readPage.prepareMovieAddition,
+              executeMovieAddition: catalogue.readPage.executeMovieAddition,
+              readMovieAdditionReceipt:
+                catalogue.readPage.readMovieAdditionReceipt,
+            }
+          : {}),
         ...(mediaSearch
           ? {
               readRadarrLookup: catalogue.readPage.readRadarrLookup,
@@ -354,6 +508,7 @@ async function verifyWebConsentAndCatalogue(t, viaProxy, mediaSearch = false) {
       kind: "approve",
       sources: [radarr],
       ...(mediaSearch ? { mediaSearch: true } : {}),
+      ...(movieAddition ? { mediaAdd: true } : {}),
     });
     assert.ok(approved.code);
     function exchange(code, verifier) {
@@ -458,6 +613,86 @@ async function verifyWebConsentAndCatalogue(t, viaProxy, mediaSearch = false) {
       assert.doesNotMatch(JSON.stringify(prepared), /not-exposed|\/demo\//u);
       assert.equal(r.countReads().received, 16);
       assert.equal(liveKeyReads.get(radarr), 16);
+      const tools = (await sdk.listTools()).tools;
+      assert.equal(
+        tools.some((x) => x.name === "add_movie"),
+        movieAddition,
+      );
+      let expectedReads = 16;
+      if (movieAddition) {
+        assert.equal(
+          tools.find((x) => x.name === "add_movie").annotations.readOnlyHint,
+          false,
+        );
+        assert.equal(r.countMoviePosts(), 0);
+        const selection = {
+          profileId: 11,
+          folderId: 31,
+          tagIds: [12],
+          minimumAvailability: "announced",
+          mode: "unmonitored",
+        };
+        const review = (
+          await sdk.callTool({
+            name: "review_movie_addition",
+            arguments: { source: radarr, tmdbId: 420, selection },
+          })
+        ).structuredContent;
+        assert.equal(review.state, "movie-addition-review");
+        assert.equal(review.authorization, "confirmation-required");
+        assert.equal(review.settings.monitored, false);
+        assert.equal(r.countReads().received, 22);
+        assert.equal(r.countMoviePosts(), 0);
+        assert.doesNotMatch(JSON.stringify(review), /not-exposed|\/demo\//u);
+        const confirmed = (
+          await sdk.callTool({
+            name: "add_movie",
+            arguments: { source: radarr, proof: review.proof },
+          })
+        ).structuredContent;
+        assert.equal(confirmed.state, "journal-result");
+        assert.equal(confirmed.result.receipt.state, "accepted");
+        assert.equal(confirmed.result.receipt.nativeMovieId, 81);
+        assert.equal(confirmed.result.receipt.download, "not-verified");
+        assert.equal(r.countMoviePosts(), 1);
+        expectedReads = 35;
+        assert.equal(r.countReads().received, expectedReads);
+        const replay = (
+          await sdk.callTool({
+            name: "add_movie",
+            arguments: { source: radarr, proof: review.proof },
+          })
+        ).structuredContent;
+        assert.equal(replay.state, "not-submitted");
+        const observed = (
+          await sdk.callTool({
+            name: "get_movie_addition_receipt",
+            arguments: { source: radarr, operationId: review.proof },
+          })
+        ).structuredContent;
+        assert.equal(observed.state, "movie-addition-receipt");
+        assert.equal(observed.receipt.nativeMovieId, 81);
+        assert.equal(r.countMoviePosts(), 1);
+        granted = false;
+        await assert.rejects(
+          sdk.callTool({
+            name: "add_movie",
+            arguments: { source: radarr, proof: review.proof },
+          }),
+          /401|unauthorized|invalid token/iu,
+        );
+        assert.equal(r.countMoviePosts(), 1);
+        // A newly authorized epoch cannot revive the old consent.
+        granted = true;
+        writeEpoch = "77777777-8888-4999-aaaa-bbbbbbbbbbbb";
+        await assert.rejects(
+          sdk.callTool({
+            name: "add_movie",
+            arguments: { source: radarr, proof: review.proof },
+          }),
+          /401|unauthorized|invalid token/iu,
+        );
+      }
       fixtures.get(radarr).revision = "r2";
       await assert.rejects(
         sdk.callTool({
@@ -466,7 +701,8 @@ async function verifyWebConsentAndCatalogue(t, viaProxy, mediaSearch = false) {
         }),
         /401|unauthorized|invalid token/iu,
       );
-      assert.equal(r.countReads().received, 16);
+      assert.equal(r.countReads().received, expectedReads);
+      assert.equal(r.countMoviePosts(), movieAddition ? 1 : 0);
       await sdk.close();
       return;
     }
@@ -1111,3 +1347,6 @@ test("real SQLite Web consent controls the same private MCP catalogue through lo
 
 test("separately approved media:search scope reaches Radarr over pinned TLS without writes", (t) =>
   verifyWebConsentAndCatalogue(t, false, true));
+
+test("actual SDK movie addition uses explicit separate OAuth consent and exactly one pinned fixture POST", (t) =>
+  verifyWebConsentAndCatalogue(t, false, true, true));

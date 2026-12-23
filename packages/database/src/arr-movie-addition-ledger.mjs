@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { isSupportedWalEngine } from "./wal-maintenance.mjs";
+import { recordAccountSecurityNotification } from "./local-account-security-events.js";
 // Draft internal repository; caller must own startup lease, authenticate exact
 // Web review or OAuth consent and verify native preflight. No transport here.
 const idPattern = /^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
@@ -121,8 +122,16 @@ function gate(db) {
     .get();
   return r?.write_hold === 0;
 }
-function active(db, actor, token, instanceId, now, grant = true) {
-  if (!admin(db, actor, token, now) || !gate(db)) return null;
+function active(
+  db,
+  actor,
+  token,
+  instanceId,
+  now,
+  grant = true,
+  requireGate = true,
+) {
+  if (!admin(db, actor, token, now) || (requireGate && !gate(db))) return null;
   const base = `SELECT i.id,c.activation_id,c.version,c.address,c.base_url,c.api_key_envelope,c.activated_at_ms${grant ? ",a.write_epoch" : ""} FROM arr_instances i JOIN arr_instance_connections c ON c.instance_id=i.id JOIN arr_instance_grants g ON g.instance_id=i.id AND g.user_id=? ${grant ? "JOIN arr_movie_addition_grants a ON a.user_id=g.user_id AND a.instance_id=g.instance_id AND a.activation_id=c.activation_id" : ""} WHERE i.id=? AND i.kind='radarr' AND c.version='7.0.3.10918' AND i.is_enabled=1 AND g.level IN ('read','write') AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id)`;
   const r = db.prepare(base).get(actor, instanceId);
   return r && uuid(r.activation_id) && (!grant || uuid(r.write_epoch))
@@ -132,12 +141,13 @@ function active(db, actor, token, instanceId, now, grant = true) {
         revision: hash(
           JSON.stringify([
             r.id,
-            r.activation_id,
-            r.version,
-            r.address,
+            "radarr",
             r.base_url,
             r.api_key_envelope,
-            r.activated_at_ms,
+            r.address,
+            String(r.activated_at_ms),
+            r.version,
+            r.activation_id,
           ]),
         ),
       }
@@ -181,43 +191,88 @@ const receipt = (r) => ({
 const denied = { state: "denied" };
 /** Only invoked after a fresh explicit administrator grant review. Existing
  * grants never get a new epoch automatically. */
+export function readMovieAdditionAccessUnderLease(
+  file,
+  actor,
+  token,
+  instanceId,
+) {
+  if (!actorId(actor) || !session(token) || !source(instanceId)) return denied;
+  const db = new DatabaseSync(file, {
+    readOnly: true,
+    allowExtension: false,
+    timeout: 500,
+  });
+  try {
+    db.exec("PRAGMA trusted_schema=OFF; BEGIN");
+    const a = active(db, actor, token, instanceId, Date.now(), false, false);
+    if (!a) return denied;
+    const row = db
+      .prepare(
+        "SELECT activation_id,write_epoch FROM arr_movie_addition_grants WHERE user_id=? AND instance_id=?",
+      )
+      .get(actor, instanceId);
+    if (row && (row.activation_id !== a.activationId || !uuid(row.write_epoch)))
+      return denied;
+    return {
+      state: "access",
+      enabled: !!row,
+      activationId: a.activationId,
+      revision: a.revision,
+      writeEpoch: row?.write_epoch ?? null,
+      writeHeld: !gate(db),
+    };
+  } finally {
+    db.close();
+  }
+}
 export function approveMovieAdditionGrantUnderLease(
   file,
   actor,
   token,
   instanceId,
   expectedActivation,
+  expectedRevision,
+  expectedEpoch,
 ) {
   if (
     !actorId(actor) ||
     !session(token) ||
     !source(instanceId) ||
-    !uuid(expectedActivation)
+    !uuid(expectedActivation) ||
+    !correctDigest(expectedRevision) ||
+    expectedEpoch !== null
   )
     return denied;
   return transact(file, (db) => {
     const now = Date.now(),
       a = active(db, actor, token, instanceId, now, false);
-    if (!a || a.activationId !== expectedActivation) return denied;
-    const row = db
-      .prepare(
-        "SELECT activation_id,write_epoch FROM arr_movie_addition_grants WHERE user_id=? AND instance_id=?",
-      )
-      .get(actor, instanceId);
-    if (row)
-      return row.activation_id === a.activationId && uuid(row.write_epoch)
-        ? {
-            state: "replayed",
-            activationId: a.activationId,
-            writeEpoch: row.write_epoch,
-          }
-        : denied;
+    if (
+      !a ||
+      a.activationId !== expectedActivation ||
+      a.revision !== expectedRevision
+    )
+      return denied;
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM arr_movie_addition_grants WHERE user_id=? AND instance_id=?",
+        )
+        .get(actor, instanceId)
+    )
+      return denied;
     const epoch = randomUUID();
     db.prepare("INSERT INTO arr_movie_addition_grants VALUES(?,?,?,?,?)").run(
       actor,
       instanceId,
       a.activationId,
       epoch,
+      now,
+    );
+    recordAccountSecurityNotification(
+      db,
+      actor,
+      "arr-write-grant-activated",
       now,
     );
     return {
@@ -232,13 +287,40 @@ export function revokeMovieAdditionGrantUnderLease(
   actor,
   token,
   instanceId,
+  expectedActivation,
+  expectedRevision,
+  expectedEpoch,
 ) {
-  if (!actorId(actor) || !session(token) || !source(instanceId)) return denied;
+  if (
+    !actorId(actor) ||
+    !session(token) ||
+    !source(instanceId) ||
+    !uuid(expectedActivation) ||
+    !correctDigest(expectedRevision) ||
+    !uuid(expectedEpoch)
+  )
+    return denied;
   return transact(file, (db) => {
-    if (!admin(db, actor, token, Date.now())) return denied;
-    db.prepare(
-      "DELETE FROM arr_movie_addition_grants WHERE user_id=? AND instance_id=?",
-    ).run(actor, instanceId);
+    const now = Date.now(),
+      a = active(db, actor, token, instanceId, now, false, false);
+    if (
+      !a ||
+      a.activationId !== expectedActivation ||
+      a.revision !== expectedRevision
+    )
+      return denied;
+    const changed = db
+      .prepare(
+        "DELETE FROM arr_movie_addition_grants WHERE user_id=? AND instance_id=? AND activation_id=? AND write_epoch=?",
+      )
+      .run(actor, instanceId, a.activationId, expectedEpoch);
+    if (changed.changes !== 1) return denied;
+    recordAccountSecurityNotification(
+      db,
+      actor,
+      "arr-write-grant-revoked",
+      now,
+    );
     return { state: "revoked" };
   });
 }
@@ -539,11 +621,19 @@ export function captureMovieAdditionRequest(actor, action, raw, token) {
       evidence: { ...raw },
     };
   }
-  if (action === "grant") {
+  if (action === "access") {
+    if (!strict(raw, ["source"]) || !source(raw.source)) return null;
+    return { actor, action, token: new Uint8Array(token), source: raw.source };
+  }
+  if (action === "grant" || action === "revoke") {
     if (
-      !strict(raw, ["source", "activationId"]) ||
+      !strict(raw, ["source", "activationId", "revision", "expectedEpoch"]) ||
       !source(raw.source) ||
-      !uuid(raw.activationId)
+      !uuid(raw.activationId) ||
+      !correctDigest(raw.revision) ||
+      (action === "grant"
+        ? raw.expectedEpoch !== null
+        : !uuid(raw.expectedEpoch))
     )
       return null;
     return {
@@ -552,11 +642,9 @@ export function captureMovieAdditionRequest(actor, action, raw, token) {
       token: new Uint8Array(token),
       source: raw.source,
       activationId: raw.activationId,
+      revision: raw.revision,
+      expectedEpoch: raw.expectedEpoch,
     };
-  }
-  if (action === "revoke") {
-    if (!strict(raw, ["source"]) || !source(raw.source)) return null;
-    return { actor, action, token: new Uint8Array(token), source: raw.source };
   }
   if (action === "reserve" || action === "claim") {
     const intent = parseIntent(raw);
@@ -612,6 +700,8 @@ export function runMovieAdditionLedgerUnderLease(file, request) {
     token,
     source,
     activationId,
+    revision,
+    expectedEpoch,
     intent,
     claimId,
     outcome,
@@ -628,6 +718,8 @@ export function runMovieAdditionLedgerUnderLease(file, request) {
       );
     case "reconcile":
       return reconcileMovieAdditionUnderLease(file, actor, token, evidence);
+    case "access":
+      return readMovieAdditionAccessUnderLease(file, actor, token, source);
     case "grant":
       return approveMovieAdditionGrantUnderLease(
         file,
@@ -635,9 +727,19 @@ export function runMovieAdditionLedgerUnderLease(file, request) {
         token,
         source,
         activationId,
+        revision,
+        expectedEpoch,
       );
     case "revoke":
-      return revokeMovieAdditionGrantUnderLease(file, actor, token, source);
+      return revokeMovieAdditionGrantUnderLease(
+        file,
+        actor,
+        token,
+        source,
+        activationId,
+        revision,
+        expectedEpoch,
+      );
     case "reserve":
       return reserveMovieAdditionUnderLease(file, actor, token, intent);
     case "claim":

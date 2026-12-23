@@ -1,4 +1,10 @@
 import {
+  createActiveMovieAdditionExecution,
+  movieAdditionPrepareQuery,
+  movieAdditionConfirmQuery,
+  movieAdditionReceiptQuery,
+} from "./active-movie-addition-execution.js";
+import {
   privateRadarrMoviePreparationInput,
   privateRadarrMoviePreparationOutput,
 } from "./private-radarr-movie-preparation.js";
@@ -325,6 +331,29 @@ type TargetedBundle = {
     source: string,
   ) => Promise<import("@arrpilot/database").ActiveArrWriteBinding | null>;
 };
+type MovieAdditionStore = Parameters<
+  typeof createActiveMovieAdditionExecution
+>[0]["store"] &
+  Pick<
+    Extract<
+      Awaited<ReturnType<typeof acquireStartupDatabase>>,
+      { status: "verified" }
+    >,
+    "listActiveArrSources"
+  >;
+type MovieAdditionBundle = {
+  execution: ReturnType<typeof createActiveMovieAdditionExecution>;
+  digest: (
+    auth: AuthInfo,
+    source: string,
+    signal: AbortSignal,
+  ) => Uint8Array | null;
+};
+const hasMovieAdditionScope = (auth: AuthInfo) =>
+  auth.scopes.length === 3 &&
+  auth.scopes.includes("library:read") &&
+  auth.scopes.includes("media:search") &&
+  auth.scopes.includes("media:add");
 const hasTargetedScope = (auth: AuthInfo) =>
   auth.scopes.includes("releases:search") &&
   auth.scopes.includes("downloads:write") &&
@@ -340,6 +369,7 @@ export function createLocalMcpApprovedCataloguePage(
     commandObservation?: ReturnType<typeof createPrivateCommandObservation>;
     targeted?: TargetedBundle;
     mediaSearchAuthorized?: (actor: string) => Promise<boolean>;
+    movieAddition?: MovieAdditionBundle;
   },
 ) {
   const authorize = withPrivateConsent(options.oauth);
@@ -1237,7 +1267,7 @@ export function createLocalMcpApprovedCataloguePage(
     if (
       !query.success ||
       !mediaSearchAuthorized ||
-      auth.scopes.length !== 2 ||
+      (auth.scopes.length !== 2 && !hasMovieAdditionScope(auth)) ||
       !auth.scopes.includes("library:read") ||
       !auth.scopes.includes("media:search")
     )
@@ -1282,7 +1312,7 @@ export function createLocalMcpApprovedCataloguePage(
     if (
       !query.success ||
       !mediaSearchAuthorized ||
-      auth.scopes.length !== 2 ||
+      (auth.scopes.length !== 2 && !hasMovieAdditionScope(auth)) ||
       !auth.scopes.includes("library:read") ||
       !auth.scopes.includes("media:search")
     )
@@ -1323,6 +1353,70 @@ export function createLocalMcpApprovedCataloguePage(
       },
     );
   }
+  async function runMovieAddition(
+    action: "prepare" | "execute" | "readReceipt",
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const bundle = options.movieAddition,
+      query = (
+        action === "prepare"
+          ? movieAdditionPrepareQuery
+          : action === "execute"
+            ? movieAdditionConfirmQuery
+            : movieAdditionReceiptQuery
+      ).safeParse(input);
+    if (
+      !bundle ||
+      !query.success ||
+      !hasMovieAdditionScope(auth) ||
+      signal.aborted
+    )
+      return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        let digest: Uint8Array | null = null;
+        try {
+          digest = bundle.digest(auth, query.data.source, signal);
+          if (!digest || !(await permission.stillSignedIn())) return null;
+          return await bundle.execution[action](
+            {
+              actor,
+              scope: scopeFor(auth),
+              channel: "mcp",
+              sessionDigest: digest,
+              permission,
+            },
+            query.data,
+          );
+        } finally {
+          digest?.fill(0);
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
+  const prepareMovieAddition = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieAddition("prepare", auth, input, signal);
+  const executeMovieAddition = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieAddition("execute", auth, input, signal);
+  const readMovieAdditionReceipt = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieAddition("readReceipt", auth, input, signal);
   async function readDestination(
     auth: AuthInfo,
     input: unknown,
@@ -1372,6 +1466,9 @@ export function createLocalMcpApprovedCataloguePage(
     readReleases,
     readRadarrLookup,
     readRadarrMoviePreparation,
+    prepareMovieAddition,
+    executeMovieAddition,
+    readMovieAdditionReceipt,
     readQueuePair,
   });
 }
@@ -1391,6 +1488,10 @@ export function createLocalMcpAdminConsentCatalogue(
   schedulerInventory?: ReturnType<typeof createPrivateSchedulerInventory>,
   healthHistory?: ReturnType<typeof createPrivateHealthHistory>,
   mediaSearchAuthorized?: (actor: string) => Promise<boolean>,
+  movieAdditionStore?: MovieAdditionStore,
+  movieConnect?: Parameters<
+    typeof createActiveMovieAdditionExecution
+  >[0]["movieConnect"],
 ) {
   const sources = new Set(draftIds);
   if (
@@ -1465,8 +1566,52 @@ export function createLocalMcpAdminConsentCatalogue(
         allowed.add(source);
     return allowed;
   }
+  async function readMovieAdditionBinding(
+    actor: string,
+    source: string,
+    sessionDigest: Uint8Array,
+  ) {
+    if (!movieAdditionStore || !sources.has(source)) return null;
+    const pin = inspection.approval.find(source);
+    if (!pin) return null;
+    const digest = Buffer.from(pin.keySha256, "hex");
+    try {
+      return await movieAdditionStore.readActiveMovieAdditionBinding(
+        actor,
+        source,
+        pin.baseUrl,
+        pin.address,
+        digest,
+        sessionDigest,
+        inspection.openEnvelope,
+      );
+    } finally {
+      digest.fill(0);
+    }
+  }
+  async function readMediaAdditionScope(actor: string) {
+    const allowed = new Set<string>();
+    if (
+      !movieAdditionStore ||
+      !mediaSearchAuthorized ||
+      !(await mediaSearchAuthorized(actor))
+    )
+      return allowed;
+    const current = await movieAdditionStore.listActiveArrSources(actor);
+    for (const row of current ?? []) {
+      if (
+        row.kind === "radarr" &&
+        row.movieAdditionEnabled === true &&
+        sources.has(row.id) &&
+        (await readBinding(actor, row.id))?.id === row.id
+      )
+        allowed.add(row.id);
+    }
+    return allowed;
+  }
   const consent = createLocalMcpPrivateConsent({
     readBinding,
+    ...(movieAdditionStore ? { readMovieAdditionBinding } : {}),
     ...(targetedStore ? { readTargetedBinding } : {}),
   });
   const readPage = createLocalMcpApprovedCataloguePage({
@@ -1479,6 +1624,20 @@ export function createLocalMcpAdminConsentCatalogue(
     ...(healthHistory ? { healthHistory } : {}),
     ...(commandObservation ? { commandObservation } : {}),
     ...(mediaSearchAuthorized ? { mediaSearchAuthorized } : {}),
+    ...(movieAdditionStore
+      ? {
+          movieAddition: {
+            execution: createActiveMovieAdditionExecution({
+              approval: inspection.approval,
+              openEnvelope: inspection.openEnvelope,
+              store: movieAdditionStore,
+              ...(inspection.connect ? { connect: inspection.connect } : {}),
+              ...(movieConnect ? { movieConnect } : {}),
+            }),
+            digest: consent.movieAdditionDigest,
+          },
+        }
+      : {}),
     ...(targetedStore
       ? {
           targeted: {
@@ -1495,6 +1654,7 @@ export function createLocalMcpAdminConsentCatalogue(
     readScope,
     readTargetedScope,
     readMediaSearchScope,
+    readMediaAdditionScope,
   };
 }
 

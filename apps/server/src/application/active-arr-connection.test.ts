@@ -23,7 +23,10 @@ const approval = parsePrivateArrApproval({
 });
 type Options = Parameters<typeof createActiveArrConnections>[0];
 type Channel = Awaited<ReturnType<NonNullable<Options["connect"]>>>;
-function fixture(commandConnect?: Options["commandConnect"]) {
+function fixture(
+  commandConnect?: Options["commandConnect"],
+  movieConnect?: Options["movieConnect"],
+) {
   const store = {
     readPrivateArrDraftBinding: vi.fn(async () => ({
       id: draftId,
@@ -44,6 +47,15 @@ function fixture(commandConnect?: Options["commandConnect"]) {
     runArrCommandLedger: vi.fn<Options["store"]["runArrCommandLedger"]>(
       async () => ({ state: "listed", next: null, receipts: [] }),
     ),
+    runArrMovieAdditionLedger: vi.fn<
+      Options["store"]["runArrMovieAdditionLedger"]
+    >(async () => ({ state: "denied" })),
+    readActiveMovieAdditionBinding: vi.fn<
+      Options["store"]["readActiveMovieAdditionBinding"]
+    >(async () => null),
+    readActiveMovieAdditionKey: vi.fn<
+      Options["store"]["readActiveMovieAdditionKey"]
+    >(async () => null),
     readTargetedSearchAccess: vi.fn<
       Options["store"]["readTargetedSearchAccess"]
     >(async () => null),
@@ -109,6 +121,7 @@ function fixture(commandConnect?: Options["commandConnect"]) {
     openEnvelope: () => null,
     connect,
     ...(commandConnect ? { commandConnect } : {}),
+    ...(movieConnect ? { movieConnect } : {}),
   };
   const activation = createActiveArrConnections(options),
     token = createWebSessionToken();
@@ -1625,4 +1638,310 @@ test("consultative Radarr addition reads exact duplicate first, resolves live se
   };
   expect(await run()).toEqual({ state: "denied" });
   expect(f.paths).toEqual([status, registration]);
+});
+
+test("Web movie addition uses independent explicit grant and exact one-use movie confirmation, then reads receipt", async () => {
+  const movieId = 420,
+    activationId = "11111111-2222-4333-8444-555555555555",
+    epoch = "66666666-7777-4888-8999-aaaaaaaaaaaa",
+    claimId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const dispatch = vi.fn<
+    Awaited<ReturnType<NonNullable<Options["movieConnect"]>>>["dispatch"]
+  >(async (input) => ({
+    status: 201,
+    contentType: "application/json",
+    body: Buffer.from(JSON.stringify({ ...input.command, id: 81 })),
+  }));
+  const f = fixture(
+    undefined,
+    vi.fn(async () => ({
+      peer: () => ({
+        address,
+        port: 443,
+        tls: {
+          authorized: true,
+          identity: "arr.fixture.invalid",
+          protocol: "TLSv1.3",
+        },
+      }),
+      dispatch,
+      close: () => undefined,
+    })),
+  );
+  const binding = {
+    id: draftId,
+    kind: "radarr" as const,
+    baseUrl,
+    revision: "a".repeat(64),
+    activationId,
+    writeEpoch: epoch,
+  };
+  let granted = false,
+    receipt: {
+      operationId: string;
+      source: string;
+      tmdbId: number;
+      state: "reserved" | "dispatching" | "accepted";
+      reason: string;
+      nativeMovieId: number | null;
+      createdAtMs: number;
+      updatedAtMs: number;
+      searchRequested: boolean;
+      download: "not-verified";
+    } | null = null;
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  f.store.readActiveMovieAdditionBinding.mockImplementation(async () =>
+    granted ? binding : null,
+  );
+  f.store.readActiveMovieAdditionKey.mockImplementation(async () =>
+    granted ? Buffer.from(key) : null,
+  );
+  f.store.runArrMovieAdditionLedger.mockImplementation(
+    async (actor, action, raw) => {
+      if (actor !== "admin") return { state: "denied" };
+      if (action === "access")
+        return {
+          state: "access",
+          enabled: granted,
+          activationId,
+          revision: binding.revision,
+          writeEpoch: granted ? epoch : null,
+          writeHeld: false,
+        };
+      if (action === "grant") {
+        granted = true;
+        return { state: "granted", activationId, writeEpoch: epoch };
+      }
+      if (action === "revoke") {
+        granted = false;
+        return { state: "revoked" };
+      }
+      if (action === "reserve") {
+        if (receipt) return { state: "replayed", receipt };
+        const i = raw as {
+          operationId: string;
+          source: string;
+          tmdbId: number;
+        };
+        receipt = {
+          operationId: i.operationId,
+          source: i.source,
+          tmdbId: i.tmdbId,
+          state: "reserved",
+          reason: "confirmed",
+          nativeMovieId: null,
+          createdAtMs: Date.now(),
+          updatedAtMs: Date.now(),
+          searchRequested: false,
+          download: "not-verified",
+        };
+        return { state: "reserved", receipt };
+      }
+      if (action === "claim" && receipt) {
+        receipt = { ...receipt, state: "dispatching" };
+        return { state: "claimed", claimId, receipt };
+      }
+      if (action === "admit") return { state: "admitted" };
+      if (action === "settle" && receipt) {
+        const r = raw as {
+          outcome: { state: string; nativeMovieId: number | null };
+        };
+        if (r.outcome.state !== "accepted") return { state: "denied" };
+        receipt = {
+          ...receipt,
+          state: "accepted",
+          nativeMovieId: r.outcome.nativeMovieId,
+        };
+        return { state: "recorded", receipt };
+      }
+      if (action === "read" && receipt) return { state: "observed", receipt };
+      return { state: "denied" };
+    },
+  );
+  const query = {
+    source: draftId,
+    tmdbId: movieId,
+    selection: {
+      profileId: 2,
+      folderId: 3,
+      tagIds: [4],
+      minimumAvailability: "announced",
+      mode: "unmonitored",
+    },
+  };
+  expect(
+    await f.run({ action: "movie-addition-prepare", draftId, query }),
+  ).toEqual({ state: "not-submitted" });
+  expect(f.paths).toEqual([]);
+  expect(
+    await f.run({ action: "movie-addition-access-status", draftId }),
+  ).toEqual({
+    state: "movie-addition-access-status",
+    enabled: false,
+    writeHeld: false,
+  });
+  const g = await f.run({
+    action: "movie-addition-access-prepare",
+    draftId,
+    enable: true,
+  });
+  if (g.state !== "movie-addition-access-preview") throw Error("grant preview");
+  const grantInput = {
+    action: "movie-addition-access-confirm",
+    draftId,
+    enable: true,
+    proof: g.proof,
+  };
+  expect(await f.run(grantInput, "other-scope")).toEqual({ state: "stale" });
+  expect(granted).toBe(false);
+  expect(await f.run(grantInput)).toEqual({
+    state: "movie-addition-access-changed",
+    enabled: true,
+  });
+  expect(granted).toBe(true);
+  expect(f.paths).toEqual([]);
+  expect(dispatch).not.toHaveBeenCalled();
+  f.reviewBodies.set("/api/v3/system/status", {
+    appName: "Radarr",
+    version: "7.0.3.10918",
+  });
+  f.reviewBodies.set("/api/v3/movie?tmdbId=420", []);
+  f.reviewBodies.set("/api/v3/movie/lookup?term=tmdb%3A420", [
+    { id: 0, tmdbId: 420, title: "Future film", year: 2031 },
+  ]);
+  f.reviewBodies.set("/api/v3/qualityprofile", [{ id: 2, name: "HD" }]);
+  f.reviewBodies.set("/api/v3/rootfolder", [
+    { id: 3, path: "/fixture/movies" },
+  ]);
+  f.reviewBodies.set("/api/v3/tag", [{ id: 4, label: "family" }]);
+  const review = await f.run({
+    action: "movie-addition-prepare",
+    draftId,
+    query,
+  });
+  if (review.state !== "movie-addition-review")
+    throw Error(JSON.stringify(review));
+  expect(review.authorization).toBe("confirmation-required");
+  expect(JSON.stringify(review)).not.toContain("/fixture/movies");
+  expect(f.paths).toHaveLength(6);
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(
+    f.store.runArrMovieAdditionLedger.mock.calls.filter(
+      (x) => x[1] === "reserve",
+    ),
+  ).toHaveLength(0);
+  const launch = {
+    action: "movie-addition-confirm",
+    draftId,
+    query: { source: draftId, proof: review.proof },
+  };
+  expect(await f.run(launch, "other-scope")).toEqual({
+    state: "not-submitted",
+  });
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(await f.run(launch)).toMatchObject({
+    state: "journal-result",
+    result: {
+      receipt: {
+        state: "accepted",
+        nativeMovieId: 81,
+        tmdbId: 420,
+        searchRequested: false,
+        download: "not-verified",
+      },
+    },
+  });
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  expect(f.paths).toHaveLength(18);
+  expect(dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      path: "/api/v3/movie",
+      command: {
+        tmdbId: 420,
+        title: "Future film",
+        qualityProfileId: 2,
+        rootFolderPath: "/fixture/movies",
+        monitored: false,
+        minimumAvailability: "announced",
+        tags: [4],
+        addOptions: { searchForMovie: false },
+      },
+    }),
+    expect.any(AbortSignal),
+  );
+  expect(await f.run(launch)).toEqual({ state: "not-submitted" });
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  expect(
+    await f.run({
+      action: "movie-addition-receipt",
+      draftId,
+      query: { source: draftId, operationId: review.proof },
+    }),
+  ).toMatchObject({
+    state: "movie-addition-receipt",
+    receipt: { state: "accepted", nativeMovieId: 81 },
+  });
+  const readInput = {
+    action: "movie-addition-receipt",
+    draftId,
+    query: { source: draftId, operationId: review.proof },
+  };
+  // A malformed journal result must not escape the strict Web projection.
+  f.store.runArrMovieAdditionLedger.mockResolvedValueOnce({
+    state: "observed",
+    receipt: { ...receipt!, reason: "unexpected-private-value" },
+  } as never);
+  expect(await f.run(readInput)).toEqual({ state: "not-submitted" });
+  expect(
+    await f.run({
+      action: "movie-addition-access-prepare",
+      draftId,
+      enable: true,
+    }),
+  ).toEqual({ state: "stale" });
+  // Confirmed native registration prevents another review, never a second POST.
+  f.reviewBodies.set("/api/v3/movie?tmdbId=420", [
+    { id: 81, tmdbId: 420, title: "Future film", year: 2031, hasFile: false },
+  ]);
+  expect(
+    await f.run({ action: "movie-addition-prepare", draftId, query }),
+  ).toEqual({ state: "not-submitted" });
+  f.reviewBodies.set("/api/v3/movie?tmdbId=420", []);
+  const pending = await f.run({
+    action: "movie-addition-prepare",
+    draftId,
+    query,
+  });
+  if (pending.state !== "movie-addition-review")
+    throw Error("expected fresh review");
+  const revoke = await f.run({
+    action: "movie-addition-access-prepare",
+    draftId,
+    enable: false,
+  });
+  if (revoke.state !== "movie-addition-access-preview")
+    throw Error("expected revoke review");
+  expect(
+    await f.run({
+      action: "movie-addition-access-confirm",
+      draftId,
+      enable: false,
+      proof: revoke.proof,
+    }),
+  ).toEqual({ state: "movie-addition-access-changed", enabled: false });
+  expect(granted).toBe(false);
+  const readCount = f.paths.length;
+  expect(
+    await f.run({
+      action: "movie-addition-confirm",
+      draftId,
+      query: { source: draftId, proof: pending.proof },
+    }),
+  ).toEqual({ state: "not-submitted" });
+  expect(await f.run(readInput)).toMatchObject({
+    state: "movie-addition-receipt",
+    receipt: { state: "accepted", nativeMovieId: 81 },
+  });
+  expect(f.paths).toHaveLength(readCount);
+  expect(dispatch).toHaveBeenCalledTimes(1);
 });
