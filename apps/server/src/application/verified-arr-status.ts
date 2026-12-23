@@ -1,4 +1,8 @@
 import {
+  episodeMonitoringIntent,
+  projectEpisodeMonitoringEvidence,
+} from "./sonarr-episode-monitoring-contract.js";
+import {
   seriesAdditionIntent,
   bindSeriesAdditionEvidence,
   type SeriesAdditionEvidence,
@@ -2302,5 +2306,100 @@ export function createVerifiedSonarrSeriesRegistrationObservation(
       nativeSeriesId: observation.result.series.nativeId,
       observedAtMs: Date.now(),
     };
+  };
+}
+
+/** Internal read-only evidence for exact existing episode monitoring.
+ * Never call metadata lookup, search, or an endpoint for another series.
+ * A double series read rejects an observed change of series configuration
+ * while reading the bounded episode list. The caller still owns the live
+ * grant/revision checks, explicit confirmation and durable command journal.
+ */
+export function createVerifiedSonarrEpisodeMonitoringEvidenceReader(
+  options: Options,
+) {
+  return async (input: Input, permit: ReadAdmission, raw: unknown) => {
+    const parsed = episodeMonitoringIntent.safeParse(raw);
+    if (
+      !permit ||
+      !parsed.success ||
+      input.kind !== "Sonarr" ||
+      parsed.data.source !== input.instanceId ||
+      permit.signal.aborted
+    )
+      return null;
+    const intent = parsed.data;
+    const binding = {
+      source: intent.source,
+      activationId: intent.activationId,
+      writeEpoch: intent.writeEpoch,
+      revision: intent.revision,
+    };
+    try {
+      if (!(await permit.canContinue())) return null;
+      const status = await createVerifiedArrStatus(options)(input, permit);
+      if (
+        status.state !== "reachable" ||
+        status.version !== privateSonarrLookupVersion ||
+        !(await permit.canContinue())
+      )
+        return null;
+      const readJson = (path: ArrReadPath, limit: number) =>
+        createVerifiedRead(
+          options,
+          path,
+          (_kind, body) => ({
+            state: "episode-monitoring-evidence" as const,
+            value: JSON.parse(
+              new TextDecoder("utf-8", { fatal: true }).decode(body),
+            ) as unknown,
+          }),
+          limit,
+        )(input, permit);
+      const seriesPath = `/api/v3/series/${intent.seriesId}` as const;
+      const first = await readJson(seriesPath, maxArrStatusBytes);
+      if (
+        first.state !== "episode-monitoring-evidence" ||
+        !(await permit.canContinue())
+      )
+        return null;
+      const episodes = await readJson(
+        `/api/v3/episode?seriesId=${intent.seriesId}`,
+        maxPrivateSonarrEpisodeBytes,
+      );
+      if (
+        episodes.state !== "episode-monitoring-evidence" ||
+        !(await permit.canContinue())
+      )
+        return null;
+      const last = await readJson(seriesPath, maxArrStatusBytes);
+      if (
+        last.state !== "episode-monitoring-evidence" ||
+        permit.signal.aborted ||
+        !(await permit.canContinue())
+      )
+        return null;
+      const a = projectEpisodeMonitoringEvidence(
+          binding,
+          first.value,
+          episodes.value,
+        ),
+        b = projectEpisodeMonitoringEvidence(
+          binding,
+          last.value,
+          episodes.value,
+        );
+      if (
+        !a ||
+        !b ||
+        a.series.id !== intent.seriesId ||
+        a.series.tvdbId !== intent.tvdbId ||
+        JSON.stringify(a) !== JSON.stringify(b)
+      )
+        return null;
+      return a;
+    } catch {
+      return null;
+    }
   };
 }

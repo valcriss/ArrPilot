@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { assertNativeSonarrEpisodeMonitoring } from "./native-sonarr-episode-monitoring-proof.mjs";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
@@ -240,6 +241,8 @@ async function main() {
     );
     assert.ok(refreshed.seasons.every((s) => s.monitored === false));
     assert.ok(fixture.requestKinds().includes("new-season"));
+    if (process.env.ARRPILOT_NATIVE_EPISODE_MONITORING_PROOF === "1")
+      await assertNativeSonarrEpisodeMonitoring(api, seriesId, fictionalTvdbId);
     const commands = await api("command");
     assert.ok(
       !commands.some((c) => /search/i.test(c.name ?? c.commandName ?? "")),
