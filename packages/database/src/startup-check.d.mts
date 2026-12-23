@@ -407,6 +407,12 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         input: import("./scheduled-search-runtime-types.js").SchedulerMaintenanceInput,
         digest: Uint8Array,
       ) => Promise<string | null>;
+      readonly readSchedulerInventory: (
+        actor: string,
+        source: string,
+      ) => Promise<
+        import("./scheduled-search-runtime-types.js").SchedulerInventory | null
+      >;
       readonly listSchedulerMaintenance: (
         actor: string,
         source: string,

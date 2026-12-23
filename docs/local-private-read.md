@@ -1127,3 +1127,24 @@ celle activée bloque la recherche jusqu'à nouvelle validation.
 L'annulation de règle n'annule pas une commande native déjà acceptée.
 Aucune activation, configuration de maintenance ou commande planifiée
 n'est exposée au MCP.
+
+### Consultation MCP des règles et maintenances
+
+Avec les sources actives dans la recette OAuth privée, les outils
+`get_scheduler_status` et `get_maintenance_windows` acceptent uniquement
+`{source}`. Une permission `library:read` et le consentement courant pour
+cette source sont exigés avant et après lecture. La base vérifie également
+le compte actif, la connexion approuvée et le droit de lecture actuel.
+La consultation est locale à SQLite : aucun appel natif, aucune création,
+annulation, exécution ni relance de règle via MCP.
+
+`get_scheduler_status` présente exclusivement les règles de l'acteur,
+leur état enregistré, le prochain instant prévu (sans garantie de
+lancement) et la dernière exécution avec durée si terminée ; une liaison
+`changed` ne représente pas un consentement courant.
+`get_maintenance_windows` affiche les fenêtres de l'instance autorisée,
+leur état actif à l'instant observé et la récurrence UTC. Les résultats
+sont bornés à 100 lignes par inventaire, avec indication explicite de
+troncature. Aucun profil exact, identifiant de liaison, jeton, secret,
+empreinte ou propriétaire d'une autre règle n'est renvoyé. Les dates
+sont des millisecondes UTC. La révocation retire immédiatement cette vue.

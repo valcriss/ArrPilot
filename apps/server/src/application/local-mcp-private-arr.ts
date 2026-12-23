@@ -1,4 +1,8 @@
 import {
+  createPrivateSchedulerInventory,
+  privateSchedulerInventoryInput,
+} from "./private-scheduler-inventory.js";
+import {
   privateQualityProfileInput,
   privateQualityProfileOutput,
   matchesPrivateQualityProfile,
@@ -318,6 +322,7 @@ export function createLocalMcpApprovedCataloguePage(
     oauth: FixtureReadOptions["oauth"];
     enableEpisodePages?: boolean;
     enableBoundedRadarrCatalogue?: boolean;
+    schedulerInventory?: ReturnType<typeof createPrivateSchedulerInventory>;
     commandJournal?: ReturnType<typeof createPrivateCommandJournal>;
     commandObservation?: ReturnType<typeof createPrivateCommandObservation>;
     targeted?: TargetedBundle;
@@ -885,6 +890,29 @@ export function createLocalMcpApprovedCataloguePage(
     );
   }
 
+  async function readSchedulerInventory(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateSchedulerInventoryInput.safeParse(input);
+    const inventory = options.schedulerInventory;
+    if (!query.success || !inventory) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          return await inventory(actor, query.data, permission);
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
   async function readCommandJournal(
     auth: AuthInfo,
     input: unknown,
@@ -1203,6 +1231,7 @@ export function createLocalMcpApprovedCataloguePage(
     executeTargetedBatch,
     readQualityProfiles,
     readCommandJournal,
+    readSchedulerInventory,
     readCommandStatus,
     reconcileCommandReceipt,
     readMediaEvidence,
@@ -1223,6 +1252,7 @@ export function createLocalMcpAdminConsentCatalogue(
   commandObservation?: ReturnType<typeof createPrivateCommandObservation>,
   targetedStore?: TargetedStore,
   commandConnect?: TargetedBundle["commandConnect"],
+  schedulerInventory?: ReturnType<typeof createPrivateSchedulerInventory>,
 ) {
   const sources = new Set(draftIds);
   if (
@@ -1296,6 +1326,7 @@ export function createLocalMcpAdminConsentCatalogue(
     enableEpisodePages: true,
     enableBoundedRadarrCatalogue,
     ...(commandJournal ? { commandJournal } : {}),
+    ...(schedulerInventory ? { schedulerInventory } : {}),
     ...(commandObservation ? { commandObservation } : {}),
     ...(targetedStore
       ? {

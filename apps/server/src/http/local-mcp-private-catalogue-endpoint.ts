@@ -1,3 +1,10 @@
+import {
+  privateSchedulerInventoryInput,
+  privateSchedulerStatusOutput,
+  privateMaintenanceWindowsOutput,
+  matchesSchedulerStatus,
+  matchesMaintenanceWindows,
+} from "../application/private-scheduler-inventory.js";
 import { z } from "zod";
 import {
   targetedBatchChildId,
@@ -234,6 +241,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   executeTargetedBatch?: PrivateCatalogue["executeTargetedBatch"];
   readQualityProfiles?: ReadQualityProfiles;
   readCommandJournal?: ReadCommandJournal;
+  readSchedulerInventory?: PrivateCatalogue["readSchedulerInventory"];
   readCommandStatus?: ReadCommandStatus;
   reconcileCommandReceipt?: ReconcileCommandReceipt;
   readMediaEvidence?: ReadMediaEvidence;
@@ -724,6 +732,105 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+      const inventory = options.readSchedulerInventory;
+      if (inventory) {
+        async function readInventory(
+          input: z.infer<typeof privateSchedulerInventoryInput>,
+          signal: AbortSignal,
+        ) {
+          try {
+            return authInfo && !signal.aborted
+              ? await inventory!(authInfo, input, signal)
+              : null;
+          } catch {
+            return null;
+          }
+        }
+        server.registerTool(
+          "get_scheduler_status",
+          {
+            description:
+              "Read your own persisted scheduled search rules and latest recorded run for one currently authorized active source. Next run is the recorded due time, not a guarantee of execution. A changed binding is not current consent. No native request, dispatch, retry, or mutation.",
+            inputSchema: privateSchedulerInventoryInput,
+            outputSchema: privateSchedulerStatusOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            const result = await readInventory(input, signal);
+            const output = privateSchedulerStatusOutput.safeParse(
+              result && {
+                source: result.source,
+                observedAtMs: result.observedAtMs,
+                rules: result.rules,
+                rulesTruncated: result.rulesTruncated,
+              },
+            );
+            if (
+              !output.success ||
+              signal.aborted ||
+              !matchesSchedulerStatus(output.data, input.source)
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
+        );
+        server.registerTool(
+          "get_maintenance_windows",
+          {
+            description:
+              "Consult up to 100 recorded maintenance windows for one currently authorized active source, including active/cancelled state and fixed UTC repeat interval. No native request or maintenance mutation.",
+            inputSchema: privateSchedulerInventoryInput,
+            outputSchema: privateMaintenanceWindowsOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            const result = await readInventory(input, signal);
+            const output = privateMaintenanceWindowsOutput.safeParse(
+              result && {
+                source: result.source,
+                observedAtMs: result.observedAtMs,
+                windows: result.windows,
+                windowsTruncated: result.windowsTruncated,
+              },
+            );
+            if (
+              !output.success ||
+              signal.aborted ||
+              !matchesMaintenanceWindows(output.data, input.source)
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
+        );
+      }
       const journal = options.readCommandJournal;
       if (journal)
         server.registerTool(

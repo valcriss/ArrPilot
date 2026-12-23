@@ -119,3 +119,23 @@ export type SchedulerMaintenanceSummary = SchedulerMaintenanceInput &
     active: boolean;
     cancelledAtMs: number | null;
   }>;
+
+export type SchedulerInventory = Readonly<{
+  source: string;
+  observedAtMs: number;
+  rules: readonly (ScheduledRuleSummary &
+    Readonly<{
+      binding: "current" | "changed";
+      latestRun: Readonly<{
+        id: string;
+        state: "claimed" | "completed" | "deferred" | "suspended" | "uncertain";
+        reason: Exclude<Reason, "approved"> | "admitted";
+        startedAtMs: number;
+        finishedAtMs: number | null;
+        durationMs: number | null;
+      }> | null;
+    }>)[];
+  rulesTruncated: boolean;
+  windows: readonly SchedulerMaintenanceSummary[];
+  windowsTruncated: boolean;
+}>;

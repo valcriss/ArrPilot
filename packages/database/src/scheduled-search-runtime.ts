@@ -29,6 +29,7 @@ import type {
   SchedulerMaintenanceSummary,
   SchedulerReceiptBinding,
   SchedulerTerminalEvidence,
+  SchedulerInventory,
 } from "./scheduled-search-runtime-types.js";
 export type { SchedulerObservation } from "./scheduled-search-runtime-types.js";
 
@@ -342,47 +343,55 @@ export function listSchedulerMaintenanceUnderLease(
   return read(file, (db) => {
     const t = nowMs();
     if (!signedInAdministrator(db, actor, digest, t)) return null;
-    return db
-      .prepare(
-        "SELECT id,starts_at_ms,duration_ms,repeat_ms,ends_at_ms,cancelled_at_ms FROM arr_scheduler_maintenance_windows WHERE instance_id=? ORDER BY starts_at_ms DESC,id LIMIT 100",
-      )
-      .all(sourceId)
-      .flatMap((r) => {
-        if (
-          !validUuid(r.id) ||
-          !validTime(r.starts_at_ms) ||
-          !validTime(r.duration_ms) ||
-          !validTime(r.ends_at_ms) ||
-          !(
-            r.repeat_ms === 0 ||
-            r.repeat_ms === day ||
-            r.repeat_ms === 7 * day
-          ) ||
-          !(r.cancelled_at_ms === null || validTime(r.cancelled_at_ms))
-        )
-          return [];
-        const elapsed = t - r.starts_at_ms;
-        return [
-          {
-            id: r.id,
-            sourceId,
-            startsAtMs: r.starts_at_ms,
-            durationMs: r.duration_ms,
-            repeatMs: r.repeat_ms as 0 | 86400000 | 604800000,
-            endsAtMs: r.ends_at_ms,
-            cancelledAtMs: r.cancelled_at_ms,
-            active:
-              r.cancelled_at_ms === null &&
-              elapsed >= 0 &&
-              t < r.ends_at_ms &&
-              (r.repeat_ms === 0
-                ? elapsed < r.duration_ms
-                : elapsed % r.repeat_ms < r.duration_ms),
-          },
-        ];
-      });
+    return maintenanceSnapshot(db, sourceId, t);
   });
 }
+function maintenanceSnapshot(
+  db: DatabaseSync,
+  sourceId: string,
+  t: number,
+): readonly SchedulerMaintenanceSummary[] {
+  return db
+    .prepare(
+      "SELECT id,starts_at_ms,duration_ms,repeat_ms,ends_at_ms,cancelled_at_ms FROM arr_scheduler_maintenance_windows WHERE instance_id=? ORDER BY starts_at_ms DESC,id LIMIT 100",
+    )
+    .all(sourceId)
+    .flatMap((r) => {
+      if (
+        !validUuid(r.id) ||
+        !validTime(r.starts_at_ms) ||
+        !validTime(r.duration_ms) ||
+        !validTime(r.ends_at_ms) ||
+        !(
+          r.repeat_ms === 0 ||
+          r.repeat_ms === day ||
+          r.repeat_ms === 7 * day
+        ) ||
+        !(r.cancelled_at_ms === null || validTime(r.cancelled_at_ms))
+      )
+        return [];
+      const elapsed = t - r.starts_at_ms;
+      return [
+        {
+          id: r.id,
+          sourceId,
+          startsAtMs: r.starts_at_ms,
+          durationMs: r.duration_ms,
+          repeatMs: r.repeat_ms as 0 | 86400000 | 604800000,
+          endsAtMs: r.ends_at_ms,
+          cancelledAtMs: r.cancelled_at_ms,
+          active:
+            r.cancelled_at_ms === null &&
+            elapsed >= 0 &&
+            t < r.ends_at_ms &&
+            (r.repeat_ms === 0
+              ? elapsed < r.duration_ms
+              : elapsed % r.repeat_ms < r.duration_ms),
+        },
+      ];
+    });
+}
+
 /** Server-only snapshot before a native read. No secret or reusable session
  * is returned; the current exact persistent consent is independently checked. */
 export function readSchedulerHealthBindingUnderLease(
@@ -558,6 +567,100 @@ export function listSchedulerRulesUnderLease(
         const s = summary(r);
         return s ? [s] : [];
       });
+  });
+}
+/** Local read snapshot, called only after independent OAuth consent and
+ * again checked against the current source grant. No Web session or native
+ * credentials are minted, and no work is admitted by this query. */
+export function readSchedulerInventoryUnderLease(
+  file: string,
+  actor: string,
+  sourceId: string,
+): SchedulerInventory | null {
+  if (
+    typeof actor !== "string" ||
+    typeof sourceId !== "string" ||
+    !/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(sourceId)
+  )
+    return null;
+  return read(file, (db) => {
+    const t = nowMs();
+    const allowed = db
+      .prepare(
+        `SELECT 1 FROM user_accounts u
+      JOIN roles r ON r.key=u.role_key AND r.is_builtin=1
+      JOIN arr_instance_grants g ON g.user_id=u.id
+      JOIN arr_instances i ON i.id=g.instance_id
+      JOIN arr_instance_connections c ON c.instance_id=i.id
+      WHERE u.id=? AND i.id=? AND u.is_active=1 AND i.is_enabled=1
+      AND r.key IN ('administrator','user','observer')
+      AND i.kind IN ('sonarr','radarr') AND g.level IN ('read','write')
+      AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id)`,
+      )
+      .get(actor, sourceId);
+    if (!allowed) return null;
+    const rows = db
+      .prepare(
+        `SELECT * FROM arr_scheduled_search_rules
+      WHERE creator_id=? AND instance_id=? ORDER BY approved_at_ms DESC,id LIMIT 101`,
+      )
+      .all(actor, sourceId);
+    const rules = rows.slice(0, 100).flatMap((r) => {
+      const row = summary(r);
+      if (!row) return [];
+      const run = db
+        .prepare(
+          `SELECT id,state,reason,started_at_ms,finished_at_ms
+        FROM arr_scheduled_search_runs WHERE rule_id=? AND creator_id=? AND instance_id=?
+        ORDER BY started_at_ms DESC,id LIMIT 1`,
+        )
+        .get(row.ruleId, actor, sourceId);
+      const latestRun =
+        run &&
+        validUuid(run.id) &&
+        validTime(run.started_at_ms) &&
+        (run.finished_at_ms === null ||
+          (validTime(run.finished_at_ms) &&
+            run.finished_at_ms >= run.started_at_ms))
+          ? {
+              id: run.id,
+              state: run.state as NonNullable<
+                SchedulerInventory["rules"][number]["latestRun"]
+              >["state"],
+              reason: run.reason as NonNullable<
+                SchedulerInventory["rules"][number]["latestRun"]
+              >["reason"],
+              startedAtMs: run.started_at_ms,
+              finishedAtMs: run.finished_at_ms,
+              durationMs:
+                run.finished_at_ms === null
+                  ? null
+                  : run.finished_at_ms - run.started_at_ms,
+            }
+          : null;
+      return [
+        {
+          ...row,
+          binding: currentDraft(db, r)
+            ? ("current" as const)
+            : ("changed" as const),
+          latestRun,
+        },
+      ];
+    });
+    const windowCount = db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM arr_scheduler_maintenance_windows WHERE instance_id=?",
+      )
+      .get(sourceId);
+    return {
+      source: sourceId,
+      observedAtMs: t,
+      rules,
+      rulesTruncated: rows.length > 100,
+      windows: maintenanceSnapshot(db, sourceId, t),
+      windowsTruncated: Number(windowCount?.count) > 100,
+    };
   });
 }
 /** Read only bounded rule IDs due for a fresh worker health observation. No

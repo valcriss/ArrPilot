@@ -1,3 +1,4 @@
+import { createPrivateSchedulerInventory } from "../application/private-scheduler-inventory.js";
 import { createPrivateCommandObservation } from "../application/private-command-observation.js";
 import { createPrivateCommandJournal } from "../application/private-command-journal.js";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
@@ -80,6 +81,10 @@ export async function startLocalPrivateMcpTrial(
       ? createPrivateCommandObservation(inspection, inspection.store)
       : undefined,
     activeSources ? inspection.store : undefined,
+    undefined,
+    activeSources
+      ? createPrivateSchedulerInventory(inspection.store)
+      : undefined,
   );
   try {
     const readScope = async (id: string) =>
@@ -139,6 +144,7 @@ export async function startLocalPrivateMcpTrial(
               catalogue.consent,
             ),
             readCommandJournal: catalogue.readPage.readCommandJournal,
+            readSchedulerInventory: catalogue.readPage.readSchedulerInventory,
             readCommandStatus: catalogue.readPage.readCommandStatus,
             reconcileCommandReceipt: catalogue.readPage.reconcileCommandReceipt,
             executeTargetedSearch: catalogue.readPage.executeTargetedSearch,

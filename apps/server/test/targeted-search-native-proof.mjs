@@ -17,6 +17,7 @@ import {
 import { parsePrivateArrApproval } from "../dist/infrastructure/private-arr-approval-file.js";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { createSecretEnvelope, readWebSessionDigest } from "@arrpilot/security";
+import { createPrivateSchedulerInventory } from "../dist/application/private-scheduler-inventory.js";
 import { createPrivateCommandJournal } from "../dist/application/private-command-journal.js";
 import { createPrivateCommandObservation } from "../dist/application/private-command-observation.js";
 import { createLocalMcpAdminConsentCatalogue } from "../dist/application/local-mcp-private-arr.js";
@@ -620,10 +621,80 @@ export async function assertTargetedSearchNativeContract(
               ).state,
               "scheduled-rule-cancelled",
             );
+            const inventoryAuth = {
+              token: "isolated-scheduler-inventory-token",
+              clientId: "fixture-client",
+              resource: new URL("http://127.0.0.1:8081/mcp"),
+              scopes: ["library:read"],
+              expiresAt: Math.floor(Date.now() / 1000) + 60,
+              extra: {
+                accountId: fixture.adminId,
+                consentId: "scheduler-inventory-fixture",
+              },
+            };
+            const inventoryCatalogue = createLocalMcpAdminConsentCatalogue(
+              {
+                approval,
+                store: activeArrBindingStore({ store: lease, approval }),
+                openEnvelope: envelope.open,
+                connect: createLocalVerifiedArrChannel(ca),
+              },
+              [draft.id],
+              async () => inventoryAuth,
+              false,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              createPrivateSchedulerInventory(lease),
+            );
+            try {
+              assert.equal(
+                await inventoryCatalogue.consent.activate({
+                  id: inventoryAuth.extra.consentId,
+                  accountId: fixture.adminId,
+                  clientId: inventoryAuth.clientId,
+                  sources: [draft.id],
+                  sessionDigest: () => readWebSessionDigest(fixture.previous),
+                  stillSignedIn: async () => true,
+                }),
+                true,
+              );
+              const readInventory = () =>
+                inventoryCatalogue.readPage.readSchedulerInventory(
+                  inventoryAuth,
+                  { source: draft.id },
+                  globalThis.AbortSignal.timeout(6000),
+                );
+              const inventory = await readInventory();
+              assert.equal(inventory.rules[0].ruleId, rule.ruleId);
+              assert.equal(inventory.rules[0].status, "cancelled");
+              assert.equal(inventory.rules[0].latestRun.state, "completed");
+              assert.equal(inventory.windows[0].id, window);
+              assert.equal(inventory.windows[0].active, false);
+              assert.ok(inventory.windows[0].cancelledAtMs);
+              assert.doesNotMatch(
+                JSON.stringify(inventory),
+                /claimId|claimDigest|activationId|writeEpoch|configurationDigest|profileRevision|creatorId/,
+              );
+              assert.equal(
+                await inventoryCatalogue.readPage.readSchedulerInventory(
+                  inventoryAuth,
+                  { source: "arr-00000000-0000-4000-8000-000000000001" },
+                  globalThis.AbortSignal.timeout(6000),
+                ),
+                null,
+              );
+              inventoryCatalogue.consent.close();
+              assert.equal(await readInventory(), null);
+              assert.equal(seen.length, targets.length);
+            } finally {
+              inventoryCatalogue.consent.close();
+            }
             process.stdout.write(
               "Verified " +
                 kind +
-                " scheduler durable consent, true singleton native POSTs, scheduler provenance, Web opt-in, native health/maintenance, independent terminal reconciliation, no replay; isolated fixture only\n",
+                " scheduler durable consent, true singleton native POSTs, scheduler provenance, Web opt-in, native health/maintenance, independent terminal reconciliation, read-only OAuth scheduler inventory and revocation, no replay; isolated fixture only\n",
             );
             return;
           }
