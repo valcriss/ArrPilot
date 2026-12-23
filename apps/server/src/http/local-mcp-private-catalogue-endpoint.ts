@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { targetedSearchExecuteQuery } from "../application/active-arr-targeted-search-execution.js";
+import { privateCommandReconciliationOutput } from "../application/private-command-reconciliation.js";
 import { privateCommandReceipt } from "../application/private-command-journal.js";
 import { wantedTargetKey } from "../application/private-targeted-search-plan.js";
 import {
@@ -108,6 +109,7 @@ type ExecuteTargetedSearch = PrivateCatalogue["executeTargetedSearch"];
 type ReadQualityProfiles = PrivateCatalogue["readQualityProfiles"];
 type ReadCommandJournal = PrivateCatalogue["readCommandJournal"];
 type ReadCommandStatus = PrivateCatalogue["readCommandStatus"];
+type ReconcileCommandReceipt = PrivateCatalogue["reconcileCommandReceipt"];
 type ReadMediaEvidence = PrivateCatalogue["readMediaEvidence"];
 type ReadReleases = PrivateCatalogue["readReleases"];
 type ReadQueue = PrivateCatalogue["readQueue"];
@@ -227,6 +229,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readQualityProfiles?: ReadQualityProfiles;
   readCommandJournal?: ReadCommandJournal;
   readCommandStatus?: ReadCommandStatus;
+  reconcileCommandReceipt?: ReconcileCommandReceipt;
   readMediaEvidence?: ReadMediaEvidence;
   readReleases?: ReadReleases;
   readQueuePair?: ReadQueuePair;
@@ -919,6 +922,73 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 ],
               };
             }
+          },
+        );
+      }
+      const reconcileCommand = options.reconcileCommandReceipt;
+      if (
+        reconcileCommand &&
+        authInfo?.scopes.includes("releases:search") &&
+        authInfo.scopes.includes("downloads:write") &&
+        authInfo.scopes.includes("preferences:read")
+      ) {
+        server.registerTool(
+          "reconcile_local_arr_targeted_search",
+          {
+            description:
+              "Record independent terminal native evidence for ONE of your own accepted targeted-search receipts, on the exact current activation and current targeted-search authorization. Only call after the user explicitly confirms this local reconciliation. Native completion is not a download or a file. No native writes, no retry of uncertain commands; a 24-hour local cooldown and fresh search plan still apply. Unknown, orphaned, pending or changed identities remain blocked.",
+            inputSchema: z.strictObject({
+              query: privateCommandStatusInput,
+              confirmedByUser: z.literal(true),
+            }),
+            outputSchema: privateCommandReconciliationOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(12000),
+              ctx.mcpReq.signal,
+            ]);
+            try {
+              const output = privateCommandReconciliationOutput.safeParse(
+                await reconcileCommand(authInfo, input.query, signal),
+              );
+              if (
+                output.success &&
+                !signal.aborted &&
+                (output.data.state === "not-reconciled" ||
+                  (output.data.receipt.operationId ===
+                    input.query.operationId &&
+                    output.data.receipt.sourceId === input.query.source &&
+                    output.data.receipt.sourceBinding ===
+                      "current-activation" &&
+                    output.data.receipt.state === "accepted" &&
+                    output.data.receipt.operation === "targeted-search" &&
+                    output.data.receipt.reconciliation !== undefined))
+              )
+                return {
+                  content: [
+                    { type: "text", text: JSON.stringify(output.data) },
+                  ],
+                  structuredContent: output.data,
+                };
+            } catch {
+              /* never expose upstream response */
+            }
+            return {
+              isError: true,
+              content: [
+                {
+                  type: "text",
+                  text: "Reconciliation not verified; consult the local command journal. No search was requested.",
+                },
+              ],
+            };
           },
         );
       }

@@ -432,7 +432,8 @@ test("additive migration preserves prior accounts and sets a review hold for exi
       !String(path).includes("20261222114500_arr_command_ledger") &&
       !String(path).includes("20261223040000_arr_command_source_provenance") &&
       !String(path).includes("20261223071500_arr_personal_media_preferences") &&
-      !String(path).includes("20261223093000_arr_targeted_search_grants"),
+      !String(path).includes("20261223093000_arr_targeted_search_grants") &&
+      !String(path).includes("20261223102000_arr_command_reconciliation"),
   });
   const schema = join(dir, "old.prisma");
   await writeFile(schema, 'datasource db {\n provider = "sqlite"\n }\n');
@@ -802,4 +803,161 @@ test("owner-only command preflight is exact, bounded, and never reserves or expo
     db.prepare("SELECT count(*) AS n FROM arr_command_intents").get().n,
     1,
   );
+});
+
+test("terminal native reconciliation preserves acceptance and blocks a recent duplicate across owners", async (t) => {
+  const { file, db } = await fixture(t),
+    lease = await leaseFor(t, file),
+    run = command(lease);
+  const activation = randomUUID(),
+    writeEpoch = randomUUID(),
+    memberEpoch = randomUUID();
+  db.prepare("INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)").run(
+    "films",
+    "https://fixture.invalid/",
+    "fixture-envelope",
+    "192.168.10.2",
+    "7.0.3.10918",
+    Date.now(),
+    activation,
+  );
+  for (const [owner, epoch] of [
+    ["admin", writeEpoch],
+    ["member", memberEpoch],
+  ])
+    db.prepare("INSERT INTO arr_targeted_search_grants VALUES(?,?,?,?,?)").run(
+      owner,
+      "films",
+      activation,
+      epoch,
+      Date.now(),
+    );
+  const q = intent(movie, "films", "targeted-search");
+  assert.equal((await run("reserve", q)).state, "recorded");
+  const claimed = await run("claim", key(q));
+  assert.equal(claimed.state, "claimed");
+  const proof = { ...key(q), claimId: claimed.claimId };
+  assert.equal((await run("admit-dispatch", proof)).state, "admitted");
+  const accepted = (
+    await run("settle", { ...proof, outcome: "accepted", nativeCommandId: 431 })
+  ).receipt;
+  assert.equal(accepted.state, "accepted");
+  assert.equal(accepted.reconciliation, undefined);
+  const evidence = {
+    ...key(q),
+    writeEpoch,
+    nativeCommandId: 431,
+    receiptUpdatedAtMs: Date.parse(accepted.updatedAt),
+    queuedAtMs: Date.parse(accepted.dispatchAdmittedAt),
+    observedAtMs: Date.now(),
+    terminalStatus: "completed",
+  };
+  assert.deepEqual(
+    await run("reconcile-targeted", {
+      ...evidence,
+      terminalStatus: "orphaned",
+    }),
+    { state: "invalid" },
+  );
+  assert.deepEqual(
+    await run("reconcile-targeted", { ...evidence, nativeCommandId: 432 }),
+    { state: "invalid-result" },
+  );
+  assert.deepEqual(
+    await run("reconcile-targeted", { ...evidence, writeEpoch: randomUUID() }),
+    { state: "not-visible" },
+  );
+  assert.deepEqual(
+    await run("reconcile-targeted", {
+      ...evidence,
+      queuedAtMs: evidence.queuedAtMs - 121000,
+    }),
+    { state: "invalid-result" },
+  );
+  assert.deepEqual(
+    await run("reconcile-targeted", {
+      ...evidence,
+      observedAtMs: Date.now() - 31000,
+    }),
+    { state: "invalid-result" },
+  );
+  assert.deepEqual(
+    await command(lease, "member")("reconcile-targeted", {
+      ...evidence,
+      writeEpoch: memberEpoch,
+    }),
+    { state: "not-visible" },
+  );
+  assert.throws(() =>
+    db
+      .prepare("UPDATE arr_command_intents SET reconciled_at_ms=? WHERE id=?")
+      .run(Date.now(), q.operationId),
+  );
+  assert.equal(
+    (await run("reserve", intent(movie, "films", "targeted-search"))).state,
+    "target-unresolved",
+  );
+  const result = await run("reconcile-targeted", evidence);
+  assert.equal(result.state, "recorded");
+  assert.equal(result.receipt.state, "accepted");
+  assert.deepEqual(result.receipt.events, accepted.events);
+  assert.equal(result.receipt.nativeCommandId, 431);
+  assert.equal(result.receipt.updatedAt, accepted.updatedAt);
+  assert.equal(
+    result.receipt.reconciliation.evidence,
+    "current-activation-terminal-native-command",
+  );
+  assert.equal(result.receipt.reconciliation.status, "completed");
+  assert.equal(result.receipt.transfer, "not-checked");
+  assert.equal(result.receipt.file, "not-checked");
+  assert.equal(
+    (await run("preflight", { sourceId: "films", targets: [movie] })).entries[0]
+      .conflict,
+    "own-recent",
+  );
+  assert.equal(
+    (await run("reserve", intent(movie, "films", "targeted-search"))).state,
+    "target-unresolved",
+  );
+  assert.equal(
+    (
+      await command(lease, "member")(
+        "reserve",
+        intent(movie, "films", "targeted-search"),
+      )
+    ).state,
+    "target-unresolved",
+  );
+  assert.deepEqual(
+    (await run("reconcile-targeted", evidence)).receipt,
+    result.receipt,
+  );
+  // Move the entire fictitious journal cohort back together to test the
+  // cooldown boundary without sleeping; no real commands are involved.
+  const shift = 25 * 60 * 60_000;
+  db.prepare(
+    `UPDATE arr_command_intents SET created_at_ms=created_at_ms-?,updated_at_ms=updated_at_ms-?,
+  dispatch_admitted_at_ms=dispatch_admitted_at_ms-?,reconciled_queued_at_ms=reconciled_queued_at_ms-?,
+  reconciled_observed_at_ms=reconciled_observed_at_ms-?,reconciled_at_ms=reconciled_at_ms-? WHERE id=?`,
+  ).run(shift, shift, shift, shift, shift, shift, q.operationId);
+  db.prepare(
+    "UPDATE arr_command_events SET observed_at_ms=observed_at_ms-? WHERE command_id=?",
+  ).run(shift, q.operationId);
+  assert.equal(
+    (await run("preflight", { sourceId: "films", targets: [movie] })).entries[0]
+      .conflict,
+    "none-observed",
+  );
+  const next = intent(movie, "films", "targeted-search");
+  assert.equal(
+    (await command(lease, "member")("reserve", next)).state,
+    "recorded",
+  );
+  assert.equal(
+    (await run("reserve", intent(movie, "films", "targeted-search"))).state,
+    "target-unresolved",
+  );
+  const old = await run("read", key(q));
+  assert.equal(old.receipt.state, "accepted");
+  assert.equal(old.receipt.reconciliation.status, "completed");
 });

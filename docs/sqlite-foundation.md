@@ -324,9 +324,12 @@ an exclusive startup lease and an immediate SQLite transaction in verified
 WAL mode, with FULL synchronous durability for dispatch-intent/admission.
 The unique pending-target index blocks a second unresolved command for the
 same source/native item (including another actor, operation, or differently
-reported parent coordinates). Acceptance remains
-blocking until future independent reconciliation, rather than assuming
-completion. Events remain ordered by their stable IDs, not inferred time
+reported parent coordinates). Acceptance remains blocking until independent terminal native evidence is
+explicitly verified and recorded on the original activation. The accepted
+state and original events remain unchanged; reconciliation is a separate
+durable witness, not a transfer or file result. A cross-owner 24-hour cooldown
+after acceptance still blocks a new targeted search even after reconciliation.
+An uncertain result is not unlocked by time alone. Events remain ordered by their stable IDs, not inferred time
 intervals. Read receipts explicitly say transfer/file not checked.
 
 Startup never retries a request. Previously reserved intents are cancelled,

@@ -13,6 +13,7 @@ import {
   targetedSearchExecuteQuery,
 } from "./active-arr-targeted-search-execution.js";
 import { createPrivateCommandObservation } from "./private-command-observation.js";
+import { createPrivateCommandReconciliation } from "./private-command-reconciliation.js";
 import { privateCommandStatusInput } from "./private-command-status.js";
 import {
   createPrivateCommandJournal,
@@ -331,6 +332,15 @@ export function createLocalMcpApprovedCataloguePage(
           : {}),
       })
     : undefined;
+  const reconcileCommand =
+    options.targeted && options.commandObservation
+      ? createPrivateCommandReconciliation({
+          approval: options.approval,
+          store: options.targeted.store,
+          openEnvelope: options.openEnvelope,
+          observe: options.commandObservation,
+        })
+      : undefined;
   const inspectPaged = options.enableBoundedRadarrCatalogue
     ? createPrivateArrDraftInspection(options, "private-web", {
         streamRadarr: true,
@@ -836,6 +846,30 @@ export function createLocalMcpApprovedCataloguePage(
     );
   }
 
+  async function reconcileCommandReceipt(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateCommandStatusInput.safeParse(input);
+    if (!query.success || !reconcileCommand || !hasTargetedScope(auth))
+      return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          return await reconcileCommand(actor, query.data, permission);
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
+
   async function readCommandJournal(
     auth: AuthInfo,
     input: unknown,
@@ -1126,6 +1160,7 @@ export function createLocalMcpApprovedCataloguePage(
     readQualityProfiles,
     readCommandJournal,
     readCommandStatus,
+    reconcileCommandReceipt,
     readMediaEvidence,
     readReleases,
     readQueuePair,

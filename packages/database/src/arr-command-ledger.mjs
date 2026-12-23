@@ -81,6 +81,11 @@ export function parseCommandLedgerRequest(action, actor, value) {
         "after",
         "summaryDays",
         "targets",
+        "writeEpoch",
+        "receiptUpdatedAtMs",
+        "queuedAtMs",
+        "observedAtMs",
+        "terminalStatus",
       ],
     ) ||
     !validId(value.sourceId)
@@ -175,6 +180,37 @@ export function parseCommandLedgerRequest(action, actor, value) {
     return shape(value, ["sourceId", "operationId"])
       ? { action, ...common }
       : null;
+  }
+  if (action === "reconcile-targeted") {
+    if (
+      !shape(value, [
+        "sourceId",
+        "operationId",
+        "writeEpoch",
+        "nativeCommandId",
+        "receiptUpdatedAtMs",
+        "queuedAtMs",
+        "observedAtMs",
+        "terminalStatus",
+      ]) ||
+      !uuid(value.writeEpoch) ||
+      !num(value.nativeCommandId) ||
+      ![value.receiptUpdatedAtMs, value.queuedAtMs, value.observedAtMs].every(
+        (n) => num(n, 1, 8_640_000_000_000_000),
+      ) ||
+      !terminalNativeStatuses.includes(value.terminalStatus)
+    )
+      return null;
+    return {
+      action,
+      ...common,
+      writeEpoch: value.writeEpoch,
+      nativeCommandId: value.nativeCommandId,
+      receiptUpdatedAtMs: value.receiptUpdatedAtMs,
+      queuedAtMs: value.queuedAtMs,
+      observedAtMs: value.observedAtMs,
+      terminalStatus: value.terminalStatus,
+    };
   }
   if (action === "admit-dispatch")
     return shape(value, ["sourceId", "operationId", "claimId"]) &&
@@ -288,6 +324,10 @@ const digestClaim = (id) =>
     .update("arrpilot-command-claim-v1:" + id)
     .digest("hex");
 const hidden = { state: "not-visible" };
+const terminalNativeStatuses = ["completed", "failed", "aborted", "cancelled"];
+const searchCooldownMs = 24 * 60 * 60_000;
+const maxObservationAgeMs = 30_000;
+const maxClockSkewMs = 120_000;
 function get(db, id) {
   return db.prepare("SELECT * FROM arr_command_intents WHERE id=?").get(id);
 }
@@ -393,6 +433,17 @@ function receipt(db, row) {
         ? null
         : new Date(row.dispatch_admitted_at_ms).toISOString(),
     nativeCommandId: row.native_command_id,
+    ...(row.reconciled_at_ms === null
+      ? {}
+      : {
+          reconciliation: {
+            status: row.reconciled_status,
+            queuedAt: new Date(row.reconciled_queued_at_ms).toISOString(),
+            observedAt: new Date(row.reconciled_observed_at_ms).toISOString(),
+            recordedAt: new Date(row.reconciled_at_ms).toISOString(),
+            evidence: "current-activation-terminal-native-command",
+          },
+        }),
     // These are journal states, never transfer/file observations.
     transfer: "not-checked",
     file: "not-checked",
@@ -460,9 +511,10 @@ function reserve(db, q, permission) {
     db
       .prepare(
         `SELECT 1 FROM arr_command_intents WHERE instance_id=? AND target_kind=? AND item_id=?
-         AND state IN ('reserved','dispatching','accepted','outcome-unknown') LIMIT 1`,
+         AND state IN ('reserved','dispatching','accepted','outcome-unknown')
+         AND (reconciled_at_ms IS NULL OR (operation='targeted-search' AND updated_at_ms>?)) LIMIT 1`,
       )
-      .get(q.sourceId, q.target.kind, itemId)
+      .get(q.sourceId, q.target.kind, itemId, clock() - searchCooldownMs)
   )
     return { state: "target-unresolved" };
   const at = clock();
@@ -631,12 +683,65 @@ function list(db, q, permission) {
       : {}),
   };
 }
+/** Trusted application supplies only freshly verified native identity and
+ * terminal status. This persists independent evidence without rewriting
+ * acceptance, inventing a transfer/file, or sending a new command. */
+function reconcileTargeted(db, q, row, permission) {
+  if (
+    !permission ||
+    permission.role !== "administrator" ||
+    !uuid(permission.activationId) ||
+    permission.activationId !== row.source_activation_id ||
+    permission.targetedEpoch !== q.writeEpoch ||
+    permission.kind !== (row.target_kind === "film" ? "radarr" : "sonarr")
+  )
+    return hidden;
+  if (
+    row.operation !== "targeted-search" ||
+    row.state !== "accepted" ||
+    row.native_command_id !== q.nativeCommandId ||
+    row.updated_at_ms !== q.receiptUpdatedAtMs ||
+    row.dispatch_admitted_at_ms === null
+  )
+    return { state: "invalid-result" };
+  if (row.reconciled_at_ms !== null) return recorded(db, row, "replayed");
+  const hold = gate(db);
+  if (hold.write_hold !== 0) return { state: "held", reason: hold.hold_reason };
+  const now = clock();
+  if (
+    q.observedAtMs > now ||
+    now - q.observedAtMs > maxObservationAgeMs ||
+    q.observedAtMs < row.updated_at_ms ||
+    q.queuedAtMs < row.dispatch_admitted_at_ms - maxClockSkewMs ||
+    q.queuedAtMs > row.updated_at_ms + maxClockSkewMs ||
+    q.queuedAtMs > q.observedAtMs + maxClockSkewMs
+  )
+    return { state: "invalid-result" };
+  const changed = db
+    .prepare(
+      `UPDATE arr_command_intents SET reconciled_status=?,reconciled_queued_at_ms=?,
+    reconciled_observed_at_ms=?,reconciled_at_ms=?
+    WHERE id=? AND state='accepted' AND reconciled_at_ms IS NULL AND updated_at_ms=?`,
+    )
+    .run(
+      q.terminalStatus,
+      q.queuedAtMs,
+      q.observedAtMs,
+      now,
+      row.id,
+      q.receiptUpdatedAtMs,
+    );
+  if (changed.changes !== 1) throw Error("COMMAND_LEDGER_RECONCILIATION");
+  return recorded(db, get(db, row.id));
+}
 function mutate(db, q) {
   const permission = allowed(db, q.actor, q.sourceId, true);
   if (q.action === "reserve")
     return permission ? reserve(db, q, permission) : hidden;
   const row = get(db, q.operationId);
   if (!owns(row, q)) return hidden;
+  if (q.action === "reconcile-targeted")
+    return reconcileTargeted(db, q, row, permission);
   // A transport result after access is revoked must never be shown or
   // re-authorize work. Preserve uncertainty under the exact outstanding claim.
   const exactKind =
@@ -751,22 +856,26 @@ function preflight(db, q, permission) {
     return { state: "invalid-target" };
   }
   const lookup = db.prepare(
-    `SELECT 1 FROM arr_command_intents WHERE creator_id=? AND instance_id=?
+    `SELECT CASE WHEN reconciled_at_ms IS NULL THEN 'own-unresolved'
+         ELSE 'own-recent' END AS conflict FROM arr_command_intents WHERE creator_id=? AND instance_id=?
       AND target_kind=? AND item_id=?
-      AND state IN ('reserved','dispatching','accepted','outcome-unknown') LIMIT 1`,
+      AND state IN ('reserved','dispatching','accepted','outcome-unknown')
+      AND (reconciled_at_ms IS NULL OR (operation='targeted-search' AND updated_at_ms>?))
+      ORDER BY reconciled_at_ms IS NOT NULL LIMIT 1`,
   );
+  const threshold = clock() - searchCooldownMs;
   return {
     state: "preflight",
     entries: q.targets.map((target) => ({
       target,
-      conflict: lookup.get(
-        q.actor,
-        q.sourceId,
-        target.kind,
-        target.kind === "film" ? target.movieId : target.episodeId,
-      )
-        ? "own-unresolved"
-        : "none-observed",
+      conflict:
+        lookup.get(
+          q.actor,
+          q.sourceId,
+          target.kind,
+          target.kind === "film" ? target.movieId : target.episodeId,
+          threshold,
+        )?.conflict ?? "none-observed",
     })),
   };
 }

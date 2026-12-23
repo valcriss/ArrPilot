@@ -17,6 +17,7 @@ import {
 import { parsePrivateArrApproval } from "../dist/infrastructure/private-arr-approval-file.js";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { createSecretEnvelope, readWebSessionDigest } from "@arrpilot/security";
+import { createPrivateCommandObservation } from "../dist/application/private-command-observation.js";
 import { createLocalMcpAdminConsentCatalogue } from "../dist/application/local-mcp-private-arr.js";
 import { localPreviewFixture } from "./local-preview-fixture.mjs";
 import { makeFixtureCertificate } from "./fixture-tls-material.mjs";
@@ -306,7 +307,7 @@ export async function assertTargetedSearchNativeContract(kind, native, feed) {
         targetedSearch: { stage: "prepare" },
       };
       const channel = kind === "sonarr" ? "web" : "mcp";
-      let review, launch;
+      let review, launch, reconcile;
       if (channel === "web") {
         review = async (query) =>
           (
@@ -319,6 +320,12 @@ export async function assertTargetedSearchNativeContract(kind, native, feed) {
           ).result;
         launch = (query) =>
           call({ action: "targeted-search-execute", draftId: draft.id, query });
+        reconcile = (query) =>
+          call({
+            action: "command-reconcile",
+            draftId: draft.id,
+            operationId: query.operationId,
+          });
       } else {
         const auth = {
           token: "isolated-native-targeted-token",
@@ -345,7 +352,15 @@ export async function assertTargetedSearchNativeContract(kind, native, feed) {
           async () => auth,
           false,
           undefined,
-          undefined,
+          createPrivateCommandObservation(
+            {
+              approval,
+              store: bound,
+              openEnvelope: envelope.open,
+              connect: createLocalVerifiedArrChannel(ca),
+            },
+            lease,
+          ),
           bound,
           createLocalVerifiedTargetedSearchChannel(ca),
         );
@@ -375,6 +390,23 @@ export async function assertTargetedSearchNativeContract(kind, native, feed) {
             query,
             globalThis.AbortSignal.timeout(25000),
           );
+        reconcile = (query) =>
+          cat.readPage.reconcileCommandReceipt(
+            auth,
+            query,
+            globalThis.AbortSignal.timeout(6000),
+          );
+        assert.equal(
+          await cat.readPage.reconcileCommandReceipt(
+            { ...auth, scopes: ["library:read"] },
+            {
+              source: draft.id,
+              operationId: "00000000-0000-4000-8000-000000000001",
+            },
+            globalThis.AbortSignal.timeout(5000),
+          ),
+          null,
+        );
         assert.equal(
           await cat.readPage.executeTargetedSearch(
             { ...auth, scopes: ["library:read"] },
@@ -427,36 +459,6 @@ export async function assertTargetedSearchNativeContract(kind, native, feed) {
         nativeCommandId: result.result.receipt.nativeCommandId,
       };
       assert.equal((await launch(confirmedQuery)).state, "not-submitted");
-      const revoke = await call({
-        action: "targeted-access-prepare",
-        draftId: draft.id,
-        enable: false,
-      });
-      assert.equal(revoke.state, "targeted-access-preview");
-      assert.equal(
-        (
-          await call({
-            action: "targeted-access-confirm",
-            draftId: draft.id,
-            enable: false,
-            proof: revoke.proof,
-          })
-        ).state,
-        "targeted-access-changed",
-      );
-      assert.equal(
-        (await call({ action: "list" })).items[0].state,
-        "active-read-only",
-      );
-      const revokedLaunch = await launch(confirmedQuery);
-      if (channel === "web") assert.equal(revokedLaunch.state, "not-submitted");
-      else assert.equal(revokedLaunch, null);
-      assert.equal(
-        (await call({ action: "journal", draftId: draft.id })).receipts[0]
-          .nativeCommandId,
-        response.nativeCommandId,
-      );
-      assert.deepEqual(seen, [expected]);
       let command;
       for (let i = 0; i < 60; i++) {
         command = await get("/api/v3/command/" + response.nativeCommandId);
@@ -479,6 +481,74 @@ export async function assertTargetedSearchNativeContract(kind, native, feed) {
         ),
         "Native command did not finish in isolated fixture",
       );
+      assert.ok(
+        ["completed", "failed", "aborted", "cancelled"].includes(
+          command.status,
+        ),
+        "Orphaned or uncertain native command must never reconcile",
+      );
+      allowedReads.add("/api/v3/command/" + response.nativeCommandId);
+      const query = {
+        source: draft.id,
+        operationId: result.result.receipt.operationId,
+      };
+      const recorded = await reconcile(query);
+      assert.equal(recorded.state, "reconciled", JSON.stringify(recorded));
+      assert.equal(recorded.receipt.state, "accepted");
+      assert.equal(recorded.receipt.nativeCommandId, response.nativeCommandId);
+      assert.equal(recorded.receipt.reconciliation.status, command.status);
+      assert.deepEqual(recorded.receipt.events, result.result.receipt.events);
+      assert.equal(recorded.receipt.file, "not-checked");
+      assert.equal(recorded.receipt.transfer, "not-checked");
+      assert.deepEqual(await reconcile(query), recorded);
+      const preflight = await lease.runArrCommandLedger(
+        fixture.adminId,
+        "preflight",
+        { sourceId: draft.id, targets: [target] },
+      );
+      assert.equal(preflight.entries[0].conflict, "own-recent");
+      assert.deepEqual(seen, [expected]);
+      process.stdout.write(
+        "Verified durable terminal reconciliation and local 24-hour cooldown on native " +
+          kind +
+          " through " +
+          channel +
+          "; no extra native POST.\n",
+      );
+      const revoke = await call({
+        action: "targeted-access-prepare",
+        draftId: draft.id,
+        enable: false,
+      });
+      assert.equal(revoke.state, "targeted-access-preview");
+      assert.equal(
+        (
+          await call({
+            action: "targeted-access-confirm",
+            draftId: draft.id,
+            enable: false,
+            proof: revoke.proof,
+          })
+        ).state,
+        "targeted-access-changed",
+      );
+      assert.equal(
+        (await call({ action: "list" })).items[0].state,
+        "active-read-only",
+      );
+      const revokedReconcile = await reconcile(query);
+      if (channel === "web")
+        assert.equal(revokedReconcile.state, "not-reconciled");
+      else assert.equal(revokedReconcile, null);
+      const revokedLaunch = await launch(confirmedQuery);
+      if (channel === "web") assert.equal(revokedLaunch.state, "not-submitted");
+      else assert.equal(revokedLaunch, null);
+      assert.equal(
+        (await call({ action: "journal", draftId: draft.id })).receipts[0]
+          .nativeCommandId,
+        response.nativeCommandId,
+      );
+      assert.deepEqual(seen, [expected]);
       assert.equal(
         (await get("/api/v3/queue?page=1&pageSize=25")).totalRecords,
         0,

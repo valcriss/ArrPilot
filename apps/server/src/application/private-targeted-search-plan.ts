@@ -49,7 +49,12 @@ export const targetedSearchRequest = z.discriminatedUnion("stage", [
   z.strictObject({ stage: z.literal("confirm"), preparationRef: z.uuidv4() }),
 ]);
 export type TargetedSearchRequest = z.infer<typeof targetedSearchRequest>;
-const conflict = z.enum(["own-unresolved", "none-observed", "unavailable"]);
+const conflict = z.enum([
+  "own-unresolved",
+  "own-recent",
+  "none-observed",
+  "unavailable",
+]);
 const queueCoverage = z.enum([
   "complete-identities",
   "partial",
@@ -75,6 +80,7 @@ const reason = z.enum([
   "recent-native-search",
   "native-search-clock-conflict",
   "own-command-unresolved",
+  "recent-local-search",
   "journal-unavailable",
   "personal-excluded",
   "personal-check-unavailable",
@@ -85,7 +91,7 @@ const item = z.strictObject({
   lastSearchAt: z.iso.datetime().nullable(),
   localConflict: conflict,
   personalExclusion,
-  reasons: z.array(reason).max(12),
+  reasons: z.array(reason).max(13),
 });
 type Item = z.infer<typeof item>;
 const common = {
@@ -184,6 +190,8 @@ function items(
     }
     if (localConflict === "own-unresolved")
       reasons.push("own-command-unresolved");
+    else if (localConflict === "own-recent")
+      reasons.push("recent-local-search");
     else if (localConflict === "unavailable")
       reasons.push("journal-unavailable");
     if (personalExclusion === "ignored" || personalExclusion === "deferred")

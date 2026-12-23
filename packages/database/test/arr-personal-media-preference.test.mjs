@@ -294,7 +294,8 @@ test("additive preference migration preserves predecessor account data and forei
     recursive: true,
     filter: (path) =>
       !String(path).includes("20261223071500_arr_personal_media_preferences") &&
-      !String(path).includes("20261223093000_arr_targeted_search_grants"),
+      !String(path).includes("20261223093000_arr_targeted_search_grants") &&
+      !String(path).includes("20261223102000_arr_command_reconciliation"),
   });
   await writeFile(
     join(dir, "old.prisma"),

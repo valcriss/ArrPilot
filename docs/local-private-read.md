@@ -640,8 +640,52 @@ commande non retrouvée ou une identité incertaine reste non vérifiée.
 Même si Arr indique que la recherche est terminée, le transfert et le fichier
 restent non vérifiés. Ce contrôle n’écrit rien, ne rejoue rien, ne débloque
 aucune commande en attente de réconciliation et ne publie ni message ni
-exception native. Les tests de recette utilisent une réponse de commande fictive
-sur le canal TLS de test, sans déclencher de commande Arr.
+exception native. La consultation seule ne rapproche toujours pas le journal.
+
+### Rapprocher explicitement un reçu accepté
+
+Après observation d'une commande terminale (`completed`, `failed`,
+`aborted` ou `cancelled`), le propriétaire de la recherche, administrateur
+avec autorisation de recherche ciblée actuelle, peut choisir **Rapprocher le
+reçu (preuve terminale)**. Le serveur relit la commande exacte sur la même
+activation, vérifie son identité et sa date de mise en file, puis conserve
+l'état initial accepté et les événements. La preuve terminale indépendante
+est datée dans le journal ; elle ne prouve ni téléchargement, ni import,
+ni présence de fichier. Aucun POST Arr, aucune reprise automatique.
+Les états en attente, en cours, orphelins, inconnus, une activation changée
+ou une réponse ambiguë ne sont jamais rapprochés par ce parcours.
+
+Le MCP local expose `reconcile_local_arr_targeted_search` uniquement avec le
+scope distinct de recherche ciblée, une source actuellement autorisée et
+la confirmation explicite `confirmedByUser: true`. La requête contient
+seulement `query: {source, operationId}` : aucune identité de commande native
+n'est choisie par le client. Le journal reste la source de vérité en cas de
+réponse non confirmée. Un reçu déjà rapproché reste inchangé.
+
+Le conflit durable reste bloquant tant qu'une recherche acceptée n'a pas
+de preuve terminale positive. Même après rapprochement, un délai local
+minimal de 24 heures après l'acceptation bloque une nouvelle recherche sur
+la même identité native indépendamment du propriétaire. La prochaine
+recherche exige un nouveau plan et les contrôles de file, d'éligibilité,
+d'exclusion, de profil et de droits habituels. Une issue incertaine ne
+devient jamais réessayable par le seul écoulement du temps.
+
+### Explicit reconciliation of an accepted search receipt
+
+After a verified terminal native status, an administrator with current
+targeted-search permission may explicitly record independent evidence for
+their own accepted receipt. Web and local scoped MCP both re-read the
+exact command on the same activation; the MCP tool
+`reconcile_local_arr_targeted_search` takes `query: {source, operationId}`
+and `confirmedByUser: true`. Only completed, failed, aborted or cancelled
+states can qualify. Orphaned, unknown, changed, pending or ambiguous
+identities remain blocking. No command is resent, and transfer and file
+presence remain unverified. The accepted receipt and its events are
+preserved. A durable 24-hour cooldown after acceptance applies across all
+owners, even after reconciliation; any later dispatch needs a fresh
+confirmed plan and admission. Replaying a reconciliation only returns
+the existing evidence. The safety hold for restored or upgraded
+installations remains independent.
 
 ### Consulter les événements d'un même transfert
 

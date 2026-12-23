@@ -120,6 +120,13 @@ export type CommandReceipt = Readonly<{
   updatedAt: string;
   dispatchAdmittedAt: string | null;
   nativeCommandId: number | null;
+  reconciliation?: Readonly<{
+    status: "completed" | "failed" | "aborted" | "cancelled";
+    queuedAt: string;
+    observedAt: string;
+    recordedAt: string;
+    evidence: "current-activation-terminal-native-command";
+  }>;
   transfer: "not-checked";
   file: "not-checked";
   events: readonly Readonly<{
@@ -165,7 +172,8 @@ export type CommandLedgerAction =
   | "claim"
   | "cancel"
   | "admit-dispatch"
-  | "settle";
+  | "settle"
+  | "reconcile-targeted";
 export type CommandJournalCounts = {
   total: number;
   dispatchAdmitted: number;
@@ -211,7 +219,7 @@ export type CommandLedgerResult =
       state: "preflight";
       entries: readonly {
         target: CommandTarget;
-        conflict: "own-unresolved" | "none-observed";
+        conflict: "own-unresolved" | "own-recent" | "none-observed";
       }[];
     }
   | {
