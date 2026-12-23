@@ -86,6 +86,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readPersonalPreference?: NonNullable<Endpoint["readPersonalPreference"]>;
   writePersonalPreference?: NonNullable<Endpoint["writePersonalPreference"]>;
   executeTargetedSearch?: NonNullable<Endpoint["executeTargetedSearch"]>;
+  reconcileCommandReceipt?: NonNullable<Endpoint["reconcileCommandReceipt"]>;
 };
 
 type ResourceLifetime = { close: () => Promise<void> };
@@ -106,11 +107,16 @@ export async function startLocalPrivateOAuthRuntime(
     !options.readPersonalPreference
   )
     throw new Error("Personal write requires read consent");
+  if (options.reconcileCommandReceipt && !options.executeTargetedSearch)
+    throw new Error(
+      "Targeted reconciliation requires the local targeted-search scope",
+    );
   if (
     proxy &&
     (options.readPersonalPreference ||
       options.writePersonalPreference ||
-      options.executeTargetedSearch)
+      options.executeTargetedSearch ||
+      options.reconcileCommandReceipt)
   )
     throw new Error("Personal preference scope is local only");
   const enablePreferences = options.readPersonalPreference !== undefined;
@@ -267,6 +273,9 @@ export async function startLocalPrivateOAuthRuntime(
               : {}),
             ...(options.executeTargetedSearch
               ? { executeTargetedSearch: options.executeTargetedSearch }
+              : {}),
+            ...(options.reconcileCommandReceipt
+              ? { reconcileCommandReceipt: options.reconcileCommandReceipt }
               : {}),
             resourceOrigin,
           }),

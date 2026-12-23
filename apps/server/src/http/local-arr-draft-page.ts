@@ -5072,8 +5072,8 @@ function makePrivateWantedPanel(row,item,group,showProfile,showTarget, fetchRead
     const p=data.targetedSearchPlan;
     if(!p||p.scope!=="explicit-targeted-search-review"||p.operation!=="targeted-search"||p.execution!=="not-authorized"||p.globalConflicts!=="not-checked"||!["not-checked","owner-observed","unavailable"].includes(p.personalExclusions)||p.nativeCommand!==(item.kind==="radarr"?"MoviesSearch":"EpisodeSearch")||!Array.isArray(p.items)||p.items.length!==targets.length)return false;
     const queueLabels={"complete-identities":label("identités complètes de la file observée","complete observed queue identities"),partial:label("file partielle","partial queue"),ambiguous:label("identités de file ambiguës","ambiguous queue identities"),unavailable:label("file indisponible","queue unavailable")};
-    const reasons={"not-visible":label("identité non retrouvée","identity not observed"),"not-monitored":label("non surveillé","not monitored"),"not-missing":label("fichier déclaré présent","file declared present"),"not-eligible":label("métadonnées non éligibles","ineligible metadata"),"quality-profile-unknown":label("profil qualité inconnu","unknown quality profile"),"queue-link":label("lien de file détecté","queue link found"),"queue-incomplete":label("identités de file incomplètes","incomplete queue identities"),"recent-native-search":label("recherche native dans les dernières 24 h","native search within 24 hours"),"native-search-clock-conflict":label("date de recherche future incohérente","inconsistent future search date"),"own-command-unresolved":label("commande personnelle non résolue","unresolved own command"),"journal-unavailable":label("journal indisponible","journal unavailable"),"personal-excluded":label("exclusion personnelle active","active personal exclusion"),"personal-check-unavailable":label("préférences personnelles indisponibles","personal preferences unavailable")};
-    if(!Object.hasOwn(queueLabels,p.queueCoverage)||!p.items.every((r,i)=>targetKey(r.target)===targetKey(targets[i])&&["own-unresolved","none-observed","unavailable"].includes(r.localConflict)&&["none","ignored","deferred","not-checked","unavailable"].includes(r.personalExclusion)&&(r.qualityProfileId===null||pos(r.qualityProfileId))&&(r.lastSearchAt===null||Number.isFinite(Date.parse(r.lastSearchAt)))&&Array.isArray(r.reasons)&&r.reasons.every(x=>Object.hasOwn(reasons,x))&&new Set(r.reasons).size===r.reasons.length))return false;
+    const reasons={"not-visible":label("identité non retrouvée","identity not observed"),"not-monitored":label("non surveillé","not monitored"),"not-missing":label("fichier déclaré présent","file declared present"),"not-eligible":label("métadonnées non éligibles","ineligible metadata"),"quality-profile-unknown":label("profil qualité inconnu","unknown quality profile"),"queue-link":label("lien de file détecté","queue link found"),"queue-incomplete":label("identités de file incomplètes","incomplete queue identities"),"recent-native-search":label("recherche native dans les dernières 24 h","native search within 24 hours"),"native-search-clock-conflict":label("date de recherche future incohérente","inconsistent future search date"),"own-command-unresolved":label("commande personnelle non résolue","unresolved own command"),"recent-local-search":label("recherche locale dans les dernières 24 h","local search within 24 hours"),"journal-unavailable":label("journal indisponible","journal unavailable"),"personal-excluded":label("exclusion personnelle active","active personal exclusion"),"personal-check-unavailable":label("préférences personnelles indisponibles","personal preferences unavailable")};
+    if(!Object.hasOwn(queueLabels,p.queueCoverage)||!p.items.every((r,i)=>targetKey(r.target)===targetKey(targets[i])&&["own-unresolved","own-recent","none-observed","unavailable"].includes(r.localConflict)&&["none","ignored","deferred","not-checked","unavailable"].includes(r.personalExclusion)&&(r.qualityProfileId===null||pos(r.qualityProfileId))&&(r.lastSearchAt===null||Number.isFinite(Date.parse(r.lastSearchAt)))&&Array.isArray(r.reasons)&&r.reasons.every(x=>Object.hasOwn(reasons,x))&&new Set(r.reasons).size===r.reasons.length))return false;
     const blocked=p.items.some(r=>r.reasons.length);
     if(request.stage==="prepare"?!(p.state==="prepared"&&!blocked||p.state==="blocked"&&blocked):!["confirmed-preview","changed","expired"].includes(p.state)||p.state==="confirmed-preview"&&(blocked||p.preparationRef!==request.preparationRef))return false;
     const exp=Date.parse(p.expiresAt),hasRef=p.state==="prepared"||p.state==="confirmed-preview";
@@ -6624,11 +6624,17 @@ async function renderActiveSources() {
           summary.textContent="Détails et preuves du journal";
           identity.textContent="Référence : "+receipt.operationId+(receipt.nativeCommandId===null?"":" · Commande Arr : "+receipt.nativeCommandId);
           for(const event of receipt.events){const line=document.createElement("li");line.textContent=new Date(event.observedAt).toLocaleString("fr-FR")+" · "+labels[event.state]+" · "+event.origin+" · "+event.reason;events.append(line);}
-          const observed=document.createElement("p"),observeButton=document.createElement("button");
+          const observed=document.createElement("p"),observeButton=document.createElement("button"),reconcileButton=document.createElement("button");
+          const french=fixtureLocale()==="fr", phrase=(fr,en)=>french?fr:en, terminal=["completed","failed","aborted","cancelled"];
+          reconcileButton.type="button";reconcileButton.hidden=true;
+          reconcileButton.textContent=phrase("Rapprocher le reçu (preuve terminale)","Reconcile receipt (terminal evidence)");
+          const reconciledText=r=>phrase("Commande rapprochée sur preuve native terminale : ","Command reconciled using terminal native evidence: ")+r.status+phrase(" · Aucun transfert ni fichier vérifié. Délai de 24 h et nouveau contrôle avant toute recherche."," · Transfer and file not verified. 24-hour cooldown and fresh checks before any new search.");
+          if(receipt.reconciliation)observed.textContent=reconciledText(receipt.reconciliation);
           observed.setAttribute("role","status");
           observeButton.type="button";observeButton.textContent="Vérifier l’état de la commande Arr";
           const possible=receipt.operation==="targeted-search"&&receipt.state==="accepted"&&receipt.sourceBinding==="current-activation";
           observeButton.hidden=!possible;
+          if(receipt.reconciliation)observeButton.hidden=true;
           if(!possible){observed.textContent=receipt.sourceBinding==="changed"?"Activation de la source modifiée : preuve native non vérifiée.":receipt.sourceBinding!=="current-activation"?"Lien avec l’activation non établi.":"Pas de recherche native acceptée à vérifier.";}
           observeButton.addEventListener("click",async()=>{
             observeButton.disabled=true;observed.textContent="Vérification en cours…";
@@ -6636,9 +6642,25 @@ async function renderActiveSources() {
               const observation=await activeSourceRequest("command-status",item.id,undefined,undefined,receipt.operationId);
               const states={queued:"En attente",started:"Démarrée",completed:"Terminée",failed:"Échec",aborted:"Interrompue",cancelled:"Annulée",orphaned:"Orpheline"};
               observed.textContent=observation.state==="observed"?"État Arr : "+states[observation.status]+" · observé le "+new Date(observation.observedAt).toLocaleString("fr-FR")+" · transfert et fichier non vérifiés.":"État natif non vérifié.";
+              reconcileButton.hidden=!(item.state==="active-targeted-search"&&!receipt.reconciliation&&observation.state==="observed"&&terminal.includes(observation.status));
+              if(!reconcileButton.hidden)observed.append(" ",phrase("Le rapprochement conserve le reçu et ne lance aucune recherche.","Reconciliation preserves the receipt and starts no search."));
+
             }catch{observed.textContent="État natif non vérifié.";}finally{observeButton.disabled=false;}
           });
-          details.append(summary,identity,events,observeButton,observed);li.append(summaryLine,details);journalRows.append(li);
+          reconcileButton.addEventListener("click",async()=>{
+            reconcileButton.disabled=observeButton.disabled=true;
+            reconcileButton.hidden=true;
+            observed.textContent=phrase("Nouvelle vérification et rapprochement…","Rechecking and reconciling…");
+            try{
+              const response=await activeSourceRequest("command-reconcile",item.id,undefined,undefined,receipt.operationId);
+              if(response.state==="reconciled"&&response.receipt?.operationId===receipt.operationId&&response.receipt?.sourceId===item.id&&response.receipt?.reconciliation&&terminal.includes(response.receipt.reconciliation.status)){
+                observed.textContent=reconciledText(response.receipt.reconciliation);
+                observeButton.hidden=true;
+              }else observed.textContent=phrase("Rapprochement non confirmé ; relire le journal.","Reconciliation not confirmed; reread the journal.");
+            }catch{observed.textContent=phrase("Rapprochement non confirmé ; relire le journal.","Reconciliation not confirmed; reread the journal.");}
+            finally{reconcileButton.disabled=observeButton.disabled=false;}
+          });
+          details.append(summary,identity,events,observeButton,reconcileButton,observed);li.append(summaryLine,details);journalRows.append(li);
         }
         next=response.next;journalNext.hidden=next===null;
       } catch {journalStatus.textContent="Journal indisponible.";}

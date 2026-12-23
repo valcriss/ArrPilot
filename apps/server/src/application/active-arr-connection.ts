@@ -45,6 +45,7 @@ import {
   createTargetedSearchExecution,
   targetedSearchExecuteQuery,
 } from "./active-arr-targeted-search-execution.js";
+import { createPrivateCommandReconciliation } from "./private-command-reconciliation.js";
 import { createPrivateCommandObservation } from "./private-command-observation.js";
 import { privateCommandStatusInput } from "./private-command-status.js";
 import {
@@ -92,6 +93,11 @@ export const activeArrInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("read"), draftId }),
   z.strictObject({
     action: z.literal("command-status"),
+    draftId,
+    operationId: privateCommandStatusInput.shape.operationId,
+  }),
+  z.strictObject({
+    action: z.literal("command-reconcile"),
     draftId,
     operationId: privateCommandStatusInput.shape.operationId,
   }),
@@ -208,6 +214,10 @@ export function createActiveArrConnections(
     { ...options, store: activeArrBindingStore(options) },
     store,
   );
+  const reconcile = createPrivateCommandReconciliation({
+    ...options,
+    observe: commandStatus,
+  });
   const proofKey = randomBytes(32),
     ttl = 5 * 60_000;
   const proofs = new Map<
@@ -480,6 +490,12 @@ export function createActiveArrConnections(
     }
     const id = input.draftId;
     if (input.action === "read") return activeReader(actor, id, permission);
+    if (input.action === "command-reconcile")
+      return reconcile(
+        actor,
+        { source: id, operationId: input.operationId },
+        permission,
+      );
     if (input.action === "command-status")
       return (
         (await commandStatus(

@@ -321,7 +321,7 @@ export function assertDatabaseSchema(databasePath) {
       "SELECT id, write_hold, hold_reason FROM arr_command_ledger_state LIMIT 0",
     );
     db.prepare(
-      "SELECT id, creator_id, instance_id, operation, channel, target_kind, media_id, item_id, tmdb_id, season_number, episode_number, state, reason, created_at_ms, updated_at_ms, claim_digest, dispatch_admitted_at_ms, native_command_id, source_activation_id, targeted_write_epoch FROM arr_command_intents LIMIT 0",
+      "SELECT id, creator_id, instance_id, operation, channel, target_kind, media_id, item_id, tmdb_id, season_number, episode_number, state, reason, created_at_ms, updated_at_ms, claim_digest, dispatch_admitted_at_ms, native_command_id, source_activation_id, targeted_write_epoch, reconciled_status, reconciled_queued_at_ms, reconciled_observed_at_ms, reconciled_at_ms FROM arr_command_intents LIMIT 0",
     );
     db.prepare(
       "SELECT id, command_id, observed_at_ms, state, reason, origin FROM arr_command_events LIMIT 0",
@@ -382,7 +382,7 @@ export function assertDatabaseSchema(databasePath) {
         unresolvedSql
           .replace(/\s+/gu, " ")
           .endsWith(
-            `WHERE "instance_id" IS NOT NULL AND "state" IN ('reserved', 'dispatching', 'accepted', 'outcome-unknown')`,
+            `WHERE "instance_id" IS NOT NULL AND "state" IN ('reserved', 'dispatching', 'accepted', 'outcome-unknown') AND "reconciled_at_ms" IS NULL`,
           ) &&
         cmdForeignKeys.length === 2 &&
         cmdForeignKeys[0]?.name === "creator_id" &&

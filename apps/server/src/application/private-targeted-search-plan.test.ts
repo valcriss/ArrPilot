@@ -231,6 +231,7 @@ test("queue coverage and native constraints conservatively block explicit plans"
   const { output, coverage } = capture();
   for (const [conflict, reason] of [
     ["own-unresolved", "own-command-unresolved"],
+    ["own-recent", "recent-local-search"],
     ["unavailable", "journal-unavailable"],
   ] as const) {
     expect(

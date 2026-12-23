@@ -140,6 +140,7 @@ export async function startLocalPrivateMcpTrial(
             ),
             readCommandJournal: catalogue.readPage.readCommandJournal,
             readCommandStatus: catalogue.readPage.readCommandStatus,
+            reconcileCommandReceipt: catalogue.readPage.reconcileCommandReceipt,
             executeTargetedSearch: catalogue.readPage.executeTargetedSearch,
           }
         : {}),

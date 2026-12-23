@@ -53,49 +53,75 @@ export const privateCommandJournalInput = z.strictObject({
   operation: commandJournalOperation.optional(),
   summaryDays: commandJournalSummaryDays.optional(),
 });
-export const privateCommandReceipt = z.strictObject({
-  operationId,
-  sourceId: source,
-  sourceBinding: z
-    .enum(["unknown", "changed", "current-activation"])
-    .optional(),
-  operation: z.enum(["release-grab", "targeted-search"]),
-  channel: z.enum(["web", "mcp"]),
-  target: z.discriminatedUnion("kind", [
-    z.strictObject({
-      kind: z.literal("film"),
-      movieId: mediaId,
-      tmdbId: mediaId,
-    }),
-    z.strictObject({
-      kind: z.literal("episode"),
-      seriesId: mediaId,
-      episodeId: mediaId,
-      seasonNumber: z.number().int().min(0).max(9999),
-      episodeNumber: z.number().int().min(1).max(9999),
-    }),
-  ]),
-  state,
-  reason,
-  createdAt: timestamp,
-  updatedAt: timestamp,
-  dispatchAdmittedAt: timestamp.nullable(),
-  nativeCommandId: mediaId.nullable(),
-  transfer: z.literal("not-checked"),
-  file: z.literal("not-checked"),
-  events: z
-    .array(
+export const privateCommandReceipt = z
+  .strictObject({
+    operationId,
+    sourceId: source,
+    sourceBinding: z
+      .enum(["unknown", "changed", "current-activation"])
+      .optional(),
+    operation: z.enum(["release-grab", "targeted-search"]),
+    channel: z.enum(["web", "mcp"]),
+    target: z.discriminatedUnion("kind", [
       z.strictObject({
-        sequence: z.number().int().positive(),
-        state,
-        reason,
-        origin: z.enum(["actor", "adapter", "system"]),
-        observedAt: timestamp,
+        kind: z.literal("film"),
+        movieId: mediaId,
+        tmdbId: mediaId,
       }),
-    )
-    .min(1)
-    .max(3),
-});
+      z.strictObject({
+        kind: z.literal("episode"),
+        seriesId: mediaId,
+        episodeId: mediaId,
+        seasonNumber: z.number().int().min(0).max(9999),
+        episodeNumber: z.number().int().min(1).max(9999),
+      }),
+    ]),
+    state,
+    reason,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    dispatchAdmittedAt: timestamp.nullable(),
+    nativeCommandId: mediaId.nullable(),
+    reconciliation: z
+      .strictObject({
+        status: z.enum(["completed", "failed", "aborted", "cancelled"]),
+        queuedAt: timestamp,
+        observedAt: timestamp,
+        recordedAt: timestamp,
+        evidence: z.literal("current-activation-terminal-native-command"),
+      })
+      .optional(),
+    transfer: z.literal("not-checked"),
+    file: z.literal("not-checked"),
+    events: z
+      .array(
+        z.strictObject({
+          sequence: z.number().int().positive(),
+          state,
+          reason,
+          origin: z.enum(["actor", "adapter", "system"]),
+          observedAt: timestamp,
+        }),
+      )
+      .min(1)
+      .max(3),
+  })
+  .refine((value) => {
+    if (!value.reconciliation) return true;
+    const r = value.reconciliation;
+    return (
+      value.state === "accepted" &&
+      value.operation === "targeted-search" &&
+      value.nativeCommandId !== null &&
+      value.dispatchAdmittedAt !== null &&
+      value.sourceBinding !== undefined &&
+      value.sourceBinding !== "unknown" &&
+      Date.parse(r.queuedAt) >= Date.parse(value.dispatchAdmittedAt) - 120000 &&
+      Date.parse(r.queuedAt) <= Date.parse(value.updatedAt) + 120000 &&
+      Date.parse(r.observedAt) >= Date.parse(value.updatedAt) &&
+      Date.parse(r.recordedAt) >= Date.parse(r.observedAt)
+    );
+  });
 const binding = z.enum(["unknown", "changed", "current-activation"]);
 const count = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
 const counts = z.strictObject({

@@ -191,8 +191,13 @@ test("real local OIDC authorizes separate preference consent and never widens th
   const executeTargetedSearch = vi.fn(async () => ({
     state: "not-submitted" as const,
   }));
+  const reconcileCommandReceipt = vi.fn(async () => ({
+    state: "not-reconciled" as const,
+    reason: "not-terminal" as const,
+  }));
   const runtime = await startLocalPrivateOAuthRuntime({
     executeTargetedSearch,
+    reconcileCommandReceipt,
     ...base,
     pending,
     approvals,
@@ -454,6 +459,27 @@ test("real local OIDC authorizes separate preference consent and never widens th
       "not-submitted",
     );
     expect(executeTargetedSearch).toHaveBeenCalledOnce();
+    const reconcileTool = "reconcile_local_arr_targeted_search";
+    for (const token of [basic, extended, writer])
+      expect(await call(token)).not.toContain(reconcileTool);
+    expect(await call(targeted)).toContain(reconcileTool);
+    const reconcileArgs = {
+      name: reconcileTool,
+      arguments: {
+        confirmedByUser: true,
+        query: { source, operationId: "11111111-1111-4111-8111-111111111111" },
+      },
+    };
+    await call(extended, "tools/call", reconcileArgs);
+    await call(targeted, "tools/call", {
+      ...reconcileArgs,
+      arguments: { ...reconcileArgs.arguments, confirmedByUser: false },
+    });
+    expect(reconcileCommandReceipt).not.toHaveBeenCalled();
+    expect(await call(targeted, "tools/call", reconcileArgs)).toContain(
+      "not-terminal",
+    );
+    expect(reconcileCommandReceipt).toHaveBeenCalledOnce();
     writeEpoch = "b28aa3bb-85ac-4a2e-901e-aa1a7f6dbe80";
     expect(await runtime.revalidate(targeted)).toBeNull();
     writeEpoch = "a28aa3bb-85ac-4a2e-901e-aa1a7f6dbe80";

@@ -5405,6 +5405,24 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
             json: { state: "targeted-access-changed", enabled: writeEnabled },
           });
         }
+        if (input.action === "command-reconcile") {
+          expect(writeEnabled).toBe(true);
+          expect(input).toEqual({
+            action: "command-reconcile",
+            draftId: id,
+            operationId: "12345678-1234-4234-8234-123456789abc",
+          });
+          return route.fulfill({
+            json: {
+              state: "reconciled",
+              receipt: {
+                sourceId: id,
+                operationId: input.operationId,
+                reconciliation: { status: "completed" },
+              },
+            },
+          });
+        }
         if (input.action === "targeted-search-execute") {
           expect(writeEnabled).toBe(true);
           expect(input.query).toEqual({
@@ -6013,6 +6031,26 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
         exact: false,
       }),
     ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Consulter le journal des commandes" })
+      .click();
+    await page.getByText("Détails et preuves du journal").click();
+    const reconcileButton = page.getByRole("button", {
+      name: "Rapprocher le reçu (preuve terminale)",
+    });
+    await expect(reconcileButton).toBeHidden();
+    await page
+      .getByRole("button", { name: "Vérifier l’état de la commande Arr" })
+      .click();
+    await expect(reconcileButton).toBeVisible();
+    expect(actions).not.toContain("command-reconcile");
+    await reconcileButton.click();
+    await expect(
+      page.getByText(
+        /Commande rapprochée sur preuve native terminale.*Aucun transfert ni fichier vérifié/u,
+      ),
+    ).toBeVisible();
+    await expect(reconcileButton).toBeHidden();
     const dispatchPanel = page.locator("details").filter({
       has: page.getByText("Manquants et qualité cible", { exact: true }),
     });
@@ -6073,6 +6111,9 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "journal",
       "targeted-access-prepare",
       "targeted-access-confirm",
+      "journal",
+      "command-status",
+      "command-reconcile",
       "targeted-search-execute",
       "targeted-access-prepare",
       "targeted-access-confirm",

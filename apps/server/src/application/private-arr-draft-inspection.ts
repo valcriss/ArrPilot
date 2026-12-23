@@ -1255,7 +1255,9 @@ export function createPrivateArrDraftInspection(
               (entry, i) =>
                 wantedTargetKey(entry.target) ===
                   wantedTargetKey(targets[i]!) &&
-                ["own-unresolved", "none-observed"].includes(entry.conflict),
+                ["own-unresolved", "own-recent", "none-observed"].includes(
+                  entry.conflict,
+                ),
             )
               ? journal.entries.map((entry) => entry.conflict)
               : targets.map(() => "unavailable" as const);
