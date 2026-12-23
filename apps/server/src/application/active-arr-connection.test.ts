@@ -1,3 +1,8 @@
+import {
+  privatePersonalMediaPreferenceWebInput,
+  privatePersonalMediaPreferenceOutput,
+  matchesPrivatePersonalMediaPreference,
+} from "./private-personal-media-preference.js";
 import { expect, test, vi } from "vitest";
 import { createWebSessionToken } from "@arrpilot/security";
 import {
@@ -26,6 +31,9 @@ function fixture() {
       revision: "a".repeat(64),
     })),
     readApprovedArrDraftKey: vi.fn(async () => Buffer.from(key)),
+    runPersonalMediaPreference: vi.fn<
+      Options["store"]["runPersonalMediaPreference"]
+    >(async () => ({ state: "not-visible" })),
     readAdministratorInstallation: vi.fn<
       Options["store"]["readAdministratorInstallation"]
     >(async () => ({ state: "forbidden" })),
@@ -533,4 +541,255 @@ test("an active observer or deconfigured administrator cannot use interactive re
     await f.activation("admin", f.token.token, "browser", q, f.permission),
   ).toEqual({ state: "denied" });
   expect(f.paths).not.toContain("/api/v3/release?episodeId=91");
+});
+
+test("personal preference Web flow resolves exact active media, writes only the signed-in actor's local intent and refuses changed bindings", async () => {
+  const f = fixture(),
+    binding = {
+      id: draftId,
+      kind: "sonarr" as const,
+      baseUrl,
+      revision: "a".repeat(64),
+    };
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  f.store.readActiveArrKey.mockImplementation(async () => Buffer.from(key));
+  const target = {
+    kind: "episode" as const,
+    seriesId: 8,
+    seasonNumber: 1,
+    episodeNumber: 1,
+  };
+  const exact = { ...target, episodeId: 91 };
+  f.reviewBodies.set("/api/v3/episode?seriesId=8", [
+    { id: 91, seriesId: 8, seasonNumber: 1, episodeNumber: 1 },
+  ]);
+  const defaultValue = {
+    priority: "normal" as const,
+    exclusion: "none" as const,
+    untilMs: null,
+    reason: null,
+    version: 0,
+    updatedAtMs: null,
+    effectiveExclusion: "none" as const,
+    expired: false,
+  };
+  f.store.runPersonalMediaPreference.mockResolvedValue({
+    state: "visible",
+    canEdit: true,
+    preference: defaultValue,
+  });
+  const run = (input: unknown) =>
+    f.activation(
+      "admin",
+      f.token.token,
+      "browser",
+      privatePersonalMediaPreferenceWebInput.parse(input),
+      f.permission,
+    );
+  const read = { action: "preference-read", source: draftId, target };
+  expect(await run(read)).toMatchObject({
+    state: "visible",
+    source: draftId,
+    target: exact,
+    canEdit: true,
+    preference: defaultValue,
+    effect: "personal-local-only",
+  });
+  expect(f.store.runPersonalMediaPreference).toHaveBeenLastCalledWith(
+    "admin",
+    "read",
+    { source: draftId, revision: binding.revision, target: exact },
+    undefined,
+  );
+  expect(f.paths).toEqual([
+    "/api/v3/system/status",
+    "/api/v3/episode?seriesId=8",
+  ]);
+  const fields = {
+    priority: "high" as const,
+    exclusion: "ignored" as const,
+    untilMs: null,
+    reason: "Personal test",
+  };
+  f.store.runPersonalMediaPreference.mockImplementationOnce(
+    async (actor, action, q, digest) => {
+      expect(actor).toBe("admin");
+      expect(action).toBe("save");
+      expect(q).toEqual({
+        source: draftId,
+        revision: binding.revision,
+        target: exact,
+        expectedVersion: 0,
+        preference: fields,
+      });
+      expect(digest).toBeInstanceOf(Uint8Array);
+      expect(digest?.some((x) => x !== 0)).toBe(true);
+      return {
+        state: "saved",
+        canEdit: true,
+        preference: {
+          ...fields,
+          version: 1,
+          updatedAtMs: Date.now(),
+          effectiveExclusion: "ignored",
+          expired: false,
+        },
+      };
+    },
+  );
+  const result = await run({
+    action: "preference-save",
+    source: draftId,
+    target: exact,
+    expectedVersion: 0,
+    preference: fields,
+  });
+  expect(result).toMatchObject({
+    state: "saved",
+    preference: { version: 1, priority: "high", exclusion: "ignored" },
+  });
+  expect(
+    f.store.runPersonalMediaPreference.mock.calls
+      .at(-1)?.[3]
+      ?.every((x) => x === 0),
+  ).toBe(true);
+  expect(
+    f.paths.some((p) => p.includes("/release") || p.includes("/command")),
+  ).toBe(false);
+  const before = f.store.runPersonalMediaPreference.mock.calls.length;
+  expect(await run({ ...read, target: { ...exact, episodeId: 92 } })).toEqual({
+    state: "unavailable",
+  });
+  f.onRead.callback = () => {
+    if (f.paths.at(-1)?.includes("/episode?"))
+      f.store.readActiveArrBinding.mockResolvedValue({
+        ...binding,
+        revision: "b".repeat(64),
+      });
+  };
+  expect(await run(read)).toEqual({ state: "unavailable" });
+  expect(f.store.runPersonalMediaPreference.mock.calls).toHaveLength(before);
+  expect(f.store.readPrivateArrDraftBinding).not.toHaveBeenCalled();
+  expect(
+    privatePersonalMediaPreferenceOutput.safeParse({
+      ...result,
+      source: otherId,
+    }).success,
+  ).toBe(true);
+  if (privatePersonalMediaPreferenceOutput.safeParse(result).success) {
+    expect(
+      matchesPrivatePersonalMediaPreference(
+        privatePersonalMediaPreferenceOutput.parse(result),
+        { source: otherId, target: exact },
+      ),
+    ).toBe(false);
+  }
+  expect(
+    privatePersonalMediaPreferenceWebInput.safeParse({
+      action: "preference-save",
+      source: draftId,
+      target: exact,
+      expectedVersion: 0,
+      preference: { ...fields, exclusion: "deferred" },
+    }).success,
+  ).toBe(false);
+});
+
+test("active wanted page reads own preference summaries only for exact observed native identities", async () => {
+  const f = fixture(),
+    binding = {
+      id: draftId,
+      kind: "sonarr" as const,
+      baseUrl,
+      revision: "a".repeat(64),
+    };
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  f.store.readActiveArrKey.mockImplementation(async () => Buffer.from(key));
+  const path =
+    "/api/v3/wanted/missing?page=1&pageSize=25&monitored=true&includeSeries=true";
+  const ep = {
+    id: 91,
+    seriesId: 8,
+    seasonNumber: 1,
+    episodeNumber: 1,
+    title: "Fixture episode",
+    monitored: true,
+    hasFile: false,
+    series: { id: 8, title: "Fixture series", monitored: true },
+  };
+  f.reviewBodies.set(path, {
+    page: 1,
+    pageSize: 25,
+    totalRecords: 1,
+    records: [ep],
+  });
+  const target = {
+    kind: "episode" as const,
+    seriesId: 8,
+    episodeId: 91,
+    seasonNumber: 1,
+    episodeNumber: 1,
+  };
+  f.store.runPersonalMediaPreference.mockResolvedValue({
+    state: "page",
+    entries: [
+      {
+        target,
+        priority: "high",
+        exclusion: "ignored",
+        effectiveExclusion: "ignored",
+        expired: false,
+      },
+    ],
+  });
+  const q = activeArrReviewInput.parse({
+    action: "review",
+    draftId,
+    review: "wanted",
+    query: { source: draftId, mode: "missing", page: 1, monitored: true },
+  });
+  const r = await f.activation(
+    "member",
+    f.token.token,
+    "browser",
+    q,
+    f.permission,
+  );
+  expect(r).toMatchObject({
+    state: "review",
+    result: {
+      state: "observed",
+      totalRecords: 1,
+      personalPreferences: {
+        state: "observed",
+        entries: [{ target, priority: "high", effectiveExclusion: "ignored" }],
+      },
+    },
+  });
+  expect(f.store.runPersonalMediaPreference).toHaveBeenLastCalledWith(
+    "member",
+    "page",
+    { source: draftId, revision: binding.revision, targets: [target] },
+  );
+  expect(f.paths).toEqual(["/api/v3/system/status", path]);
+  f.store.runPersonalMediaPreference.mockResolvedValue({
+    state: "page",
+    entries: [
+      {
+        target: { ...target, episodeId: 92 },
+        priority: "high",
+        exclusion: "ignored",
+        effectiveExclusion: "ignored",
+        expired: false,
+      },
+    ],
+  });
+  expect(
+    await f.activation("member", f.token.token, "browser", q, f.permission),
+  ).toMatchObject({
+    result: {
+      state: "observed",
+      personalPreferences: { state: "unavailable" },
+    },
+  });
 });

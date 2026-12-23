@@ -32,6 +32,10 @@ import {
   privateWebRadarrPageInput,
   privateSingleCataloguePageOutput,
 } from "./local-mcp-private-catalogue-page.js";
+import {
+  createPrivatePersonalMediaPreference,
+  privatePersonalMediaPreferenceWebInput,
+} from "./private-personal-media-preference.js";
 import { createPrivateCommandObservation } from "./private-command-observation.js";
 import { privateCommandStatusInput } from "./private-command-status.js";
 import {
@@ -40,7 +44,7 @@ import {
 } from "./private-command-journal.js";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import type { acquireStartupDatabase } from "@arrpilot/database";
+import type { acquireStartupDatabase, CommandTarget } from "@arrpilot/database";
 import { readWebSessionDigest } from "@arrpilot/security";
 import {
   createPrivateRead,
@@ -185,6 +189,10 @@ export function createActiveArrConnections(
     for (const [token, value] of proofs)
       if (value.id === id) proofs.delete(token);
   };
+  const preference = createPrivatePersonalMediaPreference({
+    ...options,
+    store: activeArrBindingStore(options),
+  });
   const activeReader = createPrivateArrDraftInspection(
     { ...options, store: activeArrBindingStore(options) },
     "private-web",
@@ -195,6 +203,7 @@ export function createActiveArrConnections(
     scope: string,
     input: ActiveReview,
     permission: Permission,
+    bindingRevision: string,
   ) {
     const denied = { state: "denied" } as const;
     if (!activeArrReviewInput.safeParse(input).success) return denied;
@@ -207,9 +216,50 @@ export function createActiveArrConnections(
         const out = privateWantedOutput.safeParse(
           await activeReader.inspectWanted(actor, input.query, scoped),
         );
-        return out.success && matchesPrivateWantedPage(out.data, input.query)
-          ? { state: "review" as const, result: out.data }
-          : denied;
+        if (!out.success || !matchesPrivateWantedPage(out.data, input.query))
+          return denied;
+        if (out.data.state !== "observed")
+          return { state: "review" as const, result: out.data };
+        const targets = out.data.rows.flatMap<CommandTarget>(({ media: m }) =>
+          m.kind === "movie"
+            ? m.tmdbId === undefined
+              ? []
+              : [
+                  {
+                    kind: "film" as const,
+                    movieId: m.movieId,
+                    tmdbId: m.tmdbId,
+                  },
+                ]
+            : m.episodeNumber === 0
+              ? []
+              : [
+                  {
+                    kind: "episode" as const,
+                    seriesId: m.seriesId,
+                    episodeId: m.episodeId,
+                    seasonNumber: m.seasonNumber,
+                    episodeNumber: m.episodeNumber,
+                  },
+                ],
+        );
+        const local = await store.runPersonalMediaPreference(actor, "page", {
+          source: input.draftId,
+          revision: bindingRevision,
+          targets,
+        });
+        const personalPreferences =
+          local.state === "page" &&
+          local.entries.length === targets.length &&
+          local.entries.every(
+            (e, i) => JSON.stringify(e.target) === JSON.stringify(targets[i]),
+          )
+            ? { state: "observed" as const, entries: local.entries }
+            : { state: "unavailable" as const };
+        return {
+          state: "review" as const,
+          result: { ...out.data, personalPreferences },
+        };
       }
       case "quality": {
         const out = privateQualityProfileOutput.safeParse(
@@ -281,7 +331,10 @@ export function createActiveArrConnections(
     actor: string,
     sessionToken: string,
     scope: string,
-    input: z.infer<typeof activeArrInput> | ActiveReview,
+    input:
+      | z.infer<typeof activeArrInput>
+      | ActiveReview
+      | z.infer<typeof privatePersonalMediaPreferenceWebInput>,
     permission: Permission,
   ) => {
     if (
@@ -290,6 +343,11 @@ export function createActiveArrConnections(
       !(await permission.stillSignedIn())
     )
       return { state: "denied" } as const;
+    if (
+      input.action === "preference-read" ||
+      input.action === "preference-save"
+    )
+      return preference.web(actor, input, permission, sessionToken);
     if (input.action === "review") {
       const denied = { state: "denied" } as const;
       if (!activeArrReviewInput.safeParse(input).success) return denied;
@@ -332,7 +390,13 @@ export function createActiveArrConnections(
           !(await guarded.stillSignedIn())
         )
           return denied;
-        const result = await reviewActive(actor, scope, input, guarded);
+        const result = await reviewActive(
+          actor,
+          scope,
+          input,
+          guarded,
+          initial.revision,
+        );
         const current = await binding();
         return current?.revision === initial.revision &&
           !permission.signal.aborted &&

@@ -5207,6 +5207,24 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
             transferEvidence: "not-checked",
             diskEvidence: "not-checked",
             actionability: "not-established",
+            personalPreferences: {
+              state: "observed",
+              entries: [
+                {
+                  target: {
+                    kind: "episode",
+                    seriesId: 2,
+                    episodeId: 3,
+                    seasonNumber: 1,
+                    episodeNumber: 3,
+                  },
+                  priority: "normal",
+                  exclusion: "none",
+                  effectiveExclusion: "none",
+                  expired: false,
+                },
+              ],
+            },
             rows: [
               {
                 media: {
@@ -5305,6 +5323,70 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       }
       return route.fulfill({ status: 404 });
     });
+    const preferenceRequests = [];
+    await page.route(
+      "**/api/v1/local/personal-media-preference",
+      async (route) => {
+        const q = route.request().postDataJSON();
+        preferenceRequests.push(q.action);
+        expect(active).toBe(true);
+        expect(q.source).toBe(id);
+        expect(q.target).toEqual({
+          kind: "episode",
+          seriesId: 2,
+          episodeId: 3,
+          seasonNumber: 1,
+          episodeNumber: 3,
+        });
+        expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
+        if (q.action === "preference-read")
+          return route.fulfill({
+            json: {
+              state: "visible",
+              source: id,
+              target: q.target,
+              canEdit: true,
+              effect: "personal-local-only",
+              preference: {
+                priority: "normal",
+                exclusion: "none",
+                untilMs: null,
+                reason: null,
+                version: 0,
+                updatedAtMs: null,
+                effectiveExclusion: "none",
+                expired: false,
+              },
+            },
+          });
+        if (q.expectedVersion === 1)
+          return route.fulfill({ json: { state: "conflict" } });
+        expect(q.action).toBe("preference-save");
+        expect(q.expectedVersion).toBe(0);
+        expect(q.preference).toEqual({
+          priority: "high",
+          exclusion: "ignored",
+          untilMs: null,
+          reason: "Motif de recette",
+        });
+        return route.fulfill({
+          json: {
+            state: "saved",
+            source: id,
+            target: q.target,
+            canEdit: true,
+            effect: "personal-local-only",
+            preference: {
+              ...q.preference,
+              version: 1,
+              updatedAtMs: Date.now(),
+              effectiveExclusion: "ignored",
+              expired: false,
+            },
+          },
+        });
+      },
+    );
     await page.getByRole("link", { name: "Configurer une instance" }).click();
     const testButton = page.getByRole("button", {
       name: "Tester pour activer en lecture seule",
@@ -5335,12 +5417,80 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       .click();
     await wanted.getByRole("button", { name: "Lire la liste" }).click();
     await expect(wanted.getByText(/Épisode actif/u)).toBeVisible();
+    await expect(
+      wanted.getByText(/Priorité : Normale.*Aucune exclusion personnelle/u),
+    ).toBeVisible();
+
     await wanted.getByRole("button", { name: "Analyser la qualité" }).click();
     await expect(
       page.getByText("Aucun fichier déclaré", { exact: true }),
     ).toBeVisible();
     expect(reviews).toEqual(["wanted", "quality"]);
     expect(fallbackReads).toBe(0);
+    expect(preferenceRequests).toEqual([]);
+    await wanted.getByRole("button", { name: "Priorité et exclusion" }).click();
+    const personal = page.locator("details").filter({
+      has: page.getByText("Priorités et exclusions personnelles", {
+        exact: true,
+      }),
+    });
+    await expect(
+      personal.getByText(
+        "Préférences personnelles. Aucune exclusion effective",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await personal
+      .getByRole("combobox", { name: "Priorité", exact: true })
+      .selectOption("high");
+    await personal
+      .getByRole("combobox", { name: "Exclusion locale" })
+      .selectOption("ignored");
+    await personal
+      .getByLabel("Motif personnel facultatif")
+      .fill("Motif de recette");
+    await personal
+      .getByRole("button", { name: "Enregistrer mes préférences" })
+      .click();
+    await expect(
+      personal.getByText("Préférences enregistrées. Ignoré", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      wanted.getByText(/Priorité : Haute.*Ignoré personnellement/u),
+    ).toBeVisible();
+    await wanted
+      .getByRole("combobox", { name: "Préférences de cette page" })
+      .selectOption("hide");
+    await expect(wanted.getByText(/Épisode actif/u)).toHaveCount(0);
+    await expect(
+      wanted.getByText("Affichées sur cette page : 0 / 1", { exact: true }),
+    ).toBeVisible();
+    await wanted
+      .getByRole("combobox", { name: "Préférences de cette page" })
+      .selectOption("all");
+    await expect(wanted.getByText(/Épisode actif/u)).toBeVisible();
+
+    await personal
+      .getByRole("combobox", { name: "Exclusion locale" })
+      .selectOption("none");
+    await personal
+      .getByRole("button", { name: "Enregistrer mes préférences" })
+      .click();
+    await expect(
+      personal.getByText(
+        "Ces préférences ont changé. Relis avant d’enregistrer.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      personal.getByRole("button", { name: "Enregistrer mes préférences" }),
+    ).toBeDisabled();
+    expect(preferenceRequests).toEqual([
+      "preference-read",
+      "preference-save",
+      "preference-save",
+    ]);
+
     const queue = page.locator("details").filter({
       has: page.getByText("File de téléchargement", { exact: true }),
     });

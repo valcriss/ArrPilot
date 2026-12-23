@@ -1597,6 +1597,24 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       assert.ok(Object.values(natives).every(({ key }) => !raw.includes(key)));
       return JSON.parse(raw);
     }
+    async function personalPreference(
+      action,
+      source,
+      target,
+      extra = {},
+      expectedStatus = 200,
+    ) {
+      const response = await fetch("/api/v1/local/personal-media-preference", {
+        cookie,
+        csrf: list.csrf,
+        json: { action, source, target, ...extra },
+      });
+      assert.equal(response.status, expectedStatus);
+      if (expectedStatus !== 200) return;
+      const body = await response.text();
+      assert.ok(Object.values(natives).every(({ key }) => !body.includes(key)));
+      return JSON.parse(body);
+    }
     async function activeReview(id, review, query, expectedStatus = 200) {
       const response = await fetch("/api/v1/local/active-arr-review", {
         cookie,
@@ -1643,6 +1661,60 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         source.expected[apis[kind] === "series" ? "series" : "movies"].length,
       );
       assert.equal((await read(kind)).state, "draft-changed");
+      const beforePreference = source.hits.length;
+      const initialPreference = await personalPreference(
+        "preference-read",
+        id,
+        source.target,
+      );
+      assert.equal(initialPreference.state, "visible");
+      assert.deepEqual(initialPreference.target, source.target);
+      assert.equal(initialPreference.preference.version, 0);
+      assert.equal(initialPreference.canEdit, true);
+      const savedPreference = await personalPreference(
+        "preference-save",
+        id,
+        source.target,
+        {
+          expectedVersion: 0,
+          preference: {
+            priority: "high",
+            exclusion: "ignored",
+            untilMs: null,
+            reason: "Fixture private preference",
+          },
+        },
+      );
+      assert.equal(savedPreference.state, "saved");
+      assert.equal(savedPreference.preference.version, 1);
+      assert.equal(savedPreference.preference.effectiveExclusion, "ignored");
+      assert.equal(savedPreference.effect, "personal-local-only");
+      const conflict = await personalPreference(
+        "preference-save",
+        id,
+        source.target,
+        {
+          expectedVersion: 0,
+          preference: {
+            priority: "low",
+            exclusion: "none",
+            untilMs: null,
+            reason: null,
+          },
+        },
+      );
+      assert.equal(conflict.state, "conflict");
+      const targetRead =
+        kind === "sonarr"
+          ? "/api/v3/episode?seriesId=" + source.target.seriesId
+          : "/api/v3/movie/" + source.target.movieId;
+      assert.deepEqual(
+        source.hits.slice(beforePreference),
+        Array.from({ length: 3 }, () => [
+          "/api/v3/system/status",
+          targetRead,
+        ]).flat(),
+      );
     }
     const enabled = await active({ action: "list" });
     assert.equal(enabled.state, "listed");
@@ -1720,8 +1792,40 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           authProvider: { token: async () => token },
         }),
       );
+      // The existing library:read grant is not expanded to personal preferences.
+      const activeTools = await activeClient.listTools();
+      assert.ok(
+        !activeTools.tools.some((t) =>
+          t.name.includes("personal_media_preference"),
+        ),
+      );
       for (const kind of Object.keys(apis)) {
         const id = sources[kind].saved.id;
+        const own = await personalPreference(
+          "preference-read",
+          id,
+          sources[kind].target,
+        );
+        assert.equal(own.state, "visible");
+        assert.equal(own.preference.version, 1);
+        assert.equal(own.preference.reason, "Fixture private preference");
+        const cleared = await personalPreference(
+          "preference-save",
+          id,
+          sources[kind].target,
+          {
+            expectedVersion: 1,
+            preference: {
+              priority: "normal",
+              exclusion: "none",
+              untilMs: null,
+              reason: null,
+            },
+          },
+        );
+        assert.equal(cleared.state, "saved");
+        assert.equal(cleared.preference.version, 2);
+        assert.equal(cleared.preference.effectiveExclusion, "none");
         const result = await activeClient.callTool({
           name: "read_local_arr_catalogue_page",
           arguments: { source: id, page: 1 },
@@ -1759,6 +1863,10 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         const wanted = await activeReview(id, "wanted", wantedInput);
         assert.equal(wanted.state, "observed");
         assert.equal(wanted.totalRecords, 0);
+        assert.deepEqual(wanted.personalPreferences, {
+          state: "observed",
+          entries: [],
+        });
         const queue = await activeReview(id, "queue", {
           source: id,
           page: 1,
@@ -1927,6 +2035,12 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           { source: id, target: sources[kind].target },
           404,
         );
+        const hiddenPreference = await personalPreference(
+          "preference-read",
+          id,
+          sources[kind].target,
+        );
+        assert.deepEqual(hiddenPreference, { state: "unavailable" });
         await activeReview(
           id,
           "wanted",

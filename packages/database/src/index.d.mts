@@ -14,6 +14,8 @@ export {
   type CommandReceipt,
   type CommandLedgerAction,
   type CommandLedgerResult,
+  type PersonalMediaPreference,
+  type PersonalMediaPreferenceResult,
 } from "./startup-check.mjs";
 
 export function commitOfflineFirstAdministrator(

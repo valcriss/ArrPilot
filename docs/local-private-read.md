@@ -753,3 +753,27 @@ Ces vues utilisent exclusivement le binding actif et le droit courant,
 y compris après redémarrage. Elles ne tentent jamais de réutiliser un
 brouillon après révocation ou désactivation. L'écran ne modifie aucun
 profil ni surveillance ; les écritures natives restent non autorisées.
+
+### Priorités et exclusions personnelles (sources actives)
+
+Sur une source activée, le panneau **Priorités et exclusions personnelles**
+(ou le bouton **Priorité et exclusion** d’une ligne de manquants/cutoff)
+permet de lire et modifier sa propre préférence locale : priorité basse,
+normale ou haute ; aucune exclusion, exclusion indéfinie, ou report jusqu’à
+une date/heure future ; motif facultatif (160 caractères). Le report expiré
+reste visible mais n’est plus effectif. Un enregistrement est explicite et
+réversible ; en cas de modification concurrente, relire avant d’enregistrer.
+Seuls les administrateurs/utilisateurs avec droit courant sur la source et
+session web valide peuvent enregistrer ; l’observateur est en lecture seule.
+
+La préférence est liée au compte, à la révision exacte de la source active
+et à l’identité native exacte du film/épisode. Elle persiste au redémarrage,
+mais n’est jamais réattribuée à une nouvelle activation ou à un média dont
+l’identité a changé. Elle ne modifie aucun monitoring, profil, fichier ou
+commande Arr, ne masque pas automatiquement une ligne native et ne déclenche
+aucune recherche. Les résumés personnels de la page Web actuelle permettent
+un tri par priorité et des filtres d’exclusion explicites, sans modifier la
+pagination native ni masquer les identités inconnues par défaut. La lecture des préférences personnelles par MCP et les
+écritures MCP restent désactivées tant que les scopes personnels explicites
+et leur consentement séparé ne sont pas disponibles ; aucun grant
+`library:read` existant n’est élargi. Le formulaire Web reste disponible.

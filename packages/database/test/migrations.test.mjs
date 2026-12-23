@@ -90,6 +90,7 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
           "20261222114500_arr_command_ledger",
           "20261222125000_arr_active_connections",
           "20261223040000_arr_command_source_provenance",
+          "20261223071500_arr_personal_media_preferences",
         ],
       );
       assert.deepEqual(readSettings(rerun), {

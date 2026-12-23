@@ -218,6 +218,20 @@ export async function acquireStartupDatabase(databasePath) {
           })
           .catch(() => null);
       },
+      runPersonalMediaPreference: (actor, action, input, sessionDigest) =>
+        scope
+          .run(async () => {
+            const { runPersonalMediaPreferenceUnderLease } =
+              await import("./arr-personal-media-preference.js");
+            return runPersonalMediaPreferenceUnderLease(
+              lease.database,
+              actor,
+              action,
+              input,
+              sessionDigest,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
       activateArrConnection: (actor, input, sessionDigest) =>
         scope
           .run(async () => {
