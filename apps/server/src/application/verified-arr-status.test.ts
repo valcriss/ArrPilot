@@ -10,6 +10,7 @@ import {
   createVerifiedArrStatus,
   createVerifiedRadarrMovieRegistrationObservation,
   createVerifiedSonarrSeriesAdditionEvidenceReader,
+  createVerifiedSonarrSeriesRegistrationObservation,
   createVerifiedArrVersionStatus,
   createVerifiedArrUpdates,
   projectSupervisionHealth,
@@ -1431,4 +1432,66 @@ test("series addition evidence reads exact registration first then known seasons
     ["GET", "/arr/api/v3/rootfolder"],
     ["GET", "/arr/api/v3/tag"],
   ]);
+});
+
+test("Sonarr positive receipt reconciliation reads only exact source status and TVDB registration", async () => {
+  for (const [rows, positive] of [
+    [[{ id: 81, tvdbId: 420, title: "Fixture", year: 2025 }], true],
+    [[{ id: 81, tvdbId: 421, title: "Other" }], false],
+    [[], false],
+    [
+      [
+        { id: 81, tvdbId: 420, title: "Fixture" },
+        { id: 82, tvdbId: 420, title: "Duplicate" },
+      ],
+      false,
+    ],
+  ] as const) {
+    const f = fixture();
+    f.readKey.mockImplementation(async () =>
+      Buffer.from("synthetic-key-for-fixture"),
+    );
+    f.exchange
+      .mockResolvedValueOnce(f.reply)
+      .mockResolvedValueOnce({
+        ...f.reply,
+        body: Buffer.from(JSON.stringify(rows)),
+      });
+    const read = createVerifiedSonarrSeriesRegistrationObservation(f);
+    const permission = {
+      signal: new AbortController().signal,
+      canContinue: async () => true,
+    };
+    expect(
+      await read({ ...input, kind: "Radarr" }, permission, 420),
+    ).toBeNull();
+    expect(await read(input, permission, 0)).toBeNull();
+    expect(f.exchange).not.toHaveBeenCalled();
+    const result = await read(input, permission, 420);
+    if (positive)
+      expect(result).toEqual({
+        tvdbId: 420,
+        nativeSeriesId: 81,
+        observedAtMs: expect.any(Number),
+      });
+    else expect(result).toBeNull();
+    const requests = f.exchange.mock.calls as unknown as [
+      { method: string; path: string },
+    ][];
+    expect(requests.map(([q]) => [q.method, q.path])).toEqual([
+      ["GET", "/arr/api/v3/system/status"],
+      ["GET", "/arr/api/v3/series?tvdbId=420"],
+    ]);
+  }
+  const f = fixture();
+  const read = createVerifiedSonarrSeriesRegistrationObservation(f);
+  const permission = {
+    signal: new AbortController().signal,
+    canContinue: async () => true,
+  };
+  f.reply.body = Buffer.from(
+    JSON.stringify({ appName: "Sonarr", version: "0.1.0" }),
+  );
+  expect(await read(input, permission, 420)).toBeNull();
+  expect(f.exchange).toHaveBeenCalledOnce();
 });

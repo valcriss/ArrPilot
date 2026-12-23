@@ -687,8 +687,12 @@ une preuve de surveillance effective des épisodes ou de téléchargement.
 Une perte de réponse, révocation, interruption ou restauration bloque le
 rejeu. Une relecture positive peut seulement constater la présence exacte
 de la série. Les tests de ce socle utilisent SQLite et des fixtures HTTPS
-isolées ; le binaire Sonarr épinglé, alimenté en métadonnées synthétiques,
-reste à qualifier avant d'exposer une route d'ajout.
+isolées. La [qualification du binaire Sonarr épinglé](https://github.com/valcriss/ArrPilot/actions/runs/51425929978/job/158906131148)
+confirme l'inscription 201, les épisodes initiaux et la future saison non
+surveillés, sans recherche ni transfert. Elle ne qualifie pas les plans
+surveillés, les épisodes individuels ou les autres versions. Les contrôles
+d'autorisation source et confirmation Web/MCP distincts sont encore à
+raccorder avant toute exposition.
 
 ### Aperçu des saisons Sonarr
 

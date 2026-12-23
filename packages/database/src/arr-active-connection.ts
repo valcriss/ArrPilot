@@ -1186,7 +1186,7 @@ export type ActiveSeriesAdditionBinding = Readonly<{
   writeEpoch: string;
 }>;
 /** Internal capability distinct from targeted search. Only an exact current
- * admin session, separate movie addition grant and pinned live connection can
+ * admin session, separate series addition grant and pinned live connection can
  * obtain the material. The raw key is returned only to an admitted adapter. */
 export function readActiveSeriesAdditionMaterialUnderLease(
   canonical: string,

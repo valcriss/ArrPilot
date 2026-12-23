@@ -2258,3 +2258,49 @@ export function createVerifiedSonarrSeriesAdditionEvidenceReader(
     }
   };
 }
+
+/** Positive-only series receipt reconciliation; no metadata lookup or write. */
+export function createVerifiedSonarrSeriesRegistrationObservation(
+  options: Options,
+) {
+  return async (input: Input, permission: ReadAdmission, raw: unknown) => {
+    const tvdb =
+      privateSonarrSeriesPreparationInput.shape.tvdbId.safeParse(raw);
+    if (
+      !tvdb.success ||
+      !permission ||
+      input.kind !== "Sonarr" ||
+      permission.signal.aborted ||
+      !(await permission.canContinue())
+    )
+      return null;
+    const status = await createVerifiedArrStatus(options)(input, permission);
+    if (
+      status.state !== "reachable" ||
+      status.version !== privateSonarrLookupVersion ||
+      !(await permission.canContinue())
+    )
+      return null;
+    const observation = await createVerifiedRead(
+      options,
+      `/api/v3/series?tvdbId=${tvdb.data}`,
+      (_kind, body) => ({
+        state: "series-registration" as const,
+        result: readExactSonarrRegistration(tvdb.data, body),
+      }),
+      256 * 1024,
+    )(input, permission);
+    if (
+      observation.state !== "series-registration" ||
+      observation.result?.state !== "existing" ||
+      permission.signal.aborted ||
+      !(await permission.canContinue())
+    )
+      return null;
+    return {
+      tvdbId: tvdb.data,
+      nativeSeriesId: observation.result.series.nativeId,
+      observedAtMs: Date.now(),
+    };
+  };
+}
