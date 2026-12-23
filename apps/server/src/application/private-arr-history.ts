@@ -5,6 +5,12 @@ import {
 } from "./private-arr-history-groups.js";
 import { z } from "zod";
 import { isNativeTransferEvent } from "./private-arr-native-transfer-identity.js";
+import {
+  equalPrivateQueueFilters,
+  privateQueueFilters,
+  privateQueueMaxPage,
+  projectPrivateQueue,
+} from "./private-arr-queue.js";
 
 export const privateHistoryPageSize = 25;
 export const privateHistoryMaxPage = 100;
@@ -101,13 +107,29 @@ export const privateHistoryAnchor = z.strictObject({
   filters: privateHistoryFilters.optional(),
 });
 export type PrivateHistoryAnchor = z.infer<typeof privateHistoryAnchor>;
+export const privateQueueHistoryAnchor = z.strictObject({
+  page: z.int().min(1).max(privateQueueMaxPage),
+  queueId: id,
+  filters: privateQueueFilters.optional(),
+});
+export type PrivateQueueHistoryAnchor = z.infer<
+  typeof privateQueueHistoryAnchor
+>;
+export const privateTransferHistoryAnchor = z.union([
+  privateHistoryAnchor,
+  privateQueueHistoryAnchor,
+]);
+export type PrivateTransferHistoryAnchor = z.infer<
+  typeof privateTransferHistoryAnchor
+>;
+
 const transferMedia = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("movie"), movieId: id }),
   z.strictObject({ kind: z.literal("episode"), seriesId: id, episodeId: id }),
 ]);
 type TransferMedia = z.infer<typeof transferMedia>;
 const relatedHistory = z.strictObject({
-  anchor: privateHistoryAnchor,
+  anchor: privateTransferHistoryAnchor,
   media: transferMedia,
   identity: z.literal("same-source-native-transfer-and-media"),
 });
@@ -118,7 +140,7 @@ export const privateHistoryInput = z
       .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
     page: z.int().min(1).max(privateHistoryMaxPage).default(1),
     filters: privateHistoryFilters.optional(),
-    relatedTo: privateHistoryAnchor.optional(),
+    relatedTo: privateTransferHistoryAnchor.optional(),
   })
   .refine((value) => !value.relatedTo || !value.filters);
 const historyRow = z.strictObject({
@@ -201,7 +223,7 @@ export function matchesPrivateHistoryPage(
   value: z.infer<typeof privateHistoryOutput>,
   page: number,
   filters?: PrivateHistoryFilters,
-  anchor?: PrivateHistoryAnchor,
+  anchor?: PrivateTransferHistoryAnchor,
 ) {
   return (
     value.state === "unavailable" ||
@@ -209,12 +231,23 @@ export function matchesPrivateHistoryPage(
       equalPrivateHistoryFilters(value.appliedFilters, filters) &&
       (anchor === undefined
         ? value.relatedHistory === undefined
-        : value.relatedHistory?.anchor.page === anchor.page &&
-          value.relatedHistory.anchor.eventId === anchor.eventId &&
-          equalPrivateHistoryFilters(
-            value.relatedHistory.anchor.filters,
-            anchor.filters,
-          )))
+        : value.relatedHistory !== undefined &&
+          sameTransferHistoryAnchor(value.relatedHistory.anchor, anchor)))
+  );
+}
+function sameTransferHistoryAnchor(
+  a: PrivateTransferHistoryAnchor,
+  b: PrivateTransferHistoryAnchor,
+) {
+  return (
+    a.page === b.page &&
+    ("queueId" in a
+      ? "queueId" in b &&
+        a.queueId === b.queueId &&
+        equalPrivateQueueFilters(a.filters, b.filters)
+      : "eventId" in b &&
+        a.eventId === b.eventId &&
+        equalPrivateHistoryFilters(a.filters, b.filters))
   );
 }
 const unavailable = { state: "unavailable" } as const;
@@ -474,12 +507,50 @@ export function resolveHistoryTransferAnchor(
     : null;
 }
 
+/** Queue rows have ephemeral numeric IDs; this is a fresh, page-local
+ * observation, not a persisted correlation or proof of a later outcome.
+ * Refuse missing IDs and multiple rows reporting the same media+transfer. */
+export function resolveQueueTransferAnchor(
+  kind: "Sonarr" | "Radarr",
+  anchor: PrivateQueueHistoryAnchor,
+  raw: unknown,
+): TransferIdentity | null {
+  const visible = projectPrivateQueue(
+    kind,
+    anchor.page,
+    raw,
+    new Date(),
+    undefined,
+    anchor.filters,
+  );
+  if (
+    visible.state !== "observed" ||
+    !visible.rows.some((row) => row.queueId === anchor.queueId)
+  )
+    return null;
+  const records = nativePage.parse(raw).records;
+  const selected = records.find(
+    (row) => rawTransferIdentity.safeParse(row).data?.id === anchor.queueId,
+  );
+  const identity = readTransferIdentity(kind, selected);
+  if (!identity) return null;
+  const matches = records.filter((row) => {
+    const candidate = readTransferIdentity(kind, row);
+    return (
+      candidate &&
+      candidate.downloadId === identity.downloadId &&
+      sameTransferMedia(identity.media, candidate.media)
+    );
+  });
+  return matches.length === 1 ? identity : null;
+}
+
 /** Refuse the entire page if the upstream ignored the downloadId or media
  * filter. Never silently filter after pagination or inflate completeness. */
 export function projectRelatedTransferHistory(
   kind: "Sonarr" | "Radarr",
   page: number,
-  anchor: PrivateHistoryAnchor,
+  anchor: PrivateTransferHistoryAnchor,
   identity: TransferIdentity,
   raw: unknown,
 ): z.infer<typeof privateHistoryOutput> {

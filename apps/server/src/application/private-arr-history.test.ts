@@ -398,3 +398,56 @@ test("related history rejects malformed identity, wrong episode and mismatched r
     }).success,
   ).toBe(false);
 });
+
+test("queue anchor and event anchor cannot substitute for one another, even with numeric IDs equal", async () => {
+  const {
+    resolveQueueTransferAnchor,
+    projectRelatedTransferHistory,
+    matchesPrivateHistoryPage,
+  } = await import("./private-arr-history.js");
+  const anchor = {
+    page: 1,
+    queueId: 6,
+    filters: { protocol: "torrent" as const },
+  };
+  const entry = {
+    id: 6,
+    seriesId: 7,
+    episodeId: 8,
+    downloadId: "identity-8",
+    protocol: "torrent",
+  };
+  const identity = resolveQueueTransferAnchor("Sonarr", anchor, page([entry]));
+  expect(identity).toMatchObject({
+    downloadId: "identity-8",
+    media: { seriesId: 7, episodeId: 8 },
+  });
+  expect(
+    resolveQueueTransferAnchor(
+      "Sonarr",
+      anchor,
+      page([{ ...entry, episodeId: undefined }]),
+    ),
+  ).toBeNull();
+  const valid = projectRelatedTransferHistory(
+    "Sonarr",
+    1,
+    anchor,
+    identity!,
+    page([{ ...entry, eventType: "grabbed" }]),
+  );
+  expect(privateHistoryOutput.parse(valid)).toMatchObject({
+    state: "observed",
+    relatedHistory: { anchor },
+  });
+  expect(matchesPrivateHistoryPage(valid, 1, undefined, anchor)).toBe(true);
+  expect(
+    matchesPrivateHistoryPage(valid, 1, undefined, { page: 1, eventId: 6 }),
+  ).toBe(false);
+  expect(
+    matchesPrivateHistoryPage(valid, 1, undefined, {
+      ...anchor,
+      filters: { protocol: "usenet" },
+    }),
+  ).toBe(false);
+});

@@ -33,7 +33,9 @@ async function openRelay(kind, native, cleanup, target) {
   );
   const hits = [];
   let commandStatusFixture;
-  let transferHistoryFixture;
+  let transferHistoryFixture, queueHistoryFixture;
+  const queueHistoryPath =
+    "/api/v3/queue?page=1&pageSize=25&status=downloading&protocol=torrent";
   const historyBase =
     "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&" +
     (kind === "sonarr"
@@ -96,6 +98,11 @@ async function openRelay(kind, native, cleanup, target) {
       ) {
         response.writeHead(200, { "Content-Type": "application/json" });
         response.end(JSON.stringify(transferHistoryFixture));
+        return;
+      }
+      if (queueHistoryFixture && path === queueHistoryPath) {
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(queueHistoryFixture));
         return;
       }
       const upstream = request(
@@ -163,6 +170,29 @@ async function openRelay(kind, native, cleanup, target) {
   );
   return {
     hits,
+    allowQueueHistory() {
+      allowed.add(queueHistoryPath);
+      const ids =
+        kind === "sonarr"
+          ? { seriesId: target.seriesId, episodeId: target.episodeId }
+          : { movieId: target.movieId };
+      queueHistoryFixture = {
+        page: 1,
+        pageSize: 25,
+        totalRecords: 1,
+        records: [
+          {
+            id: 600,
+            ...ids,
+            status: "downloading",
+            protocol: "torrent",
+            downloadId: "synthetic-fixture-transfer",
+            title: "Fictional transfer",
+          },
+        ],
+      };
+      return ["/api/v3/system/status", queueHistoryPath, historyScoped];
+    },
     allowTransferHistory() {
       allowed.add(historyBase);
       allowed.add(historyScoped);
@@ -1081,6 +1111,43 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           observedAt: mcpHistory.structuredContent.observedAt,
         });
         assert.deepEqual(source.hits.slice(beforeMcpHistory), historyReads);
+        const queueReads = source.allowQueueHistory();
+        const queueInput = {
+          source: source.saved.id,
+          page: 1,
+          relatedTo: {
+            page: 1,
+            queueId: 600,
+            filters: { nativeStatus: "downloading", protocol: "torrent" },
+          },
+        };
+        const beforeQueueHistory = source.hits.length;
+        const queueResponse = await fetch(draftPath + "/private-history", {
+          cookie,
+          csrf: list.csrf,
+          json: queueInput,
+        });
+        assert.equal(queueResponse.status, 200);
+        const queueHistory = await queueResponse.json();
+        assert.equal(queueHistory.relatedHistory.anchor.queueId, 600);
+        assert.deepEqual(queueHistory.rows, webHistory.rows);
+        assert.doesNotMatch(
+          JSON.stringify(queueHistory),
+          /synthetic-fixture-transfer/u,
+        );
+        assert.deepEqual(source.hits.slice(beforeQueueHistory), queueReads);
+        const beforeQueueMcp = source.hits.length;
+        const mcpQueueHistory = await client.callTool({
+          name: "read_local_arr_download_history",
+          arguments: queueInput,
+        });
+        assert.notEqual(mcpQueueHistory.isError, true);
+        assert.deepEqual(mcpQueueHistory.structuredContent, {
+          ...queueHistory,
+          observedAt: mcpQueueHistory.structuredContent.observedAt,
+        });
+        assert.deepEqual(source.hits.slice(beforeQueueMcp), queueReads);
+
         // A fresh empty response cannot establish availability or feed health.
         const beforeMissing = source.hits.length,
           beforeMissingFeed = feed.stats().searches;
