@@ -1,3 +1,4 @@
+import { movieAdditionBatchChildId } from "../dist/application/radarr-movie-addition-batch-contract.js";
 import { startLocalPrivateOAuthRuntime } from "../dist/http/local-private-oauth-runtime.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -47,6 +48,7 @@ async function verifyWebConsentAndCatalogue(
   episodeMonitoring = false,
   episodeMonitoringResponseLost = false,
   radarrCollections = false,
+  movieBatch = false,
 ) {
   const f = await localPreviewFixture(t);
   const s = await startArrHttpsDraftFixture("sonarr", {
@@ -730,6 +732,16 @@ async function verifyWebConsentAndCatalogue(
                 catalogue.readPage.reconcileMovieAdditionReceipt,
             }
           : {}),
+        ...(movieBatch
+          ? {
+              prepareMovieAdditionBatch:
+                catalogue.readPage.prepareMovieAdditionBatch,
+              executeMovieAdditionBatch:
+                catalogue.readPage.executeMovieAdditionBatch,
+              readMovieAdditionBatchReceipts:
+                catalogue.readPage.readMovieAdditionBatchReceipts,
+            }
+          : {}),
         ...(seriesAddition
           ? {
               prepareSeriesAddition: catalogue.readPage.prepareSeriesAddition,
@@ -958,6 +970,116 @@ async function verifyWebConsentAndCatalogue(
         authProvider: { token: async () => tokens.access_token },
       }),
     );
+    if (movieBatch) {
+      const tools = (await sdk.listTools()).tools;
+      for (const name of [
+        "review_movie_addition_batch",
+        "add_movies",
+        "get_movie_addition_batch_receipts",
+      ])
+        assert.ok(
+          tools.some((t) => t.name === name),
+          name,
+        );
+      const selection = {
+        profileId: 11,
+        folderId: 31,
+        tagIds: [12],
+        minimumAvailability: "announced",
+        mode: "unmonitored",
+      };
+      const existing = { source: radarr, tmdbId: 401, selection },
+        fresh = { source: radarr, tmdbId: 420, selection };
+      const plan = {
+        items: movieAdditionResponseLost
+          ? [fresh, existing]
+          : [existing, fresh],
+      };
+      const reviewed = (
+        await sdk.callTool({
+          name: "review_movie_addition_batch",
+          arguments: plan,
+        })
+      ).structuredContent;
+      assert.equal(reviewed.state, "batch-review");
+      assert.equal(reviewed.confirmable, true);
+      assert.deepEqual(
+        reviewed.entries.map((e) => e.outcome),
+        movieAdditionResponseLost
+          ? ["ready", "already-registered"]
+          : ["already-registered", "ready"],
+      );
+      assert.equal(r.countMoviePosts(), 0);
+      const index = movieAdditionResponseLost ? 0 : 1;
+      const child = movieAdditionBatchChildId(reviewed.batchRef, plan, index);
+      assert.ok(child);
+      // A child operation ID is known deterministically to the owner, but
+      // cannot be used with the singleton confirmation endpoint.
+      const wrong = (
+        await sdk.callTool({
+          name: "add_movie",
+          arguments: { source: radarr, proof: child },
+        })
+      ).structuredContent;
+      assert.equal(wrong.state, "not-submitted");
+      assert.equal(r.countMoviePosts(), 0);
+      const confirm = {
+        batchRef: reviewed.batchRef,
+        planDigest: reviewed.planDigest,
+        confirmedByUser: true,
+      };
+      const result = (
+        await sdk.callTool({ name: "add_movies", arguments: confirm })
+      ).structuredContent;
+      assert.equal(result.state, "batch-result");
+      assert.deepEqual(
+        result.entries.map((e) => e.outcome),
+        movieAdditionResponseLost
+          ? ["outcome-unknown", "not-attempted"]
+          : ["already-registered", "accepted"],
+      );
+      assert.equal(result.entries[index].operationId, child);
+      assert.equal(r.countMoviePosts(), 1);
+      const replay = (
+        await sdk.callTool({ name: "add_movies", arguments: confirm })
+      ).structuredContent;
+      assert.equal(replay.state, "not-submitted");
+      assert.equal(r.countMoviePosts(), 1);
+      const snapshot = (
+        await sdk.callTool({
+          name: "get_movie_addition_batch_receipts",
+          arguments: { batchRef: reviewed.batchRef, plan },
+        })
+      ).structuredContent;
+      assert.equal(snapshot.state, "batch-receipts");
+      assert.equal(
+        snapshot.entries[index].receipt.state,
+        movieAdditionResponseLost ? "outcome-unknown" : "accepted",
+      );
+      assert.equal(snapshot.entries[1 - index].state, "not-visible");
+      assert.equal(snapshot.absence, "not-established");
+      if (movieAdditionResponseLost) {
+        const reconciled = (
+          await sdk.callTool({
+            name: "reconcile_movie_addition_receipt",
+            arguments: { source: radarr, operationId: child },
+          })
+        ).structuredContent;
+        assert.equal(reconciled.receipt.state, "registration-observed");
+        assert.equal(r.countMoviePosts(), 1);
+      }
+      fixtures.get(radarr).revision = "r2";
+      await assert.rejects(
+        sdk.callTool({
+          name: "get_movie_addition_batch_receipts",
+          arguments: { batchRef: reviewed.batchRef, plan },
+        }),
+        /401|unauthorized|invalid token/iu,
+      );
+      assert.equal(r.countMoviePosts(), 1);
+      await sdk.close();
+      return;
+    }
     if (radarrCollections) {
       const tool = "read_local_radarr_collections";
       const names = (await sdk.listTools()).tools.map((x) => x.name);
@@ -2408,3 +2530,24 @@ test("actual SDK reads known Radarr collections with library consent over pinned
     false,
     true,
   ));
+
+for (const unknown of [false, true])
+  test(
+    "actual SDK grouped Radarr film addition reuses durable singleton receipts and never retries: " +
+      (unknown ? "unknown" : "accepted"),
+    (t) =>
+      verifyWebConsentAndCatalogue(
+        t,
+        false,
+        true,
+        true,
+        unknown,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+      ),
+  );

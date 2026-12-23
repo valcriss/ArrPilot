@@ -1,4 +1,14 @@
 import {
+  movieAdditionBatchConfirmInput,
+  movieAdditionBatchReceiptInput,
+  movieAdditionBatchExecutionOutput,
+  movieAdditionBatchReceiptOutput,
+  movieAdditionBatchReviewOutput,
+  matchesMovieAdditionBatchReview,
+  matchesMovieAdditionBatchReceipts,
+} from "../application/active-movie-addition-batch.js";
+import { movieAdditionBatchInput } from "../application/radarr-movie-addition-batch-contract.js";
+import {
   matchesPrivateRadarrCollections,
   privateRadarrCollectionsInput,
   privateRadarrCollectionsOutput,
@@ -340,6 +350,10 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readSonarrSeriesPreparation?: PrivateCatalogue["readSonarrSeriesPreparation"];
   prepareMovieAddition?: PrivateCatalogue["prepareMovieAddition"];
   executeMovieAddition?: PrivateCatalogue["executeMovieAddition"];
+  prepareMovieAdditionBatch?: PrivateCatalogue["prepareMovieAdditionBatch"];
+  executeMovieAdditionBatch?: PrivateCatalogue["executeMovieAdditionBatch"];
+  readMovieAdditionBatchReceipts?: PrivateCatalogue["readMovieAdditionBatchReceipts"];
+
   readMovieAdditionReceipt?: PrivateCatalogue["readMovieAdditionReceipt"];
   reconcileMovieAdditionReceipt?: PrivateCatalogue["reconcileMovieAdditionReceipt"];
   prepareSeriesAddition?: PrivateCatalogue["prepareSeriesAddition"];
@@ -2226,6 +2240,166 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         options.reconcileMovieAdditionReceipt
       ) {
         const auth = authInfo;
+        if (
+          options.prepareMovieAdditionBatch &&
+          options.executeMovieAdditionBatch &&
+          options.readMovieAdditionBatchReceipts
+        ) {
+          server.registerTool(
+            "review_movie_addition_batch",
+            {
+              description:
+                "Review 2–50 exact films with explicit source and settings for every film. No implicit alternative or write. Present all ready, already-registered and refused entries with their settings, then obtain explicit consent for the exact ready subset before add_movies. Retain the original ordered plan and batchRef for receipt recovery.",
+              inputSchema: movieAdditionBatchInput,
+              outputSchema: movieAdditionBatchReviewOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: true,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(70000),
+              ]);
+              let result: unknown = null;
+              try {
+                if (!signal.aborted)
+                  result = await options.prepareMovieAdditionBatch!(
+                    auth,
+                    input,
+                    signal,
+                  );
+              } catch {
+                /* redacted */
+              }
+              const r = movieAdditionBatchReviewOutput.safeParse(result);
+              if (
+                !r.success ||
+                signal.aborted ||
+                !matchesMovieAdditionBatchReview(r.data, input) ||
+                r.data.state === "not-submitted"
+              )
+                return {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: "Movie batch review unavailable or not authorized.",
+                    },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(r.data) }],
+                structuredContent: r.data,
+              };
+            },
+          );
+          server.registerTool(
+            "add_movies",
+            {
+              description:
+                "ONLY after the user explicitly confirms the exact ready subset of review_movie_addition_batch. Submit its unchanged batchRef and planDigest once; confirmedByUser must be true. Each ready film has its own durable journal, and a response with uncertain outcome stops the remaining entries. Never retry a group automatically. Monitoring/search may lead to downloads; no deletion, no profile substitution, no claim of transfer. If the reply is lost, use get_movie_addition_batch_receipts with the original plan and batchRef.",
+              inputSchema: movieAdditionBatchConfirmInput.extend({
+                confirmedByUser: z.literal(true),
+              }),
+              outputSchema: movieAdditionBatchExecutionOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: true,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(70000),
+              ]);
+              let result: unknown = null;
+              try {
+                if (!signal.aborted)
+                  result = await options.executeMovieAdditionBatch!(
+                    auth,
+                    { batchRef: input.batchRef, planDigest: input.planDigest },
+                    signal,
+                  );
+              } catch {
+                /* redacted */
+              }
+              const r = movieAdditionBatchExecutionOutput.safeParse(result);
+              if (
+                !r.success ||
+                signal.aborted ||
+                (r.data.state !== "not-submitted" &&
+                  (r.data.batchRef !== input.batchRef ||
+                    r.data.planDigest !== input.planDigest))
+              )
+                return {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: "Batch outcome unconfirmed. Read receipts; never retry the batch.",
+                    },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(r.data) }],
+                structuredContent: r.data,
+              };
+            },
+          );
+          server.registerTool(
+            "get_movie_addition_batch_receipts",
+            {
+              description:
+                "Read the durable independent child receipts of a previously reviewed movie batch using its original ordered plan and batchRef. An invisible receipt proves neither absence nor that a film was not submitted. No repeat, no new registration, no native write. For an unknown visible child use reconcile_movie_addition_receipt on its exact source and operation ID.",
+              inputSchema: movieAdditionBatchReceiptInput,
+              outputSchema: movieAdditionBatchReceiptOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(70000),
+              ]);
+              let result: unknown = null;
+              try {
+                if (!signal.aborted)
+                  result = await options.readMovieAdditionBatchReceipts!(
+                    auth,
+                    input,
+                    signal,
+                  );
+              } catch {
+                /* redacted */
+              }
+              const r = movieAdditionBatchReceiptOutput.safeParse(result);
+              if (
+                !r.success ||
+                signal.aborted ||
+                r.data.state === "not-submitted" ||
+                !matchesMovieAdditionBatchReceipts(r.data, input)
+              )
+                return {
+                  isError: true,
+                  content: [
+                    { type: "text", text: "Batch receipts not visible." },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(r.data) }],
+                structuredContent: r.data,
+              };
+            },
+          );
+        }
         server.registerTool(
           "review_movie_addition",
           {

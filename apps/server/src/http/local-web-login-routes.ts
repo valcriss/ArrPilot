@@ -2625,7 +2625,7 @@ export function createLocalWebLoginRoutes(
             ? maxQueueObservationRefLength + 1024
             : personalPreference
               ? 1024
-              : 4096,
+              : 16 * 1024,
           reviewing
             ? activeArrReviewInput
             : personalPreference

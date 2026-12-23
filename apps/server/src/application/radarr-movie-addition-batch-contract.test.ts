@@ -37,6 +37,17 @@ test("a bounded ordered movie batch permits an explicit second instance, never d
     { items: [a, b], automatic: true },
   ])
     expect(movieAdditionBatchInput.safeParse(raw).success).toBe(false);
+  const huge = Array.from({ length: 50 }, (_, i) => ({
+    ...a,
+    tmdbId: i + 1,
+    selection: {
+      ...settings,
+      tagIds: Array.from({ length: 30 }, (_, j) => 2000000000 + j),
+    },
+  }));
+  expect(movieAdditionBatchInput.safeParse({ items: huge }).success).toBe(
+    false,
+  );
   expect(movieAdditionBatchDigest(plan)).toMatch(/^[a-f0-9]{64}$/u);
   expect(
     movieAdditionBatchDigest({

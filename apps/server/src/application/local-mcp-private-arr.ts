@@ -1,4 +1,11 @@
 import {
+  createActiveMovieAdditionBatch,
+  movieAdditionBatchConfirmInput,
+  movieAdditionBatchReceiptInput,
+  type MovieAdditionBatchAccess,
+} from "./active-movie-addition-batch.js";
+import { movieAdditionBatchInput } from "./radarr-movie-addition-batch-contract.js";
+import {
   matchesPrivateRadarrCollections,
   privateRadarrCollectionsInput,
   privateRadarrCollectionsOutput,
@@ -447,6 +454,9 @@ export function createLocalMcpApprovedCataloguePage(
 ) {
   const authorize = withPrivateConsent(options.oauth);
   const inspect = createPrivateArrDraftInspection(options, "private-web");
+  const movieBatch = options.movieAddition
+    ? createActiveMovieAdditionBatch(options.movieAddition.execution)
+    : undefined;
   const executeTargeted = options.targeted
     ? createTargetedSearchExecution({
         approval: options.approval,
@@ -1556,6 +1566,76 @@ export function createLocalMcpApprovedCataloguePage(
       },
     );
   }
+  async function runMovieAdditionBatch(
+    action: "prepare" | "execute" | "readReceipts",
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const bundle = options.movieAddition;
+    const query = (
+      action === "prepare"
+        ? movieAdditionBatchInput
+        : action === "execute"
+          ? movieAdditionBatchConfirmInput
+          : movieAdditionBatchReceiptInput
+    ).safeParse(input);
+    const actor = auth.extra?.["accountId"];
+    if (
+      !bundle ||
+      !movieBatch ||
+      !query.success ||
+      !hasMovieAdditionScope(auth) ||
+      signal.aborted ||
+      typeof actor !== "string" ||
+      !actor ||
+      activeScopes.size >= 2 ||
+      activeScopes.has(actor)
+    )
+      return null;
+    activeScopes.add(actor);
+    try {
+      const principal = {
+        actor,
+        scope: scopeFor(auth),
+        channel: "mcp" as const,
+      };
+      const access: MovieAdditionBatchAccess = (source, work) =>
+        authorize(auth, source, signal, async (currentActor, permission) => {
+          if (currentActor !== actor || !(await permission.stillSignedIn()))
+            return null;
+          const digest = bundle.digest(auth, source, signal);
+          if (!digest) return null;
+          try {
+            return await work({
+              ...principal,
+              sessionDigest: digest,
+              permission,
+            });
+          } finally {
+            digest.fill(0);
+          }
+        });
+      return await movieBatch[action](principal, query.data, access);
+    } finally {
+      activeScopes.delete(actor);
+    }
+  }
+  const prepareMovieAdditionBatch = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieAdditionBatch("prepare", auth, input, signal);
+  const executeMovieAdditionBatch = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieAdditionBatch("execute", auth, input, signal);
+  const readMovieAdditionBatchReceipts = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieAdditionBatch("readReceipts", auth, input, signal);
   async function runMovieAddition(
     action: "prepare" | "execute" | "readReceipt" | "reconcileReceipt",
     auth: AuthInfo,
@@ -1825,6 +1905,9 @@ export function createLocalMcpApprovedCataloguePage(
     readSonarrSeriesPreparation,
     prepareMovieAddition,
     executeMovieAddition,
+    prepareMovieAdditionBatch,
+    executeMovieAdditionBatch,
+    readMovieAdditionBatchReceipts,
     readMovieAdditionReceipt,
     reconcileMovieAdditionReceipt,
     prepareSeriesAddition,

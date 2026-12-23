@@ -1886,3 +1886,42 @@ de films. Ces opérations exigent des qualifications et confirmations
 distinctes. La recette binaire utilise exclusivement une bibliothèque
 SQLite fictive dans l'espace réseau loopback, avec un film inscrit et
 une métadonnée future non inscrite.
+
+### Ajout groupé explicite de films Radarr
+
+Un lot porte sur 2 à 50 identités (source active précise et TMDB exact)
+avec profil, dossier, tags, disponibilité et mode d'ajout explicitement
+choisis par film. La reprise d'une même identité sur une autre source
+doit être explicite. Le transport JSON du plan est borné à 12 ko.
+Dans le Web, après une prévisualisation individuelle, le bouton d'ajout
+à la sélection groupée conserve les réglages choisis sans aucune écriture.
+Le MCP local propose `review_movie_addition_batch`, `add_movies`
+et `get_movie_addition_batch_receipts`, uniquement sous la combinaison
+`library:read media:search media:add` et consentement courant pour
+chaque source. Le proxy de recette ne propose pas ces opérations.
+
+La revue relit les droits, la version et les preuves de chaque film :
+prêt, inscription existante rapportée, refus ou fin non tentée.
+Seuls les films prêts peuvent être ajoutés après confirmation distincte
+du lot exact (référence aléatoire et empreinte du plan ordonné).
+Les preuves d'enfant sont conservées séparément des confirmations
+individuelles ; une identité d'enfant ne permet jamais d'exécuter
+`add_movie` sans revue individuelle. Modifier la sélection impose une
+nouvelle revue. L'annulation Web invalide la revue côté serveur.
+
+Chaque enfant utilise le journal SQLite durable d'ajout de film,
+son identité de désambiguïsation dérivée du lot, et une nouvelle
+vérification de la liaison active, des droits, des doublons et des
+réglages avant émission. Les résultats restent indépendants, sans
+transaction inter-instance. Une incertitude sur une émission arrête
+le reste du lot. Les délais bornés peuvent aussi laisser des entrées
+non tentées ; aucun lot n'est automatiquement repris ou réémis.
+
+La revue du lot est éphémère. Le Web fournit une référence de
+récupération contenant le plan explicite et l'identité du lot ;
+le MCP doit retenir ces deux éléments avant confirmation.
+En cas de réponse perdue ou de redémarrage, la relecture retrouve
+uniquement les reçus durables visibles de chaque enfant, sans
+écriture ni reprise automatique. Un reçu invisible ne prouve ni
+absence ni échec. La réconciliation positive d'un enfant inconnu
+utilise le parcours individuel existant, sans réémission.

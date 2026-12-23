@@ -1,3 +1,4 @@
+import { movieAdditionBatchChildId } from "./radarr-movie-addition-batch-contract.js";
 import {
   privatePersonalMediaPreferenceWebInput,
   privatePersonalMediaPreferenceOutput,
@@ -2987,4 +2988,93 @@ test("active known Radarr collection review keeps the source and TMDB identity e
   };
   expect(await run()).toEqual({ state: "denied" });
   expect(f.paths).toEqual(["/api/v3/system/status"]);
+});
+
+test("active Web batch review is source-bound and its deterministic child proof cannot confirm a singleton", async () => {
+  const f = fixture();
+  const binding = {
+    id: draftId,
+    kind: "radarr" as const,
+    baseUrl,
+    revision: "a".repeat(64),
+    activationId: "11111111-2222-4333-8444-555555555555",
+    writeEpoch: "66666666-7777-4888-8999-aaaaaaaaaaaa",
+  };
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  f.store.readActiveMovieAdditionBinding.mockResolvedValue(binding);
+  f.store.readActiveMovieAdditionKey.mockImplementation(async () =>
+    Buffer.from(key),
+  );
+  f.reviewBodies.set("/api/v3/system/status", {
+    appName: "Radarr",
+    version: "7.0.3.10918",
+  });
+  f.reviewBodies.set("/api/v3/movie?tmdbId=420", []);
+  f.reviewBodies.set("/api/v3/movie?tmdbId=401", [
+    {
+      id: 21,
+      tmdbId: 401,
+      title: "Existing",
+      year: 2025,
+      monitored: false,
+      hasFile: false,
+    },
+  ]);
+  f.reviewBodies.set("/api/v3/movie/lookup?term=tmdb%3A420", [
+    { id: 0, tmdbId: 420, title: "Future film", year: 2031 },
+  ]);
+  f.reviewBodies.set("/api/v3/qualityprofile", [{ id: 2, name: "HD" }]);
+  f.reviewBodies.set("/api/v3/rootfolder", [
+    { id: 3, path: "/fixture/movies" },
+  ]);
+  f.reviewBodies.set("/api/v3/tag", [{ id: 4, label: "family" }]);
+  const selection = {
+    profileId: 2,
+    folderId: 3,
+    tagIds: [4],
+    minimumAvailability: "announced",
+    mode: "unmonitored",
+  } as const;
+  const plan = {
+    items: [
+      { source: draftId, tmdbId: 401, selection },
+      { source: draftId, tmdbId: 420, selection },
+    ],
+  };
+  const r = await f.run({
+    action: "movie-addition-batch-prepare",
+    query: plan,
+  });
+  if (r.state !== "batch-review") throw Error(JSON.stringify(r));
+  expect(r.entries.map((e) => e.outcome)).toEqual([
+    "already-registered",
+    "ready",
+  ]);
+  const child = movieAdditionBatchChildId(r.batchRef, plan, 1);
+  expect(child).toBeTruthy();
+  expect(
+    await f.run({
+      action: "movie-addition-confirm",
+      draftId,
+      query: { source: draftId, proof: child },
+    }),
+  ).toEqual({ state: "not-submitted" });
+  expect(f.store.runArrMovieAdditionLedger).not.toHaveBeenCalled();
+  const confirmation = { batchRef: r.batchRef, planDigest: r.planDigest };
+  expect(
+    await f.run(
+      { action: "movie-addition-batch-confirm", query: confirmation },
+      "wrong-scope",
+    ),
+  ).toEqual({ state: "not-submitted" });
+  expect(
+    await f.run({ action: "movie-addition-batch-cancel", query: confirmation }),
+  ).toEqual({ state: "batch-cancelled", batchRef: r.batchRef });
+  expect(
+    await f.run({
+      action: "movie-addition-batch-confirm",
+      query: confirmation,
+    }),
+  ).toEqual({ state: "not-submitted" });
+  expect(f.store.runArrMovieAdditionLedger).not.toHaveBeenCalled();
 });

@@ -26,7 +26,8 @@ export const movieAdditionBatchInput = z
     ({ items }) =>
       new Set(items.map((entry) => entry.source + ":" + entry.tmdbId)).size ===
       items.length,
-  );
+  )
+  .refine((value) => JSON.stringify(value).length <= 12000);
 export type MovieAdditionBatchInput = z.infer<typeof movieAdditionBatchInput>;
 type Item = z.infer<typeof item>;
 

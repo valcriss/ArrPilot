@@ -1,4 +1,16 @@
 import {
+  createActiveMovieAdditionBatch,
+  movieAdditionBatchConfirmInput,
+  movieAdditionBatchExecutionOutput,
+  movieAdditionBatchReceiptInput,
+  movieAdditionBatchReceiptOutput,
+  movieAdditionBatchReviewOutput,
+  matchesMovieAdditionBatchReview,
+  matchesMovieAdditionBatchReceipts,
+  type MovieAdditionBatchAccess,
+} from "./active-movie-addition-batch.js";
+import { movieAdditionBatchInput } from "./radarr-movie-addition-batch-contract.js";
+import {
   matchesPrivateRadarrCollections,
   privateRadarrCollectionsInput,
   privateRadarrCollectionsOutput,
@@ -283,6 +295,22 @@ export const activeArrInput = z.discriminatedUnion("action", [
   executeMovieAdditionWebInput,
   readMovieAdditionReceiptWebInput,
   reconcileMovieAdditionReceiptWebInput,
+  z.strictObject({
+    action: z.literal("movie-addition-batch-prepare"),
+    query: movieAdditionBatchInput,
+  }),
+  z.strictObject({
+    action: z.literal("movie-addition-batch-confirm"),
+    query: movieAdditionBatchConfirmInput,
+  }),
+  z.strictObject({
+    action: z.literal("movie-addition-batch-cancel"),
+    query: movieAdditionBatchConfirmInput,
+  }),
+  z.strictObject({
+    action: z.literal("movie-addition-batch-receipts"),
+    query: movieAdditionBatchReceiptInput,
+  }),
   statusSeriesAdditionAccessInput,
   prepareSeriesAdditionAccessInput,
   confirmSeriesAdditionAccessInput,
@@ -463,6 +491,7 @@ export function createActiveArrConnections(
   const targetedAccess = createActiveTargetedAccess(options);
   const movieAdditionAccess = createActiveMovieAdditionAccess(options);
   const movieAddition = createActiveMovieAdditionExecution(options);
+  const movieAdditionBatch = createActiveMovieAdditionBatch(movieAddition);
   // Sonarr 4.0.20.3014 exact unmonitored addition qualified by the isolated
   // native compatibility proof. The underlying ledger and live reader enforce
   // that pinned version; no monitored mode inherits this qualification.
@@ -491,6 +520,7 @@ export function createActiveArrConnections(
   >();
   const clearSourceProofs = (id: string) => {
     movieAddition.clearSource(id);
+    movieAdditionBatch.clearSource(id);
     seriesAddition.clearSource(id);
     episodeMonitor.clearSource(id);
     for (const [token, value] of proofs)
@@ -974,9 +1004,59 @@ export function createActiveArrConnections(
         input,
         permission,
       );
-      if (result.state === "movie-addition-access-changed")
+      if (result.state === "movie-addition-access-changed") {
         movieAddition.clearSource(input.draftId);
+        movieAdditionBatch.clearSource(input.draftId);
+      }
       return result;
+    }
+    if (
+      input.action === "movie-addition-batch-prepare" ||
+      input.action === "movie-addition-batch-confirm" ||
+      input.action === "movie-addition-batch-cancel" ||
+      input.action === "movie-addition-batch-receipts"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      const denied = { state: "not-submitted" as const };
+      if (!digest) return denied;
+      const principal = { actor, scope, channel: "web" as const };
+      const access: MovieAdditionBatchAccess = async (_source, work) =>
+        permission.signal.aborted || !(await permission.stillSignedIn())
+          ? null
+          : work({ ...principal, sessionDigest: digest, permission });
+      try {
+        if (input.action === "movie-addition-batch-prepare") {
+          const result = movieAdditionBatchReviewOutput.safeParse(
+            await movieAdditionBatch.prepare(principal, input.query, access),
+          );
+          return result.success &&
+            matchesMovieAdditionBatchReview(result.data, input.query)
+            ? result.data
+            : denied;
+        }
+        if (input.action === "movie-addition-batch-cancel")
+          return movieAdditionBatch.cancel(principal, input.query);
+        if (input.action === "movie-addition-batch-confirm") {
+          const result = movieAdditionBatchExecutionOutput.safeParse(
+            await movieAdditionBatch.execute(principal, input.query, access),
+          );
+          return result.success &&
+            (result.data.state === "not-submitted" ||
+              (result.data.batchRef === input.query.batchRef &&
+                result.data.planDigest === input.query.planDigest))
+            ? result.data
+            : { state: "needs-reconciliation" as const, ...input.query };
+        }
+        const result = movieAdditionBatchReceiptOutput.safeParse(
+          await movieAdditionBatch.readReceipts(principal, input.query, access),
+        );
+        return result.success &&
+          matchesMovieAdditionBatchReceipts(result.data, input.query)
+          ? result.data
+          : denied;
+      } finally {
+        digest.fill(0);
+      }
     }
     if (
       input.action === "movie-addition-prepare" ||
