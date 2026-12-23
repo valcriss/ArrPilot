@@ -1,4 +1,15 @@
 import {
+  privateMcpStatisticsInput,
+  privateMcpStatisticsOutput,
+  matchesMcpStatistics,
+} from "../application/private-mcp-statistics.js";
+import {
+  instrumentMcpToolCallbacks,
+  type McpToolRecorder,
+} from "../application/local-mcp-telemetry.js";
+import { privateSystemHealthOutput } from "../application/private-system-health.js";
+import type { createLocalMcpSupervisionReader } from "../application/local-mcp-supervision.js";
+import {
   privateHealthHistoryInput,
   privateHealthHistoryOutput,
   matchesHealthHistory,
@@ -248,6 +259,13 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readCommandJournal?: ReadCommandJournal;
   readSchedulerInventory?: PrivateCatalogue["readSchedulerInventory"];
   readHealthHistory?: PrivateCatalogue["readHealthHistory"];
+  readSystemHealth?: ReturnType<typeof createLocalMcpSupervisionReader>;
+  readMcpStatistics?: (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => Promise<z.infer<typeof privateMcpStatisticsOutput> | null>;
+  recordToolObservation?: McpToolRecorder;
   readCommandStatus?: ReadCommandStatus;
   reconcileCommandReceipt?: ReconcileCommandReceipt;
   readMediaEvidence?: ReadMediaEvidence;
@@ -266,6 +284,12 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         name: "arrpilot-private-catalogue",
         version: "0.0.0",
       });
+      if (options.recordToolObservation && authInfo)
+        instrumentMcpToolCallbacks(
+          server,
+          authInfo,
+          options.recordToolObservation,
+        );
       registerLocalPrivateCataloguePageTool(server, authInfo, options.readPage);
       const readPersonalPreference = options.readPersonalPreference;
       if (
@@ -738,15 +762,20 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
-      const health = options.readHealthHistory;
-      if (health)
+      const mcpStats = options.readMcpStatistics;
+      if (
+        mcpStats &&
+        authInfo?.scopes.length === 2 &&
+        authInfo.scopes.includes("supervision:read") &&
+        authInfo.scopes.includes("library:read")
+      )
         server.registerTool(
-          "get_instance_health",
+          "get_mcp_statistics",
           {
             description:
-              "Consult persisted health observations for one currently authorized active instance (last 1 or 7 days). Includes latest observed status, observation coverage, operational and available ratios excluding maintenance, status-check latency summary and confirmed incidents. Unknown periods are not counted as available. No live native request or configuration change.",
-            inputSchema: privateHealthHistoryInput,
-            outputSchema: privateHealthHistoryOutput,
+              "Read aggregate executed MCP tool callbacks by registered tool, verified actor and verified OAuth client (otherwise unknown) over 1/7/30/365 UTC calendar days. Includes calls, callback errors and exact recorded latency min/max/mean; transport denials before a callback are not observed. No conversational content or inputs/outputs are retained. Requires explicit global supervision:read consent.",
+            inputSchema: privateMcpStatisticsInput,
+            outputSchema: privateMcpStatisticsOutput,
             annotations: {
               readOnlyHint: true,
               destructiveHint: false,
@@ -760,20 +789,22 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             ]);
             let result: unknown = null;
             try {
-              if (authInfo && !signal.aborted)
-                result = await health(authInfo, input, signal);
+              if (!signal.aborted)
+                result = await mcpStats(authInfo, input, signal);
             } catch {
               /* redact */
             }
-            const out = privateHealthHistoryOutput.safeParse(result);
+            const out = privateMcpStatisticsOutput.safeParse(result);
             if (
               !out.success ||
               signal.aborted ||
-              !matchesHealthHistory(out.data, input)
+              !matchesMcpStatistics(out.data, input.days)
             )
               return {
                 isError: true,
-                content: [{ type: "text", text: "Source not visible." }],
+                content: [
+                  { type: "text", text: "Supervision not authorized." },
+                ],
               };
             return {
               content: [{ type: "text", text: JSON.stringify(out.data) }],
@@ -781,6 +812,140 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+      const systemHealth = options.readSystemHealth;
+      if (
+        systemHealth &&
+        authInfo?.scopes.length === 2 &&
+        authInfo.scopes.includes("supervision:read") &&
+        authInfo.scopes.includes("library:read")
+      ) {
+        for (const [name, description] of [
+          [
+            "get_system_health",
+            "Read the global ArrPilot administrative runtime and SQLite aggregate, with exact separately consented supervision:read.",
+          ],
+          [
+            "get_arrpilot_health",
+            "Read ArrPilot process uptime/memory, database allocation and loop status; backup status remains unknown without proof.",
+          ],
+          [
+            "get_supervision_report",
+            "Read the current global system and source status counts, scheduler state and open alert count (no new native request).",
+          ],
+        ] as const)
+          server.registerTool(
+            name,
+            {
+              description:
+                description +
+                " No secret, account, source identity, path, status change, or native action.",
+              inputSchema: z.strictObject({}),
+              outputSchema: privateSystemHealthOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (_input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              let result: unknown = null;
+              try {
+                if (!signal.aborted)
+                  result = await systemHealth(authInfo, signal);
+              } catch {
+                /* redact */
+              }
+              const out = privateSystemHealthOutput.safeParse(result);
+              if (!out.success || signal.aborted)
+                return {
+                  isError: true,
+                  content: [
+                    { type: "text", text: "Supervision not authorized." },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(out.data) }],
+                structuredContent: out.data,
+              };
+            },
+          );
+      }
+      const health = options.readHealthHistory;
+      if (health) {
+        const healthTools = [
+          [
+            "get_instance_health",
+            "Consult the latest status, observed availability, latency, coverage and incident summary.",
+          ],
+          [
+            "get_instance_uptime",
+            "Consult observed uptime, downtime and maintenance, not reconstructed host uptime.",
+          ],
+          [
+            "get_instance_performance",
+            "Consult status-check latency and error ratio, never reconstructed from percentiles.",
+          ],
+          [
+            "get_active_health_alerts",
+            "Consult deduplicated active source alerts with severity, first/last observation and explicit stale status. Maintenance and missing evidence never manufacture recovery.",
+          ],
+          [
+            "get_supervision_history",
+            "Read the health summary and paginated UTC hourly/daily trend; defaults to trendPage=1, use nextPage for more.",
+          ],
+        ] as const;
+        for (const [name, description] of healthTools)
+          server.registerTool(
+            name,
+            {
+              description:
+                description +
+                " One currently authorized active instance; last 1 or 7 rolling days or 30 or 365 UTC calendar days including today. Unknown periods are not counted as available. Long periods combine retained daily counts and a detailed tail; median/p95 are explicitly approximate to 100 ms using a histogram. Incident elapsed durations include unobserved gaps and are distinct from measured unavailable time. No live native request or configuration change.",
+              inputSchema: privateHealthHistoryInput,
+              outputSchema: privateHealthHistoryOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const query =
+                name === "get_supervision_history"
+                  ? { ...input, trendPage: input.trendPage ?? 1 }
+                  : input;
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              let result: unknown = null;
+              try {
+                if (authInfo && !signal.aborted)
+                  result = await health(authInfo, query, signal);
+              } catch {
+                /* redact */
+              }
+              const out = privateHealthHistoryOutput.safeParse(result);
+              if (
+                !out.success ||
+                signal.aborted ||
+                !matchesHealthHistory(out.data, query)
+              )
+                return {
+                  isError: true,
+                  content: [{ type: "text", text: "Source not visible." }],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(out.data) }],
+                structuredContent: out.data,
+              };
+            },
+          );
+      }
       const inventory = options.readSchedulerInventory;
       if (inventory) {
         async function readInventory(
@@ -1426,6 +1591,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       verifier: options.verifier,
       resourceName: "ArrPilot private catalogue",
       enablePreferences: options.readPersonalPreference !== undefined,
+      enableSupervision: options.readSystemHealth !== undefined,
       enablePreferenceWrite:
         options.writePersonalPreference !== undefined &&
         options.readPersonalPreference !== undefined,

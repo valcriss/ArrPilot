@@ -415,12 +415,38 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       >;
       readonly recordHealthObservation: (
         binding: import("./arr-health-types.js").HealthCollectorBinding,
-        sample: import("./observed-health.js").HealthSample,
+        sample: import("./arr-health-types.js").HealthObservationInput,
       ) => Promise<import("./arr-health-types.js").HealthRecordResult>;
+      readonly recordMcpToolObservation: (
+        input: import("./local-mcp-statistics-types.js").McpToolObservation,
+      ) => Promise<boolean>;
+      readonly readLocalMcpStatistics: (
+        actor: string,
+        digest: Uint8Array,
+        days: import("./local-mcp-statistics-types.js").McpStatisticsDays,
+      ) => Promise<
+        import("./local-mcp-statistics-types.js").LocalMcpStatistics | null
+      >;
+      readonly readLocalMetricsAggregate: () => Promise<
+        import("./local-system-health-types.js").LocalMetricsAggregate | null
+      >;
+      readonly readLocalSystemHealth: (
+        actor: string,
+        digest: Uint8Array,
+      ) => Promise<
+        import("./local-system-health-types.js").LocalDatabaseHealth | null
+      >;
+      readonly maintainHealthRollups: () => Promise<{
+        hoursFinalized: number;
+        rawDeleted: number | bigint;
+        hoursDeleted: number | bigint;
+        daysDeleted: number | bigint;
+      } | null>;
       readonly readHealthHistory: (
         actor: string,
         source: string,
-        days: 1 | 7,
+        days: import("./arr-health-types.js").HealthHistoryDays,
+        trendPage?: number,
       ) => Promise<import("./arr-health-types.js").HealthHistory | null>;
       readonly readSchedulerInventory: (
         actor: string,

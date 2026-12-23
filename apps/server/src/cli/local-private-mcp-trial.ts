@@ -1,3 +1,9 @@
+import { createPrivateMcpStatistics } from "../application/private-mcp-statistics.js";
+import {
+  createLocalMcpSupervisionReader,
+  createLocalMcpSupervisionAccess,
+} from "../application/local-mcp-supervision.js";
+import { createPrivateSystemHealth } from "../application/private-system-health.js";
 import { createPrivateHealthHistory } from "../application/private-health-history.js";
 import { createPrivateSchedulerInventory } from "../application/private-scheduler-inventory.js";
 import { createPrivateCommandObservation } from "../application/private-command-observation.js";
@@ -58,6 +64,7 @@ export async function startLocalPrivateMcpTrial(
   inspection: Catalogue & { store: Lease },
   webOrigin: string,
   activeSources = false,
+  systemRuntime?: Parameters<typeof createPrivateSystemHealth>[1],
 ) {
   async function isKnownAccount(id: string) {
     if (id !== trial.accountId) return false;
@@ -96,11 +103,29 @@ export async function startLocalPrivateMcpTrial(
       throw new Error(
         "The trial requires exact approved sources for this mode",
       );
+    const readSystemHealth =
+      activeSources && systemRuntime
+        ? createLocalMcpSupervisionReader({
+            consent: catalogue.consent,
+            revalidate: ({ token }) =>
+              runtime?.revalidate(token) ?? Promise.resolve(null),
+            system: createPrivateSystemHealth(inspection.store, systemRuntime),
+          })
+        : undefined;
+    const supervisionAccess = readSystemHealth
+      ? createLocalMcpSupervisionAccess({
+          consent: catalogue.consent,
+          revalidate: ({ token }) =>
+            runtime?.revalidate(token) ?? Promise.resolve(null),
+        })
+      : undefined;
+    const statistics = createPrivateMcpStatistics(inspection.store);
     const pending = createLocalPrivateWebConsentRequests({
       readScope,
       enablePreferences: activeSources,
       enablePreferenceWrite: activeSources,
       enableTargetedSearch: activeSources,
+      enableSupervision: readSystemHealth !== undefined,
       readTargetedScope: async (id) =>
         (await isKnownAccount(id)) ? catalogue.readTargetedScope(id) : null,
     });
@@ -157,6 +182,16 @@ export async function startLocalPrivateMcpTrial(
       readMediaEvidence: catalogue.readPage.readMediaEvidence,
       readReleases: catalogue.readPage.readReleases,
       readQueuePair: catalogue.readPage.readQueuePair,
+      ...(readSystemHealth ? { readSystemHealth } : {}),
+      ...(supervisionAccess
+        ? {
+            readMcpStatistics: (auth, input, signal) =>
+              supervisionAccess(auth, signal, (actor, digest, permission) =>
+                statistics(actor, digest, input, permission),
+              ),
+            recordToolObservation: inspection.store.recordMcpToolObservation,
+          }
+        : {}),
       onPending(handle, response) {
         showConsentLink(webOrigin, handle, response);
       },

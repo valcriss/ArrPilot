@@ -79,6 +79,9 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readWanted?: NonNullable<Endpoint["readWanted"]>;
   readQualityProfiles?: NonNullable<Endpoint["readQualityProfiles"]>;
   readHealthHistory?: NonNullable<Endpoint["readHealthHistory"]>;
+  readSystemHealth?: NonNullable<Endpoint["readSystemHealth"]>;
+  readMcpStatistics?: NonNullable<Endpoint["readMcpStatistics"]>;
+  recordToolObservation?: NonNullable<Endpoint["recordToolObservation"]>;
   readSchedulerInventory?: NonNullable<Endpoint["readSchedulerInventory"]>;
   readCommandJournal?: NonNullable<Endpoint["readCommandJournal"]>;
   readCommandStatus?: NonNullable<Endpoint["readCommandStatus"]>;
@@ -119,7 +122,10 @@ export async function startLocalPrivateOAuthRuntime(
     );
   if (
     proxy &&
-    (options.readPersonalPreference ||
+    (options.readSystemHealth ||
+      options.readMcpStatistics ||
+      options.recordToolObservation ||
+      options.readPersonalPreference ||
       options.writePersonalPreference ||
       options.executeTargetedSearch ||
       options.reconcileCommandReceipt ||
@@ -129,6 +135,9 @@ export async function startLocalPrivateOAuthRuntime(
   const enablePreferences = options.readPersonalPreference !== undefined;
   const enablePreferenceWrite = options.writePersonalPreference !== undefined;
   const enableTargetedSearch = options.executeTargetedSearch !== undefined;
+  const enableSupervision = options.readSystemHealth !== undefined;
+  if (options.readMcpStatistics && !enableSupervision)
+    throw Error("MCP statistics require separate supervision scope");
   const edgeOrigin = proxy?.origin;
   if (edgeOrigin !== undefined) {
     const edge = new URL(edgeOrigin);
@@ -278,6 +287,15 @@ export async function startLocalPrivateOAuthRuntime(
         (resourceOrigin) =>
           createLocalMcpPrivateCatalogueEndpoint({
             ...capabilities,
+            ...(options.readMcpStatistics
+              ? { readMcpStatistics: options.readMcpStatistics }
+              : {}),
+            ...(options.recordToolObservation
+              ? { recordToolObservation: options.recordToolObservation }
+              : {}),
+            ...(options.readSystemHealth
+              ? { readSystemHealth: options.readSystemHealth }
+              : {}),
             ...(options.readPersonalPreference
               ? { readPersonalPreference: options.readPersonalPreference }
               : {}),
@@ -307,6 +325,7 @@ export async function startLocalPrivateOAuthRuntime(
         enablePreferences,
         enablePreferenceWrite,
         enableTargetedSearch,
+        enableSupervision,
       },
       proxy ? "https:" : "http:",
     );
@@ -319,6 +338,7 @@ export async function startLocalPrivateOAuthRuntime(
       enablePreferences,
       enablePreferenceWrite,
       enableTargetedSearch,
+      enableSupervision,
     });
     readToken = createLocalPrivateOAuthTokenReader({
       resource,
@@ -328,6 +348,7 @@ export async function startLocalPrivateOAuthRuntime(
       enablePreferences,
       enablePreferenceWrite,
       enableTargetedSearch,
+      enableSupervision,
     });
     return Object.freeze({
       issuer: issuerOrigin,

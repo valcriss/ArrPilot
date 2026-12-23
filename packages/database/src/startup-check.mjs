@@ -432,7 +432,56 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => "denied"),
-      readHealthHistory: (actor, source, days) =>
+      recordMcpToolObservation: (input) =>
+        scope
+          .run(async () => {
+            const { recordMcpToolObservationUnderLease } =
+              await import("./local-mcp-statistics.js");
+            return recordMcpToolObservationUnderLease(lease.database, input);
+          })
+          .catch(() => false),
+      readLocalMcpStatistics: (actor, digest, days) =>
+        scope
+          .run(async () => {
+            const { readLocalMcpStatisticsUnderLease } =
+              await import("./local-mcp-statistics.js");
+            return readLocalMcpStatisticsUnderLease(
+              lease.database,
+              actor,
+              digest,
+              days,
+            );
+          })
+          .catch(() => null),
+      readLocalMetricsAggregate: () =>
+        scope
+          .run(async () => {
+            const { readLocalMetricsAggregateUnderLease } =
+              await import("./local-system-health.js");
+            return readLocalMetricsAggregateUnderLease(lease.database);
+          })
+          .catch(() => null),
+      readLocalSystemHealth: (actor, digest) =>
+        scope
+          .run(async () => {
+            const { readLocalSystemHealthUnderLease } =
+              await import("./local-system-health.js");
+            return readLocalSystemHealthUnderLease(
+              lease.database,
+              actor,
+              digest,
+            );
+          })
+          .catch(() => null),
+      maintainHealthRollups: () =>
+        scope
+          .run(async () => {
+            const { maintainHealthRollupsUnderLease } =
+              await import("./arr-health-rollup-store.js");
+            return maintainHealthRollupsUnderLease(lease.database);
+          })
+          .catch(() => null),
+      readHealthHistory: (actor, source, days, trendPage) =>
         scope
           .run(async () => {
             const { readHealthHistoryUnderLease } =
@@ -442,6 +491,7 @@ export async function acquireStartupDatabase(databasePath) {
               actor,
               source,
               days,
+              trendPage,
             );
           })
           .catch(() => null),
