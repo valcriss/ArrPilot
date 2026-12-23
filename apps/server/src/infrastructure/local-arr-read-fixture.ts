@@ -173,6 +173,24 @@ export function createLocalRadarrCollectionFixture<T>(
   );
 }
 
+/** Read only an exact known collection in the disposable Radarr fixture. */
+export function createLocalRadarrCollectionDetailFixture<T>(
+  tmdbId: number,
+  project: (value: unknown) => T | null,
+  options: LocalArrOptions,
+): (signal?: AbortSignal) => Promise<T> {
+  if (!Number.isSafeInteger(tmdbId) || tmdbId < 1 || tmdbId > 2147483647)
+    throw new Error("Invalid local Radarr collection id");
+  return createLoopbackReader(
+    "Radarr",
+    `/api/v3/collection?tmdbId=${tmdbId}`,
+    project,
+    options,
+    maxBytes,
+    "Local Radarr collections unavailable",
+  );
+}
+
 /** Read a bounded queue page from an isolated fixture, without an external URL. */
 export function createLocalArrQueueFixture<T>(
   kind: "Sonarr" | "Radarr",
@@ -326,6 +344,7 @@ function createLoopbackReader<T>(
     | "/api/v3/series"
     | "/api/v3/movie"
     | "/api/v3/collection"
+    | `/api/v3/collection?tmdbId=${number}`
     | "/api/v3/qualityprofile"
     | "/api/v3/rootfolder"
     | "/api/v3/health"

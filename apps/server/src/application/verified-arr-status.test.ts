@@ -12,6 +12,7 @@ import {
   createVerifiedArrReferences,
   createVerifiedArrStatus,
   createVerifiedRadarrMovieRegistrationObservation,
+  createVerifiedPrivateRadarrCollectionsReader,
   createVerifiedSonarrSeriesAdditionEvidenceReader,
   createVerifiedSonarrSeriesRegistrationObservation,
   createVerifiedSonarrEpisodeMonitoringEvidenceReader,
@@ -1622,4 +1623,134 @@ test("episode monitoring evidence requires exact pinned series and stable two-re
     ),
   ).toBeNull();
   expect(f.exchange).toHaveBeenCalledOnce();
+});
+
+test("known Radarr collections require the exact permitted source and only two bounded GETs", async () => {
+  const source = "arr-11111111-2222-4333-8444-555555555555";
+  const request = { ...input, instanceId: source, kind: "Radarr" } as const;
+  const query = { source, selection: { mode: "tmdb", id: 777 } };
+  const f = fixture();
+  f.readKey.mockImplementation(async () =>
+    Buffer.from("synthetic-key-for-fixture"),
+  );
+  const read = createVerifiedPrivateRadarrCollectionsReader({
+    ...f,
+    admit: createArrPrivateTargetPolicy([
+      {
+        instanceId: source,
+        baseUrl: input.storedBaseUrl,
+        addresses: [address],
+      },
+    ]),
+  });
+  const permission = {
+    signal: new AbortController().signal,
+    canContinue: async () => true,
+  };
+  expect(
+    await read({ ...request, kind: "Sonarr" }, permission, query),
+  ).toBeNull();
+  expect(
+    await read(request, permission, {
+      ...query,
+      source: "arr-33333333-4444-4555-8666-777777777777",
+    }),
+  ).toBeNull();
+  expect(
+    await read(
+      request,
+      { ...permission, canContinue: async () => false },
+      query,
+    ),
+  ).toBeNull();
+  expect(f.connect).not.toHaveBeenCalled();
+  f.exchange.mockResolvedValueOnce({
+    ...f.reply,
+    body: Buffer.from(
+      JSON.stringify({ appName: "Radarr", version: "7.0.3.10918" }),
+    ),
+  });
+  f.exchange.mockResolvedValueOnce({
+    ...f.reply,
+    body: Buffer.from(
+      JSON.stringify([
+        {
+          id: 7,
+          tmdbId: 777,
+          title: "Fiction",
+          monitored: false,
+          searchOnAdd: false,
+          movies: [],
+        },
+      ]),
+    ),
+  });
+  expect(await read(request, permission, query)).toMatchObject({
+    state: "detail",
+    source,
+    collection: {
+      nativeId: 7,
+      tmdbId: 777,
+      metadataCompleteness: "not-established",
+    },
+  });
+  const calls = f.exchange.mock.calls as unknown as [
+    { method: string; path: string },
+    number,
+  ][];
+  expect(calls.map(([q, max]) => [q.method, q.path, max])).toEqual([
+    ["GET", "/arr/api/v3/system/status", 32 * 1024],
+    ["GET", "/arr/api/v3/collection?tmdbId=777", 1024 * 1024],
+  ]);
+});
+
+test("incompatible Radarr does not read a collection and revoked permission removes the observation", async () => {
+  const source = "arr-11111111-2222-4333-8444-555555555555";
+  const request = { ...input, instanceId: source, kind: "Radarr" } as const;
+  const query = { source, selection: { mode: "known" } };
+  for (const compatible of [false, true]) {
+    const f = fixture();
+    f.readKey.mockImplementation(async () =>
+      Buffer.from("synthetic-key-for-fixture"),
+    );
+    f.exchange.mockResolvedValueOnce({
+      ...f.reply,
+      body: Buffer.from(
+        JSON.stringify({
+          appName: "Radarr",
+          version: compatible ? "7.0.3.10918" : "6.0.0.0",
+        }),
+      ),
+    });
+    let enabled = true;
+    f.exchange.mockImplementationOnce(async () => {
+      enabled = false;
+      return { ...f.reply, body: Buffer.from("[]") };
+    });
+    const read = createVerifiedPrivateRadarrCollectionsReader({
+      ...f,
+      admit: createArrPrivateTargetPolicy([
+        {
+          instanceId: source,
+          baseUrl: input.storedBaseUrl,
+          addresses: [address],
+        },
+      ]),
+    });
+    const result = await read(
+      request,
+      {
+        signal: new AbortController().signal,
+        canContinue: async () => enabled,
+      },
+      query,
+    );
+    if (compatible) {
+      expect(result).toBeNull();
+      expect(f.exchange).toHaveBeenCalledTimes(2);
+    } else {
+      expect(result).toEqual({ state: "incompatible", source });
+      expect(f.exchange).toHaveBeenCalledTimes(1);
+    }
+  }
 });

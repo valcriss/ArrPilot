@@ -1,3 +1,8 @@
+import {
+  matchesPrivateRadarrCollections,
+  privateRadarrCollectionsInput,
+  privateRadarrCollectionsOutput,
+} from "./private-radarr-collections.js";
 import { createActiveEpisodeMonitoringExecution } from "./active-episode-monitoring-execution.js";
 import {
   createActiveEpisodeMonitoringAccess,
@@ -354,6 +359,12 @@ export const activeArrReviewInput = z
     z.strictObject({
       action: z.literal("review"),
       draftId,
+      review: z.literal("radarr-collections"),
+      query: privateRadarrCollectionsInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
       review: z.literal("radarr-lookup"),
       query: privateRadarrLookupInput,
     }),
@@ -674,6 +685,19 @@ export function createActiveArrConnections(
           await activeReader.inspectSonarrLookup(actor, input.query, scoped),
         );
         return out.success && out.data.source === input.draftId
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "radarr-collections": {
+        const out = privateRadarrCollectionsOutput.safeParse(
+          await activeReader.inspectRadarrCollections(
+            actor,
+            input.query,
+            scoped,
+          ),
+        );
+        return out.success &&
+          matchesPrivateRadarrCollections(out.data, input.query)
           ? { state: "review" as const, result: out.data }
           : denied;
       }

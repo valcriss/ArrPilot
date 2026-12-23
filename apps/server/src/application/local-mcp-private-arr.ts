@@ -1,4 +1,9 @@
 import {
+  matchesPrivateRadarrCollections,
+  privateRadarrCollectionsInput,
+  privateRadarrCollectionsOutput,
+} from "./private-radarr-collections.js";
+import {
   createActiveEpisodeMonitoringExecution,
   episodeMonitoringInspectQuery,
   episodeMonitoringPrepareQuery,
@@ -1370,6 +1375,40 @@ export function createLocalMcpApprovedCataloguePage(
       },
     );
   }
+  async function readRadarrCollections(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateRadarrCollectionsInput.safeParse(input);
+    if (!query.success || !auth.scopes.includes("library:read")) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          const result = await inspect.inspectRadarrCollections(
+            actor,
+            query.data,
+            {
+              ...permission,
+              selectionScope: scopeFor(auth),
+            },
+          );
+          const output = privateRadarrCollectionsOutput.safeParse(result);
+          return output.success &&
+            matchesPrivateRadarrCollections(output.data, query.data)
+            ? output.data
+            : null;
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
   async function readRadarrLookup(
     auth: AuthInfo,
     input: unknown,
@@ -1780,6 +1819,7 @@ export function createLocalMcpApprovedCataloguePage(
     readMediaEvidence,
     readReleases,
     readRadarrLookup,
+    readRadarrCollections,
     readSonarrLookup,
     readRadarrMoviePreparation,
     readSonarrSeriesPreparation,

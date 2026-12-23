@@ -1,4 +1,12 @@
 import {
+  maxPrivateRadarrCollectionsBytes,
+  privateRadarrCollectionsInput,
+  privateRadarrCollectionsPath,
+  privateRadarrCollectionsTimeoutMs,
+  privateRadarrCollectionsVersion,
+  projectPrivateRadarrCollections,
+} from "./private-radarr-collections.js";
+import {
   episodeMonitoringIntent,
   episodeMonitoringReadBinding,
   projectEpisodeMonitoringEvidence,
@@ -255,6 +263,8 @@ type ArrReadPath =
   | "/api/v3/rootfolder"
   | "/api/v3/series"
   | "/api/v3/movie"
+  | "/api/v3/collection"
+  | `/api/v3/collection?tmdbId=${number}`
   | `/api/v3/movie?tmdbId=${number}`
   | `/api/v3/series?tvdbId=${number}`
   | "/api/v3/tag"
@@ -290,6 +300,9 @@ function createVerifiedRead<T>(
   const seriesLookup = endpoint.startsWith("/api/v3/series/lookup?");
   const metadataLookup = movieLookup || seriesLookup;
   const moviePreparation = endpoint.startsWith("/api/v3/movie?tmdbId=");
+  const movieCollections =
+    endpoint === "/api/v3/collection" ||
+    endpoint.startsWith("/api/v3/collection?tmdbId=");
   const seriesPreparation = endpoint.startsWith("/api/v3/series?tvdbId=");
   const tagsPreparation = endpoint === "/api/v3/tag";
   const releaseSearch =
@@ -318,6 +331,7 @@ function createVerifiedRead<T>(
         (releaseSearch ||
           metadataLookup ||
           moviePreparation ||
+          movieCollections ||
           seriesPreparation ||
           tagsPreparation ||
           endpoint === "/api/v3/update") &&
@@ -325,7 +339,8 @@ function createVerifiedRead<T>(
       )
         return { state: "read-denied" };
       if (
-        ((movieLookup || moviePreparation) && kind !== "Radarr") ||
+        ((movieLookup || moviePreparation || movieCollections) &&
+          kind !== "Radarr") ||
         ((seriesLookup || seriesPreparation) && kind !== "Sonarr")
       )
         return { state: "read-denied" };
@@ -1054,6 +1069,38 @@ export function createVerifiedPrivateRadarrLookupReader(options: Options) {
     return result.state === "lookup-result" ? result.result : null;
   };
 }
+/** A bounded read of the already-known local Radarr collection catalogue.
+ * The current source and permission are rechecked through verified TLS for
+ * both version observation and the selected local GET. No metadata refresh. */
+export function createVerifiedPrivateRadarrCollectionsReader(options: Options) {
+  return async (input: Input, permit: ReadAdmission, raw: unknown) => {
+    const query = privateRadarrCollectionsInput.safeParse(raw),
+      path = privateRadarrCollectionsPath(raw);
+    if (
+      !permit ||
+      !query.success ||
+      !path ||
+      input.kind !== "Radarr" ||
+      query.data.source !== input.instanceId
+    )
+      return null;
+    const status = await createVerifiedArrStatus(options)(input, permit);
+    if (status.state !== "reachable") return null;
+    if (status.version !== privateRadarrCollectionsVersion)
+      return { state: "incompatible" as const, source: input.instanceId };
+    const result = await createVerifiedRead(
+      { ...options, timeoutMs: privateRadarrCollectionsTimeoutMs },
+      path,
+      (_kind, body) => ({
+        state: "collections-result" as const,
+        result: projectPrivateRadarrCollections(query.data, body),
+      }),
+      maxPrivateRadarrCollectionsBytes,
+    )(input, permit);
+    return result.state === "collections-result" ? result.result : null;
+  };
+}
+
 /**
  * Internal positive-only reconciliation observation. No provider lookup,
  * settings inference, search, admission or write. The caller must enforce

@@ -2901,3 +2901,90 @@ test("episode monitoring Web routes require exact source, separate grant, one co
   });
   expect(dispatch).toHaveBeenCalledOnce();
 });
+
+test("active known Radarr collection review keeps the source and TMDB identity exact without metadata or writes", async () => {
+  const f = fixture();
+  f.store.readActiveArrBinding.mockResolvedValue({
+    id: draftId,
+    kind: "radarr",
+    baseUrl,
+    revision: "a".repeat(64),
+  });
+  f.store.readActiveArrKey.mockImplementation(async () => Buffer.from(key));
+  f.reviewBodies.set("/api/v3/system/status", {
+    appName: "Radarr",
+    version: "7.0.3.10918",
+  });
+  const path = "/api/v3/collection?tmdbId=777";
+  f.reviewBodies.set(path, [
+    {
+      id: 8,
+      tmdbId: 777,
+      title: "Fictional collection",
+      monitored: false,
+      searchOnAdd: false,
+      rootFolderPath: "/private",
+      movies: [
+        {
+          tmdbId: 401,
+          title: "Existing",
+          status: "released",
+          isExisting: true,
+          isExcluded: false,
+        },
+        {
+          tmdbId: 402,
+          title: "Future",
+          status: "announced",
+          isExisting: false,
+          isExcluded: false,
+        },
+      ],
+    },
+  ]);
+  const q = activeArrReviewInput.parse({
+    action: "review",
+    draftId,
+    review: "radarr-collections",
+    query: { source: draftId, selection: { mode: "tmdb", id: 777 } },
+  });
+  const run = () =>
+    f.activation("admin", f.token.token, "browser", q, f.permission);
+  const result = await run();
+  expect(result).toMatchObject({
+    state: "review",
+    result: {
+      state: "detail",
+      source: draftId,
+      collection: {
+        tmdbId: 777,
+        registeredCount: 1,
+        notRegisteredCount: 1,
+        members: [
+          {
+            tmdbId: 401,
+            registration: "reported-registered",
+            file: "not-checked",
+          },
+          {
+            tmdbId: 402,
+            releaseState: "announced",
+            registration: "reported-not-registered",
+            file: "not-checked",
+          },
+        ],
+      },
+    },
+  });
+  expect(JSON.stringify(result)).not.toContain("/private");
+  expect(f.paths).toEqual(["/api/v3/system/status", path]);
+  expect(f.store.readPrivateArrDraftBinding).not.toHaveBeenCalled();
+  expect(f.store.readApprovedArrDraftKey).not.toHaveBeenCalled();
+  f.paths.length = 0;
+  f.onRead.callback = () => {
+    if (f.paths.at(-1) === "/api/v3/system/status")
+      f.store.readActiveArrBinding.mockResolvedValue(null);
+  };
+  expect(await run()).toEqual({ state: "denied" });
+  expect(f.paths).toEqual(["/api/v3/system/status"]);
+});

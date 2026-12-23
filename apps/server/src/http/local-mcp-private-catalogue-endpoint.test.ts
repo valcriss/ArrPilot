@@ -1964,3 +1964,106 @@ test("episode monitoring tools are independent from metadata/addition and enforc
     await endpoint.close();
   }
 });
+
+test("known Radarr collection tool is read-only, scoped and rejects substitutions or raw metadata", async () => {
+  const read =
+    vi.fn<
+      NonNullable<
+        Parameters<
+          typeof createLocalMcpPrivateCatalogueEndpoint
+        >[0]["readRadarrCollections"]
+      >
+    >();
+  const otherSource = "arr-11111111-2222-4333-8444-555555555555";
+  const observed = {
+    state: "not-reported" as const,
+    source,
+    observedAtMs: 1800000000000,
+    version: "7.0.3.10918" as const,
+    catalogueScope: "known-by-this-radarr" as const,
+    fileEvidence: "not-checked" as const,
+    collectionTmdbId: 777,
+  };
+  read.mockResolvedValue(observed);
+  const endpoint = createLocalMcpPrivateCatalogueEndpoint({
+    resourceOrigin: origin,
+    issuer,
+    verifier: {
+      verifyAccessToken: async (token) => ({
+        token,
+        clientId: "sdk",
+        resource,
+        scopes: ["library:read"],
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+      }),
+    },
+    readPage: async () => null,
+    readRadarrCollections: read,
+  });
+  async function post(method: string, params?: unknown) {
+    const res = await endpoint.fetch(
+      new Request(resource, {
+        method: "POST",
+        body: testMessage(method, params),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+          Authorization: "Bearer fixture-token",
+        },
+      }),
+    );
+    if (res.status !== 200) return { status: res.status };
+    if (res.headers.get("content-type")?.startsWith("text/event-stream")) {
+      const line = (await res.text())
+        .split("\n")
+        .find((x) => x.startsWith("data: "));
+      if (!line) throw Error("missing event");
+      return JSON.parse(line.slice(6)) as unknown;
+    }
+    return res.json() as Promise<unknown>;
+  }
+  const name = "read_local_radarr_collections";
+  const args = { source, selection: { mode: "tmdb", id: 777 } };
+  try {
+    expect(await post("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining([
+          expect.objectContaining({
+            name,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          }),
+        ]),
+      },
+    });
+    expect(await post("tools/call", { name, arguments: args })).toMatchObject({
+      result: { structuredContent: observed },
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(
+      await post("tools/call", {
+        name,
+        arguments: { ...args, selection: { mode: "tmdb", id: "777&unsafe=1" } },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(read).toHaveBeenCalledTimes(1);
+    read.mockResolvedValue({ ...observed, collectionTmdbId: 778 });
+    expect(await post("tools/call", { name, arguments: args })).toMatchObject({
+      result: { isError: true },
+    });
+    read.mockResolvedValue({ ...observed, source: otherSource });
+    expect(await post("tools/call", { name, arguments: args })).toMatchObject({
+      result: { isError: true },
+    });
+    read.mockRejectedValue(new Error("/private/secret"));
+    expect(
+      JSON.stringify(await post("tools/call", { name, arguments: args })),
+    ).not.toContain("/private/secret");
+  } finally {
+    await endpoint.close();
+  }
+});

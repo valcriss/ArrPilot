@@ -1,4 +1,9 @@
 import {
+  matchesPrivateRadarrCollections,
+  privateRadarrCollectionsInput,
+  privateRadarrCollectionsOutput,
+} from "../application/private-radarr-collections.js";
+import {
   episodeMonitoringInspectQuery,
   episodeMonitoringPrepareQuery,
   episodeMonitoringConfirmQuery,
@@ -329,6 +334,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readMediaEvidence?: ReadMediaEvidence;
   readReleases?: ReadReleases;
   readRadarrLookup?: PrivateCatalogue["readRadarrLookup"];
+  readRadarrCollections?: PrivateCatalogue["readRadarrCollections"];
   readSonarrLookup?: PrivateCatalogue["readSonarrLookup"];
   readRadarrMoviePreparation?: PrivateCatalogue["readRadarrMoviePreparation"];
   readSonarrSeriesPreparation?: PrivateCatalogue["readSonarrSeriesPreparation"];
@@ -1922,6 +1928,53 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               return {
                 isError: true,
                 content: [{ type: "text", text: "Media not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
+        );
+      const readCollections = options.readRadarrCollections;
+      if (
+        readCollections &&
+        authInfo &&
+        authInfo.scopes.includes("library:read")
+      )
+        server.registerTool(
+          "read_local_radarr_collections",
+          {
+            description:
+              "Read only collections already known to one explicitly approved active Radarr source. Use selection.mode=known to list bounded summaries, or selection.mode=tmdb with the exact collection TMDB ID to read its known members. Registration is Radarr's report, not file evidence; future, excluded and not registered are distinct. Missing metadata is not global absence or completeness. Never look up or refresh an external catalogue, change monitoring, add films or launch a search.",
+            inputSchema: privateRadarrCollectionsInput,
+            outputSchema: privateRadarrCollectionsOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(12000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: unknown = null;
+            try {
+              if (!signal.aborted)
+                result = await readCollections(authInfo, input, signal);
+            } catch {
+              /* Redact upstream details. */
+            }
+            const output = privateRadarrCollectionsOutput.safeParse(result);
+            if (
+              !output.success ||
+              signal.aborted ||
+              !matchesPrivateRadarrCollections(output.data, input)
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Collection not visible." }],
               };
             return {
               content: [{ type: "text", text: JSON.stringify(output.data) }],
