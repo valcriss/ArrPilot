@@ -407,6 +407,8 @@ async function verifyWebConsentAndCatalogue(
           ? {
               readRadarrLookup: catalogue.readPage.readRadarrLookup,
               readSonarrLookup: catalogue.readPage.readSonarrLookup,
+              readSonarrSeriesPreparation:
+                catalogue.readPage.readSonarrSeriesPreparation,
               readRadarrMoviePreparation:
                 catalogue.readPage.readRadarrMoviePreparation,
             }
@@ -635,6 +637,69 @@ async function verifyWebConsentAndCatalogue(
       }
       assert.equal(s.countReads().received, 6);
       assert.equal(liveKeyReads.get(sonarr), 6);
+      assert.ok(names.includes("prepare_series_addition"));
+      const prep = "prepare_series_addition";
+      const existing = (
+        await sdk.callTool({
+          name: prep,
+          arguments: { source: sonarr, tvdbId: 401 },
+        })
+      ).structuredContent;
+      assert.equal(existing.state, "existing");
+      assert.equal(existing.series.nativeId, 21);
+      assert.equal(s.countReads().received, 8);
+      const choices = (
+        await sdk.callTool({
+          name: prep,
+          arguments: { source: sonarr, tvdbId: 420 },
+        })
+      ).structuredContent;
+      assert.equal(choices.state, "choose-settings");
+      assert.deepEqual(choices.series.seasons, [0, 1, 2]);
+      assert.equal(choices.references.folders[0].label, "sonarr-recette");
+      const selection = {
+        profileId: 11,
+        folderId: 31,
+        tagIds: [12],
+        seriesType: "anime",
+        seasonFolder: true,
+        mode: "monitor-only",
+        seasonSelection: { kind: "last-n", count: 2 },
+        includeSpecials: false,
+        futureSeasons: false,
+      };
+      const planned = (
+        await sdk.callTool({
+          name: prep,
+          arguments: { source: sonarr, tvdbId: 420, selection },
+        })
+      ).structuredContent;
+      assert.equal(planned.state, "prepared");
+      assert.deepEqual(planned.settings.plan.selectedSeasons, [1, 2]);
+      assert.equal(planned.settings.plan.monitorNewItems, "none");
+      assert.equal(planned.settings.plan.searchForMissingEpisodes, false);
+      assert.equal(planned.authorization, "not-granted");
+      assert.doesNotMatch(JSON.stringify(planned), /not-exposed|\/demo\//u);
+      const unsafe = (
+        await sdk.callTool({
+          name: prep,
+          arguments: {
+            source: sonarr,
+            tvdbId: 420,
+            selection: {
+              ...selection,
+              seasonSelection: {
+                kind: "episodes",
+                episodes: [{ seasonNumber: 1, episodeNumber: 3 }],
+              },
+            },
+          },
+        })
+      ).structuredContent;
+      assert.equal(unsafe.state, "selection-blocked");
+      assert.equal(unsafe.reason, "episode-selection-not-qualified");
+      assert.equal(s.countReads().received, 26);
+
       assert.equal(r.countReads().received, 0);
       assert.equal(s.countMoviePosts(), 0);
       fixtures.get(sonarr).revision = "s2";
@@ -645,7 +710,7 @@ async function verifyWebConsentAndCatalogue(
         }),
         /401|unauthorized|invalid token/iu,
       );
-      assert.equal(s.countReads().received, 6);
+      assert.equal(s.countReads().received, 26);
       await sdk.close();
       return;
     }

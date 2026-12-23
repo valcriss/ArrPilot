@@ -2147,3 +2147,128 @@ test("owner may reconcile an unknown movie receipt without an addition grant usi
     ),
   ).toHaveLength(1);
 });
+
+test("Sonarr consultative series preparation checks exact local duplicate and resolves concrete season flags without writes", async () => {
+  const f = fixture(),
+    binding = {
+      id: draftId,
+      kind: "sonarr" as const,
+      baseUrl,
+      revision: "a".repeat(64),
+    };
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  f.store.readActiveArrKey.mockImplementation(async () => Buffer.from(key));
+  const query = { source: draftId, tvdbId: 420 };
+  const run = (q: unknown) =>
+    f.activation(
+      "admin",
+      f.token.token,
+      "browser",
+      activeArrReviewInput.parse({
+        action: "review",
+        draftId,
+        review: "sonarr-prepare-addition",
+        query: q,
+      }),
+      f.permission,
+    );
+  expect(await run(query)).toEqual({ state: "denied" });
+  expect(f.paths).toEqual([]);
+  f.store.readAdministratorInstallation.mockResolvedValue({
+    state: "available",
+    report: {
+      database: "verified",
+      administrator: "configured",
+      secondFactor: "confirmed",
+    },
+  });
+  const status = "/api/v3/system/status",
+    registration = "/api/v3/series?tvdbId=420",
+    lookup = "/api/v3/series/lookup?term=tvdb%3A420";
+  f.reviewBodies.set(status, { appName: "Sonarr", version: "4.0.20.3014" });
+  f.reviewBodies.set(registration, [
+    {
+      id: 31,
+      tvdbId: 420,
+      title: "Existing series",
+      year: 2025,
+      monitored: true,
+      seasons: [{ seasonNumber: 1, monitored: true }],
+    },
+  ]);
+  expect(await run(query)).toMatchObject({
+    state: "review",
+    result: {
+      state: "existing",
+      series: { nativeId: 31 },
+      authorization: "not-granted",
+    },
+  });
+  expect(f.paths).toEqual([status, registration]);
+  f.paths.length = 0;
+  f.reviewBodies.set(registration, []);
+  f.reviewBodies.set(lookup, [
+    {
+      id: 0,
+      tvdbId: 420,
+      title: "Future series",
+      year: 2025,
+      seriesType: "anime",
+      seasons: [
+        { seasonNumber: 0 },
+        { seasonNumber: 1 },
+        { seasonNumber: 4 },
+        { seasonNumber: 6 },
+      ],
+    },
+  ]);
+  f.reviewBodies.set("/api/v3/qualityprofile", [{ id: 2, name: "HD" }]);
+  f.reviewBodies.set("/api/v3/rootfolder", [
+    { id: 3, path: "/private/series" },
+  ]);
+  f.reviewBodies.set("/api/v3/tag", [{ id: 4, label: "family" }]);
+  const selection = {
+    profileId: 2,
+    folderId: 3,
+    tagIds: [4],
+    seriesType: "anime",
+    seasonFolder: true,
+    mode: "monitor-only",
+    seasonSelection: { kind: "last-n", count: 2 },
+    includeSpecials: false,
+    futureSeasons: false,
+  };
+  const result = await run({ ...query, selection });
+  expect(result).toMatchObject({
+    state: "review",
+    result: {
+      state: "prepared",
+      authorization: "not-granted",
+      settings: {
+        plan: {
+          selectedSeasons: [4, 6],
+          monitorNewItems: "none",
+          nativeMonitor: "skip",
+          searchForMissingEpisodes: false,
+        },
+      },
+    },
+  });
+  expect(JSON.stringify(result)).not.toContain("/private/series");
+  expect(f.paths).toEqual([
+    status,
+    registration,
+    lookup,
+    "/api/v3/qualityprofile",
+    "/api/v3/rootfolder",
+    "/api/v3/tag",
+  ]);
+  f.paths.length = 0;
+  f.onRead.callback = () => {
+    if (f.paths.at(-1) === registration)
+      f.store.readActiveArrBinding.mockResolvedValue(null);
+  };
+  expect(await run(query)).toEqual({ state: "denied" });
+  expect(f.paths).toEqual([status, registration]);
+  expect(f.store.readActiveMovieAdditionKey).not.toHaveBeenCalled();
+});

@@ -7397,8 +7397,60 @@ test("active Sonarr metadata lookup is explicit and shows exact series and known
     await page.route("**/api/v1/local/active-arr-review", (route) => {
       const q = route.request().postDataJSON();
       calls.push(q);
-      if (revoked || q.review !== "sonarr-lookup")
-        return route.fulfill({ status: 404 });
+      if (revoked) return route.fulfill({ status: 404 });
+      if (q.review === "sonarr-prepare-addition") {
+        const refs = {
+            profiles: [{ id: 2, label: "HD" }],
+            folders: [{ id: 3, label: "series" }],
+            tags: [{ id: 4, label: "family" }],
+          },
+          selection = q.query.selection;
+        return route.fulfill({
+          json: {
+            state: selection ? "prepared" : "choose-settings",
+            source: id,
+            tvdbId: 420,
+            series: {
+              tvdbId: 420,
+              title: "Série nouvelle",
+              year: 2025,
+              seriesType: "anime",
+              seasons: [0, 1, 2],
+            },
+            references: refs,
+            registration: "not-observed",
+            authorization: "not-granted",
+            observedAtMs: Date.now(),
+            ...(selection
+              ? {
+                  settings: {
+                    profile: refs.profiles[0],
+                    folder: refs.folders[0],
+                    tags: [],
+                    seriesType: "anime",
+                    seasonFolder: true,
+                    mode: "monitor-only",
+                    plan: {
+                      selectedSeasons: [1, 2],
+                      seasonFlags: [
+                        { seasonNumber: 0, monitored: false },
+                        { seasonNumber: 1, monitored: true },
+                        { seasonNumber: 2, monitored: true },
+                      ],
+                      monitorNewItems: "none",
+                      nativeMonitor: "skip",
+                      monitored: true,
+                      searchForMissingEpisodes: false,
+                      searchForCutoffUnmetEpisodes: false,
+                    },
+                    authorization: "not-granted",
+                  },
+                }
+              : {}),
+          },
+        });
+      }
+      if (q.review !== "sonarr-lookup") return route.fulfill({ status: 404 });
       return route.fulfill({
         json: {
           state: "observed",
@@ -7465,18 +7517,94 @@ test("active Sonarr metadata lookup is explicit and shows exact series and known
         query: { source: id, query: { mode: "tvdb", id: 420 } },
       },
     ]);
+    await page
+      .getByRole("button", { name: "Préparer l’ajout de cette série" })
+      .click();
+    await expect(
+      page.getByRole("textbox", { name: "Identifiant TVDB de la série" }),
+    ).toHaveValue("420");
+    expect(calls).toHaveLength(1);
+    await page
+      .getByRole("button", { name: "Vérifier la série et les réglages" })
+      .click();
+    await expect(
+      page.getByText(
+        "Aucune inscription observée. Choisis les réglages et saisons.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    expect(calls[1]).toEqual({
+      action: "review",
+      draftId: id,
+      review: "sonarr-prepare-addition",
+      query: { source: id, tvdbId: 420 },
+    });
+    const preview = page.getByRole("button", {
+      name: "Prévisualiser la sélection des saisons",
+    });
+    await expect(preview).toBeDisabled();
+    await page
+      .getByRole("combobox", { name: "Profil de qualité", exact: true })
+      .selectOption("2");
+    await page
+      .getByRole("combobox", { name: "Dossier racine", exact: true })
+      .selectOption("3");
+    await page
+      .getByRole("combobox", { name: "Mode d’ajout", exact: true })
+      .selectOption("monitor-only");
+    await page
+      .getByRole("combobox", { name: "Saisons à suivre", exact: true })
+      .selectOption("last-n");
+    await page
+      .getByRole("combobox", {
+        name: "Nombre de dernières saisons",
+        exact: true,
+      })
+      .selectOption("2");
+    await page
+      .getByRole("checkbox", { name: "Surveiller les nouvelles saisons" })
+      .uncheck();
+    expect(calls).toHaveLength(2);
+    await preview.click();
+    await expect(
+      page.getByText(
+        /Prévisualisation seulement — aucun ajout. Saisons sélectionnées : S01, S02/u,
+      ),
+    ).toBeVisible();
+    expect(calls[2]).toEqual({
+      action: "review",
+      draftId: id,
+      review: "sonarr-prepare-addition",
+      query: {
+        source: id,
+        tvdbId: 420,
+        selection: {
+          profileId: 2,
+          folderId: 3,
+          tagIds: [],
+          seriesType: "anime",
+          seasonFolder: true,
+          mode: "monitor-only",
+          seasonSelection: { kind: "last-n", count: 2 },
+          includeSpecials: false,
+          futureSeasons: false,
+        },
+      },
+    });
     await term.fill("421");
     await expect(
-      page.getByText("Série nouvelle (2025) · TVDB 420", { exact: true }),
+      page
+        .getByRole("list", { name: "Résultats de recherche Sonarr" })
+        .getByText("Série nouvelle (2025) · TVDB 420", { exact: true }),
     ).toBeHidden();
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(3);
     revoked = true;
     await search.click();
     await expect(
       page.getByText(/Lecture active indisponible ou autorisation retirée/u),
     ).toBeVisible();
     await expect(search).toBeDisabled();
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(4);
   } finally {
     reader.close();
     child.kill();

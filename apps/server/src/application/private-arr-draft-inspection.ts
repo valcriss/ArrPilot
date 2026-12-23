@@ -1,3 +1,4 @@
+import { privateSonarrSeriesPreparationInput } from "./private-sonarr-series-preparation.js";
 import { privateSonarrLookupInput } from "./private-sonarr-title-lookup.js";
 import { privateRadarrMoviePreparationInput } from "./private-radarr-movie-preparation.js";
 import { privateRadarrLookupInput } from "./private-radarr-title-lookup.js";
@@ -93,6 +94,7 @@ import {
   createVerifiedPrivateRadarrLookupReader,
   createVerifiedPrivateSonarrLookupReader,
   createVerifiedRadarrMoviePreparationReader,
+  createVerifiedSonarrSeriesPreparationReader,
   type VerifiedArrConnect,
 } from "./verified-arr-status.js";
 
@@ -1575,6 +1577,38 @@ export function createPrivateArrDraftInspection(
       ? result.value
       : { state: "unavailable" as const, source: query.data.source };
   }
+  async function inspectSonarrSeriesPreparation(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    const parsed = privateSonarrSeriesPreparationInput.safeParse(request);
+    if (
+      contract !== "private-web" ||
+      !parsed.success ||
+      !permission.selectionScope
+    )
+      return null;
+    const result = await withDraft(
+      actor,
+      parsed.data.source,
+      permission,
+      (read, approved, permit) =>
+        createVerifiedSonarrSeriesPreparationReader(read)(
+          approved,
+          permit,
+          parsed.data,
+        ),
+      "interactive-preparation",
+    );
+    return result.state === "available"
+      ? result.value
+      : {
+          state: "unavailable" as const,
+          source: parsed.data.source,
+          tvdbId: parsed.data.tvdbId,
+        };
+  }
   async function inspectRadarrMoviePreparation(
     actor: string,
     request: unknown,
@@ -1651,6 +1685,7 @@ export function createPrivateArrDraftInspection(
     inspectRadarrLookup,
     inspectSonarrLookup,
     inspectRadarrMoviePreparation,
+    inspectSonarrSeriesPreparation,
     inspectQueue,
     inspectHistory,
     inspectWanted,

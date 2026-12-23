@@ -117,6 +117,11 @@ export async function serveLocalMcpResource(
           else if (mediaAdd && name === "reconcile_movie_addition_receipt")
             response.setTimeout(20000);
           else if (
+            (mediaSearch && name === "prepare_series_addition") ||
+            name === "prepare_movie_addition"
+          )
+            response.setTimeout(30000);
+          else if (
             name === "search_local_radarr_titles" ||
             (mediaSearch && name === "search_local_sonarr_titles")
           )

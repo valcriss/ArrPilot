@@ -92,6 +92,9 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readRadarrMoviePreparation?: NonNullable<
     Endpoint["readRadarrMoviePreparation"]
   >;
+  readSonarrSeriesPreparation?: NonNullable<
+    Endpoint["readSonarrSeriesPreparation"]
+  >;
   prepareMovieAddition?: NonNullable<Endpoint["prepareMovieAddition"]>;
   executeMovieAddition?: NonNullable<Endpoint["executeMovieAddition"]>;
   readMovieAdditionReceipt?: NonNullable<Endpoint["readMovieAdditionReceipt"]>;
@@ -136,6 +139,7 @@ export async function startLocalPrivateOAuthRuntime(
     (options.readRadarrLookup ||
       options.readSonarrLookup ||
       options.readRadarrMoviePreparation ||
+      options.readSonarrSeriesPreparation ||
       options.prepareMovieAddition ||
       options.executeMovieAddition ||
       options.readMovieAdditionReceipt ||
@@ -175,6 +179,8 @@ export async function startLocalPrivateOAuthRuntime(
     throw Error(
       "Movie addition requires complete independent capability and metadata scope",
     );
+  if (options.readSonarrSeriesPreparation && !options.readSonarrLookup)
+    throw Error("Series preparation requires separate metadata search scope");
   if (options.readRadarrMoviePreparation && !options.readRadarrLookup)
     throw Error("Movie preparation requires separate media search scope");
   if (options.readMcpStatistics && !enableSupervision)
@@ -338,6 +344,12 @@ export async function startLocalPrivateOAuthRuntime(
               ? {
                   readRadarrMoviePreparation:
                     options.readRadarrMoviePreparation,
+                }
+              : {}),
+            ...(options.readSonarrSeriesPreparation
+              ? {
+                  readSonarrSeriesPreparation:
+                    options.readSonarrSeriesPreparation,
                 }
               : {}),
             ...(enableMediaAdd

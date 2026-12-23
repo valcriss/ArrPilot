@@ -1,3 +1,9 @@
+import {
+  privateSonarrSeriesPreparationInput,
+  projectSonarrSeriesPreparation,
+  readExactSonarrRegistration,
+  readSonarrPreparationReferences,
+} from "./private-sonarr-series-preparation.js";
 import { createHash } from "node:crypto";
 import {
   movieAdditionIntent,
@@ -240,6 +246,7 @@ type ArrReadPath =
   | "/api/v3/series"
   | "/api/v3/movie"
   | `/api/v3/movie?tmdbId=${number}`
+  | `/api/v3/series?tvdbId=${number}`
   | "/api/v3/tag"
   | `/api/v3/movie/lookup?${string}`
   | `/api/v3/series/lookup?${string}`
@@ -272,8 +279,9 @@ function createVerifiedRead<T>(
   const movieLookup = endpoint.startsWith("/api/v3/movie/lookup?");
   const seriesLookup = endpoint.startsWith("/api/v3/series/lookup?");
   const metadataLookup = movieLookup || seriesLookup;
-  const moviePreparation =
-    endpoint.startsWith("/api/v3/movie?tmdbId=") || endpoint === "/api/v3/tag";
+  const moviePreparation = endpoint.startsWith("/api/v3/movie?tmdbId=");
+  const seriesPreparation = endpoint.startsWith("/api/v3/series?tvdbId=");
+  const tagsPreparation = endpoint === "/api/v3/tag";
   const releaseSearch =
     /^\/api\/v3\/release\?(?:movieId|episodeId)=[1-9][0-9]{0,9}$/u.test(
       endpoint,
@@ -300,13 +308,15 @@ function createVerifiedRead<T>(
         (releaseSearch ||
           metadataLookup ||
           moviePreparation ||
+          seriesPreparation ||
+          tagsPreparation ||
           endpoint === "/api/v3/update") &&
         !permission
       )
         return { state: "read-denied" };
       if (
         ((movieLookup || moviePreparation) && kind !== "Radarr") ||
-        (seriesLookup && kind !== "Sonarr")
+        ((seriesLookup || seriesPreparation) && kind !== "Sonarr")
       )
         return { state: "read-denied" };
       if (
@@ -1085,6 +1095,100 @@ export function createVerifiedRadarrMovieRegistrationObservation(
 
 /** Exact, consultative new-movie preparation. Get current registration before
  * provider or reference reads; every GET uses the same revocable binding. */
+export function createVerifiedSonarrSeriesPreparationReader(options: Options) {
+  return async (input: Input, permit: ReadAdmission, raw: unknown) => {
+    const parsed = privateSonarrSeriesPreparationInput.safeParse(raw);
+    if (
+      !permit ||
+      !parsed.success ||
+      input.kind !== "Sonarr" ||
+      parsed.data.source !== input.instanceId
+    )
+      return null;
+    const request = parsed.data;
+    const base = { source: request.source, tvdbId: request.tvdbId };
+    const status = await createVerifiedArrStatus(options)(input, permit);
+    if (status.state !== "reachable")
+      return { state: "unavailable" as const, ...base };
+    if (status.version !== privateSonarrLookupVersion)
+      return { state: "incompatible" as const, ...base };
+    const registrationResult = await createVerifiedRead(
+      options,
+      `/api/v3/series?tvdbId=${request.tvdbId}`,
+      (_k, body) => ({
+        state: "series-registration" as const,
+        result: readExactSonarrRegistration(request.tvdbId, body),
+      }),
+      256 * 1024,
+    )(input, permit);
+    if (
+      registrationResult.state !== "series-registration" ||
+      registrationResult.result === null
+    )
+      return { state: "unavailable" as const, ...base };
+    const registration = registrationResult.result;
+    if (registration.state === "existing")
+      return projectSonarrSeriesPreparation(request, registration, null, null);
+    const lookupRequest = {
+      source: request.source,
+      query: { mode: "tvdb" as const, id: request.tvdbId },
+    };
+    const lookupPath = privateSonarrLookupPath(lookupRequest);
+    if (!lookupPath || !(await permit.canContinue())) return null;
+    const meta = await createVerifiedRead(
+      { ...options, timeoutMs: privateSonarrLookupTimeoutMs },
+      lookupPath,
+      (_k, body) => ({
+        state: "lookup-result" as const,
+        result: projectPrivateSonarrLookup(lookupRequest, body),
+      }),
+      maxPrivateSonarrLookupBytes,
+    )(input, permit);
+    if (meta.state !== "lookup-result")
+      return { state: "unavailable" as const, ...base };
+    const preview = projectSonarrSeriesPreparation(
+      request,
+      registration,
+      meta.result,
+      { profiles: [], folders: [], tags: [] },
+    );
+    if (
+      preview === null ||
+      !(
+        preview.state === "choose-settings" ||
+        preview.state === "settings-unavailable"
+      )
+    )
+      return preview;
+    const readBytes = (path: ArrReadPath, limit: number) =>
+      createVerifiedRead(
+        options,
+        path,
+        (_k, body) => ({ state: "reference-bytes" as const, body }),
+        limit,
+      )(input, permit);
+    const profiles = await readBytes("/api/v3/qualityprofile", 256 * 1024);
+    if (profiles.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const folders = await readBytes("/api/v3/rootfolder", maxArrStatusBytes);
+    if (folders.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const tags = await readBytes("/api/v3/tag", 128 * 1024);
+    if (tags.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const refs = readSonarrPreparationReferences(
+      profiles.body,
+      folders.body,
+      tags.body,
+    );
+    return projectSonarrSeriesPreparation(
+      request,
+      registration,
+      meta.result,
+      refs,
+    );
+  };
+}
 export function createVerifiedRadarrMoviePreparationReader(options: Options) {
   return async (input: Input, permit: ReadAdmission, raw: unknown) => {
     const parsed = privateRadarrMoviePreparationInput.safeParse(raw);

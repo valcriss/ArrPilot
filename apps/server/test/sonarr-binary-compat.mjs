@@ -1,3 +1,4 @@
+import { readExactSonarrRegistration } from "../dist/application/private-sonarr-series-preparation.js";
 import { projectPrivateSonarrLookup } from "../dist/application/private-sonarr-title-lookup.js";
 import { readExactRadarrRegistration } from "../dist/application/private-radarr-movie-preparation.js";
 import { projectPrivateQualityProfiles } from "../dist/application/private-arr-quality-profile.js";
@@ -1151,6 +1152,43 @@ async function checkNativeExactRadarrRegistration(
   );
 }
 
+async function checkNativeExactSonarrRegistration(
+  kind,
+  catalogue,
+  { port, key },
+) {
+  if (kind !== "sonarr") return;
+  await requireIsolation();
+  const tvdbId = 2_000_000_001;
+  const read = async (id) => {
+    const url = new URL("/compat/api/v3/series", "http://127.0.0.1:" + port);
+    url.searchParams.set("tvdbId", String(id));
+    const reply = await globalThis.fetch(url, {
+      method: "GET",
+      headers: { "X-Api-Key": key },
+      redirect: "manual",
+      signal: globalThis.AbortSignal.timeout(3000),
+    });
+    assert.equal(reply.status, 200);
+    assert.match(
+      reply.headers.get("content-type") ?? "",
+      /^application\/json(?:;|$)/u,
+    );
+    return readExactSonarrRegistration(
+      id,
+      new Uint8Array(await reply.arrayBuffer()),
+    );
+  };
+  const existing = await read(tvdbId);
+  assert.equal(existing?.state, "existing");
+  assert.equal(existing.series.nativeId, catalogue.series[0].id);
+  assert.equal(existing.series.tvdbId, tvdbId);
+  assert.deepEqual(await read(2_000_000_099), { state: "not-observed" });
+  process.stdout.write(
+    "Pinned Sonarr exact TVDB registration filter qualified against seeded fiction; no metadata lookup or write.\n",
+  );
+}
+
 // Use the pinned binaries' ordinary catalogue GETs, not their remote
 // lookup APIs: this search identifies existing copies only.
 async function checkNativeCatalogueIdentity(kind, catalogue, options) {
@@ -1273,6 +1311,7 @@ async function runSingle(kind, binary, version) {
             const catalogue = await populate(feed);
             await checkNativeTitleLookup(kind, catalogue, options);
             await checkNativeExactRadarrRegistration(kind, catalogue, options);
+            await checkNativeExactSonarrRegistration(kind, catalogue, options);
             await checkNativeCatalogueIdentity(kind, catalogue, options);
             await checkNativeReleaseRead(kind, catalogue, options, feed);
             return catalogue;
@@ -1339,6 +1378,7 @@ async function runSingle(kind, binary, version) {
             const catalogue = await populate(feed);
             await checkNativeTitleLookup(kind, catalogue, options);
             await checkNativeExactRadarrRegistration(kind, catalogue, options);
+            await checkNativeExactSonarrRegistration(kind, catalogue, options);
             await checkNativeCatalogueIdentity(kind, catalogue, options);
             await checkNativeReleaseRead(kind, catalogue, options, feed);
             const [movie] = catalogue.movies;

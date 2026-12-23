@@ -1,4 +1,8 @@
 import {
+  privateSonarrSeriesPreparationInput,
+  privateSonarrSeriesPreparationOutput,
+} from "../application/private-sonarr-series-preparation.js";
+import {
   privateSonarrLookupInput,
   privateSonarrLookupOutput,
 } from "../application/private-sonarr-title-lookup.js";
@@ -306,6 +310,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readRadarrLookup?: PrivateCatalogue["readRadarrLookup"];
   readSonarrLookup?: PrivateCatalogue["readSonarrLookup"];
   readRadarrMoviePreparation?: PrivateCatalogue["readRadarrMoviePreparation"];
+  readSonarrSeriesPreparation?: PrivateCatalogue["readSonarrSeriesPreparation"];
   prepareMovieAddition?: PrivateCatalogue["prepareMovieAddition"];
   executeMovieAddition?: PrivateCatalogue["executeMovieAddition"];
   readMovieAdditionReceipt?: PrivateCatalogue["readMovieAdditionReceipt"];
@@ -2056,6 +2061,63 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                   {
                     type: "text",
                     text: "Movie preparation not authorized or unavailable.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(checked.data) }],
+              structuredContent: checked.data,
+            };
+          },
+        );
+      const seriesPreparation = options.readSonarrSeriesPreparation;
+      if (
+        seriesPreparation &&
+        sonarrLookup &&
+        authInfo &&
+        authInfo.scopes.length === 2 &&
+        authInfo.scopes.includes("media:search") &&
+        authInfo.scopes.includes("library:read")
+      )
+        server.registerTool(
+          "prepare_series_addition",
+          {
+            description:
+              "Consultative preparation for one exact TVDB series on an approved active Sonarr source. Read registration first, then metadata and live quality profile/root/tag references only if absent. Choose concrete season numbers, specials and independent future-season policy, series type, season folder and search mode. Individual episode plans and unsafe/unknown metadata are blocked; no addition, monitoring change, approval or search is issued.",
+            inputSchema: privateSonarrSeriesPreparationInput,
+            outputSchema: privateSonarrSeriesPreparationOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(25000),
+              ctx.mcpReq.signal,
+            ]);
+            let output: unknown = null;
+            try {
+              if (!signal.aborted)
+                output = await seriesPreparation(authInfo, input, signal);
+            } catch {
+              /* redacted */
+            }
+            const checked =
+              privateSonarrSeriesPreparationOutput.safeParse(output);
+            if (
+              !checked.success ||
+              checked.data.source !== input.source ||
+              checked.data.tvdbId !== input.tvdbId ||
+              signal.aborted
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Series preparation not authorized or unavailable.",
                   },
                 ],
               };

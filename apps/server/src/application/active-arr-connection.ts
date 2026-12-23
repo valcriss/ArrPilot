@@ -1,4 +1,8 @@
 import {
+  privateSonarrSeriesPreparationInput,
+  privateSonarrSeriesPreparationOutput,
+} from "./private-sonarr-series-preparation.js";
+import {
   privateSonarrLookupInput,
   privateSonarrLookupOutput,
 } from "./private-sonarr-title-lookup.js";
@@ -318,6 +322,12 @@ export const activeArrReviewInput = z
     z.strictObject({
       action: z.literal("review"),
       draftId,
+      review: z.literal("sonarr-prepare-addition"),
+      query: privateSonarrSeriesPreparationInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
       review: z.literal("radarr-page"),
       query: privateWebRadarrPageInput,
     }),
@@ -600,6 +610,20 @@ export function createActiveArrConnections(
           await activeReader.inspectRadarrLookup(actor, input.query, scoped),
         );
         return out.success && out.data.source === input.draftId
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "sonarr-prepare-addition": {
+        const out = privateSonarrSeriesPreparationOutput.safeParse(
+          await activeReader.inspectSonarrSeriesPreparation(
+            actor,
+            input.query,
+            scoped,
+          ),
+        );
+        return out.success &&
+          out.data.source === input.draftId &&
+          out.data.tvdbId === input.query.tvdbId
           ? { state: "review" as const, result: out.data }
           : denied;
       }
@@ -933,6 +957,7 @@ export function createActiveArrConnections(
             input.review !== "releases" &&
             input.review !== "radarr-lookup" &&
             input.review !== "sonarr-lookup" &&
+            input.review !== "sonarr-prepare-addition" &&
             input.review !== "radarr-prepare-addition"
           )
             return true;

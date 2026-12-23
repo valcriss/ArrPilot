@@ -1394,6 +1394,30 @@ test("Sonarr lookup requires the exact metadata-only scope and rejects unavailab
       truncated: false,
       presence: "not-checked",
     });
+  const prep = vi
+    .fn<
+      NonNullable<
+        Parameters<
+          typeof createLocalMcpPrivateCatalogueEndpoint
+        >[0]["readSonarrSeriesPreparation"]
+      >
+    >()
+    .mockResolvedValue({
+      state: "existing",
+      source,
+      tvdbId: 420,
+      series: {
+        nativeId: 81,
+        tvdbId: 420,
+        title: "Existing",
+        year: 2025,
+        monitored: true,
+        profileId: 2,
+        seasons: [{ seasonNumber: 1, monitored: true }],
+      },
+      registration: "observed",
+      authorization: "not-granted",
+    });
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
     resourceOrigin: origin,
     issuer,
@@ -1409,6 +1433,7 @@ test("Sonarr lookup requires the exact metadata-only scope and rejects unavailab
     },
     readPage: async () => null,
     readSonarrLookup: lookup,
+    readSonarrSeriesPreparation: prep,
   });
   async function post(method: string, params?: unknown) {
     const res = await endpoint.fetch(
@@ -1436,6 +1461,11 @@ test("Sonarr lookup requires the exact metadata-only scope and rejects unavailab
   const tool = "search_local_sonarr_titles",
     args = { source, query: { mode: "tvdb", id: 420 } };
   const request = () => post("tools/call", { name: tool, arguments: args });
+  const prepareCall = () =>
+    post("tools/call", {
+      name: "prepare_series_addition",
+      arguments: { source, tvdbId: 420 },
+    });
   try {
     for (const bad of [
       ["library:read"],
@@ -1451,8 +1481,12 @@ test("Sonarr lookup requires the exact metadata-only scope and rejects unavailab
         },
       });
       expect(await request()).not.toHaveProperty("result.structuredContent");
+      expect(await prepareCall()).not.toHaveProperty(
+        "result.structuredContent",
+      );
     }
     expect(lookup).not.toHaveBeenCalled();
+    expect(prep).not.toHaveBeenCalled();
     scopes = ["library:read", "media:search"];
     expect(await post("tools/list")).toMatchObject({
       result: {
@@ -1477,6 +1511,21 @@ test("Sonarr lookup requires the exact metadata-only scope and rejects unavailab
         },
       },
     });
+    expect(await prepareCall()).toMatchObject({
+      result: {
+        structuredContent: {
+          state: "existing",
+          tvdbId: 420,
+          authorization: "not-granted",
+        },
+      },
+    });
+    prep.mockResolvedValueOnce({ state: "unavailable", source, tvdbId: 421 });
+    expect(await prepareCall()).not.toHaveProperty("result.structuredContent");
+    prep.mockRejectedValueOnce(Error("private metadata error"));
+    expect(await prepareCall()).not.toHaveProperty("result.structuredContent");
+    prep.mockResolvedValueOnce(null);
+    expect(await prepareCall()).not.toHaveProperty("result.structuredContent");
     lookup.mockResolvedValueOnce({
       state: "unavailable",
       source: "arr-00000000-0000-0000-0000-000000000002",

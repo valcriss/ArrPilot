@@ -162,9 +162,16 @@ export async function startArrHttpsDraftFixture(
           )
             payload = [...payload, { ...addedMovie, id: 82 }];
           break;
-        case basePath + "/api/v3/tag":
-          if (kind !== "radarr" || !metadataLookup)
+        case basePath + "/api/v3/series?tvdbId=401":
+        case basePath + "/api/v3/series?tvdbId=420":
+          if (kind !== "sonarr" || !metadataLookup)
             return res.writeHead(404, headers).end();
+          payload = rows.filter(
+            (row) => row.tvdbId === Number(req.url.split("=")[1]),
+          );
+          break;
+        case basePath + "/api/v3/tag":
+          if (!metadataLookup) return res.writeHead(404, headers).end();
           payload = [{ id: 12, label: "famille" }];
           break;
         case basePath + "/api/v3/series/lookup?term=tvdb%3A420":
