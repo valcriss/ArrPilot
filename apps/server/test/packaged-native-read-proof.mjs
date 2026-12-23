@@ -1597,6 +1597,18 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       assert.ok(Object.values(natives).every(({ key }) => !raw.includes(key)));
       return JSON.parse(raw);
     }
+    async function activeReview(id, review, query, expectedStatus = 200) {
+      const response = await fetch("/api/v1/local/active-arr-review", {
+        cookie,
+        csrf: list.csrf,
+        json: { action: "review", draftId: id, review, query },
+      });
+      assert.equal(response.status, expectedStatus);
+      if (expectedStatus !== 200) return;
+      const body = await response.text();
+      assert.ok(Object.values(natives).every(({ key }) => !body.includes(key)));
+      return JSON.parse(body);
+    }
     for (const kind of Object.keys(apis)) {
       const source = sources[kind],
         id = source.saved.id,
@@ -1716,6 +1728,132 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         });
         assert.equal(result.isError !== true, true);
         assert.equal(result.structuredContent.kind, kind);
+        const source = sources[kind];
+        const assessmentInput = { source: id, target: source.target };
+        const beforeReview = source.hits.length,
+          beforeSearch = feeds[kind].stats().searches;
+        const quality = await activeReview(id, "quality", assessmentInput);
+        assert.equal(quality.compliance, "declared-file-axes");
+        assert.deepEqual(quality.assessment.target, source.target);
+        assert.equal(quality.assessment.file.state, "observed");
+        assert.ok(
+          ["allowed", "not-allowed"].includes(
+            quality.assessment.axes.qualityAllowed,
+          ),
+        );
+        const mcpQuality = await activeClient.callTool({
+          name: "read_local_arr_quality_profiles",
+          arguments: assessmentInput,
+        });
+        assert.equal(mcpQuality.isError ?? false, false);
+        assert.deepEqual(mcpQuality.structuredContent, {
+          ...quality,
+          observedAt: mcpQuality.structuredContent.observedAt,
+        });
+        const wantedInput = {
+          source: id,
+          mode: "missing",
+          page: 1,
+          monitored: true,
+        };
+        const wanted = await activeReview(id, "wanted", wantedInput);
+        assert.equal(wanted.state, "observed");
+        assert.equal(wanted.totalRecords, 0);
+        const queue = await activeReview(id, "queue", {
+          source: id,
+          page: 1,
+          filters: { nativeStatus: "downloading", protocol: "torrent" },
+        });
+        assert.equal(queue.state, "observed");
+        assert.equal(queue.rows[0].queueId, 600);
+        const history = await activeReview(id, "history", {
+          source: id,
+          page: 1,
+          relatedTo: {
+            page: 1,
+            queueId: 600,
+            filters: { nativeStatus: "downloading", protocol: "torrent" },
+          },
+        });
+        assert.equal(history.state, "observed");
+        assert.equal(history.relatedHistory.anchor.queueId, 600);
+        const evidence = await activeReview(id, "media-evidence", {
+          source: id,
+          kind,
+          nativeId:
+            kind === "sonarr" ? source.target.seriesId : source.target.movieId,
+          queuePage: 1,
+          historyPage: 1,
+        });
+        assert.ok(["observed", "partial"].includes(evidence.state));
+        assert.equal(
+          evidence.media.nativeId,
+          kind === "sonarr" ? source.target.seriesId : source.target.movieId,
+        );
+        if (kind === "radarr") {
+          const page = await activeReview(id, "radarr-page", {
+            source: id,
+            page: 1,
+          });
+          assert.equal(page.state, "observed");
+          assert.equal(page.kind, "radarr");
+          assert.ok(
+            page.rows.some((row) => row.nativeId === source.target.movieId),
+          );
+        }
+        assert.equal(feeds[kind].stats().searches, beforeSearch);
+        // Only this explicit user-equivalent action may query the isolated synthetic indexer.
+        const releases = await activeReview(id, "releases", {
+          source: id,
+          target: source.target,
+          page: 1,
+          filter: "all",
+        });
+        assert.ok(["observed", "empty"].includes(releases.status));
+        if (releases.status === "observed") assert.ok(releases.total > 0);
+        assert.ok(feeds[kind].stats().searches > beforeSearch);
+        assert.ok(
+          source.hits
+            .slice(beforeReview)
+            .includes(
+              kind === "sonarr"
+                ? "/api/v3/release?episodeId=" + source.target.episodeId
+                : "/api/v3/release?movieId=" + source.target.movieId,
+            ),
+        );
+        assert.equal(feeds[kind].stats().downloads, 0);
+        const reviewHits = source.hits.length;
+        assert.ok(reviewHits > beforeReview);
+        const other = sources[kind === "sonarr" ? "radarr" : "sonarr"].saved.id;
+        await activeReview(
+          id,
+          "quality",
+          { ...assessmentInput, source: other },
+          400,
+        );
+        assert.equal(source.hits.length, reviewHits);
+        const invalidCsrf = await fetch("/api/v1/local/active-arr-review", {
+          cookie,
+          csrf: "invalid",
+          json: {
+            action: "review",
+            draftId: id,
+            review: "quality",
+            query: assessmentInput,
+          },
+        });
+        assert.equal(invalidCsrf.status, 403);
+        const noDraftFallback = await fetch(
+          draftPath + "/private-quality-profiles",
+          { cookie, csrf: list.csrf, json: assessmentInput },
+        );
+        assert.equal(noDraftFallback.status, 404);
+        assert.equal(source.hits.length, reviewHits);
+        process.stdout.write(
+          "Verified active Web reviews and scoped OAuth quality parity after restart for " +
+            kind +
+            ": exact assignment, native wanted, queue and linked history without search; explicit synthetic release search only.\n",
+        );
         const before = sources[kind].hits.length;
         const webJournal = await active({ action: "journal", draftId: id });
         assert.equal(webJournal.state, "journal");
@@ -1783,6 +1921,19 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           (await active({ action: "journal", draftId: id })).state,
           "denied",
         );
+        await activeReview(
+          id,
+          "quality",
+          { source: id, target: sources[kind].target },
+          404,
+        );
+        await activeReview(
+          id,
+          "wanted",
+          { source: id, mode: "missing", page: 1, monitored: true },
+          404,
+        );
+
         await activeClient
           .callTool({
             name: "read_local_arr_command_journal",

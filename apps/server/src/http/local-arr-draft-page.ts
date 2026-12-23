@@ -18,6 +18,7 @@ import {
 } from "../application/private-catalogue-identity.js";
 
 export const activeArrConnectionsPath = "/api/v1/local/active-arr-connections";
+export const activeArrReviewPath = "/api/v1/local/active-arr-review";
 
 export const privateWebQueuePairPath =
   "/api/v1/demo/instance-drafts/private-queue-pair";
@@ -4139,7 +4140,7 @@ function attachPrivateSonarrCalendar(row, item) {
     }
   });
 }
-function makePrivateRadarrPagePanel(row, item, group, onMediaEvidence) {
+function makePrivateRadarrPagePanel(row, item, group, onMediaEvidence, fetchRead=fetch) {
   const panel = document.createElement("details");
   const french = fixtureLocale() === "fr";
   const label = (fr, en) => french ? fr : en;
@@ -4306,7 +4307,7 @@ function makePrivateRadarrPagePanel(row, item, group, onMediaEvidence) {
     };
     try {
       const title = filter.value.trim();
-      const response = await fetch("${privateWebRadarrPagePath}", {
+      const response = await fetchRead("${privateWebRadarrPagePath}", {
         method: "POST", cache: "no-store", signal: controller.signal,
         headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
         body: JSON.stringify({
@@ -4693,7 +4694,7 @@ function makePrivateQueuePairPanel(items, group) {
   return {section,clear};
 }
 
-function makePrivateQueuePanel(row, item, group, showHistory) {
+function makePrivateQueuePanel(row, item, group, showHistory, fetchRead=fetch) {
   const panel = document.createElement("details");
   const french = fixtureLocale() === "fr";
   const label = (fr, en) => french ? fr : en;
@@ -4793,7 +4794,7 @@ function makePrivateQueuePanel(row, item, group, showHistory) {
       if (current()) status.textContent = label("File indisponible.", "Queue unavailable.");
     };
     try {
-      const response = await fetch("${privateWebQueuePath}", {
+      const response = await fetchRead("${privateWebQueuePath}", {
         method: "POST", cache: "no-store", signal: controller.signal,
         headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
         body: JSON.stringify({source: item.id, page: requestedPage,...(requestedFilters?{filters:requestedFilters}:{}),...(mode==="normal"?{}:{comparison:mode==="capture"?{}:{baseline:baseline.reference}})}),
@@ -4916,7 +4917,7 @@ function appendNativeHistoryGroups(host, proof, events, label) {
   if(proof.groups.length){const limits=document.createElement("p");limits.textContent=label("Identité native concordante, pas durée de transfert, état actuel ni nombre global de transferts.","Matching native identity, not transfer duration, current state or global transfer count.");host.append(limits);}
 }
 
-function makePrivateQualityProfilesPanel(row,item,group){
+function makePrivateQualityProfilesPanel(row,item,group, fetchRead=fetch){
   const panel=document.createElement("details"),french=fixtureLocale()==="fr",label=(fr,en)=>french?fr:en;
   const heading=document.createElement("summary");heading.textContent=label("Profils de qualité natifs","Native quality profiles");
   const hint=document.createElement("p");hint.textContent=label("Ordre, groupes et scores natifs. L’analyse d’un média compare son fichier déclaré au profil assigné. Aucun accès disque, recherche ni modification.","Native order, groups and scores. Media review compares its declared file to its assigned profile. No disk access, search or modification.");
@@ -4935,7 +4936,7 @@ function makePrivateQualityProfilesPanel(row,item,group){
     const current=()=>active===controller&&row.isConnected&&panel.open&&!group?.blocked()&&!controller.signal.aborted;
     const unavailable=()=>{if(current()){details.replaceChildren();choice.replaceChildren(new Option(label("Choisir un profil","Choose a profile"),""));choice.disabled=detailButton.disabled=true;status.textContent=label("Profils indisponibles.","Profiles unavailable.");}};
     try{
-      const response=await fetch("${privateWebQualityProfilesPath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({source:item.id,...(target?{target}:profileId===undefined?{}:{profileId})})});
+      const response=await fetchRead("${privateWebQualityProfilesPath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({source:item.id,...(target?{target}:profileId===undefined?{}:{profileId})})});
       if(!current())return;if(response.status===401||response.status===403){group?.sessionUnavailable();reset();return;}
       if(!response.ok)return unavailable();const data=await response.json();if(!current())return;
       if(data.state!=="observed"||data.kind!==item.kind||data.provenance!=="source-native-profile-order"||data.compliance!==(target?"declared-file-axes":"not-evaluated")||!Array.isArray(data.profiles)||data.profiles.length>64)return unavailable();
@@ -4999,7 +5000,7 @@ function makePrivateQualityProfilesPanel(row,item,group){
   panel.addEventListener("toggle",()=>{if(!panel.open)reset();});panel.append(heading,hint,listButton," ",field," ",detailButton,status,details);reset();return {panel,reset,showProfile(id){if(!pos(id)||!row.isConnected||group?.blocked())return;panel.open=true;void load(id);heading.focus();},showTarget(target){if(!row.isConnected||group?.blocked())return;panel.open=true;void load(undefined,target);heading.focus();}};
 }
 
-function makePrivateWantedPanel(row,item,group,showProfile,showTarget){
+function makePrivateWantedPanel(row,item,group,showProfile,showTarget, fetchRead=fetch){
   const panel=document.createElement("details"),french=fixtureLocale()==="fr",label=(fr,en)=>french?fr:en;
   const heading=document.createElement("summary");heading.textContent=label("Manquants et qualité cible","Missing and cutoff");
   const hint=document.createElement("p");hint.textContent=label("Listes signalées par Arr. Un fichier sous la qualité cible n’est pas manquant. État de la file, présence physique et possibilité de recherche non vérifiés.","Lists reported by Arr. A file below cutoff is not missing. Queue, physical file and actionability are not checked.");
@@ -5019,7 +5020,7 @@ function makePrivateWantedPanel(row,item,group,showProfile,showTarget){
     const current=()=>active===controller&&row.isConnected&&panel.open&&!group?.blocked()&&!controller.signal.aborted;
     const unavailable=()=>{if(current())status.textContent=label("Liste indisponible.","List unavailable.");};
     try {
-      const response=await fetch("${privateWebWantedPath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({source:item.id,mode:requestedMode,monitored,page:requestedPage})});
+      const response=await fetchRead("${privateWebWantedPath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({source:item.id,mode:requestedMode,monitored,page:requestedPage})});
       if(!current())return;if(response.status===401||response.status===403){group?.sessionUnavailable();reset();return;}
       if(!response.ok)return unavailable();const data=await response.json();if(!current())return;
       if(data.state!=="observed"||data.kind!==item.kind||data.page!==requestedPage||data.mode!==requestedMode||data.monitored!==monitored||data.transferEvidence!=="not-checked"||data.diskEvidence!=="not-checked"||data.actionability!=="not-established"||!Array.isArray(data.rows)||!Number.isSafeInteger(data.totalRecords)||data.totalRecords<0||data.rows.length!==Math.min(25,Math.max(0,data.totalRecords-(requestedPage-1)*25))||data.nextPage!==(requestedPage<100&&requestedPage*25<data.totalRecords?requestedPage+1:null))return unavailable();
@@ -5053,7 +5054,7 @@ function makePrivateWantedPanel(row,item,group,showProfile,showTarget){
   panel.append(heading,hint,modeLabel," ",scopeLabel," ",read,status,counts,list,prev," ",next);reset();return {panel,reset};
 }
 
-function makePrivateHistoryPanel(row, item, group) {
+function makePrivateHistoryPanel(row, item, group, fetchRead=fetch) {
   const panel = document.createElement("details");
   const french = fixtureLocale() === "fr";
   const label = (fr,en) => french?fr:en;
@@ -5099,7 +5100,7 @@ function makePrivateHistoryPanel(row, item, group) {
     const current=()=>active===controller&&row.isConnected&&panel.open&&!group?.blocked()&&!controller.signal.aborted;
     const unavailable=()=>{if(current())status.textContent=label("Historique indisponible.","History unavailable.");};
     try {
-      const response=await fetch("${privateWebHistoryPath}",{
+      const response=await fetchRead("${privateWebHistoryPath}",{
         method:"POST",cache:"no-store",signal:controller.signal,
         headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},
         body:JSON.stringify({source:item.id,page:requestedPage,...(requestedFilters?{filters:requestedFilters}:{}),...(anchor?{relatedTo:anchor}:{})}),
@@ -5165,7 +5166,7 @@ function makePrivateHistoryPanel(row, item, group) {
   }};
 }
 
-function makePrivateMediaEvidencePanel(row, item, group) {
+function makePrivateMediaEvidencePanel(row, item, group, fetchRead=fetch) {
   const panel=document.createElement("details");
   const french=fixtureLocale()==="fr", label=(fr,en)=>french?fr:en;
   const summary=document.createElement("summary");
@@ -5265,7 +5266,7 @@ function makePrivateMediaEvidencePanel(row, item, group) {
     const current=()=>active===controller&&row.isConnected&&panel.open&&valid()&&id()===nativeId&&!controller.signal.aborted;
     const unavailable=()=>{if(current())status.textContent=label("Média indisponible.","Media unavailable.");};
     try{
-      const response=await fetch("${privateWebMediaEvidencePath}",{method:"POST",cache:"no-store",signal:controller.signal,
+      const response=await fetchRead("${privateWebMediaEvidencePath}",{method:"POST",cache:"no-store",signal:controller.signal,
         headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({source:item.id,kind:item.kind,nativeId,queuePage,historyPage,...(requestedQueueFilters?{queueFilters:requestedQueueFilters}:{}),...(requestedHistoryFilters?{historyFilters:requestedHistoryFilters}:{})})});
       if(!current())return;
       if(response.status===401||response.status===403){group?.sessionUnavailable();reset();status.textContent=label("Accès à vérifier de nouveau.","Check access again.");return;}
@@ -5305,7 +5306,7 @@ function makePrivateMediaEvidencePanel(row, item, group) {
   return {panel,reset,selectMedia};
 }
 
-function makePrivateReleaseSearchPanel(row,item,group){
+function makePrivateReleaseSearchPanel(row,item,group, fetchRead=fetch){
   const panel=document.createElement("details"),french=fixtureLocale()==="fr",label=(fr,en)=>french?fr:en,film=item.kind==="radarr";
   const summary=document.createElement("summary");summary.textContent=label("Recherche interactive de releases","Interactive release search");
   const hint=document.createElement("p");hint.textContent=label("Recherche explicite via Arr, qui peut interroger ses indexeurs configurés. Aucun ajout, surveillance modifiée ni téléchargement. Les résultats restent une observation de recherche, pas une autorisation de télécharger.","Explicit search via Arr, which may query configured indexers. No addition, monitoring change or download. Results are search observations, not permission to download.");
@@ -5516,7 +5517,7 @@ function makePrivateReleaseSearchPanel(row,item,group){
     const current=()=>active===controller&&row.isConnected&&panel.open&&!group?.blocked()&&JSON.stringify(target())===JSON.stringify(wanted)&&filter.value===requestedFilter&&!controller.signal.aborted;
     const unavailable=()=>{if(current()){session=undefined;nextPage=null;clearPrepared();status.textContent=label("Observation indisponible. Relance explicitement une recherche si nécessaire.","Observation unavailable. Explicitly search again if needed.");}};
     try{
-      const response=await fetch("${privateWebReleaseSearchPath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({source:item.id,target:wanted,page:requestedPage,pageSize:10,filter:requestedFilter,...(previousSession?{sessionId:previousSession}:{}),...(ranks?{compareRanks:ranks}:{}),...(wantedFile!==undefined?{compareFileRank:wantedFile}:{}),...(wantedPrep!==undefined?{prepareRank:wantedPrep}:{}),...(confirmRef!==undefined?{confirmPreparationRef:confirmRef}:{})})});
+      const response=await fetchRead("${privateWebReleaseSearchPath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({source:item.id,target:wanted,page:requestedPage,pageSize:10,filter:requestedFilter,...(previousSession?{sessionId:previousSession}:{}),...(ranks?{compareRanks:ranks}:{}),...(wantedFile!==undefined?{compareFileRank:wantedFile}:{}),...(wantedPrep!==undefined?{prepareRank:wantedPrep}:{}),...(confirmRef!==undefined?{confirmPreparationRef:confirmRef}:{})})});
       if(!current())return;if(response.status===401||response.status===403){group?.sessionUnavailable();reset();status.textContent=label("Accès à vérifier de nouveau.","Check access again.");return;}
       if(!response.ok)return unavailable();const data=await response.json();if(!current())return;
       if(data?.status==="busy"){status.textContent=label("Limite de recherches simultanées atteinte. Réessayer si nécessaire.","Concurrent search limit reached. Retry if needed.");if(confirmRef!==undefined&&Number.isFinite(expiresAt)){expiry=setTimeout(reset,Math.max(0,expiresAt-performance.now()));}else{session=undefined;nextPage=null;clearPrepared();}return;}
@@ -6271,6 +6272,45 @@ function attachActiveActivation(row,item) {
   });
   panel.append(test,confirm,result); row.append(panel);
 }
+// Only these existing checked review routes can be adapted to a live source.
+// They share the original panel logic; there is no draft fallback.
+function activeReviewFetch(item, onDenied) {
+  const routes=new Map([
+    ["${privateWebWantedPath}","wanted"],["${privateWebQualityProfilesPath}","quality"],
+    ["${privateWebQueuePath}","queue"],["${privateWebHistoryPath}","history"],
+    ["${privateWebMediaEvidencePath}","media-evidence"],["${privateWebReleaseSearchPath}","releases"],
+    ["${privateWebRadarrPagePath}","radarr-page"],
+  ]);
+  return async (path, options)=>{
+    const review=routes.get(path),query=JSON.parse(options.body);
+    if(!review||query.source!==item.id||options.method!=="POST")throw Error("unavailable");
+    const response=await fetch("${activeArrReviewPath}",{...options,body:JSON.stringify({action:"review",draftId:item.id,review,query})});
+    if(response.status===404)onDenied();
+    return response;
+  };
+}
+function attachActiveReviewPanels(row,item) {
+  let blocked=false;
+  const panels=[],notice=document.createElement("p");
+  notice.setAttribute("role","status");
+  const clear=()=>{blocked=true;for(const p of panels)p.reset();};
+  function denied(){clear();notice.textContent=fixtureLocale()==="fr"?"Lecture active indisponible ou autorisation retirée. Recharge la page.":"Active review unavailable or permission withdrawn. Reload the page.";}
+  const fetchRead=activeReviewFetch(item,denied);
+  const group={blocked:()=>blocked,sessionUnavailable:denied};
+  const quality=makePrivateQualityProfilesPanel(row,item,group,fetchRead);
+  const wanted=makePrivateWantedPanel(row,item,group,quality.showProfile,quality.showTarget,fetchRead);
+  const history=makePrivateHistoryPanel(row,item,group,fetchRead);
+  const queue=makePrivateQueuePanel(row,item,group,history.showFromQueue,fetchRead);
+  const evidence=makePrivateMediaEvidencePanel(row,item,group,fetchRead);
+  const release=makePrivateReleaseSearchPanel(row,item,group,fetchRead);
+  if(item.kind==="radarr"){
+    const radial=makePrivateRadarrPagePanel(row,item,group,id=>{evidence.selectMedia(id);release.selectMedia(id);},fetchRead);
+    panels.push(radial);
+  }
+  panels.push(wanted,quality,queue,history,evidence,release);
+  row.append(notice);for(const p of panels)row.append(p.panel);
+  return clear;
+}
 async function renderActiveSources() {
   const result=await activeSourceRequest("list");
   if(result.state!=="listed") throw new Error("unavailable");
@@ -6337,7 +6377,7 @@ async function renderActiveSources() {
     const disable=document.createElement("button");
     disable.type="button";disable.textContent="Désactiver (retour au brouillon)";
     disable.addEventListener("click",async()=>{
-      button.disabled=true;disable.disabled=true;
+      button.disabled=true;disable.disabled=true;clearReview();
       try {
         const response=await activeSourceRequest("disable",item.id);
         if(response.state==="disabled"){await load();return;}
@@ -6345,7 +6385,8 @@ async function renderActiveSources() {
       } catch {output.textContent="Désactivation non confirmée.";}
       finally {button.disabled=false;disable.disabled=false;}
     });
-    row.append(label,button,disable,output,journal,journalStatus,journalRows,journalNext);rows.append(row);
+    row.append(label,button,disable,output,journal,journalStatus,journalRows,journalNext);
+    const clearReview=attachActiveReviewPanels(row,item);rows.append(row);
   }
   if(result.truncated){const notice=document.createElement("li");notice.textContent="Les 100 premières sources actives sont affichées.";rows.append(notice);}
 }

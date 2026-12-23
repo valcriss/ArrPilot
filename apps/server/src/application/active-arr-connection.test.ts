@@ -2,6 +2,7 @@ import { expect, test, vi } from "vitest";
 import { createWebSessionToken } from "@arrpilot/security";
 import {
   activeArrInput,
+  activeArrReviewInput,
   createActiveArrConnections,
 } from "./active-arr-connection.js";
 import { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
@@ -43,6 +44,8 @@ function fixture() {
   let version = "4.0.20.3014",
     refsAvailable = true;
   let commandBody: unknown = null;
+  const reviewBodies = new Map<string, unknown>();
+  const onRead = { callback: () => undefined as void };
   const paths: string[] = [];
   const connect: Options["connect"] = vi.fn(async () => ({
     peer: () => ({
@@ -59,8 +62,10 @@ function fixture() {
     async exchange(request: Parameters<Channel["exchange"]>[0]) {
       expect(request.method).toBe("GET");
       paths.push(request.path);
-      const content =
-        request.path === "/api/v3/command/9"
+      onRead.callback();
+      const content = reviewBodies.has(request.path)
+        ? reviewBodies.get(request.path)
+        : request.path === "/api/v3/command/9"
           ? commandBody
           : request.path.endsWith("/status")
             ? { appName: "Sonarr", version }
@@ -98,6 +103,8 @@ function fixture() {
     store,
     connect,
     paths,
+    reviewBodies,
+    onRead,
     setCommandBody: (body: unknown) => {
       commandBody = body;
     },
@@ -303,4 +310,153 @@ test("command observation reads only a bound owned receipt and never arbitrary n
   expect(
     activeArrInput.safeParse({ ...query, nativeCommandId: 99 }).success,
   ).toBe(false);
+});
+
+test("active native reviews require explicit current binding, never draft fallback or crossed source", async () => {
+  const f = fixture();
+  const binding = {
+    id: draftId,
+    kind: "sonarr" as const,
+    baseUrl,
+    revision: "a".repeat(64),
+  };
+  const q = {
+    action: "review",
+    draftId,
+    review: "wanted",
+    query: { source: draftId, mode: "missing", page: 1, monitored: true },
+  };
+  const run = (input: unknown) =>
+    f.activation(
+      "admin",
+      f.token.token,
+      "browser",
+      activeArrReviewInput.parse(input),
+      f.permission,
+    );
+  expect(
+    activeArrReviewInput.safeParse({
+      ...q,
+      query: { ...q.query, source: otherId },
+    }).success,
+  ).toBe(false);
+  expect(
+    activeArrReviewInput.safeParse({ ...q, review: "command" }).success,
+  ).toBe(false);
+  expect(activeArrInput.safeParse(q).success).toBe(false);
+  expect(await run(q)).toMatchObject({ state: "denied" });
+  expect(f.paths).toEqual([]);
+  expect(f.store.readPrivateArrDraftBinding).not.toHaveBeenCalled();
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  f.store.readActiveArrKey.mockImplementation(async () => Buffer.from(key));
+  const path =
+    "/api/v3/wanted/missing?page=1&pageSize=25&monitored=true&includeSeries=true";
+  f.reviewBodies.set(path, {
+    page: 1,
+    pageSize: 25,
+    totalRecords: 0,
+    records: [],
+  });
+  expect(await run(q)).toMatchObject({
+    state: "review",
+    result: { state: "observed", kind: "sonarr", totalRecords: 0, rows: [] },
+  });
+  expect(f.paths).toEqual(["/api/v3/system/status", path]);
+  f.paths.length = 0;
+  f.reviewBodies.set("/api/v3/qualityprofile", [
+    {
+      id: 1,
+      name: "HD",
+      cutoff: 5,
+      upgradeAllowed: true,
+      items: [
+        { id: 0, quality: { id: 5, name: "HD" }, allowed: true, items: [] },
+      ],
+    },
+  ]);
+  expect(
+    await run({
+      action: "review",
+      draftId,
+      review: "quality",
+      query: { source: draftId, profileId: 1 },
+    }),
+  ).toMatchObject({
+    state: "review",
+    result: {
+      state: "observed",
+      selected: { state: "observed", profile: { id: 1 } },
+    },
+  });
+  expect(f.paths).toEqual(["/api/v3/system/status", "/api/v3/qualityprofile"]);
+  f.paths.length = 0;
+  f.onRead.callback = () => {
+    if (f.paths.at(-1) === path)
+      f.store.readActiveArrBinding.mockResolvedValue({
+        ...binding,
+        revision: "b".repeat(64),
+      });
+  };
+  expect(await run(q)).not.toHaveProperty("result.rows");
+  expect(f.store.readPrivateArrDraftBinding).not.toHaveBeenCalled();
+  f.paths.length = 0;
+  f.store.readActiveArrBinding.mockResolvedValue(null);
+  expect(await run(q)).toMatchObject({ state: "denied" });
+  expect(f.paths).toEqual([]);
+});
+
+test("active review validation covers each exact read-only route, rejects arbitrary paths and source substitution", () => {
+  const target = {
+    kind: "episode",
+    seriesId: 8,
+    episodeId: 91,
+    seasonNumber: 1,
+    episodeNumber: 1,
+  };
+  const examples = [
+    ["quality", { source: draftId, target }],
+    ["queue", { source: draftId, page: 1 }],
+    ["history", { source: draftId, page: 1 }],
+    [
+      "media-evidence",
+      {
+        source: draftId,
+        kind: "sonarr",
+        nativeId: 8,
+        queuePage: 1,
+        historyPage: 1,
+      },
+    ],
+    ["releases", { source: draftId, target }],
+    ["radarr-page", { source: draftId, page: 1 }],
+  ] as const;
+  for (const [review, query] of examples) {
+    expect(
+      activeArrReviewInput.safeParse({
+        action: "review",
+        draftId,
+        review,
+        query,
+      }).success,
+      review,
+    ).toBe(true);
+    expect(
+      activeArrReviewInput.safeParse({
+        action: "review",
+        draftId,
+        review,
+        query: { ...query, path: "/api/v3/command" },
+      }).success,
+      review,
+    ).toBe(false);
+    expect(
+      activeArrReviewInput.safeParse({
+        action: "review",
+        draftId,
+        review,
+        query: { ...query, source: otherId },
+      }).success,
+      review,
+    ).toBe(false);
+  }
 });
