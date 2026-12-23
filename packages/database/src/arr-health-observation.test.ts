@@ -1,3 +1,4 @@
+import { maintainNotificationRetentionUnderLease } from "./local-notification-retention.js";
 import {
   claimCalendarObservationWindowUnderLease,
   recordCalendarObservationUnderLease,
@@ -2242,6 +2243,138 @@ test("security throttle evidence is bounded per factor/window and admin-only; ex
       readLocalSystemHealthUnderLease(f.file, "admin", digest)?.notifications
         ?.count,
     ).toBe(3);
+  } finally {
+    f.close();
+  }
+});
+
+test("calendar coverage cursors retire on activation replacement without replaying or erasing history", () => {
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    const w = calendarWindowsAt(f.now())[0]!;
+    const initial: CalendarNativeObservation = {
+      mediaKind: "movie",
+      nativeId: 12,
+      externalId: 321,
+      seriesId: null,
+      seasonNumber: null,
+      episodeNumber: null,
+      label: "Fixture movie",
+      airAt: null,
+      cinemaDate: w.from,
+      digitalDate: null,
+      physicalDate: null,
+      fileState: false,
+      finaleType: null,
+    };
+    expect(claimCalendarObservationWindowUnderLease(f.file, b, w)).toBe(true);
+    expect(
+      recordCalendarObservationUnderLease(f.file, b, w, f.now(), [initial]),
+    ).toBe("observed");
+    const replacement = randomUUID();
+    f.db
+      .prepare(
+        "UPDATE arr_instance_connections SET activation_id=? WHERE instance_id=?",
+      )
+      .run(replacement, f.source);
+    const next = bind(f.file, f.source)!;
+    expect(next.activationId).toBe(replacement);
+    expect(claimCalendarObservationWindowUnderLease(f.file, b, w)).toBe(false);
+    expect(claimCalendarObservationWindowUnderLease(f.file, next, w)).toBe(
+      true,
+    );
+    expect(claimCalendarObservationWindowUnderLease(f.file, next, w)).toBe(
+      false,
+    );
+    expect(
+      f.db.prepare("SELECT activation_id FROM arr_calendar_scan_state").all(),
+    ).toEqual([{ activation_id: replacement }]);
+    expect(
+      f.db.prepare("SELECT activation_id FROM arr_calendar_observations").all(),
+    ).toEqual([{ activation_id: b.activationId }]);
+    expect(
+      recordCalendarObservationUnderLease(f.file, next, w, f.now(), [
+        { ...initial, fileState: true },
+      ]),
+    ).toBe("observed");
+    expect(
+      f.db.prepare("SELECT count(*) AS n FROM arr_notification_events").get()
+        ?.n,
+    ).toBe(0);
+  } finally {
+    f.close();
+  }
+});
+
+test("independent notification retention prunes expired evidence and inactive cursors without requiring observations or deliveries", () => {
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    const w = calendarWindowsAt(f.now())[0]!;
+    const initial: CalendarNativeObservation = {
+      mediaKind: "movie",
+      nativeId: 12,
+      externalId: 321,
+      seriesId: null,
+      seasonNumber: null,
+      episodeNumber: null,
+      label: "Fixture movie",
+      airAt: null,
+      cinemaDate: w.from,
+      digitalDate: null,
+      physicalDate: null,
+      fileState: false,
+      finaleType: null,
+    };
+    expect(claimCalendarObservationWindowUnderLease(f.file, b, w)).toBe(true);
+    expect(
+      recordCalendarObservationUnderLease(f.file, b, w, f.now(), [initial]),
+    ).toBe("observed");
+    f.advance(5 * m);
+    const w2 = calendarWindowsAt(f.now())[0]!;
+    expect(claimCalendarObservationWindowUnderLease(f.file, b, w2)).toBe(true);
+    expect(
+      recordCalendarObservationUnderLease(f.file, b, w2, f.now(), [
+        { ...initial, fileState: true },
+      ]),
+    ).toBe("observed");
+    expect(
+      recordSecurityNotificationUnderLease(f.file, "web-password-throttled"),
+    ).toBe(true);
+    f.advance(15 * m);
+    expect(
+      recordSecurityNotificationUnderLease(f.file, "web-totp-throttled"),
+    ).toBe(true);
+    expect(maintainNotificationRetentionUnderLease(f.file)).toBe(0);
+    f.advance(366 * 86400000 - 15 * m);
+    // Strict boundary: exactly 366 days old is still allowed.
+    expect(maintainNotificationRetentionUnderLease(f.file)).toBe(0);
+    f.advance(1);
+    expect(maintainNotificationRetentionUnderLease(f.file)).toBe(3);
+    expect(
+      f.db
+        .prepare("SELECT count(*) AS n FROM arr_calendar_notification_details")
+        .get()?.n,
+    ).toBe(0);
+    expect(
+      f.db.prepare("SELECT code FROM arr_security_notifications").all(),
+    ).toEqual([{ code: "web-totp-throttled" }]);
+    expect(
+      f.db.prepare("SELECT activation_id FROM arr_calendar_scan_state").all(),
+    ).toEqual([{ activation_id: b.activationId }]);
+    f.db
+      .prepare("DELETE FROM arr_instance_connections WHERE instance_id=?")
+      .run(f.source);
+    expect(maintainNotificationRetentionUnderLease(f.file)).toBe(1);
+    expect(maintainNotificationRetentionUnderLease(f.file)).toBe(0);
+    expect(f.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    // No expired evidence: no WAL write is attempted on a clean offline DB.
+    f.db.exec("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE");
+    expect(f.db.prepare("PRAGMA journal_mode").get()?.journal_mode).toBe(
+      "delete",
+    );
+    expect(maintainNotificationRetentionUnderLease(f.file)).toBe(0);
   } finally {
     f.close();
   }

@@ -236,6 +236,8 @@ export async function runLocalPreviewServe(
       let healthMonitor: ReturnType<typeof startSchedulerLoop> | undefined;
       let calendarMonitor: ReturnType<typeof startSchedulerLoop> | undefined;
       let backupLoop: ReturnType<typeof startSchedulerLoop> | undefined;
+      let notificationRetentionLoop:
+        ReturnType<typeof startSchedulerLoop> | undefined;
       let notificationDeliveryLoop:
         ReturnType<typeof startSchedulerLoop> | undefined;
       let backupState:
@@ -311,6 +313,19 @@ export async function runLocalPreviewServe(
             );
           if (signal?.aborted) return 0;
           const consent = runtime?.pending ?? privateMcpConsent;
+          const maintainRetention = async (control?: AbortSignal) => {
+            if (signal?.aborted || control?.aborted) return;
+            if ((await lease.maintainNotificationRetention()) === null)
+              throw Error("NOTIFICATION_RETENTION_UNAVAILABLE");
+          };
+          // Retention is local maintenance, not an opt-in Arr read or send.
+          // Retry in the serialized loop even if optional collectors are off.
+          await maintainRetention().catch(() => undefined);
+          notificationRetentionLoop = startSchedulerLoop(
+            maintainRetention,
+            60000,
+          );
+
           if (healthEnabled && approval) {
             const collect = createActiveArrHealthCollector({
               checkUpdates,
@@ -563,6 +578,7 @@ export async function runLocalPreviewServe(
             calendarMonitor?.close(),
             backupLoop?.close(),
             notificationDeliveryLoop?.close(),
+            notificationRetentionLoop?.close(),
           ]);
         }
       } finally {

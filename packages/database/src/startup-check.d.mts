@@ -527,6 +527,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         digest: Uint8Array,
         result: import("./local-notification-delivery-types.js").DeliveryResult,
       ) => Promise<boolean>;
+      readonly maintainNotificationRetention: () => Promise<number | null>;
       readonly recordSecurityNotification: (
         code: import("./local-notification-types.js").SecurityNotificationCode,
       ) => Promise<boolean>;

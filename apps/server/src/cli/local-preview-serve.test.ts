@@ -10,6 +10,7 @@ const service = vi.hoisted(() => ({
   login: vi.fn(),
   resolve: vi.fn(),
   release: vi.fn(),
+  retention: vi.fn(),
   close: vi.fn(),
   begin: vi.fn(),
   cancel: vi.fn(),
@@ -42,6 +43,7 @@ beforeEach(() => {
   service.acquire.mockResolvedValue({
     status: "verified",
     release: service.release,
+    maintainNotificationRetention: service.retention.mockResolvedValue(0),
     readWebSession: vi.fn(),
   });
   service.login.mockReturnValue({
@@ -129,6 +131,7 @@ test("accepts only sessions issued by its own authenticated preview and releases
   }
   expect(service.close).toHaveBeenCalledOnce();
   expect(service.release).toHaveBeenCalledOnce();
+  expect(service.retention).toHaveBeenCalledOnce();
   expect(io.stderr).not.toHaveBeenCalled();
 });
 

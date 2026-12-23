@@ -1505,7 +1505,13 @@ la saison complète et l'expiration de règles restent des travaux distincts.
 
 L'historique interne conserve le libellé et les identifiants natifs
 strictement nécessaires, liés à la source et à son activation exacte,
-avec rétention maximale 366 jours. Le filtre de droit est vérifié à la
+avec rétention de 366 jours. La maintenance SQLite s’exécute au démarrage
+et chaque minute même lorsque les collecteurs et la diffusion sont
+désactivés ; elle ne sollicite aucune instance Arr, ne crée aucune
+notification et ne réalise aucune écriture si rien n’est expiré. Les
+curseurs des anciennes activations sont retirés sans effacer l’historique
+récemment observé ; le curseur actif reste protégé contre le rejeu.
+Le filtre de droit est vérifié à la
 consultation et au marquage : une révocation ou une nouvelle activation
 ne divulgue pas l'historique de l'ancienne. `get_notifications` inclut les
 événements calendrier et `get_calendar_changes` présente les changements

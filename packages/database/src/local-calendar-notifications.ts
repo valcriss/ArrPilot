@@ -7,6 +7,7 @@ import {
 import { currentHealthCollectorBinding } from "./arr-health-observation.js";
 import type { HealthCollectorBinding } from "./arr-health-types.js";
 import { pruneLocalNotifications } from "./local-notifications.js";
+import { retireCalendarScanBindings } from "./local-notification-retention.js";
 import {
   calendarWindowsAt,
   calendarPollMs,
@@ -137,6 +138,7 @@ export function claimCalendarObservationWindowUnderLease(
   if (!validBinding(b) || !validWindow(w, now)) return false;
   return write(file, (db) => {
     if (!currentHealthCollectorBinding(db, b)) return false;
+    retireCalendarScanBindings(db, b.sourceId, b.activationId);
     return (
       db
         .prepare(
