@@ -345,11 +345,15 @@ test("episode monitoring OAuth consent is source-specific and explicitly separat
     await expect(
       page.getByRole("checkbox", { name: demo.sources[0] }),
     ).toHaveCount(0);
-    await page.getByRole("checkbox", { name: demo.sources[1] }).check();
     const approve = page.getByRole("button", {
-      name: "Autoriser",
+      name: "Autoriser les sources choisies",
       exact: true,
     });
+    await expect(approve).toBeDisabled();
+    await expect(
+      page.getByRole("checkbox", { name: demo.sources[1] }),
+    ).not.toBeChecked();
+    await page.getByRole("checkbox", { name: demo.sources[1] }).check();
     await expect(approve).toBeDisabled();
     await expect(
       page.getByRole("checkbox", {
@@ -380,6 +384,10 @@ test("episode monitoring OAuth consent is source-specific and explicitly separat
       sources: [demo.sources[1]],
       seriesMonitor: true,
     });
+    await expect(
+      page.getByText("Autorisation enregistrée.", { exact: false }),
+    ).toBeVisible();
+    expect((await page.request.get(demo.url + path)).status()).toBe(404);
     expect(
       await page.evaluate(
         () =>
