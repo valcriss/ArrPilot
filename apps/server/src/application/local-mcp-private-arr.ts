@@ -871,7 +871,17 @@ export function createLocalMcpApprovedCataloguePage(
         activeScopes.add(actor);
         try {
           const output = privateWantedOutput.safeParse(
-            await inspect.inspectWanted(actor, query.data, permission),
+            await inspect.inspectWanted(actor, query.data, {
+              ...permission,
+              ...(query.data.targetedSearch
+                ? {
+                    selectionScope: scopeFor(auth),
+                    ...(auth.scopes.includes("preferences:read")
+                      ? { planPreferences: true as const }
+                      : {}),
+                  }
+                : {}),
+            }),
           );
           return output.success &&
             matchesPrivateWantedPage(output.data, query.data)

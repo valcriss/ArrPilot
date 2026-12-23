@@ -1,12 +1,19 @@
 import { privateQualityProfileInput } from "./private-arr-quality-profile.js";
 import {
   privateWantedInput,
+  privateWantedOutput,
+  wantedQueueCoverage,
   attachPrivateWantedTriage,
   attachPrivateWantedSourceSummary,
   attachPrivateWantedSelection,
   otherWantedSourceBuckets,
   type PrivateWantedOutput,
 } from "./private-arr-wanted.js";
+import {
+  createTargetedSearchPlans,
+  wantedTargetKey,
+  type SearchPersonalExclusion,
+} from "./private-targeted-search-plan.js";
 import { createPreparedDuplicateReader } from "./private-arr-release-duplicate.js";
 import {
   acquirePrivateReleaseSearch,
@@ -89,11 +96,21 @@ type Store = Pick<
     { status: "verified" }
   >,
   "readPrivateArrDraftBinding" | "readApprovedArrDraftKey"
->;
+> &
+  Partial<
+    Pick<
+      Extract<
+        Awaited<ReturnType<typeof acquireStartupDatabase>>,
+        { status: "verified" }
+      >,
+      "runArrCommandLedger" | "runPersonalMediaPreference"
+    >
+  >;
 
 type Permission = Readonly<{
   signal: AbortSignal;
   selectionScope?: string;
+  planPreferences?: true;
   stillSignedIn: () => Promise<boolean>;
 }>;
 
@@ -216,6 +233,7 @@ export function createPrivateArrDraftInspection(
   const withDraft = createPrivateRead(options);
   const proofKey = randomBytes(32);
   const releasePages = createPrivateReleasePages();
+  const targetedSearchPlans = createTargetedSearchPlans();
   const queueComparison = createQueueComparison(
     optionsForPagedCatalogue.queueComparisonClock,
   );
@@ -1161,13 +1179,17 @@ export function createPrivateArrDraftInspection(
     permission: Permission,
   ) {
     const query = privateWantedInput.safeParse(request);
-    if (contract !== "private-web" || !query.success)
+    if (
+      contract !== "private-web" ||
+      !query.success ||
+      (query.data.targetedSearch && !permission.selectionScope)
+    )
       return { state: "not-approved" } as const;
     const result = await withDraft(
       actor,
       query.data.source,
       permission,
-      async (read, input, permit) => {
+      async (read, input, permit, revision) => {
         const status = await createVerifiedArrStatus(read)(input, permit);
         if (status.state !== "reachable") return null;
         const wanted = await createVerifiedPrivateWantedReader(read)(
@@ -1177,8 +1199,8 @@ export function createPrivateArrDraftInspection(
         );
         if (wanted.state !== "observed") return null;
         let output: PrivateWantedOutput = wanted;
+        let queueRaw: unknown;
         if (query.data.triage === true) {
-          let queueRaw: unknown;
           const queue = await createVerifiedPrivateQueueReader(read)(
             input,
             permit,
@@ -1210,6 +1232,93 @@ export function createPrivateArrDraftInspection(
         }
         if (query.data.selection !== undefined && output.state === "observed")
           output = attachPrivateWantedSelection(output, query.data.selection);
+        if (
+          query.data.targetedSearch !== undefined &&
+          output.state === "observed" &&
+          query.data.selection
+        ) {
+          const targets = query.data.selection;
+          // The local journal probe is read-only and owner-only; it never
+          // substitutes for the atomic no-duplicate check at dispatch.
+          const journal = await options.store.runArrCommandLedger?.(
+            actor,
+            "preflight",
+            { sourceId: query.data.source, targets },
+          );
+          if (!(await permit.canContinue())) return null;
+          const conflicts =
+            journal?.state === "preflight" &&
+            journal.entries.length === targets.length &&
+            journal.entries.every(
+              (entry, i) =>
+                wantedTargetKey(entry.target) ===
+                  wantedTargetKey(targets[i]!) &&
+                ["own-unresolved", "none-observed"].includes(entry.conflict),
+            )
+              ? journal.entries.map((entry) => entry.conflict)
+              : targets.map(() => "unavailable" as const);
+          // Only visible exact Wanted identities; separate preference consent
+          // is required for MCP, and ordinary library:read reveals nothing.
+          const exclusions: SearchPersonalExclusion[] = targets.map(
+            () => "not-checked",
+          );
+          if (permission.planPreferences === true) {
+            const visible =
+              output.selectionPreview?.items.flatMap((entry, i) =>
+                entry.state === "reviewed"
+                  ? [{ target: entry.target, index: i }]
+                  : [],
+              ) ?? [];
+            if (visible.length) {
+              const preferences =
+                await options.store.runPersonalMediaPreference?.(
+                  actor,
+                  "page",
+                  {
+                    source: query.data.source,
+                    revision,
+                    targets: visible.map((v) => v.target),
+                  },
+                );
+              if (!(await permit.canContinue())) return null;
+              const valid =
+                preferences?.state === "page" &&
+                preferences.entries.length === visible.length &&
+                preferences.entries.every(
+                  (e, i) =>
+                    wantedTargetKey(e.target) ===
+                      wantedTargetKey(visible[i]!.target) &&
+                    ["none", "ignored", "deferred"].includes(
+                      e.effectiveExclusion,
+                    ),
+                );
+              visible.forEach((v, i) => {
+                exclusions[v.index] = valid
+                  ? preferences.entries[i]!.effectiveExclusion
+                  : "unavailable";
+              });
+            }
+          }
+          const plan = targetedSearchPlans(
+            {
+              actor,
+              scope: permission.selectionScope!,
+              source: query.data.source,
+              revision,
+            },
+            output,
+            wantedQueueCoverage(output, queueRaw),
+            conflicts,
+            query.data.targetedSearch,
+            exclusions,
+          );
+          const checked = privateWantedOutput.safeParse({
+            ...output,
+            targetedSearchPlan: plan,
+          });
+          if (!checked.success || !(await permit.canContinue())) return null;
+          output = checked.data;
+        }
         return output.state === "observed" ? output : null;
       },
     );

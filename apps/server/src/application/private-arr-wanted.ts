@@ -1,5 +1,11 @@
 import { z } from "zod";
 import {
+  targetedSearchRequest,
+  targetedSearchPlan,
+  validTargetedSearchPlan,
+  type SearchQueueCoverage,
+} from "./private-targeted-search-plan.js";
+import {
   privateQueueOutput,
   privateQueuePageSize,
 } from "./private-arr-queue.js";
@@ -50,8 +56,16 @@ export const privateWantedInput = z
     triage: z.literal(true).optional(),
     sourceTotals: z.literal(true).optional(),
     selection: privateWantedSelection.optional(),
+    targetedSearch: targetedSearchRequest.optional(),
   })
-  .refine((value) => value.selection === undefined || value.triage === true);
+  .refine(
+    (value) =>
+      (value.selection === undefined || value.triage === true) &&
+      (value.targetedSearch === undefined ||
+        (value.selection !== undefined &&
+          value.triage === true &&
+          value.sourceTotals === undefined)),
+  );
 export type PrivateWantedInput = z.infer<typeof privateWantedInput>;
 const media = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -190,6 +204,7 @@ export const privateWantedOutput = z
       triage: wantedTriage.optional(),
       sourceSummary: sourceSummary.optional(),
       selectionPreview: wantedSelectionPreview.optional(),
+      targetedSearchPlan: targetedSearchPlan.optional(),
       diskEvidence: z.literal("not-checked"),
       actionability: z.literal("not-established"),
     }),
@@ -241,7 +256,9 @@ export const privateWantedOutput = z
         value.triage,
       ) &&
       validSourceSummary(value) &&
-      validSelectionPreview(value.rows, value.triage, value.selectionPreview)
+      validSelectionPreview(value.rows, value.triage, value.selectionPreview) &&
+      (value.targetedSearchPlan === undefined ||
+        validTargetedSearchPlan(value, value.targetedSearchPlan))
     );
   });
 export type PrivateWantedOutput = z.infer<typeof privateWantedOutput>;
@@ -427,6 +444,51 @@ const queueIdentityPage = z.object({
     )
     .max(privateQueuePageSize),
 });
+/** Completeness of this one native observation only; not a transfer guarantee. */
+export function wantedQueueCoverage(
+  wanted: PrivateWantedOutput,
+  queueRaw: unknown,
+): SearchQueueCoverage {
+  if (
+    wanted.state !== "observed" ||
+    !wanted.triage ||
+    wanted.triage.queueTotalRecords === null
+  )
+    return "unavailable";
+  if (wanted.triage.queueTotalRecords !== wanted.triage.queueRowsObserved)
+    return "partial";
+  const raw = queueIdentityPage
+    .extend({
+      records: z
+        .array(
+          z.object({
+            id,
+            movieId: id.nullish(),
+            seriesId: id.nullish(),
+            episodeId: id.nullish(),
+          }),
+        )
+        .max(privateQueuePageSize),
+    })
+    .safeParse(queueRaw);
+  if (
+    !raw.success ||
+    raw.data.totalRecords !== wanted.triage.queueTotalRecords ||
+    raw.data.records.length !== wanted.triage.queueRowsObserved
+  )
+    return "ambiguous";
+  return raw.data.records.every((record) =>
+    wanted.kind === "radarr"
+      ? record.movieId != null &&
+        record.seriesId == null &&
+        record.episodeId == null
+      : record.movieId == null &&
+        record.seriesId != null &&
+        record.episodeId != null,
+  )
+    ? "complete-identities"
+    : "ambiguous";
+}
 /** Positive queue identity evidence from a bounded first page. No match is
  * never proof of absence. Do not copy queue titles, raw transfer IDs or paths.
  * A series-only record is ambiguous, not an episode match. */
@@ -673,6 +735,19 @@ export function matchesPrivateWantedPage(
       (value.sourceSummary !== undefined) === (request.sourceTotals === true) &&
       (value.selectionPreview !== undefined) ===
         (request.selection !== undefined) &&
+      (value.targetedSearchPlan !== undefined) ===
+        (request.targetedSearch !== undefined) &&
+      (!request.targetedSearch ||
+        (request.targetedSearch.stage === "prepare"
+          ? ["prepared", "blocked"].includes(
+              value.targetedSearchPlan?.state ?? "",
+            )
+          : ["confirmed-preview", "changed", "expired"].includes(
+              value.targetedSearchPlan?.state ?? "",
+            ) &&
+            (value.targetedSearchPlan?.state !== "confirmed-preview" ||
+              value.targetedSearchPlan.preparationRef ===
+                request.targetedSearch.preparationRef))) &&
       (!request.selection ||
         (value.selectionPreview?.items.length === request.selection.length &&
           value.selectionPreview.items.every(

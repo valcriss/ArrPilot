@@ -80,12 +80,36 @@ export function parseCommandLedgerRequest(action, actor, value) {
         "nativeCommandId",
         "after",
         "summaryDays",
+        "targets",
       ],
     ) ||
     !validId(value.sourceId)
   )
     return null;
   const sourceId = value.sourceId;
+  if (action === "preflight") {
+    if (
+      !shape(value, ["sourceId", "targets"]) ||
+      !Array.isArray(value.targets) ||
+      value.targets.length < 1 ||
+      value.targets.length > 25
+    )
+      return null;
+    const targets = value.targets.map(targetOf);
+    if (targets.some((target) => target === null)) return null;
+    if (
+      new Set(
+        targets.map(
+          (target) =>
+            target.kind +
+            ":" +
+            (target.kind === "film" ? target.movieId : target.episodeId),
+        ),
+      ).size !== targets.length
+    )
+      return null;
+    return { action, actor, sourceId, targets };
+  }
   if (action === "list") {
     if (
       !shape(value, ["sourceId"], ["after", "operation", "summaryDays"]) ||
@@ -704,13 +728,46 @@ function mutate(db, q) {
   }
   return { state: "invalid" };
 }
+/** Advisory owner-only lookup. A no-match result never replaces the atomic
+ * cross-owner conflict check in reserve. No receipt or command is created. */
+function preflight(db, q, permission) {
+  if (
+    q.targets.some(
+      (target) =>
+        permission.kind !== (target.kind === "film" ? "radarr" : "sonarr"),
+    )
+  ) {
+    return { state: "invalid-target" };
+  }
+  const lookup = db.prepare(
+    `SELECT 1 FROM arr_command_intents WHERE creator_id=? AND instance_id=?
+      AND target_kind=? AND item_id=?
+      AND state IN ('reserved','dispatching','accepted','outcome-unknown') LIMIT 1`,
+  );
+  return {
+    state: "preflight",
+    entries: q.targets.map((target) => ({
+      target,
+      conflict: lookup.get(
+        q.actor,
+        q.sourceId,
+        target.kind,
+        target.kind === "film" ? target.movieId : target.episodeId,
+      )
+        ? "own-unresolved"
+        : "none-observed",
+    })),
+  };
+}
 export function runCommandLedgerUnderLease(file, request) {
   if (!request) return { state: "invalid" };
-  if (request.action === "read" || request.action === "list")
+  if (["read", "list", "preflight"].includes(request.action))
     return dbRead(file, (db) => {
       const permission = allowed(db, request.actor, request.sourceId, false);
       if (!permission) return hidden;
       if (request.action === "list") return list(db, request, permission);
+      if (request.action === "preflight")
+        return preflight(db, request, permission);
       const row = get(db, request.operationId);
       return owns(row, request) &&
         permission.kind === (row.target_kind === "film" ? "radarr" : "sonarr")

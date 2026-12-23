@@ -4947,3 +4947,256 @@ test("native quality review does not read a missing or shared file", async () =>
     f.paths.some((p) => p.includes("file/") || p.includes("/release")),
   ).toBe(false);
 });
+
+test("targeted search preparation and confirmation re-read exact source, never contact search or command paths", async () => {
+  for (const kind of ["sonarr", "radarr"] as const) {
+    const f = fixture(kind);
+    const target =
+      kind === "radarr"
+        ? { kind: "film" as const, movieId: 8, tmdbId: 401 }
+        : {
+            kind: "episode" as const,
+            seriesId: 8,
+            episodeId: 9,
+            seasonNumber: 1,
+            episodeNumber: 2,
+          };
+    const row =
+      kind === "radarr"
+        ? {
+            id: 8,
+            title: "Test film",
+            tmdbId: 401,
+            monitored: true,
+            hasFile: false,
+            isAvailable: true,
+            qualityProfileId: 7,
+          }
+        : {
+            id: 9,
+            title: "Episode",
+            seriesId: 8,
+            seasonNumber: 1,
+            episodeNumber: 2,
+            monitored: true,
+            hasFile: false,
+            airDateUtc: "2025-01-01T00:00:00Z",
+            series: {
+              id: 8,
+              title: "Series",
+              monitored: true,
+              qualityProfileId: 7,
+            },
+          };
+    f.wanted.totalRecords = 1;
+    f.wanted.records = [row];
+    f.queue.totalRecords = 0;
+    f.queue.records = [];
+    const lookup = vi.fn(async () => ({
+      state: "preflight" as const,
+      entries: [{ target, conflict: "none-observed" as const }],
+    }));
+    const inspect = createPrivateArrDraftInspection(
+      {
+        ...f.options,
+        store: { ...f.options.store, runArrCommandLedger: lookup },
+      },
+      "private-web",
+    );
+    const q = {
+      source: draftId,
+      mode: "missing",
+      monitored: true,
+      page: 1,
+      triage: true,
+      selection: [target],
+      targetedSearch: { stage: "prepare" },
+    };
+    const permission = { ...f.permission, selectionScope: "session" };
+    expect(await inspect.inspectWanted("admin", q, f.permission)).toEqual({
+      state: "not-approved",
+    });
+    expect(f.paths).toHaveLength(0);
+    const p = await inspect.inspectWanted("admin", q, permission);
+    expect(p).toMatchObject({
+      state: "observed",
+      targetedSearchPlan: {
+        state: "prepared",
+        nativeCommand: kind === "radarr" ? "MoviesSearch" : "EpisodeSearch",
+        execution: "not-authorized",
+      },
+    });
+    if (p.state !== "observed" || p.targetedSearchPlan?.state !== "prepared")
+      throw Error("no plan");
+    const c = {
+      ...q,
+      targetedSearch: {
+        stage: "confirm",
+        preparationRef: p.targetedSearchPlan.preparationRef,
+      },
+    };
+    expect(
+      await inspect.inspectWanted("admin", c, {
+        ...permission,
+        selectionScope: "other",
+      }),
+    ).toMatchObject({ targetedSearchPlan: { state: "expired" } });
+    expect(await inspect.inspectWanted("admin", c, permission)).toMatchObject({
+      targetedSearchPlan: {
+        state: "confirmed-preview",
+        execution: "not-authorized",
+      },
+    });
+    expect(lookup).toHaveBeenCalledWith("admin", "preflight", {
+      sourceId: draftId,
+      targets: [target],
+    });
+    expect(
+      f.paths.every((path) =>
+        /system\/status|wanted\/missing|queue\?/.test(path),
+      ),
+    ).toBe(true);
+    f.queue.records = [
+      {
+        id: 21,
+        ...(kind === "radarr" ? { movieId: 8 } : { seriesId: 8, episodeId: 9 }),
+        status: "downloading",
+      },
+    ];
+    f.queue.totalRecords = 1;
+    expect(await inspect.inspectWanted("admin", c, permission)).toMatchObject({
+      targetedSearchPlan: {
+        state: "changed",
+        items: [{ reasons: expect.arrayContaining(["queue-link"]) }],
+      },
+    });
+    f.mutate();
+    expect(
+      await inspect.inspectWanted("admin", c, permission),
+    ).not.toHaveProperty("targetedSearchPlan.preparationRef");
+  }
+});
+
+test("MCP targeted preparation consults effective exclusions only under separate preference consent", async () => {
+  const f = fixture("radarr"),
+    target = { kind: "film" as const, movieId: 8, tmdbId: 401 };
+  f.wanted.totalRecords = 1;
+  f.wanted.records = [
+    {
+      id: 8,
+      title: "Test",
+      tmdbId: 401,
+      monitored: true,
+      hasFile: false,
+      isAvailable: true,
+      qualityProfileId: 7,
+    },
+  ];
+  f.queue.totalRecords = 0;
+  f.queue.records = [];
+  const journal = vi.fn(async () => ({
+    state: "preflight" as const,
+    entries: [{ target, conflict: "none-observed" as const }],
+  }));
+  const prefs = vi.fn(async () => ({
+    state: "page" as const,
+    entries: [
+      {
+        target,
+        priority: "normal" as const,
+        exclusion: "ignored" as const,
+        effectiveExclusion: "ignored" as const,
+        expired: false,
+      },
+    ],
+  }));
+  let auth = {
+    token: "library-only",
+    clientId: "test-client",
+    scopes: ["library:read"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    resource: new URL("http://127.0.0.1:8081/mcp"),
+    extra: { accountId: "admin", consentId: "targeted-plan-library" },
+  };
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    {
+      ...f.options,
+      store: {
+        ...f.options.store,
+        runArrCommandLedger: journal,
+        runPersonalMediaPreference: prefs,
+      },
+    },
+    [draftId],
+    async () => auth,
+  );
+  const input = {
+    source: draftId,
+    mode: "missing",
+    page: 1,
+    monitored: true,
+    triage: true,
+    selection: [target],
+    targetedSearch: { stage: "prepare" },
+  };
+  const read = () =>
+    catalogue.readPage.readWanted(auth, input, f.permission.signal);
+  try {
+    expect(await read()).toBeNull();
+    expect(f.paths).toHaveLength(0);
+    const grant = {
+      id: auth.extra.consentId,
+      clientId: auth.clientId,
+      accountId: "admin",
+      sources: [draftId],
+      stillSignedIn: async () => true,
+    };
+    expect(await catalogue.consent.activate(grant)).toBe(true);
+    expect(await read()).toMatchObject({
+      targetedSearchPlan: {
+        state: "prepared",
+        personalExclusions: "not-checked",
+        items: [{ personalExclusion: "not-checked" }],
+      },
+    });
+    expect(prefs).not.toHaveBeenCalled();
+    const before = f.paths.length;
+    auth = { ...auth, scopes: ["library:read", "preferences:read"] };
+    expect(await read()).toBeNull();
+    expect(f.paths).toHaveLength(before);
+    expect(prefs).not.toHaveBeenCalled();
+    auth = {
+      ...auth,
+      token: "separate-preferences",
+      extra: { ...auth.extra, consentId: "targeted-plan-preferences" },
+    };
+    expect(
+      await catalogue.consent.activate({
+        ...grant,
+        id: auth.extra.consentId,
+        preferencesRead: true,
+      }),
+    ).toBe(true);
+    expect(await read()).toMatchObject({
+      targetedSearchPlan: {
+        state: "blocked",
+        personalExclusions: "owner-observed",
+        items: [
+          { personalExclusion: "ignored", reasons: ["personal-excluded"] },
+        ],
+      },
+    });
+    expect(prefs).toHaveBeenCalledTimes(1);
+    expect(prefs).toHaveBeenCalledWith(
+      "admin",
+      "page",
+      expect.objectContaining({ source: draftId, targets: [target] }),
+    );
+    const prior = f.paths.length;
+    catalogue.consent.revokeSource("admin", auth.extra.consentId, draftId);
+    expect(await read()).toBeNull();
+    expect(f.paths).toHaveLength(prior);
+  } finally {
+    catalogue.consent.close();
+  }
+});

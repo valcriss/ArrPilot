@@ -863,3 +863,39 @@ est techniquement possible. En Web actif, l'exclusion personnelle est
 rappelée si elle est connue. La sélection est une préparation consultative,
 pas une autorisation d'exécution ou un reçu de commande. Aucune recherche
 interactive, automatique, commande native ou écriture n'est déclenchée.
+
+### Explicit targeted missing search plan (no dispatch)
+
+After selecting exact current-page Wanted identities, Web and MCP can request
+`targetedSearch: {stage:"prepare"}` with `triage:true` and the explicit
+`selection` (1–25 items). Do not combine with source totals. The plan describes
+`MoviesSearch` or `EpisodeSearch` according to the verified native source;
+it never sends either command, runs an interactive indexer search, changes
+monitoring, or selects a native release.
+
+Each selected item is reviewed against freshly read Wanted and queue data:
+missing and monitored, eligible known metadata, known assigned profile,
+exact identity, no matching transfer on a complete bounded queue observation
+(with identities mapped), and no known native search within the last 24 hours.
+An unknown last-search date remains unknown. Partial or ambiguous queue
+identity, missing item, changed or insufficient metadata, existing file,
+visible own unresolved command, or unavailable journal blocks the plan.
+The SQLite probe returns only the current authenticated owner's own unresolved
+intent status, without exposing other owners, receipts, or native IDs from
+their operations; no match is not global conflict clearance.
+
+When every item passes the advisory checks the response supplies a five-minute
+process-local `preparationRef`. Only after explicit user confirmation request
+`targetedSearch:{stage:"confirm",preparationRef:...}` with the same ordered
+selection, mode, page, source and session. A fresh comparison catches changed
+identity/profile/queue coverage/count/search timestamp and own journal conflicts;
+wrong scope, expiry or revision changes block the previous reference. A
+`confirmed-preview` is an ephemeral review receipt only, not a local
+command intent, permission to execute, or proof of transfer absence. Effective personal exclusions are checked for visible identities when a current
+Web session or separate MCP `preferences:read` grant authorizes that check.
+An ignored/deferred item or an unavailable authorized preference read blocks
+preparation; a library-only grant reveals no preference data and explicitly
+reports not checked. No reasons or private preference text are returned. Global
+conflicts, any unverified exclusions, write authorization and atomic admission
+must still be checked in a future dispatch path. The current surface never
+dispatches; disabled drafts cannot pass the active journal check.

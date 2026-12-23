@@ -720,3 +720,77 @@ test("owner-only journal operation filter and rolling creation-cohort statistics
     5,
   );
 });
+
+test("owner-only command preflight is exact, bounded, and never reserves or exposes another owner's records", async (t) => {
+  const { file, db } = await fixture(t);
+  const lease = await leaseFor(t, file);
+  const run = command(lease);
+  const target2 = { kind: "film", movieId: 9, tmdbId: 402 };
+  const query = { sourceId: "films", targets: [movie, target2] };
+  const no = (target) => ({ target, conflict: "none-observed" });
+  assert.deepEqual(await run("preflight", query), {
+    state: "preflight",
+    entries: [no(movie), no(target2)],
+  });
+  assert.equal(
+    db.prepare("SELECT count(*) AS n FROM arr_command_intents").get().n,
+    0,
+  );
+  const q = intent();
+  assert.equal((await run("reserve", q)).state, "recorded");
+  assert.deepEqual(await run("preflight", query), {
+    state: "preflight",
+    entries: [{ target: movie, conflict: "own-unresolved" }, no(target2)],
+  });
+  assert.deepEqual(await command(lease, "member")("preflight", query), {
+    state: "preflight",
+    entries: [no(movie), no(target2)],
+  });
+  assert.deepEqual(await command(lease, "reader")("preflight", query), {
+    state: "preflight",
+    entries: [no(movie), no(target2)],
+  });
+  assert.deepEqual(
+    await run("preflight", {
+      ...query,
+      targets: [movie, { ...movie, tmdbId: 999 }],
+    }),
+    { state: "invalid" },
+  );
+  assert.deepEqual(await run("preflight", { ...query, targets: [episode] }), {
+    state: "invalid-target",
+  });
+  assert.deepEqual(
+    await run("preflight", {
+      ...query,
+      targets: Array.from({ length: 26 }, (_, i) => ({
+        ...movie,
+        movieId: i + 1,
+      })),
+    }),
+    { state: "invalid" },
+  );
+  assert.deepEqual(
+    await run("preflight", {
+      ...query,
+      targets: [movie],
+      rawCommand: "ignored",
+    }),
+    { state: "invalid" },
+  );
+  assert.deepEqual(await run("preflight", { ...query, sourceId: "disabled" }), {
+    state: "not-visible",
+  });
+  assert.deepEqual(await command(lease, "inactive")("preflight", query), {
+    state: "not-visible",
+  });
+  assert.equal((await run("cancel", key(q))).state, "recorded");
+  assert.deepEqual(await run("preflight", query), {
+    state: "preflight",
+    entries: [no(movie), no(target2)],
+  });
+  assert.equal(
+    db.prepare("SELECT count(*) AS n FROM arr_command_intents").get().n,
+    1,
+  );
+});

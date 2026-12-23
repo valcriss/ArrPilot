@@ -751,3 +751,13 @@ An explicit `selection` of 1–25 exact native items, with `triage: true`,
 re-observes the selected identities on the current wanted page and first queue
 page. Missing or moved identities are not substituted. The review does not
 grant execution or make a searchability claim, and invokes no search.
+
+The targeted-search review verifies selected Wanted identifiers and bounded
+native queue coverage in the existing GET-only relay. The packaged proof
+checks both Sonarr and Radarr: disabled draft plans are blocked with the
+journal unavailable, unknown confirmation references expire, and active
+plans observe the current owner's persisted synthetic unresolved command
+without contacting native command or search endpoints. Positive preparation,
+fresh confirmation, scope expiry and changed evidence are covered by
+fixture-level application tests and the Web browser journey. No native
+search command, monitoring change, or download is submitted by this feature.

@@ -3219,7 +3219,7 @@ export function createLocalWebLoginRoutes(
           )(session.userId, input.value, {
             signal: stop.signal,
             stillSignedIn,
-            ...(isQueue ? { selectionScope: csrf } : {}),
+            ...(isQueue || isWanted ? { selectionScope: csrf } : {}),
           });
           if (response.destroyed || stop.signal.aborted) return;
           if (!(await stillSignedIn())) return reply(response, 403);

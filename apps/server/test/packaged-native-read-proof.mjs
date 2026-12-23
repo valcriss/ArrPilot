@@ -1284,6 +1284,67 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             kind +
             " through Web/MCP, missing identity not substituted, no execution or search.\n",
         );
+        const planInput = {
+          ...triageInput,
+          selection: [target],
+          targetedSearch: { stage: "prepare" },
+        };
+        const beforePlan = source.hits.length,
+          beforePlanSearch = feed.stats().searches;
+        const webPlanResponse = await fetch(draftPath + "/private-wanted", {
+          cookie,
+          csrf: list.csrf,
+          json: planInput,
+        });
+        assert.equal(webPlanResponse.status, 200);
+        const webPlan = (await webPlanResponse.json()).targetedSearchPlan;
+        const mcpPlan = await client.callTool({
+          name: "read_local_arr_wanted_page",
+          arguments: planInput,
+        });
+        assert.notEqual(mcpPlan.isError, true);
+        // This is a disabled native draft: no active local journal admission.
+        for (const candidate of [
+          webPlan,
+          mcpPlan.structuredContent.targetedSearchPlan,
+        ]) {
+          assert.equal(candidate.state, "blocked");
+          assert.equal(candidate.execution, "not-authorized");
+          assert.equal(
+            candidate.nativeCommand,
+            kind === "radarr" ? "MoviesSearch" : "EpisodeSearch",
+          );
+          assert.deepEqual(candidate.items[0].target, target);
+          assert.ok(candidate.items[0].reasons.includes("journal-unavailable"));
+          assert.equal(candidate.preparationRef, undefined);
+        }
+        const unknownConfirm = {
+          ...planInput,
+          targetedSearch: { stage: "confirm", preparationRef: randomUUID() },
+        };
+        const stale = await client.callTool({
+          name: "read_local_arr_wanted_page",
+          arguments: unknownConfirm,
+        });
+        assert.notEqual(stale.isError, true);
+        assert.equal(
+          stale.structuredContent.targetedSearchPlan.state,
+          "expired",
+        );
+        assert.deepEqual(
+          source.hits.slice(beforePlan),
+          Array.from({ length: 3 }, () => [
+            "/api/v3/system/status",
+            wantedPath,
+            "/api/v3/queue?page=1&pageSize=25",
+          ]).flat(),
+        );
+        assert.equal(feed.stats().searches, beforePlanSearch);
+        process.stdout.write(
+          "Verified blocked targeted search preparation and expired confirmation on disabled native " +
+            kind +
+            " through Web/MCP; no search or command.\n",
+        );
         const totalsInput = {
           source: source.saved.id,
           page: 1,
@@ -2224,6 +2285,50 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           state: "observed",
           entries: [],
         });
+        const activePlanInput = {
+          ...wantedInput,
+          triage: true,
+          selection: [source.target],
+          targetedSearch: { stage: "prepare" },
+        };
+        const beforePlanNative = source.hits.length,
+          beforePlanSearch = feeds[kind].stats().searches;
+        const webActivePlan = await activeReview(id, "wanted", activePlanInput);
+        const mcpActivePlan = await activeClient.callTool({
+          name: "read_local_arr_wanted_page",
+          arguments: activePlanInput,
+        });
+        assert.notEqual(mcpActivePlan.isError, true);
+        for (const candidate of [
+          webActivePlan.targetedSearchPlan,
+          mcpActivePlan.structuredContent.targetedSearchPlan,
+        ]) {
+          assert.equal(candidate.state, "blocked");
+          assert.equal(candidate.items[0].localConflict, "own-unresolved");
+          assert.ok(candidate.items[0].reasons.includes("not-visible"));
+          assert.ok(
+            candidate.items[0].reasons.includes("own-command-unresolved"),
+          );
+          assert.equal(candidate.execution, "not-authorized");
+          assert.equal(candidate.preparationRef, undefined);
+        }
+        const wantedPlanPath =
+          "/api/v3/wanted/missing?page=1&pageSize=25&monitored=true" +
+          (kind === "sonarr" ? "&includeSeries=true" : "");
+        assert.deepEqual(
+          source.hits.slice(beforePlanNative),
+          Array.from({ length: 2 }, () => [
+            "/api/v3/system/status",
+            wantedPlanPath,
+            "/api/v3/queue?page=1&pageSize=25",
+          ]).flat(),
+        );
+        assert.equal(feeds[kind].stats().searches, beforePlanSearch);
+        process.stdout.write(
+          "Verified active targeted search conflict probe against persisted owner-only synthetic journal on native " +
+            kind +
+            " through Web/MCP; no search or command.\n",
+        );
         const queue = await activeReview(id, "queue", {
           source: id,
           page: 1,
