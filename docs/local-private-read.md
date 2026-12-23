@@ -735,3 +735,21 @@ MCP : utiliser `read_local_arr_quality_profiles` avec `source` et
 `profileId`. Le résultat contient `assessment` avec les preuves et les
 axes déclaratifs du fichier ; une sélection de profil libre ne permet pas
 de produire cette analyse.
+
+### Parcours de lecture après activation
+
+Les sources actives (lecture seule) disposent également des panneaux de
+manquants/qualité cible, analyse du fichier et profil assigné, file,
+historique (y compris depuis une entrée de file), preuves média, recherche
+interactive explicite de releases et pagination Radarr. Les panneaux ne
+lancent aucune lecture ou recherche à leur ouverture : choisir la source
+et utiliser le bouton de lecture/recherche. Une recherche interactive
+peut interroger les indexeurs configurés par Arr ; sur cet écran local,
+seul l’administrateur configuré avec second facteur confirmé peut la lancer.
+Un droit de lecture observateur n’accorde aucune recherche interactive. La consultation,
+préparation et confirmation de sélection ne déclenchent aucun téléchargement.
+
+Ces vues utilisent exclusivement le binding actif et le droit courant,
+y compris après redémarrage. Elles ne tentent jamais de réutiliser un
+brouillon après révocation ou désactivation. L'écran ne modifie aucun
+profil ni surveillance ; les écritures natives restent non autorisées.

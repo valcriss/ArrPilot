@@ -10,6 +10,7 @@ import {
 } from "../application/private-arr-wanted.js";
 import {
   activeArrInput,
+  activeArrReviewInput,
   type createActiveArrConnections,
 } from "../application/active-arr-connection.js";
 import {
@@ -351,6 +352,7 @@ import {
   localArrDraftPagePolicy,
   privateSourceSetupPage,
   activeArrConnectionsPath,
+  activeArrReviewPath,
   privateArrDraftReadPath,
   privateWebRadarrPagePath,
   privateWebQueuePath,
@@ -2429,8 +2431,10 @@ export function createLocalWebLoginRoutes(
       if (
         privateSourceSetup &&
         activeConnections &&
-        request.url === activeArrConnectionsPath
+        (request.url === activeArrConnectionsPath ||
+          request.url === activeArrReviewPath)
       ) {
+        const reviewing = request.url === activeArrReviewPath;
         if (request.method !== "POST") return reply(response, 404);
         const token = cookies.read("session", request.rawHeaders);
         if (token === null) return reply(response, 401);
@@ -2441,11 +2445,13 @@ export function createLocalWebLoginRoutes(
           !matchesDraftCsrf(request.rawHeaders, csrf)
         )
           return reply(response, 403);
-        const input = await readBoundedLocalJson(
+        const input = await readBoundedLocalJson<
+          z.infer<typeof activeArrInput> | z.infer<typeof activeArrReviewInput>
+        >(
           request.rawHeaders,
           request,
-          512,
-          activeArrInput,
+          reviewing ? maxQueueObservationRefLength + 1024 : 512,
+          reviewing ? activeArrReviewInput : activeArrInput,
         );
         if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
         const session = await resolveSession(token);
@@ -2476,6 +2482,10 @@ export function createLocalWebLoginRoutes(
           );
           if (response.destroyed) return;
           if (!(await stillSignedIn())) return reply(response, 401);
+          if (reviewing)
+            return result.state === "review"
+              ? reply(response, 200, undefined, result.result)
+              : reply(response, 404);
           return reply(response, 200, undefined, result);
         } finally {
           activeEpisodeReaders.delete(session.userId);

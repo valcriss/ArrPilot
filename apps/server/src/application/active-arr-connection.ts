@@ -1,3 +1,37 @@
+import {
+  privateWantedInput,
+  privateWantedOutput,
+  matchesPrivateWantedPage,
+} from "./private-arr-wanted.js";
+import {
+  privateQualityProfileInput,
+  privateQualityProfileOutput,
+  matchesPrivateQualityProfile,
+} from "./private-arr-quality-profile.js";
+import {
+  privateQueueInput,
+  privateQueueOutput,
+  matchesPrivateQueuePage,
+} from "./private-arr-queue.js";
+import {
+  privateHistoryInput,
+  privateHistoryOutput,
+  matchesPrivateHistoryPage,
+} from "./private-arr-history.js";
+import {
+  privateMediaEvidenceInput,
+  privateMediaEvidenceOutput,
+  matchesPrivateMediaEvidence,
+} from "./private-arr-media-evidence.js";
+import {
+  privateReleaseSearchInput,
+  privateReleasePageOutput,
+  matchesPrivateReleasePage,
+} from "./private-arr-release-search.js";
+import {
+  privateWebRadarrPageInput,
+  privateSingleCataloguePageOutput,
+} from "./local-mcp-private-catalogue-page.js";
 import { createPrivateCommandObservation } from "./private-command-observation.js";
 import { privateCommandStatusInput } from "./private-command-status.js";
 import {
@@ -47,6 +81,57 @@ export const activeArrInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("disable"), draftId }),
   z.strictObject({ action: z.literal("list") }),
 ]);
+// Dedicated read-only active route. The operation and source are explicit;
+// never try draft credentials after a live binding fails.
+export const activeArrReviewInput = z
+  .discriminatedUnion("review", [
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("wanted"),
+      query: privateWantedInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("quality"),
+      query: privateQualityProfileInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("queue"),
+      query: privateQueueInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("history"),
+      query: privateHistoryInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("media-evidence"),
+      query: privateMediaEvidenceInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("releases"),
+      query: privateReleaseSearchInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("radarr-page"),
+      query: privateWebRadarrPageInput,
+    }),
+  ])
+  .refine((value) => value.draftId === value.query.source);
+
+type ActiveReview = z.infer<typeof activeArrReviewInput>;
+
 export function activeArrBindingStore({
   store,
   approval,
@@ -105,11 +190,98 @@ export function createActiveArrConnections(
     "private-web",
     { streamRadarr: true },
   );
+  async function reviewActive(
+    actor: string,
+    scope: string,
+    input: ActiveReview,
+    permission: Permission,
+  ) {
+    const denied = { state: "denied" } as const;
+    if (!activeArrReviewInput.safeParse(input).success) return denied;
+    const scoped = { ...permission, selectionScope: scope };
+    // All these readers are constructed with activeArrBindingStore, which
+    // verifies the current activation, grant, mounted address and key. Each
+    // validates admission again before returning; do not fall back to drafts.
+    switch (input.review) {
+      case "wanted": {
+        const out = privateWantedOutput.safeParse(
+          await activeReader.inspectWanted(actor, input.query, scoped),
+        );
+        return out.success && matchesPrivateWantedPage(out.data, input.query)
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "quality": {
+        const out = privateQualityProfileOutput.safeParse(
+          await activeReader.inspectQualityProfiles(actor, input.query, scoped),
+        );
+        return out.success &&
+          matchesPrivateQualityProfile(out.data, input.query)
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "queue": {
+        const out = privateQueueOutput.safeParse(
+          await activeReader.inspectQueue(actor, input.query, scoped),
+        );
+        return out.success &&
+          matchesPrivateQueuePage(
+            out.data,
+            input.query.page,
+            input.query.filters,
+            input.query.comparison,
+          )
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "history": {
+        const out = privateHistoryOutput.safeParse(
+          await activeReader.inspectHistory(actor, input.query, scoped),
+        );
+        return out.success &&
+          matchesPrivateHistoryPage(
+            out.data,
+            input.query.page,
+            input.query.filters,
+            input.query.relatedTo,
+          )
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "media-evidence": {
+        const out = privateMediaEvidenceOutput.safeParse(
+          await activeReader.inspectMediaEvidence(actor, input.query, scoped),
+        );
+        return out.success && matchesPrivateMediaEvidence(out.data, input.query)
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "releases": {
+        const out = privateReleasePageOutput.safeParse(
+          await activeReader.inspectReleases(actor, input.query, scoped),
+        );
+        return out.success && matchesPrivateReleasePage(out.data, input.query)
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "radarr-page": {
+        const out = privateSingleCataloguePageOutput.safeParse(
+          await activeReader.inspectRadarrPage(actor, input.query, scoped),
+        );
+        return out.success &&
+          (out.data.state === "unavailable" ||
+            (out.data.kind === "radarr" && out.data.page === input.query.page))
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+    }
+  }
+
   return async (
     actor: string,
     sessionToken: string,
     scope: string,
-    input: z.infer<typeof activeArrInput>,
+    input: z.infer<typeof activeArrInput> | ActiveReview,
     permission: Permission,
   ) => {
     if (
@@ -118,6 +290,59 @@ export function createActiveArrConnections(
       !(await permission.stillSignedIn())
     )
       return { state: "denied" } as const;
+    if (input.action === "review") {
+      const denied = { state: "denied" } as const;
+      if (!activeArrReviewInput.safeParse(input).success) return denied;
+      const pin = approval.find(input.draftId);
+      if (!pin) return denied;
+      // AUTH-002: ordinary read grants do not authorize an observer's
+      // interactive release search. This setup surface currently supports
+      // the configured local administrator only for that explicit action.
+      const guarded: Permission = {
+        ...permission,
+        stillSignedIn: async () => {
+          if (!(await permission.stillSignedIn()) || permission.signal.aborted)
+            return false;
+          if (input.review !== "releases") return true;
+          const role = await store.readAdministratorInstallation(actor);
+          return (
+            role.state === "available" &&
+            role.report.administrator === "configured" &&
+            role.report.secondFactor === "confirmed" &&
+            !permission.signal.aborted
+          );
+        },
+      };
+      if (!(await guarded.stillSignedIn())) return denied;
+      const digest = Buffer.from(pin.keySha256, "hex");
+      try {
+        const binding = () =>
+          store.readActiveArrBinding(
+            actor,
+            input.draftId,
+            pin.baseUrl,
+            pin.address,
+            digest,
+            options.openEnvelope,
+          );
+        const initial = await binding();
+        if (
+          !initial ||
+          permission.signal.aborted ||
+          !(await guarded.stillSignedIn())
+        )
+          return denied;
+        const result = await reviewActive(actor, scope, input, guarded);
+        const current = await binding();
+        return current?.revision === initial.revision &&
+          !permission.signal.aborted &&
+          (await guarded.stillSignedIn())
+          ? result
+          : denied;
+      } finally {
+        digest.fill(0);
+      }
+    }
     if (input.action === "list") {
       const items = await store.listActiveArrSources(actor);
       if (!(await permission.stillSignedIn()) || permission.signal.aborted)

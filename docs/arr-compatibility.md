@@ -679,3 +679,18 @@ Pinned sources: [Sonarr QualityModelComparer](https://github.com/Sonarr/Sonarr/b
 and [UpgradeDiskSpecification](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/DecisionEngine/Specifications/UpgradeDiskSpecification.cs),
 [Radarr QualityModelComparer](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/NzbDrone.Core/Qualities/QualityModelComparer.cs)
 and [UpgradeDiskSpecification](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/NzbDrone.Core/DecisionEngine/Specifications/UpgradeDiskSpecification.cs).
+
+### Active-source Web review parity
+
+After explicit read-only activation, the same native review panels use the
+dedicated checked active review route. This covers wanted lists, assigned
+quality assessment, queue and linked history, media evidence, Radarr
+pagination and an explicitly requested interactive release search.
+Current activation, permission, scoped browser session and verified
+transport are checked; a rejected active binding never falls back to
+draft credentials. Opening the panels does not contact Arr, and no
+download or command is dispatched.
+
+The active setup release-search action additionally requires the configured
+local administrator with confirmed second factor on every admission. A
+source read grant alone never authorizes interactive searches for observers.

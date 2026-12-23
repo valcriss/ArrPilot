@@ -5169,6 +5169,142 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
         await route.fulfill({ json: response });
       },
     );
+    const reviews = [];
+    let fallbackReads = 0;
+    await page.route(
+      "**/api/v1/demo/instance-drafts/private-*",
+      async (route) => {
+        fallbackReads++;
+        await route.fulfill({ status: 404 });
+      },
+    );
+    await page.route("**/api/v1/local/active-arr-review", async (route) => {
+      const q = route.request().postDataJSON();
+      reviews.push(q.review);
+      expect(active).toBe(true);
+      expect(q.action).toBe("review");
+      expect(q.draftId).toBe(id);
+      expect(q.query.source).toBe(id);
+      expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
+      if (q.review === "wanted") {
+        expect(q.query).toEqual({
+          source: id,
+          mode: "missing",
+          monitored: true,
+          page: 1,
+        });
+        return route.fulfill({
+          json: {
+            state: "observed",
+            kind: "sonarr",
+            mode: "missing",
+            monitored: true,
+            page: 1,
+            totalRecords: 1,
+            nextPage: null,
+            beyondPageLimit: false,
+            observedAt: "2026-12-23T00:00:00Z",
+            transferEvidence: "not-checked",
+            diskEvidence: "not-checked",
+            actionability: "not-established",
+            rows: [
+              {
+                media: {
+                  kind: "episode",
+                  seriesId: 2,
+                  episodeId: 3,
+                  seriesTitle: "Série de recette",
+                  episodeTitle: "Épisode actif",
+                  seasonNumber: 1,
+                  episodeNumber: 3,
+                  episodeMonitored: true,
+                  seriesMonitored: true,
+                  airAt: "2026-12-22T00:00:00Z",
+                  airing: "aired",
+                  qualityProfileId: 9,
+                },
+                monitored: true,
+                declaredFile: "absent",
+                evidence: "native-missing",
+                lastSearchAt: null,
+              },
+            ],
+            summary: {
+              scope: "current-page-only",
+              entries: 1,
+              monitored: 1,
+              unmonitored: 0,
+              futureEpisodes: 0,
+              specials: 0,
+              availabilityUnknown: 0,
+            },
+          },
+        });
+      }
+      if (q.review === "quality") {
+        expect(q.query).toEqual({
+          source: id,
+          target: {
+            kind: "episode",
+            seriesId: 2,
+            episodeId: 3,
+            seasonNumber: 1,
+            episodeNumber: 3,
+          },
+        });
+        const profile = {
+          id: 9,
+          name: "Profil actif",
+          cutoffId: 5,
+          upgradeAllowed: true,
+        };
+        return route.fulfill({
+          json: {
+            state: "observed",
+            kind: "sonarr",
+            observedAt: "2026-12-23T00:00:00Z",
+            profiles: [profile],
+            provenance: "source-native-profile-order",
+            compliance: "declared-file-axes",
+            selected: {
+              state: "observed",
+              profile: {
+                ...profile,
+                cutoff: { kind: "quality", id: 5, name: "HD", allowed: true },
+                orderedItems: [
+                  {
+                    kind: "quality",
+                    quality: { id: 5, name: "HD", allowed: true },
+                  },
+                ],
+                formatScores: [],
+                minFormatScore: 0,
+                cutoffFormatScore: 10,
+                minUpgradeFormatScore: 1,
+              },
+            },
+            assessment: {
+              source: id,
+              target: q.query.target,
+              profileId: 9,
+              monitored: true,
+              file: { state: "none" },
+              axes: {
+                qualityAllowed: "unknown",
+                configuredQualityCutoff: "unknown",
+                effectiveQualityCutoff: "unknown",
+                minimumFormatScore: "unknown",
+                configuredFormatTarget: "unknown",
+                effectiveFormatTarget: "unknown",
+              },
+              diskEvidence: "not-checked",
+              actionability: "not-established",
+            },
+          },
+        });
+      }
+      return route.fulfill({ status: 404 });
+    });
     await page.getByRole("link", { name: "Configurer une instance" }).click();
     const testButton = page.getByRole("button", {
       name: "Tester pour activer en lecture seule",
@@ -5190,6 +5326,37 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await expect(
       page.getByText("Lecture vérifiée : 1 médias. Série de recette"),
     ).toBeVisible();
+    expect(reviews).toEqual([]);
+    const wanted = page.locator("details").filter({
+      has: page.getByText("Manquants et qualité cible", { exact: true }),
+    });
+    await wanted
+      .getByText("Manquants et qualité cible", { exact: true })
+      .click();
+    await wanted.getByRole("button", { name: "Lire la liste" }).click();
+    await expect(wanted.getByText(/Épisode actif/u)).toBeVisible();
+    await wanted.getByRole("button", { name: "Analyser la qualité" }).click();
+    await expect(
+      page.getByText("Aucun fichier déclaré", { exact: true }),
+    ).toBeVisible();
+    expect(reviews).toEqual(["wanted", "quality"]);
+    expect(fallbackReads).toBe(0);
+    const queue = page.locator("details").filter({
+      has: page.getByText("File de téléchargement", { exact: true }),
+    });
+    await queue.getByText("File de téléchargement", { exact: true }).click();
+    await queue.getByRole("button", { name: "Lire la file" }).click();
+    await expect(
+      page.getByText(
+        "Lecture active indisponible ou autorisation retirée. Recharge la page.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Aucun fichier déclaré", { exact: true }),
+    ).toHaveCount(0);
+    expect(reviews).toEqual(["wanted", "quality", "queue"]);
+    expect(fallbackReads).toBe(0);
     await page
       .getByRole("button", { name: "Consulter le journal des commandes" })
       .click();
@@ -5218,6 +5385,10 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       .click();
     await expect(testButton).toBeVisible();
     await expect(confirm).toBeHidden();
+    await expect(
+      page.getByText("Aucun fichier déclaré", { exact: true }),
+    ).toHaveCount(0);
+    expect(fallbackReads).toBe(0);
     expect(actions.filter((a) => a !== "list")).toEqual([
       "test",
       "activate",
