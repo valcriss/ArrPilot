@@ -38,11 +38,21 @@ elif args[0]=="tag":
 elif args[0]=="push":
     ref=args[1]
     if ref in state["remote"]:fail("overwrite forbidden in fixture")
+    attempts=state.setdefault("pushAttempts",[])
+    attempts.append(ref)
+    failures=state.get("pushFailures",{}).get(ref,[])
+    outcome=failures.pop(0) if failures else ""
+    if outcome and outcome!="committed unknown blob":
+        save()
+        fail(outcome)
     obj=state["local"][ref]
     state["remote"][ref]={"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json",
                           "config":{"digest":obj["Id"]},"layers":[{"digest":"sha256:"+"f"*64}]}
     state["platforms"][digest(state["remote"][ref])]=obj["Architecture"]
     state["pushes"].append(ref)
+    if outcome=="committed unknown blob":
+        save()
+        fail("unknown blob")
 elif args[:3]==["buildx","imagetools","inspect"]:
     if state.get("lookupUnauthenticated"):fail("unauthorized: authentication required")
     data=get(args[-1])

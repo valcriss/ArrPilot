@@ -62,7 +62,33 @@ for arch in amd64 arm64; do
     if ! remote_exists "$ref" "$manifest"; then
       docker tag "$local_ref" "$ref"
       [[ "$(docker image inspect --format '{{.Id}}' "$ref")" == "$id" ]]
-      docker push "$ref"
+      # GHCR can fail partway through transferring blobs. Retry only the
+      # observed registry error, against the same tested local image and tag.
+      # Recheck the tag before each write (a failed push may have committed it).
+      for retry in 1 2 3 4; do
+        if remote_exists "$ref" "$manifest"; then
+          break
+        fi
+        if docker push "$ref" >"$scratch/push.log" 2>&1; then
+          cat "$scratch/push.log"
+          break
+        fi
+        cat "$scratch/push.log" >&2
+        if ! grep -Eq '^unknown blob[[:space:]]*$' "$scratch/push.log" ||
+            grep -Eiq 'unauthorized|denied|forbidden|429|timeout|certificate' "$scratch/push.log"; then
+          exit 1
+        fi
+        # A partial upload is not evidence that a manifest exists.
+        if remote_exists "$ref" "$manifest"; then
+          break
+        fi
+        if [[ "$retry" == 4 ]]; then
+          echo "Registry blob upload failed after four attempts; refusing publication." >&2
+          exit 1
+        fi
+        echo "Registry reported unknown blob; retrying the same candidate image." >&2
+        sleep "$((2 ** retry))"
+      done
       remote_exists "$ref" "$manifest"
     fi
     # Reuse an existing tag only when its registry manifest binds the tested ID.

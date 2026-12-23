@@ -31,7 +31,11 @@ reconstruction dans le job qui seul possède la permission packages write.
 Les manifestes distants doivent pointer vers les configs testées ; les
 index ne contiennent que linux/amd64 et linux/arm64. Un tag existant
 n'est réutilisé que si les preuves correspondent, jamais écrasé par une
-image différente. Un nouveau déclenchement produit une référence distincte. Une reprise avec les mêmes archives est possible durant leur rétention ; passé ce délai, lancer un nouveau candidat.
+image différente. Si GHCR renvoie exactement `unknown blob` pendant un
+push, ce même transfert peut être tenté au maximum quatre fois, avec
+relecture du manifest distant avant une nouvelle écriture. Les erreurs
+d'accès et les manifestes discordants restent bloquants.
+Un nouveau déclenchement produit une référence distincte. Une reprise avec les mêmes archives est possible durant leur rétention ; passé ce délai, lancer un nouveau candidat.
 
 L'attestation GitHub porte sur les deux index. Les images doivent être
 pullables **sans identifiants** sur les deux architectures et refaire
@@ -98,7 +102,10 @@ its exact revision and successful push CI run. Native AMD64/ARM64 lanes
 build, test and scan the exact runtime/initializer pair, retain checksummed
 archives and SPDX SBOMs, and only then publish to the two candidate GHCR
 packages. The registry indexes bind the tested configs; existing tags
-must match before reuse. No latest, release tag or automatic publication.
+must match before reuse. An `unknown blob` from GHCR permits at most
+four attempts on that same image, checking for a committed manifest
+before another write. Access errors and mismatched manifests remain fatal.
+No latest, release tag or automatic publication.
 The final verified artifact requires anonymous pulls, provenance
 verification and an isolated Compose smoke on both native architectures.
 A partial publish is not a verified candidate. Both scan reports are
