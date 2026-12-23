@@ -98,6 +98,15 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   >;
   prepareMovieAddition?: NonNullable<Endpoint["prepareMovieAddition"]>;
   executeMovieAddition?: NonNullable<Endpoint["executeMovieAddition"]>;
+  prepareMovieAdditionBatch?: NonNullable<
+    Endpoint["prepareMovieAdditionBatch"]
+  >;
+  executeMovieAdditionBatch?: NonNullable<
+    Endpoint["executeMovieAdditionBatch"]
+  >;
+  readMovieAdditionBatchReceipts?: NonNullable<
+    Endpoint["readMovieAdditionBatchReceipts"]
+  >;
   readMovieAdditionReceipt?: NonNullable<Endpoint["readMovieAdditionReceipt"]>;
   reconcileMovieAdditionReceipt?: NonNullable<
     Endpoint["reconcileMovieAdditionReceipt"]
@@ -161,6 +170,9 @@ export async function startLocalPrivateOAuthRuntime(
       options.readSonarrSeriesPreparation ||
       options.prepareMovieAddition ||
       options.executeMovieAddition ||
+      options.prepareMovieAdditionBatch ||
+      options.executeMovieAdditionBatch ||
+      options.readMovieAdditionBatchReceipts ||
       options.readMovieAdditionReceipt ||
       options.reconcileMovieAdditionReceipt ||
       options.prepareSeriesAddition ||
@@ -206,6 +218,20 @@ export async function startLocalPrivateOAuthRuntime(
   )
     throw Error(
       "Movie addition requires complete independent capability and metadata scope",
+    );
+  const enableMovieBatch = !!(
+    options.prepareMovieAdditionBatch &&
+    options.executeMovieAdditionBatch &&
+    options.readMovieAdditionBatchReceipts
+  );
+  if (
+    (options.prepareMovieAdditionBatch ||
+      options.executeMovieAdditionBatch ||
+      options.readMovieAdditionBatchReceipts) &&
+    (!enableMovieBatch || !enableMediaAdd)
+  )
+    throw Error(
+      "Movie addition batch requires complete existing movie addition capability",
     );
   const enableSeriesAdd = !!(
     options.prepareSeriesAddition &&
@@ -426,6 +452,14 @@ export async function startLocalPrivateOAuthRuntime(
                   readMovieAdditionReceipt: options.readMovieAdditionReceipt!,
                   reconcileMovieAdditionReceipt:
                     options.reconcileMovieAdditionReceipt!,
+                }
+              : {}),
+            ...(enableMovieBatch
+              ? {
+                  prepareMovieAdditionBatch: options.prepareMovieAdditionBatch!,
+                  executeMovieAdditionBatch: options.executeMovieAdditionBatch!,
+                  readMovieAdditionBatchReceipts:
+                    options.readMovieAdditionBatchReceipts!,
                 }
               : {}),
             ...(enableSeriesAdd

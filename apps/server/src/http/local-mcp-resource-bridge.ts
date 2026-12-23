@@ -127,7 +127,13 @@ export async function serveLocalMcpResource(
             response.setTimeout(35000);
           else if (
             (mediaAdd &&
-              ["review_movie_addition", "add_movie"].includes(name)) ||
+              [
+                "review_movie_addition",
+                "add_movie",
+                "review_movie_addition_batch",
+                "add_movies",
+                "get_movie_addition_batch_receipts",
+              ].includes(name)) ||
             (seriesAdd &&
               ["review_series_addition", "add_series"].includes(name))
           )

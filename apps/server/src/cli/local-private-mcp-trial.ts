@@ -186,6 +186,12 @@ export async function startLocalPrivateMcpTrial(
               catalogue.readPage.readSonarrSeriesPreparation,
             prepareMovieAddition: catalogue.readPage.prepareMovieAddition,
             executeMovieAddition: catalogue.readPage.executeMovieAddition,
+            prepareMovieAdditionBatch:
+              catalogue.readPage.prepareMovieAdditionBatch,
+            executeMovieAdditionBatch:
+              catalogue.readPage.executeMovieAdditionBatch,
+            readMovieAdditionBatchReceipts:
+              catalogue.readPage.readMovieAdditionBatchReceipts,
             readMovieAdditionReceipt:
               catalogue.readPage.readMovieAdditionReceipt,
             reconcileMovieAdditionReceipt:

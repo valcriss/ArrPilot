@@ -37,6 +37,9 @@ on:
       - "packages/database/src/schema-check.mjs"
       - "apps/server/test/sonarr-binary-compat.mjs"
       - "apps/server/test/native-sonarr-*.mjs"
+      - "apps/server/test/native-radarr-*.mjs"
+      - "apps/server/src/application/radarr-addition-contract.ts"
+      - "tests/docker/run-radarr-addition-isolated.sh"
       - "apps/server/src/application/sonarr-addition-contract.ts"
       - "apps/server/src/application/sonarr-episode-monitoring-contract.ts"
       - "apps/server/src/application/verified-sonarr-episode-monitoring.ts"
@@ -178,6 +181,15 @@ jobs:
           bash tests/docker/run-sonarr-addition-isolated.sh \
             "$PWD/apps/server/test/native-sonarr-addition-proof.mjs" \
             "$RUNNER_TEMP/arr-compat/Sonarr/Sonarr" "$ARR_VERSION"
+      - name: Qualify Radarr four movie addition modes with synthetic metadata
+        if: matrix.kind == 'radarr'
+        id: isolated_radarr_addition
+        env:
+          ARR_VERSION: ${{ matrix.version }}
+        run: |
+          bash tests/docker/run-radarr-addition-isolated.sh \
+            "$PWD/apps/server/test/native-radarr-addition-proof.mjs" \
+            "$RUNNER_TEMP/arr-compat/Radarr/Radarr" "$ARR_VERSION"
       - name: Summarize pinned Arr compatibility
         if: always()
         shell: bash
@@ -190,6 +202,7 @@ jobs:
           VERIFY_OUTCOME: ${{ steps.verify_binary.outcome }}
           READ_OUTCOME: ${{ steps.isolated_read.outcome }}
           ADDITION_OUTCOME: ${{ steps.isolated_addition.outcome }}
+          RADARR_ADDITION_OUTCOME: ${{ steps.isolated_radarr_addition.outcome }}
         run: |
           set -euo pipefail
           outcome_label() {
@@ -214,5 +227,6 @@ jobs:
             printf '| Fetch and verify pinned binaries | %s |\n' "$(outcome_label "$VERIFY_OUTCOME")"
             printf '| Isolated adapter read | %s |\n' "$(outcome_label "$READ_OUTCOME")"
             printf '| Sonarr synthetic unmonitored addition and exact episode monitoring | %s |\n' "$(outcome_label "$ADDITION_OUTCOME")"
+            printf '| Radarr synthetic four movie addition modes | %s |\n' "$(outcome_label "$RADARR_ADDITION_OUTCOME")"
             printf '\nNot covered: other versions, real instances or credentials, remote MCP, watched-series addition, real write actions and media downloads.\n'
           } >> "$GITHUB_STEP_SUMMARY"

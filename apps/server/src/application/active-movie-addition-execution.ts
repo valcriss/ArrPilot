@@ -88,7 +88,7 @@ export const movieAdditionReviewOutput = z.discriminatedUnion("state", [
     authorization: z.literal("confirmation-required"),
   }),
 ]);
-const receipt = z
+export const movieAdditionReceipt = z
   .strictObject({
     operationId: z.uuidv4(),
     source: source.nullable(),
@@ -134,7 +134,10 @@ export const movieAdditionExecutionOutput = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("journal-result"),
     result: z.union([
-      z.strictObject({ state: z.enum(["recorded", "replayed"]), receipt }),
+      z.strictObject({
+        state: z.enum(["recorded", "replayed"]),
+        receipt: movieAdditionReceipt,
+      }),
       z.strictObject({
         state: z.enum(["conflict", "invalid", "denied", "unavailable"]),
       }),
@@ -143,7 +146,10 @@ export const movieAdditionExecutionOutput = z.discriminatedUnion("state", [
 ]);
 export const movieAdditionReceiptOutput = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("not-submitted") }),
-  z.strictObject({ state: z.literal("movie-addition-receipt"), receipt }),
+  z.strictObject({
+    state: z.literal("movie-addition-receipt"),
+    receipt: movieAdditionReceipt,
+  }),
 ]);
 type Store = Pick<
   Extract<
@@ -163,7 +169,7 @@ type Permission = Readonly<{
 type Connect = NonNullable<
   Parameters<typeof createVerifiedRadarrMovieAdditionTransport>[0]["connect"]
 >;
-type Capability = Readonly<{
+export type MovieAdditionCapability = Readonly<{
   actor: string;
   scope: string;
   channel: "web" | "mcp";
@@ -206,12 +212,19 @@ export function createActiveMovieAdditionExecution(
       expires: number;
     }
   >();
+  // Group children are never placed in the public singleton confirmation map.
+  // A deterministic child identity cannot be used to bypass group confirmation.
+  const batchPrepared = new Map<
+    string,
+    NonNullable<ReturnType<typeof prepared.get>>
+  >();
   function sweep() {
     const now = clock();
-    for (const [key, p] of prepared) if (now >= p.expires) prepared.delete(key);
+    for (const map of [prepared, batchPrepared])
+      for (const [key, p] of map) if (now >= p.expires) map.delete(key);
   }
   async function withLive<T>(
-    cap: Capability,
+    cap: MovieAdditionCapability,
     sourceId: string,
     work: (ctx: {
       binding: NonNullable<
@@ -222,6 +235,11 @@ export function createActiveMovieAdditionExecution(
         intent: MovieAdditionIntent,
       ) => ReturnType<
         ReturnType<typeof createVerifiedRadarrMovieAdditionEvidenceReader>
+      >;
+      observeRegistration: (
+        tmdbId: number,
+      ) => ReturnType<
+        ReturnType<typeof createVerifiedRadarrMovieRegistrationObservation>
       >;
       send: (
         intent: MovieAdditionIntent,
@@ -328,7 +346,31 @@ export function createActiveMovieAdditionExecution(
         readKey,
         ...(movieConnect ? { connect: movieConnect } : {}),
       })(native, { signal: cap.permission.signal, canContinue });
-      return await work({ binding, canContinue, readEvidence, send, token });
+      const observe = createVerifiedRadarrMovieRegistrationObservation({
+        admit: approval.admit,
+        connect,
+        readKey,
+      });
+      const observeRegistration = (tmdbId: number) =>
+        observe(
+          native,
+          {
+            signal: AbortSignal.any([
+              cap.permission.signal,
+              AbortSignal.timeout(10000),
+            ]),
+            canContinue,
+          },
+          tmdbId,
+        );
+      return await work({
+        binding,
+        canContinue,
+        readEvidence,
+        observeRegistration,
+        send,
+        token,
+      });
     } catch {
       return denied;
     } finally {
@@ -336,16 +378,25 @@ export function createActiveMovieAdditionExecution(
       token.fill(0);
     }
   }
-  async function prepare(cap: Capability, raw: unknown) {
+  async function prepareInternal(
+    cap: MovieAdditionCapability,
+    raw: unknown,
+    childId?: string,
+  ) {
     const request = movieAdditionPrepareQuery.safeParse(raw);
-    if (!request.success) return denied;
+    if (
+      !request.success ||
+      (childId !== undefined && !z.uuidv4().safeParse(childId).success)
+    )
+      return denied;
     sweep();
+    if (childId !== undefined && batchPrepared.has(childId)) return denied;
     const { source, tmdbId, selection } = request.data;
     return withLive(
       cap,
       source,
-      async ({ binding, canContinue, readEvidence }) => {
-        const operationId = randomUUID();
+      async ({ binding, canContinue, readEvidence, observeRegistration }) => {
+        const operationId = childId ?? randomUUID();
         const draft: MovieAdditionIntent = {
           operationId,
           source,
@@ -358,15 +409,31 @@ export function createActiveMovieAdditionExecution(
         };
         const evidence = await readEvidence(draft),
           bound = evidence && bindMovieAdditionEvidence(draft, evidence);
-        if (!bound || !(await canContinue())) return denied;
+        if (!bound) {
+          if (childId !== undefined && (await canContinue())) {
+            const existing = await observeRegistration(tmdbId);
+            if (existing?.tmdbId === tmdbId && (await canContinue()))
+              return {
+                state: "movie-addition-existing" as const,
+                source,
+                tmdbId,
+                nativeMovieId: existing.nativeMovieId,
+              };
+          }
+          return denied;
+        }
+        if (!(await canContinue())) return denied;
         const intent = movieAdditionIntent.parse({
           ...draft,
           evidenceDigest: bound.hash,
         });
         // This opaque proof authorizes no write until the separate confirmation.
-        if (prepared.size >= maxProofs)
-          prepared.delete(prepared.keys().next().value!);
-        prepared.set(operationId, {
+        const map = childId === undefined ? prepared : batchPrepared;
+        if (map.size >= maxProofs) {
+          if (childId !== undefined) return denied;
+          map.delete(map.keys().next().value!);
+        }
+        map.set(operationId, {
           actor: cap.actor,
           scope: cap.scope,
           channel: cap.channel,
@@ -402,11 +469,27 @@ export function createActiveMovieAdditionExecution(
       },
     );
   }
-  async function execute(cap: Capability, raw: unknown) {
+  async function prepare(cap: MovieAdditionCapability, raw: unknown) {
+    const result = await prepareInternal(cap, raw);
+    return result.state === "movie-addition-review" ? result : denied;
+  }
+  async function prepareBatchChild(
+    cap: MovieAdditionCapability,
+    raw: unknown,
+    childId: string,
+  ) {
+    return prepareInternal(cap, raw, childId);
+  }
+  async function executeInternal(
+    cap: MovieAdditionCapability,
+    raw: unknown,
+    batch = false,
+  ) {
     const q = movieAdditionConfirmQuery.safeParse(raw);
     if (!q.success) return denied;
     sweep();
-    const proof = prepared.get(q.data.proof);
+    const map = batch ? batchPrepared : prepared;
+    const proof = map.get(q.data.proof);
     if (
       !proof ||
       proof.actor !== cap.actor ||
@@ -417,7 +500,7 @@ export function createActiveMovieAdditionExecution(
       proof.sessionStamp !== stamp(cap.sessionDigest)
     )
       return denied;
-    prepared.delete(q.data.proof);
+    map.delete(q.data.proof);
     return withLive(
       cap,
       q.data.source,
@@ -446,7 +529,32 @@ export function createActiveMovieAdditionExecution(
       },
     );
   }
-  async function readReceipt(cap: Capability, raw: unknown) {
+  async function observeBatchExisting(
+    cap: MovieAdditionCapability,
+    raw: unknown,
+  ) {
+    const query = movieAdditionPrepareQuery.safeParse(raw);
+    if (!query.success) return null;
+    const result = await withLive(
+      cap,
+      query.data.source,
+      async ({ observeRegistration, canContinue }) => {
+        const current = await observeRegistration(query.data.tmdbId);
+        return current?.tmdbId === query.data.tmdbId && (await canContinue())
+          ? current.nativeMovieId
+          : null;
+      },
+    );
+    return typeof result === "number" ? result : null;
+  }
+  const execute = (cap: MovieAdditionCapability, raw: unknown) =>
+    executeInternal(cap, raw);
+  const executeBatchChild = (cap: MovieAdditionCapability, raw: unknown) =>
+    executeInternal(cap, raw, true);
+  function discardBatchChildren(ids: readonly string[]) {
+    for (const id of ids) batchPrepared.delete(id);
+  }
+  async function readReceipt(cap: MovieAdditionCapability, raw: unknown) {
     const q = movieAdditionReceiptQuery.safeParse(raw);
     if (
       !q.success ||
@@ -480,7 +588,7 @@ export function createActiveMovieAdditionExecution(
   /** Explicit positive-only reconciliation under the original active source.
    * This path cannot obtain a write key or dispatch a native command. A
    * revoked addition grant does not itself revoke an administrator's read. */
-  async function reconcileReceipt(cap: Capability, raw: unknown) {
+  async function reconcileReceipt(cap: MovieAdditionCapability, raw: unknown) {
     const q = movieAdditionReceiptQuery.safeParse(raw);
     if (
       !q.success ||
@@ -601,11 +709,16 @@ export function createActiveMovieAdditionExecution(
   return {
     prepare,
     execute,
+    prepareBatchChild,
+    executeBatchChild,
+    discardBatchChildren,
+    observeBatchExisting,
     readReceipt,
     reconcileReceipt,
     clearSource(sourceId: string) {
-      for (const [id, p] of prepared)
-        if (p.intent.source === sourceId) prepared.delete(id);
+      for (const map of [prepared, batchPrepared])
+        for (const [id, p] of map)
+          if (p.intent.source === sourceId) map.delete(id);
     },
   };
 }
