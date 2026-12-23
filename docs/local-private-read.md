@@ -1444,6 +1444,24 @@ administrateur MFA globale peut lire les événements système via
 identifiant de compte ni événement d'une source non autorisée n'est
 diffusé.
 
+### Première alerte du centre sécurité
+
+Le garde des tentatives de connexion signale uniquement le franchissement
+réel du seuil de vérifications refusées du mot de passe ou du second
+facteur (cinq par défaut, pas les réservations concurrentes ni les
+requêtes ensuite bloquées). Les preuves sont dédupliquées par facteur et
+quart d'heure UTC, avec volume et rétention bornés. Aucun compte, email,
+IP, code, secret ou cause brute ne quitte le limiteur. Un échec de
+l'enregistrement de télémétrie ne transforme jamais le refus générique
+en succès. Les alertes apparaissent uniquement dans la supervision
+administrateur MFA Web/MCP globale, sans filtre utilisateur par source ;
+elles sont conservées dans une table interne séparée et ne peuvent pas
+être transmises par une ancienne route SMTP/webhook. Elles signalent
+une limitation observée, pas l'identité ni la malveillance d'un acteur.
+Le reste de SEC-016 (événements personnels MFA/grants/password, réutilisation
+OAuth confirmée, révocation massive et autres incidents explicites)
+reste à compléter.
+
 ### Notifications calendrier à partir d'observations natives
 
 Le collecteur indépendant `ARRPILOT_CALENDAR_MONITOR=1` est **désactivé

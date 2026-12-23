@@ -635,6 +635,14 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => false),
+      recordSecurityNotification: (code) =>
+        scope
+          .run(async () => {
+            const { recordSecurityNotificationUnderLease } =
+              await import("./local-notifications.js");
+            return recordSecurityNotificationUnderLease(lease.database, code);
+          })
+          .catch(() => false),
       recordBackupNotifications: (status) =>
         scope
           .run(async () => {

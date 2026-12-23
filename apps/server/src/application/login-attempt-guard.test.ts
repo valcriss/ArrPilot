@@ -126,6 +126,38 @@ describe("private login attempt guard", () => {
     expect(await run(first, match)).toEqual(passed);
   });
 
+  it("reports only a reached verification-failure threshold without passing identity or counting pending admissions", async () => {
+    let now = 0;
+    const onLimit = vi.fn(async () => {});
+    const run = createLoginAttemptGuard({
+      maxFailures: 2,
+      maxParallel: 2,
+      windowMs: 100,
+      now: () => now,
+      onLimit,
+    });
+    const one = deferred<null>(),
+      two = deferred<null>();
+    const p = run(first, () => one.promise),
+      q = run(first, () => two.promise);
+    expect(await run(first, miss)).toBeNull();
+    expect(onLimit).not.toHaveBeenCalled();
+    one.resolve(null);
+    await p;
+    expect(onLimit).not.toHaveBeenCalled();
+    two.resolve(null);
+    await q;
+    expect(onLimit).toHaveBeenCalledExactlyOnceWith();
+    expect(await run(first, miss)).toBeNull();
+    expect(onLimit).toHaveBeenCalledTimes(1);
+    now = 100;
+    expect(await run(first, miss)).toBeNull();
+    expect(onLimit).toHaveBeenCalledTimes(1);
+    onLimit.mockRejectedValueOnce(Error("fixture unavailable"));
+    expect(await run(first, miss)).toBeNull();
+    expect(onLimit).toHaveBeenCalledTimes(2);
+  });
+
   it("rejects unsafe configuration", () => {
     expect(() => createLoginAttemptGuard({ maxParallel: 5 })).toThrow(
       RangeError,

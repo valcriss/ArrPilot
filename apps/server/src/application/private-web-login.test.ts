@@ -211,3 +211,33 @@ test("cancelled, expired and closed browser challenges cannot reach the second f
   ).toBeNull();
   expect(store.completeWebLoginTotp).not.toHaveBeenCalled();
 });
+
+test("security threshold records the factor alone, not identity or secret; password and TOTP remain separate", async () => {
+  const store = {
+    ...fixture(),
+    recordSecurityNotification: vi.fn(async () => true),
+  };
+  const service = createPrivateWebLogin(store, () => null, {
+    maxFailures: 1,
+    now: () => 1,
+  });
+  store.issueWebLoginPasswordProof.mockResolvedValueOnce(null);
+  expect(await service.begin(input)).toBeNull();
+  expect(store.recordSecurityNotification).toHaveBeenCalledExactlyOnceWith(
+    "web-password-throttled",
+  );
+  const other = {
+    ...input,
+    peerIp: "192.0.2.15",
+    email: "another@example.test",
+  };
+  const a = await service.begin(other);
+  if (!a) throw Error("fixture");
+  store.completeWebLoginTotp.mockResolvedValueOnce(null);
+  expect(await service.complete(other.peerIp, a, "123456")).toBeNull();
+  expect(store.recordSecurityNotification.mock.calls).toEqual([
+    ["web-password-throttled"],
+    ["web-totp-throttled"],
+  ]);
+  await service.close();
+});

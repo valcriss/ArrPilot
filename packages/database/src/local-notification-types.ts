@@ -6,6 +6,12 @@ import type {
 export type NotificationCategory = "health" | "version" | "system" | "calendar";
 export type NotificationMode = "individual" | "daily" | "weekly" | "none";
 export type NotificationSeverity = "info" | "warning" | "critical";
+export const securityNotificationCodes = [
+  "web-password-throttled",
+  "web-totp-throttled",
+] as const;
+export type SecurityNotificationCode =
+  (typeof securityNotificationCodes)[number];
 export type NotificationCode =
   | "source-incident"
   | "native-health-warning"
@@ -17,7 +23,8 @@ export type NotificationCode =
   | "backup-failed"
   | "backup-overdue"
   | "backup-proof-missing"
-  | CalendarNotificationCode;
+  | CalendarNotificationCode
+  | SecurityNotificationCode;
 export type NotificationEvent = Readonly<{
   id: string;
   source: string | null;

@@ -96,3 +96,24 @@ test("MCP and Web calendar output rejects false evidence, crossed source and non
     ),
   ).toBe(false);
 });
+
+test("security alert is scoped only to global system admin read, with no sensitive fields", () => {
+  const security = notificationEvent.parse({
+    id: event.id,
+    source: null,
+    category: "system",
+    code: "web-password-throttled",
+    transition: "opened",
+    severity: "warning",
+    observedAtMs: now,
+    candidateVersion: null,
+    readAtMs: null,
+  });
+  expect(matchesNotificationEvents([security], null, now)).toBe(true);
+  expect(
+    matchesNotificationEvents([{ ...security, source }], source, now),
+  ).toBe(false);
+  expect(
+    matchesNotificationEvents([{ ...security, severity: "info" }], null, now),
+  ).toBe(false);
+});

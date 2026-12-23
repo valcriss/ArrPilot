@@ -16,7 +16,16 @@ type Store = Pick<
   | "issueWebLoginPasswordProof"
   | "cancelWebLoginPasswordProof"
   | "completeWebLoginTotp"
->;
+> &
+  Partial<
+    Pick<
+      Extract<
+        Awaited<ReturnType<typeof acquireStartupDatabase>>,
+        { status: "verified" }
+      >,
+      "recordSecurityNotification"
+    >
+  >;
 type Proof = NonNullable<
   Awaited<ReturnType<Store["issueWebLoginPasswordProof"]>>
 >;
@@ -47,8 +56,18 @@ export function createPrivateWebLogin(
   options: GuardOptions = {},
 ) {
   const { now = () => performance.now() } = options;
-  const passwordGuard = createLoginAttemptGuard(options);
-  const totpGuard = createLoginAttemptGuard(options);
+  const passwordGuard = createLoginAttemptGuard({
+    ...options,
+    onLimit: async () => {
+      await store.recordSecurityNotification?.("web-password-throttled");
+    },
+  });
+  const totpGuard = createLoginAttemptGuard({
+    ...options,
+    onLimit: async () => {
+      await store.recordSecurityNotification?.("web-totp-throttled");
+    },
+  });
   const pending = new Map<LoginChallenge, Entry>();
   const browserIndex = new Map<string, LoginChallenge>();
   let highWater = 0;

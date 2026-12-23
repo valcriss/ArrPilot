@@ -10,6 +10,7 @@ type Options = Readonly<{
   maxParallel?: number;
   maxBuckets?: number;
   now?: () => number;
+  onLimit?: () => void | Promise<void>;
 }>;
 
 function bounded(value: number, min: number, max: number): number {
@@ -112,15 +113,25 @@ export function createLoginAttemptGuard(options: Options = {}) {
       return null;
     } finally {
       active -= 1;
+      let reachedLimit = false;
       for (const { id, bucket } of reserved) {
         bucket.pending -= 1;
         if (result === null) {
           // A verifier exception still consumes the attempt.
           bucket.failures.push(Math.max(finishedAt, highWater));
+          if (bucket.failures.length === maxFailures) reachedLimit = true;
         }
         if (bucket.pending === 0 && bucket.failures.length === 0)
           buckets.delete(id);
       }
+      // A limiter threshold was actually reached by failed verifications,
+      // not merely parallel reservations. No identity leaves this guard.
+      if (reachedLimit && options.onLimit)
+        try {
+          await options.onLimit();
+        } catch {
+          /* telemetry must not change the generic denial */
+        }
     }
   };
 }

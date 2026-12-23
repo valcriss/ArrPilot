@@ -566,6 +566,7 @@ export function assertDatabaseSchema(databasePath) {
       );
     }
     for (const [name, columns, pk] of [
+      ["arr_security_notifications", "id,code,slot,observed_at_ms", 1],
       [
         "arr_calendar_observations",
         "instance_id,activation_id,identity_digest,media_kind,observed_at_ms,air_at,cinema_date,digital_date,physical_date,file_state,finale_type",
@@ -600,6 +601,19 @@ export function assertDatabaseSchema(databasePath) {
         "DATABASE_SCHEMA_LAYOUT",
       );
     }
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_security_notification_retention_idx' AND type='index'",
+        )
+        .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM pragma_index_list('arr_security_notifications') AS i WHERE i.\"unique\"=1 AND (SELECT group_concat(name,',') FROM (SELECT name FROM pragma_index_info(i.name) ORDER BY seqno))='code,slot'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     requireSchema(
       db
         .prepare(

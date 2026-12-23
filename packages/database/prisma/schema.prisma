@@ -735,3 +735,13 @@ model ArrCalendarNotificationPreference {
   @@id([userId,instanceId,code,channel])
   @@map("arr_calendar_notification_preferences")
 }
+
+model ArrSecurityNotification {
+  id String @id
+  code String
+  slot BigInt
+  observedAtMs BigInt @map("observed_at_ms")
+  @@unique([code,slot])
+  @@index([observedAtMs],map:"arr_security_notification_retention_idx")
+  @@map("arr_security_notifications")
+}

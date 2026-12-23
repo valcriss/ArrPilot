@@ -78,6 +78,8 @@ export const notificationEvent = z.strictObject({
     "backup-failed",
     "backup-overdue",
     "backup-proof-missing",
+    "web-password-throttled",
+    "web-totp-throttled",
     ...calendarNotificationCodes,
   ]),
   transition: z.enum(["opened", "closed", "interrupted", "available"]),
@@ -149,6 +151,15 @@ export const notificationQuery = z.strictObject({
 export const notificationSource = z.strictObject({ source });
 function matchesCalendarEvent(i: z.infer<typeof notificationEvent>) {
   const d = i.calendarDetail;
+  if (i.code === "web-password-throttled" || i.code === "web-totp-throttled")
+    return (
+      i.category === "system" &&
+      i.source === null &&
+      !d &&
+      i.transition === "opened" &&
+      i.severity === "warning" &&
+      i.candidateVersion === null
+    );
   if (i.category !== "calendar")
     return !d && !calendarNotificationCodes.some((c) => c === i.code);
   if (

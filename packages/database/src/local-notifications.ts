@@ -1,4 +1,8 @@
 import {
+  securityNotificationCodes,
+  type SecurityNotificationCode,
+} from "./local-notification-types.js";
+import {
   calendarNotificationCodes,
   calendarWindowsAt,
   calendarPollMs,
@@ -731,6 +735,36 @@ export function setCalendarNotificationPreferenceUnderLease(
     return true;
   });
 }
+/** Aggregate one observed throttle threshold per factor/15-minute UTC window.
+ * Never accept or persist a peer identity; this separate internal-only table
+ * cannot be enqueued on an existing SMTP or webhook route. */
+export function recordSecurityNotificationUnderLease(
+  file: string,
+  code: SecurityNotificationCode,
+) {
+  if (!securityNotificationCodes.includes(code)) return false;
+  const now = Date.now();
+  if (!time(now)) return false;
+  return write(file, (db) => {
+    db.prepare(
+      "DELETE FROM arr_security_notifications WHERE observed_at_ms<?",
+    ).run(now - 366 * day);
+    if (
+      Number(
+        db.prepare("SELECT count(*) AS n FROM arr_security_notifications").get()
+          ?.n,
+      ) >= 20000
+    )
+      return false;
+    return (
+      db
+        .prepare(
+          "INSERT OR IGNORE INTO arr_security_notifications VALUES(?,?,?,?)",
+        )
+        .run(randomUUID(), code, Math.floor(now / 900000), now).changes === 1
+    );
+  });
+}
 export function readGlobalNotificationSummary(
   db: DatabaseSync,
   actor: string,
@@ -741,7 +775,38 @@ export function readGlobalNotificationSummary(
       "e.instance_id IS NULL AND e.category='system' AND e.observed_at_ms BETWEEN ? AND ?",
     params: [actor, now - 30 * day, now],
   };
-  const { count, unread } = counts(db, filter),
-    items = rows(db, filter, 30);
-  return { count, unread, items, truncated: count > items.length };
+  const { count, unread } = counts(db, filter);
+  const securityCount = Number(
+    db
+      .prepare(
+        "SELECT count(*) AS n FROM arr_security_notifications WHERE observed_at_ms BETWEEN ? AND ?",
+      )
+      .get(now - 30 * day, now)?.n ?? 0,
+  );
+  const security: NotificationEvent[] = db
+    .prepare(
+      "SELECT id,code,observed_at_ms FROM arr_security_notifications WHERE observed_at_ms BETWEEN ? AND ? ORDER BY observed_at_ms DESC,id DESC LIMIT 30",
+    )
+    .all(now - 30 * day, now)
+    .map((row) => ({
+      id: String(row.id),
+      source: null,
+      category: "system",
+      code: row.code as SecurityNotificationCode,
+      transition: "opened",
+      severity: "warning",
+      observedAtMs: Number(row.observed_at_ms),
+      candidateVersion: null,
+      readAtMs: null,
+    }));
+  const items = [...rows(db, filter, 30), ...security]
+    .sort((a, b) => b.observedAtMs - a.observedAtMs || b.id.localeCompare(a.id))
+    .slice(0, 30);
+  const total = count + securityCount;
+  return {
+    count: total,
+    unread: unread + securityCount,
+    items,
+    truncated: total > items.length,
+  };
 }

@@ -27,6 +27,7 @@ import {
   setSourceNotificationPreferenceUnderLease,
   setCalendarNotificationPreferenceUnderLease,
   recordBackupNotificationsUnderLease,
+  recordSecurityNotificationUnderLease,
 } from "./local-notifications.js";
 import {
   recordMcpToolObservationUnderLease,
@@ -2159,6 +2160,88 @@ test("restoration suspends external calendar preferences and stranded scan claim
       f.db.prepare("SELECT status FROM arr_calendar_scan_state").get()?.status,
     ).toBe("unavailable");
     expect(bind(f.file, f.source)).toBeNull();
+  } finally {
+    f.close();
+  }
+});
+
+test("security throttle evidence is bounded per factor/window and admin-only; existing system delivery routes cannot pick it up", () => {
+  const f = fixture();
+  try {
+    f.db.exec(
+      "CREATE TABLE _prisma_migrations (id TEXT PRIMARY KEY,finished_at TEXT,rolled_back_at TEXT); INSERT INTO _prisma_migrations VALUES('fixture','2026',NULL)",
+    );
+    const digest = Buffer.alloc(32, 7);
+    f.db
+      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .run(
+        randomUUID(),
+        "admin",
+        digest,
+        f.now() - 1000,
+        f.now() - 100,
+        f.now() + 60 * m,
+      );
+    const route: DeliveryRouteBinding = {
+      id: randomUUID(),
+      digest: "a".repeat(64),
+      actorId: "admin",
+      source: null,
+      channel: "webhook",
+      mode: "individual",
+      recipientDigest: null,
+      timeZone: "UTC",
+      hour: 9,
+    };
+    expect(
+      approveNotificationRouteUnderLease(f.file, "admin", digest, route),
+    ).toBe(true);
+    expect(
+      recordSecurityNotificationUnderLease(f.file, "web-password-throttled"),
+    ).toBe(true);
+    expect(
+      recordSecurityNotificationUnderLease(f.file, "web-password-throttled"),
+    ).toBe(false);
+    expect(
+      recordSecurityNotificationUnderLease(f.file, "web-totp-throttled"),
+    ).toBe(true);
+    expect(enqueueNotificationDeliveriesUnderLease(f.file, [route])).toBe(0);
+    const summary = readLocalSystemHealthUnderLease(
+      f.file,
+      "admin",
+      digest,
+    )?.notifications;
+    expect(summary).toMatchObject({ count: 2, unread: 2 });
+    expect(summary?.items.map((i) => i.code).sort()).toEqual([
+      "web-password-throttled",
+      "web-totp-throttled",
+    ]);
+    expect(
+      summary?.items.every(
+        (i) =>
+          i.category === "system" &&
+          i.source === null &&
+          i.candidateVersion === null &&
+          i.severity === "warning",
+      ),
+    ).toBe(true);
+    expect(JSON.stringify(summary)).not.toMatch(
+      /admin@|fixture.invalid|actorId|peerIp|passwordDigest|tokenDigest/,
+    );
+    expect(history(f.file, "admin", f.source, 1)?.notifications?.items).toEqual(
+      [],
+    );
+    expect(
+      readLocalSystemHealthUnderLease(f.file, "observer", digest),
+    ).toBeNull();
+    f.advance(15 * m);
+    expect(
+      recordSecurityNotificationUnderLease(f.file, "web-password-throttled"),
+    ).toBe(true);
+    expect(
+      readLocalSystemHealthUnderLease(f.file, "admin", digest)?.notifications
+        ?.count,
+    ).toBe(3);
   } finally {
     f.close();
   }
