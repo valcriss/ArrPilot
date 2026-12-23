@@ -215,3 +215,25 @@ test("contradictory reported file pointers do not establish file evidence", () =
     ),
   ).toEqual({ state: "unavailable" });
 });
+
+test("native Radarr wanted rows preserve a positive canonical identity only when declared", () => {
+  const request = {
+    source,
+    mode: "missing" as const,
+    monitored: true,
+    page: 1,
+  };
+  const entry = { ...movie, tmdbId: 401 };
+  expect(projectPrivateWanted("Radarr", request, page([entry]))).toMatchObject({
+    state: "observed",
+    rows: [{ media: { movieId: movie.id, tmdbId: 401 } }],
+  });
+  const unknown = projectPrivateWanted(
+    "Radarr",
+    request,
+    page([{ ...movie, tmdbId: 0 }]),
+  );
+  if (unknown.state !== "observed")
+    throw new Error("expected observed native row");
+  expect(unknown.rows[0]?.media).not.toHaveProperty("tmdbId");
+});

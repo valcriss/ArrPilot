@@ -33,12 +33,13 @@ model UserAccount {
   createdAt       DateTime @map("created_at")
   role            Role     @relation(fields: [roleKey], references: [key], onDelete: Restrict, onUpdate: Restrict)
 
-  passwordCredential AccountPasswordCredential?
-  webSessions        WebSession[]
-  totpFactor         TotpFactor?
-  arrGrants          ArrInstanceGrant[]
-  monitoringRules    MonitoringRuleIntent[]
-  commandIntents     ArrCommandIntent[]
+  passwordCredential       AccountPasswordCredential?
+  webSessions              WebSession[]
+  totpFactor               TotpFactor?
+  arrGrants                ArrInstanceGrant[]
+  monitoringRules          MonitoringRuleIntent[]
+  commandIntents           ArrCommandIntent[]
+  personalMediaPreferences ArrPersonalMediaPreference[]
 
   @@index([roleKey, isActive])
   @@map("user_accounts")
@@ -90,15 +91,16 @@ model TotpFactor {
 }
 
 model ArrInstance {
-  id              String                 @id
-  kind            String
-  name            String
-  isEnabled       Boolean                @default(false) @map("is_enabled")
-  grants          ArrInstanceGrant[]
-  draft           ArrInstanceDraft?
-  connection      ArrInstanceConnection?
-  monitoringRules MonitoringRuleIntent[]
-  commandIntents  ArrCommandIntent[]
+  id                       String                       @id
+  kind                     String
+  name                     String
+  isEnabled                Boolean                      @default(false) @map("is_enabled")
+  grants                   ArrInstanceGrant[]
+  draft                    ArrInstanceDraft?
+  connection               ArrInstanceConnection?
+  monitoringRules          MonitoringRuleIntent[]
+  commandIntents           ArrCommandIntent[]
+  personalMediaPreferences ArrPersonalMediaPreference[]
 
   @@map("arr_instances")
 }
@@ -137,6 +139,25 @@ model ArrInstanceConnection {
   instance       ArrInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
   @@map("arr_instance_connections")
+}
+
+model ArrPersonalMediaPreference {
+  userId          String      @map("user_id")
+  instanceId      String      @map("instance_id")
+  bindingRevision String      @map("binding_revision")
+  targetKey       String      @map("target_key")
+  priority        String
+  exclusion       String
+  untilMs         BigInt?     @map("until_ms")
+  reason          String?
+  version         Int
+  updatedAtMs     BigInt      @map("updated_at_ms")
+  user            UserAccount @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  instance        ArrInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([userId, instanceId, bindingRevision, targetKey])
+  @@index([instanceId])
+  @@map("arr_personal_media_preferences")
 }
 
 model ArrDemoDraftDefaults {

@@ -122,6 +122,33 @@ export type CommandReceipt = Readonly<{
     observedAt: string;
   }>[];
 }>;
+export type PersonalMediaPreference = Readonly<{
+  priority: "low" | "normal" | "high";
+  exclusion: "none" | "ignored" | "deferred";
+  untilMs: number | null;
+  reason: string | null;
+  version: number;
+  updatedAtMs: number | null;
+  effectiveExclusion: "none" | "ignored" | "deferred";
+  expired: boolean;
+}>;
+export type PersonalMediaPreferenceResult =
+  | { state: "invalid" | "not-visible" | "unavailable" | "conflict" }
+  | {
+      state: "visible" | "saved";
+      preference: PersonalMediaPreference;
+      canEdit: boolean;
+    }
+  | {
+      state: "page";
+      entries: readonly {
+        target: CommandTarget;
+        priority: PersonalMediaPreference["priority"];
+        exclusion: PersonalMediaPreference["exclusion"];
+        effectiveExclusion: PersonalMediaPreference["effectiveExclusion"];
+        expired: boolean;
+      }[];
+    };
 export type CommandLedgerAction =
   | "reserve"
   | "read"
@@ -221,6 +248,12 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         actorId: unknown,
         candidate: unknown,
       ) => Promise<ArrDemoDefaults | null>;
+      readonly runPersonalMediaPreference: (
+        actor: unknown,
+        action: "read" | "save" | "page",
+        input: unknown,
+        sessionDigest?: Uint8Array,
+      ) => Promise<PersonalMediaPreferenceResult>;
       readonly activateArrConnection: (
         actor: string,
         input: unknown,

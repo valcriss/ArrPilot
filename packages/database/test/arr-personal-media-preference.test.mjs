@@ -1,0 +1,332 @@
+import { setTimeout } from "node:timers";
+import { URL } from "node:url";
+import assert from "node:assert/strict";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { mkdtemp, rm, cp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { acquireStartupDatabase } from "../dist/index.mjs";
+import { applyMigrations } from "./prisma-fixture.mjs";
+import { assertDatabaseSchema } from "../src/schema-check.mjs";
+import { enableDatabaseWal } from "../src/wal-maintenance.mjs";
+
+const source = "arr-00000000-0000-0000-0000-000000000001";
+const other = "arr-00000000-0000-0000-0000-000000000002";
+const target = { kind: "film", movieId: 8, tmdbId: 401 };
+const settings = {
+  priority: "high",
+  exclusion: "ignored",
+  untilMs: null,
+  reason: "Personal test",
+};
+const scope = (id, activation, at) =>
+  createHash("sha256")
+    .update(
+      JSON.stringify([
+        id,
+        "radarr",
+        "https://fixture.invalid/",
+        "fixture-envelope",
+        "192.168.10.2",
+        String(at),
+        "7.0.3.10918",
+        activation,
+      ]),
+    )
+    .digest("hex");
+async function fixture(t) {
+  const dir = await mkdtemp(join(tmpdir(), "arrpilot-personal-media-"));
+  const file = join(dir, "test.db");
+  applyMigrations(file);
+  await enableDatabaseWal(file);
+  const db = new DatabaseSync(file, { allowExtension: false });
+  const digests = new Map();
+  const now = Date.now();
+  for (const [actor, role] of [
+    ["admin", "administrator"],
+    ["member", "user"],
+    ["observer", "observer"],
+    ["other", "user"],
+  ]) {
+    db.prepare(
+      "INSERT INTO user_accounts VALUES (?,?,1,?,CURRENT_TIMESTAMP)",
+    ).run(actor, actor + "@example.invalid", role);
+    const digest = randomBytes(32);
+    digests.set(actor, digest);
+    db.prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)").run(
+      randomUUID(),
+      actor,
+      digest,
+      now - 1000,
+      now - 500,
+      now + 3600000,
+    );
+  }
+  const activation = randomUUID(),
+    otherActivation = randomUUID();
+  for (const [id, a] of [
+    [source, activation],
+    [other, otherActivation],
+  ]) {
+    db.prepare("INSERT INTO arr_instances VALUES (?,'radarr','Fixture',1)").run(
+      id,
+    );
+    db.prepare(
+      "INSERT INTO arr_instance_connections (instance_id,base_url,api_key_envelope,address,version,activated_at_ms,activation_id) VALUES (?,'https://fixture.invalid/','fixture-envelope','192.168.10.2','7.0.3.10918',?,?)",
+    ).run(id, now, a);
+    for (const actor of ["admin", "member", "observer"])
+      db.prepare("INSERT INTO arr_instance_grants VALUES (?,?,'read')").run(
+        actor,
+        id,
+      );
+  }
+  let lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  t.after(async () => {
+    await lease.release();
+    db.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  return {
+    db,
+    now,
+    activation,
+    otherActivation,
+    digests,
+    scope: scope(source, activation, now),
+    otherScope: scope(other, otherActivation, now),
+    run: (actor, action, q, digest = digests.get(actor)) =>
+      lease.runPersonalMediaPreference(actor, action, q, digest),
+    async restart() {
+      await lease.release();
+      lease = await acquireStartupDatabase(file);
+      assert.equal(lease.status, "verified");
+    },
+  };
+}
+test("owns preferences by account, exact source revision and verified native identity; compare-and-set is durable", async (t) => {
+  const f = await fixture(t);
+  const q = { source, revision: f.scope, target };
+  const save = { ...q, expectedVersion: 0, preference: settings };
+  const initial = await f.run("member", "read", q);
+  assert.equal(initial.state, "visible");
+  assert.equal(initial.preference.version, 0);
+  const result = await f.run("member", "save", save);
+  assert.equal(result.state, "saved");
+  assert.equal(result.preference.version, 1);
+  assert.equal(result.preference.effectiveExclusion, "ignored");
+  assert.deepEqual(await f.run("member", "save", save), { state: "conflict" });
+  const page = await f.run("member", "page", {
+    source,
+    revision: f.scope,
+    targets: [target, { ...target, movieId: 9, tmdbId: 402 }],
+  });
+  assert.deepEqual(page, {
+    state: "page",
+    entries: [
+      {
+        target,
+        priority: "high",
+        exclusion: "ignored",
+        effectiveExclusion: "ignored",
+        expired: false,
+      },
+      {
+        target: { ...target, movieId: 9, tmdbId: 402 },
+        priority: "normal",
+        exclusion: "none",
+        effectiveExclusion: "none",
+        expired: false,
+      },
+    ],
+  });
+  assert.doesNotMatch(JSON.stringify(page), /Personal test/u);
+  assert.deepEqual(
+    await f.run("member", "page", {
+      source,
+      revision: f.scope,
+      targets: [target, target],
+    }),
+    { state: "invalid" },
+  );
+  assert.deepEqual(
+    await f.run("other", "page", {
+      source,
+      revision: f.scope,
+      targets: [target],
+    }),
+    { state: "not-visible" },
+  );
+
+  assert.equal((await f.run("admin", "read", q)).preference.version, 0);
+  assert.equal(
+    (
+      await f.run("member", "read", {
+        ...q,
+        target: { ...target, tmdbId: 402 },
+      })
+    ).preference.version,
+    0,
+  );
+  assert.equal(
+    (
+      await f.run("member", "read", {
+        ...q,
+        source: other,
+        revision: f.otherScope,
+      })
+    ).preference.version,
+    0,
+  );
+  await f.restart();
+  assert.deepEqual(
+    (await f.run("member", "read", q)).preference,
+    result.preference,
+  );
+  const cleared = await f.run("member", "save", {
+    ...q,
+    expectedVersion: 1,
+    preference: {
+      priority: "normal",
+      exclusion: "none",
+      untilMs: null,
+      reason: null,
+    },
+  });
+  assert.equal(cleared.state, "saved");
+  assert.equal(cleared.preference.version, 2);
+  assert.equal(cleared.preference.effectiveExclusion, "none");
+  const a = randomUUID();
+  f.db
+    .prepare(
+      "UPDATE arr_instance_connections SET activation_id=? WHERE instance_id=?",
+    )
+    .run(a, source);
+  assert.deepEqual(await f.run("member", "read", q), { state: "not-visible" });
+  assert.equal(
+    (await f.run("member", "read", { ...q, revision: scope(source, a, f.now) }))
+      .preference.version,
+    0,
+  );
+  assert.equal(
+    f.db
+      .prepare("SELECT count(*) AS n FROM arr_personal_media_preferences")
+      .get().n,
+    1,
+  );
+});
+test("local writes require a current owned browser session and role, grant revocation and expiry fail closed", async (t) => {
+  const f = await fixture(t),
+    q = { source, revision: f.scope, target },
+    save = { ...q, expectedVersion: 0, preference: settings };
+  assert.equal((await f.run("observer", "read", q)).canEdit, false);
+  assert.deepEqual(await f.run("observer", "save", save), {
+    state: "not-visible",
+  });
+  assert.deepEqual(await f.run("other", "read", q), { state: "not-visible" });
+  assert.deepEqual(
+    await f.run("member", "save", save, f.digests.get("admin")),
+    { state: "not-visible" },
+  );
+  assert.deepEqual(
+    await f.run("member", "save", {
+      ...save,
+      preference: {
+        ...settings,
+        exclusion: "deferred",
+        untilMs: Date.now() - 1,
+      },
+    }),
+    { state: "invalid" },
+  );
+  const expires = Date.now() + 700;
+  const saved = await f.run("member", "save", {
+    ...save,
+    preference: { ...settings, exclusion: "deferred", untilMs: expires },
+  });
+  assert.equal(saved.state, "saved");
+  assert.equal(saved.preference.effectiveExclusion, "deferred");
+  await new Promise((resolve) => setTimeout(resolve, 750));
+  const read = await f.run("member", "read", q);
+  assert.equal(read.preference.exclusion, "deferred");
+  assert.equal(read.preference.effectiveExclusion, "none");
+  assert.equal(read.preference.expired, true);
+  assert.equal(read.preference.version, 1);
+  f.db
+    .prepare("UPDATE web_sessions SET revoked_at_ms=? WHERE user_id='member'")
+    .run(Date.now());
+  assert.deepEqual(
+    await f.run("member", "save", { ...save, expectedVersion: 1 }),
+    { state: "not-visible" },
+  );
+  f.db
+    .prepare(
+      "DELETE FROM arr_instance_grants WHERE user_id='member' AND instance_id=?",
+    )
+    .run(source);
+  assert.deepEqual(await f.run("member", "read", q), { state: "not-visible" });
+  assert.equal(
+    f.db
+      .prepare("SELECT count(*) AS n FROM arr_personal_media_preferences")
+      .get().n,
+    1,
+  );
+  assert.throws(
+    () =>
+      f.db
+        .prepare(
+          "UPDATE arr_personal_media_preferences SET exclusion='invalid'",
+        )
+        .run(),
+    /CHECK constraint/u,
+  );
+});
+test("additive preference migration preserves predecessor account data and foreign keys", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "arrpilot-personal-media-upgrade-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "before.db"),
+    migrations = join(dir, "migrations");
+  await cp(new URL("../prisma/migrations/", import.meta.url), migrations, {
+    recursive: true,
+    filter: (path) =>
+      !String(path).includes("20261223071500_arr_personal_media_preferences"),
+  });
+  await writeFile(
+    join(dir, "old.prisma"),
+    'datasource db {\n provider = "sqlite"\n }\n',
+  );
+  const config = join(dir, "old.config.mts");
+  await writeFile(
+    config,
+    'export default {schema:"old.prisma",migrations:{path:"migrations"},datasource:{url:process.env.ARRPILOT_MIGRATION_DATABASE_URL}};\n',
+  );
+  applyMigrations(file, config);
+  const db = new DatabaseSync(file);
+  db.exec(
+    "INSERT INTO user_accounts VALUES ('existing','existing@example.invalid',1,'administrator',CURRENT_TIMESTAMP)",
+  );
+  db.close();
+  assert.throws(() => assertDatabaseSchema(file), {
+    code: "DATABASE_SCHEMA_MIGRATION_MISSING",
+  });
+  applyMigrations(file);
+  assertDatabaseSchema(file);
+  const reopened = new DatabaseSync(file, { readOnly: true });
+  try {
+    assert.equal(
+      reopened.prepare("SELECT id FROM user_accounts").get().id,
+      "existing",
+    );
+    assert.equal(
+      reopened
+        .prepare("SELECT count(*) AS n FROM arr_personal_media_preferences")
+        .get().n,
+      0,
+    );
+    assert.deepEqual(reopened.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    reopened.close();
+  }
+});

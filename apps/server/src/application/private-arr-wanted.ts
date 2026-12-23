@@ -21,6 +21,7 @@ const media = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("movie"),
     movieId: id,
+    tmdbId: id.optional(),
     title,
     qualityProfileId: id.nullable(),
     availability: z.enum([
@@ -145,6 +146,7 @@ const common = {
 const movie = z.object({
   ...common,
   movieFileId: nativePosition.optional(),
+  tmdbId: optionalId,
   qualityProfileId: optionalId,
   isAvailable: z.boolean().nullable().optional().catch(undefined),
   digitalRelease: optionalDate,
@@ -248,6 +250,7 @@ export function projectPrivateWanted(
         media: {
           kind: "movie",
           movieId: m.id,
+          ...(m.tmdbId ? { tmdbId: m.tmdbId } : {}),
           title: m.title,
           qualityProfileId: m.qualityProfileId ?? null,
           availability:

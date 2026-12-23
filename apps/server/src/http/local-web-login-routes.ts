@@ -1,3 +1,4 @@
+import { privatePersonalMediaPreferenceWebInput } from "../application/private-personal-media-preference.js";
 import {
   privateQualityProfileInput,
   privateQualityProfileOutput,
@@ -353,6 +354,7 @@ import {
   privateSourceSetupPage,
   activeArrConnectionsPath,
   activeArrReviewPath,
+  activePersonalPreferencePath,
   privateArrDraftReadPath,
   privateWebRadarrPagePath,
   privateWebQueuePath,
@@ -2432,9 +2434,11 @@ export function createLocalWebLoginRoutes(
         privateSourceSetup &&
         activeConnections &&
         (request.url === activeArrConnectionsPath ||
-          request.url === activeArrReviewPath)
+          request.url === activeArrReviewPath ||
+          request.url === activePersonalPreferencePath)
       ) {
         const reviewing = request.url === activeArrReviewPath;
+        const personalPreference = request.url === activePersonalPreferencePath;
         if (request.method !== "POST") return reply(response, 404);
         const token = cookies.read("session", request.rawHeaders);
         if (token === null) return reply(response, 401);
@@ -2446,12 +2450,22 @@ export function createLocalWebLoginRoutes(
         )
           return reply(response, 403);
         const input = await readBoundedLocalJson<
-          z.infer<typeof activeArrInput> | z.infer<typeof activeArrReviewInput>
+          | z.infer<typeof activeArrInput>
+          | z.infer<typeof activeArrReviewInput>
+          | z.infer<typeof privatePersonalMediaPreferenceWebInput>
         >(
           request.rawHeaders,
           request,
-          reviewing ? maxQueueObservationRefLength + 1024 : 512,
-          reviewing ? activeArrReviewInput : activeArrInput,
+          reviewing
+            ? maxQueueObservationRefLength + 1024
+            : personalPreference
+              ? 1024
+              : 512,
+          reviewing
+            ? activeArrReviewInput
+            : personalPreference
+              ? privatePersonalMediaPreferenceWebInput
+              : activeArrInput,
         );
         if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
         const session = await resolveSession(token);

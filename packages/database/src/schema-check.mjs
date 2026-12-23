@@ -395,6 +395,45 @@ export function assertDatabaseSchema(databasePath) {
           JSON.stringify(["command_id", "state"]),
       "DATABASE_SCHEMA_LAYOUT",
     );
+    requireSchema(
+      table.get("arr_personal_media_preferences"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT user_id,instance_id,binding_revision,target_key,priority,exclusion,until_ms,reason,version,updated_at_ms FROM arr_personal_media_preferences LIMIT 0",
+    );
+    const personalKey = db
+      .prepare(
+        "SELECT name FROM pragma_table_info('arr_personal_media_preferences') WHERE pk>0 ORDER BY pk",
+      )
+      .all();
+    const personalFks = db
+      .prepare(
+        `SELECT "from" AS name,"table" AS target FROM pragma_foreign_key_list('arr_personal_media_preferences') WHERE "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT' ORDER BY "from"`,
+      )
+      .all();
+    const personalIndex = db
+      .prepare(
+        "SELECT name FROM pragma_index_info('arr_personal_media_preferences_instance_id_idx') ORDER BY seqno",
+      )
+      .all();
+    requireSchema(
+      JSON.stringify(personalKey.map((c) => c.name)) ===
+        JSON.stringify([
+          "user_id",
+          "instance_id",
+          "binding_revision",
+          "target_key",
+        ]) &&
+        personalFks.length === 2 &&
+        personalFks[0]?.name === "instance_id" &&
+        personalFks[0]?.target === "arr_instances" &&
+        personalFks[1]?.name === "user_id" &&
+        personalFks[1]?.target === "user_accounts" &&
+        personalIndex.length === 1 &&
+        personalIndex[0]?.name === "instance_id",
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
     db.prepare(
       "SELECT id, token_digest, expires_at_ms, completed_at_ms FROM bootstrap_state LIMIT 0",

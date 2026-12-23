@@ -19,6 +19,8 @@ import {
 
 export const activeArrConnectionsPath = "/api/v1/local/active-arr-connections";
 export const activeArrReviewPath = "/api/v1/local/active-arr-review";
+export const activePersonalPreferencePath =
+  "/api/v1/local/personal-media-preference";
 
 export const privateWebQueuePairPath =
   "/api/v1/demo/instance-drafts/private-queue-pair";
@@ -5000,7 +5002,7 @@ function makePrivateQualityProfilesPanel(row,item,group, fetchRead=fetch){
   panel.addEventListener("toggle",()=>{if(!panel.open)reset();});panel.append(heading,hint,listButton," ",field," ",detailButton,status,details);reset();return {panel,reset,showProfile(id){if(!pos(id)||!row.isConnected||group?.blocked())return;panel.open=true;void load(id);heading.focus();},showTarget(target){if(!row.isConnected||group?.blocked())return;panel.open=true;void load(undefined,target);heading.focus();}};
 }
 
-function makePrivateWantedPanel(row,item,group,showProfile,showTarget, fetchRead=fetch){
+function makePrivateWantedPanel(row,item,group,showProfile,showTarget, fetchRead=fetch,showPreference){
   const panel=document.createElement("details"),french=fixtureLocale()==="fr",label=(fr,en)=>french?fr:en;
   const heading=document.createElement("summary");heading.textContent=label("Manquants et qualité cible","Missing and cutoff");
   const hint=document.createElement("p");hint.textContent=label("Listes signalées par Arr. Un fichier sous la qualité cible n’est pas manquant. État de la file, présence physique et possibilité de recherche non vérifiés.","Lists reported by Arr. A file below cutoff is not missing. Queue, physical file and actionability are not checked.");
@@ -5010,10 +5012,73 @@ function makePrivateWantedPanel(row,item,group,showProfile,showTarget, fetchRead
   const modeLabel=document.createElement("label"),scopeLabel=document.createElement("label");modeLabel.append(label("Liste native","Native list")," ",mode);scopeLabel.append(label("Surveillance","Monitoring")," ",scope);
   const read=document.createElement("button"),prev=document.createElement("button"),next=document.createElement("button");read.type=prev.type=next.type="button";read.textContent=label("Lire la liste","Read list");prev.textContent=label("Page précédente","Previous page");next.textContent=label("Page suivante","Next page");
   const status=document.createElement("p"),counts=document.createElement("p"),list=document.createElement("ul");status.setAttribute("role","status");
+  const preferenceOrder=document.createElement("select"),preferenceFilter=document.createElement("select"),preferenceNote=document.createElement("p");
+  const orderLabel=document.createElement("label"),filterLabel=document.createElement("label");
+  preferenceOrder.add(new Option(label("Ordre natif","Native order"),"native"));preferenceOrder.add(new Option(label("Priorité personnelle","Personal priority"),"priority"));
+  preferenceFilter.add(new Option(label("Toutes les entrées","All entries"),"all"));preferenceFilter.add(new Option(label("Masquer les exclusions actives","Hide active exclusions"),"hide"));preferenceFilter.add(new Option(label("Exclusions actives uniquement","Active exclusions only"),"excluded"));
+  orderLabel.append(label("Tri de cette page","Sort this page")," ",preferenceOrder);filterLabel.append(label("Préférences de cette page","Preferences on this page")," ",preferenceFilter);
+  let pageData,personalMap=new Map(),localObserved=false;
   let active,expiry,page=1,nextPage=null;
-  function reset(){active?.abort();active=undefined;clearTimeout(expiry);status.textContent=counts.textContent="";list.replaceChildren();page=1;nextPage=null;prev.disabled=next.disabled=true;read.disabled=group?.blocked()??false;}
+  function reset(){active?.abort();active=undefined;clearTimeout(expiry);status.textContent=counts.textContent=preferenceNote.textContent="";list.replaceChildren();pageData=undefined;personalMap.clear();localObserved=false;preferenceFilter.disabled=preferenceOrder.disabled=true;page=1;nextPage=null;prev.disabled=next.disabled=true;read.disabled=group?.blocked()??false;}
   const pos=x=>Number.isSafeInteger(x)&&x>0&&x<=2147483647;
   const date=x=>typeof x==="string"&&Number.isFinite(Date.parse(x))?new Intl.DateTimeFormat(french?"fr-FR":"en",{dateStyle:"short",timeZone:"UTC"}).format(new Date(x)):label("Date inconnue","Unknown date");
+  const targetKey=t=>t?.kind==="film"&&pos(t.movieId)&&pos(t.tmdbId)?JSON.stringify(["film",t.movieId,t.tmdbId]):t?.kind==="episode"&&pos(t.seriesId)&&pos(t.episodeId)&&Number.isSafeInteger(t.seasonNumber)&&t.seasonNumber>=0&&pos(t.episodeNumber)?JSON.stringify(["episode",t.seriesId,t.episodeId,t.seasonNumber,t.episodeNumber]):null;
+  const mediaKey=m=>targetKey(m.kind==="movie"?{kind:"film",movieId:m.movieId,tmdbId:m.tmdbId}:m);
+  const validPreference=p=>p&&["low","normal","high"].includes(p.priority)&&["none","ignored","deferred"].includes(p.exclusion)&&["none","ignored","deferred"].includes(p.effectiveExclusion)&&typeof p.expired==="boolean"&&(p.expired?p.exclusion==="deferred"&&p.effectiveExclusion==="none":p.exclusion===p.effectiveExclusion);
+  function setPersonal(data){
+    personalMap.clear();localObserved=false;
+    const local=data.personalPreferences,keys=new Set(data.rows.map(r=>mediaKey(r.media)).filter(Boolean));
+    if(showPreference&&local?.state==="observed"&&Array.isArray(local.entries)&&local.entries.length<=keys.size){
+      const seen=new Set();
+      for(const p of local.entries){
+        const key=targetKey(p.target);
+        if(!key||!keys.has(key)||seen.has(key)||!validPreference(p)){personalMap.clear();return;}
+        seen.add(key);personalMap.set(key,p);
+      }
+      localObserved=seen.size===keys.size;
+      if(!localObserved)personalMap.clear();
+    }
+  }
+  function renderRows(){
+    if(!pageData||group?.blocked())return;
+    const data=pageData;
+    list.replaceChildren();
+    preferenceFilter.disabled=preferenceOrder.disabled=!localObserved;
+    let visible=[...data.rows];
+    if(showPreference&&localObserved){
+      const wanted=preferenceFilter.value;
+      if(wanted!=="all")visible=visible.filter(entry=>{const p=personalMap.get(mediaKey(entry.media));return wanted==="hide"?(!p||p.effectiveExclusion==="none"):!!p&&p.effectiveExclusion!=="none";});
+      if(preferenceOrder.value==="priority"){const ranks={high:0,normal:1,low:2};visible.sort((a,b)=>(ranks[personalMap.get(mediaKey(a.media))?.priority]??3)-(ranks[personalMap.get(mediaKey(b.media))?.priority]??3));}
+      const unknown=data.rows.filter(r=>!personalMap.has(mediaKey(r.media))).length;
+      preferenceNote.textContent=label("Affichées sur cette page : ","Shown on this page: ")+visible.length+" / "+data.rows.length+(unknown?label(" · préférences non vérifiables : "," · preferences unavailable: ")+unknown:"");
+    }else if(showPreference)preferenceNote.textContent=label("Préférences de la page indisponibles ; aucun filtre personnel appliqué.","Page preferences unavailable; no personal filter applied.");
+      for(const entry of visible){
+        const m=entry.media,li=document.createElement("li");li.textContent=m.kind==="movie"?m.title+" (#"+m.movieId+")":m.seriesTitle+" · S"+m.seasonNumber+" E"+m.episodeNumber+" · "+m.episodeTitle+" (#"+m.episodeId+")";
+        li.append(" · ",entry.declaredFile==="absent"?label("Fichier déclaré absent","Declared missing file"):label("Qualité cible non atteinte selon Arr","Cutoff unmet per Arr"));
+        if(m.kind==="movie")li.append(" · ",m.availability==="reported-available"?label("Disponibilité native oui","Native available"):m.availability==="reported-not-available"?label("Disponibilité native non","Native unavailable"):label("Disponibilité inconnue","Availability unknown"));
+        else li.append(" · ",m.airing==="aired"?label("Diffusé","Aired"):m.airing==="future"?label("À venir","Future"):label("Diffusion inconnue","Air date unknown")," · ",date(m.airAt),m.seasonNumber===0?label(" · spécial"," · special"):"");
+        if(showPreference){
+          const p=personalMap.get(mediaKey(m));
+          li.append(" · ",p?label("Priorité : ","Priority: ")+({high:label("Haute","High"),normal:label("Normale","Normal"),low:label("Basse","Low")})[p.priority]+" · "+(p.expired?label("Report expiré","Deferral expired"):p.effectiveExclusion==="ignored"?label("Ignoré personnellement","Personally ignored"):p.effectiveExclusion==="deferred"?label("Différé personnellement","Personally deferred"):label("Aucune exclusion personnelle","No personal exclusion")):label("Préférence non vérifiable","Preference unavailable"));
+        }
+        if(pos(m.qualityProfileId)){li.append(" · "+label("Profil n°","Profile #")+m.qualityProfileId);
+          const profile=document.createElement("button");profile.type="button";profile.textContent=label("Voir le profil de qualité","View quality profile");profile.addEventListener("click",()=>showProfile(m.qualityProfileId));li.append(" ",profile);}
+        if(m.kind==="movie"||m.episodeNumber>0){const review=document.createElement("button");review.type="button";review.textContent=label("Analyser la qualité","Review quality");review.addEventListener("click",()=>showTarget(m.kind==="movie"?{kind:"film",movieId:m.movieId,...(pos(m.tmdbId)?{tmdbId:m.tmdbId}:{})}:{kind:"episode",seriesId:m.seriesId,episodeId:m.episodeId,seasonNumber:m.seasonNumber,episodeNumber:m.episodeNumber}));li.append(" ",review);}
+        if(showPreference&&(m.kind==="movie"||m.episodeNumber>0)){
+          const preference=document.createElement("button");preference.type="button";preference.textContent=label("Priorité et exclusion","Priority and exclusion");preference.addEventListener("click",()=>showPreference(m.kind==="movie"?{kind:"film",movieId:m.movieId,...(pos(m.tmdbId)?{tmdbId:m.tmdbId}:{})}:{kind:"episode",seriesId:m.seriesId,episodeId:m.episodeId,seasonNumber:m.seasonNumber,episodeNumber:m.episodeNumber}));li.append(" ",preference);
+        }
+        if(entry.lastSearchAt!==null)li.append(" · "+label("Dernière recherche déclarée : ","Reported last search: ")+date(entry.lastSearchAt));
+        list.append(li);
+      }
+  }
+  function updatePreference(target,preference){
+    if(!pageData||!showPreference||group?.blocked())return;
+    const key=targetKey(target);
+    if(!key||!pageData.rows.some(entry=>mediaKey(entry.media)===key))return;
+    if(validPreference(preference))personalMap.set(key,{priority:preference.priority,exclusion:preference.exclusion,effectiveExclusion:preference.effectiveExclusion,expired:preference.expired});
+    else {personalMap.delete(key);localObserved=false;}
+    renderRows();
+  }
   async function load(requestedPage){
     if(!csrf||!row.isConnected||group?.blocked()||!panel.open)return;
     const requestedMode=mode.value,monitored=scope.value==="true";reset();const controller=new AbortController();active=controller;read.disabled=true;status.textContent=label("Lecture en cours…","Reading…");
@@ -5036,22 +5101,15 @@ function makePrivateWantedPanel(row,item,group,showProfile,showTarget, fetchRead
       const future=data.rows.filter(r=>r.media.kind==="episode"&&r.media.airing==="future").length,specials=data.rows.filter(r=>r.media.kind==="episode"&&r.media.seasonNumber===0).length,unknown=data.rows.filter(r=>r.media.kind==="episode"?r.media.airing==="unknown":r.media.availability==="unknown").length;
       status.textContent=label("Page ","Page ")+requestedPage+" · "+data.totalRecords+label(" entrées signalées par cette source"," entries reported by this source")+" · "+date(data.observedAt);
       counts.textContent=label("Cette page : ","This page: ")+data.rows.length+label(" entrées · futurs : "," entries · future: ")+future+label(" · spéciaux : "," · specials: ")+specials+label(" · disponibilité inconnue : "," · availability unknown: ")+unknown;
-      for(const entry of data.rows){
-        const m=entry.media,li=document.createElement("li");li.textContent=m.kind==="movie"?m.title+" (#"+m.movieId+")":m.seriesTitle+" · S"+m.seasonNumber+" E"+m.episodeNumber+" · "+m.episodeTitle+" (#"+m.episodeId+")";
-        li.append(" · ",entry.declaredFile==="absent"?label("Fichier déclaré absent","Declared missing file"):label("Qualité cible non atteinte selon Arr","Cutoff unmet per Arr"));
-        if(m.kind==="movie")li.append(" · ",m.availability==="reported-available"?label("Disponibilité native oui","Native available"):m.availability==="reported-not-available"?label("Disponibilité native non","Native unavailable"):label("Disponibilité inconnue","Availability unknown"));
-        else li.append(" · ",m.airing==="aired"?label("Diffusé","Aired"):m.airing==="future"?label("À venir","Future"):label("Diffusion inconnue","Air date unknown")," · ",date(m.airAt),m.seasonNumber===0?label(" · spécial"," · special"):"");
-        if(pos(m.qualityProfileId)){li.append(" · "+label("Profil n°","Profile #")+m.qualityProfileId);
-          const profile=document.createElement("button");profile.type="button";profile.textContent=label("Voir le profil de qualité","View quality profile");profile.addEventListener("click",()=>showProfile(m.qualityProfileId));li.append(" ",profile);}
-        if(m.kind==="movie"||m.episodeNumber>0){const review=document.createElement("button");review.type="button";review.textContent=label("Analyser la qualité","Review quality");review.addEventListener("click",()=>showTarget(m.kind==="movie"?{kind:"film",movieId:m.movieId}:{kind:"episode",seriesId:m.seriesId,episodeId:m.episodeId,seasonNumber:m.seasonNumber,episodeNumber:m.episodeNumber}));li.append(" ",review);}
-        if(entry.lastSearchAt!==null)li.append(" · "+label("Dernière recherche déclarée : ","Reported last search: ")+date(entry.lastSearchAt));
-        list.append(li);
-      }
+      pageData=data;setPersonal(data);renderRows();
       page=requestedPage;nextPage=data.nextPage;prev.disabled=page<=1;next.disabled=nextPage===null;expiry=setTimeout(reset,60000);
     }catch{unavailable();}finally{if(active===controller){active=undefined;read.disabled=false;}}
   }
   mode.addEventListener("change",reset);scope.addEventListener("change",reset);read.addEventListener("click",()=>void load(1));prev.addEventListener("click",()=>{if(page>1)void load(page-1);});next.addEventListener("click",()=>{if(nextPage!==null)void load(nextPage);});panel.addEventListener("toggle",()=>{if(!panel.open)reset();});
-  panel.append(heading,hint,modeLabel," ",scopeLabel," ",read,status,counts,list,prev," ",next);reset();return {panel,reset};
+  preferenceOrder.addEventListener("change",renderRows);preferenceFilter.addEventListener("change",renderRows);
+  panel.append(heading,hint,modeLabel," ",scopeLabel," ",read,status,counts);
+  if(showPreference)panel.append(orderLabel," ",filterLabel,preferenceNote);
+  panel.append(list,prev," ",next);reset();return {panel,reset,updatePreference};
 }
 
 function makePrivateHistoryPanel(row, item, group, fetchRead=fetch) {
@@ -6272,6 +6330,52 @@ function attachActiveActivation(row,item) {
   });
   panel.append(test,confirm,result); row.append(panel);
 }
+function makeActivePersonalPreferencePanel(row,item,group,onChanged){
+  const panel=document.createElement("details"),french=fixtureLocale()==="fr",l=(fr,en)=>french?fr:en,film=item.kind==="radarr";
+  const heading=document.createElement("summary");heading.textContent=l("Priorités et exclusions personnelles","Personal priorities and exclusions");
+  const hint=document.createElement("p");hint.textContent=l("Tes préférences locales, uniquement pour cette source et ce média. Elles ne changent ni la surveillance ni les profils Arr, et ne déclenchent aucune recherche.","Your local preferences for this source and media only. They do not change Arr monitoring or profiles, and do not trigger searches.");
+  const numberField=(fr,en,min)=>{const label=document.createElement("label"),input=document.createElement("input");input.type="number";input.min=String(min);input.max="2147483647";input.step="1";label.append(l(fr,en)," ",input);return {label,input};};
+  const media=numberField(film?"Identifiant film":"Identifiant série",film?"Movie ID":"Series ID",1),season=numberField("Saison","Season",0),episode=numberField("Épisode","Episode",1);
+  const read=document.createElement("button");read.type="button";read.textContent=l("Lire mes préférences","Read my preferences");
+  const priority=document.createElement("select"),exclusion=document.createElement("select"),until=document.createElement("input"),reason=document.createElement("input"),save=document.createElement("button"),status=document.createElement("p"),form=document.createElement("fieldset");
+  status.setAttribute("role","status");save.type="button";save.textContent=l("Enregistrer mes préférences","Save my preferences");until.type="datetime-local";reason.type="text";reason.maxLength=160;
+  for(const [key,fr,en] of [["normal","Normale","Normal"],["high","Haute","High"],["low","Basse","Low"]])priority.add(new Option(l(fr,en),key));
+  for(const [key,fr,en] of [["none","Aucune","None"],["ignored","Ignoré","Ignored"],["deferred","Différé","Deferred"]])exclusion.add(new Option(l(fr,en),key));
+  const field=(fr,en,node)=>{const label=document.createElement("label");label.append(l(fr,en)," ",node);return label;};
+  form.append(field("Priorité","Priority",priority)," ",field("Exclusion locale","Local exclusion",exclusion)," ",field("Jusqu’au","Until",until)," ",field("Motif personnel facultatif","Optional personal reason",reason)," ",save);
+  let active,loaded,version,originalUntil,originalDisplay,expiry,canEdit=false;
+  const number=(node,min)=>node.value!==""&&Number.isSafeInteger(Number(node.value))&&Number(node.value)>=min&&Number(node.value)<=2147483647?Number(node.value):null;
+  function target(){const id=number(media.input,1);if(id===null)return null;if(film)return {kind:"film",movieId:id};const s=number(season.input,0),e=number(episode.input,1);return s===null||e===null?null:{kind:"episode",seriesId:id,seasonNumber:s,episodeNumber:e};}
+  const matching=(a,b)=>a?.kind===b.kind&&(b.kind==="film"?a.movieId===b.movieId&&Number.isSafeInteger(a.tmdbId)&&a.tmdbId>0&&(b.tmdbId===undefined||a.tmdbId===b.tmdbId):a.seriesId===b.seriesId&&a.seasonNumber===b.seasonNumber&&a.episodeNumber===b.episodeNumber&&Number.isSafeInteger(a.episodeId)&&a.episodeId>0&&(b.episodeId===undefined||a.episodeId===b.episodeId));
+  function sync(){const blocked=group?.blocked()??false;read.disabled=blocked||!!active||target()===null;form.disabled=blocked||!!active||loaded===undefined||!canEdit;until.disabled=exclusion.value!=="deferred"||form.disabled;}
+  function reset(){active?.abort();active=undefined;clearTimeout(expiry);loaded=undefined;version=undefined;canEdit=false;originalUntil=null;originalDisplay="";priority.value="normal";exclusion.value="none";until.value=reason.value="";status.textContent="";sync();}
+  function displayDate(ms){if(ms===null)return "";const date=new Date(ms);return Number.isFinite(date.getTime())?new Date(ms-date.getTimezoneOffset()*60000).toISOString().slice(0,16):"";}
+  async function run(action,requested,fields){
+    if(!csrf||!row.isConnected||group?.blocked()||!panel.open||!requested)return;
+    const controller=new AbortController();active=controller;sync();status.textContent=l("Lecture…","Reading…");
+    const current=()=>active===controller&&row.isConnected&&panel.open&&!group?.blocked()&&!controller.signal.aborted;
+    const fail=()=>{if(current()){reset();status.textContent=l("Préférences indisponibles. Relis le média.","Preferences unavailable. Read the media again.");}};
+    try{
+      const response=await fetch("${activePersonalPreferencePath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({action,source:item.id,target:requested,...(fields??{})})});
+      if(!current())return;if(response.status===401||response.status===403){group?.sessionUnavailable();return;}if(!response.ok)return fail();
+      const data=await response.json();if(!current())return;
+      if(data.state==="conflict"){onChanged?.(loaded,undefined);reset();status.textContent=l("Ces préférences ont changé. Relis avant d’enregistrer.","Preferences changed. Read again before saving.");return;}
+      if(data.state==="invalid"){status.textContent=l("La date ou le motif n’est pas valide.","The date or reason is invalid.");return;}
+      const p=data.preference;
+      if(data.state!==(action==="preference-save"?"saved":"visible")||data.effect!=="personal-local-only"||data.source!==item.id||typeof data.canEdit!=="boolean"||!matching(data.target,requested)||!p||!["low","normal","high"].includes(p.priority)||!["none","ignored","deferred"].includes(p.exclusion)||!["none","ignored","deferred"].includes(p.effectiveExclusion)||!Number.isSafeInteger(p.version)||p.version<0||typeof p.expired!=="boolean"||(p.reason!==null&&typeof p.reason!=="string"))return fail();
+      loaded=data.target;version=p.version;canEdit=data.canEdit;onChanged?.(loaded,p);priority.value=p.priority;exclusion.value=p.exclusion;originalUntil=p.untilMs;originalDisplay=displayDate(p.untilMs);until.value=originalDisplay;reason.value=p.reason??"";
+      const effect=p.effectiveExclusion==="ignored"?l("Ignoré","Ignored"):p.effectiveExclusion==="deferred"?l("Différé","Deferred"):l("Aucune exclusion effective","No effective exclusion");
+      status.textContent=(action==="preference-save"?l("Préférences enregistrées. ","Preferences saved. "):l("Préférences personnelles. ","Personal preferences. "))+effect+(p.expired?l(" · report expiré"," · deferral expired"):"")+(!canEdit?l(" · lecture seule pour ce rôle"," · read-only for this role"):"");
+      clearTimeout(expiry);expiry=setTimeout(reset,60000);
+    }catch{fail();}finally{if(active===controller){active=undefined;sync();}}
+  }
+  read.addEventListener("click",()=>{const t=target();reset();if(t)void run("preference-read",t);});
+  save.addEventListener("click",()=>{if(!loaded||!canEdit||!Number.isSafeInteger(version))return;const date=exclusion.value==="deferred"?(until.value===originalDisplay?originalUntil:new Date(until.value).getTime()):null;if(exclusion.value==="deferred"&&(!Number.isSafeInteger(date)||date<=Date.now())){status.textContent=l("Choisis une échéance future ou annule le report.","Choose a future expiry or clear the deferral.");return;}void run("preference-save",loaded,{expectedVersion:version,preference:{priority:priority.value,exclusion:exclusion.value,untilMs:date,reason:reason.value.trim()||null}});});
+  for(const input of [media.input,season.input,episode.input])input.addEventListener("input",reset);
+  exclusion.addEventListener("change",sync);panel.addEventListener("toggle",()=>{if(!panel.open)reset();});
+  panel.append(heading,hint,media.label);if(!film)panel.append(season.label,episode.label);panel.append(" ",read,status,form);reset();
+  return {panel,reset,showTarget(t){if(!row.isConnected||group?.blocked())return;reset();media.input.value=String(t.kind==="film"?t.movieId:t.seriesId);if(t.kind==="episode"){season.input.value=String(t.seasonNumber);episode.input.value=String(t.episodeNumber);}panel.open=true;void run("preference-read",t);heading.focus();}};
+}
 // Only these existing checked review routes can be adapted to a live source.
 // They share the original panel logic; there is no draft fallback.
 function activeReviewFetch(item, onDenied) {
@@ -6297,8 +6401,9 @@ function attachActiveReviewPanels(row,item) {
   function denied(){clear();notice.textContent=fixtureLocale()==="fr"?"Lecture active indisponible ou autorisation retirée. Recharge la page.":"Active review unavailable or permission withdrawn. Reload the page.";}
   const fetchRead=activeReviewFetch(item,denied);
   const group={blocked:()=>blocked,sessionUnavailable:denied};
+  const preference=makeActivePersonalPreferencePanel(row,item,group,(target,p)=>wanted.updatePreference(target,p));
   const quality=makePrivateQualityProfilesPanel(row,item,group,fetchRead);
-  const wanted=makePrivateWantedPanel(row,item,group,quality.showProfile,quality.showTarget,fetchRead);
+  const wanted=makePrivateWantedPanel(row,item,group,quality.showProfile,quality.showTarget,fetchRead,preference.showTarget);
   const history=makePrivateHistoryPanel(row,item,group,fetchRead);
   const queue=makePrivateQueuePanel(row,item,group,history.showFromQueue,fetchRead);
   const evidence=makePrivateMediaEvidencePanel(row,item,group,fetchRead);
@@ -6307,7 +6412,7 @@ function attachActiveReviewPanels(row,item) {
     const radial=makePrivateRadarrPagePanel(row,item,group,id=>{evidence.selectMedia(id);release.selectMedia(id);},fetchRead);
     panels.push(radial);
   }
-  panels.push(wanted,quality,queue,history,evidence,release);
+  panels.push(wanted,quality,preference,queue,history,evidence,release);
   row.append(notice);for(const p of panels)row.append(p.panel);
   return clear;
 }
