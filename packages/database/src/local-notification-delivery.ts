@@ -633,6 +633,16 @@ export function finishNotificationDeliveryUnderLease(
 /** A process exit before admission can safely retry; after admission no
  * delivery success can be inferred and no automatic replay is permitted. */
 export function recoverNotificationDeliveriesUnderLease(file: string) {
+  // A clean startup must remain observational even for an offline fixture
+  // with no WAL. Only recover actual stranded claims under the write lease.
+  const interrupted = read(file, (db) =>
+    db
+      .prepare(
+        "SELECT 1 FROM arr_notification_deliveries WHERE state IN ('reserved','dispatching') LIMIT 1",
+      )
+      .get(),
+  );
+  if (!interrupted) return;
   const now = Date.now();
   return write(file, (db) => {
     db.prepare(
