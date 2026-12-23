@@ -10,6 +10,10 @@ import {
   movieMonitoringReceipt,
   movieMonitoringExecutionOutput,
   movieMonitoringReceiptOutput,
+  movieMonitoringHistoryOutput,
+  movieMonitoringUndoReviewOutput,
+  movieMonitoringHistoryWebInput,
+  prepareMovieMonitoringUndoWebInput,
 } from "./movie-monitoring-web-contract.js";
 const source = "arr-11111111-2222-4333-8444-555555555555",
   other = "arr-11111111-2222-4333-8444-555555555556";
@@ -147,4 +151,105 @@ test("only exact state, change and non-transfer receipt are externally projectab
       receipt,
     }).success,
   ).toBe(true);
+});
+
+test("owner history and inverse review schemas reject identity substitution, leakage and wrong linkage", () => {
+  const reversal = "bbbbbbbb-1111-4111-8111-111111111111";
+  const receipt = {
+    operationId: proof,
+    ...target,
+    channel: "web",
+    beforeMonitored: false,
+    monitored: true,
+    state: "change-observed",
+    reason: "change-observed",
+    createdAtMs: 1000,
+    updatedAtMs: 1001,
+    searchRequested: false,
+    download: "not-verified",
+  };
+  const e = {
+    actor: "owner",
+    receipt,
+    undoOf: null,
+    events: [
+      {
+        observedAtMs: 1001,
+        state: "change-observed",
+        reason: "change-observed",
+      },
+    ],
+  };
+  const history = {
+    state: "movie-monitoring-history",
+    source,
+    entries: [e],
+    next: { createdAtMs: 1000, operationId: proof },
+  };
+  expect(movieMonitoringHistoryOutput.safeParse(history).success).toBe(true);
+  for (const v of [
+    { ...history, entries: [e, e] },
+    { ...history, entries: [{ ...e, receipt: { ...receipt, source: other } }] },
+    { ...history, entries: [{ ...e, undoOf: proof }] },
+    { ...history, next: { createdAtMs: 1000, operationId: reversal } },
+    { ...history, entries: [{ ...e, events: [] }] },
+    {
+      ...history,
+      entries: [{ ...e, receipt: { ...receipt, evidenceDigest: "private" } }],
+    },
+  ])
+    expect(movieMonitoringHistoryOutput.safeParse(v).success).toBe(false);
+  const review = {
+    state: "movie-monitoring-undo-review",
+    ...target,
+    title: "Film",
+    year: 2020,
+    proof: reversal,
+    undoOf: proof,
+    expiresInMs: 120000,
+    before: true,
+    after: false,
+    hasFile: null,
+    futureAutomaticSearchPossible: false,
+    searchRequested: false,
+    otherSettingsChanged: false,
+    authorization: "confirmation-required",
+    downloadCancellation: false,
+  };
+  expect(movieMonitoringUndoReviewOutput.safeParse(review).success).toBe(true);
+  for (const v of [
+    { ...review, undoOf: reversal },
+    { ...review, downloadCancellation: true },
+    { ...review, after: true },
+    { ...review, futureAutomaticSearchPossible: true },
+  ])
+    expect(movieMonitoringUndoReviewOutput.safeParse(v).success).toBe(false);
+  expect(
+    movieMonitoringHistoryWebInput.safeParse({
+      action: "movie-monitoring-history",
+      draftId: source,
+      query: { source, limit: 10, before: null },
+    }).success,
+  ).toBe(true);
+  expect(
+    movieMonitoringHistoryWebInput.safeParse({
+      action: "movie-monitoring-history",
+      draftId: other,
+      query: { source, limit: 10, before: null },
+    }).success,
+  ).toBe(false);
+  expect(
+    prepareMovieMonitoringUndoWebInput.safeParse({
+      action: "movie-monitoring-undo-prepare",
+      draftId: source,
+      query: { source, operationId: proof },
+    }).success,
+  ).toBe(true);
+  expect(
+    prepareMovieMonitoringUndoWebInput.safeParse({
+      action: "movie-monitoring-undo-prepare",
+      draftId: other,
+      query: { source, operationId: proof },
+    }).success,
+  ).toBe(false);
 });

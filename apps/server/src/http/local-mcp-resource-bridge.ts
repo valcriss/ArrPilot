@@ -132,6 +132,7 @@ export async function serveLocalMcpResource(
             [
               "inspect_movie_monitoring",
               "review_movie_monitoring",
+              "prepare_movie_monitoring_undo",
               "reconcile_movie_monitoring_receipt",
             ].includes(name)
           )

@@ -42,6 +42,8 @@ import {
   confirmMovieMonitoringAccessInput,
 } from "./active-movie-monitoring-access.js";
 import {
+  prepareMovieMonitoringUndoWebInput,
+  movieMonitoringHistoryWebInput,
   inspectMovieMonitoringWebInput,
   prepareMovieMonitoringWebInput,
   executeMovieMonitoringWebInput,
@@ -51,6 +53,8 @@ import {
   movieMonitoringReviewOutput,
   movieMonitoringExecutionOutput,
   movieMonitoringReceiptOutput,
+  movieMonitoringUndoReviewOutput,
+  movieMonitoringHistoryOutput,
   matchesMovieMonitoringReview,
 } from "./movie-monitoring-web-contract.js";
 import {
@@ -348,6 +352,8 @@ export const activeArrInput = z.discriminatedUnion("action", [
   statusMovieMonitoringAccessInput,
   prepareMovieMonitoringAccessInput,
   confirmMovieMonitoringAccessInput,
+  prepareMovieMonitoringUndoWebInput,
+  movieMonitoringHistoryWebInput,
   inspectMovieMonitoringWebInput,
   prepareMovieMonitoringWebInput,
   executeMovieMonitoringWebInput,
@@ -1328,6 +1334,8 @@ export function createActiveArrConnections(
       return result;
     }
     if (
+      input.action === "movie-monitoring-undo-prepare" ||
+      input.action === "movie-monitoring-history" ||
       input.action === "movie-monitoring-inspect" ||
       input.action === "movie-monitoring-prepare" ||
       input.action === "movie-monitoring-confirm" ||
@@ -1344,6 +1352,29 @@ export function createActiveArrConnections(
           sessionDigest: digest,
           permission,
         };
+        if (input.action === "movie-monitoring-history") {
+          const r = movieMonitoringHistoryOutput.safeParse(
+            await movieMonitor.history(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state === "not-submitted" ||
+              (r.data.source === input.draftId &&
+                r.data.entries.length <= input.query.limit &&
+                r.data.entries.every((e) => e.actor === actor)))
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "movie-monitoring-undo-prepare") {
+          const r = movieMonitoringUndoReviewOutput.safeParse(
+            await movieMonitor.prepareUndo(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state === "not-submitted" ||
+              (r.data.source === input.draftId &&
+                r.data.undoOf === input.query.operationId))
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
         if (input.action === "movie-monitoring-inspect") {
           const r = movieMonitoringInspectionOutput.safeParse(
             await movieMonitor.inspect(cap, input.query),

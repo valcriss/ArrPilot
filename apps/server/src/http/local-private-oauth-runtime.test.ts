@@ -576,3 +576,31 @@ test("complete movie monitoring is not exposed on the proxied read-only resource
     config.approvals.close();
   }
 });
+
+test("history and undo cannot be mounted without the complete exact movie scope and both callbacks", async () => {
+  for (const configPart of [
+    { readMovieMonitoringHistory: vi.fn(async () => null) },
+    { prepareMovieMonitoringUndo: vi.fn(async () => null) },
+    {
+      readMovieMonitoringHistory: vi.fn(async () => null),
+      prepareMovieMonitoringUndo: vi.fn(async () => null),
+    },
+  ]) {
+    const config = options(),
+      createProvider = vi.fn(config.createProvider);
+    try {
+      await expect(
+        startLocalPrivateOAuthRuntime({
+          ...config,
+          ...configPart,
+          createProvider,
+        }),
+      ).rejects.toThrow(
+        "Movie history and undo require the complete independent monitoring capability",
+      );
+      expect(createProvider).not.toHaveBeenCalled();
+    } finally {
+      config.approvals.close();
+    }
+  }
+});

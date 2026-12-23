@@ -27,12 +27,14 @@ for (const uncertain of [false, true])
         await page.getByRole("button", { name: "Continuer" }).click();
         const id = "arr-00000000-0000-0000-0000-000000000001",
           accessProof = "11111111-2222-4333-8444-555555555555",
-          reviewProof = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+          reviewProof = "66666666-7777-4888-8999-aaaaaaaaaaaa",
+          undoProof = "77777777-8888-4999-aaaa-bbbbbbbbbbbb";
         const identity = { source: id, nativeMovieId: 81, tmdbId: 401 };
         const calls = [];
         let granted = false,
           submitted = false,
-          observed = false;
+          observed = false,
+          undone = false;
         const receipt = () => ({
           operationId: reviewProof,
           ...identity,
@@ -46,6 +48,16 @@ for (const uncertain of [false, true])
           updatedAtMs: 1001,
           searchRequested: false,
           download: "not-verified",
+        });
+        const inverseReceipt = () => ({
+          ...receipt(),
+          operationId: undoProof,
+          beforeMonitored: true,
+          monitored: false,
+          createdAtMs: 2000,
+          updatedAtMs: 2001,
+          state: "change-observed",
+          reason: "change-observed",
         });
         await page.route("**/api/v1/demo/instance-drafts", async (route) => {
           const response = await route.fetch(),
@@ -137,7 +149,79 @@ for (const uncertain of [false, true])
                   authorization: "confirmation-required",
                 },
               });
+            case "movie-monitoring-history":
+              expect(q.query).toEqual({ source: id, limit: 10, before: null });
+              return route.fulfill({
+                json: {
+                  state: "movie-monitoring-history",
+                  source: id,
+                  entries: [
+                    ...(undone
+                      ? [
+                          {
+                            actor: "fixture-owner",
+                            receipt: inverseReceipt(),
+                            undoOf: reviewProof,
+                            events: [
+                              {
+                                observedAtMs: 2001,
+                                state: "change-observed",
+                                reason: "change-observed",
+                              },
+                            ],
+                          },
+                        ]
+                      : []),
+                    {
+                      actor: "fixture-owner",
+                      receipt: receipt(),
+                      undoOf: null,
+                      events: [
+                        {
+                          observedAtMs: 1001,
+                          state: "change-observed",
+                          reason: "change-observed",
+                        },
+                      ],
+                    },
+                  ],
+                  next: null,
+                },
+              });
+            case "movie-monitoring-undo-prepare":
+              expect(q.query).toEqual({ source: id, operationId: reviewProof });
+              expect(undone).toBe(false);
+              return route.fulfill({
+                json: {
+                  state: "movie-monitoring-undo-review",
+                  ...identity,
+                  title: "Film fictif",
+                  year: 2020,
+                  before: true,
+                  after: false,
+                  hasFile: true,
+                  proof: undoProof,
+                  undoOf: reviewProof,
+                  expiresInMs: 120000,
+                  futureAutomaticSearchPossible: false,
+                  searchRequested: false,
+                  otherSettingsChanged: false,
+                  authorization: "confirmation-required",
+                  downloadCancellation: false,
+                },
+              });
             case "movie-monitoring-confirm":
+              if (q.query.proof === undoProof) {
+                expect(q.query).toEqual({ source: id, proof: undoProof });
+                expect(undone).toBe(false);
+                undone = true;
+                return route.fulfill({
+                  json: {
+                    state: "journal-result",
+                    result: { state: "recorded", receipt: inverseReceipt() },
+                  },
+                });
+              }
               expect(q.query).toEqual({ source: id, proof: reviewProof });
               expect(submitted).toBe(false);
               submitted = true;
@@ -264,6 +348,57 @@ for (const uncertain of [false, true])
         expect(
           calls.filter((q) => q.action === "movie-monitoring-confirm"),
         ).toHaveLength(1);
+        await panel
+          .getByRole("button", {
+            name: "Lire l’historique de surveillance des films",
+          })
+          .click();
+        await expect(
+          panel.getByText(
+            "Historique propriétaire. Une annulation reste à vérifier.",
+          ),
+        ).toBeVisible();
+        await panel
+          .getByRole("button", { name: "Prévisualiser l’annulation" })
+          .click();
+        await expect(
+          panel.getByText(
+            /Vérifie l’annulation : Film fictif.*surveillé → non surveillé/u,
+          ),
+        ).toBeVisible();
+        expect(
+          calls.filter((q) => q.action === "movie-monitoring-confirm"),
+        ).toHaveLength(1);
+        await panel
+          .getByRole("button", { name: "Annuler cette revue" })
+          .click();
+        await expect(
+          panel.getByRole("button", {
+            name: "Confirmer l’annulation de cette surveillance",
+          }),
+        ).toHaveCount(0);
+        await panel
+          .getByRole("button", { name: "Prévisualiser l’annulation" })
+          .click();
+        await panel
+          .getByRole("button", {
+            name: "Confirmer l’annulation de cette surveillance",
+          })
+          .click();
+        await expect(
+          panel.getByText(
+            /Changement exact observé · TMDB 401 · #81 · surveillé → non surveillé/u,
+          ),
+        ).toBeVisible();
+        expect(
+          calls.filter((q) => q.action === "movie-monitoring-confirm"),
+        ).toHaveLength(2);
+        await panel
+          .getByRole("button", {
+            name: "Lire l’historique de surveillance des films",
+          })
+          .click();
+        await expect(panel.getByText(/Annulation liée/u)).toBeVisible();
         expect(
           await page.evaluate(
             () =>

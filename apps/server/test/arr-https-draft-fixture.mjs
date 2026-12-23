@@ -69,6 +69,7 @@ export async function startArrHttpsDraftFixture(
     episodeMonitoringResponseLost = false,
     movieMonitoring = false,
     movieMonitoringResponseLost = false,
+    movieMonitoringUndo = false,
   } = {},
 ) {
   const vendor = vendors.get(kind);
@@ -313,7 +314,8 @@ export async function startArrHttpsDraftFixture(
         req.url === basePath + "/api/v3/movie/editor"
       ) {
         movieMonitoringPuts++;
-        if (movieMonitoringPuts !== 1) return res.writeHead(409, headers).end();
+        if (movieMonitoringPuts > (movieMonitoringUndo ? 2 : 1))
+          return res.writeHead(409, headers).end();
         const chunks = [];
         let size = 0;
         req.on("data", (chunk) => {
@@ -327,11 +329,11 @@ export async function startArrHttpsDraftFixture(
             if (
               Object.keys(payload).length !== 3 ||
               JSON.stringify(payload.movieIds) !== "[21]" ||
-              payload.monitored !== true ||
+              payload.monitored !== (movieMonitoringPuts === 1) ||
               payload.moveFiles !== false
             )
               return res.writeHead(400, headers).end();
-            monitoredMovies[0].monitored = true;
+            monitoredMovies[0].monitored = payload.monitored;
             if (movieMonitoringResponseLost) return res.destroy();
             res
               .writeHead(200, {

@@ -23,6 +23,8 @@ import {
   movieMonitoringPrepareQuery,
   movieMonitoringConfirmQuery,
   movieMonitoringReceiptQuery,
+  movieMonitoringHistoryQuery,
+  movieMonitoringUndoQuery,
 } from "./active-movie-monitoring-execution.js";
 import {
   privateSonarrSeriesPreparationInput,
@@ -1883,20 +1885,30 @@ export function createLocalMcpApprovedCataloguePage(
   ) => runEpisodeMonitoring("reconcileReceipt", auth, input, signal);
   async function runMovieMonitoring(
     action:
-      "inspect" | "prepare" | "execute" | "readReceipt" | "reconcileReceipt",
+      | "inspect"
+      | "prepare"
+      | "execute"
+      | "readReceipt"
+      | "reconcileReceipt"
+      | "history"
+      | "prepareUndo",
     auth: AuthInfo,
     input: unknown,
     signal: AbortSignal,
   ) {
     const bundle = options.movieMonitoring,
       query = (
-        action === "inspect"
-          ? movieMonitoringInspectQuery
-          : action === "prepare"
-            ? movieMonitoringPrepareQuery
-            : action === "execute"
-              ? movieMonitoringConfirmQuery
-              : movieMonitoringReceiptQuery
+        action === "history"
+          ? movieMonitoringHistoryQuery
+          : action === "prepareUndo"
+            ? movieMonitoringUndoQuery
+            : action === "inspect"
+              ? movieMonitoringInspectQuery
+              : action === "prepare"
+                ? movieMonitoringPrepareQuery
+                : action === "execute"
+                  ? movieMonitoringConfirmQuery
+                  : movieMonitoringReceiptQuery
       ).safeParse(input);
     if (
       !bundle ||
@@ -1958,6 +1970,16 @@ export function createLocalMcpApprovedCataloguePage(
     input: unknown,
     signal: AbortSignal,
   ) => runMovieMonitoring("reconcileReceipt", auth, input, signal);
+  const readMovieMonitoringHistory = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieMonitoring("history", auth, input, signal);
+  const prepareMovieMonitoringUndo = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieMonitoring("prepareUndo", auth, input, signal);
   async function readDestination(
     auth: AuthInfo,
     input: unknown,
@@ -2027,6 +2049,8 @@ export function createLocalMcpApprovedCataloguePage(
     readEpisodeMonitoringReceipt,
     reconcileEpisodeMonitoringReceipt,
     inspectMovieMonitoring,
+    readMovieMonitoringHistory,
+    prepareMovieMonitoringUndo,
     prepareMovieMonitoring,
     executeMovieMonitoring,
     readMovieMonitoringReceipt,

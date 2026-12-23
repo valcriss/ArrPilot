@@ -31,12 +31,16 @@ import {
   movieMonitoringPrepareQuery,
   movieMonitoringConfirmQuery,
   movieMonitoringReceiptQuery,
+  movieMonitoringHistoryQuery,
+  movieMonitoringUndoQuery,
 } from "../application/active-movie-monitoring-execution.js";
 import {
   movieMonitoringInspectionOutput,
   movieMonitoringReviewOutput,
   movieMonitoringExecutionOutput,
   movieMonitoringReceiptOutput,
+  movieMonitoringHistoryOutput,
+  movieMonitoringUndoReviewOutput,
   matchesMovieMonitoringReview,
 } from "../application/movie-monitoring-web-contract.js";
 import {
@@ -379,6 +383,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readEpisodeMonitoringReceipt?: PrivateCatalogue["readEpisodeMonitoringReceipt"];
   reconcileEpisodeMonitoringReceipt?: PrivateCatalogue["reconcileEpisodeMonitoringReceipt"];
   inspectMovieMonitoring?: PrivateCatalogue["inspectMovieMonitoring"];
+  readMovieMonitoringHistory?: PrivateCatalogue["readMovieMonitoringHistory"];
+  prepareMovieMonitoringUndo?: PrivateCatalogue["prepareMovieMonitoringUndo"];
   prepareMovieMonitoring?: PrivateCatalogue["prepareMovieMonitoring"];
   executeMovieMonitoring?: PrivateCatalogue["executeMovieMonitoring"];
   readMovieMonitoringReceipt?: PrivateCatalogue["readMovieMonitoringReceipt"];
@@ -2815,6 +2821,82 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           content: [{ type: "text" as const, text: JSON.stringify(data) }],
           structuredContent: data,
         });
+        if (
+          options.readMovieMonitoringHistory &&
+          options.prepareMovieMonitoringUndo
+        ) {
+          server.registerTool(
+            "get_movie_monitoring_history",
+            {
+              description:
+                "Read the current authorized Radarr source's owner-only monitoring intent history, before/after, channel, actor, exact IDs, outcome, and chronological audit events. Bounded keyset page; before null for the first page. No native request or write. Reversal linkage does not prove a download was cancelled.",
+              inputSchema: movieMonitoringHistoryQuery,
+              outputSchema: movieMonitoringHistoryOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(10000),
+              ]);
+              const r = movieMonitoringHistoryOutput.safeParse(
+                await options.readMovieMonitoringHistory!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "movie-monitoring-history" &&
+                r.data.source === input.source &&
+                r.data.entries.length <= input.limit &&
+                r.data.entries.every(
+                  (e) => e.actor === auth.extra?.["accountId"],
+                )
+                ? available(r.data)
+                : unavailable("History not visible.");
+            },
+          );
+          server.registerTool(
+            "prepare_movie_monitoring_undo",
+            {
+              description:
+                "Preview a new explicit inverse monitoring action for an original observed receipt, only within 30 days and if the source, epoch, exact current snapshot and all later local decisions permit it. No write, no download cancellation. Show the complete inverse before/after review and obtain explicit confirmation; use the new proof with set_movie_monitoring and confirmedByUser true. Do not retry unknown outcomes.",
+              inputSchema: movieMonitoringUndoQuery,
+              outputSchema: movieMonitoringUndoReviewOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(30000),
+              ]);
+              const r = movieMonitoringUndoReviewOutput.safeParse(
+                await options.prepareMovieMonitoringUndo!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "movie-monitoring-undo-review" &&
+                r.data.source === input.source &&
+                r.data.undoOf === input.operationId
+                ? available(r.data)
+                : unavailable("Undo review unavailable or conflicting.");
+            },
+          );
+        }
         server.registerTool(
           "inspect_movie_monitoring",
           {
