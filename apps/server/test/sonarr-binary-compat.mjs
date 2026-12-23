@@ -1416,6 +1416,30 @@ if (kind === "mixed") {
         batch: true,
       }),
     );
+    await using sonarrSchedulerFeed = await startNativeReleaseFeedFixture(
+      "sonarr",
+      { batch: true },
+    );
+    await using radarrSchedulerFeed = await startNativeReleaseFeedFixture(
+      "radarr",
+      { batch: true },
+    );
+    await withVendor("sonarr", binary, version, (native) =>
+      assertTargetedSearchNativeContract(
+        "sonarr",
+        native,
+        sonarrSchedulerFeed,
+        { batch: true, scheduler: true },
+      ),
+    );
+    await withVendor("radarr", peerBinary, peerVersion, (native) =>
+      assertTargetedSearchNativeContract(
+        "radarr",
+        native,
+        radarrSchedulerFeed,
+        { batch: true, scheduler: true },
+      ),
+    );
     await using radarrLostReplyFeed = await startNativeReleaseFeedFixture(
       "radarr",
       { batch: true },

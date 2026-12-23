@@ -76,7 +76,8 @@ export const privateCommandReceipt = z
       .enum(["unknown", "changed", "current-activation"])
       .optional(),
     operation: z.enum(["release-grab", "targeted-search"]),
-    channel: z.enum(["web", "mcp"]),
+    channel: z.enum(["web", "mcp", "scheduler"]),
+    schedulerRunId: operationId.optional(),
     target: z.discriminatedUnion("kind", [
       z.strictObject({
         kind: z.literal("film"),
@@ -115,7 +116,7 @@ export const privateCommandReceipt = z
           sequence: z.number().int().positive(),
           state,
           reason,
-          origin: z.enum(["actor", "adapter", "system"]),
+          origin: z.enum(["actor", "scheduler", "adapter", "system"]),
           observedAt: timestamp,
         }),
       )
@@ -123,6 +124,23 @@ export const privateCommandReceipt = z
       .max(3),
   })
   .refine((value) => {
+    if (
+      (value.channel === "scheduler") !==
+        (value.schedulerRunId !== undefined) ||
+      (value.channel === "scheduler" &&
+        (value.operation !== "targeted-search" ||
+          value.batch !== undefined ||
+          value.sourceBinding === undefined ||
+          value.sourceBinding === "unknown" ||
+          value.events.some(
+            (e) =>
+              ["reserved", "dispatching"].includes(e.state) &&
+              e.origin !== "scheduler",
+          ))) ||
+      (value.channel !== "scheduler" &&
+        value.events.some((e) => e.origin === "scheduler"))
+    )
+      return false;
     if (
       value.batch &&
       (value.operation !== "targeted-search" ||

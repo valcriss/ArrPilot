@@ -356,6 +356,186 @@ export async function acquireStartupDatabase(databasePath) {
                 );
               })
               .catch(() => null),
+      readSchedulerReceipt: (operationId) =>
+        scope
+          .run(async () => {
+            const { readSchedulerReceiptUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return readSchedulerReceiptUnderLease(lease.database, operationId);
+          })
+          .catch(() => null),
+      listSchedulerReceipts: (after) =>
+        scope
+          .run(async () => {
+            const { listSchedulerReceiptsUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return listSchedulerReceiptsUnderLease(lease.database, after);
+          })
+          .catch(() => []),
+      reconcileSchedulerReceipt: (evidence) =>
+        scope
+          .run(async () => {
+            const { reconcileSchedulerReceiptUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return reconcileSchedulerReceiptUnderLease(
+              lease.database,
+              evidence,
+            );
+          })
+          .catch(() => ({ state: "not-visible" })),
+      readSchedulerHealthBinding: (ruleId) =>
+        scope
+          .run(async () => {
+            const { readSchedulerHealthBindingUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return readSchedulerHealthBindingUnderLease(lease.database, ruleId);
+          })
+          .catch(() => null),
+      createSchedulerMaintenance: (actor, input, digest) =>
+        scope
+          .run(async () => {
+            const { createSchedulerMaintenanceUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return createSchedulerMaintenanceUnderLease(
+              lease.database,
+              actor,
+              input,
+              digest,
+            );
+          })
+          .catch(() => null),
+      listSchedulerMaintenance: (actor, source, digest) =>
+        scope
+          .run(async () => {
+            const { listSchedulerMaintenanceUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return listSchedulerMaintenanceUnderLease(
+              lease.database,
+              actor,
+              source,
+              digest,
+            );
+          })
+          .catch(() => null),
+      cancelSchedulerMaintenance: (actor, id, digest, source) =>
+        scope
+          .run(async () => {
+            const { cancelSchedulerMaintenanceUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return cancelSchedulerMaintenanceUnderLease(
+              lease.database,
+              actor,
+              id,
+              digest,
+              source,
+            );
+          })
+          .catch(() => false),
+      readSchedulerApproval: (actor, draftId, digest) =>
+        scope
+          .run(async () => {
+            const { readSchedulerApprovalUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return readSchedulerApprovalUnderLease(
+              lease.database,
+              actor,
+              draftId,
+              digest,
+            );
+          })
+          .catch(() => null),
+      approveSchedulerRule: (actor, draftId, fingerprint, digest) =>
+        scope
+          .run(async () => {
+            const { approveSchedulerRuleUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return approveSchedulerRuleUnderLease(
+              lease.database,
+              actor,
+              draftId,
+              fingerprint,
+              digest,
+            );
+          })
+          .catch(() => null),
+      cancelSchedulerRule: (actor, ruleId, digest) =>
+        scope
+          .run(async () => {
+            const { cancelSchedulerRuleUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return cancelSchedulerRuleUnderLease(
+              lease.database,
+              actor,
+              ruleId,
+              digest,
+            );
+          })
+          .catch(() => false),
+      listSchedulerRules: (actor, sourceId, digest) =>
+        scope
+          .run(async () => {
+            const { listSchedulerRulesUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return listSchedulerRulesUnderLease(
+              lease.database,
+              actor,
+              sourceId,
+              digest,
+            );
+          })
+          .catch(() => null),
+      listDueSchedulerRules: () =>
+        scope
+          .run(async () => {
+            const { listDueSchedulerRulesUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return listDueSchedulerRulesUnderLease(lease.database);
+          })
+          .catch(() => []),
+      claimSchedulerRun: (id, observation) =>
+        scope
+          .run(async () => {
+            const { claimSchedulerRunUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return claimSchedulerRunUnderLease(lease.database, id, observation);
+          })
+          .catch(() => ({ state: "blocked" })),
+      readSchedulerRun: (id, claim) =>
+        scope
+          .run(async () => {
+            const { readSchedulerRunUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return readSchedulerRunUnderLease(lease.database, id, claim);
+          })
+          .catch(() => null),
+      finishSchedulerRun: (id, claim, outcome) =>
+        scope
+          .run(async () => {
+            const { finishSchedulerRunUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return finishSchedulerRunUnderLease(
+              lease.database,
+              id,
+              claim,
+              outcome,
+            );
+          })
+          .catch(() => false),
+      runSchedulerCommand: (id, claim, action, request, observation) =>
+        scope
+          .run(async () => {
+            const { runSchedulerCommandUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return runSchedulerCommandUnderLease(
+              lease.database,
+              id,
+              claim,
+              action,
+              request,
+              observation,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
       readScheduledSearchDraftBinding: (actor, id, digest) =>
         scope
           .run(async () => {

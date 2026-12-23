@@ -192,6 +192,8 @@ type HistoryReadPath =
   `/api/v3/history?page=${number}&pageSize=25&sortKey=date&sortDirection=descending&${`includeSeries=true&includeEpisode=true${"" | `&seriesIds=${number}`}` | `includeMovie=true${"" | `&movieIds=${number}`}`}${"" | `&eventType=${number}`}`;
 type ArrReadPath =
   | "/api/v3/system/status"
+  | "/api/v3/health"
+  | "/api/v3/diskspace"
   | "/api/v3/qualityprofile"
   | "/api/v3/rootfolder"
   | "/api/v3/series"
@@ -344,6 +346,65 @@ export function createVerifiedArrStatus(options: Options) {
   return createVerifiedRead(options, "/api/v3/system/status", projectArrStatus);
 }
 
+/** Scheduler readiness is intentionally more conservative than reachability.
+ * Only bounded projections leave the verified channel; no disk paths or
+ * health messages are retained. Empty/unknown storage is not healthy. */
+export function projectSchedulerHealth(bytes: Uint8Array) {
+  try {
+    const rows = z
+      .array(z.object({ type: z.enum(["ok", "notice", "warning", "error"]) }))
+      .max(256)
+      .parse(
+        JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+      );
+    return {
+      state: rows.some((r) => r.type === "error") ? "blocked" : "observed",
+    } as const;
+  } catch {
+    return { state: "unavailable" } as const;
+  }
+}
+export function projectSchedulerStorage(bytes: Uint8Array) {
+  try {
+    const rows = z
+      .array(
+        z.object({
+          freeSpace: z.number().int().nonnegative(),
+          totalSpace: z.number().int().positive(),
+        }),
+      )
+      .min(1)
+      .max(256)
+      .parse(
+        JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+      );
+    return {
+      state: rows.some(
+        (r) => r.freeSpace > r.totalSpace || r.freeSpace / r.totalSpace < 0.05,
+      )
+        ? "blocked"
+        : "observed",
+    } as const;
+  } catch {
+    return { state: "unavailable" } as const;
+  }
+}
+export function createVerifiedSchedulerHealth(options: Options) {
+  return createVerifiedRead(
+    options,
+    "/api/v3/health",
+    (_kind, bytes) => projectSchedulerHealth(bytes),
+    128 * 1024,
+  );
+}
+export function createVerifiedSchedulerStorage(options: Options) {
+  return createVerifiedRead(
+    options,
+    "/api/v3/diskspace",
+    (_kind, bytes) => projectSchedulerStorage(bytes),
+    128 * 1024,
+  );
+}
 /** Queue is read via the exact approved Arr binding, not its download client. */
 export function createVerifiedPrivateCommandStatusReader(options: Options) {
   return async (

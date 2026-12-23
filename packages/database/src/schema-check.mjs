@@ -322,7 +322,7 @@ export function assertDatabaseSchema(databasePath) {
       "SELECT id, write_hold, hold_reason FROM arr_command_ledger_state LIMIT 0",
     );
     db.prepare(
-      "SELECT id, creator_id, instance_id, operation, channel, target_kind, media_id, item_id, tmdb_id, season_number, episode_number, state, reason, created_at_ms, updated_at_ms, claim_digest, dispatch_admitted_at_ms, native_command_id, source_activation_id, targeted_write_epoch, reconciled_status, reconciled_queued_at_ms, reconciled_observed_at_ms, reconciled_at_ms, batch_ref, batch_position, batch_size FROM arr_command_intents LIMIT 0",
+      "SELECT id, creator_id, instance_id, operation, channel, target_kind, media_id, item_id, tmdb_id, season_number, episode_number, state, reason, created_at_ms, updated_at_ms, claim_digest, dispatch_admitted_at_ms, native_command_id, source_activation_id, targeted_write_epoch, reconciled_status, reconciled_queued_at_ms, reconciled_observed_at_ms, reconciled_at_ms, batch_ref, batch_position, batch_size, scheduler_run_id FROM arr_command_intents LIMIT 0",
     );
     db.prepare(
       "SELECT id, command_id, observed_at_ms, state, reason, origin FROM arr_command_events LIMIT 0",
@@ -354,6 +354,69 @@ export function assertDatabaseSchema(databasePath) {
             `SELECT 1 FROM pragma_foreign_key_list('arr_scheduled_search_draft_targets') WHERE "from"='draft_id' AND "table"='arr_scheduled_search_drafts' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
           )
           .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      table.get("arr_scheduled_search_rules") &&
+        table.get("arr_scheduled_search_runs") &&
+        table.get("arr_scheduled_search_rule_events") &&
+        table.get("arr_scheduler_maintenance_windows"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT id,draft_id,creator_id,instance_id,activation_id,write_epoch,draft_version,configuration_digest,approved_at_ms,updated_at_ms,next_run_ms,status,reason,failure_count FROM arr_scheduled_search_rules LIMIT 0",
+    );
+    db.prepare(
+      "SELECT id,rule_id,creator_id,instance_id,due_at_ms,started_at_ms,finished_at_ms,claim_digest,state,reason FROM arr_scheduled_search_runs LIMIT 0",
+    );
+    db.prepare(
+      "SELECT id,rule_id,observed_at_ms,status,reason,origin FROM arr_scheduled_search_rule_events LIMIT 0",
+    );
+    db.prepare(
+      "SELECT id,instance_id,creator_id,created_at_ms,starts_at_ms,duration_ms,repeat_ms,ends_at_ms,cancelled_at_ms FROM arr_scheduler_maintenance_windows LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT count(*) AS n FROM pragma_foreign_key_list('arr_scheduler_maintenance_windows') WHERE "to"='id' AND on_delete='SET NULL' AND on_update='RESTRICT' AND (("from"='creator_id' AND "table"='user_accounts') OR ("from"='instance_id' AND "table"='arr_instances'))`,
+        )
+        .get()?.n === 2,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    const schedulerForeignKey = db
+      .prepare(
+        `SELECT 1 FROM pragma_foreign_key_list('arr_command_intents') WHERE "from"='scheduler_run_id' AND "table"='arr_scheduled_search_runs' AND "to"='id' AND on_delete='RESTRICT' AND on_update='RESTRICT'`,
+      )
+      .get();
+    const schedulerSourceIndex = db
+      .prepare(
+        `SELECT sql FROM sqlite_schema WHERE name='arr_scheduled_search_runs_one_source' AND type='index'`,
+      )
+      .get()?.sql;
+    const schedulerTargetIndex = db
+      .prepare(
+        `SELECT sql FROM sqlite_schema WHERE name='arr_command_scheduler_target_key' AND type='index'`,
+      )
+      .get()?.sql;
+    requireSchema(
+      schedulerForeignKey &&
+        typeof schedulerSourceIndex === "string" &&
+        schedulerSourceIndex
+          .replace(/\s+/gu, " ")
+          .endsWith(
+            `ON "arr_scheduled_search_runs"("instance_id") WHERE "instance_id" IS NOT NULL AND "state"='claimed'`,
+          ) &&
+        typeof schedulerTargetIndex === "string" &&
+        schedulerTargetIndex
+          .replace(/\s+/gu, " ")
+          .endsWith(
+            `ON "arr_command_intents"("scheduler_run_id","target_kind","item_id") WHERE "scheduler_run_id" IS NOT NULL`,
+          ) &&
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM sqlite_schema WHERE type='trigger' AND name IN ('arr_command_scheduler_identity_guard','arr_command_scheduler_identity_immutable','arr_command_event_origin_guard')",
+          )
+          .get()?.n === 3,
       "DATABASE_SCHEMA_LAYOUT",
     );
     const commandGate = db

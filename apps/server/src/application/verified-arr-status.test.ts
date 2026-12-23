@@ -1083,3 +1083,30 @@ test.each(["granted", "revoked", "aborted", "wrong-content"] as const)(
     expect(f.key.every((octet) => octet === 0)).toBe(true);
   },
 );
+
+test("scheduler native health and storage projections fail closed without leaking paths or messages", async () => {
+  const { projectSchedulerHealth, projectSchedulerStorage } =
+    await import("./verified-arr-status.js");
+  const bytes = (value: unknown) => Buffer.from(JSON.stringify(value));
+  expect(
+    projectSchedulerHealth(bytes([{ type: "warning", message: "private" }])),
+  ).toEqual({ state: "observed" });
+  expect(
+    projectSchedulerHealth(bytes([{ type: "error", message: "private" }])),
+  ).toEqual({ state: "blocked" });
+  expect(projectSchedulerHealth(bytes([{ type: "unknown" }]))).toEqual({
+    state: "unavailable",
+  });
+  expect(
+    projectSchedulerStorage(
+      bytes([{ freeSpace: 6, totalSpace: 100, path: "private" }]),
+    ),
+  ).toEqual({ state: "observed" });
+  expect(
+    projectSchedulerStorage(bytes([{ freeSpace: 4, totalSpace: 100 }])),
+  ).toEqual({ state: "blocked" });
+  expect(
+    projectSchedulerStorage(bytes([{ freeSpace: 101, totalSpace: 100 }])),
+  ).toEqual({ state: "blocked" });
+  expect(projectSchedulerStorage(bytes([]))).toEqual({ state: "unavailable" });
+});

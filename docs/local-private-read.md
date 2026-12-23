@@ -1092,3 +1092,38 @@ changed profile or authorization requires a fresh review. The draft inventory
 provides readback and cancellation, including cancellation after an earlier
 approval has been withdrawn. No scheduler activation or MCP creation is
 available yet. Drafts never dispatch, download or change profiles.
+
+### Recherche planifiée explicitement autorisée
+
+Le moteur reste désactivé par défaut. Dans le parcours local de recette,
+avec une source active et un fichier d'approbation monté en lecture seule,
+`ARRPILOT_SCHEDULED_SEARCH=1` installe une boucle sérialisée (une revue
+toutes les 30 secondes après la précédente, sans rattrapage en rafale,
+arrêt avant libération du verrou de base). Il ne crée ni n'active aucune
+règle. Dans « Manquants et qualité cible », le brouillon reste inactif
+jusqu'à une **seconde** confirmation explicite, liée à la session/MFA et
+au profil natif exact. Ces recherches peuvent déclencher des
+téléchargements selon la configuration native d'Arr. Aucun téléchargement,
+transfert ou fichier n'est affirmé par l'acceptation d'une commande.
+
+Le plafond global est 50 réservations sur 24 h, 10 par exécution, une
+exécution simultanée par instance et au moins 24 h entre tentatives
+par contenu. Les résultats incertains suspendent la règle sans nouvel
+envoi. La révocation, la restauration ou une interruption de dispatch
+ne sont jamais contournées. Les reçus acceptés sont lus indépendamment
+par leur identifiant de commande natif exact et rapprochés uniquement
+sur une preuve terminale ; le rapprochement ne supprime pas le délai
+de sécurité.
+
+Les fenêtres de maintenance par instance sont réservées à un
+administrateur MFA et persistées en UTC. Une fenêtre est ponctuelle ou
+répétée à intervalle UTC fixe (24 h ou 7 jours), avec fin explicite
+et durée bornée. La date de fin est exclusive ; l'interface indique
+les heures locales. Pendant la fenêtre, l'état natif reste consultable
+mais la réservation/admission atomique des recherches est bloquée.
+La reprise est progressive avec temporisation, statut natif/version,
+profil, disponibilité, file, santé native et capacité de stockage réobservés ; une version différente de
+celle activée bloque la recherche jusqu'à nouvelle validation.
+L'annulation de règle n'annule pas une commande native déjà acceptée.
+Aucune activation, configuration de maintenance ou commande planifiée
+n'est exposée au MCP.

@@ -20,6 +20,9 @@ import { createSecretEnvelope, readWebSessionDigest } from "@arrpilot/security";
 import { createPrivateCommandJournal } from "../dist/application/private-command-journal.js";
 import { createPrivateCommandObservation } from "../dist/application/private-command-observation.js";
 import { createLocalMcpAdminConsentCatalogue } from "../dist/application/local-mcp-private-arr.js";
+import { createSchedulerReconciliation } from "../dist/application/scheduled-search-reconciliation.js";
+import { createSchedulerHealthObserver } from "../dist/application/scheduled-search-health.js";
+import { createScheduledSearchWorker } from "../dist/application/scheduled-search-worker.js";
 import { localPreviewFixture } from "./local-preview-fixture.mjs";
 import { makeFixtureCertificate } from "./fixture-tls-material.mjs";
 
@@ -48,18 +51,19 @@ export async function assertTargetedSearchNativeContract(
   kind,
   native,
   feed,
-  { batch = false, dropFirstResponse = false } = {},
+  { batch = false, dropFirstResponse = false, scheduler = false } = {},
 ) {
   await fixtureOnly();
   assert.ok(["sonarr", "radarr"].includes(kind));
   assert.ok(!dropFirstResponse || batch);
+  assert.ok(!scheduler || (batch && !dropFirstResponse));
   feed.change("empty");
   const catalogue = await native.populate(feed, { destination: true, batch });
   const localOrigin = "http://127.0.0.1:" + native.port + "/compat";
   async function get(path) {
     assert.match(
       path,
-      /^\/api\/v3\/(?:episode\?seriesId=[1-9][0-9]*|command\/[1-9][0-9]*|queue\?page=1&pageSize=25)$/,
+      /^\/api\/v3\/(?:system\/status|episode\?seriesId=[1-9][0-9]*|command\/[1-9][0-9]*|queue\?page=1&pageSize=25)$/,
     );
     const r = await globalThis.fetch(localOrigin + path, {
       headers: { "X-Api-Key": native.key },
@@ -114,6 +118,8 @@ export async function assertTargetedSearchNativeContract(
   let droppedNativeId = null;
   const allowedReads = new Set([
     "/api/v3/system/status",
+    "/api/v3/health",
+    "/api/v3/diskspace",
     "/api/v3/qualityprofile",
     "/api/v3/rootfolder",
     "/api/v3/wanted/missing?page=1&pageSize=25&monitored=true" +
@@ -303,6 +309,7 @@ export async function assertTargetedSearchNativeContract(
         openEnvelope: envelope.open,
         connect: createLocalVerifiedArrChannel(ca),
         commandConnect: createLocalVerifiedTargetedSearchChannel(ca),
+        schedulerAvailable: () => scheduler,
       });
       const call = (input, scope = "native-web-fixture") =>
         active(fixture.adminId, fixture.previous, scope, input, {
@@ -413,6 +420,213 @@ export async function assertTargetedSearchNativeContract(
           assert.equal(durable.targets.length, targets.length);
           for (const row of durable.targets)
             assert.match(row.profileRevision, /^[a-f0-9]{64}$/u);
+          if (scheduler) {
+            // Short proposed time only in this isolated fixture. The exact
+            // profile observation comes from the actual native Web review.
+            const dueAt = Date.now() + 6000;
+            const candidate = await lease.createScheduledSearchDraft(
+              fixture.adminId,
+              {
+                sourceId: durable.sourceId,
+                activationId: durable.activationId,
+                writeEpoch: durable.writeEpoch,
+                mode: durable.mode,
+                nextRunMs: dueAt,
+                intervalMs: 86400000,
+                perRun: 10,
+                perDay: 50,
+                cooldownMs: 86400000,
+                targets: durable.targets.map(
+                  ({ target, profileRevision, priority }) => ({
+                    target,
+                    profileRevision,
+                    priority,
+                  }),
+                ),
+              },
+              digest,
+            );
+            assert.ok(candidate?.id);
+            const consentPreview = await call({
+              action: "scheduled-rule-prepare",
+              draftId: draft.id,
+              ruleId: candidate.id,
+            });
+            assert.equal(consentPreview.state, "scheduled-rule-preview");
+            assert.equal(
+              consentPreview.effect,
+              "separate-durable-scheduler-consent",
+            );
+            assert.equal(
+              Object.hasOwn(consentPreview, "configurationDigest"),
+              false,
+            );
+            const confirmation = {
+              action: "scheduled-rule-confirm",
+              draftId: draft.id,
+              ruleId: candidate.id,
+              proof: consentPreview.proof,
+            };
+            assert.equal(
+              (await call(confirmation, "different-scope")).state,
+              "scheduled-rule-stale",
+            );
+            const confirmed = await call(confirmation);
+            assert.equal(confirmed.state, "scheduled-rule-enabled");
+            const rule = confirmed.rule;
+            assert.equal(rule.status, "enabled");
+            assert.equal(
+              (await call(confirmation)).state,
+              "scheduled-rule-stale",
+            );
+            assert.equal(
+              (await call({ action: "scheduled-rule-list", draftId: draft.id }))
+                .rules[0].ruleId,
+              rule.ruleId,
+            );
+            assert.equal(seen.length, 0);
+            const observeHealth = createSchedulerHealthObserver({
+              approval,
+              store: lease,
+              openEnvelope: envelope.open,
+              connect: createLocalVerifiedArrChannel(ca),
+            });
+            const maintenanceStart = Date.now() + 100;
+            const window = await lease.createSchedulerMaintenance(
+              fixture.adminId,
+              {
+                sourceId: draft.id,
+                startsAtMs: maintenanceStart,
+                durationMs: 60000,
+                repeatMs: 0,
+                endsAtMs: maintenanceStart + 60000,
+              },
+              digest,
+            );
+            assert.ok(window);
+            await delay(Math.max(0, maintenanceStart - Date.now()) + 10);
+            const binding = await lease.readSchedulerHealthBinding(rule.ruleId);
+            assert.equal(binding.maintenance, true);
+            const dueRule = {
+              ruleId: rule.ruleId,
+              sourceId: draft.id,
+              activationId: candidate.activationId,
+            };
+            assert.equal(
+              (
+                await observeHealth(
+                  dueRule,
+                  globalThis.AbortSignal.timeout(10000),
+                )
+              ).state,
+              "maintenance",
+            );
+            assert.equal(seen.length, 0);
+            assert.equal(
+              await lease.cancelSchedulerMaintenance(
+                fixture.adminId,
+                window,
+                digest,
+              ),
+              true,
+            );
+            assert.equal(
+              (
+                await observeHealth(
+                  dueRule,
+                  globalThis.AbortSignal.timeout(10000),
+                )
+              ).state,
+              "ready",
+            );
+            await delay(Math.max(0, dueAt - Date.now()) + 10);
+            const worker = createScheduledSearchWorker({
+              approval,
+              store: lease,
+              openEnvelope: envelope.open,
+              connect: createLocalVerifiedArrChannel(ca),
+              commandConnect: createLocalVerifiedTargetedSearchChannel(ca),
+              observeHealth,
+            });
+            assert.equal(
+              (await worker(globalThis.AbortSignal.timeout(90000))).state,
+              "cycle-reviewed",
+            );
+            assert.deepEqual(seen, expectedCommands);
+            const journal = await lease.runArrCommandLedger(
+              fixture.adminId,
+              "list",
+              { sourceId: draft.id },
+            );
+            assert.equal(journal.state, "listed");
+            assert.equal(journal.receipts.length, targets.length);
+            for (const receipt of journal.receipts) {
+              assert.equal(receipt.channel, "scheduler");
+              assert.ok(receipt.schedulerRunId);
+              assert.equal(receipt.state, "accepted");
+              assert.equal(receipt.events[0].origin, "scheduler");
+              assert.equal(receipt.events[1].origin, "scheduler");
+              assert.equal(receipt.transfer, "not-checked");
+            }
+            for (const receipt of journal.receipts) {
+              allowedReads.add("/api/v3/command/" + receipt.nativeCommandId);
+              let final;
+              for (let i = 0; i < 60; i++) {
+                final = await get("/api/v3/command/" + receipt.nativeCommandId);
+                if (
+                  ["completed", "failed", "aborted", "cancelled"].includes(
+                    final.status,
+                  )
+                )
+                  break;
+                await delay(250);
+              }
+              assert.ok(
+                ["completed", "failed", "aborted", "cancelled"].includes(
+                  final.status,
+                ),
+              );
+            }
+            const reconcile = createSchedulerReconciliation({
+              approval,
+              store: lease,
+              openEnvelope: envelope.open,
+              connect: createLocalVerifiedArrChannel(ca),
+            });
+            await reconcile(globalThis.AbortSignal.timeout(30000));
+            const reconciled = await lease.runArrCommandLedger(
+              fixture.adminId,
+              "list",
+              { sourceId: draft.id },
+            );
+            for (const receipt of reconciled.receipts) {
+              assert.ok(receipt.reconciliation);
+              assert.equal(receipt.transfer, "not-checked");
+            }
+            assert.deepEqual(await lease.listSchedulerReceipts(null), []);
+            assert.deepEqual(await lease.listDueSchedulerRules(), []);
+            assert.equal(
+              (await worker(globalThis.AbortSignal.timeout(90000))).state,
+              "idle",
+            );
+            assert.equal(seen.length, targets.length);
+            assert.equal(
+              (
+                await call({
+                  action: "scheduled-rule-cancel",
+                  draftId: draft.id,
+                  ruleId: rule.ruleId,
+                })
+              ).state,
+              "scheduled-rule-cancelled",
+            );
+            process.stdout.write(
+              "Verified " +
+                kind +
+                " scheduler durable consent, true singleton native POSTs, scheduler provenance, Web opt-in, native health/maintenance, independent terminal reconciliation, no replay; isolated fixture only\n",
+            );
+            return;
+          }
         } finally {
           digest.fill(0);
         }

@@ -136,7 +136,7 @@ export function createCommandLedgerCoordinator(
         Object.freeze({
           ...identity,
           operation: claim.receipt.operation,
-          channel: claim.receipt.channel,
+          channel: requested.channel,
           target: Object.freeze({ ...claim.receipt.target }),
         }),
       );

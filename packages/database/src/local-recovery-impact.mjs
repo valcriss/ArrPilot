@@ -69,6 +69,43 @@ function quarantineCommands(db, now) {
   );
 }
 
+function hasScheduler(db) {
+  return !!db
+    .prepare(
+      "SELECT 1 FROM sqlite_schema WHERE name='arr_scheduled_search_rules' AND type='table'",
+    )
+    .get();
+}
+function quarantineScheduler(db, now) {
+  if (!hasScheduler(db)) return;
+  const count = db
+    .prepare(
+      "SELECT count(*) AS n FROM arr_scheduled_search_rules WHERE status IN ('enabled','suspended') AND reason<>'restored'",
+    )
+    .get().n;
+  const active = db
+    .prepare(
+      "SELECT count(*) AS n FROM arr_scheduled_search_runs WHERE state='claimed'",
+    )
+    .get().n;
+  if (!count && !active) return;
+  const t = now();
+  if (!Number.isSafeInteger(t) || t < 1 || t > 8_640_000_000_000_000)
+    throw Object.assign(new Error("RECOVERY_SCHEDULER_CLOCK_INVALID"), {
+      code: "RECOVERY_SCHEDULER_CLOCK_INVALID",
+    });
+  db.prepare(
+    `INSERT INTO arr_scheduled_search_rule_events(rule_id,observed_at_ms,status,reason,origin)
+    SELECT id,?,'suspended','restored','system' FROM arr_scheduled_search_rules WHERE status IN ('enabled','suspended') AND reason<>'restored'`,
+  ).run(t);
+  db.prepare(
+    "UPDATE arr_scheduled_search_rules SET status='suspended',reason='restored',next_run_ms=NULL,updated_at_ms=? WHERE status IN ('enabled','suspended') AND reason<>'restored'",
+  ).run(t);
+  db.prepare(
+    "UPDATE arr_scheduled_search_runs SET state='uncertain',reason='restored',finished_at_ms=? WHERE state='claimed'",
+  ).run(t);
+}
+
 export function resetRestoredAccess(file, now = Date.now) {
   const db = new DatabaseSync(file, { allowExtension: false });
   try {
@@ -95,6 +132,7 @@ export function resetRestoredAccess(file, now = Date.now) {
       ).run(observedAt);
     }
     quarantineCommands(db, now);
+    quarantineScheduler(db, now);
     // Restored credentials are retained, but become inactive drafts. A fresh
     // operator approval and a successful connection test are mandatory.
     if (
@@ -146,6 +184,18 @@ export function previewRestoreImpact(file, archive, format, installationKey) {
         ...Object.fromEntries(
           changes.map(([name, table, where]) => [name, count(table, where)]),
         ),
+        ...(hasScheduler(db)
+          ? {
+              scheduledRulesSuspended: count(
+                "arr_scheduled_search_rules",
+                "WHERE status IN ('enabled','suspended') AND reason<>'restored'",
+              ),
+              schedulerRunsQuarantined: count(
+                "arr_scheduled_search_runs",
+                "WHERE state='claimed'",
+              ),
+            }
+          : {}),
         ...(hasCommandLedger(db)
           ? {
               commandsQuarantined: count(

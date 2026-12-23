@@ -3,6 +3,10 @@ import {
   createActiveArrConnections,
 } from "../application/active-arr-connection.js";
 import { createApprovedPrivateArrDestinationPreview } from "../application/private-arr-destination-preview.js";
+import { createSchedulerHealthObserver } from "../application/scheduled-search-health.js";
+import { createSchedulerReconciliation } from "../application/scheduled-search-reconciliation.js";
+import { createScheduledSearchWorker } from "../application/scheduled-search-worker.js";
+import { startSchedulerLoop } from "../application/scheduled-search-loop.js";
 import { createPrivateArrDraftAddition } from "../application/private-arr-draft-addition.js";
 import { Buffer } from "node:buffer";
 import { once } from "node:events";
@@ -79,6 +83,13 @@ export async function runLocalPreviewServe(
       );
       return 2;
     }
+    const schedulerEnabled = env.ARRPILOT_SCHEDULED_SEARCH === "1";
+    if (schedulerEnabled && (!activeSources || !approval)) {
+      io.stderr(
+        "Scheduled search requires explicitly active local sources and a pinned source approval file.\n",
+      );
+      return 2;
+    }
     const vault = await loadExternalSecretEnvelope(env, "installation-v1", {
       privateFile: true,
     });
@@ -91,6 +102,7 @@ export async function runLocalPreviewServe(
     try {
       if (signal?.aborted) return 0;
       const login = createPrivateWebLogin(lease, vault.open);
+      let scheduler: ReturnType<typeof startSchedulerLoop> | undefined;
       // A browser session from an earlier preview or another service does
       // not open this instance. This set contains digests, not session tokens.
       const issued = new Set<string>();
@@ -142,6 +154,22 @@ export async function runLocalPreviewServe(
             );
           if (signal?.aborted) return 0;
           const consent = runtime?.pending ?? privateMcpConsent;
+          if (schedulerEnabled && approval) {
+            const options = {
+              store: lease,
+              approval,
+              openEnvelope: vault.open,
+            };
+            const worker = createScheduledSearchWorker({
+              ...options,
+              observeHealth: createSchedulerHealthObserver(options),
+            });
+            const reconcile = createSchedulerReconciliation(options);
+            scheduler = startSchedulerLoop(async (signal) => {
+              await reconcile(signal);
+              if (!signal.aborted) await worker(signal);
+            });
+          }
           routes = createLocalWebLoginRoutes({
             port: address.port,
             ...(sourceSetup && consent ? { privateMcpConsent: consent } : {}),
@@ -208,6 +236,8 @@ export async function runLocalPreviewServe(
                                 approval,
                                 store: lease,
                                 openEnvelope: vault.open,
+                                schedulerAvailable: () =>
+                                  scheduler?.available() === true,
                               }),
                             }
                           : {}),
@@ -258,7 +288,7 @@ export async function runLocalPreviewServe(
         } finally {
           signal?.removeEventListener("abort", stop);
           stop();
-          await Promise.all([closed, runtime?.close()]);
+          await Promise.all([closed, runtime?.close(), scheduler?.close()]);
         }
       } finally {
         issued.clear();

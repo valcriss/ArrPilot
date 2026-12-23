@@ -299,9 +299,21 @@ export function readScheduledSearchDraftUnderLease(
     return null;
   return read(canonical, (db) => {
     if (!signedInAdministrator(db, actor, digest, Date.now())) return null;
-    const d = db
-      .prepare(
-        `SELECT d.*,i.kind FROM arr_scheduled_search_drafts d
+    return readScheduledSearchDraftSnapshot(db, actor, id);
+  });
+}
+
+/** Internal exact draft snapshot. The caller owns a verified database
+ * transaction and is responsible for a separate session or scheduler consent
+ * boundary. Never route this directly to a client. */
+export function readScheduledSearchDraftSnapshot(
+  db: DatabaseSync,
+  actor: string,
+  id: string,
+): ScheduledSearchDraft | null {
+  const d = db
+    .prepare(
+      `SELECT d.*,i.kind FROM arr_scheduled_search_drafts d
       JOIN arr_instances i ON i.id=d.instance_id AND i.is_enabled=1
       JOIN arr_instance_connections c ON c.instance_id=i.id AND c.activation_id=d.activation_id
       JOIN arr_instance_grants g ON g.instance_id=i.id AND g.user_id=d.creator_id AND g.level='write'
@@ -309,61 +321,59 @@ export function readScheduledSearchDraftUnderLease(
         AND t.activation_id=c.activation_id AND t.write_epoch=d.write_epoch
       WHERE d.id=? AND d.creator_id=? AND d.status='draft' AND NOT EXISTS(
         SELECT 1 FROM arr_instance_drafts p WHERE p.instance_id=i.id)`,
-      )
-      .get(id, actor);
-    if (!d || d.version !== 1 || typeof d.created_at_ms !== "number")
-      return null;
-    const rows = db
-      .prepare(
-        `SELECT * FROM arr_scheduled_search_draft_targets WHERE draft_id=? ORDER BY ordinal LIMIT 26`,
-      )
-      .all(id);
-    const config = parseScheduledSearchDraft({
-      sourceId: d.instance_id,
-      activationId: d.activation_id,
-      writeEpoch: d.write_epoch,
-      mode: d.mode,
-      nextRunMs: d.next_run_ms,
-      intervalMs: d.interval_ms,
-      perRun: d.per_run,
-      perDay: d.per_day,
-      cooldownMs: d.cooldown_ms,
-      targets: rows.map((r) => ({
-        profileRevision: r.profile_revision,
-        priority: r.priority,
-        target:
-          r.target_kind === "film"
-            ? { kind: "film", movieId: r.media_id, tmdbId: r.tmdb_id }
-            : {
-                kind: "episode",
-                seriesId: r.media_id,
-                episodeId: r.item_id,
-                seasonNumber: r.season_number,
-                episodeNumber: r.episode_number,
-              },
-      })),
-    });
-    if (
-      !config ||
-      rows.some(
-        (r, index) =>
-          r.ordinal !== index ||
-          r.target_key !== config.targets[index]?.key ||
-          (d.kind === "radarr") !== (r.target_kind === "film"),
-      ) ||
-      !["sonarr", "radarr"].includes(String(d.kind))
     )
-      return null;
-    return {
-      ...config,
-      id,
-      creatorId: actor,
-      status: "draft",
-      version: 1,
-      createdAtMs: d.created_at_ms,
-      execution: "not-attempted",
-    };
+    .get(id, actor);
+  if (!d || d.version !== 1 || typeof d.created_at_ms !== "number") return null;
+  const rows = db
+    .prepare(
+      `SELECT * FROM arr_scheduled_search_draft_targets WHERE draft_id=? ORDER BY ordinal LIMIT 26`,
+    )
+    .all(id);
+  const config = parseScheduledSearchDraft({
+    sourceId: d.instance_id,
+    activationId: d.activation_id,
+    writeEpoch: d.write_epoch,
+    mode: d.mode,
+    nextRunMs: d.next_run_ms,
+    intervalMs: d.interval_ms,
+    perRun: d.per_run,
+    perDay: d.per_day,
+    cooldownMs: d.cooldown_ms,
+    targets: rows.map((r) => ({
+      profileRevision: r.profile_revision,
+      priority: r.priority,
+      target:
+        r.target_kind === "film"
+          ? { kind: "film", movieId: r.media_id, tmdbId: r.tmdb_id }
+          : {
+              kind: "episode",
+              seriesId: r.media_id,
+              episodeId: r.item_id,
+              seasonNumber: r.season_number,
+              episodeNumber: r.episode_number,
+            },
+    })),
   });
+  if (
+    !config ||
+    rows.some(
+      (r, index) =>
+        r.ordinal !== index ||
+        r.target_key !== config.targets[index]?.key ||
+        (d.kind === "radarr") !== (r.target_kind === "film"),
+    ) ||
+    !["sonarr", "radarr"].includes(String(d.kind))
+  )
+    return null;
+  return {
+    ...config,
+    id,
+    creatorId: actor,
+    status: "draft",
+    version: 1,
+    createdAtMs: d.created_at_ms,
+    execution: "not-attempted",
+  };
 }
 
 /** An owner can find and cancel their own stale drafts after a grant change.
@@ -441,7 +451,7 @@ export function cancelScheduledSearchDraftUnderLease(
     return (
       db
         .prepare(
-          "UPDATE arr_scheduled_search_drafts SET status='cancelled',version=version+1 WHERE id=? AND creator_id=? AND status='draft' AND version=1",
+          "UPDATE arr_scheduled_search_drafts SET status='cancelled',version=version+1 WHERE id=? AND creator_id=? AND status='draft' AND version=1 AND NOT EXISTS(SELECT 1 FROM arr_scheduled_search_rules r WHERE r.draft_id=arr_scheduled_search_drafts.id)",
         )
         .run(id, actor).changes === 1
     );
@@ -617,6 +627,46 @@ export function activateArrConnectionUnderLease(
     return true;
   });
 }
+/** Explicit source/epoch revocation invalidates scheduler consent and any
+ * durable claimed run inside the same transaction. An admitted native result
+ * can no longer be trusted as known after authorization changes. */
+function suspendSchedulerForSource(
+  db: DatabaseSync,
+  sourceId: string,
+  now: number,
+  actor: string | null = null,
+  epoch: string | null = null,
+) {
+  const filter =
+    "instance_id=? AND (? IS NULL OR creator_id=?) AND (? IS NULL OR write_epoch=?)";
+  const args = [sourceId, actor, actor, epoch, epoch] as const;
+  const pending = `channel='scheduler' AND scheduler_run_id IN (SELECT run.id FROM arr_scheduled_search_runs run
+    JOIN arr_scheduled_search_rules rule ON rule.id=run.rule_id WHERE rule.instance_id=? AND (? IS NULL OR rule.creator_id=?) AND (? IS NULL OR rule.write_epoch=?) AND run.state='claimed')`;
+  db.prepare(
+    `INSERT INTO arr_command_events(command_id,observed_at_ms,state,reason,origin)
+    SELECT id,?,CASE state WHEN 'reserved' THEN 'cancelled-before-dispatch' ELSE 'outcome-unknown' END,
+      CASE state WHEN 'reserved' THEN 'actor-cancelled' ELSE 'authorization-changed' END,
+      CASE state WHEN 'reserved' THEN 'actor' ELSE 'system' END FROM arr_command_intents WHERE ${pending} AND state IN ('reserved','dispatching')`,
+  ).run(now, ...args);
+  db.prepare(
+    `UPDATE arr_command_intents SET state=CASE state WHEN 'reserved' THEN 'cancelled-before-dispatch' ELSE 'outcome-unknown' END,
+    reason=CASE state WHEN 'reserved' THEN 'actor-cancelled' ELSE 'authorization-changed' END,updated_at_ms=? WHERE ${pending} AND state IN ('reserved','dispatching')`,
+  ).run(now, ...args);
+  db.prepare(
+    `UPDATE arr_scheduled_search_runs SET state='uncertain',reason='authorization-changed',finished_at_ms=? WHERE state='claimed'
+    AND rule_id IN (SELECT id FROM arr_scheduled_search_rules WHERE ${filter})`,
+  ).run(now, ...args);
+  db.prepare(
+    `INSERT INTO arr_scheduled_search_rule_events(rule_id,observed_at_ms,status,reason,origin)
+    SELECT id,?,'suspended','authorization-changed','system' FROM arr_scheduled_search_rules WHERE ${filter}
+    AND (status='enabled' OR (status='suspended' AND next_run_ms IS NOT NULL))`,
+  ).run(now, ...args);
+  db.prepare(
+    `UPDATE arr_scheduled_search_rules SET status='suspended',reason='authorization-changed',next_run_ms=NULL,updated_at_ms=?
+    WHERE ${filter} AND (status='enabled' OR (status='suspended' AND next_run_ms IS NOT NULL))`,
+  ).run(now, ...args);
+}
+
 export function disableArrConnectionUnderLease(
   canonical: string,
   actor: string,
@@ -638,6 +688,7 @@ export function disableArrConnectionUnderLease(
       .get(id);
     if (!row || typeof row.url !== "string" || typeof row.envelope !== "string")
       return false;
+    suspendSchedulerForSource(db, id, Date.now());
     db.prepare("DELETE FROM arr_instance_grants WHERE instance_id=?").run(id);
     db.prepare("UPDATE arr_instances SET is_enabled=0 WHERE id=?").run(id);
     db.prepare("DELETE FROM arr_instance_connections WHERE instance_id=?").run(
@@ -895,6 +946,7 @@ export function changeTargetedSearchAccessUnderLease(
         `UPDATE arr_command_intents SET state='outcome-unknown',reason='authorization-changed',updated_at_ms=?
         WHERE creator_id=? AND instance_id=? AND targeted_write_epoch=? AND state='dispatching'`,
       ).run(now, actor, id, expectedEpoch);
+      suspendSchedulerForSource(db, id, now, actor, expectedEpoch as string);
       db.prepare(
         "DELETE FROM arr_targeted_search_grants WHERE user_id=? AND instance_id=? AND write_epoch=?",
       ).run(actor, id, expectedEpoch);
@@ -946,3 +998,9 @@ export function listActiveArrSourcesUnderLease(
       ),
   );
 }
+
+export {
+  write as withArrConnectionWrite,
+  read as withArrConnectionRead,
+  signedInAdministrator,
+};

@@ -5025,15 +5025,19 @@ function makeScheduledDraftPanel(row,item,group,selectionSnapshot){
   status.setAttribute("role","status");details.setAttribute("aria-label",phrase("Aperçu de configuration","Configuration preview"));
   stored.setAttribute("aria-label",phrase("Brouillons enregistrés","Saved drafts"));
   form.hidden=item.state!=="active-targeted-search";prepare.hidden=form.hidden;
-  let proof=null,deadline=0,controller=null,busy=false;
+  const activate=document.createElement("button"),active=document.createElement("ul");
+  activate.type="button";activate.textContent=phrase("Autoriser les recherches automatiques","Authorize automatic searches");activate.hidden=true;
+  active.setAttribute("aria-label",phrase("Règles planifiées autorisées","Authorized scheduled rules"));
+  let proof=null,deadline=0,controller=null,busy=false,ruleProof=null,ruleDeadline=0,ruleDraft=null;
+
   const uuid=x=>typeof x==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(x);
   function reset(){
-    controller?.abort();controller=null;proof=null;deadline=0;busy=false;save.hidden=discard.hidden=true;details.replaceChildren();sync();
+    controller?.abort();controller=null;proof=null;deadline=0;busy=false;save.hidden=discard.hidden=activate.hidden=true;ruleProof=null;ruleDeadline=0;ruleDraft=null;details.replaceChildren();sync();
   }
   function sync(){
     const snapshot=selectionSnapshot();
     prepare.disabled=busy||group?.blocked()||!snapshot;
-    listButton.disabled=busy||group?.blocked();save.disabled=busy||group?.blocked()||!proof;
+    listButton.disabled=busy||group?.blocked();save.disabled=busy||group?.blocked()||!proof;activate.disabled=busy||group?.blocked()||!ruleProof;
     for(const i of Object.values(fields))i.disabled=busy;
   }
   for(const i of Object.values(fields))i.addEventListener("input",reset);
@@ -5053,7 +5057,20 @@ function makeScheduledDraftPanel(row,item,group,selectionSnapshot){
     return cfg.perDay>=cfg.perRun?cfg:null;
   }
   async function refresh(){
-    stored.replaceChildren();const res=await request("scheduled-draft-list");
+    stored.replaceChildren();active.replaceChildren();
+    const res=await request("scheduled-draft-list");
+    let scheduler={available:false,rules:[]};
+    try{const r=await request("scheduled-rule-list");if(r.state==="scheduled-rules"&&Array.isArray(r.rules))scheduler=r;}catch{}
+    for(const r of scheduler.rules){
+      if(!uuid(r.ruleId)||!uuid(r.draftId)||!["enabled","suspended","cancelled","completed"].includes(r.status))continue;
+      const li=document.createElement("li"),cancel=document.createElement("button");
+      const labels={enabled:phrase("Activée","Enabled"),suspended:phrase("Suspendue","Suspended"),cancelled:phrase("Annulée","Cancelled"),completed:phrase("Terminée","Completed")};
+      li.textContent=labels[r.status]+(r.nextRunMs===null?"":" · "+new Date(r.nextRunMs).toLocaleString(french?"fr-FR":"en"));
+      cancel.type="button";cancel.textContent=phrase("Désactiver la règle","Cancel scheduled rule");cancel.hidden=!["enabled","suspended"].includes(r.status);
+      cancel.addEventListener("click",async()=>{reset();cancel.disabled=true;try{const v=await request("scheduled-rule-cancel",{ruleId:r.ruleId});if(v.state!=="scheduled-rule-cancelled")throw Error("unavailable");await refresh();status.textContent=phrase("Règle annulée. Les commandes déjà acceptées ne sont pas annulées.","Rule cancelled. Previously accepted commands are not cancelled.");}catch{cancel.disabled=false;status.textContent=phrase("Annulation non confirmée.","Cancellation not confirmed.");}});
+      li.append(" ",cancel);active.append(li);
+    }
+
     if(res.state!=="scheduled-drafts"||!Array.isArray(res.rules))throw Error("unavailable");
     for(const d of res.rules){
       if(!uuid(d.id)||!["current","stale"].includes(d.visibility))continue;
@@ -5062,7 +5079,21 @@ function makeScheduledDraftPanel(row,item,group,selectionSnapshot){
       view.type=cancel.type="button";view.textContent=phrase("Voir le brouillon","Review draft");cancel.textContent=phrase("Annuler le brouillon","Cancel draft");view.disabled=d.visibility!=="current";
       view.addEventListener("click",async()=>{try{reset();const v=await request("scheduled-draft-read",{ruleId:d.id});if(v.state!=="scheduled-draft")throw Error("unavailable");showStored(v.draft);}catch{status.textContent=phrase("Brouillon indisponible.","Draft unavailable.");}});
       cancel.addEventListener("click",async()=>{cancel.disabled=true;try{reset();const v=await request("scheduled-draft-cancel",{ruleId:d.id});if(v.state!=="scheduled-draft-cancelled")throw Error("unavailable");status.textContent=phrase("Brouillon annulé. Aucune commande envoyée.","Draft cancelled. No command sent.");await refresh();}catch{cancel.disabled=false;status.textContent=phrase("Annulation non confirmée.","Cancellation not confirmed.");}});
-      li.append(" ",view," ",cancel);stored.append(li);
+      const enable=document.createElement("button");enable.type="button";enable.textContent=phrase("Préparer l’activation","Review activation");
+      enable.hidden=!scheduler.available||d.visibility!=="current"||scheduler.rules.some(r=>r.draftId===d.id);
+      enable.addEventListener("click",async()=>{
+        reset();busy=true;sync();const c=new AbortController();controller=c;
+        try{
+          const v=await request("scheduled-rule-prepare",{ruleId:d.id},c.signal);
+          if(controller!==c||c.signal.aborted||!row.isConnected)return;
+          if(v.state!=="scheduled-rule-preview"||v.effect!=="separate-durable-scheduler-consent"||v.draftId!==d.id||v.sourceId!==item.id||!uuid(v.proof)||!Array.isArray(v.items)||!Number.isSafeInteger(v.expiresInMs)||v.expiresInMs<=0||v.expiresInMs>120000)throw Error("unavailable");
+          ruleProof=v.proof;ruleDraft=d.id;ruleDeadline=performance.now()+v.expiresInMs;activate.hidden=discard.hidden=false;
+          status.textContent=phrase("Consentement distinct : autoriser des recherches récurrentes, susceptibles de lancer des téléchargements via Arr. Prochaine échéance : ","Separate consent: authorize recurring searches, which may trigger downloads through Arr. Next due: ")+new Date(v.nextRunMs).toLocaleString(french?"fr-FR":"en")+phrase(" · Plafond par exécution / 24 h : "," · Limit per run / 24 h: ")+v.perRun+"/"+v.perDay+phrase(" · Délai par contenu : "," · Per-item cooldown: ")+(v.cooldownMs/86400000)+phrase(" jours"," days");
+          for(const e of v.items){const n=document.createElement("li");n.textContent=targetLabel(e.target)+" · "+phrase("Profil ","Profile ")+e.profileId+" · "+phrase("priorité ","priority ")+e.priority;details.append(n);}
+        }catch{if(controller===c)status.textContent=phrase("Activation indisponible : vérifie la source et les profils.","Activation unavailable: check source and profiles.");}
+        finally{if(controller===c){controller=null;busy=false;sync();}}
+      });
+      li.append(" ",view," ",cancel," ",enable);stored.append(li);
     }
     if(!stored.children.length)status.textContent=phrase("Aucun brouillon enregistré.","No saved drafts.");
   }
@@ -5086,9 +5117,50 @@ function makeScheduledDraftPanel(row,item,group,selectionSnapshot){
     try{const res=await request("scheduled-draft-save",{proof:token});if(res.state!=="scheduled-draft-saved"||res.execution!=="not-attempted"||res.status!=="draft"||!uuid(res.ruleId))throw Error("unavailable");await refresh();status.textContent=phrase("Brouillon enregistré et désactivé. Aucune commande envoyée.","Draft saved and disabled. No command sent.");}
     catch{status.textContent=phrase("Enregistrement non confirmé. Consulte les brouillons avant de réessayer.","Save not confirmed. Check drafts before trying again.");}finally{busy=false;sync();}
   });
+  activate.addEventListener("click",async()=>{
+    if(!ruleProof||!ruleDraft||performance.now()>=ruleDeadline||group?.blocked()){reset();return;}
+    const token=ruleProof,id=ruleDraft;reset();busy=true;sync();
+    try{const res=await request("scheduled-rule-confirm",{proof:token,ruleId:id});if(res.state!=="scheduled-rule-enabled"||res.rule?.status!=="enabled"||res.rule?.draftId!==id)throw Error("unavailable");await refresh();status.textContent=phrase("Règle activée. Les recherches seront déclenchées selon la cadence et les garde-fous.","Rule enabled. Searches will run according to schedule and safeguards.");}
+    catch{status.textContent=phrase("Activation non confirmée. Consulte les règles avant de réessayer.","Activation not confirmed. Check rules before retrying.");}finally{busy=false;sync();}
+  });
   discard.addEventListener("click",()=>{reset();status.textContent=phrase("Aperçu annulé.","Preview discarded.");});
   listButton.addEventListener("click",async()=>{busy=true;sync();try{await refresh();}catch{status.textContent=phrase("Liste indisponible.","List unavailable.");}finally{busy=false;sync();}});
-  panel.append(title,hint,form,prepare," ",save," ",discard,status,details,listButton,stored);reset();return {panel,reset,sync};
+  const maintenance=document.createElement("details"),mt=document.createElement("summary"),mh=document.createElement("p"),mf=document.createElement("div"),ml=document.createElement("ul"),ms=document.createElement("p");
+  mt.textContent=phrase("Fenêtres de maintenance","Maintenance windows");
+  mh.textContent=phrase("Les recherches automatiques sont suspendues pendant ces fenêtres. La santé reste consultable. Les répétitions sont des intervalles UTC fixes.","Automatic searches are paused during these windows. Health remains readable. Recurrences use fixed UTC intervals.");
+  ms.setAttribute("role","status");
+  function maintenanceField(input,label){const l=document.createElement("label");l.append(label," ",input);mf.append(l," ");}
+  const starts=document.createElement("input"),duration=document.createElement("input"),repeat=document.createElement("select"),ends=document.createElement("input");
+  starts.type=ends.type="datetime-local";duration.type="number";duration.min="1";duration.max="1440";duration.value="60";duration.step="1";
+  for(const [value,name]of [[0,phrase("Ponctuelle","Once")],[86400000,phrase("Chaque 24 h UTC","Every 24 h UTC")],[604800000,phrase("Chaque 7 jours UTC","Every 7 days UTC")]]){const o=document.createElement("option");o.value=String(value);o.textContent=name;repeat.append(o);}
+  maintenanceField(starts,phrase("Début (heure locale)","Start (local time)"));
+  maintenanceField(duration,phrase("Durée (minutes)","Duration (minutes)"));
+  maintenanceField(repeat,phrase("Répétition","Recurrence"));
+  maintenanceField(ends,phrase("Fin de répétition (heure locale)","Recurrence end (local time)"));
+  ends.disabled=true;repeat.addEventListener("change",()=>{ends.disabled=repeat.value==="0";});
+  const msave=document.createElement("button"),mread=document.createElement("button");
+  msave.type=mread.type="button";msave.textContent=phrase("Enregistrer la maintenance","Save maintenance");mread.textContent=phrase("Voir les maintenances","View maintenance windows");
+  async function refreshMaintenance(){
+    const r=await request("scheduled-maintenance-list");if(r.state!=="scheduled-maintenance-windows"||!Array.isArray(r.windows))throw Error("unavailable");
+    ml.replaceChildren();
+    for(const w of r.windows){
+      if(!uuid(w.id)||!Number.isSafeInteger(w.startsAtMs)||!Number.isSafeInteger(w.endsAtMs))continue;
+      const li=document.createElement("li"),cancel=document.createElement("button");
+      li.textContent=new Date(w.startsAtMs).toLocaleString(french?"fr-FR":"en")+" · "+(w.durationMs/60000)+phrase(" min · "," min · ")+(w.repeatMs?phrase("jusqu’au ","until ")+new Date(w.endsAtMs).toLocaleString(french?"fr-FR":"en"):phrase("ponctuelle","once"))+(w.active?phrase(" · En cours"," · Active"):"")+(w.cancelledAtMs!==null?phrase(" · Annulée"," · Cancelled"):"");
+      cancel.type="button";cancel.textContent=phrase("Annuler la maintenance","Cancel maintenance");cancel.hidden=w.cancelledAtMs!==null||w.endsAtMs<=Date.now();
+      cancel.addEventListener("click",async()=>{cancel.disabled=true;try{const v=await request("scheduled-maintenance-cancel",{windowId:w.id});if(v.state!=="scheduled-maintenance-cancelled")throw Error("unavailable");await refreshMaintenance();ms.textContent=phrase("Maintenance annulée.","Maintenance cancelled.");}catch{cancel.disabled=false;ms.textContent=phrase("Annulation non confirmée.","Cancellation not confirmed.");}});
+      li.append(" ",cancel);ml.append(li);
+    }
+    if(!ml.children.length)ms.textContent=phrase("Aucune fenêtre enregistrée.","No saved windows.");
+  }
+  mread.addEventListener("click",async()=>{try{await refreshMaintenance();}catch{ms.textContent=phrase("Liste indisponible.","List unavailable.");}});
+  msave.addEventListener("click",async()=>{
+    const startsAtMs=Date.parse(starts.value),durationMs=Number(duration.value)*60000,repeatMs=Number(repeat.value),endsAtMs=repeatMs===0?startsAtMs+durationMs:Date.parse(ends.value);
+    if(!starts.value||startsAtMs<Date.now()||!duration.checkValidity()||!Number.isSafeInteger(durationMs)||!Number.isSafeInteger(endsAtMs)||endsAtMs<startsAtMs+durationMs){ms.textContent=phrase("Vérifie les dates et la durée.","Check dates and duration.");return;}
+    msave.disabled=true;try{const r=await request("scheduled-maintenance-create",{startsAtMs,durationMs,repeatMs,endsAtMs});if(r.state!=="scheduled-maintenance-created")throw Error("unavailable");await refreshMaintenance();ms.textContent=phrase("Maintenance enregistrée.","Maintenance saved.");}catch{ms.textContent=phrase("Enregistrement non confirmé.","Save not confirmed.");}finally{msave.disabled=false;}
+  });
+  maintenance.append(mt,mh,mf,msave," ",mread,ms,ml);
+  panel.append(title,hint,form,prepare," ",save," ",discard,status,details,activate,listButton,stored,active,maintenance);reset();return {panel,reset,sync};
 }
 function makePrivateWantedPanel(row,item,group,showProfile,showTarget, fetchRead=fetch,showPreference){
   const panel=document.createElement("details"),french=fixtureLocale()==="fr",label=(fr,en)=>french?fr:en;
@@ -6769,7 +6841,7 @@ async function renderActiveSources() {
           const li=document.createElement("li"),target=receipt.target;
           const media=target.kind==="film"?"Film "+target.movieId:"Série "+target.seriesId+" S"+target.seasonNumber+" E"+target.episodeNumber;
           const summaryLine=document.createElement("p");
-          summaryLine.textContent=new Date(receipt.createdAt).toLocaleString("fr-FR")+" · "+media+" · "+labels[receipt.state]+" · "+(receipt.operation==="release-grab"?"Sélection de release":"Recherche ciblée")+" · "+(receipt.channel==="web"?"Web":"MCP");
+          summaryLine.textContent=new Date(receipt.createdAt).toLocaleString("fr-FR")+" · "+media+" · "+labels[receipt.state]+" · "+(receipt.operation==="release-grab"?"Sélection de release":"Recherche ciblée")+" · "+(receipt.channel==="web"?"Web":receipt.channel==="scheduler"?"Planificateur":"MCP");
           const details=document.createElement("details"),summary=document.createElement("summary"),identity=document.createElement("p"),events=document.createElement("ol");
           summary.textContent="Détails et preuves du journal";
           identity.textContent="Référence : "+receipt.operationId+(receipt.nativeCommandId===null?"":" · Commande Arr : "+receipt.nativeCommandId)+(receipt.batch?" · Lot : "+receipt.batch.reference+" ("+receipt.batch.position+"/"+receipt.batch.size+")":"");
