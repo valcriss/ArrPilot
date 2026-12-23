@@ -128,6 +128,15 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   reconcileEpisodeMonitoringReceipt?: NonNullable<
     Endpoint["reconcileEpisodeMonitoringReceipt"]
   >;
+  inspectMovieMonitoring?: NonNullable<Endpoint["inspectMovieMonitoring"]>;
+  prepareMovieMonitoring?: NonNullable<Endpoint["prepareMovieMonitoring"]>;
+  executeMovieMonitoring?: NonNullable<Endpoint["executeMovieMonitoring"]>;
+  readMovieMonitoringReceipt?: NonNullable<
+    Endpoint["readMovieMonitoringReceipt"]
+  >;
+  reconcileMovieMonitoringReceipt?: NonNullable<
+    Endpoint["reconcileMovieMonitoringReceipt"]
+  >;
   readQueuePair?: NonNullable<Endpoint["readQueuePair"]>;
   readPersonalPreference?: NonNullable<Endpoint["readPersonalPreference"]>;
   writePersonalPreference?: NonNullable<Endpoint["writePersonalPreference"]>;
@@ -184,6 +193,11 @@ export async function startLocalPrivateOAuthRuntime(
       options.executeEpisodeMonitoring ||
       options.readEpisodeMonitoringReceipt ||
       options.reconcileEpisodeMonitoringReceipt ||
+      options.inspectMovieMonitoring ||
+      options.prepareMovieMonitoring ||
+      options.executeMovieMonitoring ||
+      options.readMovieMonitoringReceipt ||
+      options.reconcileMovieMonitoringReceipt ||
       options.readSystemHealth ||
       options.readMcpStatistics ||
       options.recordToolObservation ||
@@ -269,6 +283,22 @@ export async function startLocalPrivateOAuthRuntime(
     throw Error(
       "Episode monitoring requires a complete independent capability",
     );
+  const enableMovieMonitor = !!(
+    options.inspectMovieMonitoring &&
+    options.prepareMovieMonitoring &&
+    options.executeMovieMonitoring &&
+    options.readMovieMonitoringReceipt &&
+    options.reconcileMovieMonitoringReceipt
+  );
+  if (
+    (options.inspectMovieMonitoring ||
+      options.prepareMovieMonitoring ||
+      options.executeMovieMonitoring ||
+      options.readMovieMonitoringReceipt ||
+      options.reconcileMovieMonitoringReceipt) &&
+    !enableMovieMonitor
+  )
+    throw Error("Movie monitoring requires a complete independent capability");
   if (options.readSonarrSeriesPreparation && !options.readSonarrLookup)
     throw Error("Series preparation requires separate metadata search scope");
   if (options.readRadarrMoviePreparation && !options.readRadarrLookup)
@@ -482,6 +512,17 @@ export async function startLocalPrivateOAuthRuntime(
                     options.reconcileEpisodeMonitoringReceipt!,
                 }
               : {}),
+            ...(enableMovieMonitor
+              ? {
+                  inspectMovieMonitoring: options.inspectMovieMonitoring!,
+                  prepareMovieMonitoring: options.prepareMovieMonitoring!,
+                  executeMovieMonitoring: options.executeMovieMonitoring!,
+                  readMovieMonitoringReceipt:
+                    options.readMovieMonitoringReceipt!,
+                  reconcileMovieMonitoringReceipt:
+                    options.reconcileMovieMonitoringReceipt!,
+                }
+              : {}),
             ...(options.readMcpStatistics
               ? { readMcpStatistics: options.readMcpStatistics }
               : {}),
@@ -525,6 +566,7 @@ export async function startLocalPrivateOAuthRuntime(
         enableMediaAdd,
         enableSeriesAdd,
         enableSeriesMonitor,
+        enableMovieMonitor,
       },
       proxy ? "https:" : "http:",
     );
@@ -542,6 +584,7 @@ export async function startLocalPrivateOAuthRuntime(
       enableMediaAdd,
       enableSeriesAdd,
       enableSeriesMonitor,
+      enableMovieMonitor,
     });
     readToken = createLocalPrivateOAuthTokenReader({
       resource,
@@ -556,6 +599,7 @@ export async function startLocalPrivateOAuthRuntime(
       enableMediaAdd,
       enableSeriesAdd,
       enableSeriesMonitor,
+      enableMovieMonitor,
     });
     return Object.freeze({
       issuer: issuerOrigin,

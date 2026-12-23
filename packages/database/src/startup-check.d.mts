@@ -1,3 +1,24 @@
+export type MovieMonitoringReceipt = {
+  operationId: string;
+  source: string | null;
+  nativeMovieId: number;
+  tmdbId: number;
+  channel: "web" | "mcp";
+  beforeMonitored: boolean;
+  monitored: boolean;
+  state:
+    | "reserved"
+    | "dispatching"
+    | "reported"
+    | "outcome-unknown"
+    | "change-observed"
+    | "refused";
+  reason: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+  searchRequested: false;
+  download: "not-verified";
+};
 export type EpisodeMonitoringReceipt = {
   operationId: string;
   source: string | null;
@@ -61,6 +82,14 @@ export type ActiveSeriesAdditionBinding = Readonly<{
 export type ActiveEpisodeMonitoringBinding = Readonly<{
   id: string;
   kind: "sonarr";
+  baseUrl: string;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+}>;
+export type ActiveMovieMonitoringBinding = Readonly<{
+  id: string;
+  kind: "radarr";
   baseUrl: string;
   revision: string;
   activationId: string;
@@ -166,6 +195,7 @@ export type ActiveArrSource = Readonly<{
   movieAdditionEnabled?: true;
   seriesAdditionEnabled?: true;
   episodeMonitoringEnabled?: true;
+  movieMonitoringEnabled?: true;
 }>;
 export type PrivateArrDraftBinding = Readonly<{
   id: string;
@@ -568,6 +598,33 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         ) => Buffer | null,
       ) => Promise<ActiveEpisodeMonitoringBinding | null>;
       readonly readActiveEpisodeMonitoringKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
+      readonly readActiveMovieMonitoringBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveMovieMonitoringBinding | null>;
+      readonly readActiveMovieMonitoringKey: (
         actor: unknown,
         id: unknown,
         url: unknown,
@@ -1102,6 +1159,55 @@ export function acquireStartupDatabase(databasePath: string): Promise<
             state: "claimed";
             claimId: string;
             receipt: EpisodeMonitoringReceipt;
+          }
+        | {
+            state: "observation-ready";
+            intent: unknown;
+            expectedObservationDigest: string;
+          }
+      >;
+      readonly runArrMovieMonitoringLedger: (
+        actor: unknown,
+        action:
+          | "access"
+          | "grant"
+          | "revoke"
+          | "reserve"
+          | "claim"
+          | "admit"
+          | "settle"
+          | "read"
+          | "reconcile"
+          | "reconcile-check",
+        value: unknown,
+        token: unknown,
+      ) => Promise<
+        | {
+            state:
+              | "invalid"
+              | "unavailable"
+              | "denied"
+              | "conflict"
+              | "revoked"
+              | "admitted";
+          }
+        | {
+            state: "access";
+            enabled: boolean;
+            activationId: string;
+            revision: string;
+            writeEpoch: string | null;
+            writeHeld: boolean;
+          }
+        | { state: "granted"; activationId: string; writeEpoch: string }
+        | {
+            state: "reserved" | "replayed" | "recorded" | "observed";
+            receipt: MovieMonitoringReceipt;
+          }
+        | {
+            state: "claimed";
+            claimId: string;
+            receipt: MovieMonitoringReceipt;
           }
         | {
             state: "observation-ready";

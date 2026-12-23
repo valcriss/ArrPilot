@@ -1925,3 +1925,55 @@ uniquement les reçus durables visibles de chaque enfant, sans
 écriture ni reprise automatique. Un reçu invisible ne prouve ni
 absence ni échec. La réconciliation positive d'un enfant inconnu
 utilise le parcours individuel existant, sans réémission.
+
+### Qualification du changement exact de surveillance Radarr
+
+Pour Radarr 7.0.3.10918, la nouvelle capacité interne de qualification
+utilise exclusivement `PUT /api/v3/movie/editor` avec un seul identifiant
+natif, le drapeau `monitored` et `moveFiles: false`. Elle ne soumet ni
+profil, ni chemin, ni tags, ni commande de recherche. Une réponse 200 du
+serveur ne remplace jamais la relecture exacte du film par son TMDB et son
+identifiant natif : la preuve compare le drapeau et l'empreinte des
+réglages (profil, disponibilité, chemins, tags), sans exposer les chemins.
+La [qualification native isolée](https://github.com/valcriss/ArrPilot/actions/runs/51457937982/job/159015624160)
+confirme les deux sens de modification et l'absence de changement sur
+l'autre film du jeu de données. Le grant par source active, indépendant
+de l'ajout, est lié à une session MFA, une activation et une époque.
+
+Dans le Web, autoriser séparément la surveillance des films Radarr,
+inspecter le couple identifiant natif/TMDB et choisir le drapeau cible.
+Vérifier l'avant/après puis confirmer la revue à usage unique (deux
+minutes). Aucun changement ne part si le drapeau demandé est déjà actif.
+Activer la surveillance peut déclencher une acquisition automatique
+ultérieure par Radarr ; ArrPilot ne demande aucune recherche immédiate.
+
+Le MCP local utilise exclusivement **`library:read movie:monitor`**,
+avec consentement Web MFA, choix de sources Radarr et case dédiée.
+Ce consentement ne donne ni recherche de métadonnées ni ajout de film,
+ni surveillance Sonarr, ni téléchargement. Outils :
+
+- `inspect_movie_monitoring` : lecture exacte `source`, `nativeMovieId` et `tmdbId` ;
+- `review_movie_monitoring` : mêmes identifiants et `monitored` cible, sans écriture ;
+- `set_movie_monitoring` : `source`, `proof` inchangée et `confirmedByUser: true` seulement après confirmation explicite ;
+- `get_movie_monitoring_receipt` : relecture du reçu par `source` et `operationId`, sans appel natif ;
+- `reconcile_movie_monitoring_receipt` : observation indépendante du reçu rapporté ou incertain, sans réémission.
+
+Le journal SQLite réserve puis admet une seule tentative après relecture
+fraîche. Un 200 est rapporté, pas observé : une nouvelle lecture exacte
+concordante peut confirmer l'état, pas la causalité du changement ou la
+présence physique du fichier. Une issue incertaine bloque une action
+conflictuelle ; ne pas rejouer le PUT. La révocation du grant, le changement
+de révision ou d'époque invalident le consentement MCP. La lecture et
+réconciliation propriétaire Web restent possibles si la session et la
+source en lecture l'autorisent.
+
+Le suivi natif d'une collection n'est pas une règle « futurs films
+uniquement ». Le contrôleur Radarr épinglé
+[CollectionController](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Collections/CollectionController.cs)
+programme un rafraîchissement lors de la mise à jour groupée ; le
+[RefreshCollectionService](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/NzbDrone.Core/Movies/RefreshCollectionService.cs)
+inscrit aussi les films connus éligibles encore absents, hors exclusions,
+et peut demander leur recherche selon `SearchOnAdd`. Cette fonction
+native ne sera pas substituée à une demande de suivi futur uniquement.
+La sélection explicite des membres connus reste un ajout groupé distinct ;
+une éventuelle autorisation plus large doit en montrer tous les effets.

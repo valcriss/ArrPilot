@@ -67,6 +67,8 @@ export async function startArrHttpsDraftFixture(
     seriesAdditionResponseLost = false,
     episodeMonitoring = false,
     episodeMonitoringResponseLost = false,
+    movieMonitoring = false,
+    movieMonitoringResponseLost = false,
   } = {},
 ) {
   const vendor = vendors.get(kind);
@@ -122,6 +124,33 @@ export async function startArrHttpsDraftFixture(
       episodeFileId: 0,
     },
   ];
+  let movieMonitoringPuts = 0;
+  let movieMonitoringGets = 0;
+  const monitoredMovies =
+    kind === "radarr"
+      ? [
+          {
+            ...rows[0],
+            monitored: false,
+            qualityProfileId: 11,
+            minimumAvailability: "released",
+            path: "/fixture/private-name",
+            rootFolderPath: "/fixture",
+            tags: [12],
+          },
+          {
+            ...rows[0],
+            id: 22,
+            tmdbId: 402,
+            monitored: true,
+            qualityProfileId: 11,
+            minimumAvailability: "released",
+            path: "/fixture/private-other",
+            rootFolderPath: "/fixture",
+            tags: [12],
+          },
+        ]
+      : [];
   const server = createServer(
     { key, cert, minVersion: "TLSv1.2" },
     (req, res) => {
@@ -277,6 +306,45 @@ export async function startArrHttpsDraftFixture(
         });
         return;
       }
+      if (
+        req.method === "PUT" &&
+        movieMonitoring &&
+        kind === "radarr" &&
+        req.url === basePath + "/api/v3/movie/editor"
+      ) {
+        movieMonitoringPuts++;
+        if (movieMonitoringPuts !== 1) return res.writeHead(409, headers).end();
+        const chunks = [];
+        let size = 0;
+        req.on("data", (chunk) => {
+          size += chunk.length;
+          if (size > 2048) req.destroy();
+          else chunks.push(chunk);
+        });
+        req.on("end", () => {
+          try {
+            const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            if (
+              Object.keys(payload).length !== 3 ||
+              JSON.stringify(payload.movieIds) !== "[21]" ||
+              payload.monitored !== true ||
+              payload.moveFiles !== false
+            )
+              return res.writeHead(400, headers).end();
+            monitoredMovies[0].monitored = true;
+            if (movieMonitoringResponseLost) return res.destroy();
+            res
+              .writeHead(200, {
+                ...headers,
+                "Content-Type": "application/json",
+              })
+              .end(JSON.stringify([monitoredMovies[0]]));
+          } catch {
+            res.writeHead(400, headers).end();
+          }
+        });
+        return;
+      }
       if (req.method !== "GET") return res.writeHead(405, headers).end();
       let payload;
       switch (req.url) {
@@ -324,6 +392,14 @@ export async function startArrHttpsDraftFixture(
           break;
         case basePath + "/api/v3/movie?tmdbId=420":
         case basePath + "/api/v3/movie?tmdbId=401":
+        case basePath + "/api/v3/movie?tmdbId=402":
+          if (movieMonitoring && kind === "radarr") {
+            movieMonitoringGets++;
+            payload = monitoredMovies.filter(
+              (row) => row.tmdbId === Number(req.url.split("=")[1]),
+            );
+            break;
+          }
           if (kind !== "radarr" || !metadataLookup)
             return res.writeHead(404, headers).end();
           payload = [...rows, ...(addedMovie ? [addedMovie] : [])].filter(
@@ -840,6 +916,9 @@ export async function startArrHttpsDraftFixture(
     countReads: () => ({ keyReads, received }),
     countMoviePosts: () => moviePosts,
     countSeriesPosts: () => seriesPosts,
+    countMovieMonitoringPuts: () => movieMonitoringPuts,
+    countMovieMonitoringGets: () => movieMonitoringGets,
+    movieMonitoringSnapshot: () => monitoredMovies.map((r) => ({ ...r })),
     countEpisodeMonitoringPuts: () => monitoringPuts,
     episodeMonitoringSnapshot: () => monitoringRows.map((r) => ({ ...r })),
     close: () =>

@@ -1969,6 +1969,230 @@ test("episode monitoring tools are independent from metadata/addition and enforc
   }
 });
 
+test("movie monitoring tools are independent from metadata/addition and enforce exact selected movie and receipts", async () => {
+  let scopes = ["library:read"];
+  const proof = "11111111-2222-4333-8444-555555555555",
+    identity = { source, nativeMovieId: 81, tmdbId: 401 };
+  const inspect = {
+    state: "movie-monitoring-inspection",
+    ...identity,
+    title: "Fixture",
+    year: 2020,
+    monitored: false,
+    effectiveMonitored: false,
+    hasFile: true,
+    searchRequested: false,
+  };
+  const choose = { ...identity, monitored: true };
+  const review = {
+    state: "movie-monitoring-review",
+    ...identity,
+    title: "Fixture",
+    year: 2020,
+    proof,
+    expiresInMs: 120000,
+    before: false,
+    after: true,
+    hasFile: true,
+    futureAutomaticSearchPossible: true,
+    searchRequested: false,
+    otherSettingsChanged: false,
+    authorization: "confirmation-required",
+  };
+  const receipt = {
+    operationId: proof,
+    ...identity,
+    channel: "mcp",
+    beforeMonitored: false,
+    monitored: true,
+    state: "reported",
+    reason: "native-reported",
+    createdAtMs: 1000,
+    updatedAtMs: 1001,
+    searchRequested: false,
+    download: "not-verified",
+  };
+  const settled = {
+    state: "movie-monitoring-receipt",
+    receipt: {
+      ...receipt,
+      state: "change-observed",
+      reason: "change-observed",
+    },
+  };
+  type Options = Parameters<typeof createLocalMcpPrivateCatalogueEndpoint>[0];
+  const inspection = vi
+      .fn<NonNullable<Options["inspectMovieMonitoring"]>>()
+      .mockResolvedValue(inspect as never),
+    prepare = vi
+      .fn<NonNullable<Options["prepareMovieMonitoring"]>>()
+      .mockResolvedValue(review as never),
+    execute = vi
+      .fn<NonNullable<Options["executeMovieMonitoring"]>>()
+      .mockResolvedValue({
+        state: "journal-result",
+        result: { state: "recorded", receipt },
+      } as never),
+    read = vi
+      .fn<NonNullable<Options["readMovieMonitoringReceipt"]>>()
+      .mockResolvedValue({
+        state: "movie-monitoring-receipt",
+        receipt,
+      } as never),
+    reconcile = vi
+      .fn<NonNullable<Options["reconcileMovieMonitoringReceipt"]>>()
+      .mockResolvedValue(settled as never);
+  const endpoint = createLocalMcpPrivateCatalogueEndpoint({
+    resourceOrigin: origin,
+    issuer,
+    verifier: {
+      verifyAccessToken: async (token) => ({
+        token,
+        clientId: "sdk",
+        resource,
+        scopes,
+        extra: { accountId: "owner", consentId: "grant" },
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+      }),
+    },
+    readPage: async () => null,
+    inspectMovieMonitoring: inspection,
+    prepareMovieMonitoring: prepare,
+    executeMovieMonitoring: execute,
+    readMovieMonitoringReceipt: read,
+    reconcileMovieMonitoringReceipt: reconcile,
+  });
+  async function post(method: string, params?: unknown) {
+    const res = await endpoint.fetch(
+      new Request(resource, {
+        method: "POST",
+        body: testMessage(method, params),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+          Authorization: "Bearer fixture-token",
+        },
+      }),
+    );
+    if (res.status !== 200) return { status: res.status };
+    if (res.headers.get("content-type")?.startsWith("text/event-stream")) {
+      const line = (await res.text())
+        .split("\n")
+        .find((x) => x.startsWith("data: "));
+      if (!line) throw Error("missing event");
+      return JSON.parse(line.slice(6)) as unknown;
+    }
+    return res.json() as Promise<unknown>;
+  }
+  const names = [
+      "inspect_movie_monitoring",
+      "review_movie_monitoring",
+      "set_movie_monitoring",
+      "get_movie_monitoring_receipt",
+      "reconcile_movie_monitoring_receipt",
+    ],
+    args = [
+      identity,
+      choose,
+      { source, proof, confirmedByUser: true },
+      { source, operationId: proof },
+      { source, operationId: proof },
+    ];
+  const call = (i: number) =>
+    post("tools/call", { name: names[i], arguments: args[i] });
+  try {
+    for (const bad of [
+      ["library:read"],
+      ["library:read", "media:search"],
+      ["library:read", "media:add", "media:search"],
+      ["library:read", "media:search", "series:add"],
+      ["library:read", "series:monitor"],
+      ["library:read", "movie:monitor", "series:add"],
+      ["library:read", "movie:monitor", "media:search"],
+    ]) {
+      scopes = bad;
+      expect(await post("tools/list")).not.toMatchObject({
+        result: {
+          tools: expect.arrayContaining([
+            expect.objectContaining({ name: names[2] }),
+          ]),
+        },
+      });
+      expect(await call(2)).not.toHaveProperty("result.structuredContent");
+    }
+    for (const cb of [inspection, prepare, execute, read, reconcile])
+      expect(cb).not.toHaveBeenCalled();
+    scopes = ["library:read", "movie:monitor"];
+    expect(await post("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining(
+          names.map((name) => expect.objectContaining({ name })),
+        ),
+      },
+    });
+    expect(await call(0)).toMatchObject({
+      result: { structuredContent: inspect },
+    });
+    expect(await call(1)).toMatchObject({
+      result: { structuredContent: review },
+    });
+    expect(
+      await post("tools/call", {
+        name: names[2],
+        arguments: { source, proof },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await post("tools/call", {
+        name: names[2],
+        arguments: { source, proof, confirmedByUser: false },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(execute).not.toHaveBeenCalled();
+    expect(await call(2)).toMatchObject({
+      result: { structuredContent: { result: { receipt } } },
+    });
+    expect(await call(3)).toMatchObject({
+      result: { structuredContent: { receipt } },
+    });
+    expect(await call(4)).toMatchObject({
+      result: { structuredContent: settled },
+    });
+    inspection.mockResolvedValueOnce({ ...inspect, tmdbId: 999 } as never);
+    prepare.mockResolvedValueOnce({
+      ...review,
+      nativeMovieId: 82,
+    } as never);
+    execute.mockResolvedValueOnce({
+      state: "journal-result",
+      result: { state: "recorded", receipt: { ...receipt, source: "other" } },
+    } as never);
+    read.mockResolvedValueOnce({
+      state: "movie-monitoring-receipt",
+      receipt: {
+        ...receipt,
+        operationId: "22222222-2222-4222-8222-222222222222",
+      },
+    } as never);
+    reconcile.mockResolvedValueOnce({
+      state: "movie-monitoring-receipt",
+      receipt,
+    } as never);
+    for (let i = 0; i < names.length; i++)
+      expect(await call(i)).toMatchObject({ result: { isError: true } });
+    for (const cb of [inspection, prepare, execute, read, reconcile])
+      cb.mockRejectedValueOnce(Error("private fixture secret"));
+    for (let i = 0; i < names.length; i++) {
+      const r = await call(i);
+      expect(r).toMatchObject({ result: { isError: true } });
+      expect(JSON.stringify(r)).not.toContain("private fixture secret");
+    }
+  } finally {
+    await endpoint.close();
+  }
+});
+
 test("known Radarr collection tool is read-only, scoped and rejects substitutions or raw metadata", async () => {
   const read =
     vi.fn<
