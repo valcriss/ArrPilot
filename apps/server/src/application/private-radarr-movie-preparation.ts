@@ -24,10 +24,15 @@ const title = z
   .max(200)
   .refine((v) => !/\p{C}/u.test(v));
 const reference = z.strictObject({ id, label });
+// Radarr ships this exact profile name by default; it is a display label,
+// not a path. Keep the exception narrowly scoped to profiles and retain
+// the raw native profile digest for confirmation.
+const profileLabel = z.union([z.literal("HD - 720p/1080p"), label]);
+const profileReference = z.strictObject({ id, label: profileLabel });
 const uniqueIds = (rows: readonly { id: number }[]) =>
   new Set(rows.map((r) => r.id)).size === rows.length;
 const references = z.strictObject({
-  profiles: z.array(reference).max(64).refine(uniqueIds),
+  profiles: z.array(profileReference).max(64).refine(uniqueIds),
   folders: z.array(reference).max(64).refine(uniqueIds),
   tags: z.array(reference).max(128).refine(uniqueIds),
 });
@@ -83,7 +88,7 @@ const ready = {
   observedAtMs: z.int().positive(),
 };
 const settings = z.strictObject({
-  profile: reference,
+  profile: profileReference,
   folder: reference,
   tags: z.array(reference).max(30).refine(uniqueIds),
   minimumAvailability: movieAdditionSelection.shape.minimumAvailability,
@@ -191,7 +196,7 @@ export function readRadarrPreparationReferences(
   tagBytes: Uint8Array,
 ) {
   const p = z
-    .array(z.object({ id, name: label }))
+    .array(z.object({ id, name: profileLabel }))
     .max(64)
     .safeParse(read(profileBytes));
   const f = z
