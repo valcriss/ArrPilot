@@ -367,7 +367,7 @@ test("explicit triage separates metadata eligibility from exact or ambiguous fir
   expect(
     attachPrivateWantedTriage(
       wanted,
-      page([{ ...raw.records[0], id: 99 }]),
+      page([{ id: 99, seriesId: 3, episodeId: 11, status: "downloading" }]),
       queue,
     ),
   ).toMatchObject({ transferEvidence: "queue-page-unavailable" });
