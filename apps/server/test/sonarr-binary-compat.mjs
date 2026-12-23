@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { readExactSonarrRegistration } from "../dist/application/private-sonarr-series-preparation.js";
 import { projectPrivateSonarrLookup } from "../dist/application/private-sonarr-title-lookup.js";
 import { readExactRadarrRegistration } from "../dist/application/private-radarr-movie-preparation.js";
@@ -31,7 +32,11 @@ import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { URL } from "node:url";
-import { createLocalRadarrCollectionFixture } from "../dist/infrastructure/local-arr-read-fixture.js";
+import {
+  createLocalRadarrCollectionFixture,
+  createLocalRadarrCollectionDetailFixture,
+} from "../dist/infrastructure/local-arr-read-fixture.js";
+import { projectPrivateRadarrCollections } from "../dist/application/private-radarr-collections.js";
 import { projectDemoRadarrCollections } from "../dist/application/demo-radarr-collections.js";
 import { createLocalArrStatusFixture } from "../dist/infrastructure/local-arr-status-fixture.js";
 import { createLocalRadarrMoviesReader } from "../dist/infrastructure/local-radarr-movies-reader.js";
@@ -51,6 +56,7 @@ import { checkArrReadParity } from "./sonarr-read-parity.mjs";
 import {
   seedSyntheticSeries,
   seedSyntheticMovie,
+  seedSyntheticMovieCollection,
 } from "./pinned-arr-catalogue-seeds.mjs";
 import {
   resolveHistoryTransferAnchor,
@@ -638,11 +644,19 @@ async function withVendor(kind, binary, version, run) {
       port,
       key,
       stop: () => stopChild(child),
-      populate: async (feed, { destination = false, batch = false } = {}) => {
+      populate: async (
+        feed,
+        { destination = false, batch = false, collection = false } = {},
+      ) => {
         await stopForSeeding();
         const expected = await (kind === "sonarr"
           ? seedSyntheticSeries(data, { batch })
           : seedSyntheticMovie(data, { batch }));
+        if (collection) {
+          assert.equal(kind, "radarr");
+          assert.equal(batch, false);
+          expected.collection = await seedSyntheticMovieCollection(data);
+        }
         if (destination) {
           const folder = join(data, "empty-fictional-root");
           await mkdir(folder, { mode: 0o700 });
@@ -1464,6 +1478,118 @@ async function runMixed(
     );
 }
 
+async function checkNativeRadarrCollections(binary, version) {
+  await requireIsolation();
+  await withVendor(
+    "radarr",
+    binary,
+    version,
+    async ({ read, port, key, populate }) => {
+      const source = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1";
+      const options = { port, key, basePath: "/compat" };
+      const known = { source, selection: { mode: "known" } };
+      const project = (query) => (value) =>
+        projectPrivateRadarrCollections(
+          query,
+          Buffer.from(JSON.stringify(value)),
+        );
+      const list = createLocalRadarrCollectionFixture(project(known), options);
+      const empty = await list();
+      assert.equal(empty.state, "known");
+      assert.deepEqual(empty.collections, []);
+      const seeded = await populate(undefined, { collection: true });
+      const collection = seeded.collection;
+      const before = await read();
+      const result = await list();
+      assert.equal(result.state, "known");
+      assert.deepEqual(result.collections, [
+        {
+          nativeId: collection.nativeId,
+          tmdbId: collection.tmdbId,
+          title: collection.title,
+          monitored: false,
+          searchOnAdd: false,
+          knownMemberCount: 2,
+          registeredCount: 1,
+          notRegisteredCount: 1,
+          excludedCount: 0,
+          metadataCompleteness: "not-established",
+        },
+      ]);
+      const exact = {
+        source,
+        selection: { mode: "tmdb", id: collection.tmdbId },
+      };
+      const detail = await createLocalRadarrCollectionDetailFixture(
+        collection.tmdbId,
+        project(exact),
+        options,
+      )();
+      assert.equal(detail.state, "detail");
+      assert.equal(detail.collection.nativeId, collection.nativeId);
+      assert.deepEqual(
+        detail.collection.members
+          .map(({ tmdbId, registration, releaseState, file }) => ({
+            tmdbId,
+            registration,
+            releaseState,
+            file,
+          }))
+          .sort((a, b) => a.tmdbId - b.tmdbId),
+        [
+          {
+            tmdbId: 2000000003,
+            registration: "reported-registered",
+            releaseState: "released",
+            file: "not-checked",
+          },
+          {
+            tmdbId: collection.futureTmdbId,
+            registration: "reported-not-registered",
+            releaseState: "announced",
+            file: "not-checked",
+          },
+        ],
+      );
+      const absentId = collection.futureTmdbId + 1;
+      const absent = await createLocalRadarrCollectionDetailFixture(
+        absentId,
+        project({ source, selection: { mode: "tmdb", id: absentId } }),
+        options,
+      )();
+      assert.equal(absent.state, "not-reported");
+      assert.equal(absent.collectionTmdbId, absentId);
+      await assert.rejects(
+        createLocalRadarrCollectionDetailFixture(
+          collection.tmdbId,
+          project(exact),
+          { ...options, key: "invalid-test-key-not-from-user" },
+        )(),
+        { message: "Local Radarr collections unavailable" },
+      );
+      assert.deepEqual(
+        await read(),
+        before,
+        "Collection reads never change the library",
+      );
+      assert.deepEqual(
+        (await list()).collections,
+        result.collections,
+        "Collection reads never change monitoring",
+      );
+      const queue = await createLocalArrQueueFixture(
+        "Radarr",
+        (value) => value,
+        options,
+      )();
+      assert.equal(queue.totalRecords, 0);
+      process.stdout.write(
+        "Pinned Radarr native collection proof: exact TMDB filter, known registered and future members, empty vs unavailable, no monitoring or transfer change.\n",
+      );
+    },
+  );
+}
+
 const [binary, version, kind = "sonarr", peerBinary, peerVersion, ...extra] =
   process.argv.slice(2);
 if (extra.length > 0) throw new Error("Unexpected compatibility arguments");
@@ -1559,5 +1685,6 @@ if (kind === "mixed") {
   assert.equal(peerBinary, undefined);
   assert.equal(peerVersion, undefined);
   await runSingle(kind, binary, version);
+  if (kind === "radarr") await checkNativeRadarrCollections(binary, version);
   await checkPinnedHistory(kind, binary, version);
 }

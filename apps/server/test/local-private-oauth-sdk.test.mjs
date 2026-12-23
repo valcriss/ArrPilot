@@ -46,6 +46,7 @@ async function verifyWebConsentAndCatalogue(
   seriesAdditionResponseLost = false,
   episodeMonitoring = false,
   episodeMonitoringResponseLost = false,
+  radarrCollections = false,
 ) {
   const f = await localPreviewFixture(t);
   const s = await startArrHttpsDraftFixture("sonarr", {
@@ -62,6 +63,7 @@ async function verifyWebConsentAndCatalogue(
     datedMovies: true,
     releaseSearch: true,
     metadataLookup: mediaSearch,
+    knownCollections: radarrCollections,
     movieAddition,
     movieAdditionResponseLost,
   });
@@ -710,6 +712,10 @@ async function verifyWebConsentAndCatalogue(
           res.end(JSON.stringify({ handle }));
         },
         readPage: catalogue.readPage,
+        ...(radarrCollections
+          ? { readRadarrCollections: catalogue.readPage.readRadarrCollections }
+          : {}),
+
         readEpisodes: catalogue.readPage.readEpisodes,
         readSonarrCalendar: catalogue.readPage.readSonarrCalendar,
         readDestination: catalogue.readPage.readDestination,
@@ -952,6 +958,59 @@ async function verifyWebConsentAndCatalogue(
         authProvider: { token: async () => tokens.access_token },
       }),
     );
+    if (radarrCollections) {
+      const tool = "read_local_radarr_collections";
+      const names = (await sdk.listTools()).tools.map((x) => x.name);
+      assert.ok(names.includes(tool));
+      assert.ok(!names.includes("search_local_radarr_titles"));
+      assert.ok(!names.includes("add_movie"));
+      const call = (source, selection) =>
+        sdk.callTool({ name: tool, arguments: { source, selection } });
+      assert.equal((await call(sonarr, { mode: "known" })).isError, true);
+      assert.equal(s.countReads().received, 0);
+      assert.equal(r.countReads().received, 0);
+      const known = (await call(radarr, { mode: "known" })).structuredContent;
+      assert.equal(known.state, "known");
+      assert.deepEqual(
+        known.collections.map((c) => [
+          c.tmdbId,
+          c.knownMemberCount,
+          c.registeredCount,
+          c.notRegisteredCount,
+        ]),
+        [[777, 2, 1, 1]],
+      );
+      const exact = (await call(radarr, { mode: "tmdb", id: 777 }))
+        .structuredContent;
+      assert.equal(exact.state, "detail");
+      assert.deepEqual(
+        exact.collection.members.map((m) => [
+          m.tmdbId,
+          m.registration,
+          m.releaseState,
+          m.file,
+        ]),
+        [
+          [401, "reported-registered", "released", "not-checked"],
+          [402, "reported-not-registered", "announced", "not-checked"],
+        ],
+      );
+      assert.doesNotMatch(JSON.stringify(exact), /not-exposed/u);
+      const unknown = (await call(radarr, { mode: "tmdb", id: 778 }))
+        .structuredContent;
+      assert.equal(unknown.state, "not-reported");
+      assert.equal(unknown.collectionTmdbId, 778);
+      assert.equal(r.countReads().received, 6);
+      assert.equal(r.countMoviePosts(), 0);
+      fixtures.get(radarr).revision = "r2";
+      await assert.rejects(
+        call(radarr, { mode: "known" }),
+        /401|unauthorized|invalid token/iu,
+      );
+      assert.equal(r.countReads().received, 6);
+      await sdk.close();
+      return;
+    }
     if (episodeMonitoring) {
       const names = (await sdk.listTools()).tools.map((x) => x.name);
       for (const name of [
@@ -2332,5 +2391,20 @@ test("actual SDK Sonarr exact episode monitoring lost response reconciles by GET
     false,
     false,
     true,
+    true,
+  ));
+
+test("actual SDK reads known Radarr collections with library consent over pinned TLS, exact identity and no writes", (t) =>
+  verifyWebConsentAndCatalogue(
+    t,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
     true,
   ));

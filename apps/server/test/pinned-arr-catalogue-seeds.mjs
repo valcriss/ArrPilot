@@ -185,3 +185,95 @@ export async function seedSyntheticMovie(data, { batch = false } = {}) {
     if (database.isTransaction) database.exec("ROLLBACK");
   }
 }
+
+// Pinned Radarr migration 208 stores collections separately from film
+// metadata. Seed only the disposable owned database, before restart.
+export async function seedSyntheticMovieCollection(data) {
+  const file = join(data, "radarr.db");
+  const info = await lstat(file);
+  assert.ok(info.isFile() && info.nlink === 1 && info.uid === process.getuid());
+  using database = new DatabaseSync(file);
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    assert.equal(
+      database.prepare("SELECT COUNT(*) AS count FROM Collections").get().count,
+      0,
+    );
+    assert.equal(
+      database.prepare("SELECT COUNT(*) AS count FROM Movies").get().count,
+      1,
+    );
+    const profile = database
+      .prepare("SELECT Id AS id FROM QualityProfiles ORDER BY Id LIMIT 1")
+      .get();
+    assert.ok(Number.isSafeInteger(profile?.id) && profile.id > 0);
+    const tmdbId = 2000000090;
+    const title = "The Paper Archipelago";
+    const columns = database
+      .prepare("PRAGMA table_info(Collections)")
+      .all()
+      .map((row) => row.name);
+    for (const column of [
+      "TmdbId",
+      "QualityProfileId",
+      "RootFolderPath",
+      "MinimumAvailability",
+      "SearchOnAdd",
+      "Title",
+      "SortTitle",
+      "CleanTitle",
+      "Images",
+      "Monitored",
+      "LastInfoSync",
+      "Added",
+    ])
+      assert.ok(
+        columns.includes(column),
+        "Pinned collection schema missing: " + column,
+      );
+    const now = new Date().toISOString();
+    const inserted = database
+      .prepare(
+        `
+      INSERT INTO Collections (TmdbId, QualityProfileId, RootFolderPath,
+        MinimumAvailability, SearchOnAdd, Title, SortTitle, CleanTitle, Images,
+        Monitored, LastInfoSync, Added${columns.includes("Tags") ? ", Tags" : ""})
+      VALUES (?, ?, ?, 3, 0, ?, 'paper archipelago', 'paperarchipelago', '[]',
+        0, ?, ?${columns.includes("Tags") ? ", '[]'" : ""})
+    `,
+      )
+      .run(tmdbId, profile.id, data, title, now, now);
+    assert.equal(inserted.changes, 1);
+    const linked = database
+      .prepare(
+        "UPDATE MovieMetadata SET CollectionTmdbId = ?, CollectionTitle = ? WHERE TmdbId = 2000000003",
+      )
+      .run(tmdbId, title);
+    assert.equal(linked.changes, 1);
+    const futureTmdbId = 2000000091;
+    const futureTitle = "The Paper Island Returns";
+    const future = database
+      .prepare(
+        `
+      INSERT INTO MovieMetadata (TmdbId, Title, CleanTitle, SortTitle,
+        OriginalTitle, CleanOriginalTitle, OriginalLanguage, Status, Runtime,
+        Year, Images, Genres, Recommendations, CollectionTmdbId, CollectionTitle,
+        LastInfoSync)
+      VALUES (?, ?, 'thepaperislandreturns', 'paper island returns', ?,
+        'thepaperislandreturns', 2, 1, 0, 2035, '[]', '[]', '[]', ?, ?, ?)
+    `,
+      )
+      .run(futureTmdbId, futureTitle, futureTitle, tmdbId, title, now);
+    assert.equal(future.changes, 1);
+    database.exec("COMMIT");
+    return {
+      nativeId: Number(inserted.lastInsertRowid),
+      tmdbId,
+      title,
+      futureTmdbId,
+      futureTitle,
+    };
+  } finally {
+    if (database.isTransaction) database.exec("ROLLBACK");
+  }
+}

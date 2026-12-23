@@ -1852,3 +1852,37 @@ et exactement un message synthétique capturé au destinataire fictif
 autorisé, sans secret. La preuve réelle de ce harnais Docker reste à
 exécuter en CI ; la validation locale porte uniquement sur les fixtures
 TLS/SQLite et la syntaxe du harnais.
+
+### Collections connues de Radarr : lecture locale et sélection
+
+Sur une source Radarr active et compatible (version épinglée 7.0.3.10918),
+le Web peut demander la liste des collections connues puis choisir une
+collection par son identifiant **TMDB de collection**, distinct de
+l'identifiant natif et des identifiants TMDB de ses films. Le MCP local
+propose `read_local_radarr_collections` avec `library:read` et consentement
+courant sur la source exacte, en mode `known` ou `tmdb`. Le serveur relit
+le statut de la version et effectue un GET TLS borné sur `collection` ou
+`collection?tmdbId=…`. Aucun droit de recherche ou d'écriture n'est
+nécessaire. Ce parcours n'est pas activé dans le proxy de recette.
+
+La réponse distingue la collection connue, l'identité non rapportée,
+l'observation indisponible et la version incompatible. Les limites
+sont explicites : 1 Mio, 100 collections, 200 films par collection et
+2 000 films observés au total ; un dépassement ou des identités
+contradictoires ne deviennent pas un catalogue vide.
+
+Le statut d'inscription, l'exclusion, l'état de sortie, la surveillance
+et la recherche après ajout sont ceux rapportés par Radarr. L'inscription
+n'est pas une preuve de fichier, et la liste connue ne démontre ni
+l'exhaustivité externe ni l'absence globale d'une collection. Les chemins,
+images, URL, profils et données natives non nécessaires ne sont pas
+exposés. Le Web permet de transférer l'identité d'un film non inscrit,
+non exclu, vers le formulaire de préparation d'ajout existant : aucune
+requête d'ajout ou de recherche n'est lancée implicitement.
+
+Ce lot ne crée pas de collection inconnue, ne rafraîchit pas de métadonnées,
+ne modifie pas la surveillance d'une collection et ne lance pas un lot
+de films. Ces opérations exigent des qualifications et confirmations
+distinctes. La recette binaire utilise exclusivement une bibliothèque
+SQLite fictive dans l'espace réseau loopback, avec un film inscrit et
+une métadonnée future non inscrite.

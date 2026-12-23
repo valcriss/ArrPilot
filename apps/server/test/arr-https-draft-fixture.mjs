@@ -60,6 +60,7 @@ export async function startArrHttpsDraftFixture(
     datedMovies = false,
     releaseSearch = false,
     metadataLookup = false,
+    knownCollections = false,
     movieAddition = false,
     movieAdditionResponseLost = false,
     seriesAddition = false,
@@ -284,6 +285,42 @@ export async function startArrHttpsDraftFixture(
             appName: product,
             version: changedVersion ? "0.0.0.1" : version,
           };
+          break;
+        case basePath + "/api/v3/collection":
+        case basePath + "/api/v3/collection?tmdbId=777":
+        case basePath + "/api/v3/collection?tmdbId=778":
+          if (kind !== "radarr" || !knownCollections)
+            return res.writeHead(404, headers).end();
+          payload = req.url.endsWith("=778")
+            ? []
+            : [
+                {
+                  id: 8,
+                  tmdbId: 777,
+                  title: "Fictional collection",
+                  monitored: false,
+                  searchOnAdd: false,
+                  rootFolderPath: "/private/not-exposed",
+                  movies: [
+                    {
+                      tmdbId: 401,
+                      title: "Film fictif",
+                      year: 2025,
+                      status: "released",
+                      isExisting: true,
+                      isExcluded: false,
+                    },
+                    {
+                      tmdbId: 402,
+                      title: "Future fictional film",
+                      year: 2035,
+                      status: "announced",
+                      isExisting: false,
+                      isExcluded: false,
+                    },
+                  ],
+                },
+              ];
           break;
         case basePath + "/api/v3/movie?tmdbId=420":
         case basePath + "/api/v3/movie?tmdbId=401":

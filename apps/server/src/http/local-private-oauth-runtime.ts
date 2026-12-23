@@ -88,6 +88,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readMediaEvidence?: NonNullable<Endpoint["readMediaEvidence"]>;
   readReleases?: NonNullable<Endpoint["readReleases"]>;
   readRadarrLookup?: NonNullable<Endpoint["readRadarrLookup"]>;
+  readRadarrCollections?: NonNullable<Endpoint["readRadarrCollections"]>;
   readSonarrLookup?: NonNullable<Endpoint["readSonarrLookup"]>;
   readRadarrMoviePreparation?: NonNullable<
     Endpoint["readRadarrMoviePreparation"]
@@ -153,7 +154,8 @@ export async function startLocalPrivateOAuthRuntime(
     );
   if (
     proxy &&
-    (options.readRadarrLookup ||
+    (options.readRadarrCollections ||
+      options.readRadarrLookup ||
       options.readSonarrLookup ||
       options.readRadarrMoviePreparation ||
       options.readSonarrSeriesPreparation ||
@@ -396,6 +398,9 @@ export async function startLocalPrivateOAuthRuntime(
         (resourceOrigin) =>
           createLocalMcpPrivateCatalogueEndpoint({
             ...capabilities,
+            ...(options.readRadarrCollections
+              ? { readRadarrCollections: options.readRadarrCollections }
+              : {}),
             ...(options.readRadarrLookup
               ? { readRadarrLookup: options.readRadarrLookup }
               : {}),

@@ -6687,6 +6687,50 @@ function makeActivePersonalPreferencePanel(row,item,group,onChanged){
   panel.append(heading,hint,media.label);if(!film)panel.append(season.label,episode.label);panel.append(" ",read,status,form);reset();
   return {panel,reset,showTarget(t){if(!row.isConnected||group?.blocked())return;reset();media.input.value=String(t.kind==="film"?t.movieId:t.seriesId);if(t.kind==="episode"){season.input.value=String(t.seasonNumber);episode.input.value=String(t.episodeNumber);}panel.open=true;void run("preference-read",t);heading.focus();}};
 }
+function makePrivateRadarrCollectionsPanel(row,item,group,fetchRead,onSelect){
+  const french=fixtureLocale()==="fr",l=(fr,en)=>french?fr:en;
+  const panel=document.createElement("details"),heading=document.createElement("summary"),hint=document.createElement("p"),read=document.createElement("button"),status=document.createElement("p"),results=document.createElement("ul"),members=document.createElement("ul");
+  heading.textContent=l("Collections connues de Radarr","Collections known to Radarr");
+  hint.textContent=l("Lecture locale uniquement. Les films recensés ne prouvent ni l’exhaustivité de la collection, ni la présence de fichiers. Le suivi et la recherche après ajout sont des réglages rapportés, aucun changement n’est effectué.","Local read only. Reported films do not establish collection completeness or file presence. Monitoring and search-on-add are reported settings; nothing is changed.");
+  read.type="button";read.textContent=l("Lire les collections connues","Read known collections");status.setAttribute("role","status");results.setAttribute("aria-label",l("Collections rapportées","Reported collections"));members.setAttribute("aria-label",l("Films connus de la collection","Known collection films"));
+  const pos=v=>Number.isSafeInteger(v)&&v>0&&v<=2147483647,total=v=>Number.isSafeInteger(v)&&v>=0&&v<=200;
+  let active=null,expiry,known=new Set();
+  function sync(){read.disabled=!!active||group.blocked();}
+  function reset(){active?.abort();active=null;clearTimeout(expiry);known=new Set();status.textContent="";results.replaceChildren();members.replaceChildren();sync();}
+  function fail(){reset();status.textContent=l("Collections indisponibles. Aucune absence n’est établie.","Collections unavailable. Absence is not established.");}
+  function validSummary(c){return c&&pos(c.nativeId)&&pos(c.tmdbId)&&typeof c.title==="string"&&c.title.length>0&&c.title.length<=200&&typeof c.monitored==="boolean"&&typeof c.searchOnAdd==="boolean"&&total(c.knownMemberCount)&&total(c.registeredCount)&&total(c.notRegisteredCount)&&total(c.excludedCount)&&c.knownMemberCount===c.registeredCount+c.notRegisteredCount&&c.excludedCount<=c.knownMemberCount&&c.metadataCompleteness==="not-established";}
+  function description(c){return c.title+" · TMDB "+c.tmdbId+" · "+c.knownMemberCount+" "+l("films connus","known films")+" · "+c.registeredCount+" "+l("inscrits selon Radarr","reported registered")+" · "+c.notRegisteredCount+" "+l("non inscrits selon Radarr","reported not registered")+" · "+c.excludedCount+" "+l("exclus","excluded")+" · "+(c.monitored?l("collection surveillée","collection monitored"):l("collection non surveillée","collection unmonitored"))+" · "+(c.searchOnAdd?l("recherche à l’ajout activée","search-on-add enabled"):l("recherche à l’ajout désactivée","search-on-add disabled"));}
+  function alive(controller){return active===controller&&!controller.signal.aborted&&row.isConnected&&panel.open&&!group.blocked();}
+  function expire(){clearTimeout(expiry);expiry=setTimeout(()=>{reset();status.textContent=l("Observation expirée. Relis les collections.","Observation expired. Read collections again.");},60000);}
+  async function observe(selection){
+    if(active||group.blocked()||!row.isConnected||!panel.open||selection.mode==="tmdb"&&!known.has(selection.id))return;
+    if(selection.mode==="known")reset();else members.replaceChildren();
+    const controller=new AbortController();active=controller;sync();status.textContent=l("Lecture locale…","Reading local collections…");
+    try{
+      const response=await fetchRead("/local/private-radarr-collections",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({source:item.id,selection}),signal:controller.signal});
+      if(!alive(controller))return;
+      if(response.status===401||response.status===403){group.sessionUnavailable();return;}if(!response.ok)return fail();
+      const data=await response.json();if(!alive(controller))return;
+      if(data?.source!==item.id)return fail();
+      if(data.state==="incompatible"){reset();status.textContent=l("Version Radarr non qualifiée pour cette lecture.","Radarr version not qualified for this read.");return;}
+      if(data.version!=="7.0.3.10918"||data.catalogueScope!=="known-by-this-radarr"||data.fileEvidence!=="not-checked"||!Number.isSafeInteger(data.observedAtMs)||data.observedAtMs<=0)return fail();
+      if(selection.mode==="known"){
+        if(data.state!=="known"||!Array.isArray(data.collections)||data.collections.length>100||!data.collections.every(validSummary)||new Set(data.collections.map(c=>c.tmdbId)).size!==data.collections.length||new Set(data.collections.map(c=>c.nativeId)).size!==data.collections.length)return fail();
+        known=new Set(data.collections.map(c=>c.tmdbId));for(const c of data.collections){const li=document.createElement("li"),label=document.createElement("p"),button=document.createElement("button");label.textContent=description(c);button.type="button";button.textContent=l("Voir les films connus","View known films")+" · "+c.title;button.addEventListener("click",()=>void observe({mode:"tmdb",id:c.tmdbId}));li.append(label,button);results.append(li);}
+        status.textContent=data.collections.length?l("Collections connues rapportées. Sélectionne une collection.","Known collections reported. Select a collection."):l("Aucune collection rapportée par cette source, catalogue externe non vérifié.","No collection reported by this source; external catalogue not checked.");
+      }else if(data.state==="not-reported"&&data.collectionTmdbId===selection.id){status.textContent=l("Cette collection n’est plus rapportée. Relis la liste.","This collection is no longer reported. Read the list again.");known.delete(selection.id);results.replaceChildren();known.clear();
+      }else{
+        const c=data.collection;if(data.state!=="detail"||!validSummary(c)||c.tmdbId!==selection.id||!Array.isArray(c.members)||c.members.length!==c.knownMemberCount||new Set(c.members.map(m=>m.tmdbId)).size!==c.members.length||!c.members.every(m=>pos(m.tmdbId)&&typeof m.title==="string"&&m.title.length>0&&m.title.length<=200&&(m.year===null||Number.isSafeInteger(m.year)&&m.year>=1800&&m.year<=9999)&&["tba","announced","inCinemas","released","deleted","unknown"].includes(m.releaseState)&&["reported-registered","reported-not-registered"].includes(m.registration)&&typeof m.excluded==="boolean"&&m.file==="not-checked")||c.members.filter(m=>m.registration==="reported-registered").length!==c.registeredCount||c.members.filter(m=>m.excluded).length!==c.excludedCount)return fail();
+        const releaseLabels={tba:l("À annoncer","TBA"),announced:l("Annoncé","Announced"),inCinemas:l("Au cinéma","In cinemas"),released:l("Sorti selon Radarr","Reported released"),deleted:l("Retiré selon Radarr","Reported deleted"),unknown:l("Sortie inconnue","Release unknown")};
+        for(const m of c.members){const li=document.createElement("li"),info=document.createElement("p");info.textContent=m.title+(m.year?" ("+m.year+")":"")+" · TMDB "+m.tmdbId+" · "+releaseLabels[m.releaseState]+" · "+(m.registration==="reported-registered"?l("Inscrit selon Radarr","Reported registered"):l("Non inscrit selon Radarr","Reported not registered"))+(m.excluded?" · "+l("Exclu","Excluded"):"")+" · "+l("Fichier non vérifié","File not checked");li.append(info);if(m.registration==="reported-not-registered"&&!m.excluded&&m.releaseState!=="deleted"){const prepare=document.createElement("button");prepare.type="button";prepare.textContent=l("Préparer cet ajout","Prepare this addition")+" · "+m.title;prepare.addEventListener("click",()=>{if(row.isConnected&&!group.blocked()&&known.has(c.tmdbId))onSelect(m.tmdbId);});li.append(prepare);}members.append(li);}
+        status.textContent=description(c)+" · "+l("Exhaustivité inconnue.","Completeness unknown.");
+      }
+      expire();
+    }catch{if(alive(controller))fail();}finally{if(active===controller){active=null;sync();}}
+  }
+  read.addEventListener("click",()=>void observe({mode:"known"}));panel.addEventListener("toggle",()=>{if(!panel.open)reset();});panel.append(heading,hint,read,status,results,members);sync();return {panel,reset};
+}
+
 // Interactive metadata lookup on an active Radarr source, not a local scan,
 // release search or addition. The operator explicitly launches every query.
 function makePrivateNativeLookupPanel(row,item,group,fetchRead,onSelect,onMonitor){
@@ -6854,7 +6898,7 @@ function activeReviewFetch(item, onDenied) {
     ["${privateWebWantedPath}","wanted"],["${privateWebQualityProfilesPath}","quality"],
     ["${privateWebQueuePath}","queue"],["${privateWebHistoryPath}","history"],
     ["${privateWebMediaEvidencePath}","media-evidence"],["${privateWebReleaseSearchPath}","releases"],
-    ["${privateWebRadarrPagePath}","radarr-page"],["${privateWebRadarrLookupPath}","radarr-lookup"],["${privateWebSonarrLookupPath}","sonarr-lookup"],["/local/private-sonarr-series-preparation","sonarr-prepare-addition"],["${privateWebRadarrPreparePath}","radarr-prepare-addition"],
+    ["${privateWebRadarrPagePath}","radarr-page"],["/local/private-radarr-collections","radarr-collections"],["${privateWebRadarrLookupPath}","radarr-lookup"],["${privateWebSonarrLookupPath}","sonarr-lookup"],["/local/private-sonarr-series-preparation","sonarr-prepare-addition"],["${privateWebRadarrPreparePath}","radarr-prepare-addition"],
   ]);
   return async (path, options)=>{
     const review=routes.get(path),query=JSON.parse(options.body);
@@ -6882,7 +6926,7 @@ function attachActiveReviewPanels(row,item) {
   if(item.kind==="radarr"){
     const radial=makePrivateRadarrPagePanel(row,item,group,id=>{evidence.selectMedia(id);release.selectMedia(id);},fetchRead);
     const preparation=makePrivateRadarrPreparationPanel(row,item,group,fetchRead);
-    panels.push(radial,makePrivateNativeLookupPanel(row,item,group,fetchRead,id=>preparation.show(id)),preparation);
+    panels.push(radial,makePrivateRadarrCollectionsPanel(row,item,group,fetchRead,id=>preparation.show(id)),makePrivateNativeLookupPanel(row,item,group,fetchRead,id=>preparation.show(id)),preparation);
   }else if(item.kind==="sonarr"){const preparation=makePrivateSonarrPreparationPanel(row,item,group,fetchRead),monitor=makeActiveEpisodeMonitoringPanel(row,item,group);panels.push(makePrivateNativeLookupPanel(row,item,group,fetchRead,id=>preparation.show(id),(s,t)=>monitor.show(s,t)),preparation,monitor);}
   panels.push(wanted,quality,preference,queue,history,evidence,release);
   row.append(notice);for(const p of panels)row.append(p.panel);
