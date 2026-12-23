@@ -13,6 +13,7 @@ export {
   type WebSessionSnapshot,
   type CommandTarget,
   type CommandBatchLink,
+  type CommandMigrationReview,
   type CommandState,
   type CommandReceipt,
   type CommandLedgerAction,

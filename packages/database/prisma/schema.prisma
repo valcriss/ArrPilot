@@ -42,6 +42,8 @@ model UserAccount {
   personalMediaPreferences ArrPersonalMediaPreference[]
 
   @@index([roleKey, isActive])
+  commandMigrationReviews ArrCommandMigrationReview[]
+
   @@map("user_accounts")
 }
 
@@ -300,4 +302,15 @@ model ArrCommandEvent {
   @@unique([commandId, state])
   @@index([commandId, id])
   @@map("arr_command_events")
+}
+
+
+model ArrCommandMigrationReview {
+  id Int @id
+  reviewerId String? @map("reviewer_id")
+  reviewedAtMs BigInt @map("reviewed_at_ms")
+  evidence String
+  reviewer UserAccount? @relation(fields:[reviewerId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+
+  @@map("arr_command_migration_review")
 }

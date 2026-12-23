@@ -1042,3 +1042,28 @@ Use `read_local_arr_command_journal` with `source` and `batchRef`
 (without `summaryDays`) to retrieve the caller's own recorded attempts
 and page through them. A lost response is not permission to resend.
 Scheduled execution remains separate.
+
+### Revue explicite du verrou de migration
+
+Une installation mise à niveau peut conserver le verrou des commandes
+même après activation d'une source. Dans la configuration locale, un
+administrateur authentifié avec second facteur peut choisir **Vérifier le
+verrou de commande**, puis **Préparer la revue de migration vide** et
+confirmer la levée. Le serveur vérifie encore la session, le motif du verrou
+et l'absence de tout reçu dans la même transaction SQLite ; le résultat est
+audité. Aucun droit de source, lancement de recherche ou autre commande
+n'est accordé. Une restauration ou un journal contenant un historique
+reste bloqué : ce parcours ne peut jamais lever ces verrous.
+L'action de maintenance est locale Web uniquement, pas un outil MCP.
+
+### Explicit empty migration hold review
+
+An upgraded installation may hold command writes even when a source is
+enabled. A currently authenticated MFA administrator can inspect the local
+command safety hold, prepare an empty migration review and explicitly
+confirm it. The exact hold reason and absence of any command history are
+checked atomically with the session; a durable witness records the review.
+No source grant, search, scheduled task or native command is authorized
+by this action. A restored installation or a nonempty migration journal
+remains held and cannot use this workflow. The administrative review is
+Web-local only.

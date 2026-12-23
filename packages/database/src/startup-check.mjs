@@ -356,6 +356,30 @@ export async function acquireStartupDatabase(databasePath) {
                 );
               })
               .catch(() => null),
+      readCommandMigrationReview: (actor, digest) =>
+        scope
+          .run(async () => {
+            const { readCommandMigrationReviewUnderLease } =
+              await import("./arr-active-connection.js");
+            return readCommandMigrationReviewUnderLease(
+              lease.database,
+              actor,
+              digest,
+            );
+          })
+          .catch(() => null),
+      confirmEmptyCommandMigrationReview: (actor, digest) =>
+        scope
+          .run(async () => {
+            const { confirmEmptyCommandMigrationReviewUnderLease } =
+              await import("./arr-active-connection.js");
+            return confirmEmptyCommandMigrationReviewUnderLease(
+              lease.database,
+              actor,
+              digest,
+            );
+          })
+          .catch(() => false),
       readTargetedSearchAccess: (actor, id) =>
         scope
           .run(async () => {

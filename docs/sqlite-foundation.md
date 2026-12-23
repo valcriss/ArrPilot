@@ -344,8 +344,15 @@ review. Restoring any snapshot also holds commands independently of
 source/grant reactivation, and quarantines both reserved and dispatching
 rows as outcome-unknown because a snapshot may predate a later dispatch.
 The recovery preview includes `commandsQuarantined` and
-`commandWritesHeld`. No hold-release or native reconciliation procedure is
-installed in this tranche.
+`commandWritesHeld`. An explicit local MFA administrator review may release
+only the migration hold when the command journal is genuinely empty.
+The current hold and absence of _any_ receipts are checked atomically with
+the administrator session inside the SQLite transaction. One durable witness
+stores the reviewer identity (nullable if later deleted), timestamp and
+`empty-migration-journal` evidence; no session token, credential or command
+is stored. A restoration remains held, even if a historical review exists;
+a migration hold with any receipts remains held too. No source authorization,
+native command, scheduled rule or replay is conferred by this review.
 
 The coordinator's protocol is tested with a disposable SQLite database
 and an injected fictional transport (success/refusal/timeout and replay).
