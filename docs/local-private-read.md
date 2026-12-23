@@ -625,3 +625,20 @@ pas l'identifiant chez le fournisseur et n'effectue ni ajout ni téléchargement
 ### Journal des commandes (sources actives uniquement)
 
 Après activation en lecture seule, l’écran des sources actives propose **Consulter le journal des commandes**. Le MCP privé expose également `read_local_arr_command_journal` avec une source explicite et le curseur `next` pour poursuivre. La lecture concerne uniquement les propres reçus locaux de la personne authentifiée, avec la permission courante sur la source ; une révocation ou une révision du binding invalide la lecture. La pagination est limitée à 20 reçus. Aucun contact avec Arr, aucune nouvelle commande, aucune reprise ni réconciliation implicite. Une commande acceptée ne prouve ni le transfert ni la présence du fichier ; ces deux observations restent non vérifiées. Les sessions de brouillons et les démos sans source active n’exposent pas cet outil.
+
+### État natif d’une recherche ciblée enregistrée
+
+Un nouveau reçu conserve l’identité de l’activation lors de sa réservation.
+Les anciens reçus restent sans lien d’activation établi ; un changement ou une
+restauration de la connexion ne leur attribue jamais les nouvelles preuves.
+Depuis le détail d’un reçu admissible, le Web et `read_local_arr_command_status`
+peuvent lire le seul identifiant de commande inscrit dans ce reçu. Ils vérifient
+la même activation, le type de recherche, l’identifiant natif exact, la cible
+unique et une date de mise en file compatible avec l’envoi enregistré. Une
+commande non retrouvée ou une identité incertaine reste non vérifiée.
+
+Même si Arr indique que la recherche est terminée, le transfert et le fichier
+restent non vérifiés. Ce contrôle n’écrit rien, ne rejoue rien, ne débloque
+aucune commande en attente de réconciliation et ne publie ni message ni
+exception native. Les tests de recette utilisent une réponse de commande fictive
+sur le canal TLS de test, sans déclencher de commande Arr.

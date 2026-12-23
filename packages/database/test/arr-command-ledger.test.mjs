@@ -429,7 +429,8 @@ test("additive migration preserves prior accounts and sets a review hold for exi
   await cp(root, old, {
     recursive: true,
     filter: (path) =>
-      !String(path).includes("20261222114500_arr_command_ledger"),
+      !String(path).includes("20261222114500_arr_command_ledger") &&
+      !String(path).includes("20261223040000_arr_command_source_provenance"),
   });
   const schema = join(dir, "old.prisma");
   await writeFile(schema, 'datasource db {\n provider = "sqlite"\n }\n');
@@ -501,4 +502,43 @@ test("receipt inventory is cursor-bounded and scoped, and schema refuses missing
   assert.throws(() => assertDatabaseSchema(file), {
     code: "DATABASE_SCHEMA_LAYOUT",
   });
+});
+
+test("command receipts retain original activation and cannot dispatch after source reactivation", async (t) => {
+  const { file, db } = await fixture(t);
+  const old = intent({ ...movie, movieId: 9, tmdbId: 402 }),
+    q = intent(movie, "films", "targeted-search");
+  const lease = await leaseFor(t, file),
+    run = command(lease);
+  const legacy = await run("reserve", old);
+  assert.equal(legacy.receipt.sourceBinding, "unknown");
+  const activation = randomUUID();
+  db.prepare("INSERT INTO arr_instance_connections VALUES (?,?,?,?,?,?,?)").run(
+    "films",
+    "https://fixture.invalid/",
+    "fixture-envelope",
+    "192.168.10.2",
+    "7.0.3.10918",
+    Date.now(),
+    activation,
+  );
+  assert.deepEqual(await run("claim", key(old)), { state: "not-visible" });
+  const reserved = await run("reserve", q);
+  assert.equal(reserved.receipt.sourceBinding, "current-activation");
+  assert.doesNotMatch(JSON.stringify(reserved), new RegExp(activation, "u"));
+  const c = await run("claim", key(q));
+  assert.equal(c.state, "claimed");
+  db.prepare(
+    "UPDATE arr_instance_connections SET activation_id=? WHERE instance_id='films'",
+  ).run(randomUUID());
+  assert.deepEqual(
+    await run("admit-dispatch", { ...key(q), claimId: c.claimId }),
+    { state: "not-visible" },
+  );
+  const current = await run("read", key(q));
+  assert.equal(current.receipt.sourceBinding, "changed");
+  assert.equal(current.receipt.state, "outcome-unknown");
+  assert.equal(current.receipt.reason, "authorization-changed");
+  assert.equal(current.receipt.file, "not-checked");
+  assert.equal((await run("read", key(old))).receipt.sourceBinding, "unknown");
 });

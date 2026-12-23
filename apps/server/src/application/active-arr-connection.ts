@@ -1,3 +1,5 @@
+import { createPrivateCommandObservation } from "./private-command-observation.js";
+import { privateCommandStatusInput } from "./private-command-status.js";
 import {
   commandJournalCursor,
   createPrivateCommandJournal,
@@ -32,6 +34,11 @@ export const activeArrInput = z.discriminatedUnion("action", [
     proof: z.string().regex(/^\d{13}\.[0-9a-f]{64}$/u),
   }),
   z.strictObject({ action: z.literal("read"), draftId }),
+  z.strictObject({
+    action: z.literal("command-status"),
+    draftId,
+    operationId: privateCommandStatusInput.shape.operationId,
+  }),
   z.strictObject({
     action: z.literal("journal"),
     draftId,
@@ -79,6 +86,10 @@ export function createActiveArrConnections(
   const { store, approval } = options;
   const withDraft = createPrivateRead(options);
   const journal = createPrivateCommandJournal(store);
+  const commandStatus = createPrivateCommandObservation(
+    { ...options, store: activeArrBindingStore(options) },
+    store,
+  );
   const proofKey = randomBytes(32),
     ttl = 5 * 60_000;
   const proofs = new Map<
@@ -121,6 +132,14 @@ export function createActiveArrConnections(
     }
     const id = input.draftId;
     if (input.action === "read") return activeReader(actor, id, permission);
+    if (input.action === "command-status")
+      return (
+        (await commandStatus(
+          actor,
+          { source: id, operationId: input.operationId },
+          permission,
+        )) ?? { state: "denied" as const }
+      );
     if (input.action === "journal") {
       const pin = approval.find(id);
       if (!pin) return { state: "denied" } as const;

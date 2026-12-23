@@ -46,9 +46,12 @@ export const privateCommandJournalInput = z.strictObject({
   source,
   after: commandJournalCursor.optional(),
 });
-const receipt = z.strictObject({
+export const privateCommandReceipt = z.strictObject({
   operationId,
   sourceId: source,
+  sourceBinding: z
+    .enum(["unknown", "changed", "current-activation"])
+    .optional(),
   operation: z.enum(["release-grab", "targeted-search"]),
   channel: z.enum(["web", "mcp"]),
   target: z.discriminatedUnion("kind", [
@@ -88,7 +91,7 @@ const receipt = z.strictObject({
 });
 export const privateCommandJournalOutput = z.strictObject({
   state: z.literal("listed"),
-  receipts: z.array(receipt).max(20),
+  receipts: z.array(privateCommandReceipt).max(20),
   next: commandJournalCursor.nullable(),
 });
 type Query = z.infer<typeof privateCommandJournalInput>;

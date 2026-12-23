@@ -6054,11 +6054,11 @@ function makePrivateReadGroup() {
 }
 let mixedAgenda;
 let mixedQueue;
-async function activeSourceRequest(action, draftId, proof, after) {
+async function activeSourceRequest(action, draftId, proof, after, operationId) {
   const request = await fetch("${activeArrConnectionsPath}", {
     method: "POST",
     headers: {"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},
-    body: JSON.stringify({action,...(draftId ? {draftId} : {}),...(proof ? {proof} : {}),...(after ? {after} : {})}),
+    body: JSON.stringify({action,...(draftId ? {draftId} : {}),...(proof ? {proof} : {}),...(after ? {after} : {}),...(operationId ? {operationId} : {})}),
   });
   if (!request.ok) throw new Error("unavailable");
   return request.json();
@@ -6141,7 +6141,21 @@ async function renderActiveSources() {
           summary.textContent="Détails et preuves du journal";
           identity.textContent="Référence : "+receipt.operationId+(receipt.nativeCommandId===null?"":" · Commande Arr : "+receipt.nativeCommandId);
           for(const event of receipt.events){const line=document.createElement("li");line.textContent=new Date(event.observedAt).toLocaleString("fr-FR")+" · "+labels[event.state]+" · "+event.origin+" · "+event.reason;events.append(line);}
-          details.append(summary,identity,events);li.append(summaryLine,details);journalRows.append(li);
+          const observed=document.createElement("p"),observeButton=document.createElement("button");
+          observed.setAttribute("role","status");
+          observeButton.type="button";observeButton.textContent="Vérifier l’état de la commande Arr";
+          const possible=receipt.operation==="targeted-search"&&receipt.state==="accepted"&&receipt.sourceBinding==="current-activation";
+          observeButton.hidden=!possible;
+          if(!possible){observed.textContent=receipt.sourceBinding==="changed"?"Activation de la source modifiée : preuve native non vérifiée.":receipt.sourceBinding!=="current-activation"?"Lien avec l’activation non établi.":"Pas de recherche native acceptée à vérifier.";}
+          observeButton.addEventListener("click",async()=>{
+            observeButton.disabled=true;observed.textContent="Vérification en cours…";
+            try{
+              const observation=await activeSourceRequest("command-status",item.id,undefined,undefined,receipt.operationId);
+              const states={queued:"En attente",started:"Démarrée",completed:"Terminée",failed:"Échec",aborted:"Interrompue",cancelled:"Annulée",orphaned:"Orpheline"};
+              observed.textContent=observation.state==="observed"?"État Arr : "+states[observation.status]+" · observé le "+new Date(observation.observedAt).toLocaleString("fr-FR")+" · transfert et fichier non vérifiés.":"État natif non vérifié.";
+            }catch{observed.textContent="État natif non vérifié.";}finally{observeButton.disabled=false;}
+          });
+          details.append(summary,identity,events,observeButton,observed);li.append(summaryLine,details);journalRows.append(li);
         }
         next=response.next;journalNext.hidden=next===null;
       } catch {journalStatus.textContent="Journal indisponible.";}

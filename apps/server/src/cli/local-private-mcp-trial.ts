@@ -1,3 +1,4 @@
+import { createPrivateCommandObservation } from "../application/private-command-observation.js";
 import { createPrivateCommandJournal } from "../application/private-command-journal.js";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -71,6 +72,9 @@ export async function startLocalPrivateMcpTrial(
     ({ token }) => runtime?.revalidate(token) ?? Promise.resolve(null),
     true,
     activeSources ? createPrivateCommandJournal(inspection.store) : undefined,
+    activeSources
+      ? createPrivateCommandObservation(inspection, inspection.store)
+      : undefined,
   );
   try {
     const readScope = async (id: string) =>
@@ -102,7 +106,10 @@ export async function startLocalPrivateMcpTrial(
       readQueue: catalogue.readPage.readQueue,
       readHistory: catalogue.readPage.readHistory,
       ...(activeSources
-        ? { readCommandJournal: catalogue.readPage.readCommandJournal }
+        ? {
+            readCommandJournal: catalogue.readPage.readCommandJournal,
+            readCommandStatus: catalogue.readPage.readCommandStatus,
+          }
         : {}),
       readMediaEvidence: catalogue.readPage.readMediaEvidence,
       readReleases: catalogue.readPage.readReleases,

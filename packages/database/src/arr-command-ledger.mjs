@@ -212,11 +212,12 @@ function dbRead(file, work) {
 function allowed(db, actor, sourceId, write) {
   const row = db
     .prepare(
-      `SELECT source.kind, grant_row.level, role.key AS role
+      `SELECT source.kind, grant_row.level, role.key AS role, connection.activation_id AS activationId
       FROM user_accounts account
       JOIN roles role ON role.key=account.role_key AND role.is_builtin=1
       JOIN arr_instance_grants grant_row ON grant_row.user_id=account.id
       JOIN arr_instances source ON source.id=grant_row.instance_id
+      LEFT JOIN arr_instance_connections connection ON connection.instance_id=source.id
       WHERE account.id=? AND source.id=? AND account.is_active=1
       AND source.is_enabled=1 AND source.kind IN ('radarr','sonarr')
       AND role.key IN ('administrator','user','observer')
@@ -328,8 +329,20 @@ function receipt(db, row) {
     )
     .all(row.id);
   if (!validEvents(row, events)) throw Error("COMMAND_LEDGER_HISTORY");
+  const active = db
+    .prepare(
+      "SELECT activation_id FROM arr_instance_connections WHERE instance_id=?",
+    )
+    .get(row.instance_id);
+  const sourceBinding =
+    row.source_activation_id === null
+      ? "unknown"
+      : active?.activation_id === row.source_activation_id
+        ? "current-activation"
+        : "changed";
   return {
     operationId: row.id,
+    sourceBinding,
     sourceId: row.instance_id,
     operation: row.operation,
     channel: row.channel,
@@ -412,8 +425,8 @@ function reserve(db, q, permission) {
     return { state: "target-unresolved" };
   const at = clock();
   db.prepare(
-    `INSERT INTO arr_command_intents (id,creator_id,instance_id,operation,channel,target_kind,media_id,item_id,tmdb_id,season_number,episode_number,state,reason,created_at_ms,updated_at_ms)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,'reserved','confirmed-intent',?,?)`,
+    `INSERT INTO arr_command_intents (id,creator_id,instance_id,operation,channel,target_kind,media_id,item_id,tmdb_id,season_number,episode_number,state,reason,created_at_ms,updated_at_ms,source_activation_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,'reserved','confirmed-intent',?,?,?)`,
   ).run(
     q.operationId,
     q.actor,
@@ -428,6 +441,7 @@ function reserve(db, q, permission) {
     film ? null : q.target.episodeNumber,
     at,
     at,
+    permission.activationId ?? null,
   );
   append(db, q.operationId, "reserved", "confirmed-intent", "actor", at);
   return recorded(db, get(db, q.operationId));
@@ -469,6 +483,9 @@ function mutate(db, q) {
   if (
     !permission ||
     !exactKind ||
+    // Once bound, a receipt can never be dispatched through another activation.
+    // Legacy/fixture rows without an activation are not upgraded retroactively.
+    row.source_activation_id !== (permission?.activationId ?? null) ||
     (["settle", "admit-dispatch"].includes(q.action) &&
       gate(db).write_hold !== 0)
   ) {

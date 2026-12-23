@@ -1,3 +1,5 @@
+import { createPrivateCommandObservation } from "./private-command-observation.js";
+import { privateCommandStatusInput } from "./private-command-status.js";
 import {
   createPrivateCommandJournal,
   privateCommandJournalInput,
@@ -224,6 +226,7 @@ export function createLocalMcpApprovedCataloguePage(
     enableEpisodePages?: boolean;
     enableBoundedRadarrCatalogue?: boolean;
     commandJournal?: ReturnType<typeof createPrivateCommandJournal>;
+    commandObservation?: ReturnType<typeof createPrivateCommandObservation>;
   },
 ) {
   const authorize = withPrivateConsent(options.oauth);
@@ -709,6 +712,30 @@ export function createLocalMcpApprovedCataloguePage(
     );
   }
 
+  async function readCommandStatus(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateCommandStatusInput.safeParse(input);
+    if (!query.success || !options.commandObservation) return null;
+    const observe = options.commandObservation;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          return await observe(actor, query.data, permission);
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
+
   async function readCommandJournal(
     auth: AuthInfo,
     input: unknown,
@@ -894,6 +921,7 @@ export function createLocalMcpApprovedCataloguePage(
     readQueue,
     readHistory,
     readCommandJournal,
+    readCommandStatus,
     readMediaEvidence,
     readReleases,
     readQueuePair,
@@ -909,6 +937,7 @@ export function createLocalMcpAdminConsentCatalogue(
   revalidate: FixtureReadOptions["oauth"]["revalidate"],
   enableBoundedRadarrCatalogue = false,
   commandJournal?: ReturnType<typeof createPrivateCommandJournal>,
+  commandObservation?: ReturnType<typeof createPrivateCommandObservation>,
 ) {
   const sources = new Set(draftIds);
   if (
@@ -954,6 +983,7 @@ export function createLocalMcpAdminConsentCatalogue(
     enableEpisodePages: true,
     enableBoundedRadarrCatalogue,
     ...(commandJournal ? { commandJournal } : {}),
+    ...(commandObservation ? { commandObservation } : {}),
   });
   return { consent, readPage, readScope };
 }
