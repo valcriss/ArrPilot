@@ -1,0 +1,341 @@
+import { Buffer } from "node:buffer";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { createSecretEnvelope } from "@arrpilot/security";
+import { applyMigrations } from "./prisma-fixture.mjs";
+import { enableDatabaseWal } from "../src/wal-maintenance.mjs";
+import { acquireStartupDatabase } from "../dist/index.mjs";
+import { resetRestoredAccess } from "../src/local-recovery-impact.mjs";
+import { assertDatabaseSchema } from "../src/schema-check.mjs";
+
+const source = "arr-11111111-2222-4333-8444-555555555555",
+  active = "11111111-2222-4333-8444-555555555555",
+  owner = "owner",
+  token = Buffer.alloc(32, 7),
+  other = "other",
+  otherToken = Buffer.alloc(32, 8);
+const baseIntent = {
+  operationId: "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff",
+  source,
+  activationId: active,
+  writeEpoch: "00000000-0000-4000-8000-000000000000",
+  channel: "web",
+  tmdbId: 420,
+  profileId: 2,
+  folderId: 3,
+  tagIds: [4],
+  minimumAvailability: "released",
+  mode: "unmonitored",
+  evidenceDigest: "0".repeat(64),
+};
+async function fixture(t) {
+  const dir = await mkdtemp(join(tmpdir(), "arrpilot-movie-addition-")),
+    file = join(dir, "fixture.db");
+  let lease;
+  t.after(async () => {
+    try {
+      if (lease) await lease.release();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+  applyMigrations(file);
+  await enableDatabaseWal(file);
+  const now = Date.now();
+  const sql = (work) => {
+    const db = new DatabaseSync(file);
+    try {
+      db.exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON");
+      return work(db);
+    } finally {
+      db.close();
+    }
+  };
+  const envelope = createSecretEnvelope(
+    "fixture",
+    new Map([["fixture", Buffer.alloc(32, 12)]]),
+  );
+  sql((db) => {
+    db.prepare(
+      "INSERT INTO arr_instances(id,kind,name,is_enabled) VALUES(?,'radarr','Fixture',1)",
+    ).run(source);
+    db.prepare(
+      "INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)",
+    ).run(
+      source,
+      "https://fixture.invalid",
+      envelope.seal(Buffer.from("fictional-key"), {
+        purpose: "arr-api-key",
+        ownerId: source,
+        recordId: source,
+      }),
+      "127.0.0.1",
+      "7.0.3.10918",
+      now,
+      active,
+    );
+    for (const [a, d] of [
+      [owner, token],
+      [other, otherToken],
+    ]) {
+      db.prepare(
+        "INSERT INTO user_accounts(id,email_normalized,is_active,role_key,created_at) VALUES(?,?,1,'administrator',CURRENT_TIMESTAMP)",
+      ).run(a, a + "@example.invalid");
+      const factor = envelope.seal(Buffer.alloc(20, 12), {
+        purpose: "totp",
+        ownerId: a,
+        recordId: a + "-factor",
+      });
+      db.prepare("INSERT INTO totp_factors VALUES(?,?,?,1,2,0)").run(
+        a + "-factor",
+        a,
+        factor,
+      );
+      db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
+        a + "-session",
+        a,
+        d,
+        now - 2000,
+        now - 1000,
+        now + 120000,
+      );
+      db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')").run(
+        a,
+        source,
+      );
+    }
+  });
+  lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  return {
+    file,
+    sql,
+    call: (action, value, a = owner, d = token) =>
+      lease.runArrMovieAdditionLedger(a, action, value, d),
+    async reopen() {
+      await lease.release();
+      lease = await acquireStartupDatabase(file);
+      assert.equal(lease.status, "verified");
+    },
+    async close() {
+      await lease.release();
+    },
+  };
+}
+test("explicit independent TMDB grants, exact durable receipts and single native admission; revocation forbids retry", async (t) => {
+  const f = await fixture(t);
+  assert.equal((await f.call("reserve", baseIntent)).state, "denied");
+  const g = await f.call("grant", { source, activationId: active });
+  assert.equal(g.state, "granted");
+  const i = { ...baseIntent, writeEpoch: g.writeEpoch };
+  assert.equal(
+    (await f.call("grant", { source, activationId: active })).state,
+    "replayed",
+  );
+  assert.deepEqual(
+    f.sql(
+      (db) =>
+        db
+          .prepare(
+            "SELECT level FROM arr_instance_grants WHERE user_id=? AND instance_id=?",
+          )
+          .get(owner, source).level,
+    ),
+    "read",
+  );
+  assert.equal(
+    f.sql(
+      (db) =>
+        db.prepare("SELECT count(*) AS n FROM arr_targeted_search_grants").get()
+          .n,
+    ),
+    0,
+  );
+  assert.equal(
+    (await f.call("reserve", { ...i, rootFolderPath: "/attempt" })).state,
+    "invalid",
+  );
+  assert.equal((await f.call("reserve", i)).state, "reserved");
+  assert.equal((await f.call("reserve", i)).state, "replayed");
+  const g2 = await f.call(
+    "grant",
+    { source, activationId: active },
+    other,
+    otherToken,
+  );
+  assert.equal(g2.state, "granted");
+  assert.equal(
+    (
+      await f.call(
+        "reserve",
+        {
+          ...i,
+          writeEpoch: g2.writeEpoch,
+          operationId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+        },
+        other,
+        otherToken,
+      )
+    ).state,
+    "conflict",
+  );
+  const claimed = await Promise.all([f.call("claim", i), f.call("claim", i)]);
+  assert.equal(claimed.filter((x) => x.state === "claimed").length, 1);
+  const claimId = claimed.find((x) => x.state === "claimed").claimId;
+  const admissions = await Promise.all([
+    f.call("admit", { intent: i, claimId }),
+    f.call("admit", { intent: i, claimId }),
+  ]);
+  assert.equal(admissions.filter((x) => x.state === "admitted").length, 1);
+  assert.equal((await f.call("revoke", { source })).state, "revoked");
+  assert.equal(
+    (
+      await f.call("settle", {
+        intent: i,
+        claimId,
+        outcome: { state: "accepted", nativeMovieId: 81 },
+      })
+    ).state,
+    "denied",
+  );
+  assert.deepEqual(
+    f.sql((db) => ({
+      ...db
+        .prepare(
+          "SELECT state,reason,native_movie_id FROM arr_movie_addition_intents WHERE id=?",
+        )
+        .get(i.operationId),
+    })),
+    {
+      state: "outcome-unknown",
+      reason: "authorization-changed",
+      native_movie_id: null,
+    },
+  );
+  const g3 = await f.call("grant", { source, activationId: active });
+  assert.notEqual(g3.writeEpoch, g.writeEpoch);
+  assert.equal(
+    (
+      await f.call("reserve", {
+        ...i,
+        writeEpoch: g3.writeEpoch,
+        operationId: "cccccccc-dddd-4eee-8fff-aaaaaaaaaaaa",
+      })
+    ).state,
+    "conflict",
+  );
+  const later = {
+    ...i,
+    writeEpoch: g3.writeEpoch,
+    operationId: "dddddddd-eeee-4fff-8aaa-bbbbbbbbbbbb",
+    tmdbId: 421,
+  };
+  assert.equal((await f.call("reserve", later)).state, "reserved");
+  await f.reopen();
+  assert.equal((await f.call("claim", later)).state, "denied");
+  const own = await f.call("read", { operationId: i.operationId });
+  assert.equal(own.receipt.state, "outcome-unknown");
+  assert.equal(
+    (await f.call("read", { operationId: i.operationId }, other, otherToken))
+      .state,
+    "denied",
+  );
+  assert.equal(
+    (
+      await f.call("reconcile", {
+        source,
+        operationId: i.operationId,
+        tmdbId: 999,
+        nativeMovieId: 81,
+        observedAtMs: Date.now(),
+      })
+    ).state,
+    "denied",
+  );
+  const observed = await f.call("reconcile", {
+    source,
+    operationId: i.operationId,
+    tmdbId: i.tmdbId,
+    nativeMovieId: 81,
+    observedAtMs: Date.now(),
+  });
+  assert.equal(observed.receipt.state, "registration-observed");
+  assert.equal(observed.receipt.searchRequested, false);
+  assert.equal(observed.receipt.download, "not-verified");
+  assert.equal(
+    f.sql(
+      (db) =>
+        db.prepare("SELECT count(*) AS n FROM arr_movie_addition_events").get()
+          .n,
+    ),
+    7,
+  );
+  assert.throws(
+    () => f.sql((db) => db.exec("DELETE FROM arr_movie_addition_events")),
+    /IMMUTABLE/,
+  );
+  assert.throws(
+    () =>
+      f.sql((db) =>
+        db.exec("UPDATE arr_movie_addition_intents SET tmdb_id=500"),
+      ),
+    /IMMUTABLE/,
+  );
+  await f.close();
+  resetRestoredAccess(f.file);
+  assert.equal(
+    f.sql(
+      (db) =>
+        db.prepare("SELECT count(*) AS n FROM arr_movie_addition_grants").get()
+          .n,
+    ),
+    0,
+  );
+  assert.equal(
+    f.sql(
+      (db) =>
+        db
+          .prepare("SELECT write_hold FROM arr_command_ledger_state WHERE id=1")
+          .get().write_hold,
+    ),
+    1,
+  );
+  f.sql((db) => db.exec("DROP TRIGGER arr_movie_addition_intent_audit_update"));
+  assert.throws(() => assertDatabaseSchema(f.file), /DATABASE_SCHEMA_LAYOUT/);
+});
+test("verified 201 evidence can settle once, but no second movie or download is claimed", async (t) => {
+  const f = await fixture(t),
+    g = await f.call("grant", { source, activationId: active }),
+    i = { ...baseIntent, writeEpoch: g.writeEpoch, mode: "automatic-search" };
+  assert.equal((await f.call("reserve", i)).state, "reserved");
+  const c = await f.call("claim", i);
+  assert.equal(c.state, "claimed");
+  assert.equal(
+    (await f.call("admit", { intent: i, claimId: c.claimId })).state,
+    "admitted",
+  );
+  const r = await f.call("settle", {
+    intent: i,
+    claimId: c.claimId,
+    outcome: { state: "accepted", nativeMovieId: 82 },
+  });
+  assert.equal(r.state, "recorded");
+  assert.equal(r.receipt.state, "accepted");
+  assert.equal(r.receipt.searchRequested, true);
+  assert.equal(r.receipt.download, "not-verified");
+  assert.equal(
+    (
+      await f.call("settle", {
+        intent: i,
+        claimId: c.claimId,
+        outcome: { state: "accepted", nativeMovieId: 83 },
+      })
+    ).state,
+    "denied",
+  );
+  assert.equal((await f.call("reserve", i)).receipt.nativeMovieId, 82);
+});

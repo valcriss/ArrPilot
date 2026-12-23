@@ -636,6 +636,26 @@ immédiatement les lectures ; délai total borné à 25 s. L’ajout effectif,
 les collections, le groupe multi-film et les autres instances restent à
 qualifier séparément.
 
+#### Socle interne de l’ajout (non exposé)
+
+Le dépôt local prépare un journal TMDB indépendant, lié au compte et à
+l’activation de la source. Une autorisation spécifique d’ajout existe comme
+capacité interne, sans modifier ou réutiliser l’autorisation de recherche
+ciblée. Elle ne s’active pas à la prévisualisation. Une confirmation exacte
+et la vérification des références privées (y compris empreintes et chemin
+résolu) doivent précéder toute réservation. Les intentions durables sont
+réservées et revendiquées sous transaction SQLite ; le doublon inter-compte
+est bloquant, l’admission ne peut se produire qu’une fois et les reçus restent
+auditables. Une révocation, une interruption ou une restauration maintient
+l’issue inconnue et interdit un rejeu automatique ; une présence native
+ultérieure observée n’établit pas la causalité du POST ni un téléchargement.
+L’adaptateur interne est borné au POST `movie` de Radarr, avec TLS, identité
+et paramètres contrôlés ; seule une réponse 201 concordante peut représenter
+une inscription acceptée, et la recherche demandée reste distincte d’une
+recherche ou d’un transfert réellement observé. **Aucun endpoint Web ou MCP
+d’ajout effectif n’est encore exposé, et aucun catalogue d’utilisateur n’a
+été modifié.** Tests transport et journal sur fixtures exclusivement.
+
 ### Aperçu des saisons Sonarr
 
 Dans la fiche d’une série, le filtre **Disponibilité des épisodes**

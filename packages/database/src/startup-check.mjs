@@ -1,4 +1,9 @@
 import { Buffer } from "node:buffer";
+import {
+  quarantineMovieAdditionsUnderLease,
+  captureMovieAdditionRequest,
+  runMovieAdditionLedgerUnderLease,
+} from "./arr-movie-addition-ledger.mjs";
 import { acquireDatabaseMaintenance } from "./maintenance-lock.mjs";
 import { assertDatabaseSchema } from "./schema-check.mjs";
 import { createStartupLeaseScope } from "./startup-lease-scope.mjs";
@@ -48,6 +53,7 @@ export async function acquireStartupDatabase(databasePath) {
     // Recovery only records interruption; it never sends or repeats a command.
     try {
       recoverInterruptedCommandsUnderLease(lease.database);
+      quarantineMovieAdditionsUnderLease(lease.database);
       const { recoverNotificationDeliveriesUnderLease } =
         await import("./local-notification-delivery.js");
       recoverNotificationDeliveriesUnderLease(lease.database);
@@ -1122,6 +1128,19 @@ export async function acquireStartupDatabase(databasePath) {
         return scope
           .run(() => runCommandLedgerUnderLease(lease.database, captured))
           .catch(() => ({ state: "unavailable" }));
+      },
+      runArrMovieAdditionLedger: (actor, action, value, token) => {
+        const request = captureMovieAdditionRequest(
+          actor,
+          action,
+          value,
+          token,
+        );
+        if (!request) return Promise.resolve({ state: "invalid" });
+        return scope
+          .run(() => runMovieAdditionLedgerUnderLease(lease.database, request))
+          .catch(() => ({ state: "unavailable" }))
+          .finally(() => request.token.fill(0));
       },
       readArrReadScope: (userId) => {
         if (

@@ -1,3 +1,21 @@
+export type MovieAdditionReceipt = {
+  operationId: string;
+  source: string | null;
+  tmdbId: number;
+  state:
+    | "reserved"
+    | "dispatching"
+    | "accepted"
+    | "outcome-unknown"
+    | "registration-observed"
+    | "refused";
+  reason: string;
+  nativeMovieId: number | null;
+  createdAtMs: number;
+  updatedAtMs: number;
+  searchRequested: boolean;
+  download: "not-verified";
+};
 type PrivateMonitoringSuspension = {
   state: "suspended";
   reason: "restored" | "operator";
@@ -787,6 +805,41 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         action: CommandLedgerAction,
         candidate: unknown,
       ) => Promise<CommandLedgerResult>;
+      /** Internal TMDB addition journal. Separate source grant and exact confirmed review required upstream; no transport is accepted. */
+      readonly runArrMovieAdditionLedger: (
+        actor: unknown,
+        action:
+          | "grant"
+          | "revoke"
+          | "reserve"
+          | "claim"
+          | "admit"
+          | "settle"
+          | "read"
+          | "reconcile",
+        value: unknown,
+        token: unknown,
+      ) => Promise<
+        | {
+            state:
+              | "invalid"
+              | "unavailable"
+              | "denied"
+              | "conflict"
+              | "revoked"
+              | "admitted";
+          }
+        | {
+            state: "granted" | "replayed";
+            activationId: string;
+            writeEpoch: string;
+          }
+        | {
+            state: "reserved" | "replayed" | "recorded" | "observed";
+            receipt: MovieAdditionReceipt;
+          }
+        | { state: "claimed"; claimId: string; receipt: MovieAdditionReceipt }
+      >;
       /** Read-only snapshot for an already authenticated subject. */
       readonly readArrReadScope: (
         userId: unknown,

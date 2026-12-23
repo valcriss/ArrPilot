@@ -206,6 +206,28 @@ export function resetRestoredAccess(file, now = Date.now) {
       ).run(observedAt);
     }
     quarantineCommands(db, now);
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_movie_addition_intents' AND type='table'",
+        )
+        .get()
+    ) {
+      const pending = db
+        .prepare(
+          "SELECT 1 FROM arr_movie_addition_intents WHERE state IN ('reserved','dispatching') LIMIT 1",
+        )
+        .get();
+      if (pending) {
+        const t = now();
+        if (!Number.isSafeInteger(t) || t < 1)
+          throw Error("RECOVERY_MOVIE_ADDITION_CLOCK_INVALID");
+        db.prepare(
+          "UPDATE arr_movie_addition_intents SET state='outcome-unknown',reason='restored-uncertain',claim_digest=NULL,updated_at_ms=max(updated_at_ms,?) WHERE state IN ('reserved','dispatching')",
+        ).run(t);
+      }
+      db.exec("DELETE FROM arr_movie_addition_grants");
+    }
     quarantineScheduler(db, now);
     quarantineHealth(db, now);
     quarantineNotificationDelivery(db, now);

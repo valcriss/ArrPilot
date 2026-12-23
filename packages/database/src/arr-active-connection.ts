@@ -496,7 +496,9 @@ function migrationReview(db: DatabaseSync): CommandMigrationReview | null {
   if (gate.hold_reason === "restored")
     return { state: "restored", canConfirmEmptyMigration: false, reviewedAt };
   if (gate.hold_reason !== "migration-review" || witness) return null;
-  const history = db.prepare("SELECT 1 FROM arr_command_intents LIMIT 1").get();
+  const history =
+    db.prepare("SELECT 1 FROM arr_command_intents LIMIT 1").get() ||
+    db.prepare("SELECT 1 FROM arr_movie_addition_intents LIMIT 1").get();
   return {
     state: "migration-review",
     canConfirmEmptyMigration: !history,
@@ -552,7 +554,7 @@ export function confirmEmptyCommandMigrationReviewUnderLease(
     ).run(actor, now);
     const changed = db
       .prepare(
-        "UPDATE arr_command_ledger_state SET write_hold=0,hold_reason='fresh' WHERE id=1 AND write_hold=1 AND hold_reason='migration-review' AND NOT EXISTS(SELECT 1 FROM arr_command_intents)",
+        "UPDATE arr_command_ledger_state SET write_hold=0,hold_reason='fresh' WHERE id=1 AND write_hold=1 AND hold_reason='migration-review' AND NOT EXISTS(SELECT 1 FROM arr_command_intents) AND NOT EXISTS(SELECT 1 FROM arr_movie_addition_intents)",
       )
       .run();
     if (changed.changes !== 1) throw Error("ARR_COMMAND_MIGRATION_REVIEW_CAS");
