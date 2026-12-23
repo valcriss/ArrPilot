@@ -498,6 +498,37 @@ test("receipt inventory is cursor-bounded and scoped, and schema refuses missing
     await command(lease, "member")("list", { sourceId: "films" }),
     { state: "listed", next: null, receipts: [] },
   );
+  const targets = await run("list", {
+    sourceId: "films",
+    operation: "release-grab",
+    summaryDays: 7,
+  });
+  assert.equal(targets.receipts.length, 20);
+  assert.equal(targets.summary.total, 21);
+  const filteredNext = await run("list", {
+    sourceId: "films",
+    operation: "release-grab",
+    after: targets.next,
+    summaryDays: 7,
+  });
+  assert.equal(filteredNext.receipts.length, 1);
+  assert.equal(filteredNext.summary.total, 21);
+  assert.deepEqual(
+    await run("list", {
+      sourceId: "films",
+      operation: "targeted-search",
+      after: targets.next,
+    }),
+    { state: "not-visible" },
+  );
+  assert.deepEqual(
+    await command(lease, "member")("list", {
+      sourceId: "films",
+      operation: "release-grab",
+      after: targets.next,
+    }),
+    { state: "not-visible" },
+  );
   await lease.release();
   db.exec("DROP INDEX arr_command_unresolved_target_key");
   assert.throws(() => assertDatabaseSchema(file), {
@@ -542,4 +573,150 @@ test("command receipts retain original activation and cannot dispatch after sour
   assert.equal(current.receipt.reason, "authorization-changed");
   assert.equal(current.receipt.file, "not-checked");
   assert.equal((await run("read", key(old))).receipt.sourceBinding, "unknown");
+  const summary = await run("list", { sourceId: "films", summaryDays: 7 });
+  assert.deepEqual(summary.summary.sourceBindings, {
+    "current-activation": 0,
+    changed: 1,
+    unknown: 1,
+  });
+  assert.equal(summary.summary.dispatchAdmitted, 0);
+  assert.equal(summary.summary.states["outcome-unknown"], 1);
+});
+
+test("owner-only journal operation filter and rolling creation-cohort statistics use persisted intents, not transfer outcomes", async (t) => {
+  const { file, db, grant } = await fixture(t),
+    lease = await leaseFor(t, file),
+    run = command(lease);
+  const target = (n) => ({ ...movie, movieId: n, tmdbId: 400 + n });
+  async function complete(q, outcome, nativeCommandId) {
+    assert.equal((await run("reserve", q)).state, "recorded");
+    const claimed = await run("claim", key(q));
+    assert.equal(claimed.state, "claimed");
+    const req = { ...key(q), claimId: claimed.claimId };
+    assert.equal((await run("admit-dispatch", req)).state, "admitted");
+    const result = await run("settle", {
+      ...req,
+      outcome,
+      ...(nativeCommandId ? { nativeCommandId } : {}),
+    });
+    assert.equal(result.receipt.state, outcome);
+  }
+  await complete(
+    intent(target(20), "films", "targeted-search"),
+    "accepted",
+    50,
+  );
+  await complete(intent(target(21), "films", "targeted-search"), "rejected");
+  await complete(
+    intent(target(22), "films", "targeted-search"),
+    "outcome-unknown",
+  );
+  const cancelled = intent(target(23), "films", "targeted-search");
+  assert.equal((await run("reserve", cancelled)).state, "recorded");
+  assert.equal(
+    (await run("cancel", key(cancelled))).receipt.state,
+    "cancelled-before-dispatch",
+  );
+  const old = intent(target(24), "films", "targeted-search");
+  assert.equal((await run("reserve", old)).state, "recorded");
+  const older = Date.now() - 60 * 86_400_000;
+  db.prepare(
+    "UPDATE arr_command_intents SET created_at_ms=?,updated_at_ms=? WHERE id=?",
+  ).run(older, older, old.operationId);
+  db.prepare(
+    "UPDATE arr_command_events SET observed_at_ms=? WHERE command_id=?",
+  ).run(older, old.operationId);
+  const grab = intent(target(25));
+  assert.equal((await run("reserve", grab)).state, "recorded");
+  assert.equal(
+    (await run("reserve", intent(target(26), "other-films", "targeted-search")))
+      .state,
+    "recorded",
+  );
+  assert.equal(
+    (
+      await command(lease, "member")(
+        "reserve",
+        intent(target(27), "films", "targeted-search"),
+      )
+    ).state,
+    "recorded",
+  );
+  const filtered = await run("list", {
+    sourceId: "films",
+    operation: "targeted-search",
+    summaryDays: 30,
+  });
+  assert.equal(filtered.state, "listed");
+  assert.equal(filtered.receipts.length, 5); // history filter does not truncate the older retained receipt
+  assert.ok(
+    filtered.receipts.every((row) => row.operation === "targeted-search"),
+  );
+  const summary = filtered.summary;
+  assert.equal(summary.scope, "owned-source-intents-created-in-window");
+  assert.equal(summary.operation, "targeted-search");
+  assert.equal(summary.total, 4);
+  assert.equal(summary.dispatchAdmitted, 3);
+  assert.deepEqual(summary.states, {
+    reserved: 0,
+    dispatching: 0,
+    accepted: 1,
+    rejected: 1,
+    "outcome-unknown": 1,
+    "cancelled-before-dispatch": 1,
+  });
+  assert.equal(summary.sourceBindings.unknown, 4);
+  assert.equal(summary.grouping, "day");
+  assert.equal(
+    summary.buckets.reduce((a, b) => a + b.total, 0),
+    4,
+  );
+  assert.equal(summary.transfer, "not-checked");
+  assert.equal(summary.file, "not-checked");
+  const annual = await run("list", {
+    sourceId: "films",
+    operation: "targeted-search",
+    summaryDays: 365,
+  });
+  assert.equal(annual.summary.total, 5);
+  assert.equal(annual.summary.grouping, "month");
+  assert.equal(annual.summary.states.reserved, 1);
+  const all = await run("list", { sourceId: "films", summaryDays: 30 });
+  assert.equal(all.summary.total, 5);
+  assert.equal(all.summary.operation, "all");
+  const noRows = await command(lease, "reader")("list", {
+    sourceId: "films",
+    summaryDays: 30,
+  });
+  assert.equal(noRows.summary.total, 0);
+  assert.equal(noRows.summary.buckets.length, 0);
+  assert.deepEqual(
+    await run("list", {
+      sourceId: "films",
+      operation: "unknown",
+      summaryDays: 30,
+    }),
+    { state: "invalid" },
+  );
+  assert.deepEqual(await run("list", { sourceId: "films", summaryDays: 366 }), {
+    state: "invalid",
+  });
+  assert.deepEqual(
+    await command(lease, "member")("list", {
+      sourceId: "other-films",
+      summaryDays: 30,
+    }),
+    { state: "not-visible" },
+  );
+  db.prepare(
+    "DELETE FROM arr_instance_grants WHERE user_id='admin' AND instance_id='films'",
+  ).run();
+  assert.deepEqual(await run("list", { sourceId: "films", summaryDays: 30 }), {
+    state: "not-visible",
+  });
+  grant.run("admin", "films", "read");
+  assert.equal(
+    (await run("list", { sourceId: "films", summaryDays: 30 })).summary.total,
+    5,
+  );
 });

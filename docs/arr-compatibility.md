@@ -735,3 +735,19 @@ wanted counts (missing/cutoff and monitored/unmonitored), with timestamp per
 bucket and null for unavailable observations. Native calls are sequential,
 permission revalidated within the exact source binding; no implied
 cross-instance sum, snapshot, deduplication or search.
+
+### Local command journal cohort statistics
+
+The active-source journal accepts an optional operation filter and a rolling
+UTC creation-window summary (7/30/90/365/730 days). The same read-only SQLite
+snapshot checks the current actor/source grant and aggregates only the
+owner's persisted intent records, current journal states, dispatch admission
+and activation binding, grouped by UTC day or month. The history cursor
+retains its native ordering and must be reused with the same operation filter.
+Admission is not delivery; adapter acceptance is not transfer/file success.
+Neither native Arr calls nor historical reconstruction are performed.
+
+An explicit `selection` of 1–25 exact native items, with `triage: true`,
+re-observes the selected identities on the current wanted page and first queue
+page. Missing or moved identities are not substituted. The review does not
+grant execution or make a searchability claim, and invokes no search.

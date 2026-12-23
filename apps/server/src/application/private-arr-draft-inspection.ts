@@ -3,6 +3,7 @@ import {
   privateWantedInput,
   attachPrivateWantedTriage,
   attachPrivateWantedSourceSummary,
+  attachPrivateWantedSelection,
   otherWantedSourceBuckets,
   type PrivateWantedOutput,
 } from "./private-arr-wanted.js";
@@ -1207,6 +1208,8 @@ export function createPrivateArrDraftInspection(
           if (!(await permit.canContinue())) return null;
           output = attachPrivateWantedSourceSummary(output, observations);
         }
+        if (query.data.selection !== undefined && output.state === "observed")
+          output = attachPrivateWantedSelection(output, query.data.selection);
         return output.state === "observed" ? output : null;
       },
     );

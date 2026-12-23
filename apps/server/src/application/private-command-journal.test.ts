@@ -125,3 +125,76 @@ test("refuse forged output, incorrect source, cursor and access loss", async () 
     ),
   ).toBeNull();
 });
+
+test("explicit command cohort stats match the operation and window, reject forged counts or extra records", async () => {
+  const counts = {
+    total: 1,
+    dispatchAdmitted: 1,
+    states: {
+      reserved: 0,
+      dispatching: 0,
+      accepted: 1,
+      rejected: 0,
+      "outcome-unknown": 0,
+      "cancelled-before-dispatch": 0,
+    },
+    sourceBindings: { unknown: 1, changed: 0, "current-activation": 0 },
+  };
+  const summary = {
+    scope: "owned-source-intents-created-in-window",
+    operation: "targeted-search",
+    days: 7,
+    from: "2026-12-15T00:00:00.000Z",
+    through: at,
+    grouping: "day",
+    ...counts,
+    buckets: [{ period: "2026-12-22", ...counts }],
+    transfer: "not-checked",
+    file: "not-checked",
+  };
+  const query = { source, operation: "targeted-search", summaryDays: 7 };
+  const f = fixture({ state: "listed", next: null, receipts: [row], summary });
+  expect(await f.read("admin", query, permission)).toMatchObject({ summary });
+  expect(f.runArrCommandLedger).toHaveBeenCalledWith("admin", "list", {
+    sourceId: source,
+    operation: "targeted-search",
+    summaryDays: 7,
+  });
+  expect(await f.read("admin", { source }, permission)).toBeNull();
+  expect(
+    await f.read("admin", { ...query, summaryDays: 30 }, permission),
+  ).toBeNull();
+  expect(
+    await f.read("admin", { ...query, operation: "release-grab" }, permission),
+  ).toBeNull();
+  for (const malformed of [
+    { ...summary, total: 2 },
+    { ...summary, dispatchAdmitted: 3 },
+    { ...summary, grouping: "month" },
+    { ...summary, buckets: [{ period: "2026-12-14", ...counts }] },
+    {
+      ...summary,
+      buckets: [{ period: "2026-12-22", ...counts, dispatchAdmitted: 0 }],
+    },
+    { ...summary, transfer: "successful" },
+  ])
+    expect(
+      await fixture({
+        state: "listed",
+        next: null,
+        receipts: [row],
+        summary: malformed,
+      }).read("admin", query, permission),
+    ).toBeNull();
+  expect(
+    await fixture({
+      state: "listed",
+      next: null,
+      receipts: [{ ...row, operation: "release-grab" }],
+      summary,
+    }).read("admin", query, permission),
+  ).toBeNull();
+  expect(
+    privateCommandJournalInput.safeParse({ source, summaryDays: 366 }).success,
+  ).toBe(false);
+});
