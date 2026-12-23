@@ -1,4 +1,10 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import {
+  readActiveEpisodeMonitoringMaterialUnderLease,
+  readActiveSeriesAdditionMaterialUnderLease,
+  listActiveArrSourcesUnderLease,
+} from "../dist/arr-active-connection.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { readFileSync, readdirSync } from "node:fs";
 import { Buffer } from "node:buffer";
@@ -449,4 +455,91 @@ test("revocation invalidates claims and separates provably unadmitted refusal fr
   assert.equal(f.call("reserve", plan(fresh, 4, 421)).state, "reserved");
   assert.equal(observe(f, admitted).receipt.state, "change-observed");
   assert.equal(f.call("reserve", plan(fresh, 5)).state, "reserved");
+});
+
+test("episode key capability is distinct from series addition and bound to live source, epoch, digest and MFA session", async (t) => {
+  const f = await fixture(t);
+  const env = createSecretEnvelope(
+    "fixture",
+    new Map([["fixture", Buffer.alloc(32, 12)]]),
+  );
+  const digest = createHash("sha256").update("fictional-key").digest();
+  const args = [
+    f.file,
+    owner,
+    source,
+    "https://fixture.invalid",
+    "127.0.0.1",
+    digest,
+    token,
+    env.open,
+  ];
+  assert.equal(readActiveEpisodeMonitoringMaterialUnderLease(...args), null);
+  const g = f.grant();
+  const b = readActiveEpisodeMonitoringMaterialUnderLease(...args);
+  assert.equal(b.activationId, g.activationId);
+  assert.equal(b.revision, g.revision);
+  assert.equal(b.writeEpoch, g.writeEpoch);
+  assert.equal(readActiveSeriesAdditionMaterialUnderLease(...args), null);
+  assert.equal(
+    listActiveArrSourcesUnderLease(f.file, owner)[0].episodeMonitoringEnabled,
+    true,
+  );
+  assert.equal(
+    listActiveArrSourcesUnderLease(f.file, owner)[0].seriesAdditionEnabled,
+    undefined,
+  );
+  assert.equal(
+    listActiveArrSourcesUnderLease(f.file, other)[0].episodeMonitoringEnabled,
+    undefined,
+  );
+  const key = readActiveEpisodeMonitoringMaterialUnderLease(
+    ...args,
+    g.revision,
+    g.activationId,
+    g.writeEpoch,
+  );
+  assert.equal(key?.toString(), "fictional-key");
+  key.fill(0);
+  assert.equal(
+    readActiveEpisodeMonitoringMaterialUnderLease(
+      ...args,
+      g.revision,
+      g.activationId,
+      id(99),
+    ),
+    null,
+  );
+  const wrongDigest = [...args];
+  wrongDigest[5] = Buffer.alloc(32);
+  assert.equal(
+    readActiveEpisodeMonitoringMaterialUnderLease(...wrongDigest),
+    null,
+  );
+  const foreign = [...args];
+  foreign[1] = other;
+  foreign[6] = otherToken;
+  assert.equal(readActiveEpisodeMonitoringMaterialUnderLease(...foreign), null);
+  assert.equal(
+    f.call("revoke", {
+      source,
+      activationId: g.activationId,
+      revision: g.revision,
+      expectedEpoch: g.writeEpoch,
+    }).state,
+    "revoked",
+  );
+  assert.equal(
+    readActiveEpisodeMonitoringMaterialUnderLease(
+      ...args,
+      g.revision,
+      g.activationId,
+      g.writeEpoch,
+    ),
+    null,
+  );
+  assert.equal(
+    listActiveArrSourcesUnderLease(f.file, owner)[0].episodeMonitoringEnabled,
+    undefined,
+  );
 });

@@ -87,6 +87,13 @@ export const episodeMonitoringIntent = z
   .refine(
     (v) => v.includeSpecials === v.targets.some((x) => x.seasonNumber === 0),
   );
+export const episodeMonitoringReadBinding = z.strictObject({
+  ...binding,
+  seriesId: id,
+  tvdbId: id,
+});
+export type EpisodeMonitoringIntent = z.infer<typeof episodeMonitoringIntent>;
+export type EpisodeMonitoringEvidence = z.infer<typeof snapshot>;
 const nativeEpisode = z.object({
   ...identity,
   tvdbId: z

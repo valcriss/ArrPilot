@@ -58,6 +58,14 @@ export type ActiveSeriesAdditionBinding = Readonly<{
   activationId: string;
   writeEpoch: string;
 }>;
+export type ActiveEpisodeMonitoringBinding = Readonly<{
+  id: string;
+  kind: "sonarr";
+  baseUrl: string;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+}>;
 export type SeriesAdditionReceipt = {
   operationId: string;
   source: string | null;
@@ -157,6 +165,7 @@ export type ActiveArrSource = Readonly<{
   state: "active-read-only" | "active-targeted-search";
   movieAdditionEnabled?: true;
   seriesAdditionEnabled?: true;
+  episodeMonitoringEnabled?: true;
 }>;
 export type PrivateArrDraftBinding = Readonly<{
   id: string;
@@ -532,6 +541,33 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         ) => Buffer | null,
       ) => Promise<ActiveSeriesAdditionBinding | null>;
       readonly readActiveSeriesAdditionKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
+      readonly readActiveEpisodeMonitoringBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveEpisodeMonitoringBinding | null>;
+      readonly readActiveEpisodeMonitoringKey: (
         actor: unknown,
         id: unknown,
         url: unknown,

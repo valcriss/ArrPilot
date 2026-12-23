@@ -1,5 +1,6 @@
 import {
   episodeMonitoringIntent,
+  episodeMonitoringReadBinding,
   projectEpisodeMonitoringEvidence,
 } from "./sonarr-episode-monitoring-contract.js";
 import {
@@ -2319,7 +2320,9 @@ export function createVerifiedSonarrEpisodeMonitoringEvidenceReader(
   options: Options,
 ) {
   return async (input: Input, permit: ReadAdmission, raw: unknown) => {
-    const parsed = episodeMonitoringIntent.safeParse(raw);
+    const parsed = z
+      .union([episodeMonitoringIntent, episodeMonitoringReadBinding])
+      .safeParse(raw);
     if (
       !permit ||
       !parsed.success ||
