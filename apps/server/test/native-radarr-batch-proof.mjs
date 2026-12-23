@@ -47,6 +47,7 @@ export async function startNativeBatchAdapter({
   const filmIds = fictionalBatchMovies.map((f) => f.tmdbId);
   const knownIds = [existing, ...filmIds];
   const posts = [];
+  const observations = [];
   let server;
   async function handle(req, res) {
     const host = metadataHost + ":" + server.address().port;
@@ -55,6 +56,7 @@ export async function startNativeBatchAdapter({
       req.headers["x-api-key"] !== apiKey ||
       !req.url?.startsWith("/compat/api/v3/")
     ) {
+      observations.push("envelope-denied");
       res.writeHead(403).end();
       return;
     }
@@ -69,13 +71,37 @@ export async function startNativeBatchAdapter({
             route === "movie/lookup?term=tmdb%3A" + id,
         ))
     ) {
+      observations.push("GET " + route);
       const result = await api(route);
+      if (route.startsWith("movie/lookup?")) {
+        const rows = Array.isArray(result) ? result : [];
+        observations.push({
+          count: rows.length,
+          fields: rows.map((row) => ({
+            tmdbId: row.tmdbId,
+            id: row.id,
+            year: row.year,
+            imdbId: row.imdbId,
+            runtime: row.runtime,
+            title: typeof row.title,
+            originalTitle: typeof row.originalTitle,
+            genres: Array.isArray(row.genres)
+              ? row.genres.length
+              : typeof row.genres,
+            alternateTitles: Array.isArray(row.alternateTitles)
+              ? row.alternateTitles.length
+              : typeof row.alternateTitles,
+            excluded: row.isExcluded,
+          })),
+        });
+      }
       res
         .writeHead(200, { "Content-Type": "application/json" })
         .end(JSON.stringify(result));
       return;
     }
     if (req.method !== "POST" || route !== "movie") {
+      observations.push("route-denied");
       res.writeHead(404).end();
       return;
     }
@@ -107,6 +133,7 @@ export async function startNativeBatchAdapter({
   }
   server = createServer({ key, cert, minVersion: "TLSv1.2" }, (req, res) => {
     void handle(req, res).catch(() => {
+      observations.push("native-api-error");
       if (!res.headersSent && !res.destroyed) res.writeHead(502).end();
       else res.destroy();
     });
@@ -119,6 +146,7 @@ export async function startNativeBatchAdapter({
       "https://" + metadataHost + ":" + server.address().port + "/compat",
     port: server.address().port,
     posts: () => [...posts],
+    observations: () => [...observations],
     close: async () => {
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
@@ -271,7 +299,14 @@ export async function qualifyNativeRadarrBatch({
     };
     const review = await batch.prepare(principal, plan, withCap);
     assert.equal(review.state, "batch-review");
-    assert.equal(review.confirmable, true);
+    assert.equal(
+      review.confirmable,
+      true,
+      JSON.stringify({
+        outcomes: review.entries.map((r) => r.outcome),
+        nativeReads: adapter.observations(),
+      }),
+    );
     assert.deepEqual(
       review.entries.map((r) => r.outcome),
       ["already-registered", "ready", "ready", "ready"],
