@@ -1,3 +1,29 @@
+export type EpisodeMonitoringReceipt = {
+  operationId: string;
+  source: string | null;
+  seriesId: number;
+  tvdbId: number;
+  operation: "add-only" | "remove-only";
+  targets: readonly {
+    id: number;
+    tvdbId: number | null;
+    seasonNumber: number;
+    episodeNumber: number;
+  }[];
+  changedIds: readonly number[];
+  state:
+    | "reserved"
+    | "dispatching"
+    | "reported"
+    | "outcome-unknown"
+    | "change-observed"
+    | "refused";
+  reason: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+  searchRequested: false;
+  seriesActivationRequested: false;
+};
 export type ActiveMovieAdditionBinding = Readonly<{
   id: string;
   kind: "radarr";
@@ -997,6 +1023,55 @@ export function acquireStartupDatabase(databasePath: string): Promise<
             receipt: SeriesAdditionReceipt;
           }
         | { state: "claimed"; claimId: string; receipt: SeriesAdditionReceipt }
+      >;
+      readonly runArrEpisodeMonitoringLedger: (
+        actor: unknown,
+        action:
+          | "access"
+          | "grant"
+          | "revoke"
+          | "reserve"
+          | "claim"
+          | "admit"
+          | "settle"
+          | "read"
+          | "reconcile"
+          | "reconcile-check",
+        value: unknown,
+        token: unknown,
+      ) => Promise<
+        | {
+            state:
+              | "invalid"
+              | "unavailable"
+              | "denied"
+              | "conflict"
+              | "revoked"
+              | "admitted";
+          }
+        | {
+            state: "access";
+            enabled: boolean;
+            activationId: string;
+            revision: string;
+            writeEpoch: string | null;
+            writeHeld: boolean;
+          }
+        | { state: "granted"; activationId: string; writeEpoch: string }
+        | {
+            state: "reserved" | "replayed" | "recorded" | "observed";
+            receipt: EpisodeMonitoringReceipt;
+          }
+        | {
+            state: "claimed";
+            claimId: string;
+            receipt: EpisodeMonitoringReceipt;
+          }
+        | {
+            state: "observation-ready";
+            intent: unknown;
+            expectedObservationDigest: string;
+          }
       >;
       /** Read-only snapshot for an already authenticated subject. */
       readonly readArrReadScope: (

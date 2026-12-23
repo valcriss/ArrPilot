@@ -42,6 +42,7 @@ const episode = {
 const evidence = projectEpisodeMonitoringEvidence(binding, series, [episode])!;
 const base = {
   ...binding,
+  channel: "web",
   operationId: "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff",
   seriesId: 81,
   tvdbId: 420,

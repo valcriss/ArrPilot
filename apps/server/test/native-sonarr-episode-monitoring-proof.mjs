@@ -64,6 +64,7 @@ export async function assertNativeSonarrEpisodeMonitoring(
       ...binding,
       operationId:
         "aaaaaaaa-bbbb-4ccc-8ddd-" + String(++counter).padStart(12, "0"),
+      channel: "web",
       tvdbId,
       seriesId,
       operation,

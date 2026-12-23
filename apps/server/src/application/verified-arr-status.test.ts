@@ -1507,6 +1507,7 @@ test("episode monitoring evidence requires exact pinned series and stable two-re
     writeEpoch: "66666666-7777-4888-8999-aaaaaaaaaaaa",
     revision: "a".repeat(64),
     operationId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    channel: "web",
     seriesId: 8,
     tvdbId: 420,
     operation: "add-only",

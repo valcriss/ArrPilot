@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
 import {
   bindEpisodeMonitoringEvidence,
+  expectedEpisodeMonitoringObservation,
+  matchesEpisodeMonitoringObservation,
   buildNativeEpisodeMonitoring,
   projectEpisodeMonitoringEvidence,
   projectNativeEpisodeMonitoringAcceptance,
@@ -76,6 +78,7 @@ function target(n: number) {
 }
 const base = {
   ...binding,
+  channel: "web",
   operationId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
   seriesId: 8,
   tvdbId: 420,
@@ -323,4 +326,52 @@ test("strict projection requires native completeness and omits paths and unrelat
       rows.map((r) => ({ ...r, apiKey: "fictional" })),
     ),
   ).toEqual(evidence);
+});
+
+test("durable observation commitment has no raw library metadata and binds channel and exact original activation", () => {
+  const q = bound();
+  expect(
+    buildNativeEpisodeMonitoring({ ...q, channel: "mcp" }, evidence),
+  ).toBeNull();
+  const expected = expectedEpisodeMonitoringObservation(q, evidence);
+  expect(expected).toEqual({
+    observationDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
+    episodeIds: [12],
+  });
+  const after = projectEpisodeMonitoringEvidence(
+    binding,
+    series,
+    rows.map((r) => (r.id === 12 ? { ...r, monitored: true } : r)),
+  );
+  expect(
+    matchesEpisodeMonitoringObservation(expected?.observationDigest, after),
+  ).toBe(true);
+  expect(
+    matchesEpisodeMonitoringObservation(expected?.observationDigest, evidence),
+  ).toBe(false);
+  expect(
+    matchesEpisodeMonitoringObservation(expected?.observationDigest, {
+      ...after,
+      activationId: binding.writeEpoch,
+    }),
+  ).toBe(false);
+  expect(
+    matchesEpisodeMonitoringObservation(expected?.observationDigest, {
+      ...after,
+      revision: "b".repeat(64),
+    }),
+  ).toBe(false);
+  expect(
+    matchesEpisodeMonitoringObservation(expected?.observationDigest, {
+      ...after,
+      writeEpoch: binding.activationId,
+    }),
+  ).toBe(false);
+  expect(matchesEpisodeMonitoringObservation("bad", after)).toBe(false);
+  expect(
+    expectedEpisodeMonitoringObservation(
+      bound({ ...base, targets: [target(0)] }),
+      evidence,
+    ),
+  ).toBeNull();
 });

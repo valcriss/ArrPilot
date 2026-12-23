@@ -1,4 +1,9 @@
 import {
+  quarantineEpisodeMonitoringUnderLease,
+  captureEpisodeMonitoringRequest,
+  runEpisodeMonitoringLedgerUnderLease,
+} from "./arr-episode-monitoring-ledger.mjs";
+import {
   quarantineSeriesAdditionsUnderLease,
   captureSeriesAdditionRequest,
   runSeriesAdditionLedgerUnderLease,
@@ -60,6 +65,7 @@ export async function acquireStartupDatabase(databasePath) {
       recoverInterruptedCommandsUnderLease(lease.database);
       quarantineMovieAdditionsUnderLease(lease.database);
       quarantineSeriesAdditionsUnderLease(lease.database);
+      quarantineEpisodeMonitoringUnderLease(lease.database);
       const { recoverNotificationDeliveriesUnderLease } =
         await import("./local-notification-delivery.js");
       recoverNotificationDeliveriesUnderLease(lease.database);
@@ -1352,6 +1358,21 @@ export async function acquireStartupDatabase(databasePath) {
         if (!request) return Promise.resolve({ state: "invalid" });
         return scope
           .run(() => runSeriesAdditionLedgerUnderLease(lease.database, request))
+          .catch(() => ({ state: "unavailable" }))
+          .finally(() => request.token.fill(0));
+      },
+      runArrEpisodeMonitoringLedger: (actor, action, value, token) => {
+        const request = captureEpisodeMonitoringRequest(
+          actor,
+          action,
+          value,
+          token,
+        );
+        if (!request) return Promise.resolve({ state: "invalid" });
+        return scope
+          .run(() =>
+            runEpisodeMonitoringLedgerUnderLease(lease.database, request),
+          )
           .catch(() => ({ state: "unavailable" }))
           .finally(() => request.token.fill(0));
       },

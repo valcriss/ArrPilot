@@ -76,6 +76,7 @@ export const episodeMonitoringIntent = z
   .strictObject({
     ...binding,
     operationId: z.uuidv4(),
+    channel: z.enum(["web", "mcp"]),
     seriesId: id,
     tvdbId: id,
     operation: z.enum(["add-only", "remove-only"]),
@@ -199,7 +200,14 @@ export function bindEpisodeMonitoringEvidence(
     (x) => wanted.some((t) => sameTarget(x, t)) && x.monitored !== monitored,
   );
   return {
-    hash: hash([q.operationId, q.operation, q.includeSpecials, wanted, v]),
+    hash: hash([
+      q.operationId,
+      q.channel,
+      q.operation,
+      q.includeSpecials,
+      wanted,
+      v,
+    ]),
     evidence: v,
     changed,
     monitored,
@@ -260,16 +268,16 @@ export function projectNativeEpisodeMonitoringAcceptance(
     return { state: "unknown" } as const;
   return { state: "reported", episodeIds: command.payload.episodeIds } as const;
 }
-export function verifyEpisodeMonitoringObservation(
+/** Only this compact commitment needs to be persisted for later GET-only
+ * reconciliation. No raw library snapshot, title, path, key or file list is
+ * stored. An observed matching digest does not demonstrate causal execution. */
+export function expectedEpisodeMonitoringObservation(
   intent: unknown,
   before: unknown,
-  after: unknown,
 ) {
   const command = buildNativeEpisodeMonitoring(intent, before),
-    b = bindEpisodeMonitoringEvidence(intent, before),
-    next = snapshot.safeParse(after);
-  if (command?.state !== "ready" || !b || !next.success)
-    return { state: "unknown" } as const;
+    b = bindEpisodeMonitoringEvidence(intent, before);
+  if (command?.state !== "ready" || !b) return null;
   const expected = {
     ...b.evidence,
     episodes: b.evidence.episodes.map((x) =>
@@ -278,10 +286,31 @@ export function verifyEpisodeMonitoringObservation(
         : x,
     ),
   };
-  if (hash(expected) !== hash(canonical(next.data)))
-    return { state: "unknown" } as const;
   return {
-    state: "change-observed",
+    observationDigest: hash(expected),
     episodeIds: command.payload.episodeIds,
-  } as const;
+  };
+}
+export function matchesEpisodeMonitoringObservation(
+  expectedDigest: unknown,
+  observed: unknown,
+) {
+  const digest = revision.safeParse(expectedDigest),
+    next = snapshot.safeParse(observed);
+  return (
+    digest.success && next.success && digest.data === hash(canonical(next.data))
+  );
+}
+export function verifyEpisodeMonitoringObservation(
+  intent: unknown,
+  before: unknown,
+  after: unknown,
+) {
+  const expected = expectedEpisodeMonitoringObservation(intent, before);
+  if (
+    !expected ||
+    !matchesEpisodeMonitoringObservation(expected.observationDigest, after)
+  )
+    return { state: "unknown" } as const;
+  return { state: "change-observed", episodeIds: expected.episodeIds } as const;
 }
