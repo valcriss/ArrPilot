@@ -8,12 +8,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer as createTlsServer } from "node:tls";
 import type { DeliveryPayload } from "@arrpilot/database";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import {
   parsePrivateNotificationDelivery,
   type PrivateNotificationRoute,
 } from "../infrastructure/private-notification-delivery-file.js";
 import {
+  createLocalNotificationTransport,
   sendNotificationSmtp,
   sendNotificationWebhook,
 } from "./local-notification-transport.js";
@@ -305,4 +306,48 @@ test("implicit TLS SMTP uses exact envelope and accepted receipt; ambiguous DATA
     await new Promise<void>((r) => server.close(() => r()));
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("synthetic delivery test cannot be disguised as an event or include actual incident data", async () => {
+  const route = fixtureRoute(443, {
+    channel: "webhook",
+    path: "/events",
+    credentialEnvelope: "fictional-envelope",
+  });
+  const connectTls = vi.fn(async () => {
+    throw Error("fixture no network");
+  });
+  const transport = createLocalNotificationTransport(
+    () => Buffer.alloc(32, 7),
+    connectTls,
+  );
+  const event = payload("webhook");
+  const synthetic = {
+    ...event,
+    windowKey: "test",
+    items: [
+      {
+        ...event.items[0]!,
+        category: "system" as const,
+        code: "delivery-test" as const,
+        transition: "available" as const,
+        severity: "info" as const,
+      },
+    ],
+  };
+  const signal = deadline();
+  expect(
+    await transport(route, { ...event, windowKey: "test" }, allow, signal),
+  ).toEqual({ outcome: "unavailable", retryable: false });
+  expect(
+    await transport(route, { ...synthetic, windowKey: "event" }, allow, signal),
+  ).toEqual({ outcome: "unavailable", retryable: false });
+  expect(
+    await transport(route, { ...synthetic, truncated: true }, allow, signal),
+  ).toEqual({ outcome: "unavailable", retryable: false });
+  expect(connectTls).not.toHaveBeenCalled();
+  expect(await transport(route, synthetic, async () => false, signal)).toEqual({
+    outcome: "cancelled",
+  });
+  expect(connectTls).not.toHaveBeenCalled();
 });

@@ -87,6 +87,8 @@ export type {
   DeliveryMode,
   DeliveryRouteBinding,
   DeliveryRouteReview,
+  DeliveryReceiptState,
+  DeliveryTestReceipt,
   DeliveryItem,
   DeliveryPayload,
   DeliveryClaim,

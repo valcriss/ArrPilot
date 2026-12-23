@@ -17,6 +17,20 @@ export type DeliveryRouteBinding = Readonly<{
   timeZone: string;
   hour: number;
 }>;
+export type DeliveryReceiptState =
+  | "pending"
+  | "reserved"
+  | "dispatching"
+  | "accepted"
+  | "failed"
+  | "unknown"
+  | "cancelled";
+export type DeliveryTestReceipt = Readonly<{
+  id: string;
+  state: DeliveryReceiptState;
+  createdAtMs: number;
+  updatedAtMs: number;
+}>;
 export type DeliveryRouteReview = Readonly<{
   id: string;
   digest: string;
@@ -24,10 +38,11 @@ export type DeliveryRouteReview = Readonly<{
   mode: DeliveryMode;
   approved: boolean;
   activationCurrent: boolean;
+  lastTest?: DeliveryTestReceipt | null;
 }>;
 export type DeliveryItem = Readonly<{
   category: NotificationCategory;
-  code: NotificationCode;
+  code: NotificationCode | "delivery-test";
   transition: NotificationEvent["transition"];
   severity: NotificationSeverity;
   observedAtMs: number;

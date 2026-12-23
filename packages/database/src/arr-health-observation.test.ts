@@ -1,5 +1,6 @@
 import {
   approveNotificationRouteUnderLease,
+  requestNotificationRouteTestUnderLease,
   reviewNotificationRoutesUnderLease,
   disableNotificationRouteUnderLease,
   enqueueNotificationDeliveriesUnderLease,
@@ -1492,4 +1493,120 @@ test("scheduled delivery windows use completed local calendar days/weeks includi
   )!;
   expect(weekly.key).toBe("weekly:2026-03-23");
   expect(weekly.to - weekly.from).toBe(167 * 3600000);
+});
+
+test("explicit delivery test has durable synthetic receipt, no incident, cooldown and no automatic replay", () => {
+  const f = fixture();
+  try {
+    const digest = Buffer.alloc(32, 7);
+    f.db
+      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .run(
+        randomUUID(),
+        "admin",
+        digest,
+        f.now() - 1000,
+        f.now() - 100,
+        f.now() + 30 * m,
+      );
+    const route: DeliveryRouteBinding = {
+      id: randomUUID(),
+      digest: "a".repeat(64),
+      actorId: "admin",
+      source: f.source,
+      channel: "webhook",
+      mode: "weekly",
+      recipientDigest: null,
+      timeZone: "Europe/Paris",
+      hour: 9,
+    };
+    expect(
+      requestNotificationRouteTestUnderLease(f.file, "admin", digest, route),
+    ).toBeNull();
+    expect(
+      approveNotificationRouteUnderLease(f.file, "admin", digest, route),
+    ).toBe(true);
+    expect(
+      requestNotificationRouteTestUnderLease(
+        f.file,
+        "admin",
+        Buffer.alloc(32, 8),
+        route,
+      ),
+    ).toBeNull();
+    expect(
+      requestNotificationRouteTestUnderLease(f.file, "admin", digest, {
+        ...route,
+        digest: "b".repeat(64),
+      }),
+    ).toBeNull();
+    expect(
+      reviewNotificationRoutesUnderLease(f.file, "admin", digest, [route])?.[0]
+        ?.lastTest,
+    ).toBeNull();
+    const before = f.db
+      .prepare("SELECT count(*) AS n FROM arr_notification_events")
+      .get()?.n;
+    const receipt = requestNotificationRouteTestUnderLease(
+      f.file,
+      "admin",
+      digest,
+      route,
+    )!;
+    expect(receipt.state).toBe("pending");
+    expect(
+      requestNotificationRouteTestUnderLease(f.file, "admin", digest, route),
+    ).toBeNull();
+    const claim = Buffer.alloc(32, 1);
+    expect(
+      claimNotificationDeliveryUnderLease(f.file, [route], claim)?.id,
+    ).toBe(receipt.id);
+    expect(
+      admitNotificationDeliveryUnderLease(f.file, route, receipt.id, claim),
+    ).toMatchObject({
+      windowKey: "test",
+      mode: "weekly",
+      items: [
+        { code: "delivery-test", severity: "info", transition: "available" },
+      ],
+    });
+    expect(
+      checkNotificationDispatchUnderLease(f.file, route, receipt.id, claim),
+    ).toBe(true);
+    expect(
+      finishNotificationDeliveryUnderLease(f.file, receipt.id, claim, {
+        outcome: "rejected",
+        retryable: true,
+      }),
+    ).toBe(true);
+    expect(
+      reviewNotificationRoutesUnderLease(f.file, "admin", digest, [route])?.[0]
+        ?.lastTest,
+    ).toMatchObject({ id: receipt.id, state: "failed" });
+    expect(
+      claimNotificationDeliveryUnderLease(f.file, [route], Buffer.alloc(32, 2)),
+    ).toBeNull();
+    expect(
+      f.db.prepare("SELECT count(*) AS n FROM arr_notification_events").get()
+        ?.n,
+    ).toBe(before);
+    f.advance(11 * m);
+    const next = requestNotificationRouteTestUnderLease(
+      f.file,
+      "admin",
+      digest,
+      route,
+    )!;
+    expect(next.id).not.toBe(receipt.id);
+    f.advance(11 * m);
+    expect(
+      claimNotificationDeliveryUnderLease(f.file, [route], Buffer.alloc(32, 3)),
+    ).toBeNull();
+    expect(
+      reviewNotificationRoutesUnderLease(f.file, "admin", digest, [route])?.[0]
+        ?.lastTest,
+    ).toMatchObject({ id: next.id, state: "cancelled" });
+  } finally {
+    f.close();
+  }
 });

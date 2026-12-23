@@ -1330,6 +1330,17 @@ test("notification destination actions require exact current digest and a signed
   const approve = vi.fn<Options["store"]["approveNotificationRoute"]>(
     async (actor) => actor === "admin",
   );
+  const testDelivery = vi.fn<Options["store"]["requestNotificationRouteTest"]>(
+    async (actor) =>
+      actor === "admin"
+        ? {
+            id: "bbb00000-1000-4000-8000-000000000002",
+            state: "pending",
+            createdAtMs: 1,
+            updatedAtMs: 1,
+          }
+        : null,
+  );
   const disable = vi.fn<Options["store"]["disableNotificationRoute"]>(
     async (actor) => actor === "admin",
   );
@@ -1341,6 +1352,7 @@ test("notification destination actions require exact current digest and a signed
       ...f.store,
       reviewNotificationRoutes: review,
       approveNotificationRoute: approve,
+      requestNotificationRouteTest: testDelivery,
       disableNotificationRoute: disable,
     } as unknown as Options["store"],
     notificationDeliveryConfig: async () => config,
@@ -1399,6 +1411,26 @@ test("notification destination actions require exact current digest and a signed
     }),
   ).toEqual({ state: "notification-delivery-approved" });
   expect(approve).toHaveBeenCalledTimes(1);
+  expect(
+    await call("admin", {
+      action: "notification-delivery-test",
+      routeId: route.id,
+      routeDigest: "a".repeat(64),
+    }),
+  ).toEqual({ state: "denied" });
+  expect(testDelivery).not.toHaveBeenCalled();
+  expect(
+    await call("admin", {
+      action: "notification-delivery-test",
+      routeId: route.id,
+      routeDigest: route.digest,
+    }),
+  ).toMatchObject({
+    state: "notification-delivery-test-queued",
+    receipt: { state: "pending" },
+  });
+  expect(testDelivery).toHaveBeenCalledTimes(1);
+
   expect(
     await call("admin", {
       action: "notification-delivery-disable",

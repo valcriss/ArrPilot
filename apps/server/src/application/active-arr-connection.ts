@@ -130,6 +130,11 @@ export const activeArrInput = z.discriminatedUnion("action", [
     routeDigest: z.string().regex(/^[0-9a-f]{64}$/u),
   }),
   z.strictObject({
+    action: z.literal("notification-delivery-test"),
+    routeId: z.uuidv4(),
+    routeDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+  }),
+  z.strictObject({
     action: z.literal("notification-delivery-disable"),
     routeId: z.uuidv4(),
   }),
@@ -545,6 +550,7 @@ export function createActiveArrConnections(
     if (
       input.action === "notification-delivery-list" ||
       input.action === "notification-delivery-approve" ||
+      input.action === "notification-delivery-test" ||
       input.action === "notification-delivery-disable"
     ) {
       const digest = readWebSessionDigest(sessionToken);
@@ -564,7 +570,10 @@ export function createActiveArrConnections(
         if (!options.notificationDeliveryConfig)
           return { state: "denied" } as const;
         const config = await options.notificationDeliveryConfig();
-        if (input.action === "notification-delivery-approve") {
+        if (
+          input.action === "notification-delivery-approve" ||
+          input.action === "notification-delivery-test"
+        ) {
           const r = config.find(input.routeId);
           if (
             !r ||
@@ -573,6 +582,16 @@ export function createActiveArrConnections(
             !(await permission.stillSignedIn())
           )
             return { state: "denied" } as const;
+          if (input.action === "notification-delivery-test") {
+            const receipt = await store.requestNotificationRouteTest(
+              actor,
+              digest,
+              r.binding,
+            );
+            return receipt
+              ? { state: "notification-delivery-test-queued" as const, receipt }
+              : { state: "denied" as const };
+          }
           return (await store.approveNotificationRoute(
             actor,
             digest,

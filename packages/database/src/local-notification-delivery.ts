@@ -13,9 +13,12 @@ import type {
   DeliveryRouteBinding,
   DeliveryRouteReview,
   DeliveryStatistics,
+  DeliveryTestReceipt,
+  DeliveryReceiptState,
 } from "./local-notification-delivery-types.js";
 const day = 86400000,
-  maxRows = 50000;
+  maxRows = 50000,
+  testLifetimeMs = 10 * 60000;
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const sourcePattern = /^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const actorPattern = /^[A-Za-z0-9._-]{1,128}$/u;
@@ -159,6 +162,7 @@ export function reviewNotificationRoutesUnderLease(
       mode: r.mode,
       approved: approved(db, r) !== null,
       activationCurrent: currentRecipient(db, r) !== null,
+      lastTest: latestDeliveryTest(db, r),
     }));
   });
 }
@@ -197,6 +201,96 @@ export function approveNotificationRouteUnderLease(
       "UPDATE arr_notification_deliveries SET state='cancelled',reason='route-changed',claim_digest=NULL,updated_at_ms=max(updated_at_ms,?) WHERE route_id=? AND route_digest<>? AND state IN ('pending','reserved')",
     ).run(now, r.id, r.digest);
     return true;
+  });
+}
+function latestDeliveryTest(
+  db: DatabaseSync,
+  r: DeliveryRouteBinding,
+): DeliveryTestReceipt | null {
+  const x = db
+    .prepare(
+      "SELECT id,state,created_at_ms,updated_at_ms FROM arr_notification_deliveries WHERE route_id=? AND route_digest=? AND window_key='test:'||id ORDER BY created_at_ms DESC,id DESC LIMIT 1",
+    )
+    .get(r.id, r.digest);
+  if (
+    !x ||
+    typeof x.id !== "string" ||
+    !idPattern.test(x.id) ||
+    !time(x.created_at_ms) ||
+    !time(x.updated_at_ms) ||
+    ![
+      "pending",
+      "reserved",
+      "dispatching",
+      "accepted",
+      "failed",
+      "unknown",
+      "cancelled",
+    ].includes(String(x.state))
+  )
+    return null;
+  return {
+    id: x.id,
+    state: x.state as DeliveryReceiptState,
+    createdAtMs: x.created_at_ms,
+    updatedAtMs: x.updated_at_ms,
+  };
+}
+/** A test is a separate, one-shot, synthetic payload, never a fake incident or
+ * historical event. Only an explicit current MFA administrator action on an
+ * already approved exact route may enqueue it. No content from Arr leaves. */
+export function requestNotificationRouteTestUnderLease(
+  file: string,
+  actor: string,
+  digest: Uint8Array,
+  r: DeliveryRouteBinding,
+): DeliveryTestReceipt | null {
+  if (!routeValid(r) || !digestValid(digest)) return null;
+  const now = Date.now();
+  return write(file, (db) => {
+    if (!signedInAdministrator(db, actor, digest, now)) return null;
+    const c = approved(db, r);
+    if (
+      !c ||
+      (r.source !== null && activation(db, actor, r.source) !== c.activation)
+    )
+      return null;
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM arr_notification_deliveries WHERE route_id=? AND window_key='test:'||id AND (created_at_ms>? OR state IN ('pending','reserved','dispatching')) LIMIT 1",
+        )
+        .get(r.id, now - testLifetimeMs)
+    )
+      return null;
+    if (
+      Number(
+        db
+          .prepare("SELECT count(*) AS n FROM arr_notification_deliveries")
+          .get()?.n,
+      ) >= maxRows
+    )
+      return null;
+    const id = randomUUID();
+    const result = db
+      .prepare(
+        `INSERT INTO arr_notification_deliveries(id,route_id,route_digest,actor_id,activation_id,window_key,item_count,truncated,state,attempts,due_at_ms,created_at_ms,updated_at_ms)
+      VALUES(?,?,?,?,?, ?,1,0,'pending',0,?,?,?)`,
+      )
+      .run(
+        id,
+        r.id,
+        r.digest,
+        r.actorId,
+        c.activation,
+        "test:" + id,
+        now,
+        now,
+        now,
+      );
+    return result.changes === 1
+      ? { id, state: "pending", createdAtMs: now, updatedAtMs: now }
+      : null;
   });
 }
 export function disableNotificationRouteUnderLease(
@@ -457,6 +551,38 @@ function payload(
     now - row.created_at_ms >= 7 * day
   )
     return null;
+  if (row.window_key === "test:" + row.id) {
+    if (
+      row.item_count !== 1 ||
+      row.truncated !== 0 ||
+      row.created_at_ms < c.approvedAtMs ||
+      row.created_at_ms > now ||
+      now - row.created_at_ms >= testLifetimeMs ||
+      db
+        .prepare(
+          "SELECT 1 FROM arr_notification_delivery_items WHERE delivery_id=? LIMIT 1",
+        )
+        .get(row.id)
+    )
+      return null;
+    return {
+      deliveryId: row.id,
+      channel: r.channel,
+      mode: r.mode,
+      windowKey: "test",
+      items: [
+        {
+          category: "system",
+          code: "delivery-test",
+          transition: "available",
+          severity: "info",
+          observedAtMs: row.created_at_ms,
+          candidateVersion: null,
+        },
+      ],
+      truncated: false,
+    };
+  }
   const s = selector(r, c);
   const items = db
     .prepare(
@@ -592,7 +718,7 @@ export function finishNotificationDeliveryUnderLease(
   return write(file, (db) => {
     const row = db
       .prepare(
-        "SELECT attempts FROM arr_notification_deliveries WHERE id=? AND state='dispatching' AND claim_digest=?",
+        "SELECT attempts,window_key FROM arr_notification_deliveries WHERE id=? AND state='dispatching' AND claim_digest=?",
       )
       .get(id, digest);
     if (!row) return false;
@@ -600,6 +726,7 @@ export function finishNotificationDeliveryUnderLease(
     const retry =
       (result.outcome === "rejected" || result.outcome === "unavailable") &&
       result.retryable &&
+      row.window_key !== "test:" + id &&
       attempts < 3;
     const state = retry
       ? "pending"

@@ -181,8 +181,11 @@ export async function runLocalPreviewServe(
       try {
         await deliveryConfig();
       } catch {
-        io.stderr("Private notification delivery file is invalid.\n");
-        return 2;
+        // The optional destination must fail closed without taking internal
+        // notifications or the ArrPilot control plane down.
+        io.stderr(
+          "Private notification delivery file is invalid; external delivery paused.\n",
+        );
       }
     }
     const vault = await loadExternalSecretEnvelope(env, "installation-v1", {

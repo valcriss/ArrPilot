@@ -473,6 +473,14 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         digest: Uint8Array,
         route: import("./local-notification-delivery-types.js").DeliveryRouteBinding,
       ) => Promise<boolean>;
+      readonly requestNotificationRouteTest: (
+        actor: string,
+        digest: Uint8Array,
+        route: import("./local-notification-delivery-types.js").DeliveryRouteBinding,
+      ) => Promise<
+        | import("./local-notification-delivery-types.js").DeliveryTestReceipt
+        | null
+      >;
       readonly disableNotificationRoute: (
         actor: string,
         digest: Uint8Array,

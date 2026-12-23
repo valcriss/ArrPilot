@@ -521,6 +521,19 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => false),
+      requestNotificationRouteTest: (actor, digest, route) =>
+        scope
+          .run(async () => {
+            const { requestNotificationRouteTestUnderLease } =
+              await import("./local-notification-delivery.js");
+            return requestNotificationRouteTestUnderLease(
+              lease.database,
+              actor,
+              digest,
+              route,
+            );
+          })
+          .catch(() => null),
       disableNotificationRoute: (actor, digest, id) =>
         scope
           .run(async () => {

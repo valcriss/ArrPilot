@@ -44,6 +44,7 @@ const item = z.strictObject({
     "backup-failed",
     "backup-overdue",
     "backup-proof-missing",
+    "delivery-test",
   ]),
   transition: z.enum(["opened", "closed", "interrupted", "available"]),
   severity: z.enum(["info", "warning", "critical"]),
@@ -53,16 +54,28 @@ const item = z.strictObject({
     .regex(/^(?:\d{1,5}\.){3}\d{1,5}$/u)
     .nullable(),
 });
-const payloadSchema = z.strictObject({
-  deliveryId: z.uuidv4(),
-  channel: z.enum(["smtp", "webhook"]),
-  mode: z.enum(["individual", "daily", "weekly"]),
-  windowKey: z
-    .string()
-    .regex(/^(?:event|(?:daily|weekly):\d{4}-\d{2}-\d{2})$/u),
-  items: z.array(item).min(1).max(100),
-  truncated: z.boolean(),
-});
+const payloadSchema = z
+  .strictObject({
+    deliveryId: z.uuidv4(),
+    channel: z.enum(["smtp", "webhook"]),
+    mode: z.enum(["individual", "daily", "weekly"]),
+    windowKey: z
+      .string()
+      .regex(/^(?:test|event|(?:daily|weekly):\d{4}-\d{2}-\d{2})$/u),
+    items: z.array(item).min(1).max(100),
+    truncated: z.boolean(),
+  })
+  .refine((p) =>
+    p.windowKey === "test"
+      ? !p.truncated &&
+        p.items.length === 1 &&
+        p.items[0]?.code === "delivery-test" &&
+        p.items[0].category === "system" &&
+        p.items[0].transition === "available" &&
+        p.items[0].severity === "info" &&
+        p.items[0].candidateVersion === null
+      : p.items.every((i) => i.code !== "delivery-test"),
+  );
 function authorized(channel: VerifiedChannel, route: PrivateNotificationRoute) {
   const peer = channel.observe();
   return (
@@ -268,7 +281,9 @@ function makeMessage(
   const lines = [
     "From: <" + route.from + ">",
     "To: <" + route.to + ">",
-    "Subject: ArrPilot notification",
+    payload.windowKey === "test"
+      ? "Subject: ArrPilot delivery test"
+      : "Subject: ArrPilot notification",
     "Message-ID: <" + payload.deliveryId + "@arrpilot.local>",
     "Date: " + new Date().toUTCString(),
     "MIME-Version: 1.0",

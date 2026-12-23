@@ -1539,6 +1539,18 @@ bornée. La restauration d'une sauvegarde désactive les routes et met
 en quarantaine toutes les livraisons non terminées ; aucune diffusion
 automatique au redémarrage d'une copie restaurée.
 
+Une route déjà approuvée propose séparément une case de confirmation et
+un bouton « Mettre le test en file ». L'envoi n'est pas automatique à
+l'approbation. Le test unique est un message synthétique explicite
+`delivery-test` (objet SMTP « ArrPilot delivery test »), sans incident ni
+donnée Arr, et ne crée pas de faux événement interne. Son reçu est conservé
+dans la file, visible dans la revue de la route ; un test par dix minutes
+au maximum et expiration après dix minutes ; aucun nouvel essai
+automatique sur un échec. La réception éventuelle reste distincte de
+l'acceptation du transport. Si le fichier de destinations est invalide,
+la diffusion optionnelle reste suspendue, y compris au démarrage, sans
+bloquer le centre interne ; la configuration sera relue au prochain cycle.
+
 Les tests utilisent une base SQLite isolée et des services TLS SMTP/HTTPS
 de boucle locale avec certificat temporaire, pour vérifier l'enveloppe,
 la signature, la réponse d'acceptation, la perte de connexion, la
