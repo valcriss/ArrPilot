@@ -1,3 +1,8 @@
+import {
+  quarantineSeriesAdditionsUnderLease,
+  captureSeriesAdditionRequest,
+  runSeriesAdditionLedgerUnderLease,
+} from "./arr-series-addition-ledger.mjs";
 import { Buffer } from "node:buffer";
 import {
   quarantineMovieAdditionsUnderLease,
@@ -54,6 +59,7 @@ export async function acquireStartupDatabase(databasePath) {
     try {
       recoverInterruptedCommandsUnderLease(lease.database);
       quarantineMovieAdditionsUnderLease(lease.database);
+      quarantineSeriesAdditionsUnderLease(lease.database);
       const { recoverNotificationDeliveriesUnderLease } =
         await import("./local-notification-delivery.js");
       recoverNotificationDeliveriesUnderLease(lease.database);
@@ -458,6 +464,103 @@ export async function acquireStartupDatabase(databasePath) {
             const { readActiveMovieAdditionMaterialUnderLease } =
               await import("./arr-active-connection.js");
             return readActiveMovieAdditionMaterialUnderLease(
+              lease.database,
+              actor,
+              id,
+              url,
+              address,
+              key,
+              session,
+              open,
+              revision,
+              activationId,
+              writeEpoch,
+            );
+          })
+          .catch(() => null)
+          .finally(() => {
+            key.fill(0);
+            session.fill(0);
+          });
+      },
+      readActiveSeriesAdditionBinding: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        sessionDigest,
+        open,
+      ) => {
+        if (
+          typeof actor !== "string" ||
+          typeof id !== "string" ||
+          typeof url !== "string" ||
+          typeof address !== "string" ||
+          !(keyDigest instanceof Uint8Array) ||
+          keyDigest.byteLength !== 32 ||
+          !(sessionDigest instanceof Uint8Array) ||
+          sessionDigest.byteLength !== 32 ||
+          typeof open !== "function"
+        )
+          return Promise.resolve(null);
+        const key = new Uint8Array(keyDigest),
+          session = new Uint8Array(sessionDigest);
+        return scope
+          .run(async () => {
+            const { readActiveSeriesAdditionMaterialUnderLease } =
+              await import("./arr-active-connection.js");
+            return readActiveSeriesAdditionMaterialUnderLease(
+              lease.database,
+              actor,
+              id,
+              url,
+              address,
+              key,
+              session,
+              open,
+            );
+          })
+          .catch(() => null)
+          .finally(() => {
+            key.fill(0);
+            session.fill(0);
+          });
+      },
+      readActiveSeriesAdditionKey: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        sessionDigest,
+        open,
+        revision,
+        activationId,
+        writeEpoch,
+      ) => {
+        if (
+          typeof actor !== "string" ||
+          typeof id !== "string" ||
+          typeof url !== "string" ||
+          typeof address !== "string" ||
+          !(keyDigest instanceof Uint8Array) ||
+          keyDigest.byteLength !== 32 ||
+          !(sessionDigest instanceof Uint8Array) ||
+          sessionDigest.byteLength !== 32 ||
+          typeof open !== "function" ||
+          typeof revision !== "string" ||
+          typeof activationId !== "string" ||
+          typeof writeEpoch !== "string"
+        )
+          return Promise.resolve(null);
+        const key = new Uint8Array(keyDigest),
+          session = new Uint8Array(sessionDigest);
+        return scope
+          .run(async () => {
+            const { readActiveSeriesAdditionMaterialUnderLease } =
+              await import("./arr-active-connection.js");
+            return readActiveSeriesAdditionMaterialUnderLease(
               lease.database,
               actor,
               id,
@@ -1236,6 +1339,19 @@ export async function acquireStartupDatabase(databasePath) {
         if (!request) return Promise.resolve({ state: "invalid" });
         return scope
           .run(() => runMovieAdditionLedgerUnderLease(lease.database, request))
+          .catch(() => ({ state: "unavailable" }))
+          .finally(() => request.token.fill(0));
+      },
+      runArrSeriesAdditionLedger: (actor, action, value, token) => {
+        const request = captureSeriesAdditionRequest(
+          actor,
+          action,
+          value,
+          token,
+        );
+        if (!request) return Promise.resolve({ state: "invalid" });
+        return scope
+          .run(() => runSeriesAdditionLedgerUnderLease(lease.database, request))
           .catch(() => ({ state: "unavailable" }))
           .finally(() => request.token.fill(0));
       },

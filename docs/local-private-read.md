@@ -656,6 +656,40 @@ recherche ou d’un transfert réellement observé. **Aucun endpoint Web ou MCP
 d’ajout effectif n’est encore exposé, et aucun catalogue d’utilisateur n’a
 été modifié.** Tests transport et journal sur fixtures exclusivement.
 
+### Préparation et socle interne de l’ajout Sonarr
+
+La recherche explicite et la préparation consultative distinguent le TVDB
+externe d'une série déjà présente. La préparation permet de choisir les
+saisons, les épisodes spéciaux, la surveillance future et les paramètres
+de série. Elle n'autorise jamais une écriture. Les intentions d'ajout
+Sonarr utilisent une autorisation par source et activation séparée de
+l'ajout Radarr et de la recherche ciblée. Le journal TVDB est indépendant.
+
+**Le transport d'ajout interne reste non exposé.** Il n'accepte qu'une
+inscription explicitement non surveillée, toutes les saisons connues à
+`monitored: false`, `monitorNewItems: none`, sans recherche initiale.
+Le contrat correspond à Sonarr 4.0.20.3014. Le code de
+[AddSeriesService](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/Tv/AddSeriesService.cs)
+désactive la surveillance globale pour `Monitor=None`, mais
+[RefreshEpisodeService](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/Tv/RefreshEpisodeService.cs)
+peut surveiller un épisode d'une saison dont les métadonnées manquent. Un
+plan surveillé ou partiel doit donc rester bloqué, et ne doit jamais être
+converti silencieusement en un ajout non surveillé. Le futur parcours de
+surveillance devra prouver les épisodes effectivement concernés après
+l'inscription et obtenir sa confirmation propre.
+
+Avant tout POST, la preuve fraîche lie TVDB, source, activation, révision,
+liste exacte des saisons, qualité, chemin privé et tags. Le journal
+réserve, revendique puis admet une seule tentative après une seconde
+observation. Le transport vérifie la destination TLS, l'identité, les
+droits et la réponse 201 concordante. L'inscription déclarée n'est pas
+une preuve de surveillance effective des épisodes ou de téléchargement.
+Une perte de réponse, révocation, interruption ou restauration bloque le
+rejeu. Une relecture positive peut seulement constater la présence exacte
+de la série. Les tests de ce socle utilisent SQLite et des fixtures HTTPS
+isolées ; le binaire Sonarr épinglé, alimenté en métadonnées synthétiques,
+reste à qualifier avant d'exposer une route d'ajout.
+
 ### Aperçu des saisons Sonarr
 
 Dans la fiche d’une série, le filtre **Disponibilité des épisodes**

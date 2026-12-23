@@ -1,4 +1,9 @@
 import {
+  seriesAdditionIntent,
+  bindSeriesAdditionEvidence,
+  type SeriesAdditionEvidence,
+} from "./sonarr-addition-contract.js";
+import {
   privateSonarrSeriesPreparationInput,
   projectSonarrSeriesPreparation,
   readExactSonarrRegistration,
@@ -2072,6 +2077,180 @@ export function createVerifiedRadarrMovieAdditionEvidenceReader(
       };
       return bindMovieAdditionEvidence(intent, evidence) &&
         (await permit.canContinue())
+        ? evidence
+        : null;
+    } catch {
+      return null;
+    }
+  };
+}
+
+export function createVerifiedSonarrSeriesAdditionEvidenceReader(
+  options: Options,
+) {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    raw: unknown,
+  ): Promise<SeriesAdditionEvidence | null> => {
+    const parsed = seriesAdditionIntent.safeParse(raw);
+    if (
+      !permit ||
+      !parsed.success ||
+      input.kind !== "Sonarr" ||
+      parsed.data.source !== input.instanceId ||
+      parsed.data.selection.mode !== "unmonitored" ||
+      parsed.data.selection.seasonSelection.kind !== "none" ||
+      parsed.data.selection.includeSpecials ||
+      parsed.data.selection.futureSeasons ||
+      !(await permit.canContinue())
+    )
+      return null;
+    const intent = parsed.data;
+    const status = await createVerifiedArrStatus(options)(input, permit);
+    if (
+      status.state !== "reachable" ||
+      status.version !== privateSonarrLookupVersion ||
+      !(await permit.canContinue())
+    )
+      return null;
+    const registration = await createVerifiedRead(
+      options,
+      `/api/v3/series?tvdbId=${intent.tvdbId}`,
+      (_k, body) => ({
+        state: "series-registration" as const,
+        result: readExactSonarrRegistration(intent.tvdbId, body),
+      }),
+      256 * 1024,
+    )(input, permit);
+    if (
+      registration.state !== "series-registration" ||
+      registration.result?.state !== "not-observed" ||
+      !(await permit.canContinue())
+    )
+      return null;
+    const q = {
+        source: intent.source,
+        query: { mode: "tvdb" as const, id: intent.tvdbId },
+      },
+      path = privateSonarrLookupPath(q);
+    if (!path) return null;
+    const meta = await createVerifiedRead(
+      { ...options, timeoutMs: privateSonarrLookupTimeoutMs },
+      path,
+      (_k, body) => ({
+        state: "lookup-result" as const,
+        result: projectPrivateSonarrLookup(q, body),
+      }),
+      maxPrivateSonarrLookupBytes,
+    )(input, permit);
+    if (
+      meta.state !== "lookup-result" ||
+      meta.result?.state !== "observed" ||
+      meta.result.candidates.length !== 1 ||
+      meta.result.conflicting !== 0 ||
+      meta.result.truncated ||
+      !(await permit.canContinue())
+    )
+      return null;
+    const series = meta.result.candidates[0];
+    if (
+      !series ||
+      series.tvdbId !== intent.tvdbId ||
+      series.reportedNativeId !== null ||
+      series.seasons === null
+    )
+      return null;
+    const readBytes = (path: ArrReadPath, limit: number) =>
+      createVerifiedRead(
+        options,
+        path,
+        (_k, body) => ({ state: "reference-bytes" as const, body }),
+        limit,
+      )(input, permit);
+    const profiles = await readBytes("/api/v3/qualityprofile", 256 * 1024);
+    if (profiles.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const folders = await readBytes("/api/v3/rootfolder", maxArrStatusBytes);
+    if (folders.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const tags = await readBytes("/api/v3/tag", 128 * 1024);
+    if (tags.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const refs = readSonarrPreparationReferences(
+      profiles.body,
+      folders.body,
+      tags.body,
+    );
+    if (!refs) return null;
+    const selectedProfile = refs.profiles.find(
+        (r) => r.id === intent.selection.profileId,
+      ),
+      selectedFolder = refs.folders.find(
+        (r) => r.id === intent.selection.folderId,
+      ),
+      selectedTags = refs.tags.filter((r) =>
+        intent.selection.tagIds.includes(r.id),
+      );
+    if (
+      !selectedProfile ||
+      !selectedFolder ||
+      selectedTags.length !== intent.selection.tagIds.length
+    )
+      return null;
+    try {
+      const decode = (b: Uint8Array): unknown =>
+        JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(b));
+      const profileRows = z
+          .array(z.object({ id: z.int().positive() }).passthrough())
+          .max(64)
+          .safeParse(decode(profiles.body)),
+        folderRows = z
+          .array(
+            z.object({
+              id: z.int().positive(),
+              path: z.string().min(1).max(256),
+            }),
+          )
+          .max(64)
+          .safeParse(decode(folders.body));
+      if (!profileRows.success || !folderRows.success) return null;
+      const profile = profileRows.data.filter(
+          (p) => p.id === intent.selection.profileId,
+        ),
+        folder = folderRows.data.filter(
+          (f) => f.id === intent.selection.folderId,
+        );
+      if (
+        profile.length !== 1 ||
+        folder.length !== 1 ||
+        !profile[0] ||
+        !folder[0]
+      )
+        return null;
+      const evidence: SeriesAdditionEvidence = {
+        source: intent.source,
+        activationId: intent.activationId,
+        writeEpoch: intent.writeEpoch,
+        revision: intent.revision,
+        tvdbId: intent.tvdbId,
+        title: series.title,
+        year: series.year,
+        seasons: series.seasons,
+        reportedSeriesType: series.seriesType,
+        profile: {
+          id: selectedProfile.id,
+          label: selectedProfile.label,
+          nativeDigest: createHash("sha256")
+            .update(JSON.stringify(sortedJson(profile[0])))
+            .digest("hex"),
+        },
+        folder: { id: selectedFolder.id, path: folder[0].path },
+        tags: selectedTags,
+        registration: "not-observed",
+      };
+      return bindSeriesAdditionEvidence(intent, evidence)?.qualification ===
+        "unmonitored-only" && (await permit.canContinue())
         ? evidence
         : null;
     } catch {

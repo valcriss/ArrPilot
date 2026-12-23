@@ -9,6 +9,7 @@ import {
   createVerifiedArrReferences,
   createVerifiedArrStatus,
   createVerifiedRadarrMovieRegistrationObservation,
+  createVerifiedSonarrSeriesAdditionEvidenceReader,
   createVerifiedArrVersionStatus,
   createVerifiedArrUpdates,
   projectSupervisionHealth,
@@ -1327,4 +1328,107 @@ test("reconciliation observes only one exact native registration using two bound
       ["GET", "/arr/api/v3/movie?tmdbId=420"],
     ]);
   }
+});
+test("series addition evidence reads exact registration first then known seasons and selected private references; monitored write plans fail closed", async () => {
+  const source = "arr-11111111-2222-4333-8444-555555555555",
+    activationId = "11111111-2222-4333-8444-555555555555",
+    writeEpoch = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+  const request = { ...input, instanceId: source };
+  const intent = {
+    operationId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    source,
+    activationId,
+    writeEpoch,
+    revision: "a".repeat(64),
+    tvdbId: 420,
+    selection: {
+      profileId: 2,
+      folderId: 3,
+      tagIds: [4],
+      seriesType: "standard",
+      seasonFolder: true,
+      mode: "unmonitored",
+      seasonSelection: { kind: "none" },
+      includeSpecials: false,
+      futureSeasons: false,
+    },
+    evidenceDigest: "0".repeat(64),
+    channel: "web",
+  };
+  const path = (x: unknown) => ({
+    status: 200,
+    contentType: "application/json",
+    body: Buffer.from(JSON.stringify(x)),
+  });
+  const f = fixture();
+  f.readKey.mockImplementation(async () =>
+    Buffer.from("synthetic-key-for-fixture"),
+  );
+  const admission = {
+    signal: new AbortController().signal,
+    canContinue: async () => true,
+  };
+  const read = createVerifiedSonarrSeriesAdditionEvidenceReader({
+    ...f,
+    admit: createArrPrivateTargetPolicy([
+      {
+        instanceId: source,
+        baseUrl: request.storedBaseUrl,
+        addresses: request.addresses,
+      },
+    ]),
+  });
+  expect(
+    await read(request, admission, {
+      ...intent,
+      selection: { ...intent.selection, mode: "monitor-only" },
+    }),
+  ).toBeNull();
+  expect(f.exchange).not.toHaveBeenCalled();
+  f.exchange
+    .mockResolvedValueOnce(path({ appName: "Sonarr", version: "4.0.20.3014" }))
+    .mockResolvedValueOnce(path([{ id: 81, tvdbId: 420, title: "Existing" }]));
+  expect(await read(request, admission, intent)).toBeNull();
+  expect(f.exchange).toHaveBeenCalledTimes(2);
+  f.exchange.mockClear();
+  f.exchange
+    .mockResolvedValueOnce(path({ appName: "Sonarr", version: "4.0.20.3014" }))
+    .mockResolvedValueOnce(path([]))
+    .mockResolvedValueOnce(
+      path([
+        {
+          id: 0,
+          tvdbId: 420,
+          title: "Fixture series",
+          year: 2025,
+          seasons: [{ seasonNumber: 0 }, { seasonNumber: 1 }],
+          seriesType: "standard",
+        },
+      ]),
+    )
+    .mockResolvedValueOnce(path([{ id: 2, name: "HD", cutoff: 7 }]))
+    .mockResolvedValueOnce(path([{ id: 3, path: "/fixture/series" }]))
+    .mockResolvedValueOnce(path([{ id: 4, label: "family" }]));
+  expect(await read(request, admission, intent)).toMatchObject({
+    source,
+    activationId,
+    writeEpoch,
+    revision: intent.revision,
+    tvdbId: 420,
+    seasons: [0, 1],
+    registration: "not-observed",
+    profile: { id: 2, nativeDigest: expect.stringMatching(/^[0-9a-f]{64}$/) },
+    folder: { id: 3, path: "/fixture/series" },
+  });
+  const calls = f.exchange.mock.calls as unknown as [
+    { method: string; path: string },
+  ][];
+  expect(calls.map(([q]) => [q.method, q.path])).toEqual([
+    ["GET", "/arr/api/v3/system/status"],
+    ["GET", "/arr/api/v3/series?tvdbId=420"],
+    ["GET", "/arr/api/v3/series/lookup?term=tvdb%3A420"],
+    ["GET", "/arr/api/v3/qualityprofile"],
+    ["GET", "/arr/api/v3/rootfolder"],
+    ["GET", "/arr/api/v3/tag"],
+  ]);
 });

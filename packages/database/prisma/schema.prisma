@@ -49,6 +49,7 @@ model UserAccount {
   monitoringRules          MonitoringRuleIntent[]
   commandIntents           ArrCommandIntent[]
   movieAdditionIntents     ArrMovieAdditionIntent[]
+  seriesAdditionIntents    ArrSeriesAdditionIntent[]
   personalMediaPreferences ArrPersonalMediaPreference[]
 
   @@index([roleKey, isActive])
@@ -117,6 +118,7 @@ model ArrInstance {
   monitoringRules          MonitoringRuleIntent[]
   commandIntents           ArrCommandIntent[]
   movieAdditionIntents     ArrMovieAdditionIntent[]
+  seriesAdditionIntents    ArrSeriesAdditionIntent[]
   personalMediaPreferences ArrPersonalMediaPreference[]
 
   scheduledSearchDrafts ArrScheduledSearchDraft[]
@@ -149,6 +151,7 @@ model ArrInstanceGrant {
 
   targetedSearchGrant ArrTargetedSearchGrant?
   movieAdditionGrant ArrMovieAdditionGrant?
+  seriesAdditionGrant ArrSeriesAdditionGrant?
 
   @@id([userId, instanceId])
   @@index([instanceId])
@@ -178,6 +181,7 @@ model ArrInstanceConnection {
 
   targetedSearchGrants ArrTargetedSearchGrant[]
   movieAdditionGrants ArrMovieAdditionGrant[]
+  seriesAdditionGrants ArrSeriesAdditionGrant[]
 
   @@map("arr_instance_connections")
 }
@@ -810,4 +814,56 @@ model ArrMovieAdditionEvent {
   addition ArrMovieAdditionIntent @relation(fields:[additionId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   @@index([additionId,id],map:"arr_movie_addition_events_intent_idx")
   @@map("arr_movie_addition_events")
+}
+
+model ArrSeriesAdditionGrant {
+  userId String @map("user_id")
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  approvedAtMs BigInt @map("approved_at_ms")
+  grant ArrInstanceGrant @relation(fields:[userId,instanceId],references:[userId,instanceId],onDelete:Cascade,onUpdate:Restrict)
+  connection ArrInstanceConnection @relation(fields:[instanceId],references:[instanceId],onDelete:Cascade,onUpdate:Restrict)
+  @@id([userId,instanceId])
+  @@index([instanceId],map:"arr_series_addition_grants_instance_idx")
+  @@map("arr_series_addition_grants")
+}
+model ArrSeriesAdditionIntent {
+  id String @id
+  creatorId String? @map("creator_id")
+  instanceId String? @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  channel String
+  tvdbId Int @map("tvdb_id")
+  profileId Int @map("profile_id")
+  folderId Int @map("folder_id")
+  tagsJson String @map("tags_json")
+  seriesType String @map("series_type")
+  seasonFolder Boolean @map("season_folder")
+  revision String
+  additionMode String @map("addition_mode")
+  evidenceDigest String @map("evidence_digest")
+  state String
+  reason String
+  createdAtMs BigInt @map("created_at_ms")
+  updatedAtMs BigInt @map("updated_at_ms")
+  claimDigest String? @map("claim_digest")
+  dispatchedAtMs BigInt? @map("dispatched_at_ms")
+  nativeSeriesId Int? @map("native_series_id")
+  creator UserAccount? @relation(fields:[creatorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  events ArrSeriesAdditionEvent[]
+  @@index([creatorId,instanceId,createdAtMs,id],map:"arr_series_addition_owner_history_idx")
+  @@map("arr_series_addition_intents")
+}
+model ArrSeriesAdditionEvent {
+  id Int @id @default(autoincrement())
+  additionId String @map("addition_id")
+  observedAtMs BigInt @map("observed_at_ms")
+  state String
+  reason String
+  addition ArrSeriesAdditionIntent @relation(fields:[additionId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([additionId,id],map:"arr_series_addition_events_intent_idx")
+  @@map("arr_series_addition_events")
 }
