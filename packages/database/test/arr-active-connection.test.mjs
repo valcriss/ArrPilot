@@ -170,6 +170,62 @@ test("activation requires exact draft, fresh authenticated admin session and exp
     envelope.open,
   );
   assert.notEqual(active.revision, binding.revision);
+  // The actual activated admin has a read grant. A write-specific reader
+  // must not open credentials before a current explicit grant exists.
+  let opens = 0;
+  const observedOpen = (encoded, context) => {
+    opens++;
+    return envelope.open(encoded, context);
+  };
+  const writeBinding = (actor = "admin") =>
+    lease.readActiveArrWriteBinding(
+      actor,
+      draft.id,
+      baseUrl,
+      input.address,
+      digest,
+      observedOpen,
+    );
+  const writeKey = (revision = active.revision) =>
+    lease.readActiveArrWriteKey(
+      "admin",
+      draft.id,
+      baseUrl,
+      input.address,
+      digest,
+      observedOpen,
+      revision,
+    );
+  assert.equal(await writeBinding(), null);
+  assert.equal(await writeKey(), null);
+  assert.equal(opens, 0);
+  // Synthetic grant injection only in the isolated DB: not an application
+  // path to raise a source's permission.
+  sql((db) =>
+    db
+      .prepare(
+        "UPDATE arr_instance_grants SET level='write' WHERE user_id='admin' AND instance_id=?",
+      )
+      .run(draft.id),
+  );
+  assert.deepEqual(await writeBinding(), active);
+  const owned = await writeKey();
+  assert.equal(owned.toString(), apiKey);
+  owned.fill(0);
+  assert.equal(await writeKey("0".repeat(64)), null);
+  assert.equal(await writeBinding("other"), null);
+  sql((db) =>
+    db
+      .prepare(
+        "UPDATE arr_instance_grants SET level='read' WHERE user_id='admin' AND instance_id=?",
+      )
+      .run(draft.id),
+  );
+  const before = opens;
+  assert.equal(await writeBinding(), null);
+  assert.equal(await writeKey(), null);
+  assert.equal(opens, before);
+
   assert.equal(
     await lease.readActiveArrBinding(
       "other",
