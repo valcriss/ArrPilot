@@ -62,6 +62,8 @@ export async function startArrHttpsDraftFixture(
     metadataLookup = false,
     movieAddition = false,
     movieAdditionResponseLost = false,
+    seriesAddition = false,
+    seriesAdditionResponseLost = false,
   } = {},
 ) {
   const vendor = vendors.get(kind);
@@ -82,6 +84,8 @@ export async function startArrHttpsDraftFixture(
   let currentFileDeclared = false;
   let addedMovie = null;
   let moviePosts = 0;
+  let seriesPosts = 0,
+    addedSeries = null;
   const server = createServer(
     { key, cert, minVersion: "TLSv1.2" },
     (req, res) => {
@@ -139,6 +143,66 @@ export async function startArrHttpsDraftFixture(
         });
         return;
       }
+      if (
+        req.method === "POST" &&
+        seriesAddition &&
+        kind === "sonarr" &&
+        req.url === basePath + "/api/v3/series"
+      ) {
+        seriesPosts += 1;
+        if (addedSeries !== null) return res.writeHead(409, headers).end();
+        const expected = {
+          tvdbId: 420,
+          title: "Série nouvelle",
+          qualityProfileId: 11,
+          rootFolderPath: "/demo/sonarr-recette",
+          monitored: false,
+          seriesType: "anime",
+          seasonFolder: true,
+          monitorNewItems: "none",
+          seasons: [0, 1, 2].map((seasonNumber) => ({
+            seasonNumber,
+            monitored: false,
+          })),
+          tags: [12],
+          addOptions: {
+            monitor: "none",
+            searchForMissingEpisodes: false,
+            searchForCutoffUnmetEpisodes: false,
+          },
+        };
+        const chunks = [];
+        let size = 0;
+        req.on("data", (chunk) => {
+          size += chunk.length;
+          if (size > 4096) req.destroy();
+          else chunks.push(chunk);
+        });
+        req.on("end", () => {
+          try {
+            const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            if (
+              Object.keys(payload).length !== Object.keys(expected).length ||
+              Object.entries(expected).some(
+                ([k, v]) => JSON.stringify(payload[k]) !== JSON.stringify(v),
+              )
+            ) {
+              return res.writeHead(400, headers).end();
+            }
+            addedSeries = { ...payload, id: 81 };
+            if (seriesAdditionResponseLost) return res.destroy();
+            res
+              .writeHead(201, {
+                ...headers,
+                "Content-Type": "application/json",
+              })
+              .end(JSON.stringify(addedSeries));
+          } catch {
+            res.writeHead(400, headers).end();
+          }
+        });
+        return;
+      }
       if (req.method !== "GET") return res.writeHead(405, headers).end();
       let payload;
       switch (req.url) {
@@ -162,10 +226,48 @@ export async function startArrHttpsDraftFixture(
           )
             payload = [...payload, { ...addedMovie, id: 82 }];
           break;
-        case basePath + "/api/v3/tag":
-          if (kind !== "radarr" || !metadataLookup)
+        case basePath + "/api/v3/series?tvdbId=401":
+        case basePath + "/api/v3/series?tvdbId=420":
+          if (kind !== "sonarr" || !metadataLookup)
             return res.writeHead(404, headers).end();
+          payload = [...rows, ...(addedSeries ? [addedSeries] : [])].filter(
+            (row) => row.tvdbId === Number(req.url.split("=")[1]),
+          );
+          if (
+            addedSeries &&
+            payload.some((row) => row.id === addedSeries.id) &&
+            referenceScenario === "registration-conflict"
+          )
+            payload = [...payload, { ...addedSeries, id: 82 }];
+          break;
+        case basePath + "/api/v3/tag":
+          if (!metadataLookup) return res.writeHead(404, headers).end();
           payload = [{ id: 12, label: "famille" }];
+          break;
+        case basePath + "/api/v3/series/lookup?term=tvdb%3A420":
+        case basePath + "/api/v3/series/lookup?term=imdb%3Att0000420":
+        case basePath + "/api/v3/series/lookup?term=S%C3%A9rie+nouvelle+2025":
+          if (kind !== "sonarr" || !metadataLookup)
+            return res.writeHead(404, headers).end();
+          payload = [
+            {
+              id: 0,
+              tvdbId: 420,
+              title: "Série nouvelle",
+              year: 2025,
+              imdbId: "tt0000420",
+              seriesType: "anime",
+              status: "continuing",
+              seasons: [
+                { seasonNumber: 2 },
+                { seasonNumber: 0 },
+                { seasonNumber: 1 },
+              ],
+              overview: "Synopsis fictif",
+              path: "/not-exposed/fixture",
+              remotePoster: "https://fixture.invalid/poster",
+            },
+          ];
           break;
         case basePath + "/api/v3/movie/lookup?term=tmdb%3A420":
           if (kind !== "radarr" || !metadataLookup)
@@ -606,6 +708,7 @@ export async function startArrHttpsDraftFixture(
     },
     countReads: () => ({ keyReads, received }),
     countMoviePosts: () => moviePosts,
+    countSeriesPosts: () => seriesPosts,
     close: () =>
       new Promise((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),

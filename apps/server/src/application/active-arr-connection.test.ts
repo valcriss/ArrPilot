@@ -26,6 +26,7 @@ type Channel = Awaited<ReturnType<NonNullable<Options["connect"]>>>;
 function fixture(
   commandConnect?: Options["commandConnect"],
   movieConnect?: Options["movieConnect"],
+  seriesConnect?: Options["seriesConnect"],
 ) {
   const store = {
     readPrivateArrDraftBinding: vi.fn(async () => ({
@@ -47,6 +48,15 @@ function fixture(
     runArrCommandLedger: vi.fn<Options["store"]["runArrCommandLedger"]>(
       async () => ({ state: "listed", next: null, receipts: [] }),
     ),
+    runArrSeriesAdditionLedger: vi.fn<
+      Options["store"]["runArrSeriesAdditionLedger"]
+    >(async () => ({ state: "denied" })),
+    readActiveSeriesAdditionBinding: vi.fn<
+      Options["store"]["readActiveSeriesAdditionBinding"]
+    >(async () => null),
+    readActiveSeriesAdditionKey: vi.fn<
+      Options["store"]["readActiveSeriesAdditionKey"]
+    >(async () => null),
     runArrMovieAdditionLedger: vi.fn<
       Options["store"]["runArrMovieAdditionLedger"]
     >(async () => ({ state: "denied" })),
@@ -122,6 +132,7 @@ function fixture(
     connect,
     ...(commandConnect ? { commandConnect } : {}),
     ...(movieConnect ? { movieConnect } : {}),
+    ...(seriesConnect ? { seriesConnect } : {}),
   };
   const activation = createActiveArrConnections(options),
     token = createWebSessionToken();
@@ -1529,6 +1540,92 @@ test("explicit Radarr metadata lookup is active-admin only, pinned-version GET, 
   expect(f.paths).toEqual(["/api/v3/system/status"]);
 });
 
+test("explicit Sonarr metadata lookup is active-admin only, pinned-version GET, and rechecks authorization", async () => {
+  const f = fixture(),
+    binding = {
+      id: draftId,
+      kind: "sonarr" as const,
+      baseUrl,
+      revision: "a".repeat(64),
+    };
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  f.store.readActiveArrKey.mockImplementation(async () => Buffer.from(key));
+  const q = activeArrReviewInput.parse({
+    action: "review",
+    draftId,
+    review: "sonarr-lookup",
+    query: { source: draftId, query: { mode: "tvdb", id: 420 } },
+  });
+  const run = () =>
+    f.activation("admin", f.token.token, "browser", q, f.permission);
+  expect(await run()).toEqual({ state: "denied" });
+  expect(f.paths).toEqual([]);
+  f.store.readAdministratorInstallation.mockResolvedValue({
+    state: "available",
+    report: {
+      database: "verified",
+      administrator: "configured",
+      secondFactor: "confirmed",
+    },
+  });
+  f.reviewBodies.set("/api/v3/system/status", {
+    appName: "Sonarr",
+    version: "4.0.19.1",
+  });
+  expect(await run()).toEqual({
+    state: "review",
+    result: { state: "incompatible", source: draftId },
+  });
+  expect(f.paths).toEqual(["/api/v3/system/status"]);
+  f.paths.length = 0;
+  f.reviewBodies.set("/api/v3/system/status", {
+    appName: "Sonarr",
+    version: "4.0.20.3014",
+  });
+  const path = "/api/v3/series/lookup?term=tvdb%3A420";
+  f.reviewBodies.set(path, [
+    {
+      tvdbId: 420,
+      title: "Fixture series",
+      year: 2025,
+      seasons: [{ seasonNumber: 0 }, { seasonNumber: 2 }, { seasonNumber: 1 }],
+      seriesType: "anime",
+      status: "continuing",
+      folder: "/private",
+      remotePoster: "https://fixture.invalid/",
+      id: 0,
+    },
+  ]);
+  const result = await run();
+  expect(result).toMatchObject({
+    state: "review",
+    result: {
+      state: "observed",
+      presence: "not-checked",
+      candidates: [
+        {
+          tvdbId: 420,
+          registration: "not-checked",
+          seriesType: "anime",
+          seasons: [0, 1, 2],
+          status: "continuing",
+        },
+      ],
+    },
+  });
+  expect(JSON.stringify(result)).not.toContain("/private");
+  expect(f.paths).toEqual(["/api/v3/system/status", path]);
+  expect(f.store.readPrivateArrDraftBinding).not.toHaveBeenCalled();
+  expect(f.store.readApprovedArrDraftKey).not.toHaveBeenCalled();
+  f.paths.length = 0;
+  f.onRead.callback = () => {
+    if (f.paths.at(-1) === "/api/v3/system/status")
+      f.store.readActiveArrBinding.mockResolvedValue(null);
+  };
+  expect(await run()).toEqual({ state: "denied" });
+  expect(f.paths).toEqual(["/api/v3/system/status"]);
+});
+
 test("consultative Radarr addition reads exact duplicate first, resolves live settings, and stops on revocation", async () => {
   const f = fixture(),
     binding = {
@@ -2060,4 +2157,470 @@ test("owner may reconcile an unknown movie receipt without an addition grant usi
       (x) => x[1] === "reconcile",
     ),
   ).toHaveLength(1);
+});
+
+test("Sonarr consultative series preparation checks exact local duplicate and resolves concrete season flags without writes", async () => {
+  const f = fixture(),
+    binding = {
+      id: draftId,
+      kind: "sonarr" as const,
+      baseUrl,
+      revision: "a".repeat(64),
+    };
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  f.store.readActiveArrKey.mockImplementation(async () => Buffer.from(key));
+  const query = { source: draftId, tvdbId: 420 };
+  const run = (q: unknown) =>
+    f.activation(
+      "admin",
+      f.token.token,
+      "browser",
+      activeArrReviewInput.parse({
+        action: "review",
+        draftId,
+        review: "sonarr-prepare-addition",
+        query: q,
+      }),
+      f.permission,
+    );
+  expect(await run(query)).toEqual({ state: "denied" });
+  expect(f.paths).toEqual([]);
+  f.store.readAdministratorInstallation.mockResolvedValue({
+    state: "available",
+    report: {
+      database: "verified",
+      administrator: "configured",
+      secondFactor: "confirmed",
+    },
+  });
+  const status = "/api/v3/system/status",
+    registration = "/api/v3/series?tvdbId=420",
+    lookup = "/api/v3/series/lookup?term=tvdb%3A420";
+  f.reviewBodies.set(status, { appName: "Sonarr", version: "4.0.20.3014" });
+  f.reviewBodies.set(registration, [
+    {
+      id: 31,
+      tvdbId: 420,
+      title: "Existing series",
+      year: 2025,
+      monitored: true,
+      seasons: [{ seasonNumber: 1, monitored: true }],
+    },
+  ]);
+  expect(await run(query)).toMatchObject({
+    state: "review",
+    result: {
+      state: "existing",
+      series: { nativeId: 31 },
+      authorization: "not-granted",
+    },
+  });
+  expect(f.paths).toEqual([status, registration]);
+  f.paths.length = 0;
+  f.reviewBodies.set(registration, []);
+  f.reviewBodies.set(lookup, [
+    {
+      id: 0,
+      tvdbId: 420,
+      title: "Future series",
+      year: 2025,
+      seriesType: "anime",
+      seasons: [
+        { seasonNumber: 0 },
+        { seasonNumber: 1 },
+        { seasonNumber: 4 },
+        { seasonNumber: 6 },
+      ],
+    },
+  ]);
+  f.reviewBodies.set("/api/v3/qualityprofile", [{ id: 2, name: "HD" }]);
+  f.reviewBodies.set("/api/v3/rootfolder", [
+    { id: 3, path: "/private/series" },
+  ]);
+  f.reviewBodies.set("/api/v3/tag", [{ id: 4, label: "family" }]);
+  const selection = {
+    profileId: 2,
+    folderId: 3,
+    tagIds: [4],
+    seriesType: "anime",
+    seasonFolder: true,
+    mode: "monitor-only",
+    seasonSelection: { kind: "last-n", count: 2 },
+    includeSpecials: false,
+    futureSeasons: false,
+  };
+  const result = await run({ ...query, selection });
+  expect(result).toMatchObject({
+    state: "review",
+    result: {
+      state: "prepared",
+      authorization: "not-granted",
+      settings: {
+        plan: {
+          selectedSeasons: [4, 6],
+          monitorNewItems: "none",
+          nativeMonitor: "skip",
+          searchForMissingEpisodes: false,
+        },
+      },
+    },
+  });
+  expect(JSON.stringify(result)).not.toContain("/private/series");
+  expect(f.paths).toEqual([
+    status,
+    registration,
+    lookup,
+    "/api/v3/qualityprofile",
+    "/api/v3/rootfolder",
+    "/api/v3/tag",
+  ]);
+  f.paths.length = 0;
+  f.onRead.callback = () => {
+    if (f.paths.at(-1) === registration)
+      f.store.readActiveArrBinding.mockResolvedValue(null);
+  };
+  expect(await run(query)).toEqual({ state: "denied" });
+  expect(f.paths).toEqual([status, registration]);
+  expect(f.store.readActiveMovieAdditionKey).not.toHaveBeenCalled();
+});
+
+test("Web series addition uses independent explicit grant and exact one-use series confirmation, then reads receipt", async () => {
+  const seriesId = 420,
+    activationId = "11111111-2222-4333-8444-555555555555",
+    epoch = "66666666-7777-4888-8999-aaaaaaaaaaaa",
+    claimId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const dispatch = vi.fn<
+    Awaited<ReturnType<NonNullable<Options["seriesConnect"]>>>["dispatch"]
+  >(async (input) => ({
+    status: 201,
+    contentType: "application/json",
+    body: Buffer.from(JSON.stringify({ ...input.command, id: 81 })),
+  }));
+  const f = fixture(
+    undefined,
+    undefined,
+    vi.fn(async () => ({
+      peer: () => ({
+        address,
+        port: 443,
+        tls: {
+          authorized: true,
+          identity: "arr.fixture.invalid",
+          protocol: "TLSv1.3",
+        },
+      }),
+      dispatch,
+      close: () => undefined,
+    })),
+  );
+  const binding = {
+    id: draftId,
+    kind: "sonarr" as const,
+    baseUrl,
+    revision: "a".repeat(64),
+    activationId,
+    writeEpoch: epoch,
+  };
+  let granted = false,
+    receipt: {
+      operationId: string;
+      source: string;
+      tvdbId: number;
+      state: "reserved" | "dispatching" | "accepted";
+      reason: string;
+      nativeSeriesId: number | null;
+      createdAtMs: number;
+      updatedAtMs: number;
+      monitoring: "series-reported-unmonitored" | "not-verified";
+      episodes: "not-verified";
+      searchRequested: false;
+      download: "not-verified";
+    } | null = null;
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  f.store.readActiveSeriesAdditionBinding.mockImplementation(async () =>
+    granted ? binding : null,
+  );
+  f.store.readActiveSeriesAdditionKey.mockImplementation(async () =>
+    granted ? Buffer.from(key) : null,
+  );
+  f.store.runArrSeriesAdditionLedger.mockImplementation(
+    async (actor, action, raw) => {
+      if (actor !== "admin") return { state: "denied" };
+      if (action === "access")
+        return {
+          state: "access",
+          enabled: granted,
+          activationId,
+          revision: binding.revision,
+          writeEpoch: granted ? epoch : null,
+          writeHeld: false,
+        };
+      if (action === "grant") {
+        granted = true;
+        return { state: "granted", activationId, writeEpoch: epoch };
+      }
+      if (action === "revoke") {
+        granted = false;
+        return { state: "revoked" };
+      }
+      if (action === "reserve") {
+        if (receipt) return { state: "replayed", receipt };
+        const i = raw as {
+          operationId: string;
+          source: string;
+          tvdbId: number;
+        };
+        receipt = {
+          operationId: i.operationId,
+          source: i.source,
+          tvdbId: i.tvdbId,
+          state: "reserved",
+          reason: "confirmed",
+          nativeSeriesId: null,
+          createdAtMs: Date.now(),
+          updatedAtMs: Date.now(),
+          monitoring: "not-verified",
+          episodes: "not-verified",
+          searchRequested: false,
+          download: "not-verified",
+        };
+        return { state: "reserved", receipt };
+      }
+      if (action === "claim" && receipt) {
+        receipt = { ...receipt, state: "dispatching" };
+        return { state: "claimed", claimId, receipt };
+      }
+      if (action === "admit") return { state: "admitted" };
+      if (action === "settle" && receipt) {
+        const r = raw as {
+          outcome: { state: string; nativeSeriesId: number | null };
+        };
+        if (r.outcome.state !== "accepted") return { state: "denied" };
+        receipt = {
+          ...receipt,
+          state: "accepted",
+          monitoring: "series-reported-unmonitored",
+          nativeSeriesId: r.outcome.nativeSeriesId,
+        };
+        return { state: "recorded", receipt };
+      }
+      if (action === "read" && receipt) return { state: "observed", receipt };
+      return { state: "denied" };
+    },
+  );
+  const query = {
+    source: draftId,
+    tvdbId: seriesId,
+    selection: {
+      profileId: 2,
+      folderId: 3,
+      tagIds: [4],
+      seriesType: "standard",
+      seasonFolder: true,
+      mode: "unmonitored",
+      seasonSelection: { kind: "none" },
+      includeSpecials: false,
+      futureSeasons: false,
+    },
+  };
+  expect(
+    await f.run({ action: "series-addition-prepare", draftId, query }),
+  ).toEqual({ state: "not-submitted" });
+  expect(f.paths).toEqual([]);
+  expect(
+    await f.run({ action: "series-addition-access-status", draftId }),
+  ).toEqual({
+    state: "series-addition-access-status",
+    enabled: false,
+    writeHeld: false,
+    nativeQualified: true,
+  });
+  const g = await f.run({
+    action: "series-addition-access-prepare",
+    draftId,
+    enable: true,
+  });
+  if (g.state !== "series-addition-access-preview")
+    throw Error("grant preview");
+  const grantInput = {
+    action: "series-addition-access-confirm",
+    draftId,
+    enable: true,
+    proof: g.proof,
+  };
+  expect(await f.run(grantInput, "other-scope")).toEqual({ state: "stale" });
+  expect(granted).toBe(false);
+  expect(await f.run(grantInput)).toEqual({
+    state: "series-addition-access-changed",
+    enabled: true,
+  });
+  expect(granted).toBe(true);
+  expect(f.paths).toEqual([]);
+  expect(dispatch).not.toHaveBeenCalled();
+  f.reviewBodies.set("/api/v3/system/status", {
+    appName: "Sonarr",
+    version: "4.0.20.3014",
+  });
+  f.reviewBodies.set("/api/v3/series?tvdbId=420", []);
+  f.reviewBodies.set("/api/v3/series/lookup?term=tvdb%3A420", [
+    {
+      id: 0,
+      tvdbId: 420,
+      title: "Fixture series",
+      year: 2031,
+      seriesType: "standard",
+      seasons: [{ seasonNumber: 0 }, { seasonNumber: 1 }],
+    },
+  ]);
+  f.reviewBodies.set("/api/v3/qualityprofile", [{ id: 2, name: "HD" }]);
+  f.reviewBodies.set("/api/v3/rootfolder", [
+    { id: 3, path: "/fixture/seriess" },
+  ]);
+  f.reviewBodies.set("/api/v3/tag", [{ id: 4, label: "family" }]);
+  const review = await f.run({
+    action: "series-addition-prepare",
+    draftId,
+    query,
+  });
+  if (review.state !== "series-addition-review")
+    throw Error(JSON.stringify(review));
+  expect(review.authorization).toBe("confirmation-required");
+  expect(JSON.stringify(review)).not.toContain("/fixture/seriess");
+  expect(f.paths).toHaveLength(6);
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(
+    f.store.runArrSeriesAdditionLedger.mock.calls.filter(
+      (x) => x[1] === "reserve",
+    ),
+  ).toHaveLength(0);
+  const launch = {
+    action: "series-addition-confirm",
+    draftId,
+    query: { source: draftId, proof: review.proof },
+  };
+  expect(await f.run(launch, "other-scope")).toEqual({
+    state: "not-submitted",
+  });
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(await f.run(launch)).toMatchObject({
+    state: "journal-result",
+    result: {
+      receipt: {
+        state: "accepted",
+        nativeSeriesId: 81,
+        tvdbId: 420,
+        searchRequested: false,
+        download: "not-verified",
+      },
+    },
+  });
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  expect(f.paths).toHaveLength(18);
+  expect(dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      path: "/api/v3/series",
+      command: {
+        tvdbId: 420,
+        title: "Fixture series",
+        qualityProfileId: 2,
+        rootFolderPath: "/fixture/seriess",
+        monitored: false,
+        seriesType: "standard",
+        seasonFolder: true,
+        monitorNewItems: "none",
+        seasons: [
+          { seasonNumber: 0, monitored: false },
+          { seasonNumber: 1, monitored: false },
+        ],
+        tags: [4],
+        addOptions: {
+          monitor: "none",
+          searchForMissingEpisodes: false,
+          searchForCutoffUnmetEpisodes: false,
+        },
+      },
+    }),
+    expect.any(AbortSignal),
+  );
+  expect(await f.run(launch)).toEqual({ state: "not-submitted" });
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  expect(
+    await f.run({
+      action: "series-addition-receipt",
+      draftId,
+      query: { source: draftId, operationId: review.proof },
+    }),
+  ).toMatchObject({
+    state: "series-addition-receipt",
+    receipt: { state: "accepted", nativeSeriesId: 81 },
+  });
+  const readInput = {
+    action: "series-addition-receipt",
+    draftId,
+    query: { source: draftId, operationId: review.proof },
+  };
+  // A malformed journal result must not escape the strict Web projection.
+  f.store.runArrSeriesAdditionLedger.mockResolvedValueOnce({
+    state: "observed",
+    receipt: { ...receipt!, reason: "unexpected-private-value" },
+  } as never);
+  expect(await f.run(readInput)).toEqual({ state: "not-submitted" });
+  expect(
+    await f.run({
+      action: "series-addition-access-prepare",
+      draftId,
+      enable: true,
+    }),
+  ).toEqual({ state: "stale" });
+  // Confirmed native registration prevents another review, never a second POST.
+  f.reviewBodies.set("/api/v3/series?tvdbId=420", [
+    {
+      id: 81,
+      tvdbId: 420,
+      title: "Fixture series",
+      year: 2031,
+      hasFile: false,
+    },
+  ]);
+  expect(
+    await f.run({ action: "series-addition-prepare", draftId, query }),
+  ).toEqual({ state: "not-submitted" });
+  f.reviewBodies.set("/api/v3/series?tvdbId=420", []);
+  const pending = await f.run({
+    action: "series-addition-prepare",
+    draftId,
+    query,
+  });
+  if (pending.state !== "series-addition-review")
+    throw Error("expected fresh review");
+  const revoke = await f.run({
+    action: "series-addition-access-prepare",
+    draftId,
+    enable: false,
+  });
+  if (revoke.state !== "series-addition-access-preview")
+    throw Error("expected revoke review");
+  expect(
+    await f.run({
+      action: "series-addition-access-confirm",
+      draftId,
+      enable: false,
+      proof: revoke.proof,
+    }),
+  ).toEqual({ state: "series-addition-access-changed", enabled: false });
+  expect(granted).toBe(false);
+  const readCount = f.paths.length;
+  expect(
+    await f.run({
+      action: "series-addition-confirm",
+      draftId,
+      query: { source: draftId, proof: pending.proof },
+    }),
+  ).toEqual({ state: "not-submitted" });
+  expect(await f.run(readInput)).toMatchObject({
+    state: "series-addition-receipt",
+    receipt: { state: "accepted", nativeSeriesId: 81 },
+  });
+  expect(f.paths).toHaveLength(readCount);
+  expect(dispatch).toHaveBeenCalledTimes(1);
 });

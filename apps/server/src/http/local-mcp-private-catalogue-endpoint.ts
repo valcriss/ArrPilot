@@ -1,4 +1,12 @@
 import {
+  privateSonarrSeriesPreparationInput,
+  privateSonarrSeriesPreparationOutput,
+} from "../application/private-sonarr-series-preparation.js";
+import {
+  privateSonarrLookupInput,
+  privateSonarrLookupOutput,
+} from "../application/private-sonarr-title-lookup.js";
+import {
   movieAdditionPrepareQuery,
   movieAdditionConfirmQuery,
   movieAdditionReceiptQuery,
@@ -6,6 +14,14 @@ import {
   movieAdditionExecutionOutput,
   movieAdditionReceiptOutput,
 } from "../application/active-movie-addition-execution.js";
+import {
+  seriesAdditionPrepareQuery,
+  seriesAdditionConfirmQuery,
+  seriesAdditionReceiptQuery,
+  seriesAdditionReviewOutput,
+  seriesAdditionExecutionOutput,
+  seriesAdditionReceiptOutput,
+} from "../application/active-series-addition-execution.js";
 import {
   privateRadarrMoviePreparationInput,
   privateRadarrMoviePreparationOutput,
@@ -300,11 +316,17 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readMediaEvidence?: ReadMediaEvidence;
   readReleases?: ReadReleases;
   readRadarrLookup?: PrivateCatalogue["readRadarrLookup"];
+  readSonarrLookup?: PrivateCatalogue["readSonarrLookup"];
   readRadarrMoviePreparation?: PrivateCatalogue["readRadarrMoviePreparation"];
+  readSonarrSeriesPreparation?: PrivateCatalogue["readSonarrSeriesPreparation"];
   prepareMovieAddition?: PrivateCatalogue["prepareMovieAddition"];
   executeMovieAddition?: PrivateCatalogue["executeMovieAddition"];
   readMovieAdditionReceipt?: PrivateCatalogue["readMovieAdditionReceipt"];
   reconcileMovieAdditionReceipt?: PrivateCatalogue["reconcileMovieAdditionReceipt"];
+  prepareSeriesAddition?: PrivateCatalogue["prepareSeriesAddition"];
+  executeSeriesAddition?: PrivateCatalogue["executeSeriesAddition"];
+  readSeriesAdditionReceipt?: PrivateCatalogue["readSeriesAdditionReceipt"];
+  reconcileSeriesAdditionReceipt?: PrivateCatalogue["reconcileSeriesAdditionReceipt"];
   readQueuePair?: ReadQueuePair;
   readPersonalPreference?: ReturnType<
     typeof createLocalMcpPersonalPreferenceReader
@@ -1895,6 +1917,12 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         authInfo.scopes.includes("library:read") &&
         authInfo.scopes.includes("media:search") &&
         authInfo.scopes.includes("media:add");
+      const seriesAdd =
+        !!authInfo &&
+        authInfo.scopes.length === 3 &&
+        authInfo.scopes.includes("library:read") &&
+        authInfo.scopes.includes("media:search") &&
+        authInfo.scopes.includes("series:add");
 
       if (
         lookup &&
@@ -1929,6 +1957,60 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               /* redacted */
             }
             const checked = privateRadarrLookupOutput.safeParse(result);
+            if (
+              !checked.success ||
+              checked.data.source !== input.source ||
+              signal.aborted
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Metadata lookup not authorized or unavailable.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(checked.data) }],
+              structuredContent: checked.data,
+            };
+          },
+        );
+      const sonarrLookup = options.readSonarrLookup;
+      if (
+        sonarrLookup &&
+        authInfo &&
+        (authInfo.scopes.length === 2 || seriesAdd) &&
+        authInfo.scopes.includes("media:search") &&
+        authInfo.scopes.includes("library:read")
+      )
+        server.registerTool(
+          "search_local_sonarr_titles",
+          {
+            description:
+              "Explicit on-demand metadata lookup for new series titles through one approved active Sonarr source. Sonarr may contact its metadata provider; use only for a user-requested lookup. Title with optional year or exact TVDB/IMDb identity. No release search, addition, monitoring change or download. Results are reported provider metadata, known seasons and reported series type/status; local registration is not checked. An empty result does not prove global absence. Requires separate media:search consent.",
+            inputSchema: privateSonarrLookupInput,
+            outputSchema: privateSonarrLookupOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(12000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: unknown = null;
+            try {
+              if (!signal.aborted)
+                result = await sonarrLookup(authInfo, input, signal);
+            } catch {
+              /* redacted */
+            }
+            const checked = privateSonarrLookupOutput.safeParse(result);
             if (
               !checked.success ||
               checked.data.source !== input.source ||
@@ -1997,6 +2079,63 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                   {
                     type: "text",
                     text: "Movie preparation not authorized or unavailable.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(checked.data) }],
+              structuredContent: checked.data,
+            };
+          },
+        );
+      const seriesPreparation = options.readSonarrSeriesPreparation;
+      if (
+        seriesPreparation &&
+        sonarrLookup &&
+        authInfo &&
+        (authInfo.scopes.length === 2 || seriesAdd) &&
+        authInfo.scopes.includes("media:search") &&
+        authInfo.scopes.includes("library:read")
+      )
+        server.registerTool(
+          "prepare_series_addition",
+          {
+            description:
+              "Consultative preparation for one exact TVDB series on an approved active Sonarr source. Read registration first, then metadata and live quality profile/root/tag references only if absent. Choose concrete season numbers, specials and independent future-season policy, series type, season folder and search mode. Individual episode plans and unsafe/unknown metadata are blocked; no addition, monitoring change, approval or search is issued.",
+            inputSchema: privateSonarrSeriesPreparationInput,
+            outputSchema: privateSonarrSeriesPreparationOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(25000),
+              ctx.mcpReq.signal,
+            ]);
+            let output: unknown = null;
+            try {
+              if (!signal.aborted)
+                output = await seriesPreparation(authInfo, input, signal);
+            } catch {
+              /* redacted */
+            }
+            const checked =
+              privateSonarrSeriesPreparationOutput.safeParse(output);
+            if (
+              !checked.success ||
+              checked.data.source !== input.source ||
+              checked.data.tvdbId !== input.tvdbId ||
+              signal.aborted
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Series preparation not authorized or unavailable.",
                   },
                 ],
               };
@@ -2187,6 +2326,191 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       }
+      if (
+        seriesAdd &&
+        authInfo &&
+        options.prepareSeriesAddition &&
+        options.executeSeriesAddition &&
+        options.readSeriesAdditionReceipt &&
+        options.reconcileSeriesAdditionReceipt
+      ) {
+        const auth = authInfo;
+        server.registerTool(
+          "review_series_addition",
+          {
+            description:
+              "Request a short-lived review for one exact selected TVDB series and explicit profileId, folderId, tagIds, seriesType, seasonFolder, mode unmonitored, seasonSelection {kind:none}, includeSpecials false and futureSeasons false. Requires separate series:add consent and active source grant. Sonarr may consult external metadata. Shows exact settings and opaque proof. It makes no persistent command or native write. Present the complete result and obtain the user's explicit confirmation before calling add_series with the proof. A prior consultative prepare_series_addition response does not approve an addition.",
+            inputSchema: seriesAdditionPrepareQuery,
+            outputSchema: seriesAdditionReviewOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = seriesAdditionReviewOutput.safeParse(
+              await options.prepareSeriesAddition!(auth, input, signal),
+            );
+            if (
+              !r.success ||
+              signal.aborted ||
+              r.data.state !== "series-addition-review" ||
+              r.data.source !== input.source ||
+              r.data.tvdbId !== input.tvdbId
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Addition review unavailable or not authorized.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(r.data) }],
+              structuredContent: r.data,
+            };
+          },
+        );
+        server.registerTool(
+          "add_series",
+          {
+            description:
+              "ONLY after the user explicitly confirms this exact review, submit the unchanged source and one-use proof returned by review_series_addition. Registers only an explicitly unmonitored series in the selected Sonarr source, without initial search or monitored future seasons. Monitored or partial plans are refused, never downgraded. Fresh binding, exact TVDB duplicate and current settings are checked again. A previously confirmed or ambiguous outcome is not automatically retried. A registered series is not proof of episode state, download or import. No implicit profile changes, deletion or alternative source.",
+            inputSchema: seriesAdditionConfirmQuery,
+            outputSchema: seriesAdditionExecutionOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(70000),
+            ]);
+            const r = seriesAdditionExecutionOutput.safeParse(
+              await options.executeSeriesAddition!(auth, input, signal),
+            );
+            if (
+              !r.success ||
+              signal.aborted ||
+              (r.data.state === "journal-result" &&
+                "receipt" in r.data.result &&
+                (r.data.result.receipt.source !== input.source ||
+                  r.data.result.receipt.operationId !== input.proof))
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Addition outcome unconfirmed. Read receipt; never retry automatically.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(r.data) }],
+              structuredContent: r.data,
+            };
+          },
+        );
+        server.registerTool(
+          "get_series_addition_receipt",
+          {
+            description:
+              "Read the owner-only recorded receipt for the exact source and operation ID (the review proof). Does not contact Sonarr or resend a command. An unavailable receipt does not prove absence; unknown may require reconciliation. Download is not verified.",
+            inputSchema: seriesAdditionReceiptQuery,
+            outputSchema: seriesAdditionReceiptOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(10000),
+            ]);
+            const r = seriesAdditionReceiptOutput.safeParse(
+              await options.readSeriesAdditionReceipt!(auth, input, signal),
+            );
+            if (
+              !r.success ||
+              signal.aborted ||
+              r.data.state !== "series-addition-receipt" ||
+              r.data.receipt.operationId !== input.operationId ||
+              r.data.receipt.source !== input.source
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Receipt not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(r.data) }],
+              structuredContent: r.data,
+            };
+          },
+        );
+        server.registerTool(
+          "reconcile_series_addition_receipt",
+          {
+            description:
+              "Explicitly observe one prior owner receipt with unknown outcome under its original active source. Reads exactly the current Sonarr registration, never resends an addition or contacts a metadata provider. A unique positive registration updates only the local receipt; it does not establish causality, episode monitoring, search, download or import. Absence, conflict or unavailable data leave the unknown receipt unchanged. Requires live series:add consent; after revocation use the Web receipt lookup.",
+            inputSchema: seriesAdditionReceiptQuery,
+            outputSchema: seriesAdditionReceiptOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(15000),
+            ]);
+            const r = seriesAdditionReceiptOutput.safeParse(
+              await options.reconcileSeriesAdditionReceipt!(
+                auth,
+                input,
+                signal,
+              ),
+            );
+            if (
+              !r.success ||
+              signal.aborted ||
+              r.data.state !== "series-addition-receipt" ||
+              r.data.receipt.operationId !== input.operationId ||
+              r.data.receipt.source !== input.source ||
+              r.data.receipt.state !== "registration-observed"
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Registration not verified; receipt unchanged or unavailable. Never retry the addition.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(r.data) }],
+              structuredContent: r.data,
+            };
+          },
+        );
+      }
       const readReleases = options.readReleases;
       if (readReleases)
         server.registerTool(
@@ -2248,7 +2572,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       resourceName: "ArrPilot private catalogue",
       enablePreferences: options.readPersonalPreference !== undefined,
       enableSupervision: options.readSystemHealth !== undefined,
-      enableMediaSearch: options.readRadarrLookup !== undefined,
+      enableMediaSearch:
+        options.readRadarrLookup !== undefined ||
+        options.readSonarrLookup !== undefined,
       enableMediaAdd:
         options.prepareMovieAddition !== undefined &&
         options.executeMovieAddition !== undefined &&

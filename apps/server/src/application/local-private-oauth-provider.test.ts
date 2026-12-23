@@ -436,3 +436,128 @@ test("movie addition requires exact independent search and add scope and matchin
   tokenScope = "library:read media:search";
   expect(await reader(token)).toBeNull();
 });
+
+test("series addition requires exact independent search and add scope and matching consent flags", async () => {
+  const scope = "library:read media:search series:add";
+  expect(
+    parsePrivateOAuthScope(
+      scope,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+    ),
+  ).toBeNull();
+  expect(
+    parsePrivateOAuthScope(
+      scope,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+    ),
+  ).toBeNull();
+  expect(
+    parsePrivateOAuthScope(
+      "series:add media:search library:read",
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+    ),
+  ).toBe(scope);
+  for (const invalid of [
+    "library:read series:add",
+    scope + " series:add",
+    scope + " downloads:write",
+    scope + " supervision:read",
+    scope + " media:add",
+  ])
+    expect(
+      parsePrivateOAuthScope(invalid, true, true, true, true, true, true, true),
+    ).toBeNull();
+  const resource = new URL("http://127.0.0.1:30801/mcp");
+  let movieAdd = false,
+    seriesAdd = true,
+    mediaSearch = true,
+    tokenScope = scope;
+  const reader = createLocalPrivateOAuthTokenReader({
+    resource,
+    clientId: "sdk",
+    enableMediaSearch: true,
+    enableSeriesAdd: true,
+    enableMediaAdd: true,
+    now: () => 1000,
+    findToken: async () => ({
+      isValid: true,
+      clientId: "sdk",
+      accountId: "owner",
+      aud: resource.href,
+      exp: 200,
+      scope: tokenScope,
+      grantId: "grant",
+    }),
+    readConsent: async () => ({
+      id: "grant",
+      accountId: "owner",
+      clientId: "sdk",
+      ...(mediaSearch ? { mediaSearch: true as const } : {}),
+      ...(seriesAdd ? { seriesAdd: true as const } : {}),
+      ...(movieAdd ? { mediaAdd: true as const } : {}),
+    }),
+  });
+  const token = "abcdefghijklmnop123";
+  expect(await reader(token)).toMatchObject({ scopes: scope.split(" ") });
+  movieAdd = true;
+  expect(await reader(token)).toBeNull();
+  movieAdd = false;
+  seriesAdd = false;
+  expect(await reader(token)).toBeNull();
+  seriesAdd = true;
+  mediaSearch = false;
+  expect(await reader(token)).toBeNull();
+  mediaSearch = true;
+  tokenScope = "library:read media:search";
+  expect(await reader(token)).toBeNull();
+});
+
+test("resource server advertises the independent series scope only when metadata and series capability are both enabled", async () => {
+  const options = {
+    issuer,
+    resource,
+    clientId,
+    redirectUri,
+    isKnownAccount: async () => true,
+    invalidResource: () => Error("invalid"),
+  };
+  for (const [search, series, expected] of [
+    [false, true, "library:read"],
+    [true, false, "library:read media:search"],
+    [true, true, "library:read media:search series:add"],
+  ] as const) {
+    const provider = createLocalPrivateOAuthProviderConfig({
+      ...options,
+      enableMediaSearch: search,
+      enableSeriesAdd: series,
+    });
+    try {
+      expect(
+        await provider.configuration.features.resourceIndicators.getResourceServerInfo(
+          null,
+          resource.href,
+        ),
+      ).toMatchObject({ scope: expected });
+    } finally {
+      provider.close();
+    }
+  }
+});

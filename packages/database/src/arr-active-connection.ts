@@ -498,7 +498,8 @@ function migrationReview(db: DatabaseSync): CommandMigrationReview | null {
   if (gate.hold_reason !== "migration-review" || witness) return null;
   const history =
     db.prepare("SELECT 1 FROM arr_command_intents LIMIT 1").get() ||
-    db.prepare("SELECT 1 FROM arr_movie_addition_intents LIMIT 1").get();
+    db.prepare("SELECT 1 FROM arr_movie_addition_intents LIMIT 1").get() ||
+    db.prepare("SELECT 1 FROM arr_series_addition_intents LIMIT 1").get();
   return {
     state: "migration-review",
     canConfirmEmptyMigration: !history,
@@ -554,7 +555,7 @@ export function confirmEmptyCommandMigrationReviewUnderLease(
     ).run(actor, now);
     const changed = db
       .prepare(
-        "UPDATE arr_command_ledger_state SET write_hold=0,hold_reason='fresh' WHERE id=1 AND write_hold=1 AND hold_reason='migration-review' AND NOT EXISTS(SELECT 1 FROM arr_command_intents) AND NOT EXISTS(SELECT 1 FROM arr_movie_addition_intents)",
+        "UPDATE arr_command_ledger_state SET write_hold=0,hold_reason='fresh' WHERE id=1 AND write_hold=1 AND hold_reason='migration-review' AND NOT EXISTS(SELECT 1 FROM arr_command_intents) AND NOT EXISTS(SELECT 1 FROM arr_movie_addition_intents) AND NOT EXISTS(SELECT 1 FROM arr_series_addition_intents)",
       )
       .run();
     if (changed.changes !== 1) throw Error("ARR_COMMAND_MIGRATION_REVIEW_CAS");
@@ -1002,10 +1003,11 @@ export function listActiveArrSourcesUnderLease(
     db
       .prepare(
         `
-      SELECT i.id,i.kind,i.name,c.version,g.level,r.key AS role,t.write_epoch AS writeEpoch,a.write_epoch AS movieAdditionEpoch FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id
+      SELECT i.id,i.kind,i.name,c.version,g.level,r.key AS role,t.write_epoch AS writeEpoch,a.write_epoch AS movieAdditionEpoch,sa.write_epoch AS seriesAdditionEpoch FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id
       JOIN arr_instance_grants g ON g.instance_id=i.id JOIN user_accounts u ON u.id=g.user_id JOIN roles r ON r.key=u.role_key
       LEFT JOIN arr_targeted_search_grants t ON t.instance_id=i.id AND t.user_id=u.id AND t.activation_id=c.activation_id
       LEFT JOIN arr_movie_addition_grants a ON a.instance_id=i.id AND a.user_id=u.id AND a.activation_id=c.activation_id
+      LEFT JOIN arr_series_addition_grants sa ON sa.instance_id=i.id AND sa.user_id=u.id AND sa.activation_id=c.activation_id
       WHERE i.is_enabled=1 AND u.id=? AND u.is_active=1 AND r.is_builtin=1
       AND r.key IN ('administrator','user','observer') AND g.level IN ('read','write')
       AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id)
@@ -1028,6 +1030,12 @@ export function listActiveArrSourcesUnderLease(
                 typeof r.movieAdditionEpoch === "string" &&
                 epochPattern.test(r.movieAdditionEpoch)
                   ? { movieAdditionEnabled: true as const }
+                  : {}),
+                ...(r.kind === "sonarr" &&
+                r.role === "administrator" &&
+                typeof r.seriesAdditionEpoch === "string" &&
+                epochPattern.test(r.seriesAdditionEpoch)
+                  ? { seriesAdditionEnabled: true as const }
                   : {}),
                 state:
                   r.level === "write" &&
@@ -1154,6 +1162,126 @@ export function readActiveMovieAdditionMaterialUnderLease(
         return Object.freeze({
           id,
           kind: "radarr",
+          baseUrl: row.baseUrl,
+          revision: stamp,
+          activationId: row.activationId,
+          writeEpoch: row.writeEpoch,
+        });
+      } finally {
+        if (!handed) key.fill(0);
+      }
+    });
+  } catch (e) {
+    (handed as Buffer | null)?.fill(0);
+    throw e;
+  }
+}
+
+export type ActiveSeriesAdditionBinding = Readonly<{
+  id: string;
+  kind: "sonarr";
+  baseUrl: string;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+}>;
+/** Internal capability distinct from targeted search. Only an exact current
+ * admin session, separate series addition grant and pinned live connection can
+ * obtain the material. The raw key is returned only to an admitted adapter. */
+export function readActiveSeriesAdditionMaterialUnderLease(
+  canonical: string,
+  actor: string,
+  id: string,
+  url: string,
+  address: string,
+  keyDigest: Uint8Array,
+  sessionDigest: Uint8Array,
+  open: Open,
+  revision?: string,
+  expectedActivation?: string,
+  expectedEpoch?: string,
+): ActiveSeriesAdditionBinding | Buffer | null {
+  if (
+    typeof actor !== "string" ||
+    !idPattern.test(id) ||
+    !isIP(address) ||
+    !(keyDigest instanceof Uint8Array) ||
+    keyDigest.length !== 32 ||
+    !(sessionDigest instanceof Uint8Array) ||
+    sessionDigest.length !== 32 ||
+    typeof open !== "function" ||
+    (revision !== undefined &&
+      (!revisionPattern.test(revision) ||
+        typeof expectedActivation !== "string" ||
+        !epochPattern.test(expectedActivation) ||
+        typeof expectedEpoch !== "string" ||
+        !epochPattern.test(expectedEpoch)))
+  )
+    return null;
+  let handed: Buffer | null = null;
+  try {
+    return read(canonical, (db) => {
+      if (
+        !signedInAdministrator(db, actor, sessionDigest, Date.now()) ||
+        db
+          .prepare("SELECT write_hold FROM arr_command_ledger_state WHERE id=1")
+          .get()?.write_hold !== 0
+      )
+        return null;
+      const row = db
+        .prepare(
+          `SELECT i.kind,c.base_url AS baseUrl,c.api_key_envelope AS envelope,c.activated_at_ms AS activated,c.version,c.activation_id AS activationId,a.write_epoch AS writeEpoch FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id JOIN arr_instance_grants g ON g.instance_id=i.id AND g.user_id=? JOIN arr_series_addition_grants a ON a.user_id=g.user_id AND a.instance_id=g.instance_id AND a.activation_id=c.activation_id WHERE i.id=? AND i.kind='sonarr' AND c.version='4.0.20.3014' AND i.is_enabled=1 AND c.base_url=? AND c.address=? AND g.level IN ('read','write') AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id) LIMIT 1`,
+        )
+        .get(actor, id, url, address);
+      if (
+        !row ||
+        row.kind !== "sonarr" ||
+        typeof row.baseUrl !== "string" ||
+        typeof row.envelope !== "string" ||
+        typeof row.activationId !== "string" ||
+        !epochPattern.test(row.activationId) ||
+        typeof row.writeEpoch !== "string" ||
+        !epochPattern.test(row.writeEpoch)
+      )
+        return null;
+      const stamp = hash([
+        id,
+        row.kind,
+        row.baseUrl,
+        row.envelope,
+        address,
+        String(row.activated),
+        row.version,
+        row.activationId,
+      ]);
+      if (
+        revision !== undefined &&
+        (stamp !== revision ||
+          row.activationId !== expectedActivation ||
+          row.writeEpoch !== expectedEpoch)
+      )
+        return null;
+      const key = open(row.envelope, {
+        purpose: "arr-api-key",
+        ownerId: "arrpilot-instance",
+        recordId: id,
+      });
+      if (!key) return null;
+      try {
+        if (
+          key.length < 1 ||
+          key.length > 256 ||
+          !key.every((b) => b >= 33 && b <= 126) ||
+          !timingSafeEqual(createHash("sha256").update(key).digest(), keyDigest)
+        )
+          return null;
+        if (revision !== undefined) {
+          handed = key;
+          return key;
+        }
+        return Object.freeze({
+          id,
+          kind: "sonarr",
           baseUrl: row.baseUrl,
           revision: stamp,
           activationId: row.activationId,

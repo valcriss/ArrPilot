@@ -405,13 +405,17 @@ export default {
   privateTargetedSearchConsent:
     "Autoriser le client MCP à lancer une recherche ciblée ou un lot limité à 25 éléments, explicitement confirmé sur une source autorisée. Arr peut ensuite télécharger.",
   privateMediaSearchNote:
-    "Recherche de métadonnées et prévisualisation consultative d’ajout via une source Radarr active. Radarr peut consulter son fournisseur externe ; aucune recherche de release, aucun ajout, aucune autorisation ni téléchargement.",
+    "Recherche de métadonnées de films ou séries via les sources Radarr/Sonarr actives sélectionnées ; aperçu consultatif des ajouts de films Radarr. Arr peut consulter son fournisseur externe ; aucune recherche de release, aucun ajout, aucune autorisation ni téléchargement.",
   privateMediaSearchConsent:
     "J’autorise la recherche de métadonnées et les prévisualisations consultatives via les sources sélectionnées.",
   privateMediaAddNote:
     "Le client MCP peut demander un ajout de film Radarr après confirmation explicite de chaque sélection ; les modes surveillés peuvent entraîner des téléchargements futurs. Aucun droit de suppression ou modification implicite.",
   privateMediaAddConsent:
     "J’autorise les ajouts de films explicitement confirmés via les sources sélectionnées.",
+  privateSeriesAddNote:
+    "Le client MCP peut demander l’inscription Sonarr d’une série explicitement non surveillée, sans recherche et sans suivi des saisons initiales ou futures. Chaque ajout exige une confirmation distincte. Aucun droit de modifier ou de supprimer.",
+  privateSeriesAddConsent:
+    "J’autorise uniquement les ajouts confirmés de séries non surveillées via les sources Sonarr sélectionnées.",
   privateSupervisionNote:
     "Cette autorisation distincte donne accès aux agrégats de supervision globale ArrPilot (processus, base et compteurs administratifs), sans secrets ni modification.",
   privateSupervisionConsent:

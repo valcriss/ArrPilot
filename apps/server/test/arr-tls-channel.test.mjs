@@ -494,7 +494,13 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
       for (const work of cleanup.reverse()) await work();
     }
   });
-  const f = await localPreviewFixture({ after: (work) => cleanup.push(work) });
+  // This long fixture-only scenario exercises many sequential Web/MCP calls.
+  // Use a realistic five-minute pre-existing Web session instead of a one-minute
+  // fixture session; production session TTLs and expiry tests remain unchanged.
+  const f = await localPreviewFixture(
+    { after: (work) => cleanup.push(work) },
+    { previousSessionLifetimeMs: 300_000 },
+  );
   const vault = await loadExternalSecretEnvelope(f.env, "installation-v1", {
     privateFile: true,
   });
@@ -641,6 +647,9 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     ]),
     redirectUri,
     scope: "library:read",
+    // Synthetic OAuth authority only: the long TLS test keeps its initial
+    // tokens to verify permission separation over many sequential scenarios.
+    tokenLifetimeSeconds: 240,
   });
   const pending = createLocalFixtureConsentRequests({ readScope: scoped });
   const consents = createLocalFixtureOAuthGrants(scoped);

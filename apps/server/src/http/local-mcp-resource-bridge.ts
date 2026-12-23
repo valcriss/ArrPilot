@@ -95,32 +95,48 @@ export async function serveLocalMcpResource(
         signal: signal.signal,
       }),
       (auth) => {
-        // Only a fully authenticated direct local media:add tool call may
-        // outlive the default eight-second idle socket deadline. The body
-        // was already bounded; native execution has its own 70s deadline.
+        // A bounded timeout relaxation is available only after exact bearer
+        // authentication, on the admitted direct loopback RPC and tool.
         if (
           transport !== "direct-loopback" ||
           method !== "POST" ||
           path !== "/mcp" ||
-          !payload ||
-          [...auth.scopes].sort().join(" ") !==
-            "library:read media:add media:search"
+          !payload
         )
           return;
+        const scope = [...auth.scopes].sort().join(" ");
+        const mediaAdd = scope === "library:read media:add media:search";
+        const mediaSearch = scope === "library:read media:search";
+        const seriesAdd = scope === "library:read media:search series:add";
+        if (!mediaAdd && !mediaSearch && !seriesAdd) return;
         try {
           const message = JSON.parse(Buffer.from(payload).toString("utf8"));
+          if (message?.method !== "tools/call") return;
+          const name = message.params?.name;
           if (
-            message?.method === "tools/call" &&
-            ["review_movie_addition", "add_movie"].includes(
-              message.params?.name,
-            )
+            (mediaAdd &&
+              ["review_movie_addition", "add_movie"].includes(name)) ||
+            (seriesAdd &&
+              ["review_series_addition", "add_series"].includes(name))
           )
             response.setTimeout(75000);
           else if (
-            message?.method === "tools/call" &&
-            message.params?.name === "reconcile_movie_addition_receipt"
+            (mediaAdd && name === "reconcile_movie_addition_receipt") ||
+            (seriesAdd && name === "reconcile_series_addition_receipt")
           )
             response.setTimeout(20000);
+          else if (
+            ((mediaSearch || seriesAdd) &&
+              name === "prepare_series_addition") ||
+            name === "prepare_movie_addition"
+          )
+            response.setTimeout(30000);
+          else if (
+            name === "search_local_radarr_titles" ||
+            ((mediaSearch || seriesAdd) &&
+              name === "search_local_sonarr_titles")
+          )
+            response.setTimeout(15000);
         } catch {
           /* Invalid JSON retains the default idle deadline. */
         }

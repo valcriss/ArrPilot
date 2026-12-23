@@ -24,6 +24,34 @@ export type MovieAdditionReceipt = {
   searchRequested: boolean;
   download: "not-verified";
 };
+export type ActiveSeriesAdditionBinding = Readonly<{
+  id: string;
+  kind: "sonarr";
+  baseUrl: string;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+}>;
+export type SeriesAdditionReceipt = {
+  operationId: string;
+  source: string | null;
+  tvdbId: number;
+  state:
+    | "reserved"
+    | "dispatching"
+    | "accepted"
+    | "outcome-unknown"
+    | "registration-observed"
+    | "refused";
+  reason: string;
+  nativeSeriesId: number | null;
+  createdAtMs: number;
+  updatedAtMs: number;
+  monitoring: "series-reported-unmonitored" | "not-verified";
+  episodes: "not-verified";
+  searchRequested: false;
+  download: "not-verified";
+};
 type PrivateMonitoringSuspension = {
   state: "suspended";
   reason: "restored" | "operator";
@@ -102,6 +130,7 @@ export type ActiveArrSource = Readonly<{
   version: string;
   state: "active-read-only" | "active-targeted-search";
   movieAdditionEnabled?: true;
+  seriesAdditionEnabled?: true;
 }>;
 export type PrivateArrDraftBinding = Readonly<{
   id: string;
@@ -450,6 +479,33 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         ) => Buffer | null,
       ) => Promise<ActiveMovieAdditionBinding | null>;
       readonly readActiveMovieAdditionKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
+      readonly readActiveSeriesAdditionBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveSeriesAdditionBinding | null>;
+      readonly readActiveSeriesAdditionKey: (
         actor: unknown,
         id: unknown,
         url: unknown,
@@ -891,6 +947,56 @@ export function acquireStartupDatabase(databasePath: string): Promise<
             receipt: MovieAdditionReceipt;
           }
         | { state: "claimed"; claimId: string; receipt: MovieAdditionReceipt }
+      >;
+      readonly runArrSeriesAdditionLedger: (
+        actor: unknown,
+        action:
+          | "access"
+          | "grant"
+          | "revoke"
+          | "reserve"
+          | "claim"
+          | "admit"
+          | "settle"
+          | "read"
+          | "reconcile"
+          | "reconcile-check",
+        value: unknown,
+        token: unknown,
+      ) => Promise<
+        | {
+            state: "reconcile-ready";
+            tvdbId: number;
+            activationId: string;
+            revision: string;
+          }
+        | {
+            state: "access";
+            enabled: boolean;
+            activationId: string;
+            revision: string;
+            writeEpoch: string | null;
+            writeHeld: boolean;
+          }
+        | {
+            state:
+              | "invalid"
+              | "unavailable"
+              | "denied"
+              | "conflict"
+              | "revoked"
+              | "admitted";
+          }
+        | {
+            state: "granted" | "replayed";
+            activationId: string;
+            writeEpoch: string;
+          }
+        | {
+            state: "reserved" | "replayed" | "recorded" | "observed";
+            receipt: SeriesAdditionReceipt;
+          }
+        | { state: "claimed"; claimId: string; receipt: SeriesAdditionReceipt }
       >;
       /** Read-only snapshot for an already authenticated subject. */
       readonly readArrReadScope: (

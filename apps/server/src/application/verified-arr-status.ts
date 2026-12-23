@@ -1,3 +1,14 @@
+import {
+  seriesAdditionIntent,
+  bindSeriesAdditionEvidence,
+  type SeriesAdditionEvidence,
+} from "./sonarr-addition-contract.js";
+import {
+  privateSonarrSeriesPreparationInput,
+  projectSonarrSeriesPreparation,
+  readExactSonarrRegistration,
+  readSonarrPreparationReferences,
+} from "./private-sonarr-series-preparation.js";
 import { createHash } from "node:crypto";
 import {
   movieAdditionIntent,
@@ -10,6 +21,14 @@ import {
   readExactRadarrRegistration,
   readRadarrPreparationReferences,
 } from "./private-radarr-movie-preparation.js";
+import {
+  privateSonarrLookupInput,
+  privateSonarrLookupPath,
+  projectPrivateSonarrLookup,
+  maxPrivateSonarrLookupBytes,
+  privateSonarrLookupTimeoutMs,
+  privateSonarrLookupVersion,
+} from "./private-sonarr-title-lookup.js";
 import {
   privateRadarrLookupInput,
   privateRadarrLookupPath,
@@ -232,8 +251,10 @@ type ArrReadPath =
   | "/api/v3/series"
   | "/api/v3/movie"
   | `/api/v3/movie?tmdbId=${number}`
+  | `/api/v3/series?tvdbId=${number}`
   | "/api/v3/tag"
   | `/api/v3/movie/lookup?${string}`
+  | `/api/v3/series/lookup?${string}`
   | `/api/v3/episode?seriesId=${number}`
   | `/api/v3/episode?seriesId=${number}&includeEpisodeFile=true`
   | `/api/v3/calendar?${string}`
@@ -260,9 +281,12 @@ function createVerifiedRead<T>(
     signal: AbortSignal,
   ) => Promise<T>,
 ) {
-  const metadataLookup = endpoint.startsWith("/api/v3/movie/lookup?");
-  const moviePreparation =
-    endpoint.startsWith("/api/v3/movie?tmdbId=") || endpoint === "/api/v3/tag";
+  const movieLookup = endpoint.startsWith("/api/v3/movie/lookup?");
+  const seriesLookup = endpoint.startsWith("/api/v3/series/lookup?");
+  const metadataLookup = movieLookup || seriesLookup;
+  const moviePreparation = endpoint.startsWith("/api/v3/movie?tmdbId=");
+  const seriesPreparation = endpoint.startsWith("/api/v3/series?tvdbId=");
+  const tagsPreparation = endpoint === "/api/v3/tag";
   const releaseSearch =
     /^\/api\/v3\/release\?(?:movieId|episodeId)=[1-9][0-9]{0,9}$/u.test(
       endpoint,
@@ -289,11 +313,16 @@ function createVerifiedRead<T>(
         (releaseSearch ||
           metadataLookup ||
           moviePreparation ||
+          seriesPreparation ||
+          tagsPreparation ||
           endpoint === "/api/v3/update") &&
         !permission
       )
         return { state: "read-denied" };
-      if ((metadataLookup || moviePreparation) && kind !== "Radarr")
+      if (
+        ((movieLookup || moviePreparation) && kind !== "Radarr") ||
+        ((seriesLookup || seriesPreparation) && kind !== "Sonarr")
+      )
         return { state: "read-denied" };
       if (
         streamMovies &&
@@ -964,6 +993,34 @@ export function createVerifiedPrivateReleaseTargetReader(options: Options) {
 }
 /** Explicit metadata lookup only, not a local catalogue or release query.
  * First verify the actual service and pinned native contract. */
+export function createVerifiedPrivateSonarrLookupReader(options: Options) {
+  return async (input: Input, permit: ReadAdmission, raw: unknown) => {
+    const query = privateSonarrLookupInput.safeParse(raw),
+      path = privateSonarrLookupPath(raw);
+    if (
+      !permit ||
+      !query.success ||
+      !path ||
+      input.kind !== "Sonarr" ||
+      query.data.source !== input.instanceId
+    )
+      return null;
+    const status = await createVerifiedArrStatus(options)(input, permit);
+    if (status.state !== "reachable") return null;
+    if (status.version !== privateSonarrLookupVersion)
+      return { state: "incompatible" as const, source: input.instanceId };
+    const result = await createVerifiedRead(
+      { ...options, timeoutMs: privateSonarrLookupTimeoutMs },
+      path,
+      (_kind, body) => ({
+        state: "lookup-result" as const,
+        result: projectPrivateSonarrLookup(query.data, body),
+      }),
+      maxPrivateSonarrLookupBytes,
+    )(input, permit);
+    return result.state === "lookup-result" ? result.result : null;
+  };
+}
 export function createVerifiedPrivateRadarrLookupReader(options: Options) {
   return async (input: Input, permit: ReadAdmission, raw: unknown) => {
     const query = privateRadarrLookupInput.safeParse(raw),
@@ -1043,6 +1100,100 @@ export function createVerifiedRadarrMovieRegistrationObservation(
 
 /** Exact, consultative new-movie preparation. Get current registration before
  * provider or reference reads; every GET uses the same revocable binding. */
+export function createVerifiedSonarrSeriesPreparationReader(options: Options) {
+  return async (input: Input, permit: ReadAdmission, raw: unknown) => {
+    const parsed = privateSonarrSeriesPreparationInput.safeParse(raw);
+    if (
+      !permit ||
+      !parsed.success ||
+      input.kind !== "Sonarr" ||
+      parsed.data.source !== input.instanceId
+    )
+      return null;
+    const request = parsed.data;
+    const base = { source: request.source, tvdbId: request.tvdbId };
+    const status = await createVerifiedArrStatus(options)(input, permit);
+    if (status.state !== "reachable")
+      return { state: "unavailable" as const, ...base };
+    if (status.version !== privateSonarrLookupVersion)
+      return { state: "incompatible" as const, ...base };
+    const registrationResult = await createVerifiedRead(
+      options,
+      `/api/v3/series?tvdbId=${request.tvdbId}`,
+      (_k, body) => ({
+        state: "series-registration" as const,
+        result: readExactSonarrRegistration(request.tvdbId, body),
+      }),
+      256 * 1024,
+    )(input, permit);
+    if (
+      registrationResult.state !== "series-registration" ||
+      registrationResult.result === null
+    )
+      return { state: "unavailable" as const, ...base };
+    const registration = registrationResult.result;
+    if (registration.state === "existing")
+      return projectSonarrSeriesPreparation(request, registration, null, null);
+    const lookupRequest = {
+      source: request.source,
+      query: { mode: "tvdb" as const, id: request.tvdbId },
+    };
+    const lookupPath = privateSonarrLookupPath(lookupRequest);
+    if (!lookupPath || !(await permit.canContinue())) return null;
+    const meta = await createVerifiedRead(
+      { ...options, timeoutMs: privateSonarrLookupTimeoutMs },
+      lookupPath,
+      (_k, body) => ({
+        state: "lookup-result" as const,
+        result: projectPrivateSonarrLookup(lookupRequest, body),
+      }),
+      maxPrivateSonarrLookupBytes,
+    )(input, permit);
+    if (meta.state !== "lookup-result")
+      return { state: "unavailable" as const, ...base };
+    const preview = projectSonarrSeriesPreparation(
+      request,
+      registration,
+      meta.result,
+      { profiles: [], folders: [], tags: [] },
+    );
+    if (
+      preview === null ||
+      !(
+        preview.state === "choose-settings" ||
+        preview.state === "settings-unavailable"
+      )
+    )
+      return preview;
+    const readBytes = (path: ArrReadPath, limit: number) =>
+      createVerifiedRead(
+        options,
+        path,
+        (_k, body) => ({ state: "reference-bytes" as const, body }),
+        limit,
+      )(input, permit);
+    const profiles = await readBytes("/api/v3/qualityprofile", 256 * 1024);
+    if (profiles.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const folders = await readBytes("/api/v3/rootfolder", maxArrStatusBytes);
+    if (folders.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const tags = await readBytes("/api/v3/tag", 128 * 1024);
+    if (tags.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const refs = readSonarrPreparationReferences(
+      profiles.body,
+      folders.body,
+      tags.body,
+    );
+    return projectSonarrSeriesPreparation(
+      request,
+      registration,
+      meta.result,
+      refs,
+    );
+  };
+}
 export function createVerifiedRadarrMoviePreparationReader(options: Options) {
   return async (input: Input, permit: ReadAdmission, raw: unknown) => {
     const parsed = privateRadarrMoviePreparationInput.safeParse(raw);
@@ -1931,5 +2082,225 @@ export function createVerifiedRadarrMovieAdditionEvidenceReader(
     } catch {
       return null;
     }
+  };
+}
+
+export function createVerifiedSonarrSeriesAdditionEvidenceReader(
+  options: Options,
+) {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    raw: unknown,
+  ): Promise<SeriesAdditionEvidence | null> => {
+    const parsed = seriesAdditionIntent.safeParse(raw);
+    if (
+      !permit ||
+      !parsed.success ||
+      input.kind !== "Sonarr" ||
+      parsed.data.source !== input.instanceId ||
+      parsed.data.selection.mode !== "unmonitored" ||
+      parsed.data.selection.seasonSelection.kind !== "none" ||
+      parsed.data.selection.includeSpecials ||
+      parsed.data.selection.futureSeasons ||
+      !(await permit.canContinue())
+    )
+      return null;
+    const intent = parsed.data;
+    const status = await createVerifiedArrStatus(options)(input, permit);
+    if (
+      status.state !== "reachable" ||
+      status.version !== privateSonarrLookupVersion ||
+      !(await permit.canContinue())
+    )
+      return null;
+    const registration = await createVerifiedRead(
+      options,
+      `/api/v3/series?tvdbId=${intent.tvdbId}`,
+      (_k, body) => ({
+        state: "series-registration" as const,
+        result: readExactSonarrRegistration(intent.tvdbId, body),
+      }),
+      256 * 1024,
+    )(input, permit);
+    if (
+      registration.state !== "series-registration" ||
+      registration.result?.state !== "not-observed" ||
+      !(await permit.canContinue())
+    )
+      return null;
+    const q = {
+        source: intent.source,
+        query: { mode: "tvdb" as const, id: intent.tvdbId },
+      },
+      path = privateSonarrLookupPath(q);
+    if (!path) return null;
+    const meta = await createVerifiedRead(
+      { ...options, timeoutMs: privateSonarrLookupTimeoutMs },
+      path,
+      (_k, body) => ({
+        state: "lookup-result" as const,
+        result: projectPrivateSonarrLookup(q, body),
+      }),
+      maxPrivateSonarrLookupBytes,
+    )(input, permit);
+    if (
+      meta.state !== "lookup-result" ||
+      meta.result?.state !== "observed" ||
+      meta.result.candidates.length !== 1 ||
+      meta.result.conflicting !== 0 ||
+      meta.result.truncated ||
+      !(await permit.canContinue())
+    )
+      return null;
+    const series = meta.result.candidates[0];
+    if (
+      !series ||
+      series.tvdbId !== intent.tvdbId ||
+      series.reportedNativeId !== null ||
+      series.seasons === null
+    )
+      return null;
+    const readBytes = (path: ArrReadPath, limit: number) =>
+      createVerifiedRead(
+        options,
+        path,
+        (_k, body) => ({ state: "reference-bytes" as const, body }),
+        limit,
+      )(input, permit);
+    const profiles = await readBytes("/api/v3/qualityprofile", 256 * 1024);
+    if (profiles.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const folders = await readBytes("/api/v3/rootfolder", maxArrStatusBytes);
+    if (folders.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const tags = await readBytes("/api/v3/tag", 128 * 1024);
+    if (tags.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const refs = readSonarrPreparationReferences(
+      profiles.body,
+      folders.body,
+      tags.body,
+    );
+    if (!refs) return null;
+    const selectedProfile = refs.profiles.find(
+        (r) => r.id === intent.selection.profileId,
+      ),
+      selectedFolder = refs.folders.find(
+        (r) => r.id === intent.selection.folderId,
+      ),
+      selectedTags = refs.tags.filter((r) =>
+        intent.selection.tagIds.includes(r.id),
+      );
+    if (
+      !selectedProfile ||
+      !selectedFolder ||
+      selectedTags.length !== intent.selection.tagIds.length
+    )
+      return null;
+    try {
+      const decode = (b: Uint8Array): unknown =>
+        JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(b));
+      const profileRows = z
+          .array(z.object({ id: z.int().positive() }).passthrough())
+          .max(64)
+          .safeParse(decode(profiles.body)),
+        folderRows = z
+          .array(
+            z.object({
+              id: z.int().positive(),
+              path: z.string().min(1).max(256),
+            }),
+          )
+          .max(64)
+          .safeParse(decode(folders.body));
+      if (!profileRows.success || !folderRows.success) return null;
+      const profile = profileRows.data.filter(
+          (p) => p.id === intent.selection.profileId,
+        ),
+        folder = folderRows.data.filter(
+          (f) => f.id === intent.selection.folderId,
+        );
+      if (
+        profile.length !== 1 ||
+        folder.length !== 1 ||
+        !profile[0] ||
+        !folder[0]
+      )
+        return null;
+      const evidence: SeriesAdditionEvidence = {
+        source: intent.source,
+        activationId: intent.activationId,
+        writeEpoch: intent.writeEpoch,
+        revision: intent.revision,
+        tvdbId: intent.tvdbId,
+        title: series.title,
+        year: series.year,
+        seasons: series.seasons,
+        reportedSeriesType: series.seriesType,
+        profile: {
+          id: selectedProfile.id,
+          label: selectedProfile.label,
+          nativeDigest: createHash("sha256")
+            .update(JSON.stringify(sortedJson(profile[0])))
+            .digest("hex"),
+        },
+        folder: { id: selectedFolder.id, path: folder[0].path },
+        tags: selectedTags,
+        registration: "not-observed",
+      };
+      return bindSeriesAdditionEvidence(intent, evidence)?.qualification ===
+        "unmonitored-only" && (await permit.canContinue())
+        ? evidence
+        : null;
+    } catch {
+      return null;
+    }
+  };
+}
+
+/** Positive-only series receipt reconciliation; no metadata lookup or write. */
+export function createVerifiedSonarrSeriesRegistrationObservation(
+  options: Options,
+) {
+  return async (input: Input, permission: ReadAdmission, raw: unknown) => {
+    const tvdb =
+      privateSonarrSeriesPreparationInput.shape.tvdbId.safeParse(raw);
+    if (
+      !tvdb.success ||
+      !permission ||
+      input.kind !== "Sonarr" ||
+      permission.signal.aborted ||
+      !(await permission.canContinue())
+    )
+      return null;
+    const status = await createVerifiedArrStatus(options)(input, permission);
+    if (
+      status.state !== "reachable" ||
+      status.version !== privateSonarrLookupVersion ||
+      !(await permission.canContinue())
+    )
+      return null;
+    const observation = await createVerifiedRead(
+      options,
+      `/api/v3/series?tvdbId=${tvdb.data}`,
+      (_kind, body) => ({
+        state: "series-registration" as const,
+        result: readExactSonarrRegistration(tvdb.data, body),
+      }),
+      256 * 1024,
+    )(input, permission);
+    if (
+      observation.state !== "series-registration" ||
+      observation.result?.state !== "existing" ||
+      permission.signal.aborted ||
+      !(await permission.canContinue())
+    )
+      return null;
+    return {
+      tvdbId: tvdb.data,
+      nativeSeriesId: observation.result.series.nativeId,
+      observedAtMs: Date.now(),
+    };
   };
 }

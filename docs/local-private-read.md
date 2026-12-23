@@ -656,6 +656,66 @@ recherche ou d’un transfert réellement observé. **Aucun endpoint Web ou MCP
 d’ajout effectif n’est encore exposé, et aucun catalogue d’utilisateur n’a
 été modifié.** Tests transport et journal sur fixtures exclusivement.
 
+### Recherche, préparation et ajout Sonarr confirmé
+
+La recherche explicite et la préparation consultative distinguent le TVDB
+externe d'une série déjà présente. La préparation permet de choisir les
+saisons, les épisodes spéciaux, la surveillance future et les paramètres
+de série. Elle n'autorise jamais une écriture. Les intentions d'ajout
+Sonarr utilisent une autorisation par source et activation séparée de
+l'ajout Radarr et de la recherche ciblée. Le journal TVDB est indépendant.
+
+Le transport d'ajout, accessible uniquement depuis le parcours actif Web/MCP confirmé, n'accepte qu'une
+inscription explicitement non surveillée, toutes les saisons connues à
+`monitored: false`, `monitorNewItems: none`, sans recherche initiale.
+Le contrat correspond à Sonarr 4.0.20.3014. Le code de
+[AddSeriesService](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/Tv/AddSeriesService.cs)
+désactive la surveillance globale pour `Monitor=None`, mais
+[RefreshEpisodeService](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/Tv/RefreshEpisodeService.cs)
+peut surveiller un épisode d'une saison dont les métadonnées manquent. Un
+plan surveillé ou partiel doit donc rester bloqué, et ne doit jamais être
+converti silencieusement en un ajout non surveillé. Le futur parcours de
+surveillance devra prouver les épisodes effectivement concernés après
+l'inscription et obtenir sa confirmation propre.
+
+Avant tout POST, la preuve fraîche lie TVDB, source, activation, révision,
+liste exacte des saisons, qualité, chemin privé et tags. Le journal
+réserve, revendique puis admet une seule tentative après une seconde
+observation. Le transport vérifie la destination TLS, l'identité, les
+droits et la réponse 201 concordante. L'inscription déclarée n'est pas
+une preuve de surveillance effective des épisodes ou de téléchargement.
+Une perte de réponse, révocation, interruption ou restauration bloque le
+rejeu. Une relecture positive peut seulement constater la présence exacte
+de la série. Les tests de ce socle utilisent SQLite et des fixtures HTTPS
+isolées. La [qualification du binaire Sonarr épinglé](https://github.com/valcriss/ArrPilot/actions/runs/51425929978/job/158906131148)
+confirme l'inscription 201, les épisodes initiaux et la future saison non
+surveillés, sans recherche ni transfert. Elle ne qualifie pas les plans
+surveillés, les épisodes individuels ou les autres versions.
+
+Dans le Web, vérifier et autoriser séparément l'ajout de séries sur la source
+Sonarr. Consulter la série TVDB et ses références, choisir **Non surveillé,
+sans recherche**, **Aucune saison**, sans S00 ni surveillance future, puis
+prévisualiser. Demander la confirmation d'ajout, vérifier les réglages
+réaffichés et confirmer explicitement. Les plans surveillés consultatifs
+ne proposent jamais de bouton de confirmation. Un reçu permet la relecture
+sans réessayer la commande ; si l'issue demeure inconnue, vérifier la
+présence exacte sans autre POST.
+
+Le MCP local utilise exclusivement le consentement distinct
+`library:read media:search series:add`. Il ne donne pas les outils Radarr
+du scope `media:add`, ne réutilise pas les autorisations de recherche ou
+téléchargement et ne vaut pas confirmation d'un ajout. Le formulaire de
+consentement demande la source autorisée, la recherche de métadonnées et
+l'ajout de séries non surveillées, chacun explicitement. Outils :
+`review_series_addition` (revue sans écriture), `add_series` (preuve
+opaque à usage unique après confirmation utilisateur),
+`get_series_addition_receipt` (lecture du reçu) et
+`reconcile_series_addition_receipt` (observation positive locale, sans rejeu).
+Une révocation, réactivation de source ou modification de l'époque
+d'autorisation invalide définitivement le consentement correspondant.
+Après révocation, la lecture propriétaire peut encore être faite depuis
+le Web si la session et la source sont autorisées.
+
 ### Aperçu des saisons Sonarr
 
 Dans la fiche d’une série, le filtre **Disponibilité des épisodes**

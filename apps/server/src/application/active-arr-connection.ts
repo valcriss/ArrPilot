@@ -1,4 +1,28 @@
 import {
+  privateSonarrSeriesPreparationInput,
+  privateSonarrSeriesPreparationOutput,
+} from "./private-sonarr-series-preparation.js";
+import {
+  privateSonarrLookupInput,
+  privateSonarrLookupOutput,
+} from "./private-sonarr-title-lookup.js";
+import {
+  createActiveSeriesAdditionExecution,
+  prepareSeriesAdditionWebInput,
+  executeSeriesAdditionWebInput,
+  readSeriesAdditionReceiptWebInput,
+  reconcileSeriesAdditionReceiptWebInput,
+  seriesAdditionReviewOutput,
+  seriesAdditionExecutionOutput,
+  seriesAdditionReceiptOutput,
+} from "./active-series-addition-execution.js";
+import {
+  createActiveSeriesAdditionAccess,
+  statusSeriesAdditionAccessInput,
+  prepareSeriesAdditionAccessInput,
+  confirmSeriesAdditionAccessInput,
+} from "./active-series-addition-access.js";
+import {
   createActiveMovieAdditionExecution,
   prepareMovieAdditionWebInput,
   executeMovieAdditionWebInput,
@@ -235,6 +259,13 @@ export const activeArrInput = z.discriminatedUnion("action", [
   executeMovieAdditionWebInput,
   readMovieAdditionReceiptWebInput,
   reconcileMovieAdditionReceiptWebInput,
+  statusSeriesAdditionAccessInput,
+  prepareSeriesAdditionAccessInput,
+  confirmSeriesAdditionAccessInput,
+  prepareSeriesAdditionWebInput,
+  executeSeriesAdditionWebInput,
+  readSeriesAdditionReceiptWebInput,
+  reconcileSeriesAdditionReceiptWebInput,
   targetedSearchExecuteInput,
   z
     .strictObject({
@@ -302,8 +333,20 @@ export const activeArrReviewInput = z
     z.strictObject({
       action: z.literal("review"),
       draftId,
+      review: z.literal("sonarr-lookup"),
+      query: privateSonarrLookupInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
       review: z.literal("radarr-prepare-addition"),
       query: privateRadarrMoviePreparationInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("sonarr-prepare-addition"),
+      query: privateSonarrSeriesPreparationInput,
     }),
     z.strictObject({
       action: z.literal("review"),
@@ -361,6 +404,9 @@ export function createActiveArrConnections(
     movieConnect?: NonNullable<
       Parameters<typeof createActiveMovieAdditionExecution>[0]["movieConnect"]
     >;
+    seriesConnect?: NonNullable<
+      Parameters<typeof createActiveSeriesAdditionExecution>[0]["seriesConnect"]
+    >;
   },
 ) {
   const { store, approval } = options;
@@ -374,6 +420,12 @@ export function createActiveArrConnections(
   const targetedAccess = createActiveTargetedAccess(options);
   const movieAdditionAccess = createActiveMovieAdditionAccess(options);
   const movieAddition = createActiveMovieAdditionExecution(options);
+  // Sonarr 4.0.20.3014 exact unmonitored addition qualified by the isolated
+  // native compatibility proof. The underlying ledger and live reader enforce
+  // that pinned version; no monitored mode inherits this qualification.
+  const seriesOptions = { ...options, nativeQualified: () => true };
+  const seriesAdditionAccess = createActiveSeriesAdditionAccess(seriesOptions);
+  const seriesAddition = createActiveSeriesAdditionExecution(seriesOptions);
   const gateReview = createCommandMigrationReview(store);
   const commandStatus = createPrivateCommandObservation(
     { ...options, store: activeArrBindingStore(options) },
@@ -390,6 +442,8 @@ export function createActiveArrConnections(
     { actor: string; scope: string; id: string }
   >();
   const clearSourceProofs = (id: string) => {
+    movieAddition.clearSource(id);
+    seriesAddition.clearSource(id);
     for (const [token, value] of proofs)
       if (value.id === id) proofs.delete(token);
   };
@@ -577,11 +631,33 @@ export function createActiveArrConnections(
           ? { state: "review" as const, result: out.data }
           : denied;
       }
+      case "sonarr-lookup": {
+        const out = privateSonarrLookupOutput.safeParse(
+          await activeReader.inspectSonarrLookup(actor, input.query, scoped),
+        );
+        return out.success && out.data.source === input.draftId
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
       case "radarr-lookup": {
         const out = privateRadarrLookupOutput.safeParse(
           await activeReader.inspectRadarrLookup(actor, input.query, scoped),
         );
         return out.success && out.data.source === input.draftId
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "sonarr-prepare-addition": {
+        const out = privateSonarrSeriesPreparationOutput.safeParse(
+          await activeReader.inspectSonarrSeriesPreparation(
+            actor,
+            input.query,
+            scoped,
+          ),
+        );
+        return out.success &&
+          out.data.source === input.draftId &&
+          out.data.tvdbId === input.query.tvdbId
           ? { state: "review" as const, result: out.data }
           : denied;
       }
@@ -894,6 +970,76 @@ export function createActiveArrConnections(
         digest.fill(0);
       }
     }
+    if (
+      input.action === "series-addition-access-status" ||
+      input.action === "series-addition-access-prepare" ||
+      input.action === "series-addition-access-confirm"
+    ) {
+      const result = await seriesAdditionAccess(
+        actor,
+        sessionToken,
+        scope,
+        input,
+        permission,
+      );
+      if (result.state === "series-addition-access-changed")
+        seriesAddition.clearSource(input.draftId);
+      return result;
+    }
+    if (
+      input.action === "series-addition-prepare" ||
+      input.action === "series-addition-confirm" ||
+      input.action === "series-addition-receipt" ||
+      input.action === "series-addition-reconcile"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "not-submitted" as const };
+      try {
+        const cap = {
+          actor,
+          scope,
+          channel: "web" as const,
+          sessionDigest: digest,
+          permission,
+        };
+        if (input.action === "series-addition-prepare") {
+          const result = seriesAdditionReviewOutput.safeParse(
+            await seriesAddition.prepare(cap, input.query),
+          );
+          return result.success &&
+            (result.data.state === "not-submitted" ||
+              (result.data.source === input.draftId &&
+                result.data.tvdbId === input.query.tvdbId))
+            ? result.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "series-addition-confirm") {
+          const result = seriesAdditionExecutionOutput.safeParse(
+            await seriesAddition.execute(cap, input.query),
+          );
+          return result.success &&
+            (result.data.state !== "journal-result" ||
+              !("receipt" in result.data.result) ||
+              (result.data.result.receipt.source === input.draftId &&
+                result.data.result.receipt.operationId === input.query.proof))
+            ? result.data
+            : { state: "needs-reconciliation" as const };
+        }
+        const result = seriesAdditionReceiptOutput.safeParse(
+          input.action === "series-addition-reconcile"
+            ? await seriesAddition.reconcileReceipt(cap, input.query)
+            : await seriesAddition.readReceipt(cap, input.query),
+        );
+        return result.success &&
+          (result.data.state === "not-submitted" ||
+            (result.data.receipt.source === input.draftId &&
+              result.data.receipt.operationId === input.query.operationId))
+          ? result.data
+          : { state: "not-submitted" as const };
+      } finally {
+        digest.fill(0);
+      }
+    }
     if (input.action === "targeted-search-execute")
       return executeTargeted(actor, scope, input.query, "web", permission);
     if (input.action === "targeted-batch-execute")
@@ -914,6 +1060,8 @@ export function createActiveArrConnections(
           if (
             input.review !== "releases" &&
             input.review !== "radarr-lookup" &&
+            input.review !== "sonarr-lookup" &&
+            input.review !== "sonarr-prepare-addition" &&
             input.review !== "radarr-prepare-addition"
           )
             return true;

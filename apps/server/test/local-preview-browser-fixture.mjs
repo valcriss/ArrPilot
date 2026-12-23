@@ -7,13 +7,16 @@ import {
 } from "./local-preview-fixture.mjs";
 
 const supervisionFixture = process.argv[2] === "private-supervision-consent";
+const seriesAdditionFixture =
+  process.argv[2] === "private-series-addition-consent";
 const writeFixture = process.argv[2] === "private-preference-write-consent";
 const preferenceFixture =
   process.argv[2] === "private-preference-consent" || writeFixture;
 const consentFixture =
   process.argv[2] === "private-consent" ||
   preferenceFixture ||
-  supervisionFixture;
+  supervisionFixture ||
+  seriesAdditionFixture;
 const mode =
   consentFixture || process.argv[2] === "source-setup"
     ? "source-setup"
@@ -35,6 +38,16 @@ try {
         enablePreferences: preferenceFixture,
         enableSupervision: supervisionFixture,
         enablePreferenceWrite: writeFixture,
+        enableMediaSearch: seriesAdditionFixture,
+        enableSeriesAdd: seriesAdditionFixture,
+        ...(seriesAdditionFixture
+          ? {
+              readMediaSearchScope: async (accountId) =>
+                accountId === fixture.adminId ? new Set(sources) : null,
+              readSeriesAdditionScope: async (accountId) =>
+                accountId === fixture.adminId ? new Set([sources[1]]) : null,
+            }
+          : {}),
         readScope: async (accountId) =>
           accountId === fixture.adminId ? new Set(sources) : null,
       })
@@ -47,6 +60,7 @@ try {
     ...(preferenceFixture ? { preferencesRead: true } : {}),
     ...(writeFixture ? { preferencesWrite: true } : {}),
     ...(supervisionFixture ? { supervisionRead: true } : {}),
+    ...(seriesAdditionFixture ? { mediaSearch: true, seriesAdd: true } : {}),
   });
   process.exitCode = await runLocalPreviewServe(
     fixture.file,

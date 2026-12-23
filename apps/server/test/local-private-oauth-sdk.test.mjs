@@ -16,6 +16,7 @@ import { createLocalMcpAdminConsentCatalogue } from "../dist/application/local-m
 import { startArrHttpsDraftFixture } from "./arr-https-draft-fixture.mjs";
 import { Buffer } from "node:buffer";
 import { createLocalVerifiedMovieAdditionChannel } from "../dist/network/local-verified-radarr-movie-addition-channel.js";
+import { createLocalVerifiedSeriesAdditionChannel } from "../dist/network/local-verified-sonarr-series-addition-channel.js";
 import { createLocalPrivateWebConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
 import { runLocalPreviewServe } from "../dist/cli/local-preview-serve.js";
 import { startProxiedMcpFixture } from "./proxied-mcp-fixture.mjs";
@@ -39,11 +40,17 @@ async function verifyWebConsentAndCatalogue(
   mediaSearch = false,
   movieAddition = false,
   movieAdditionResponseLost = false,
+  sonarrSearch = false,
+  seriesAddition = false,
+  seriesAdditionResponseLost = false,
 ) {
   const f = await localPreviewFixture(t);
   const s = await startArrHttpsDraftFixture("sonarr", {
     datedEpisodes: true,
     releaseSearch: true,
+    metadataLookup: sonarrSearch || seriesAddition,
+    seriesAddition,
+    seriesAdditionResponseLost,
   });
   t.after(s.close);
   const r = await startArrHttpsDraftFixture("radarr", {
@@ -57,7 +64,12 @@ async function verifyWebConsentAndCatalogue(
   const fixtures = new Map([
     [
       sonarr,
-      { service: s, binding: s.bind(sonarr), kind: "sonarr", revision: "s1" },
+      {
+        service: s,
+        binding: s.bind(sonarr),
+        kind: "sonarr",
+        revision: seriesAddition ? "a".repeat(64) : "s1",
+      },
     ],
     [
       radarr,
@@ -244,6 +256,180 @@ async function verifyWebConsentAndCatalogue(
       return { state: "denied" };
     },
   };
+  const seriesStore = {
+    async readActiveArrBinding(owner, id, url, address, digest) {
+      const row = fixtures.get(id);
+      return owner === f.adminId &&
+        id === sonarr &&
+        row?.binding.expectedBaseUrl === url &&
+        address === "127.0.0.1" &&
+        row.binding.digest.equals(digest)
+        ? { id, kind: "sonarr", baseUrl: url, revision: row.revision }
+        : null;
+    },
+    async readActiveArrKey(owner, id, url, address, digest, _open, revision) {
+      const b = await this.readActiveArrBinding(
+        owner,
+        id,
+        url,
+        address,
+        digest,
+      );
+      if (!b || b.revision !== revision) return null;
+      liveKeyReads.set(id, (liveKeyReads.get(id) ?? 0) + 1);
+      return Buffer.from(s.apiKey, "ascii");
+    },
+    async listActiveArrSources(owner) {
+      return owner === f.adminId
+        ? [{ id: sonarr, kind: "sonarr", seriesAdditionEnabled: granted }]
+        : [];
+    },
+    async readActiveSeriesAdditionBinding(
+      owner,
+      id,
+      url,
+      address,
+      digest,
+      session,
+    ) {
+      const row = fixtures.get(id);
+      if (
+        !granted ||
+        owner !== f.adminId ||
+        id !== sonarr ||
+        row?.binding.expectedBaseUrl !== url ||
+        address !== "127.0.0.1" ||
+        !row.binding.digest.equals(digest) ||
+        session?.byteLength !== 32
+      )
+        return null;
+      return {
+        id,
+        kind: "sonarr",
+        baseUrl: url,
+        revision: row.revision,
+        activationId,
+        writeEpoch,
+      };
+    },
+    async readActiveSeriesAdditionKey(
+      owner,
+      id,
+      url,
+      address,
+      digest,
+      session,
+      _open,
+      revision,
+      activation,
+      epoch,
+    ) {
+      const b = await this.readActiveSeriesAdditionBinding(
+        owner,
+        id,
+        url,
+        address,
+        digest,
+        session,
+      );
+      if (
+        !b ||
+        b.revision !== revision ||
+        b.activationId !== activation ||
+        b.writeEpoch !== epoch
+      )
+        return null;
+      liveKeyReads.set(id, (liveKeyReads.get(id) ?? 0) + 1);
+      return Buffer.from(s.apiKey, "ascii");
+    },
+    async runArrSeriesAdditionLedger(owner, action, raw, session) {
+      if (owner !== f.adminId || session?.byteLength !== 32)
+        return { state: "denied" };
+      if (action === "read")
+        return receipt && raw.operationId === receipt.operationId
+          ? { state: "observed", receipt }
+          : { state: "denied" };
+      if (action === "reconcile-check")
+        return receipt?.state === "outcome-unknown" &&
+          raw.operationId === receipt.operationId &&
+          raw.source === receipt.source
+          ? {
+              state: "reconcile-ready",
+              tvdbId: receipt.tvdbId,
+              activationId,
+              revision: fixtures.get(sonarr).revision,
+            }
+          : { state: "denied" };
+      if (
+        action === "reconcile" &&
+        receipt?.state === "outcome-unknown" &&
+        raw.operationId === receipt.operationId &&
+        raw.source === receipt.source &&
+        raw.tvdbId === receipt.tvdbId &&
+        raw.revision === fixtures.get(sonarr).revision &&
+        raw.nativeSeriesId === 81
+      ) {
+        receipt = {
+          ...receipt,
+          state: "registration-observed",
+          reason: "registration-observed",
+          nativeSeriesId: 81,
+          updatedAtMs: Date.now(),
+        };
+        return { state: "recorded", receipt };
+      }
+      if (!granted) return { state: "denied" };
+      if (action === "reserve") {
+        if (receipt) return { state: "replayed", receipt };
+        receipt = {
+          operationId: raw.operationId,
+          source: raw.source,
+          tvdbId: raw.tvdbId,
+          state: "reserved",
+          reason: "confirmed",
+          nativeSeriesId: null,
+          createdAtMs: Date.now(),
+          updatedAtMs: Date.now(),
+          monitoring: "not-verified",
+          episodes: "not-verified",
+          searchRequested: false,
+          download: "not-verified",
+        };
+        return { state: "reserved", receipt };
+      }
+      if (action === "claim" && receipt?.operationId === raw.operationId) {
+        receipt = { ...receipt, state: "dispatching", reason: "claimed" };
+        return { state: "claimed", claimId, receipt };
+      }
+      if (
+        action === "admit" &&
+        raw.claimId === claimId &&
+        raw.intent.operationId === receipt?.operationId &&
+        !admitted
+      ) {
+        admitted = true;
+        return { state: "admitted" };
+      }
+      if (
+        action === "settle" &&
+        admitted &&
+        raw.claimId === claimId &&
+        raw.intent.operationId === receipt?.operationId
+      ) {
+        const accepted = raw.outcome.state === "accepted";
+        receipt = {
+          ...receipt,
+          state: accepted ? "accepted" : "outcome-unknown",
+          reason: accepted ? "native-accepted" : "transport-unknown",
+          nativeSeriesId: accepted ? raw.outcome.nativeSeriesId : null,
+          monitoring: accepted ? "series-reported-unmonitored" : "not-verified",
+          updatedAtMs: Date.now(),
+        };
+        return { state: "recorded", receipt };
+      }
+      return { state: "denied" };
+    },
+  };
   const catalogue = createLocalMcpAdminConsentCatalogue(
     {
       approval: {
@@ -314,6 +500,8 @@ async function verifyWebConsentAndCatalogue(
     mediaSearch ? async (actor) => actor === f.adminId : undefined,
     movieAddition ? movieStore : undefined,
     movieAddition ? createLocalVerifiedMovieAdditionChannel(r.ca) : undefined,
+    seriesAddition ? seriesStore : undefined,
+    seriesAddition ? createLocalVerifiedSeriesAdditionChannel(s.ca) : undefined,
   );
   const pending = createLocalPrivateWebConsentRequests({
     readScope: (owner) => catalogue.readScope(owner),
@@ -322,6 +510,13 @@ async function verifyWebConsentAndCatalogue(
           enableMediaAdd: true,
           readMediaAdditionScope: (owner) =>
             catalogue.readMediaAdditionScope(owner),
+        }
+      : {}),
+    ...(seriesAddition
+      ? {
+          enableSeriesAdd: true,
+          readSeriesAdditionScope: (owner) =>
+            catalogue.readSeriesAdditionScope(owner),
         }
       : {}),
     ...(mediaSearch
@@ -337,11 +532,13 @@ async function verifyWebConsentAndCatalogue(
   const protocol = createLocalOAuthFixtureProtocol({
     accounts: new Map(),
     redirectUri,
-    scope: movieAddition
-      ? "library:read media:add media:search"
-      : mediaSearch
-        ? "library:read media:search"
-        : scope,
+    scope: seriesAddition
+      ? "library:read media:search series:add"
+      : movieAddition
+        ? "library:read media:add media:search"
+        : mediaSearch
+          ? "library:read media:search"
+          : scope,
   });
   const stopping = new AbortController();
   const address = Promise.withResolvers();
@@ -401,9 +598,22 @@ async function verifyWebConsentAndCatalogue(
                 catalogue.readPage.reconcileMovieAdditionReceipt,
             }
           : {}),
+        ...(seriesAddition
+          ? {
+              prepareSeriesAddition: catalogue.readPage.prepareSeriesAddition,
+              executeSeriesAddition: catalogue.readPage.executeSeriesAddition,
+              readSeriesAdditionReceipt:
+                catalogue.readPage.readSeriesAdditionReceipt,
+              reconcileSeriesAdditionReceipt:
+                catalogue.readPage.reconcileSeriesAdditionReceipt,
+            }
+          : {}),
         ...(mediaSearch
           ? {
               readRadarrLookup: catalogue.readPage.readRadarrLookup,
+              readSonarrLookup: catalogue.readPage.readSonarrLookup,
+              readSonarrSeriesPreparation:
+                catalogue.readPage.readSonarrSeriesPreparation,
               readRadarrMoviePreparation:
                 catalogue.readPage.readRadarrMoviePreparation,
             }
@@ -472,7 +682,10 @@ async function verifyWebConsentAndCatalogue(
       const screen = await web(path, session);
       assert.equal(screen.status, 200);
       const { csrf, sources } = await screen.json();
-      assert.deepEqual(sources, mediaSearch ? [radarr] : [sonarr, radarr]);
+      assert.deepEqual(
+        sources,
+        seriesAddition ? [sonarr] : movieAddition ? [radarr] : [sonarr, radarr],
+      );
       if (viaProxy)
         assert.equal((await web(path, session, selection)).status, 403);
       assert.equal((await web(path, session, selection, csrf)).status, 204);
@@ -561,9 +774,10 @@ async function verifyWebConsentAndCatalogue(
     assert.equal(refused.code, null);
     const approved = await authorize({
       kind: "approve",
-      sources: [radarr],
+      sources: [sonarrSearch || seriesAddition ? sonarr : radarr],
       ...(mediaSearch ? { mediaSearch: true } : {}),
       ...(movieAddition ? { mediaAdd: true } : {}),
+      ...(seriesAddition ? { seriesAdd: true } : {}),
     });
     assert.ok(approved.code);
     function exchange(code, verifier) {
@@ -591,6 +805,311 @@ async function verifyWebConsentAndCatalogue(
         authProvider: { token: async () => tokens.access_token },
       }),
     );
+    if (seriesAddition) {
+      const tools = (await sdk.listTools()).tools,
+        names = tools.map((x) => x.name);
+      for (const name of [
+        "search_local_sonarr_titles",
+        "prepare_series_addition",
+        "review_series_addition",
+        "add_series",
+        "get_series_addition_receipt",
+        "reconcile_series_addition_receipt",
+      ])
+        assert.ok(names.includes(name), name);
+      for (const name of [
+        "add_movie",
+        "review_movie_addition",
+        "search_local_radarr_titles",
+        "prepare_movie_addition",
+      ])
+        assert.ok(!names.includes(name), name);
+      assert.equal(
+        tools.find((x) => x.name === "add_series").annotations.readOnlyHint,
+        false,
+      );
+      const selection = {
+        profileId: 11,
+        folderId: 31,
+        tagIds: [12],
+        seriesType: "anime",
+        seasonFolder: true,
+        mode: "unmonitored",
+        seasonSelection: { kind: "none" },
+        includeSpecials: false,
+        futureSeasons: false,
+      };
+      const reviewTool = "review_series_addition",
+        addTool = "add_series",
+        receiptTool = "get_series_addition_receipt",
+        reconcileTool = "reconcile_series_addition_receipt";
+      const request = { source: sonarr, tvdbId: 420, selection };
+      assert.equal(
+        (
+          await sdk.callTool({
+            name: reviewTool,
+            arguments: { ...request, source: radarr },
+          })
+        ).isError,
+        true,
+      );
+      assert.equal(
+        (
+          await sdk.callTool({
+            name: reviewTool,
+            arguments: {
+              ...request,
+              selection: {
+                ...selection,
+                mode: "monitor-only",
+                seasonSelection: { kind: "all" },
+              },
+            },
+          })
+        ).isError,
+        true,
+      );
+      assert.equal(s.countReads().received, 0);
+      assert.equal(r.countReads().received, 0);
+      const lookup = await sdk.callTool({
+        name: "search_local_sonarr_titles",
+        arguments: { source: sonarr, query: { mode: "tvdb", id: 420 } },
+      });
+      assert.equal(lookup.structuredContent.state, "observed");
+      assert.equal(s.countSeriesPosts(), 0);
+      const prepared = await sdk.callTool({
+        name: "prepare_series_addition",
+        arguments: request,
+      });
+      assert.equal(prepared.structuredContent.state, "prepared");
+      assert.equal(prepared.structuredContent.authorization, "not-granted");
+      assert.equal(s.countSeriesPosts(), 0);
+      const reviewed = await sdk.callTool({
+        name: reviewTool,
+        arguments: request,
+      });
+      assert.equal(reviewed.structuredContent.state, "series-addition-review");
+      const review = reviewed.structuredContent;
+      assert.equal(review.authorization, "confirmation-required");
+      assert.deepEqual(
+        review.settings.seasons,
+        [0, 1, 2].map((seasonNumber) => ({ seasonNumber, monitored: false })),
+      );
+      assert.equal(review.settings.searchRequested, false);
+      assert.equal(review.settings.futureSeasons, false);
+      assert.doesNotMatch(JSON.stringify(review), /not-exposed|\/demo\//u);
+      assert.equal(s.countSeriesPosts(), 0);
+      const confirmed = await sdk.callTool({
+        name: addTool,
+        arguments: { source: sonarr, proof: review.proof },
+      });
+      const receipt = confirmed.structuredContent.result.receipt;
+      assert.equal(
+        receipt.state,
+        seriesAdditionResponseLost ? "outcome-unknown" : "accepted",
+      );
+      assert.equal(
+        receipt.nativeSeriesId,
+        seriesAdditionResponseLost ? null : 81,
+      );
+      assert.equal(
+        receipt.monitoring,
+        seriesAdditionResponseLost
+          ? "not-verified"
+          : "series-reported-unmonitored",
+      );
+      assert.equal(receipt.episodes, "not-verified");
+      assert.equal(receipt.download, "not-verified");
+      assert.equal(s.countSeriesPosts(), 1);
+      const args = { source: sonarr, operationId: review.proof };
+      const before = s.countReads().received;
+      assert.equal(
+        (await sdk.callTool({ name: receiptTool, arguments: args }))
+          .structuredContent.receipt.state,
+        receipt.state,
+      );
+      assert.equal(
+        (
+          await sdk.callTool({
+            name: addTool,
+            arguments: { source: sonarr, proof: review.proof },
+          })
+        ).structuredContent.state,
+        "not-submitted",
+      );
+      assert.equal(s.countReads().received, before);
+      if (seriesAdditionResponseLost) {
+        s.setReferenceScenario("registration-conflict");
+        assert.equal(
+          (await sdk.callTool({ name: reconcileTool, arguments: args }))
+            .isError,
+          true,
+        );
+        s.setReferenceScenario("normal");
+        const reconcile = await sdk.callTool({
+          name: reconcileTool,
+          arguments: args,
+        });
+        assert.equal(
+          reconcile.structuredContent.receipt.state,
+          "registration-observed",
+        );
+        assert.equal(reconcile.structuredContent.receipt.nativeSeriesId, 81);
+        assert.equal(
+          reconcile.structuredContent.receipt.monitoring,
+          "not-verified",
+        );
+        assert.equal(
+          reconcile.structuredContent.receipt.episodes,
+          "not-verified",
+        );
+        assert.equal(s.countReads().received, before + 4);
+      }
+      const after = s.countReads().received;
+      assert.equal(
+        (await sdk.callTool({ name: reconcileTool, arguments: args })).isError,
+        true,
+      );
+      assert.equal(s.countReads().received, after);
+      assert.equal(s.countSeriesPosts(), 1);
+      assert.equal(r.countReads().received, 0);
+      granted = false;
+      await assert.rejects(
+        sdk.callTool({
+          name: addTool,
+          arguments: { source: sonarr, proof: review.proof },
+        }),
+        /401|unauthorized|invalid token/iu,
+      );
+      granted = true;
+      writeEpoch = "77777777-8888-4999-aaaa-bbbbbbbbbbbb";
+      await assert.rejects(
+        sdk.callTool({ name: receiptTool, arguments: args }),
+        /401|unauthorized|invalid token/iu,
+      );
+      assert.equal(s.countReads().received, after);
+      assert.equal(s.countSeriesPosts(), 1);
+      await sdk.close();
+      return;
+    }
+    if (sonarrSearch) {
+      const tool = "search_local_sonarr_titles";
+      const names = (await sdk.listTools()).tools.map((x) => x.name);
+      assert.ok(names.includes(tool));
+      assert.ok(!names.includes("add_movie"));
+      assert.ok(!names.includes("reconcile_movie_addition_receipt"));
+      assert.equal(
+        (
+          await sdk.callTool({
+            name: tool,
+            arguments: { source: radarr, query: { mode: "tvdb", id: 420 } },
+          })
+        ).isError,
+        true,
+      );
+      assert.equal(s.countReads().received, 0);
+      assert.equal(r.countReads().received, 0);
+      for (const query of [
+        { mode: "tvdb", id: 420 },
+        { mode: "imdb", id: "tt0000420" },
+        { mode: "title", title: "Série nouvelle", year: 2025 },
+      ]) {
+        const result = await sdk.callTool({
+          name: tool,
+          arguments: { source: sonarr, query },
+        });
+        assert.equal(result.structuredContent.state, "observed");
+        const row = result.structuredContent.candidates[0];
+        assert.equal(row.tvdbId, 420);
+        assert.equal(row.title, "Série nouvelle");
+        assert.deepEqual(row.seasons, [0, 1, 2]);
+        assert.equal(row.seriesType, "anime");
+        assert.equal(row.status, "continuing");
+        assert.equal(row.registration, "not-checked");
+        assert.doesNotMatch(
+          JSON.stringify(result),
+          /not-exposed|fixture.invalid\/poster/u,
+        );
+      }
+      assert.equal(s.countReads().received, 6);
+      assert.equal(liveKeyReads.get(sonarr), 6);
+      assert.ok(names.includes("prepare_series_addition"));
+      const prep = "prepare_series_addition";
+      const existing = (
+        await sdk.callTool({
+          name: prep,
+          arguments: { source: sonarr, tvdbId: 401 },
+        })
+      ).structuredContent;
+      assert.equal(existing.state, "existing");
+      assert.equal(existing.series.nativeId, 21);
+      assert.equal(s.countReads().received, 8);
+      const choices = (
+        await sdk.callTool({
+          name: prep,
+          arguments: { source: sonarr, tvdbId: 420 },
+        })
+      ).structuredContent;
+      assert.equal(choices.state, "choose-settings");
+      assert.deepEqual(choices.series.seasons, [0, 1, 2]);
+      assert.equal(choices.references.folders[0].label, "sonarr-recette");
+      const selection = {
+        profileId: 11,
+        folderId: 31,
+        tagIds: [12],
+        seriesType: "anime",
+        seasonFolder: true,
+        mode: "monitor-only",
+        seasonSelection: { kind: "last-n", count: 2 },
+        includeSpecials: false,
+        futureSeasons: false,
+      };
+      const planned = (
+        await sdk.callTool({
+          name: prep,
+          arguments: { source: sonarr, tvdbId: 420, selection },
+        })
+      ).structuredContent;
+      assert.equal(planned.state, "prepared");
+      assert.deepEqual(planned.settings.plan.selectedSeasons, [1, 2]);
+      assert.equal(planned.settings.plan.monitorNewItems, "none");
+      assert.equal(planned.settings.plan.searchForMissingEpisodes, false);
+      assert.equal(planned.authorization, "not-granted");
+      assert.doesNotMatch(JSON.stringify(planned), /not-exposed|\/demo\//u);
+      const unsafe = (
+        await sdk.callTool({
+          name: prep,
+          arguments: {
+            source: sonarr,
+            tvdbId: 420,
+            selection: {
+              ...selection,
+              seasonSelection: {
+                kind: "episodes",
+                episodes: [{ seasonNumber: 1, episodeNumber: 3 }],
+              },
+            },
+          },
+        })
+      ).structuredContent;
+      assert.equal(unsafe.state, "selection-blocked");
+      assert.equal(unsafe.reason, "episode-selection-not-qualified");
+      assert.equal(s.countReads().received, 26);
+
+      assert.equal(r.countReads().received, 0);
+      assert.equal(s.countMoviePosts(), 0);
+      fixtures.get(sonarr).revision = "s2";
+      await assert.rejects(
+        sdk.callTool({
+          name: tool,
+          arguments: { source: sonarr, query: { mode: "tvdb", id: 420 } },
+        }),
+        /401|unauthorized|invalid token/iu,
+      );
+      assert.equal(s.countReads().received, 26);
+      await sdk.close();
+      return;
+    }
     if (mediaSearch) {
       const tool = "search_local_radarr_titles";
       assert.ok((await sdk.listTools()).tools.some((x) => x.name === tool));
@@ -669,6 +1188,10 @@ async function verifyWebConsentAndCatalogue(
       assert.equal(r.countReads().received, 16);
       assert.equal(liveKeyReads.get(radarr), 16);
       const tools = (await sdk.listTools()).tools;
+      assert.equal(
+        tools.some((x) => x.name === "search_local_sonarr_titles"),
+        !movieAddition,
+      );
       assert.equal(
         tools.some((x) => x.name === "add_movie"),
         movieAddition,
@@ -1471,3 +1994,20 @@ test("actual SDK movie addition uses explicit separate OAuth consent and exactly
 
 test("actual SDK reconciles a lost movie addition response with GET only and no retry", (t) =>
   verifyWebConsentAndCatalogue(t, false, true, true, true));
+
+test("actual SDK Sonarr metadata lookup is explicitly approved per source and uses pinned TLS GET only", (t) =>
+  verifyWebConsentAndCatalogue(t, false, true, false, false, true));
+
+test("actual SDK Sonarr addition uses its own explicit OAuth consent and one pinned POST", (t) =>
+  verifyWebConsentAndCatalogue(t, false, true, false, false, false, true));
+test("actual SDK Sonarr lost addition response reconciles by exact GET and cannot replay", (t) =>
+  verifyWebConsentAndCatalogue(
+    t,
+    false,
+    true,
+    false,
+    false,
+    false,
+    true,
+    true,
+  ));
