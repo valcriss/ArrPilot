@@ -4287,3 +4287,94 @@ test("MCP command journal is scoped by current consent and performs no Arr reque
     catalogue.consent.close();
   }
 });
+
+test("selected native transfer history re-reads the anchor and scopes exact paginated history, never exposing the transfer identifier", async () => {
+  for (const kind of ["sonarr", "radarr"] as const) {
+    const f = fixture(kind);
+    const inspect = createPrivateArrDraftInspection(f.options, "private-web");
+    const media =
+      kind === "sonarr" ? { seriesId: 8, episodeId: 9 } : { movieId: 8 };
+    f.history.totalRecords = 2;
+    f.history.records = [
+      {
+        id: 1,
+        ...media,
+        eventType: "grabbed",
+        downloadId: "private-fixture-transfer",
+      },
+      {
+        id: 2,
+        ...media,
+        eventType: "downloadFolderImported",
+        downloadId: "private-fixture-transfer",
+      },
+    ];
+    const relatedTo = { page: 1, eventId: 1 };
+    const q = { source: draftId, page: 1, relatedTo };
+    const result = await inspect.inspectHistory("admin", q, f.permission);
+    expect(result).toMatchObject({
+      state: "observed",
+      kind,
+      totalRecords: 2,
+      fileEvidence: "not-checked",
+      receiptCorrelation: "not-established",
+      relatedHistory: {
+        anchor: relatedTo,
+        identity: "same-source-native-transfer-and-media",
+        media,
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain("private-fixture-transfer");
+    const base =
+      "/private/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&";
+    const includes =
+      kind === "sonarr"
+        ? "includeSeries=true&includeEpisode=true"
+        : "includeMovie=true";
+    const scope =
+      kind === "sonarr" ? "&seriesIds=8&episodeId=9" : "&movieIds=8";
+    expect(f.paths).toEqual([
+      "/private/api/v3/system/status",
+      base + includes,
+      base + includes + scope + "&downloadId=private-fixture-transfer",
+    ]);
+    f.paths.length = 0;
+    expect(
+      await inspect.inspectHistory(
+        "admin",
+        { ...q, relatedTo: { ...relatedTo, eventId: 99 } },
+        f.permission,
+      ),
+    ).not.toHaveProperty("rows");
+    expect(f.paths).toEqual(["/private/api/v3/system/status", base + includes]);
+    f.paths.length = 0;
+    // Refuse ignored transfer filter rather than returning misleading pagination.
+    f.history.records[1] = {
+      id: 2,
+      ...media,
+      eventType: "downloadFolderImported",
+      downloadId: "other-transfer",
+    };
+    expect(
+      await inspect.inspectHistory("admin", q, f.permission),
+    ).not.toHaveProperty("rows");
+    expect(f.paths).toHaveLength(3);
+    f.paths.length = 0;
+    expect(
+      await inspect.inspectHistory(
+        "admin",
+        { ...q, relatedTo: { ...relatedTo, downloadId: "injected" } },
+        f.permission,
+      ),
+    ).toEqual({ state: "not-approved" });
+    expect(f.paths).toHaveLength(0);
+    // Revocation between anchor and scoped lookup must stop before second history GET.
+    f.onRead.callback = () => {
+      if (f.paths.at(-1)?.includes("/history?")) f.mutate();
+    };
+    expect(
+      await inspect.inspectHistory("admin", q, f.permission),
+    ).not.toHaveProperty("rows");
+    expect(f.paths).toHaveLength(2);
+  }
+});

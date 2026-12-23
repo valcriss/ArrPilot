@@ -33,6 +33,18 @@ async function openRelay(kind, native, cleanup, target) {
   );
   const hits = [];
   let commandStatusFixture;
+  let transferHistoryFixture;
+  const historyBase =
+    "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&" +
+    (kind === "sonarr"
+      ? "includeSeries=true&includeEpisode=true"
+      : "includeMovie=true");
+  const historyScoped =
+    historyBase +
+    (kind === "sonarr"
+      ? "&seriesIds=" + target.seriesId + "&episodeId=" + target.episodeId
+      : "&movieIds=" + target.movieId) +
+    "&downloadId=synthetic-fixture-transfer";
   const allowed = new Set([
     "/api/v3/system/status",
     "/api/v3/" + apis[kind],
@@ -76,6 +88,14 @@ async function openRelay(kind, native, cleanup, target) {
       if (path === "/api/v3/command/901" && commandStatusFixture) {
         response.writeHead(200, { "Content-Type": "application/json" });
         response.end(JSON.stringify(commandStatusFixture));
+        return;
+      }
+      if (
+        transferHistoryFixture &&
+        (path === historyBase || path === historyScoped)
+      ) {
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(transferHistoryFixture));
         return;
       }
       const upstream = request(
@@ -143,6 +163,37 @@ async function openRelay(kind, native, cleanup, target) {
   );
   return {
     hits,
+    allowTransferHistory() {
+      allowed.add(historyBase);
+      allowed.add(historyScoped);
+      const ids =
+        kind === "sonarr"
+          ? { seriesId: target.seriesId, episodeId: target.episodeId }
+          : { movieId: target.movieId };
+      transferHistoryFixture = {
+        page: 1,
+        pageSize: 25,
+        totalRecords: 2,
+        records: [
+          {
+            id: 501,
+            ...ids,
+            eventType: "downloadFailed",
+            date: "2026-01-03T00:02:00Z",
+            downloadId: "synthetic-fixture-transfer",
+            data: { path: "/fixture/private" },
+          },
+          {
+            id: 500,
+            ...ids,
+            eventType: "grabbed",
+            date: "2026-01-03T00:00:00Z",
+            downloadId: "synthetic-fixture-transfer",
+          },
+        ],
+      };
+      return ["/api/v3/system/status", historyBase, historyScoped];
+    },
     allowCommandStatus(queued) {
       allowed.add("/api/v3/command/901");
       commandStatusFixture = {
@@ -987,6 +1038,49 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             kind +
             " through Web and OAuth MCP: exact queue/history pages, local receipt idempotent, no duplicate absence or command claimed.\n",
         );
+        // A synthetic transfer-history reply on the verified TLS relay exercises
+        // both entry points; the separate pinned history check uses native data.
+        const historyReads = source.allowTransferHistory();
+        const historyInput = {
+          source: source.saved.id,
+          page: 1,
+          relatedTo: { page: 1, eventId: 500 },
+        };
+        const beforeHistory = source.hits.length;
+        const webResponse = await fetch(draftPath + "/private-history", {
+          cookie,
+          csrf: list.csrf,
+          json: historyInput,
+        });
+        assert.equal(webResponse.status, 200);
+        const webHistory = await webResponse.json();
+        assert.equal(webHistory.state, "observed");
+        assert.deepEqual(
+          webHistory.rows.map((row) => row.eventId),
+          [501, 500],
+        );
+        assert.equal(
+          webHistory.relatedHistory.identity,
+          "same-source-native-transfer-and-media",
+        );
+        assert.equal(webHistory.receiptCorrelation, "not-established");
+        assert.equal(webHistory.fileEvidence, "not-checked");
+        assert.doesNotMatch(
+          JSON.stringify(webHistory),
+          /synthetic-fixture-transfer|fixture\/private/u,
+        );
+        assert.deepEqual(source.hits.slice(beforeHistory), historyReads);
+        const beforeMcpHistory = source.hits.length;
+        const mcpHistory = await client.callTool({
+          name: "read_local_arr_download_history",
+          arguments: historyInput,
+        });
+        assert.notEqual(mcpHistory.isError, true);
+        assert.deepEqual(mcpHistory.structuredContent, {
+          ...webHistory,
+          observedAt: mcpHistory.structuredContent.observedAt,
+        });
+        assert.deepEqual(source.hits.slice(beforeMcpHistory), historyReads);
         // A fresh empty response cannot establish availability or feed health.
         const beforeMissing = source.hits.length,
           beforeMissingFeed = feed.stats().searches;

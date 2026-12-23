@@ -642,3 +642,28 @@ restent non vérifiés. Ce contrôle n’écrit rien, ne rejoue rien, ne débloq
 aucune commande en attente de réconciliation et ne publie ni message ni
 exception native. Les tests de recette utilisent une réponse de commande fictive
 sur le canal TLS de test, sans déclencher de commande Arr.
+
+### Consulter les événements d'un même transfert
+
+Dans l'historique natif, ouvre **Voir les événements de ce transfert** sur
+un événement de grab, import, échec ou mise à l'écart. ArrPilot relit la page
+et son filtre d'origine. Si l'événement sélectionné est encore présent et
+contient une identité de transfert native ainsi que l'identité exacte du film
+ou de l'épisode, ArrPilot demande une nouvelle page à la source déjà autorisée.
+Le filtre natif s'applique avant la pagination ; revenir à l'historique global
+ne modifie aucune donnée.
+
+Dans le MCP, `read_local_arr_download_history` reçoit le numéro de page souhaité
+et `relatedTo: { page, eventId, filters? }` (page, événement et filtre de la
+sélection d'origine). Ne pas fournir de filtre au niveau supérieur pour cette
+lecture. La réponse `relatedHistory` confirme la sélection et les identifiants
+du média, jamais l'identifiant brut du transfert. Si l'événement a changé de
+page, si le lien est absent ou ambigu, ou si la source ne respecte pas le
+filtre, la lecture est indisponible. Revenir à la page d'origine permet une
+nouvelle sélection. La limite reste de 25 événements par page et 100 pages.
+
+L'identité ne relie pas le transfert à une commande de recherche ArrPilot :
+les ressources natives de commande ne fournissent pas cette correspondance.
+Aucun événement ne prouve l'état final du transfert ni l'existence physique
+d'un fichier. Les relectures sont indépendantes et peuvent changer avec le
+temps. Aucune commande, téléchargement ou écriture ne sont déclenchés.

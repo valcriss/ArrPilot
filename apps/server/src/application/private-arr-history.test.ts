@@ -295,3 +295,106 @@ test("history filters use the exact source's event code and reject mismatched ro
     }).success,
   ).toBe(false);
 });
+
+test("related history rejects malformed identity, wrong episode and mismatched response anchor", async () => {
+  const {
+    resolveHistoryTransferAnchor,
+    projectRelatedTransferHistory,
+    matchesPrivateHistoryPage,
+  } = await import("./private-arr-history.js");
+  const anchor = {
+    page: 1,
+    eventId: 2,
+    filters: { event: "grab-recorded" as const },
+  };
+  const entry = {
+    id: 2,
+    seriesId: 7,
+    episodeId: 8,
+    downloadId: "identity-8",
+    eventType: "grabbed",
+  };
+  const identity = resolveHistoryTransferAnchor(
+    "Sonarr",
+    anchor,
+    page([entry]),
+  );
+  expect(identity).toEqual({
+    downloadId: "identity-8",
+    media: { kind: "episode", seriesId: 7, episodeId: 8 },
+  });
+  expect(
+    resolveHistoryTransferAnchor(
+      "Sonarr",
+      anchor,
+      page([{ ...entry, episodeId: undefined }]),
+    ),
+  ).toBeNull();
+  expect(
+    resolveHistoryTransferAnchor(
+      "Sonarr",
+      anchor,
+      page([{ ...entry, downloadId: "bad&param=1" }]),
+    ),
+  ).toBeNull();
+  expect(
+    resolveHistoryTransferAnchor(
+      "Sonarr",
+      anchor,
+      page([{ ...entry, eventType: "downloadFailed" }]),
+    ),
+  ).toBeNull();
+  expect(
+    resolveHistoryTransferAnchor(
+      "Sonarr",
+      { page: 1, eventId: 2 },
+      page([{ ...entry, eventType: "episodeFileDeleted" }]),
+    ),
+  ).toBeNull();
+  const valid = projectRelatedTransferHistory(
+    "Sonarr",
+    2,
+    anchor,
+    identity!,
+    page([{ ...entry, id: 3, eventType: "downloadFolderImported" }], 2, 26),
+  );
+  expect(privateHistoryOutput.parse(valid)).toMatchObject({
+    state: "observed",
+    page: 2,
+    relatedHistory: { anchor },
+    totalRecords: 26,
+  });
+  expect(matchesPrivateHistoryPage(valid, 2, undefined, anchor)).toBe(true);
+  expect(
+    matchesPrivateHistoryPage(valid, 2, undefined, { ...anchor, eventId: 3 }),
+  ).toBe(false);
+  expect(matchesPrivateHistoryPage(valid, 2)).toBe(false);
+  expect(
+    projectRelatedTransferHistory(
+      "Sonarr",
+      1,
+      anchor,
+      identity!,
+      page([{ ...entry, episodeId: 9 }]),
+    ),
+  ).toEqual({ state: "unavailable" });
+  expect(
+    projectRelatedTransferHistory(
+      "Sonarr",
+      1,
+      anchor,
+      identity!,
+      page([{ ...entry, downloadId: "other" }]),
+    ),
+  ).toEqual({ state: "unavailable" });
+  expect(
+    privateHistoryOutput.safeParse({
+      ...valid,
+      relatedHistory: {
+        anchor,
+        media: { kind: "episode", seriesId: 7, episodeId: 9 },
+        identity: "same-source-native-transfer-and-media",
+      },
+    }).success,
+  ).toBe(false);
+});

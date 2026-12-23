@@ -63,6 +63,7 @@ import {
   createVerifiedPrivateSonarrCalendarReader,
   createVerifiedPrivateQueueReader,
   createVerifiedPrivateHistoryReader,
+  createVerifiedRelatedHistoryReader,
   createVerifiedPrivateMediaEvidenceReader,
   createVerifiedPrivateReleaseTargetReader,
   createVerifiedPrivateCurrentFileReader,
@@ -1132,13 +1133,20 @@ export function createPrivateArrDraftInspection(
       async (read, input, permit) => {
         const status = await createVerifiedArrStatus(read)(input, permit);
         if (status.state !== "reachable") return null;
-        const history = await createVerifiedPrivateHistoryReader(read)(
-          input,
-          permit,
-          query.data.page,
-          undefined,
-          query.data.filters,
-        );
+        const history = query.data.relatedTo
+          ? await createVerifiedRelatedHistoryReader(read)(
+              input,
+              permit,
+              query.data.page,
+              query.data.relatedTo,
+            )
+          : await createVerifiedPrivateHistoryReader(read)(
+              input,
+              permit,
+              query.data.page,
+              undefined,
+              query.data.filters,
+            );
         return history.state === "observed" ? history : null;
       },
     );
