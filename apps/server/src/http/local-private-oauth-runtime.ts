@@ -138,6 +138,19 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
     Endpoint["reconcileEpisodeMonitoringReceipt"]
   >;
   inspectMovieMonitoring?: NonNullable<Endpoint["inspectMovieMonitoring"]>;
+  prepareMovieMonitoringBatch?: NonNullable<
+    Endpoint["prepareMovieMonitoringBatch"]
+  >;
+  executeMovieMonitoringBatch?: NonNullable<
+    Endpoint["executeMovieMonitoringBatch"]
+  >;
+  readMovieMonitoringBatchReceipts?: NonNullable<
+    Endpoint["readMovieMonitoringBatchReceipts"]
+  >;
+  cancelMovieMonitoringBatch?: NonNullable<
+    Endpoint["cancelMovieMonitoringBatch"]
+  >;
+
   readMovieMonitoringHistory?: NonNullable<
     Endpoint["readMovieMonitoringHistory"]
   >;
@@ -212,6 +225,10 @@ export async function startLocalPrivateOAuthRuntime(
       options.readEpisodeMonitoringReceipt ||
       options.reconcileEpisodeMonitoringReceipt ||
       options.inspectMovieMonitoring ||
+      options.prepareMovieMonitoringBatch ||
+      options.executeMovieMonitoringBatch ||
+      options.readMovieMonitoringBatchReceipts ||
+      options.cancelMovieMonitoringBatch ||
       options.readMovieMonitoringHistory ||
       options.prepareMovieMonitoringUndo ||
       options.prepareMovieMonitoring ||
@@ -333,6 +350,22 @@ export async function startLocalPrivateOAuthRuntime(
     !enableMovieMonitor
   )
     throw Error("Movie monitoring requires a complete independent capability");
+  const enableMovieMonitorBatch = !!(
+    options.prepareMovieMonitoringBatch &&
+    options.executeMovieMonitoringBatch &&
+    options.readMovieMonitoringBatchReceipts &&
+    options.cancelMovieMonitoringBatch
+  );
+  if (
+    (options.prepareMovieMonitoringBatch ||
+      options.executeMovieMonitoringBatch ||
+      options.readMovieMonitoringBatchReceipts ||
+      options.cancelMovieMonitoringBatch) &&
+    (!enableMovieMonitorBatch || !enableMovieMonitor)
+  )
+    throw Error(
+      "Movie monitoring batch requires complete standalone monitoring capability",
+    );
   const enableMovieHistory = !!(
     options.readMovieMonitoringHistory && options.prepareMovieMonitoringUndo
   );
@@ -573,6 +606,18 @@ export async function startLocalPrivateOAuthRuntime(
                     options.readMovieMonitoringHistory!,
                   prepareMovieMonitoringUndo:
                     options.prepareMovieMonitoringUndo!,
+                }
+              : {}),
+            ...(enableMovieMonitorBatch
+              ? {
+                  prepareMovieMonitoringBatch:
+                    options.prepareMovieMonitoringBatch!,
+                  executeMovieMonitoringBatch:
+                    options.executeMovieMonitoringBatch!,
+                  readMovieMonitoringBatchReceipts:
+                    options.readMovieMonitoringBatchReceipts!,
+                  cancelMovieMonitoringBatch:
+                    options.cancelMovieMonitoringBatch!,
                 }
               : {}),
             ...(enableMovieMonitor

@@ -1,4 +1,8 @@
 import {
+  movieMonitoringBatchDigest,
+  movieMonitoringBatchChildId,
+} from "../application/radarr-movie-monitoring-batch-contract.js";
+import {
   movieAdditionBatchChildId,
   movieAdditionBatchDigest,
 } from "../application/radarr-movie-addition-batch-contract.js";
@@ -2166,6 +2170,67 @@ test("movie monitoring tools are independent from metadata/addition and enforce 
   const undo = vi
     .fn<NonNullable<Options["prepareMovieMonitoringUndo"]>>()
     .mockResolvedValue(undoData as never);
+  const batchPlan = {
+    items: [
+      choose,
+      { ...choose, tmdbId: 402, nativeMovieId: 82, monitored: false },
+    ],
+  };
+  const bRef = "33333333-3333-4333-8333-333333333333",
+    bDigest = movieMonitoringBatchDigest(batchPlan)!;
+  const bQuery = { batchRef: bRef, planDigest: bDigest };
+  const bReview = {
+    state: "batch-review",
+    ...bQuery,
+    expiresInMs: 120000,
+    confirmable: true,
+    authorization: "confirmation-required",
+    searchRequested: false,
+    entries: batchPlan.items.map((e) => ({
+      ...e,
+      outcome: "ready",
+      title: "Fixture",
+      year: 2020,
+      before: !e.monitored,
+      after: e.monitored,
+      hasFile: false,
+      futureAutomaticSearchPossible: e.monitored,
+    })),
+  };
+  const bResult = {
+    state: "batch-result",
+    ...bQuery,
+    transfer: "not-verified",
+    entries: batchPlan.items.map((e, i) => ({
+      ...e,
+      operationId: movieMonitoringBatchChildId(bRef, batchPlan, i)!,
+      outcome: "change-observed",
+      searchRequested: false,
+      download: "not-verified",
+    })),
+  };
+  const bReceipts = {
+    state: "batch-receipts",
+    ...bQuery,
+    absence: "not-established",
+    entries: batchPlan.items.map((e, i) => ({
+      ...e,
+      operationId: movieMonitoringBatchChildId(bRef, batchPlan, i)!,
+      state: "not-visible",
+    })),
+  };
+  const batchPrepare = vi
+    .fn<NonNullable<Options["prepareMovieMonitoringBatch"]>>()
+    .mockResolvedValue(bReview as never);
+  const batchExecute = vi
+    .fn<NonNullable<Options["executeMovieMonitoringBatch"]>>()
+    .mockResolvedValue(bResult as never);
+  const batchReceipts = vi
+    .fn<NonNullable<Options["readMovieMonitoringBatchReceipts"]>>()
+    .mockResolvedValue(bReceipts as never);
+  const batchCancel = vi
+    .fn<NonNullable<Options["cancelMovieMonitoringBatch"]>>()
+    .mockResolvedValue({ state: "batch-cancelled", batchRef: bRef } as never);
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
     resourceOrigin: origin,
     issuer,
@@ -2181,6 +2246,10 @@ test("movie monitoring tools are independent from metadata/addition and enforce 
     },
     readPage: async () => null,
     inspectMovieMonitoring: inspection,
+    prepareMovieMonitoringBatch: batchPrepare,
+    executeMovieMonitoringBatch: batchExecute,
+    readMovieMonitoringBatchReceipts: batchReceipts,
+    cancelMovieMonitoringBatch: batchCancel,
     readMovieMonitoringHistory: history,
     prepareMovieMonitoringUndo: undo,
     prepareMovieMonitoring: prepare,
@@ -2343,6 +2412,72 @@ test("movie monitoring tools are independent from metadata/addition and enforce 
         arguments: { ...hArgs, limit: 51 },
       }),
     ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await post("tools/call", {
+        name: "review_movie_monitoring_batch",
+        arguments: batchPlan,
+      }),
+    ).toMatchObject({ result: { structuredContent: bReview } });
+    expect(
+      await post("tools/call", {
+        name: "set_movie_monitoring_batch",
+        arguments: bQuery,
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(batchExecute).not.toHaveBeenCalled();
+    expect(
+      await post("tools/call", {
+        name: "set_movie_monitoring_batch",
+        arguments: { ...bQuery, confirmedByUser: true },
+      }),
+    ).toMatchObject({ result: { structuredContent: bResult } });
+    expect(
+      await post("tools/call", {
+        name: "get_movie_monitoring_batch_receipts",
+        arguments: { batchRef: bRef, plan: batchPlan },
+      }),
+    ).toMatchObject({ result: { structuredContent: bReceipts } });
+    expect(
+      await post("tools/call", {
+        name: "cancel_movie_monitoring_batch_review",
+        arguments: bQuery,
+      }),
+    ).toMatchObject({
+      result: {
+        structuredContent: { state: "batch-cancelled", batchRef: bRef },
+      },
+    });
+    batchPrepare.mockResolvedValueOnce({
+      ...bReview,
+      planDigest: "0".repeat(64),
+    } as never);
+    batchExecute.mockResolvedValueOnce({
+      ...bResult,
+      batchRef: proof,
+    } as never);
+    batchReceipts.mockResolvedValueOnce({
+      ...bReceipts,
+      entries: [
+        { ...bReceipts.entries[0], operationId: proof },
+        bReceipts.entries[1],
+      ],
+    } as never);
+    batchCancel.mockResolvedValueOnce({
+      state: "batch-cancelled",
+      batchRef: proof,
+    } as never);
+    for (const [name, args] of [
+      ["review_movie_monitoring_batch", batchPlan],
+      ["set_movie_monitoring_batch", { ...bQuery, confirmedByUser: true }],
+      [
+        "get_movie_monitoring_batch_receipts",
+        { batchRef: bRef, plan: batchPlan },
+      ],
+      ["cancel_movie_monitoring_batch_review", bQuery],
+    ] as const)
+      expect(await post("tools/call", { name, arguments: args })).toMatchObject(
+        { result: { isError: true } },
+      );
     inspection.mockResolvedValueOnce({ ...inspect, tmdbId: 999 } as never);
     prepare.mockResolvedValueOnce({
       ...review,

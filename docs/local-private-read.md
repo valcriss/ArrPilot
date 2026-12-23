@@ -2036,3 +2036,35 @@ obtenir une nouvelle confirmation, puis appeler
 `confirmedByUser: true`. Une preuve d'inverse ne peut pas être
 utilisée par `set_episode_monitoring`. Après réponse perdue, relire
 le reçu et réconcilier sans réémettre.
+
+### Surveillance groupée de films Radarr
+
+Depuis le panneau de surveillance d'un film existant, lire les deux
+identifiants (natif et TMDB), choisir le drapeau souhaité puis **Ajouter à la
+sélection groupée de surveillance**. Jusqu'à 100 films, éventuellement
+issus de plusieurs sources Radarr autorisées. Le lot ne permet ni ajout de
+film ni suivi de collection et refuse les doublons d'identité sur une
+même source. La revue relit les droits et chaque état ; elle récapitule
+les changements avant/après, les éléments déjà configurés et les exclusions.
+Une confirmation unique porte sur le plan ordonné exact. Une sélection
+modifiée ou expirée impose une nouvelle revue.
+
+Chaque film prêt possède une intention durable distincte ; une réponse
+rapportée mais non vérifiée ou inconnue arrête les suivantes. Les refus
+avant émission et les films déjà configurés sont indépendants. Aucun
+déplacement, suppression, recherche explicite ou téléchargement vérifié.
+Activer la surveillance peut permettre une acquisition automatique
+ultérieure par Radarr. Un délai borné peut laisser une fin de lot non
+tentée. Le lot parent est éphémère, mais ses reçus restent lisibles après
+redémarrage via la référence de récupération (plan + batchRef) ; une
+absence de reçu visible n'établit ni échec ni absence d'action. Ne jamais
+réémettre un lot ambigu. Réconcilier individuellement les reçus incertains.
+
+Le MCP utilise le consentement exact `library:read movie:monitor` et
+expose `review_movie_monitoring_batch` (plan `items` : source,
+nativeMovieId, tmdbId, monitored), `set_movie_monitoring_batch` (batchRef,
+planDigest et `confirmedByUser: true` après validation),
+`get_movie_monitoring_batch_receipts` (batchRef et plan original),
+`cancel_movie_monitoring_batch_review` (batchRef et planDigest d'une
+revue non confirmée). Les preuves enfants ne sont pas exécutables par
+la commande singleton ; chaque autorisation de source est revérifiée.

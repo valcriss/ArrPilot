@@ -1,4 +1,11 @@
 import {
+  createActiveMovieMonitoringBatch,
+  movieMonitoringBatchConfirmInput,
+  movieMonitoringBatchReceiptInput,
+  type MovieMonitoringBatchAccess,
+} from "./active-movie-monitoring-batch.js";
+import { movieMonitoringBatchInput } from "./radarr-movie-monitoring-batch-contract.js";
+import {
   createActiveMovieAdditionBatch,
   movieAdditionBatchConfirmInput,
   movieAdditionBatchReceiptInput,
@@ -490,6 +497,9 @@ export function createLocalMcpApprovedCataloguePage(
   const inspect = createPrivateArrDraftInspection(options, "private-web");
   const movieBatch = options.movieAddition
     ? createActiveMovieAdditionBatch(options.movieAddition.execution)
+    : undefined;
+  const movieMonitorBatch = options.movieMonitoring
+    ? createActiveMovieMonitoringBatch(options.movieMonitoring.execution)
     : undefined;
   const executeTargeted = options.targeted
     ? createTargetedSearchExecution({
@@ -1670,6 +1680,83 @@ export function createLocalMcpApprovedCataloguePage(
     input: unknown,
     signal: AbortSignal,
   ) => runMovieAdditionBatch("readReceipts", auth, input, signal);
+  async function runMovieMonitoringBatch(
+    action: "prepare" | "execute" | "readReceipts" | "cancel",
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const bundle = options.movieMonitoring;
+    const query = (
+      action === "prepare"
+        ? movieMonitoringBatchInput
+        : action === "execute" || action === "cancel"
+          ? movieMonitoringBatchConfirmInput
+          : movieMonitoringBatchReceiptInput
+    ).safeParse(input);
+    const actor = auth.extra?.["accountId"];
+    if (
+      !bundle ||
+      !movieMonitorBatch ||
+      !query.success ||
+      !hasMovieMonitoringScope(auth) ||
+      signal.aborted ||
+      typeof actor !== "string" ||
+      !actor ||
+      activeScopes.size >= 2 ||
+      activeScopes.has(actor)
+    )
+      return null;
+    activeScopes.add(actor);
+    try {
+      const principal = {
+        actor,
+        scope: scopeFor(auth),
+        channel: "mcp" as const,
+      };
+      const access: MovieMonitoringBatchAccess = (source, work) =>
+        authorize(auth, source, signal, async (currentActor, permission) => {
+          if (currentActor !== actor || !(await permission.stillSignedIn()))
+            return null;
+          const digest = bundle.digest(auth, source, signal);
+          if (!digest) return null;
+          try {
+            return await work({
+              ...principal,
+              sessionDigest: digest,
+              permission,
+            });
+          } finally {
+            digest.fill(0);
+          }
+        });
+      if (action === "cancel")
+        return movieMonitorBatch.cancel(principal, query.data);
+      return await movieMonitorBatch[action](principal, query.data, access);
+    } finally {
+      activeScopes.delete(actor);
+    }
+  }
+  const prepareMovieMonitoringBatch = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieMonitoringBatch("prepare", auth, input, signal);
+  const executeMovieMonitoringBatch = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieMonitoringBatch("execute", auth, input, signal);
+  const readMovieMonitoringBatchReceipts = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieMonitoringBatch("readReceipts", auth, input, signal);
+  const cancelMovieMonitoringBatch = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieMonitoringBatch("cancel", auth, input, signal);
   async function runMovieAddition(
     action: "prepare" | "execute" | "readReceipt" | "reconcileReceipt",
     auth: AuthInfo,
@@ -2080,6 +2167,10 @@ export function createLocalMcpApprovedCataloguePage(
     readEpisodeMonitoringReceipt,
     reconcileEpisodeMonitoringReceipt,
     inspectMovieMonitoring,
+    prepareMovieMonitoringBatch,
+    executeMovieMonitoringBatch,
+    readMovieMonitoringBatchReceipts,
+    cancelMovieMonitoringBatch,
     readMovieMonitoringHistory,
     prepareMovieMonitoringUndo,
     prepareMovieMonitoring,

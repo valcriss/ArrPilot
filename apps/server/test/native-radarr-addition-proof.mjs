@@ -27,7 +27,10 @@ import {
 } from "./native-radarr-metadata-fixture.mjs";
 
 import { qualifyNativeRadarrBatch } from "./native-radarr-batch-proof.mjs";
-import { qualifyNativeRadarrMovieMonitoring } from "./native-radarr-movie-monitoring-proof.mjs";
+import {
+  qualifyNativeRadarrMovieMonitoring,
+  qualifyNativeRadarrMovieMonitoringBatch,
+} from "./native-radarr-movie-monitoring-proof.mjs";
 
 async function requireIsolation() {
   const interfaces = (await readFile("/proc/net/dev", "utf8"))
@@ -270,6 +273,20 @@ async function main() {
         nativeMovieId: acceptedMovies[0].nativeMovieId,
       },
       unrelatedTmdbId: acceptedMovies[1].film.tmdbId,
+    });
+    const monitoringGroupDatabase = join(work, "movie-monitoring-group.db");
+    await copyFile(databaseFile, monitoringGroupDatabase);
+    await qualifyNativeRadarrMovieMonitoringBatch({
+      databaseFile: monitoringGroupDatabase,
+      api,
+      apiKey,
+      key: await readFile(keyFile),
+      cert: await readFile(certFile),
+      ca: await readFile(caFile, "utf8"),
+      targets: acceptedMovies.map((x) => ({
+        nativeMovieId: x.nativeMovieId,
+        tmdbId: x.film.tmdbId,
+      })),
     });
     await qualifyNativeRadarrBatch({
       api,

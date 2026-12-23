@@ -11,6 +11,19 @@ import {
 } from "./active-movie-addition-batch.js";
 import { movieAdditionBatchInput } from "./radarr-movie-addition-batch-contract.js";
 import {
+  createActiveMovieMonitoringBatch,
+  movieMonitoringBatchConfirmInput,
+  movieMonitoringBatchReceiptInput,
+  movieMonitoringBatchReviewOutput,
+  movieMonitoringBatchExecutionOutput,
+  movieMonitoringBatchReceiptOutput,
+  matchesMovieMonitoringBatchReview,
+  matchesMovieMonitoringBatchReceipts,
+  type MovieMonitoringBatchAccess,
+} from "./active-movie-monitoring-batch.js";
+import { movieMonitoringBatchInput } from "./radarr-movie-monitoring-batch-contract.js";
+
+import {
   matchesPrivateRadarrCollections,
   privateRadarrCollectionsInput,
   privateRadarrCollectionsOutput,
@@ -339,6 +352,22 @@ export const activeArrInput = z.discriminatedUnion("action", [
     action: z.literal("movie-addition-batch-receipts"),
     query: movieAdditionBatchReceiptInput,
   }),
+  z.strictObject({
+    action: z.literal("movie-monitoring-batch-prepare"),
+    query: movieMonitoringBatchInput,
+  }),
+  z.strictObject({
+    action: z.literal("movie-monitoring-batch-confirm"),
+    query: movieMonitoringBatchConfirmInput,
+  }),
+  z.strictObject({
+    action: z.literal("movie-monitoring-batch-cancel"),
+    query: movieMonitoringBatchConfirmInput,
+  }),
+  z.strictObject({
+    action: z.literal("movie-monitoring-batch-receipts"),
+    query: movieMonitoringBatchReceiptInput,
+  }),
   statusSeriesAdditionAccessInput,
   prepareSeriesAdditionAccessInput,
   confirmSeriesAdditionAccessInput,
@@ -565,6 +594,7 @@ export function createActiveArrConnections(
     createActiveMovieMonitoringAccess(movieMonitorOptions);
   const movieMonitor =
     createActiveMovieMonitoringExecution(movieMonitorOptions);
+  const movieMonitoringBatch = createActiveMovieMonitoringBatch(movieMonitor);
   const gateReview = createCommandMigrationReview(store);
   const commandStatus = createPrivateCommandObservation(
     { ...options, store: activeArrBindingStore(options) },
@@ -585,6 +615,8 @@ export function createActiveArrConnections(
     movieAdditionBatch.clearSource(id);
     seriesAddition.clearSource(id);
     episodeMonitor.clearSource(id);
+    movieMonitor.clearSource(id);
+    movieMonitoringBatch.clearSource(id);
     for (const [token, value] of proofs)
       if (value.id === id) proofs.delete(token);
   };
@@ -1121,6 +1153,58 @@ export function createActiveArrConnections(
       }
     }
     if (
+      input.action === "movie-monitoring-batch-prepare" ||
+      input.action === "movie-monitoring-batch-confirm" ||
+      input.action === "movie-monitoring-batch-cancel" ||
+      input.action === "movie-monitoring-batch-receipts"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      const denied = { state: "not-submitted" as const };
+      if (!digest) return denied;
+      const principal = { actor, scope, channel: "web" as const };
+      const access: MovieMonitoringBatchAccess = async (_source, work) =>
+        permission.signal.aborted || !(await permission.stillSignedIn())
+          ? null
+          : work({ ...principal, sessionDigest: digest, permission });
+      try {
+        if (input.action === "movie-monitoring-batch-prepare") {
+          const result = movieMonitoringBatchReviewOutput.safeParse(
+            await movieMonitoringBatch.prepare(principal, input.query, access),
+          );
+          return result.success &&
+            matchesMovieMonitoringBatchReview(result.data, input.query)
+            ? result.data
+            : denied;
+        }
+        if (input.action === "movie-monitoring-batch-cancel")
+          return movieMonitoringBatch.cancel(principal, input.query);
+        if (input.action === "movie-monitoring-batch-confirm") {
+          const result = movieMonitoringBatchExecutionOutput.safeParse(
+            await movieMonitoringBatch.execute(principal, input.query, access),
+          );
+          return result.success &&
+            (result.data.state === "not-submitted" ||
+              (result.data.batchRef === input.query.batchRef &&
+                result.data.planDigest === input.query.planDigest))
+            ? result.data
+            : { state: "needs-reconciliation" as const, ...input.query };
+        }
+        const result = movieMonitoringBatchReceiptOutput.safeParse(
+          await movieMonitoringBatch.readReceipts(
+            principal,
+            input.query,
+            access,
+          ),
+        );
+        return result.success &&
+          matchesMovieMonitoringBatchReceipts(result.data, input.query)
+          ? result.data
+          : denied;
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (
       input.action === "movie-addition-prepare" ||
       input.action === "movie-addition-confirm" ||
       input.action === "movie-addition-receipt" ||
@@ -1368,8 +1452,10 @@ export function createActiveArrConnections(
         input,
         permission,
       );
-      if (result.state === "movie-monitoring-access-changed")
+      if (result.state === "movie-monitoring-access-changed") {
         movieMonitor.clearSource(input.draftId);
+        movieMonitoringBatch.clearSource(input.draftId);
+      }
       return result;
     }
     if (

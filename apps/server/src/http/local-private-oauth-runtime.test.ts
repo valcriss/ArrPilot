@@ -604,3 +604,51 @@ test("history and undo cannot be mounted without the complete exact movie scope 
     }
   }
 });
+
+test("movie monitoring group capabilities are all required and cannot be mounted on a proxy", async () => {
+  for (const key of [
+    "prepareMovieMonitoringBatch",
+    "executeMovieMonitoringBatch",
+    "readMovieMonitoringBatchReceipts",
+    "cancelMovieMonitoringBatch",
+  ] as const) {
+    const config = options(),
+      createProvider = vi.fn(config.createProvider);
+    try {
+      await expect(
+        startLocalPrivateOAuthRuntime({
+          ...config,
+          createProvider,
+          [key]: vi.fn(async () => null),
+        }),
+      ).rejects.toThrow(
+        "Movie monitoring batch requires complete standalone monitoring capability",
+      );
+      expect(createProvider).not.toHaveBeenCalled();
+    } finally {
+      config.approvals.close();
+    }
+  }
+  const config = options(),
+    createProvider = vi.fn(config.createProvider),
+    callback = vi.fn(async () => null);
+  const start = vi.fn(async () => ({ close: async () => {} }));
+  try {
+    await expect(
+      startLocalPrivateOAuthRuntime(
+        {
+          ...config,
+          createProvider,
+          prepareMovieMonitoringBatch: callback,
+          executeMovieMonitoringBatch: callback,
+          readMovieMonitoringBatchReceipts: callback,
+          cancelMovieMonitoringBatch: callback,
+        },
+        { origin: "https://127.0.0.1:48901", start },
+      ),
+    ).rejects.toThrow("scope is local only");
+    expect(start).not.toHaveBeenCalled();
+  } finally {
+    config.approvals.close();
+  }
+});

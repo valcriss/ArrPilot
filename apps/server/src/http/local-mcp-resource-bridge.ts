@@ -133,6 +133,15 @@ export async function serveLocalMcpResource(
           else if (
             movieMonitor &&
             [
+              "review_movie_monitoring_batch",
+              "set_movie_monitoring_batch",
+              "get_movie_monitoring_batch_receipts",
+            ].includes(name)
+          )
+            response.setTimeout(75000);
+          else if (
+            movieMonitor &&
+            [
               "inspect_movie_monitoring",
               "review_movie_monitoring",
               "prepare_movie_monitoring_undo",

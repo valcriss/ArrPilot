@@ -226,6 +226,15 @@ export async function startLocalPrivateMcpTrial(
             reconcileEpisodeMonitoringReceipt:
               catalogue.readPage.reconcileEpisodeMonitoringReceipt,
             inspectMovieMonitoring: catalogue.readPage.inspectMovieMonitoring,
+            prepareMovieMonitoringBatch:
+              catalogue.readPage.prepareMovieMonitoringBatch,
+            executeMovieMonitoringBatch:
+              catalogue.readPage.executeMovieMonitoringBatch,
+            readMovieMonitoringBatchReceipts:
+              catalogue.readPage.readMovieMonitoringBatchReceipts,
+            cancelMovieMonitoringBatch:
+              catalogue.readPage.cancelMovieMonitoringBatch,
+
             readMovieMonitoringHistory:
               catalogue.readPage.readMovieMonitoringHistory,
             prepareMovieMonitoringUndo:

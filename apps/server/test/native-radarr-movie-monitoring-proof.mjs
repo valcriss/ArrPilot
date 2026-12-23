@@ -4,6 +4,8 @@ import { randomUUID, randomBytes, createHash } from "node:crypto";
 import process from "node:process";
 import { createVerifiedRadarrMovieMonitoringEvidenceReader } from "../dist/application/verified-arr-status.js";
 import { collectionFutureOnlyMonitoringCapability } from "../dist/application/radarr-movie-monitoring-contract.js";
+import { createActiveMovieMonitoringBatch } from "../dist/application/active-movie-monitoring-batch.js";
+import { movieMonitoringBatchChildId } from "../dist/application/radarr-movie-monitoring-batch-contract.js";
 import { createActiveMovieMonitoringExecution } from "../dist/application/active-movie-monitoring-execution.js";
 import { DatabaseSync } from "node:sqlite";
 import { acquireStartupDatabase } from "@arrpilot/database";
@@ -292,6 +294,251 @@ export async function qualifyNativeRadarrMovieMonitoring({
     );
     process.stdout.write(
       "Pinned Radarr exact movie monitoring proof: real TLS editor PUT enable and explicitly reviewed inverse after SQLite reopening; linked audit and no replay, exact observed identity, no profile/folder/tag/other movie change or additional search/transfer.\n",
+    );
+  } finally {
+    token.fill(0);
+    await lease?.release();
+    await adapter.close();
+  }
+}
+
+/** A group uses the actual native binary for each admitted singleton. The
+ * second response is intentionally lost after native 200, not before PUT. */
+export async function qualifyNativeRadarrMovieMonitoringBatch({
+  api,
+  apiKey,
+  databaseFile,
+  key,
+  cert,
+  ca,
+  targets,
+}) {
+  assert.equal(targets.length, 4);
+  const adapter = await startNativeBatchAdapter({
+    api,
+    apiKey,
+    key,
+    cert,
+    existing: targets[0].tmdbId,
+    monitoringTargets: targets,
+    monitoringUnknownId: targets[2].nativeMovieId,
+  });
+  const actor = "native-monitoring-group-owner",
+    token = randomBytes(32),
+    activationId = randomUUID();
+  const envelope = createSecretEnvelope(
+    "fixture",
+    new Map([["fixture", randomBytes(32)]]),
+  );
+  let lease;
+  try {
+    await enableDatabaseWal(databaseFile);
+    const db = new DatabaseSync(databaseFile);
+    try {
+      db.exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON");
+      db.prepare(
+        "INSERT INTO arr_instances(id,kind,name,is_enabled) VALUES(?,'radarr','Fixture monitor',1)",
+      ).run(sourceId);
+      db.prepare(
+        "INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)",
+      ).run(
+        sourceId,
+        adapter.baseUrl,
+        envelope.seal(Buffer.from(apiKey), {
+          purpose: "arr-api-key",
+          ownerId: "arrpilot-instance",
+          recordId: sourceId,
+        }),
+        address,
+        "7.0.3.10918",
+        Date.now(),
+        activationId,
+      );
+      db.prepare(
+        "INSERT INTO user_accounts(id,email_normalized,is_active,role_key,created_at) VALUES(?,?,1,'administrator',CURRENT_TIMESTAMP)",
+      ).run(actor, "monitor-group@example.invalid");
+      db.prepare("INSERT INTO totp_factors VALUES(?,?,?,1,2,0)").run(
+        actor + "-factor",
+        actor,
+        envelope.seal(randomBytes(20), {
+          purpose: "totp",
+          ownerId: actor,
+          recordId: actor + "-factor",
+        }),
+      );
+      const now = Date.now();
+      db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
+        actor + "-session",
+        actor,
+        token,
+        now - 2000,
+        now - 1000,
+        now + 600000,
+      );
+      db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')").run(
+        actor,
+        sourceId,
+      );
+    } finally {
+      db.close();
+    }
+    lease = await acquireStartupDatabase(databaseFile);
+    assert.equal(lease.status, "verified");
+    const access = await lease.runArrMovieMonitoringLedger(
+      actor,
+      "access",
+      { source: sourceId },
+      token,
+    );
+    assert.equal(access.state, "access");
+    const grant = await lease.runArrMovieMonitoringLedger(
+      actor,
+      "grant",
+      {
+        source: sourceId,
+        activationId: access.activationId,
+        revision: access.revision,
+        expectedEpoch: access.writeEpoch,
+      },
+      token,
+    );
+    assert.equal(grant.state, "granted");
+    const approval = parsePrivateArrApproval({
+      version: 1,
+      sources: [
+        {
+          draftId: sourceId,
+          baseUrl: adapter.baseUrl,
+          address,
+          keySha256: createHash("sha256").update(apiKey).digest("hex"),
+        },
+      ],
+    });
+
+    const makeExecution = () =>
+      createActiveMovieMonitoringExecution({
+        store: lease,
+        approval,
+        openEnvelope: envelope.open,
+        connect: createLocalVerifiedArrChannel(ca),
+        monitorConnect: createLocalVerifiedMovieMonitoringChannel(ca),
+        nativeQualified: () => true,
+      });
+    let exec = makeExecution(),
+      batch = createActiveMovieMonitoringBatch(exec);
+    const principal = {
+      actor,
+      scope: "native-movie-monitoring-group-proof",
+      channel: "web",
+    };
+    const cap = {
+      ...principal,
+      sessionDigest: token,
+      permission: {
+        signal: globalThis.AbortSignal.timeout(240000),
+        stillSignedIn: async () => true,
+      },
+    };
+    const withCap = async (id, work) => (id === sourceId ? work(cap) : null);
+    const before = [];
+    for (const t of targets) {
+      const rows = await api("movie?tmdbId=" + t.tmdbId);
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].id, t.nativeMovieId);
+      before.push(rows[0]);
+    }
+    const plan = {
+      items: [1, 0, 2, 3].map((i, index) => ({
+        source: sourceId,
+        ...targets[i],
+        monitored: index === 0 ? before[i].monitored : !before[i].monitored,
+      })),
+    };
+    const review = await batch.prepare(principal, plan, withCap);
+    assert.equal(review.state, "batch-review");
+    assert.deepEqual(
+      review.entries.map((e) => e.outcome),
+      ["already-configured", "ready", "ready", "ready"],
+    );
+    assert.deepEqual(adapter.monitorWrites(), []);
+    const query = { batchRef: review.batchRef, planDigest: review.planDigest };
+    const child = movieMonitoringBatchChildId(review.batchRef, plan, 1);
+    assert.deepEqual(
+      await exec.execute(cap, { source: sourceId, proof: child }),
+      { state: "not-submitted" },
+    );
+    const result = await batch.execute(principal, query, withCap);
+    assert.equal(result.state, "batch-result");
+    assert.deepEqual(
+      result.entries.map((e) => e.outcome),
+      [
+        "already-configured",
+        "change-observed",
+        "outcome-unknown",
+        "not-attempted",
+      ],
+    );
+    assert.deepEqual(adapter.monitorWrites(), [
+      { id: targets[0].nativeMovieId, monitored: !before[0].monitored },
+      { id: targets[2].nativeMovieId, monitored: !before[2].monitored },
+    ]);
+    assert.deepEqual(await batch.execute(principal, query, withCap), {
+      state: "not-submitted",
+    });
+    await lease.release();
+    lease = await acquireStartupDatabase(databaseFile);
+    assert.equal(lease.status, "verified");
+    exec = makeExecution();
+    batch = createActiveMovieMonitoringBatch(exec);
+    assert.deepEqual(await batch.execute(principal, query, withCap), {
+      state: "not-submitted",
+    });
+    const snapshot = await batch.readReceipts(
+      principal,
+      { batchRef: review.batchRef, plan },
+      withCap,
+    );
+    assert.equal(snapshot.state, "batch-receipts");
+    assert.deepEqual(
+      snapshot.entries.map((e) => e.state),
+      ["not-visible", "visible", "visible", "not-visible"],
+    );
+    assert.equal(snapshot.entries[1].receipt.state, "change-observed");
+    assert.equal(snapshot.entries[2].receipt.state, "outcome-unknown");
+    const observed = await exec.reconcileReceipt(cap, {
+      source: sourceId,
+      operationId: snapshot.entries[2].operationId,
+    });
+    assert.equal(observed.receipt.state, "change-observed");
+    assert.equal(adapter.monitorWrites().length, 2);
+    for (const [i, t] of targets.entries()) {
+      const after = (await api("movie?tmdbId=" + t.tmdbId))[0],
+        old = before[i];
+      for (const field of [
+        "id",
+        "tmdbId",
+        "qualityProfileId",
+        "minimumAvailability",
+        "path",
+        "rootFolderPath",
+        "tags",
+        "hasFile",
+      ])
+        assert.deepEqual(after[field], old[field]);
+      assert.equal(
+        after.monitored,
+        [0, 2].includes(i) ? !old.monitored : old.monitored,
+      );
+    }
+    assert.deepEqual(adapter.posts(), []);
+    assert.equal(
+      (await api("command")).filter((c) => c.name === "MoviesSearch").length,
+      1,
+    );
+    assert.equal((await api("queue?page=1&pageSize=10")).totalRecords, 0);
+    assert.equal((await api("history?page=1&pageSize=10")).totalRecords, 0);
+    process.stdout.write(
+      "Pinned Radarr native monitoring group proof: real TLS exact PUT and SQLite child receipts; already configured, observed, lost native 200, untouched tail and GET-only recovery after reopening. No search or transfer.\n",
     );
   } finally {
     token.fill(0);

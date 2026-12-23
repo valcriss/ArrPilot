@@ -1,4 +1,14 @@
 import {
+  movieMonitoringBatchConfirmInput,
+  movieMonitoringBatchReceiptInput,
+  movieMonitoringBatchReviewOutput,
+  movieMonitoringBatchExecutionOutput,
+  movieMonitoringBatchReceiptOutput,
+  matchesMovieMonitoringBatchReview,
+  matchesMovieMonitoringBatchReceipts,
+} from "../application/active-movie-monitoring-batch.js";
+import { movieMonitoringBatchInput } from "../application/radarr-movie-monitoring-batch-contract.js";
+import {
   movieAdditionBatchConfirmInput,
   movieAdditionBatchReceiptInput,
   movieAdditionBatchExecutionOutput,
@@ -390,6 +400,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readEpisodeMonitoringReceipt?: PrivateCatalogue["readEpisodeMonitoringReceipt"];
   reconcileEpisodeMonitoringReceipt?: PrivateCatalogue["reconcileEpisodeMonitoringReceipt"];
   inspectMovieMonitoring?: PrivateCatalogue["inspectMovieMonitoring"];
+  prepareMovieMonitoringBatch?: PrivateCatalogue["prepareMovieMonitoringBatch"];
+  executeMovieMonitoringBatch?: PrivateCatalogue["executeMovieMonitoringBatch"];
+  readMovieMonitoringBatchReceipts?: PrivateCatalogue["readMovieMonitoringBatchReceipts"];
+  cancelMovieMonitoringBatch?: PrivateCatalogue["cancelMovieMonitoringBatch"];
+
   readMovieMonitoringHistory?: PrivateCatalogue["readMovieMonitoringHistory"];
   prepareMovieMonitoringUndo?: PrivateCatalogue["prepareMovieMonitoringUndo"];
   prepareMovieMonitoring?: PrivateCatalogue["prepareMovieMonitoring"];
@@ -3018,6 +3033,148 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 r.data.undoOf === input.operationId
                 ? available(r.data)
                 : unavailable("Undo review unavailable or conflicting.");
+            },
+          );
+        }
+        if (
+          options.prepareMovieMonitoringBatch &&
+          options.executeMovieMonitoringBatch &&
+          options.readMovieMonitoringBatchReceipts &&
+          options.cancelMovieMonitoringBatch
+        ) {
+          server.registerTool(
+            "review_movie_monitoring_batch",
+            {
+              description:
+                "Review up to 100 explicitly named existing Radarr films across authorized sources, every native and TMDB ID and desired monitoring flag, before/after, exclusions and independent outcomes. No write or search. Show complete review and obtain explicit confirmation before set_movie_monitoring_batch. Keep the exact plan and batchRef for receipt recovery.",
+              inputSchema: movieMonitoringBatchInput,
+              outputSchema: movieMonitoringBatchReviewOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(65000),
+              ]);
+              const r = movieMonitoringBatchReviewOutput.safeParse(
+                await options.prepareMovieMonitoringBatch!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "batch-review" &&
+                matchesMovieMonitoringBatchReview(r.data, input)
+                ? available(r.data)
+                : unavailable("Batch review unavailable.");
+            },
+          );
+          server.registerTool(
+            "set_movie_monitoring_batch",
+            {
+              description:
+                "ONLY after explicit user confirmation submit the unchanged batchRef and planDigest plus confirmedByUser true. Each ready film uses its own durable exact monitoring operation; already configured is rechecked, refused entries independent, reported or unknown outcome stops the tail. Never retry ambiguous outcomes. No search, file move, deletion, or download guarantee.",
+              inputSchema: movieMonitoringBatchConfirmInput.extend({
+                confirmedByUser: z.literal(true),
+              }),
+              outputSchema: movieMonitoringBatchExecutionOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: true,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(65000),
+              ]);
+              const r = movieMonitoringBatchExecutionOutput.safeParse(
+                await options.executeMovieMonitoringBatch!(
+                  auth,
+                  { batchRef: input.batchRef, planDigest: input.planDigest },
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                (r.data.state === "not-submitted" ||
+                  (r.data.batchRef === input.batchRef &&
+                    r.data.planDigest === input.planDigest))
+                ? available(r.data)
+                : unavailable(
+                    "Batch outcome unconfirmed. Read receipts; never retry the group.",
+                  );
+            },
+          );
+          server.registerTool(
+            "get_movie_monitoring_batch_receipts",
+            {
+              description:
+                "Read durable owner-only child receipts by the prior exact batchRef and unchanged original plan. No write or new native request. Not visible establishes neither absence nor failure; reconcile individual receipts if needed.",
+              inputSchema: movieMonitoringBatchReceiptInput,
+              outputSchema: movieMonitoringBatchReceiptOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(65000),
+              ]);
+              const r = movieMonitoringBatchReceiptOutput.safeParse(
+                await options.readMovieMonitoringBatchReceipts!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "batch-receipts" &&
+                matchesMovieMonitoringBatchReceipts(r.data, input)
+                ? available(r.data)
+                : unavailable("Batch receipts unavailable.");
+            },
+          );
+          server.registerTool(
+            "cancel_movie_monitoring_batch_review",
+            {
+              description:
+                "Discard an unconfirmed ephemeral group review. Does not undo any confirmed operation or cancel a download.",
+              inputSchema: movieMonitoringBatchConfirmInput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(10000),
+              ]);
+              const r = await options.cancelMovieMonitoringBatch!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null);
+              return r?.state === "batch-cancelled" &&
+                r.batchRef === input.batchRef &&
+                !signal.aborted
+                ? available(r)
+                : unavailable("Review no longer available.");
             },
           );
         }

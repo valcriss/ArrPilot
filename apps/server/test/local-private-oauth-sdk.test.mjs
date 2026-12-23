@@ -1,3 +1,4 @@
+import { movieMonitoringBatchChildId } from "../dist/application/radarr-movie-monitoring-batch-contract.js";
 import { movieAdditionBatchChildId } from "../dist/application/radarr-movie-addition-batch-contract.js";
 import { startLocalPrivateOAuthRuntime } from "../dist/http/local-private-oauth-runtime.js";
 import assert from "node:assert/strict";
@@ -54,6 +55,7 @@ async function verifyWebConsentAndCatalogue(
   movieMonitoringResponseLost = false,
   movieMonitoringUndo = false,
   episodeMonitoringUndo = false,
+  movieMonitoringBatch = false,
 ) {
   const f = await localPreviewFixture(t);
   const s = await startArrHttpsDraftFixture("sonarr", {
@@ -77,6 +79,7 @@ async function verifyWebConsentAndCatalogue(
     movieMonitoring,
     movieMonitoringResponseLost,
     movieMonitoringUndo,
+    movieMonitoringBatch,
   });
   t.after(r.close);
   const fixtures = new Map([
@@ -626,6 +629,7 @@ async function verifyWebConsentAndCatalogue(
   };
   let movieMonitoringPlan = null;
   const priorMovieMonitoring = [];
+  const groupLedger = new Map();
   const movieMonitorStore = {
     readActiveArrBinding: movieStore.readActiveArrBinding,
     readActiveArrKey: movieStore.readActiveArrKey,
@@ -641,6 +645,98 @@ async function verifyWebConsentAndCatalogue(
     async runArrMovieMonitoringLedger(owner, action, raw, session) {
       if (owner !== f.adminId || session?.byteLength !== 32)
         return { state: "denied" };
+      if (movieMonitoringBatch) {
+        const id =
+          raw.operationId ??
+          raw.intent?.operationId ??
+          raw.plan?.intent?.operationId;
+        const row = groupLedger.get(id);
+        if (action === "read")
+          return row
+            ? { state: "observed", receipt: row.receipt }
+            : { state: "denied" };
+        if (action === "reconcile-check")
+          return row &&
+            ["reported", "outcome-unknown"].includes(row.receipt.state)
+            ? {
+                state: "observation-ready",
+                intent: row.plan.intent,
+                expectedObservationDigest: row.plan.expectedObservationDigest,
+              }
+            : { state: "denied" };
+        if (
+          action === "reconcile" &&
+          row &&
+          raw.observationDigest === row.plan.expectedObservationDigest &&
+          raw.revision === row.plan.intent.revision &&
+          raw.source === row.receipt.source
+        ) {
+          row.receipt = {
+            ...row.receipt,
+            state: "change-observed",
+            reason: "change-observed",
+            updatedAtMs: Date.now(),
+          };
+          return { state: "recorded", receipt: row.receipt };
+        }
+        if (!granted) return { state: "denied" };
+        if (action === "reserve") {
+          if (row) return { state: "replayed", receipt: row.receipt };
+          const i = raw.intent,
+            r = {
+              operationId: i.operationId,
+              source: i.source,
+              nativeMovieId: i.nativeMovieId,
+              tmdbId: i.tmdbId,
+              channel: i.channel,
+              beforeMonitored: raw.beforeMonitored,
+              monitored: i.monitored,
+              state: "reserved",
+              reason: "confirmed",
+              createdAtMs: Date.now(),
+              updatedAtMs: Date.now(),
+              searchRequested: false,
+              download: "not-verified",
+            };
+          groupLedger.set(id, { plan: raw, receipt: r, admitted: false });
+          return { state: "reserved", receipt: r };
+        }
+        if (action === "claim" && row?.receipt.state === "reserved") {
+          row.receipt = {
+            ...row.receipt,
+            state: "dispatching",
+            reason: "claimed",
+          };
+          return { state: "claimed", claimId, receipt: row.receipt };
+        }
+        if (
+          action === "admit" &&
+          row?.receipt.state === "dispatching" &&
+          raw.claimId === claimId &&
+          !row.admitted
+        ) {
+          row.admitted = true;
+          return { state: "admitted" };
+        }
+        if (
+          action === "settle" &&
+          row?.receipt.state === "dispatching" &&
+          row.admitted &&
+          raw.claimId === claimId
+        ) {
+          row.receipt = {
+            ...row.receipt,
+            state: raw.outcome === "reported" ? "reported" : "outcome-unknown",
+            reason:
+              raw.outcome === "reported"
+                ? "native-reported"
+                : "transport-unknown",
+            updatedAtMs: Date.now(),
+          };
+          return { state: "recorded", receipt: row.receipt };
+        }
+        return { state: "denied" };
+      }
       if (action === "history")
         return {
           state: "history",
@@ -1041,6 +1137,19 @@ async function verifyWebConsentAndCatalogue(
         ...(movieMonitoring
           ? {
               inspectMovieMonitoring: catalogue.readPage.inspectMovieMonitoring,
+              ...(movieMonitoringBatch
+                ? {
+                    prepareMovieMonitoringBatch:
+                      catalogue.readPage.prepareMovieMonitoringBatch,
+                    executeMovieMonitoringBatch:
+                      catalogue.readPage.executeMovieMonitoringBatch,
+                    readMovieMonitoringBatchReceipts:
+                      catalogue.readPage.readMovieMonitoringBatchReceipts,
+                    cancelMovieMonitoringBatch:
+                      catalogue.readPage.cancelMovieMonitoringBatch,
+                  }
+                : {}),
+
               ...(movieMonitoringUndo
                 ? {
                     readMovieMonitoringHistory:
@@ -1445,6 +1554,153 @@ async function verifyWebConsentAndCatalogue(
         "set_episode_monitoring",
       ])
         assert.ok(!names.includes(name), name);
+      if (movieMonitoringBatch) {
+        for (const name of [
+          "review_movie_monitoring_batch",
+          "set_movie_monitoring_batch",
+          "get_movie_monitoring_batch_receipts",
+          "cancel_movie_monitoring_batch_review",
+        ])
+          assert.ok(names.includes(name), name);
+        const plan = {
+          items: [
+            { source: radarr, nativeMovieId: 22, tmdbId: 402, monitored: true },
+            { source: radarr, nativeMovieId: 21, tmdbId: 401, monitored: true },
+            { source: radarr, nativeMovieId: 23, tmdbId: 403, monitored: true },
+            { source: radarr, nativeMovieId: 24, tmdbId: 404, monitored: true },
+          ],
+        };
+        const review = (
+          await sdk.callTool({
+            name: "review_movie_monitoring_batch",
+            arguments: plan,
+          })
+        ).structuredContent;
+        assert.equal(review.state, "batch-review");
+        assert.deepEqual(
+          review.entries.map((e) => e.outcome),
+          ["already-configured", "ready", "ready", "ready"],
+        );
+        assert.ok(review.entries.every((e) => !("proof" in e)));
+        const child = movieMonitoringBatchChildId(review.batchRef, plan, 1);
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: "set_movie_monitoring",
+              arguments: {
+                source: radarr,
+                proof: child,
+                confirmedByUser: true,
+              },
+            })
+          ).structuredContent.state,
+          "not-submitted",
+        );
+        const confirm = {
+          batchRef: review.batchRef,
+          planDigest: review.planDigest,
+        };
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: "set_movie_monitoring_batch",
+              arguments: confirm,
+            })
+          ).isError,
+          true,
+        );
+        assert.equal(r.countMovieMonitoringPuts(), 0);
+        const result = (
+          await sdk.callTool({
+            name: "set_movie_monitoring_batch",
+            arguments: { ...confirm, confirmedByUser: true },
+          })
+        ).structuredContent;
+        assert.equal(result.state, "batch-result");
+        assert.deepEqual(
+          result.entries.map((e) => e.outcome),
+          [
+            "already-configured",
+            "change-observed",
+            "outcome-unknown",
+            "not-attempted",
+          ],
+        );
+        assert.equal(r.countMovieMonitoringPuts(), 2);
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: "set_movie_monitoring_batch",
+              arguments: { ...confirm, confirmedByUser: true },
+            })
+          ).structuredContent.state,
+          "not-submitted",
+        );
+        const before = r.countMovieMonitoringGets();
+        const recovered = (
+          await sdk.callTool({
+            name: "get_movie_monitoring_batch_receipts",
+            arguments: { batchRef: review.batchRef, plan },
+          })
+        ).structuredContent;
+        assert.deepEqual(
+          recovered.entries.map((e) => e.state),
+          ["not-visible", "visible", "visible", "not-visible"],
+        );
+        assert.equal(r.countMovieMonitoringGets(), before);
+        const rec = (
+          await sdk.callTool({
+            name: "reconcile_movie_monitoring_receipt",
+            arguments: {
+              source: radarr,
+              operationId: recovered.entries[2].operationId,
+            },
+          })
+        ).structuredContent;
+        assert.equal(rec.receipt.state, "change-observed");
+        assert.equal(r.countMovieMonitoringPuts(), 2);
+        assert.deepEqual(
+          r.movieMonitoringSnapshot().map((e) => [e.id, e.monitored]),
+          [
+            [21, true],
+            [22, true],
+            [23, true],
+            [24, false],
+          ],
+        );
+        assert.equal(s.countReads().received, 0);
+        const next = (
+          await sdk.callTool({
+            name: "review_movie_monitoring_batch",
+            arguments: {
+              items: [
+                { ...plan.items[0], monitored: false },
+                { ...plan.items[1], monitored: false },
+              ],
+            },
+          })
+        ).structuredContent;
+        const cancelled = await sdk.callTool({
+          name: "cancel_movie_monitoring_batch_review",
+          arguments: { batchRef: next.batchRef, planDigest: next.planDigest },
+        });
+        assert.equal(cancelled.structuredContent.state, "batch-cancelled");
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: "set_movie_monitoring_batch",
+              arguments: {
+                batchRef: next.batchRef,
+                planDigest: next.planDigest,
+                confirmedByUser: true,
+              },
+            })
+          ).structuredContent.state,
+          "not-submitted",
+        );
+        assert.equal(r.countMovieMonitoringPuts(), 2);
+        return;
+      }
       const identity = { source: radarr, nativeMovieId: 21, tmdbId: 401 };
       const inspect = await sdk.callTool({
         name: "inspect_movie_monitoring",
@@ -3227,6 +3483,27 @@ test("actual SDK Sonarr owner history and explicit linked undo via pinned TLS", 
     false,
     false,
     false,
+    false,
+    false,
+    false,
+    true,
+  ));
+
+test("actual SDK grouped Radarr movie monitoring stops ambiguous child and recovers exact receipts", (t) =>
+  verifyWebConsentAndCatalogue(
+    t,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
     false,
     false,
     false,
