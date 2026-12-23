@@ -218,7 +218,13 @@ export async function acquireStartupDatabase(databasePath) {
           })
           .catch(() => null);
       },
-      runPersonalMediaPreference: (actor, action, input, sessionDigest) =>
+      runPersonalMediaPreference: (
+        actor,
+        action,
+        input,
+        sessionDigest,
+        authorizeOAuthWrite,
+      ) =>
         scope
           .run(async () => {
             const { runPersonalMediaPreferenceUnderLease } =
@@ -229,6 +235,7 @@ export async function acquireStartupDatabase(databasePath) {
               action,
               input,
               sessionDigest,
+              authorizeOAuthWrite,
             );
           })
           .catch(() => ({ state: "unavailable" })),

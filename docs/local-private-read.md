@@ -783,9 +783,23 @@ au compte, à la session Web d'origine et aux révisions des sources ; un jeton
 `library:read` ancien ou créé sans cette demande n'expose pas l'outil.
 `read_local_arr_personal_preference` lit la préférence du compte propriétaire
 pour une identité native vérifiée, exclusivement sur une source consentie.
-Aucun motif n'est transmis à un autre compte, aucune préférence ni commande
-n'est modifiée, aucune recherche native n'est déclenchée. L'outil ne promet
-pas d'édition (`canEdit: false`). Le proxy et les brouillons restent exclus.
-Les écritures MCP restent désactivées jusqu'à un scope distinct et une
-vérification transactionnelle de son autorisation. Le formulaire Web reste
-disponible.
+Aucun motif n'est transmis à un autre compte, aucune recherche native n'est
+déclenchée. Sans scope d’écriture, `canEdit: false` et aucun outil d'écriture
+n'est exposé. Le proxy et les brouillons restent exclus.
+
+Le même essai local peut demander explicitement
+`library:read preferences:read preferences:write`. La page exige les deux
+cases personnelles (lecture, modification), indépendamment des sources
+cochées. Ce scope ne donne aucun droit de changer les données Arr.
+`write_local_arr_personal_preference` permet, après choix explicite de
+l'utilisateur dans l'hôte MCP, d'enregistrer uniquement sa préférence
+personnelle locale sur un média exact. Lire d'abord la préférence et
+transmettre `expectedVersion` ; un conflit exige une nouvelle lecture et un
+nouveau choix. Le serveur vérifie à nouveau le grant OAuth, son expiration,
+le client, le compte, la source et sa révision, l'admission de la session Web
+d'origine et sa validité réelle, le rôle et le droit courant, dans la même
+transaction SQLite que l'écriture et son contrôle de version. Révocation ou
+expiration avant COMMIT annule la transaction. Aucun jeton ni digest de
+session n'est retourné. Si la réponse n'est pas confirmée, relire avant toute
+nouvelle tentative. Aucun monitoring, fichier, profil, recherche ou
+téléchargement natif. Le formulaire Web reste disponible.

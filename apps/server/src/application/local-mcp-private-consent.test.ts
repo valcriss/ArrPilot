@@ -150,3 +150,99 @@ test("a failed live source check never discloses a consent or its error", async 
     }),
   ).toBe(false);
 });
+
+test("write capability expires and fails closed on revoked exact source, identity or grant", async () => {
+  let time = 10_000;
+  let revision = "v1";
+  let owner = true;
+  const policy = createLocalMcpPrivateConsent({
+    readBinding: async (_account, id) => ({ id, revision }),
+    clock: () => time,
+  });
+  const sessionDigest = vi.fn(() => new Uint8Array(32).fill(7));
+  const activation = {
+    ...grant,
+    preferencesRead: true as const,
+    preferencesWrite: true as const,
+    stillSignedIn: async () => owner,
+    sessionDigest,
+  };
+  expect(
+    await policy.activate({
+      ...activation,
+      preferencesRead: false as unknown as true,
+    }),
+  ).toBe(false);
+  expect(
+    await policy.activate({
+      ...activation,
+      sessionDigest: undefined,
+    } as unknown as typeof activation),
+  ).toBe(false);
+  expect(await policy.activate(activation)).toBe(true);
+  const auth = {
+    token: "opaque-test",
+    clientId: grant.clientId,
+    scopes: ["library:read", "preferences:read", "preferences:write"],
+    expiresAt: 20,
+    extra: { consentId: grant.id, accountId: grant.accountId },
+  };
+  const cancel = new AbortController();
+  const guard = policy.writeAuthorization(auth, series, cancel.signal)!;
+  expect(guard(grant.accountId, series, "v1")).toEqual(
+    new Uint8Array(32).fill(7),
+  );
+  expect(guard("other", series, "v1")).toBeNull();
+  expect(guard(grant.accountId, movies, "v1")).toBeNull();
+  expect(guard(grant.accountId, series, "v2")).toBeNull();
+  expect(
+    policy.writeAuthorization(
+      { ...auth, scopes: ["library:read", "preferences:read"] },
+      series,
+      cancel.signal,
+    ),
+  ).toBeNull();
+  expect(
+    policy.writeAuthorization(
+      { ...auth, clientId: "other" },
+      series,
+      cancel.signal,
+    ),
+  ).toBeNull();
+  expect(
+    policy.writeAuthorization(
+      { ...auth, extra: { ...auth.extra, accountId: "other" } },
+      series,
+      cancel.signal,
+    ),
+  ).toBeNull();
+  expect(policy.writeAuthorization(auth, "unknown", cancel.signal)).toBeNull();
+  cancel.abort();
+  expect(guard(grant.accountId, series, "v1")).toBeNull();
+  const fresh = new AbortController();
+  const expiryGuard = policy.writeAuthorization(auth, series, fresh.signal)!;
+  time = 20_000;
+  expect(expiryGuard(grant.accountId, series, "v1")).toBeNull();
+  time = 10_000;
+  expect(expiryGuard(grant.accountId, series, "v1")).toBeNull();
+  const newGuard = policy.writeAuthorization(
+    { ...auth, expiresAt: 30 },
+    series,
+    fresh.signal,
+  )!;
+  revision = "v2";
+  expect(await policy.read(grant.id)).toBeNull();
+  expect(newGuard(grant.accountId, series, "v1")).toBeNull();
+  expect(await policy.activate({ ...activation, id: "new" })).toBe(true);
+  const guard2 = policy.writeAuthorization(
+    { ...auth, expiresAt: 30, extra: { ...auth.extra, consentId: "new" } },
+    movies,
+    fresh.signal,
+  )!;
+  expect(policy.revokeSource(grant.accountId, "new", movies)).toBe(true);
+  expect(guard2(grant.accountId, movies, "v2")).toBeNull();
+  owner = false;
+  expect(await policy.read("new")).toBeNull();
+  policy.close();
+  expect(guard2(grant.accountId, movies, "v2")).toBeNull();
+});

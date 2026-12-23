@@ -401,7 +401,9 @@ export default {
   demoOAuthEmpty: "Aucune autorisation de démo.",
   demoOAuthRead: "Lecture de la médiathèque",
   privatePreferenceConsent:
-    "Autoriser aussi la lecture de mes préférences personnelles (priorité, exclusions, dates et raisons). Aucune modification.",
+    "Autoriser aussi la lecture de mes préférences personnelles (priorité, exclusions, dates et raisons).",
+  privatePreferenceWriteConsent:
+    "Autoriser aussi la modification de mes préférences personnelles. Aucun changement dans Sonarr ou Radarr.",
   demoOAuthNoSources: "Aucune source actuellement autorisée",
   demoOAuthPrompt:
     "Le client ne pourra plus lire la médiathèque avec cette autorisation.",
@@ -411,6 +413,8 @@ export default {
   demoConsentTitle: "Autoriser un client MCP de démo",
   privateConsentNote:
     "Autorise uniquement la lecture du catalogue des sources que tu coches. Aucune modification ni aucun téléchargement.",
+  privateConsentWriteNote:
+    "Autorise la lecture du catalogue et, si tu le confirmes, la modification locale de tes préférences sur les sources cochées. Aucun téléchargement ni changement dans Arr.",
   privateConsentApproved:
     "Autorisation enregistrée. Reviens à la demande de connexion pour terminer.",
   privateConsentDenied:

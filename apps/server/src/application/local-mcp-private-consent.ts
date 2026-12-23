@@ -1,3 +1,4 @@
+import type { AuthInfo } from "@modelcontextprotocol/server";
 import { privateCataloguePageInput } from "./local-mcp-private-catalogue-page.js";
 
 type SourceBinding = Readonly<{
@@ -9,6 +10,7 @@ type Consent = Readonly<{
   accountId: string;
   clientId: string;
   preferencesRead?: true;
+  preferencesWrite?: true;
   sources: readonly string[];
 }>;
 type Activation = Consent &
@@ -16,10 +18,12 @@ type Activation = Consent &
     // Closed over the originating Web session. This must not accept another
     // login for the same account and does not receive an OAuth credential.
     stillSignedIn: () => Promise<boolean>;
+    sessionDigest?: () => Uint8Array | null;
   }>;
 type Grant = Omit<Consent, "sources"> & {
   expiresAt: number;
   stillSignedIn: Activation["stillSignedIn"];
+  sessionDigest?: () => Uint8Array | null;
   sources: Map<string, SourceBinding>;
 };
 const lifetimeMs = 5 * 60_000;
@@ -72,6 +76,8 @@ export function createLocalMcpPrivateConsent({
         [input.id, input.clientId, input.accountId].some(
           (id) => !id || id.length > 128,
         ) ||
+        (input.preferencesWrite === true &&
+          (input.preferencesRead !== true || !input.sessionDigest)) ||
         input.sources.length < 1 ||
         input.sources.length > 2 ||
         new Set(input.sources).size !== input.sources.length ||
@@ -103,6 +109,12 @@ export function createLocalMcpPrivateConsent({
           clientId,
           ...(input.preferencesRead === true
             ? { preferencesRead: true as const }
+            : {}),
+          ...(input.preferencesWrite === true && input.sessionDigest
+            ? {
+                preferencesWrite: true as const,
+                sessionDigest: input.sessionDigest,
+              }
             : {}),
           stillSignedIn,
           expiresAt,
@@ -140,6 +152,9 @@ export function createLocalMcpPrivateConsent({
         ...(grant.preferencesRead === true
           ? { preferencesRead: true as const }
           : {}),
+        ...(grant.preferencesWrite === true
+          ? { preferencesWrite: true as const }
+          : {}),
         sources,
       };
     } catch {
@@ -150,6 +165,59 @@ export function createLocalMcpPrivateConsent({
   return {
     activate,
     read,
+    // This closure is invoked synchronously *inside* the preference DB
+    // transaction after the active revision was verified. No raw session or
+    // digest crosses the MCP boundary. The fresh verifier is called before
+    // acquiring the DB lock; the closure checks expiry, grant, source and
+    // process-local revocation again after the lock is acquired.
+    writeAuthorization(auth: AuthInfo, source: string, signal: AbortSignal) {
+      const id = auth.extra?.["consentId"],
+        actor = auth.extra?.["accountId"];
+      const deadline = auth.expiresAt;
+      if (
+        typeof id !== "string" ||
+        typeof actor !== "string" ||
+        !Number.isSafeInteger(deadline) ||
+        deadline === undefined ||
+        !auth.scopes.includes("preferences:read") ||
+        !auth.scopes.includes("preferences:write") ||
+        !auth.scopes.includes("library:read") ||
+        auth.scopes.length !== 3
+      )
+        return null;
+      const grant = grants.get(id);
+      const snapshot = grant?.sources.get(source);
+      if (
+        !grant ||
+        !snapshot ||
+        grant.accountId !== actor ||
+        grant.clientId !== auth.clientId ||
+        grant.preferencesWrite !== true ||
+        !grant.sessionDigest
+      )
+        return null;
+      return (
+        currentActor: string,
+        currentSource: string,
+        revision: string,
+      ) => {
+        try {
+          if (
+            signal.aborted ||
+            !live(id, grant) ||
+            deadline <= Math.floor(now() / 1000) ||
+            currentActor !== actor ||
+            currentSource !== source ||
+            revision !== snapshot.revision ||
+            grant.sources.get(source) !== snapshot
+          )
+            return null;
+          return grant.sessionDigest?.() ?? null;
+        } catch {
+          return null;
+        }
+      };
+    },
     revokeSource(accountId: string, id: string, source: string) {
       const grant = grants.get(id);
       return grant?.accountId === accountId && grant.sources.delete(source);

@@ -8,6 +8,7 @@ export type LocalFixtureReadConsent = Readonly<{
   clientId: string;
   renew?: true;
   preferencesRead?: true;
+  preferencesWrite?: true;
   sources: readonly string[];
 }>;
 
@@ -22,7 +23,13 @@ function verifiedBinding(auth: AuthInfo) {
     consentId.length < 1 ||
     consentId.length > 128 ||
     !auth.scopes.includes("library:read") ||
-    auth.scopes.length !== (auth.scopes.includes("preferences:read") ? 2 : 1)
+    (auth.scopes.includes("preferences:write") &&
+      !auth.scopes.includes("preferences:read")) ||
+    new Set(auth.scopes).size !== auth.scopes.length ||
+    auth.scopes.length !==
+      1 +
+        Number(auth.scopes.includes("preferences:read")) +
+        Number(auth.scopes.includes("preferences:write"))
   )
     return null;
   return {
@@ -30,6 +37,7 @@ function verifiedBinding(auth: AuthInfo) {
     consentId,
     clientId: auth.clientId,
     preferencesRead: auth.scopes.includes("preferences:read"),
+    preferencesWrite: auth.scopes.includes("preferences:write"),
   };
 }
 
@@ -61,7 +69,9 @@ export function createLocalMcpOAuthReadBinding({
           current.clientId !== binding.clientId ||
           current.consentId !== binding.consentId ||
           current.preferencesRead !== binding.preferencesRead ||
+          current.preferencesWrite !== binding.preferencesWrite ||
           fresh?.token !== auth.token ||
+          fresh.expiresAt !== auth.expiresAt ||
           fresh.resource?.href !== auth.resource?.href
         )
           return null;
@@ -71,6 +81,7 @@ export function createLocalMcpOAuthReadBinding({
           consent.accountId !== binding.accountId ||
           consent.clientId !== binding.clientId ||
           (consent.preferencesRead === true) !== binding.preferencesRead ||
+          (consent.preferencesWrite === true) !== binding.preferencesWrite ||
           consent.sources.length > 32 ||
           !consent.sources.every((id) => demoSourceIdPattern.test(id))
         )

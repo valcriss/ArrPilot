@@ -16,6 +16,7 @@ type Preview = {
   csrf: string;
   renewalAvailable: boolean;
   preferencesRead: boolean;
+  preferencesWrite: boolean;
 };
 
 export function readDemoOAuthConsentHandle(): string | null {
@@ -33,7 +34,8 @@ function readPreview(input: unknown): Preview {
     !/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,59}$/u.test(input.client) ||
     !("scope" in input) ||
     (input.scope !== "library:read" &&
-      input.scope !== "library:read preferences:read") ||
+      input.scope !== "library:read preferences:read" &&
+      input.scope !== "library:read preferences:read preferences:write") ||
     !("csrf" in input) ||
     typeof input.csrf !== "string" ||
     !/^[A-Za-z0-9_-]{43}$/u.test(input.csrf) ||
@@ -50,7 +52,9 @@ function readPreview(input: unknown): Preview {
     client: input.client,
     sources: input.sources,
     csrf: input.csrf,
-    preferencesRead: input.scope === "library:read preferences:read",
+    preferencesRead: input.scope !== "library:read",
+    preferencesWrite:
+      input.scope === "library:read preferences:read preferences:write",
     renewalAvailable:
       "renewalAvailable" in input && input.renewalAvailable === true,
   };
@@ -69,6 +73,7 @@ export function DemoOAuthConsentPanel({
   const [preview, setPreview] = useState<Preview | null>(null);
   const [renew, setRenew] = useState(false);
   const [preferencesRead, setPreferencesRead] = useState(false);
+  const [preferencesWrite, setPreferencesWrite] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [state, setState] = useState<
     "loading" | "ready" | "approved" | "denied" | "error"
@@ -93,6 +98,7 @@ export function DemoOAuthConsentPanel({
           setSelected([]);
           setRenew(false);
           setPreferencesRead(false);
+          setPreferencesWrite(false);
           setPreview(data);
           setState("ready");
         }
@@ -116,7 +122,8 @@ export function DemoOAuthConsentPanel({
       state !== "ready" ||
       (kind === "approve" &&
         (selected.length === 0 ||
-          (preview.preferencesRead && !preferencesRead)))
+          (preview.preferencesRead && !preferencesRead) ||
+          (preview.preferencesWrite && !preferencesWrite)))
     )
       return;
     const controller = new AbortController();
@@ -139,6 +146,9 @@ export function DemoOAuthConsentPanel({
               ...(preview.renewalAvailable && renew ? { renew: true } : {}),
               ...(preview.preferencesRead && preferencesRead
                 ? { preferencesRead: true }
+                : {}),
+              ...(preview.preferencesWrite && preferencesWrite
+                ? { preferencesWrite: true }
                 : {}),
             }
           : { kind },
@@ -171,7 +181,13 @@ export function DemoOAuthConsentPanel({
         <div>
           <h2 id="demo-consent-heading">{t("demoConsentTitle")}</h2>
           <p>
-            {t(privateCatalogue ? "privateConsentNote" : "demoConsentNote")}
+            {t(
+              privateCatalogue
+                ? preview?.preferencesWrite
+                  ? "privateConsentWriteNote"
+                  : "privateConsentNote"
+                : "demoConsentNote",
+            )}
           </p>
         </div>
       </div>
@@ -234,6 +250,20 @@ export function DemoOAuthConsentPanel({
               </label>
             </p>
           )}
+          {preview.preferencesWrite && (
+            <p>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={preferencesWrite}
+                  onChange={(event) =>
+                    setPreferencesWrite(event.target.checked)
+                  }
+                />{" "}
+                {t("privatePreferenceWriteConsent")}
+              </label>
+            </p>
+          )}
           {preview.renewalAvailable && (
             <p>
               <label>
@@ -251,7 +281,8 @@ export function DemoOAuthConsentPanel({
               type="button"
               disabled={
                 !selected.length ||
-                (preview.preferencesRead && !preferencesRead)
+                (preview.preferencesRead && !preferencesRead) ||
+                (preview.preferencesWrite && !preferencesWrite)
               }
               onClick={() => decide("approve")}
             >

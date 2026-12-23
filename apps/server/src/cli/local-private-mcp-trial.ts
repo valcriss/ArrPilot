@@ -7,6 +7,7 @@ import type { acquireStartupDatabase } from "@arrpilot/database";
 import { Provider, errors } from "oidc-provider";
 import {
   createLocalMcpPersonalPreferenceReader,
+  createLocalMcpPersonalPreferenceWriter,
   createLocalMcpAdminConsentCatalogue,
 } from "../application/local-mcp-private-arr.js";
 import { createLocalPrivateWebConsentRequests } from "../application/local-mcp-oauth-consent-requests.js";
@@ -90,6 +91,7 @@ export async function startLocalPrivateMcpTrial(
     const pending = createLocalPrivateWebConsentRequests({
       readScope,
       enablePreferences: activeSources,
+      enablePreferenceWrite: activeSources,
     });
     runtime = await startLocalPrivateOAuthRuntime({
       ...trial,
@@ -122,6 +124,15 @@ export async function startLocalPrivateMcpTrial(
                 revalidate: ({ token }) =>
                   runtime?.revalidate(token) ?? Promise.resolve(null),
               },
+            ),
+            writePersonalPreference: createLocalMcpPersonalPreferenceWriter(
+              inspection,
+              {
+                readConsent: catalogue.consent.read,
+                revalidate: ({ token }) =>
+                  runtime?.revalidate(token) ?? Promise.resolve(null),
+              },
+              catalogue.consent,
             ),
             readCommandJournal: catalogue.readPage.readCommandJournal,
             readCommandStatus: catalogue.readPage.readCommandStatus,

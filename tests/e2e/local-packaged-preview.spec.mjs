@@ -4092,16 +4092,26 @@ test("the private setup saves disabled drafts after two factors and never reveal
   }
 });
 
-for (const preferencesRead of [false, true])
+for (const scope of ["library", "read", "write"]) {
+  const preferencesRead = scope !== "library",
+    preferencesWrite = scope === "write";
   test(
     "the private catalogue requires two factors and source-specific consent" +
-      (preferencesRead ? " including personal scope" : ""),
+      (preferencesWrite
+        ? " including personal write scope"
+        : preferencesRead
+          ? " including personal scope"
+          : ""),
     async ({ page }) => {
       const child = spawn(
         process.execPath,
         [
           "apps/server/test/local-preview-browser-fixture.mjs",
-          preferencesRead ? "private-preference-consent" : "private-consent",
+          preferencesWrite
+            ? "private-preference-write-consent"
+            : preferencesRead
+              ? "private-preference-consent"
+              : "private-consent",
         ],
         { stdio: ["ignore", "pipe", "ignore"] },
       );
@@ -4134,9 +4144,14 @@ for (const preferencesRead of [false, true])
           callbackCookies.some((row) => row.name === "arrpilot-dev-session"),
         ).toBe(false);
         await expect(
-          page.getByText("Aucune modification ni aucun téléchargement.", {
-            exact: false,
-          }),
+          page.getByText(
+            preferencesWrite
+              ? "Aucun téléchargement ni changement dans Arr."
+              : "Aucune modification ni aucun téléchargement.",
+            {
+              exact: false,
+            },
+          ),
         ).toBeVisible();
         const [first, second] = demo.sources.map((id) =>
           page.getByRole("checkbox", { name: id }),
@@ -4153,8 +4168,17 @@ for (const preferencesRead of [false, true])
           await expect(personal).not.toBeChecked();
           await expect(approval).toBeDisabled();
           await personal.check();
-          await expect(approval).toBeEnabled();
+          if (preferencesWrite) await expect(approval).toBeDisabled();
+          else await expect(approval).toBeEnabled();
         } else await expect(personal).toHaveCount(0);
+        const write = page.getByRole("checkbox", {
+          name: /Autoriser aussi la modification de mes préférences personnelles/u,
+        });
+        if (preferencesWrite) {
+          await expect(write).not.toBeChecked();
+          await write.check();
+          await expect(approval).toBeEnabled();
+        } else await expect(write).toHaveCount(0);
         const posted = page.waitForResponse(
           (res) =>
             new URL(res.url()).pathname === path &&
@@ -4167,6 +4191,7 @@ for (const preferencesRead of [false, true])
           kind: "approve",
           sources: [demo.sources[1]],
           ...(preferencesRead ? { preferencesRead: true } : {}),
+          ...(preferencesWrite ? { preferencesWrite: true } : {}),
         });
         await expect(
           page.getByText("Autorisation enregistrée.", { exact: false }),
@@ -4182,6 +4207,7 @@ for (const preferencesRead of [false, true])
       }
     },
   );
+}
 
 test("private wanted lists distinguish missing, cutoff and unavailable native reads", async ({
   page,

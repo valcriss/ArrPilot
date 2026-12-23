@@ -7,6 +7,7 @@ type OpenRequest = Readonly<{
   client: string;
   renewalAvailable?: boolean;
   preferencesRead?: true;
+  preferencesWrite?: true;
   sources: readonly string[];
 }>;
 type Decision =
@@ -16,6 +17,7 @@ type Decision =
       sources: readonly string[];
       renew?: true | undefined;
       preferencesRead?: true | undefined;
+      preferencesWrite?: true | undefined;
     };
 type Entry = OpenRequest & {
   handle: string;
@@ -23,6 +25,7 @@ type Entry = OpenRequest & {
   phase: "pending" | "checking" | "decided";
   decision?: Decision;
   sessionGuard?: () => Promise<boolean>;
+  sessionDigest?: () => Uint8Array | null;
 };
 
 type ConsentOptions = {
@@ -57,6 +60,7 @@ function createConsentRequests({ readScope, now = Date.now }: ConsentOptions) {
       providers.has(input.providerRequest) ||
       !/^[A-Za-z0-9_-]{1,128}$/u.test(input.providerRequest) ||
       !input.accountId ||
+      (input.preferencesWrite === true && input.preferencesRead !== true) ||
       !/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,59}$/u.test(input.client) ||
       !input.sources.length ||
       input.sources.length > 32 ||
@@ -97,9 +101,11 @@ function createConsentRequests({ readScope, now = Date.now }: ConsentOptions) {
     return {
       client: entry.client,
       scope:
-        entry.preferencesRead === true
-          ? ("library:read preferences:read" as const)
-          : ("library:read" as const),
+        entry.preferencesWrite === true
+          ? ("library:read preferences:read preferences:write" as const)
+          : entry.preferencesRead === true
+            ? ("library:read preferences:read" as const)
+            : ("library:read" as const),
       ...(entry.renewalAvailable === true
         ? { renewalAvailable: true as const }
         : {}),
@@ -113,6 +119,7 @@ function createConsentRequests({ readScope, now = Date.now }: ConsentOptions) {
     request: Decision,
     stillOwner: () => Promise<boolean> = async () => true,
     sessionGuard?: () => Promise<boolean>,
+    sessionDigest?: () => Uint8Array | null,
   ) {
     const entry = current(handle, accountId);
     if (entry?.phase !== "pending") return false;
@@ -120,7 +127,11 @@ function createConsentRequests({ readScope, now = Date.now }: ConsentOptions) {
     if (renew && entry.renewalAvailable !== true) return false;
     if (
       request.kind === "approve" &&
-      (request.preferencesRead === true) !== (entry.preferencesRead === true)
+      ((request.preferencesRead === true) !==
+        (entry.preferencesRead === true) ||
+        (request.preferencesWrite === true) !==
+          (entry.preferencesWrite === true) ||
+        (entry.preferencesWrite === true && !sessionDigest))
     )
       return false;
     const selected = request.kind === "approve" ? [...request.sources] : null;
@@ -149,11 +160,16 @@ function createConsentRequests({ readScope, now = Date.now }: ConsentOptions) {
               kind: "approve",
               sources: Object.freeze(selected),
               ...(renew ? { renew: true as const } : {}),
+              ...(entry.preferencesWrite === true
+                ? { preferencesWrite: true as const }
+                : {}),
               ...(entry.preferencesRead === true
                 ? { preferencesRead: true as const }
                 : {}),
             });
       if (selected !== null && sessionGuard) entry.sessionGuard = sessionGuard;
+      if (selected !== null && entry.preferencesWrite === true && sessionDigest)
+        entry.sessionDigest = sessionDigest;
       entry.phase = "decided";
       return true;
     } catch {
@@ -168,8 +184,10 @@ function createConsentRequests({ readScope, now = Date.now }: ConsentOptions) {
     if (entry?.phase !== "decided" || !(now() < entry.expiresAt)) return null;
     const value = entry.decision;
     const sessionGuard = entry.sessionGuard;
+    const sessionDigest = entry.sessionDigest;
     delete entry.decision;
     delete entry.sessionGuard;
+    delete entry.sessionDigest;
     if (!value) return null;
     // Keep an exhausted request reserved until the short expiry.
     if (value.kind === "deny") return { decision: value };
@@ -181,7 +199,7 @@ function createConsentRequests({ readScope, now = Date.now }: ConsentOptions) {
         (!sessionGuard || (await sessionGuard())) &&
         now() < entry.expiresAt
       )
-        return { decision: value, sessionGuard };
+        return { decision: value, sessionGuard, sessionDigest };
     } catch {
       // A local identity or source lookup failed. Do not issue access.
     }
@@ -196,7 +214,9 @@ export function createLocalFixtureConsentRequests(options: ConsentOptions) {
   const { open, preview, decide, take } = createConsentRequests(options);
   return {
     open: (input: OpenRequest) =>
-      input.preferencesRead === true ? null : open(input),
+      input.preferencesRead === true || input.preferencesWrite === true
+        ? null
+        : open(input),
     preview,
     decide,
     async take(providerRequest: string): Promise<Decision | null> {
@@ -208,14 +228,18 @@ export function createLocalFixtureConsentRequests(options: ConsentOptions) {
 /** Only an authenticated Web request can attach the exact session guard.
  * The provider consumes only the decision for its exact interaction once. */
 export function createLocalPrivateWebConsentRequests(
-  options: ConsentOptions & { enablePreferences?: boolean },
+  options: ConsentOptions & {
+    enablePreferences?: boolean;
+    enablePreferenceWrite?: boolean;
+  },
 ) {
   const { open, preview, decide, take } = createConsentRequests(options);
   return {
     open: (input: Omit<OpenRequest, "renewalAvailable">) =>
       input.sources.length < 1 ||
       input.sources.length > 2 ||
-      (input.preferencesRead === true && !options.enablePreferences)
+      (input.preferencesRead === true && !options.enablePreferences) ||
+      (input.preferencesWrite === true && !options.enablePreferenceWrite)
         ? null
         : open({ ...input, renewalAvailable: false }),
     preview,
@@ -225,7 +249,16 @@ export function createLocalPrivateWebConsentRequests(
       decision: Decision,
       stillOwner: () => Promise<boolean>,
       stillSignedIn: () => Promise<boolean>,
-    ) => decide(accountId, handle, decision, stillOwner, stillSignedIn),
+      sessionDigest?: () => Uint8Array | null,
+    ) =>
+      decide(
+        accountId,
+        handle,
+        decision,
+        stillOwner,
+        stillSignedIn,
+        sessionDigest,
+      ),
     async take(providerRequest: string) {
       const result = await take(providerRequest);
       if (result === null) return null;
@@ -236,6 +269,12 @@ export function createLocalPrivateWebConsentRequests(
         sources: result.decision.sources,
         ...(result.decision.preferencesRead === true
           ? { preferencesRead: true as const }
+          : {}),
+        ...(result.decision.preferencesWrite === true && result.sessionDigest
+          ? {
+              preferencesWrite: true as const,
+              sessionDigest: result.sessionDigest,
+            }
           : {}),
         stillSignedIn: result.sessionGuard,
       };

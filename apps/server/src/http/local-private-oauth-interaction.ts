@@ -3,7 +3,8 @@ import type { createLocalPrivateWebConsentRequests } from "../application/local-
 import type { createLocalMcpPrivateConsent } from "../application/local-mcp-private-consent.js";
 import {
   localPrivateInteractionPath,
-  localPrivateCombinedScope,
+  localPrivateOAuthScope,
+  localPrivatePreferenceWriteScope,
   parsePrivateOAuthScope,
 } from "../application/local-private-oauth-provider.js";
 
@@ -53,6 +54,7 @@ export function createLocalPrivateOAuthInteraction({
   onPending,
   now = Date.now,
   enablePreferences = false,
+  enablePreferenceWrite = false,
 }: {
   provider: Provider;
   accountId: string;
@@ -65,6 +67,7 @@ export function createLocalPrivateOAuthInteraction({
   onPending: (handle: string, res: ServerResponse) => void;
   now?: () => number;
   enablePreferences?: boolean;
+  enablePreferenceWrite?: boolean;
 }) {
   const handles = new Map<string, { handle: string; expiresAt: number }>();
   const sources = [...sourceIds];
@@ -73,7 +76,11 @@ export function createLocalPrivateOAuthInteraction({
 
   return async (req: IncomingMessage, res: ServerResponse) => {
     const { uid, prompt, params } = await provider.interactionDetails(req, res);
-    const scope = parsePrivateOAuthScope(params.scope, enablePreferences);
+    const scope = parsePrivateOAuthScope(
+      params.scope,
+      enablePreferences,
+      enablePreferenceWrite,
+    );
     if (
       req.method !== "GET" ||
       !/^[A-Za-z0-9_-]{1,128}$/u.test(uid) ||
@@ -113,7 +120,10 @@ export function createLocalPrivateOAuthInteraction({
               accountId,
               client: clientId,
               sources,
-              ...(scope === localPrivateCombinedScope
+              ...(scope === localPrivatePreferenceWriteScope
+                ? { preferencesWrite: true as const }
+                : {}),
+              ...(scope !== localPrivateOAuthScope
                 ? { preferencesRead: true as const }
                 : {}),
             })
@@ -132,7 +142,9 @@ export function createLocalPrivateOAuthInteraction({
       row.expiresAt <= now() ||
       decision.kind === "deny" ||
       (decision.preferencesRead === true) !==
-        (scope === localPrivateCombinedScope)
+        (scope !== localPrivateOAuthScope) ||
+      (decision.preferencesWrite === true) !==
+        (scope === localPrivatePreferenceWriteScope)
     ) {
       await provider.interactionFinished(
         req,

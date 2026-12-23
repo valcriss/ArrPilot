@@ -99,6 +99,8 @@ async function fixture(t) {
     otherScope: scope(other, otherActivation, now),
     run: (actor, action, q, digest = digests.get(actor)) =>
       lease.runPersonalMediaPreference(actor, action, q, digest),
+    runOAuth: (actor, q, guard) =>
+      lease.runPersonalMediaPreference(actor, "save", q, undefined, guard),
     async restart() {
       await lease.release();
       lease = await acquireStartupDatabase(file);
@@ -329,4 +331,59 @@ test("additive preference migration preserves predecessor account data and forei
   } finally {
     reopened.close();
   }
+});
+
+test("local OAuth write capability is checked inside the startup lease and at commit, never substitutes a Web token", async (t) => {
+  const f = await fixture(t);
+  const q = { source, revision: f.scope, target };
+  const save = { ...q, expectedVersion: 0, preference: settings };
+  let calls = 0;
+  let live = true;
+  const guard = (actor, id, revision) => {
+    calls++;
+    if (actor !== "member" || id !== source || revision !== f.scope || !live)
+      return null;
+    return Uint8Array.from(f.digests.get("member"));
+  };
+  assert.deepEqual(
+    await f.runOAuth("member", save, () => {
+      if (calls++ === 0) return Uint8Array.from(f.digests.get("member"));
+      return null;
+    }),
+    { state: "not-visible" },
+  );
+  assert.equal((await f.run("member", "read", q)).preference.version, 0);
+  assert.deepEqual(await f.runOAuth("observer", save, guard), {
+    state: "not-visible",
+  });
+  assert.deepEqual(
+    await f.runOAuth(
+      "member",
+      { ...save, source: other, revision: f.otherScope },
+      guard,
+    ),
+    { state: "not-visible" },
+  );
+  calls = 0;
+  const saved = await f.runOAuth("member", save, guard);
+  assert.equal(saved.state, "saved");
+  assert.equal(saved.preference.version, 1);
+  assert.equal(calls, 2);
+  assert.deepEqual(await f.runOAuth("member", save, guard), {
+    state: "conflict",
+  });
+  live = false;
+  assert.deepEqual(
+    await f.runOAuth("member", { ...save, expectedVersion: 1 }, guard),
+    { state: "not-visible" },
+  );
+  live = true;
+  f.db
+    .prepare("UPDATE web_sessions SET revoked_at_ms=? WHERE user_id='member'")
+    .run(Date.now());
+  assert.deepEqual(
+    await f.runOAuth("member", { ...save, expectedVersion: 1 }, guard),
+    { state: "not-visible" },
+  );
+  assert.equal((await f.run("member", "read", q)).preference.version, 1);
 });

@@ -78,10 +78,14 @@ import {
 import type { createLocalMcpPrivateCataloguePage } from "../application/local-mcp-private-arr.js";
 import {
   privatePersonalMediaPreferenceInput,
+  privatePersonalMediaPreferenceWriteInput,
   privatePersonalMediaPreferenceOutput,
   matchesPrivatePersonalMediaPreference,
 } from "../application/private-personal-media-preference.js";
-import type { createLocalMcpPersonalPreferenceReader } from "../application/local-mcp-private-arr.js";
+import type {
+  createLocalMcpPersonalPreferenceReader,
+  createLocalMcpPersonalPreferenceWriter,
+} from "../application/local-mcp-private-arr.js";
 import { createLocalMcpOAuthResource } from "./local-mcp-oauth-resource.js";
 
 type PrivateCatalogue = ReturnType<typeof createLocalMcpPrivateCataloguePage>;
@@ -223,6 +227,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readPersonalPreference?: ReturnType<
     typeof createLocalMcpPersonalPreferenceReader
   >;
+  writePersonalPreference?: ReturnType<
+    typeof createLocalMcpPersonalPreferenceWriter
+  >;
 }) {
   const transport = createMcpHandler(
     ({ authInfo }) => {
@@ -268,13 +275,81 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               !output.success ||
               signal.aborted ||
               output.data.state !== "visible" ||
-              output.data.canEdit ||
+              (output.data.canEdit &&
+                !authInfo.scopes.includes("preferences:write")) ||
               !matchesPrivatePersonalMediaPreference(output.data, input)
             )
               return {
                 isError: true,
                 content: [
                   { type: "text", text: "Personal preference not visible." },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
+        );
+      const writePersonalPreference = options.writePersonalPreference;
+      if (
+        writePersonalPreference &&
+        authInfo?.scopes.includes("preferences:read") &&
+        authInfo.scopes.includes("preferences:write")
+      )
+        server.registerTool(
+          "write_local_arr_personal_preference",
+          {
+            description:
+              "Only after the user explicitly selects the exact personal preference change, save their own local priority, exclusion, deferred date and reason for a verified native item. Requires separately consented preferences:write. First read the item and submit its expectedVersion. A conflict requires a new read and choice; never retry a stale write. No change in Arr, no search/download.",
+            inputSchema: privatePersonalMediaPreferenceWriteInput,
+            outputSchema: privatePersonalMediaPreferenceOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: true,
+              idempotentHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: Awaited<ReturnType<typeof writePersonalPreference>> =
+              null;
+            try {
+              if (!signal.aborted)
+                result = await writePersonalPreference(authInfo, input, signal);
+            } catch {
+              /* do not expose credentials or vendor details */
+            }
+            const output =
+              privatePersonalMediaPreferenceOutput.safeParse(result);
+            if (
+              !output.success ||
+              signal.aborted ||
+              output.data.state === "visible" ||
+              output.data.state === "unavailable" ||
+              !matchesPrivatePersonalMediaPreference(output.data, input) ||
+              (output.data.state === "saved" &&
+                (!output.data.canEdit ||
+                  output.data.preference.version !==
+                    input.expectedVersion + 1 ||
+                  output.data.preference.priority !==
+                    input.preference.priority ||
+                  output.data.preference.exclusion !==
+                    input.preference.exclusion ||
+                  output.data.preference.untilMs !== input.preference.untilMs ||
+                  output.data.preference.reason !== input.preference.reason))
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Personal preference write not confirmed. Read current preference before retrying.",
+                  },
                 ],
               };
             return {
@@ -914,6 +989,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       verifier: options.verifier,
       resourceName: "ArrPilot private catalogue",
       enablePreferences: options.readPersonalPreference !== undefined,
+      enablePreferenceWrite:
+        options.writePersonalPreference !== undefined &&
+        options.readPersonalPreference !== undefined,
       read: (request, authInfo) =>
         request.method === "POST"
           ? transport.fetch(request, { authInfo })

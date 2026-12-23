@@ -122,6 +122,11 @@ test("real SQLite preference storage: validated identity, current actor and role
       action: unknown,
       request: unknown,
       digest?: Uint8Array,
+      authorizeOAuthWrite?: (
+        actor: string,
+        source: string,
+        revision: string,
+      ) => Uint8Array | null,
     ) =>
       runPersonalMediaPreferenceUnderLease(
         file,
@@ -129,6 +134,7 @@ test("real SQLite preference storage: validated identity, current actor and role
         action,
         request,
         digest,
+        authorizeOAuthWrite,
       );
     expect(run("user", "read", filmQuery)).toMatchObject({
       state: "visible",
@@ -186,7 +192,42 @@ test("real SQLite preference storage: validated identity, current actor and role
         run("user", "save", { ...save, preference: invalid }, session),
       ).toEqual({ state: "invalid" });
     }
-    expect(run("user", "save", save, session)).toMatchObject({
+    const guard = vi.fn((actor: string, source: string, revision: string) =>
+      actor === "user" &&
+      source === filmQuery.source &&
+      revision === filmQuery.revision
+        ? Uint8Array.from(session)
+        : null,
+    );
+    expect(run("user", "read", filmQuery, undefined, guard)).toEqual({
+      state: "invalid",
+    });
+    expect(run("user", "save", save, session, guard)).toEqual({
+      state: "invalid",
+    });
+    expect(guard).not.toHaveBeenCalled();
+    const revokedDuringWrite = vi
+      .fn()
+      .mockReturnValueOnce(Uint8Array.from(session))
+      .mockReturnValueOnce(null);
+    expect(run("user", "save", save, undefined, revokedDuringWrite)).toEqual({
+      state: "not-visible",
+    });
+    expect(revokedDuringWrite).toHaveBeenCalledTimes(2);
+    expect(run("user", "read", filmQuery)).toMatchObject({
+      preference: { version: 0 },
+    });
+    const mismatchedDigest = vi
+      .fn()
+      .mockReturnValueOnce(Uint8Array.from(session))
+      .mockReturnValueOnce(randomBytes(32));
+    expect(run("user", "save", save, undefined, mismatchedDigest)).toEqual({
+      state: "not-visible",
+    });
+    expect(run("observer", "save", save, undefined, guard)).toEqual({
+      state: "not-visible",
+    });
+    expect(run("user", "save", save, undefined, guard)).toMatchObject({
       state: "saved",
       canEdit: true,
       preference: {
@@ -194,6 +235,15 @@ test("real SQLite preference storage: validated identity, current actor and role
         effectiveExclusion: "deferred",
         expired: false,
       },
+    });
+    expect(guard).toHaveBeenCalledTimes(2);
+    expect(guard).toHaveBeenCalledWith(
+      "user",
+      filmQuery.source,
+      filmQuery.revision,
+    );
+    expect(run("user", "save", save, undefined, guard)).toEqual({
+      state: "conflict",
     });
     expect(run("user", "save", save, session)).toEqual({ state: "conflict" });
     expect(
@@ -293,6 +343,9 @@ test("real SQLite preference storage: validated identity, current actor and role
     ).run(now + 1001);
     expect(
       run("user", "save", { ...save, expectedVersion: 2 }, session),
+    ).toEqual({ state: "not-visible" });
+    expect(
+      run("user", "save", { ...save, expectedVersion: 2 }, undefined, guard),
     ).toEqual({ state: "not-visible" });
     db.prepare(
       "DELETE FROM arr_instance_grants WHERE user_id='user' AND instance_id=?",

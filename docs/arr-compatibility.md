@@ -709,6 +709,13 @@ trial can request the additional `preferences:read` scope with explicit
 affirmative Web consent. The tool `read_local_arr_personal_preference` reads
 only the owner's preference (including reason) for an approved exact source
 and native identity, revalidating consent before and after the operation.
-No write scope or proxy exposure is enabled. Current-page active Web preference
-summaries support explicit local priority sorting and exclusion filters,
-without changing native pagination or invoking any scheduled-search rule.
+A separately consented additional `preferences:write` scope exposes
+`write_local_arr_personal_preference`, only for the local active-source trial.
+The user chooses the exact local change and supplies the last observed version.
+The SQLite transaction rechecks the exact in-memory consent and token expiry,
+current source/activation, originating local Web admission and session digest,
+role and grant before saving, and rechecks the capability before COMMIT to
+roll back if no longer live. No proxy exposure, no native write or search.
+Current-page active Web preference summaries support explicit local priority
+sorting and exclusion filters, without changing native pagination or invoking
+any scheduled-search rule.

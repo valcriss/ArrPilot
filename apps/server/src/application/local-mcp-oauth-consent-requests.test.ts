@@ -169,3 +169,66 @@ test("personal reasons require a separate affirmative decision in an active loca
     "preferencesRead",
   );
 });
+
+test("write consent needs an explicit extra checkbox and an exact server-side session binding", async () => {
+  const options = {
+    readScope: async () => new Set(["sonarr-demo"]),
+    enablePreferences: true,
+  };
+  const request = {
+    ...input,
+    preferencesRead: true as const,
+    preferencesWrite: true as const,
+  };
+  const guard = async () => true;
+  const sessionDigest = () => new Uint8Array(32).fill(9);
+  expect(
+    createLocalPrivateWebConsentRequests(options).open(request),
+  ).toBeNull();
+  const c = createLocalPrivateWebConsentRequests({
+    ...options,
+    enablePreferenceWrite: true,
+  });
+  expect(
+    c.open({ ...request, preferencesRead: false as unknown as true }),
+  ).toBeNull();
+  const handle = c.open(request)!;
+  expect(await c.preview("owner", handle)).toMatchObject({
+    scope: "library:read preferences:read preferences:write",
+  });
+  const decision = {
+    kind: "approve" as const,
+    sources: ["sonarr-demo"],
+    preferencesRead: true as const,
+  };
+  expect(
+    await c.decideBound("owner", handle, decision, guard, guard, sessionDigest),
+  ).toBe(false);
+  expect(
+    await c.decideBound(
+      "owner",
+      handle,
+      { ...decision, preferencesWrite: true },
+      guard,
+      guard,
+    ),
+  ).toBe(false);
+  expect(
+    await c.decideBound(
+      "owner",
+      handle,
+      { ...decision, preferencesWrite: true },
+      guard,
+      guard,
+      sessionDigest,
+    ),
+  ).toBe(true);
+  const taken = await c.take(request.providerRequest);
+  expect(taken).toMatchObject({
+    kind: "approve",
+    preferencesRead: true,
+    preferencesWrite: true,
+    sessionDigest,
+  });
+  expect(await c.take(request.providerRequest)).toBeNull();
+});

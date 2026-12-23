@@ -186,3 +186,58 @@ test("preference access is opt-in and exact scope must match the live consent", 
   expect(await enabled(token)).toMatchObject({ scopes: ["library:read"] });
   expect(await disabled(token)).toMatchObject({ scopes: ["library:read"] });
 });
+
+test("write token requires the exact separately approved scope and never upgrades a read token", async () => {
+  let scope = "library:read preferences:read preferences:write";
+  let preferencesWrite: true | undefined;
+  const options = {
+    resource,
+    clientId,
+    now: () => 1000,
+    enablePreferences: true,
+    findToken: async () => ({
+      isValid: true,
+      clientId,
+      accountId,
+      aud: resource.href,
+      exp: 60,
+      scope,
+      grantId,
+    }),
+    readConsent: async () => ({
+      id: grantId,
+      accountId,
+      clientId,
+      preferencesRead: true as const,
+      ...(preferencesWrite ? { preferencesWrite } : {}),
+    }),
+  };
+  const read = createLocalPrivateOAuthTokenReader(options);
+  const write = createLocalPrivateOAuthTokenReader({
+    ...options,
+    enablePreferenceWrite: true,
+  });
+  expect(await write(token)).toBeNull();
+  preferencesWrite = true;
+  expect(await read(token)).toBeNull();
+  expect(await write(token)).toMatchObject({
+    scopes: ["library:read", "preferences:read", "preferences:write"],
+  });
+  scope = "preferences:write library:read preferences:read";
+  expect(await write(token)).toMatchObject({
+    scopes: ["library:read", "preferences:read", "preferences:write"],
+  });
+  for (const invalid of [
+    "library:read preferences:write",
+    "library:read preferences:read",
+    "library:read preferences:read preferences:write preferences:write",
+  ]) {
+    scope = invalid;
+    expect(await write(token)).toBeNull();
+  }
+  preferencesWrite = undefined;
+  scope = "library:read preferences:read";
+  expect(await write(token)).toMatchObject({
+    scopes: ["library:read", "preferences:read"],
+  });
+});

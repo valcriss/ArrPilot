@@ -145,6 +145,7 @@ test("real local OIDC authorizes separate preference consent and never widens th
   const pending = createLocalPrivateWebConsentRequests({
     readScope: async () => new Set([source]),
     enablePreferences: true,
+    enablePreferenceWrite: true,
   });
   const approvals = createLocalMcpPrivateConsent({
     readBinding: async (_account, id) =>
@@ -173,25 +174,37 @@ test("real local OIDC authorizes separate preference consent and never widens th
     effect: "personal-local-only" as const,
     canEdit,
   }));
+  const writePersonalPreference = vi.fn(async () => ({
+    state: "saved" as const,
+    source,
+    target,
+    preference: { ...preference, version: 2 },
+    effect: "personal-local-only" as const,
+    canEdit: true,
+  }));
+  const sessionDigest = () => new Uint8Array(32).fill(8);
   const runtime = await startLocalPrivateOAuthRuntime({
     ...base,
     pending,
     approvals,
     isKnownAccount: async (id) => id === base.accountId,
     readPersonalPreference,
+    writePersonalPreference,
     onPending(value, response) {
       handle = value;
       response.writeHead(200).end("consent");
     },
   });
-  async function tokenFor(preferencesRead: boolean) {
+  async function tokenFor(preferencesRead: boolean, preferencesWrite = false) {
     const verifier = randomBytes(32).toString("base64url");
     const state = randomBytes(16).toString("base64url");
     const jar = new Map<string, string>();
     let next = new URL("/auth", runtime.issuer);
-    const scope = preferencesRead
-      ? "library:read preferences:read"
-      : "library:read";
+    const scope = preferencesWrite
+      ? "library:read preferences:read preferences:write"
+      : preferencesRead
+        ? "library:read preferences:read"
+        : "library:read";
     next.search = new URLSearchParams({
       response_type: "code",
       client_id: base.clientId,
@@ -233,6 +246,17 @@ test("real local OIDC authorizes separate preference consent and never widens th
               async () => signedIn,
             ),
           ).toBe(false);
+        if (preferencesWrite)
+          expect(
+            await pending.decideBound(
+              base.accountId,
+              handle!,
+              { ...decision, preferencesRead: true },
+              async () => true,
+              async () => signedIn,
+              sessionDigest,
+            ),
+          ).toBe(false);
         expect(
           await pending.decideBound(
             base.accountId,
@@ -240,9 +264,11 @@ test("real local OIDC authorizes separate preference consent and never widens th
             {
               ...decision,
               ...(preferencesRead ? { preferencesRead: true as const } : {}),
+              ...(preferencesWrite ? { preferencesWrite: true as const } : {}),
             },
             async () => true,
             async () => signedIn,
+            sessionDigest,
           ),
         ).toBe(true);
         approved = true;
@@ -278,13 +304,26 @@ test("real local OIDC authorizes separate preference consent and never widens th
   }
   try {
     const basic = await tokenFor(false),
-      extended = await tokenFor(true);
+      extended = await tokenFor(true),
+      writer = await tokenFor(true, true);
     expect(await runtime.revalidate(basic)).toMatchObject({
       scopes: ["library:read"],
     });
     expect(await runtime.revalidate(extended)).toMatchObject({
       scopes: ["library:read", "preferences:read"],
     });
+    const writerAuth = await runtime.revalidate(writer);
+    expect(writerAuth).toMatchObject({
+      scopes: ["library:read", "preferences:read", "preferences:write"],
+    });
+    const writeGuard = approvals.writeAuthorization(
+      writerAuth!,
+      source,
+      new AbortController().signal,
+    )!;
+    expect(writeGuard(base.accountId, source, "verified")).toEqual(
+      sessionDigest(),
+    );
     const call = async (
       token: string,
       method = "tools/list",
@@ -331,7 +370,34 @@ test("real local OIDC authorizes separate preference consent and never widens th
     expect(await call(extended, "tools/call", args)).not.toContain(
       preference.reason,
     );
+    const writeTool = "write_local_arr_personal_preference";
+    expect(await call(basic)).not.toContain(writeTool);
+    expect(await call(extended)).not.toContain(writeTool);
+    expect(await call(writer)).toContain(writeTool);
+    const change = {
+      name: writeTool,
+      arguments: {
+        source,
+        target,
+        expectedVersion: 1,
+        preference: {
+          priority: preference.priority,
+          exclusion: preference.exclusion,
+          untilMs: preference.untilMs,
+          reason: preference.reason,
+        },
+      },
+    };
+    expect(await call(extended, "tools/call", change)).not.toContain(
+      preference.reason,
+    );
+    expect(writePersonalPreference).not.toHaveBeenCalled();
+    expect(await call(writer, "tools/call", change)).toContain(
+      preference.reason,
+    );
+    expect(writePersonalPreference).toHaveBeenCalledOnce();
     signedIn = false;
+    expect(await runtime.revalidate(writer)).toBeNull();
     expect(await runtime.revalidate(basic)).toBeNull();
     expect(await runtime.revalidate(extended)).toBeNull();
   } finally {

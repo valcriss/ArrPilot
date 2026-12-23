@@ -779,7 +779,11 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
     process.stdout.write(
       "Packaged private destination confirmed current native Sonarr and Radarr profiles and folders, refused a stale label, and never forwarded writes.\n",
     );
-    async function obtainToken(selectedSources, preferencesRead = false) {
+    async function obtainToken(
+      selectedSources,
+      preferencesRead = false,
+      preferencesWrite = false,
+    ) {
       const verifier = randomBytes(32).toString("base64url"),
         state = randomBytes(16).toString("base64url");
       const jar = new Map();
@@ -788,9 +792,11 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         response_type: "code",
         client_id: clientId,
         redirect_uri: redirectUri,
-        scope: preferencesRead
-          ? "library:read preferences:read"
-          : "library:read",
+        scope: preferencesWrite
+          ? "library:read preferences:read preferences:write"
+          : preferencesRead
+            ? "library:read preferences:read"
+            : "library:read",
         resource: resource.href,
         state,
         code_challenge_method: "S256",
@@ -840,7 +846,11 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           );
           assert.equal(
             consent.scope,
-            preferencesRead ? "library:read preferences:read" : "library:read",
+            preferencesWrite
+              ? "library:read preferences:read preferences:write"
+              : preferencesRead
+                ? "library:read preferences:read"
+                : "library:read",
           );
           if (preferencesRead) {
             assert.equal(
@@ -854,6 +864,21 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
               404,
             );
           }
+          if (preferencesWrite)
+            assert.equal(
+              (
+                await fetch(consentPath, {
+                  cookie,
+                  csrf: consent.csrf,
+                  json: {
+                    kind: "approve",
+                    sources: selectedSources,
+                    preferencesRead: true,
+                  },
+                })
+              ).status,
+              404,
+            );
           const result = await fetch(consentPath, {
             cookie,
             csrf: consent.csrf,
@@ -861,6 +886,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
               kind: "approve",
               sources: selectedSources,
               ...(preferencesRead ? { preferencesRead: true } : {}),
+              ...(preferencesWrite ? { preferencesWrite: true } : {}),
             },
           });
           assert.equal(result.status, 204);
@@ -1834,6 +1860,34 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         );
         const tools = await preferenceClient.listTools();
         assert.ok(tools.tools.some((t) => t.name === personalTool));
+        assert.ok(
+          !tools.tools.some(
+            (t) => t.name === "write_local_arr_personal_preference",
+          ),
+        );
+        const beforeReadOnly = chosen.hits.length;
+        await assert.rejects(
+          preferenceClient.callTool({
+            name: "write_local_arr_personal_preference",
+            arguments: {
+              source: chosen.saved.id,
+              target: chosen.target,
+              expectedVersion: 1,
+              preference: {
+                priority: "low",
+                exclusion: "none",
+                untilMs: null,
+                reason: null,
+              },
+            },
+          }),
+          (error) =>
+            error instanceof Error &&
+            error.code === -32602 &&
+            error.message ===
+              "Tool write_local_arr_personal_preference not found",
+        );
+        assert.equal(chosen.hits.length, beforeReadOnly);
         const beforeSearch = feeds.sonarr.stats().searches;
         const preference = await preferenceClient.callTool({
           name: personalTool,
@@ -1873,6 +1927,74 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       } finally {
         await preferenceClient.close();
       }
+      const writeTool = "write_local_arr_personal_preference";
+      const writerToken = await obtainToken([chosen.saved.id], true, true);
+      const writer = new Client({ name: clientId, version: "1.0.0" });
+      try {
+        await writer.connect(
+          new StreamableHTTPClientTransport(resource, {
+            authProvider: { token: async () => writerToken },
+          }),
+        );
+        const tools = await writer.listTools();
+        assert.ok(tools.tools.some((t) => t.name === writeTool));
+        const beforeSearch = feeds.sonarr.stats().searches;
+        const observed = await writer.callTool({
+          name: personalTool,
+          arguments: { source: chosen.saved.id, target: chosen.target },
+        });
+        assert.equal(observed.structuredContent.canEdit, true);
+        const change = {
+          source: chosen.saved.id,
+          target: chosen.target,
+          expectedVersion: 1,
+          preference: {
+            priority: "low",
+            exclusion: "ignored",
+            untilMs: null,
+            reason: "MCP local fixture",
+          },
+        };
+        const saved = await writer.callTool({
+          name: writeTool,
+          arguments: change,
+        });
+        assert.equal(saved.structuredContent.state, "saved");
+        assert.equal(saved.structuredContent.preference.version, 2);
+        assert.equal(
+          saved.structuredContent.preference.reason,
+          change.preference.reason,
+        );
+        const stale = await writer.callTool({
+          name: writeTool,
+          arguments: change,
+        });
+        assert.equal(stale.structuredContent.state, "conflict");
+        const web = await personalPreference(
+          "preference-read",
+          chosen.saved.id,
+          chosen.target,
+        );
+        assert.equal(web.preference.version, 2);
+        assert.equal(web.preference.reason, change.preference.reason);
+        const before = other.hits.length;
+        const hidden = await writer.callTool({
+          name: writeTool,
+          arguments: {
+            ...change,
+            source: other.saved.id,
+            target: other.target,
+          },
+        });
+        assert.equal(hidden.isError, true);
+        assert.equal(other.hits.length, before);
+        assert.equal(feeds.sonarr.stats().searches, beforeSearch);
+        process.stdout.write(
+          "Explicit local preference write scope saved only the user's Sonarr preference; Web observed CAS version, stale write conflicted, unselected Radarr denied without native contact.\n",
+        );
+      } finally {
+        await writer.close();
+      }
       for (const kind of Object.keys(apis)) {
         const id = sources[kind].saved.id;
         const own = await personalPreference(
@@ -1881,14 +2003,20 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           sources[kind].target,
         );
         assert.equal(own.state, "visible");
-        assert.equal(own.preference.version, 1);
-        assert.equal(own.preference.reason, "Fixture private preference");
+        const currentVersion = kind === "sonarr" ? 2 : 1;
+        assert.equal(own.preference.version, currentVersion);
+        assert.equal(
+          own.preference.reason,
+          kind === "sonarr"
+            ? "MCP local fixture"
+            : "Fixture private preference",
+        );
         const cleared = await personalPreference(
           "preference-save",
           id,
           sources[kind].target,
           {
-            expectedVersion: 1,
+            expectedVersion: currentVersion,
             preference: {
               priority: "normal",
               exclusion: "none",
@@ -1898,7 +2026,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           },
         );
         assert.equal(cleared.state, "saved");
-        assert.equal(cleared.preference.version, 2);
+        assert.equal(cleared.preference.version, currentVersion + 1);
         assert.equal(cleared.preference.effectiveExclusion, "none");
         const result = await activeClient.callTool({
           name: "read_local_arr_catalogue_page",

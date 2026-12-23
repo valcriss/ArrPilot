@@ -253,6 +253,11 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         action: "read" | "save" | "page",
         input: unknown,
         sessionDigest?: Uint8Array,
+        authorizeOAuthWrite?: (
+          actor: string,
+          source: string,
+          revision: string,
+        ) => Uint8Array | null,
       ) => Promise<PersonalMediaPreferenceResult>;
       readonly activateArrConnection: (
         actor: string,
