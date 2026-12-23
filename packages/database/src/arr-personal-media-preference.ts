@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { isSupportedWalEngine } from "./wal-maintenance.mjs";
@@ -165,11 +165,17 @@ export function runPersonalMediaPreferenceUnderLease(
   action: unknown,
   raw: unknown,
   sessionDigest?: Uint8Array,
+  authorizeOAuthWrite?: (
+    actor: string,
+    source: string,
+    revision: string,
+  ) => Uint8Array | null,
 ): PersonalMediaPreferenceResult {
   const write = action === "save",
     page = action === "page";
   if (
     (action !== "read" && !write && !page) ||
+    (!write && authorizeOAuthWrite !== undefined) ||
     typeof actor !== "string" ||
     actor.length < 1 ||
     actor.length > 128 ||
@@ -206,8 +212,11 @@ export function runPersonalMediaPreferenceUnderLease(
     write &&
     (!preference ||
       !numeric(raw.expectedVersion, 0, maxId - 1) ||
-      !(sessionDigest instanceof Uint8Array) ||
-      sessionDigest.length !== 32)
+      (authorizeOAuthWrite
+        ? sessionDigest !== undefined ||
+          typeof authorizeOAuthWrite !== "function"
+        : !(sessionDigest instanceof Uint8Array) ||
+          sessionDigest.length !== 32))
   )
     return invalid;
   const uri = pathToFileURL(canonical);
@@ -217,6 +226,7 @@ export function runPersonalMediaPreferenceUnderLease(
     allowExtension: false,
     timeout: 500,
   });
+  let firstOAuthDigest: Uint8Array | null = null;
   try {
     db.exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON");
     if (write) {
@@ -267,12 +277,17 @@ export function runPersonalMediaPreferenceUnderLease(
     if (stamp !== revision) return invisible;
     if (write) {
       if (row.role === "observer") return invisible;
+      firstOAuthDigest = authorizeOAuthWrite?.(actor, source, revision) ?? null;
+      const digest = authorizeOAuthWrite ? firstOAuthDigest : sessionDigest;
+      if (!(digest instanceof Uint8Array) || digest.length !== 32) {
+        return invisible;
+      }
       const session = db
         .prepare(
           `SELECT created_at_ms AS created,last_activity_at_ms AS last,absolute_expires_at_ms AS expiry
-        FROM web_sessions WHERE user_id=? AND token_digest=? AND revoked_at_ms IS NULL LIMIT 1`,
+          FROM web_sessions WHERE user_id=? AND token_digest=? AND revoked_at_ms IS NULL LIMIT 1`,
         )
-        .get(actor, sessionDigest!);
+        .get(actor, digest);
       if (
         !session ||
         !numeric(session.created, 1, now) ||
@@ -343,6 +358,30 @@ export function runPersonalMediaPreferenceUnderLease(
       version,
       now,
     );
+    // The local grant could expire while a synchronous DB step executes.
+    // Re-check the process-local capability before committing; the SQLite
+    // write lock already prevents session/source/rule changes in other
+    // processes, and all checks and commit are synchronous in this process.
+    if (authorizeOAuthWrite) {
+      const digest = authorizeOAuthWrite(actor, source, revision);
+      try {
+        if (
+          !(digest instanceof Uint8Array) ||
+          digest.length !== 32 ||
+          !firstOAuthDigest ||
+          !timingSafeEqual(digest, firstOAuthDigest)
+        )
+          return invisible;
+        const live = db
+          .prepare(
+            "SELECT 1 AS live FROM web_sessions WHERE user_id=? AND token_digest=? AND revoked_at_ms IS NULL AND absolute_expires_at_ms>? AND last_activity_at_ms>?",
+          )
+          .get(actor, digest, Date.now(), Date.now() - day);
+        if (!live) return invisible;
+      } finally {
+        if (digest instanceof Uint8Array) digest.fill(0);
+      }
+    }
     db.exec("COMMIT");
     return {
       state: "saved",
@@ -358,6 +397,7 @@ export function runPersonalMediaPreferenceUnderLease(
   } catch {
     return { state: "unavailable" };
   } finally {
+    if (firstOAuthDigest instanceof Uint8Array) firstOAuthDigest.fill(0);
     if (db.isTransaction) db.exec("ROLLBACK");
     db.close();
   }

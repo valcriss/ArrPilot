@@ -704,8 +704,34 @@ actor/source activation and media identity. Current source grant, account role,
 owned browser session and expected preference version are verified atomically.
 No native monitoring, file, profile or command is modified. Old activations
 are never silently rebound; expired deferrals remain visible but inactive.
-The existing OAuth library-read scope is not expanded to personal preferences;
-explicit separate personal read/write scopes and consent are required before
-MCP exposure. Current-page active Web preference summaries support explicit local
-priority sorting and exclusion filters, without changing native pagination
-or invoking any scheduled-search rule.
+Existing OAuth library-read grants are not expanded. An active-source local
+trial can request the additional `preferences:read` scope with explicit
+affirmative Web consent. The tool `read_local_arr_personal_preference` reads
+only the owner's preference (including reason) for an approved exact source
+and native identity, revalidating consent before and after the operation.
+A separately consented additional `preferences:write` scope exposes
+`write_local_arr_personal_preference`, only for the local active-source trial.
+The user chooses the exact local change and supplies the last observed version.
+The SQLite transaction rechecks the exact in-memory consent and token expiry,
+current source/activation, originating local Web admission and session digest,
+role and grant before saving, and rechecks the capability before COMMIT to
+roll back if no longer live. No proxy exposure, no native write or search.
+Current-page active Web preference summaries support explicit local priority
+sorting and exclusion filters, without changing native pagination or invoking
+any scheduled-search rule.
+
+### Explicit wanted triage
+
+The wanted-page reader optionally observes the first unfiltered native queue
+page within the same source admission. It classifies only the wanted page:
+effective monitoring, cutoff, specials, future/unknown dates and reported
+movie availability. Exact queue media identities yield positive links;
+series-only links are ambiguous, and no link on the first page is never
+proof of absence. Queue unavailability is preserved. No native transfer
+labels, IDs, paths, searches, writes, or actionability claims are exposed.
+
+The separate optional `sourceTotals: true` observes four source-native
+wanted counts (missing/cutoff and monitored/unmonitored), with timestamp per
+bucket and null for unavailable observations. Native calls are sequential,
+permission revalidated within the exact source binding; no implied
+cross-instance sum, snapshot, deduplication or search.

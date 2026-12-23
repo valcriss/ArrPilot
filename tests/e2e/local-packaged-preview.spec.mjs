@@ -4092,80 +4092,122 @@ test("the private setup saves disabled drafts after two factors and never reveal
   }
 });
 
-test("the private catalogue requires two factors and source-specific consent", async ({
-  page,
-}) => {
-  const child = spawn(
-    process.execPath,
-    ["apps/server/test/local-preview-browser-fixture.mjs", "private-consent"],
-    { stdio: ["ignore", "pipe", "ignore"] },
+for (const scope of ["library", "read", "write"]) {
+  const preferencesRead = scope !== "library",
+    preferencesWrite = scope === "write";
+  test(
+    "the private catalogue requires two factors and source-specific consent" +
+      (preferencesWrite
+        ? " including personal write scope"
+        : preferencesRead
+          ? " including personal scope"
+          : ""),
+    async ({ page }) => {
+      const child = spawn(
+        process.execPath,
+        [
+          "apps/server/test/local-preview-browser-fixture.mjs",
+          preferencesWrite
+            ? "private-preference-write-consent"
+            : preferencesRead
+              ? "private-preference-consent"
+              : "private-consent",
+        ],
+        { stdio: ["ignore", "pipe", "ignore"] },
+      );
+      const reader = createInterface({ input: child.stdout });
+      try {
+        const ready = await reader[Symbol.asyncIterator]().next();
+        expect(ready.done).toBe(false);
+        const demo = JSON.parse(ready.value);
+        const path = "/api/v1/local-mcp/consent/" + demo.handle;
+        const ipv4 = demo.url.replace("localhost", "127.0.0.1");
+        expect(new URL(demo.url).hostname).toBe("localhost");
+        expect((await page.request.get(ipv4 + path)).status()).toBe(403);
+        expect((await page.request.get(demo.url + path)).status()).toBe(401);
+        await page.goto(demo.url + "/login#oauth-consent=" + demo.handle);
+        await page.getByLabel("Adresse e-mail").fill(demo.email);
+        await page.getByLabel("Mot de passe").fill(demo.password);
+        await page.getByRole("button", { name: "Continuer" }).click();
+        await expect(page.getByText("browser-private-client")).toHaveCount(0);
+        await page.getByLabel("Code de vérification").fill(demo.code);
+        await page.getByRole("button", { name: "Continuer" }).click();
+        await expect(page.getByText("browser-private-client")).toBeVisible();
+        const cookies = await page.context().cookies(demo.url);
+        expect(cookies.some((row) => row.name === "arrpilot-dev-session")).toBe(
+          true,
+        );
+        const callbackCookies = await page
+          .context()
+          .cookies("http://127.0.0.1:46113/return");
+        expect(
+          callbackCookies.some((row) => row.name === "arrpilot-dev-session"),
+        ).toBe(false);
+        await expect(
+          page.getByText(
+            preferencesWrite
+              ? "Aucun téléchargement ni changement dans Arr."
+              : "Aucune modification ni aucun téléchargement.",
+            {
+              exact: false,
+            },
+          ),
+        ).toBeVisible();
+        const [first, second] = demo.sources.map((id) =>
+          page.getByRole("checkbox", { name: id }),
+        );
+        await expect(first).not.toBeChecked();
+        await expect(second).not.toBeChecked();
+        const approval = page.getByRole("button", { name: "Autoriser" });
+        await expect(approval).toBeDisabled();
+        await second.check();
+        const personal = page.getByRole("checkbox", {
+          name: /Autoriser aussi la lecture de mes préférences personnelles/u,
+        });
+        if (preferencesRead) {
+          await expect(personal).not.toBeChecked();
+          await expect(approval).toBeDisabled();
+          await personal.check();
+          if (preferencesWrite) await expect(approval).toBeDisabled();
+          else await expect(approval).toBeEnabled();
+        } else await expect(personal).toHaveCount(0);
+        const write = page.getByRole("checkbox", {
+          name: /Autoriser aussi la modification de mes préférences personnelles/u,
+        });
+        if (preferencesWrite) {
+          await expect(write).not.toBeChecked();
+          await write.check();
+          await expect(approval).toBeEnabled();
+        } else await expect(write).toHaveCount(0);
+        const posted = page.waitForResponse(
+          (res) =>
+            new URL(res.url()).pathname === path &&
+            res.request().method() === "POST",
+        );
+        await approval.click();
+        const response = await posted;
+        expect(response.status()).toBe(204);
+        expect(response.request().postDataJSON()).toEqual({
+          kind: "approve",
+          sources: [demo.sources[1]],
+          ...(preferencesRead ? { preferencesRead: true } : {}),
+          ...(preferencesWrite ? { preferencesWrite: true } : {}),
+        });
+        await expect(
+          page.getByText("Autorisation enregistrée.", { exact: false }),
+        ).toBeVisible();
+        expect((await page.request.get(demo.url + path)).status()).toBe(404);
+      } finally {
+        reader.close();
+        if (child.exitCode === null && child.signalCode === null) {
+          const stopped = once(child, "exit");
+          child.kill("SIGTERM");
+          expect((await stopped)[0]).toBe(0);
+        }
+      }
+    },
   );
-  const reader = createInterface({ input: child.stdout });
-  try {
-    const ready = await reader[Symbol.asyncIterator]().next();
-    expect(ready.done).toBe(false);
-    const demo = JSON.parse(ready.value);
-    const path = "/api/v1/local-mcp/consent/" + demo.handle;
-    const ipv4 = demo.url.replace("localhost", "127.0.0.1");
-    expect(new URL(demo.url).hostname).toBe("localhost");
-    expect((await page.request.get(ipv4 + path)).status()).toBe(403);
-    expect((await page.request.get(demo.url + path)).status()).toBe(401);
-    await page.goto(demo.url + "/login#oauth-consent=" + demo.handle);
-    await page.getByLabel("Adresse e-mail").fill(demo.email);
-    await page.getByLabel("Mot de passe").fill(demo.password);
-    await page.getByRole("button", { name: "Continuer" }).click();
-    await expect(page.getByText("browser-private-client")).toHaveCount(0);
-    await page.getByLabel("Code de vérification").fill(demo.code);
-    await page.getByRole("button", { name: "Continuer" }).click();
-    await expect(page.getByText("browser-private-client")).toBeVisible();
-    const cookies = await page.context().cookies(demo.url);
-    expect(cookies.some((row) => row.name === "arrpilot-dev-session")).toBe(
-      true,
-    );
-    const callbackCookies = await page
-      .context()
-      .cookies("http://127.0.0.1:46113/return");
-    expect(
-      callbackCookies.some((row) => row.name === "arrpilot-dev-session"),
-    ).toBe(false);
-    await expect(
-      page.getByText("Aucune modification ni aucun téléchargement.", {
-        exact: false,
-      }),
-    ).toBeVisible();
-    const [first, second] = demo.sources.map((id) =>
-      page.getByRole("checkbox", { name: id }),
-    );
-    await expect(first).not.toBeChecked();
-    await expect(second).not.toBeChecked();
-    const approval = page.getByRole("button", { name: "Autoriser" });
-    await expect(approval).toBeDisabled();
-    await second.check();
-    const posted = page.waitForResponse(
-      (res) =>
-        new URL(res.url()).pathname === path &&
-        res.request().method() === "POST",
-    );
-    await approval.click();
-    const response = await posted;
-    expect(response.status()).toBe(204);
-    expect(response.request().postDataJSON()).toEqual({
-      kind: "approve",
-      sources: [demo.sources[1]],
-    });
-    await expect(
-      page.getByText("Autorisation enregistrée.", { exact: false }),
-    ).toBeVisible();
-    expect((await page.request.get(demo.url + path)).status()).toBe(404);
-  } finally {
-    reader.close();
-    if (child.exitCode === null && child.signalCode === null) {
-      const stopped = once(child, "exit");
-      child.kill("SIGTERM");
-      expect((await stopped)[0]).toBe(0);
-    }
-  }
-});
+}
 
 test("private wanted lists distinguish missing, cutoff and unavailable native reads", async ({
   page,
@@ -4230,6 +4272,10 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
       if (wantedReads === 3) return route.fulfill({ status: 404 });
       const cutoff = wantedReads === 2;
+      const triage = wantedReads === 4,
+        totals = wantedReads === 5;
+      expect(input.triage).toBe(triage ? true : undefined);
+      expect(input.sourceTotals).toBe(totals ? true : undefined);
       expect(input.mode).toBe(cutoff ? "cutoff" : "missing");
       expect(input.monitored).toBe(!cutoff);
       return route.fulfill({
@@ -4243,7 +4289,74 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
           nextPage: null,
           beyondPageLimit: false,
           observedAt: "2026-12-23T00:00:00Z",
-          transferEvidence: "not-checked",
+          transferEvidence: triage ? "first-queue-page-checked" : "not-checked",
+          ...(triage
+            ? {
+                triage: {
+                  scope: "wanted-page-and-first-queue-page",
+                  queueObservedAt: "2026-12-23T00:00:01Z",
+                  queueTotalRecords: 1,
+                  queueRowsObserved: 1,
+                  rows: [
+                    {
+                      nativeId: 5,
+                      eligibility: "eligible-metadata",
+                      queueRelation: "reported-exact",
+                      daysSinceAir: null,
+                    },
+                  ],
+                  eligibilityCounts: {
+                    unmonitored: 0,
+                    "quality-upgrade": 0,
+                    special: 0,
+                    future: 0,
+                    "not-available": 0,
+                    unknown: 0,
+                    "eligible-metadata": 1,
+                  },
+                  queueCounts: {
+                    "reported-exact": 1,
+                    "reported-series-only": 0,
+                    "not-observed-first-page": 0,
+                    unavailable: 0,
+                  },
+                },
+              }
+            : {}),
+          ...(totals
+            ? {
+                sourceSummary: {
+                  scope: "source-native-list-counts",
+                  state: "partial",
+                  buckets: [
+                    {
+                      mode: "missing",
+                      monitored: true,
+                      totalRecords: 1,
+                      observedAt: "2026-12-23T00:00:00Z",
+                    },
+                    {
+                      mode: "missing",
+                      monitored: false,
+                      totalRecords: 0,
+                      observedAt: "2026-12-23T00:00:01Z",
+                    },
+                    {
+                      mode: "cutoff",
+                      monitored: true,
+                      totalRecords: 3,
+                      observedAt: "2026-12-23T00:00:02Z",
+                    },
+                    {
+                      mode: "cutoff",
+                      monitored: false,
+                      totalRecords: null,
+                      observedAt: null,
+                    },
+                  ],
+                },
+              }
+            : {}),
           diskEvidence: "not-checked",
           actionability: "not-established",
           rows: [
@@ -4484,6 +4597,51 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
       wantedPanel.getByText("Liste indisponible.", { exact: true }),
     ).toBeVisible();
     await expect(wantedPanel.getByRole("listitem")).toHaveCount(0);
+    await wantedPanel
+      .getByRole("combobox", { name: "Liste native" })
+      .selectOption("missing");
+    await wantedPanel
+      .getByRole("combobox", { name: "Surveillance" })
+      .selectOption("true");
+    const triage = wantedPanel.getByRole("checkbox", {
+      name: "Analyser aussi la première page de la file",
+    });
+    await expect(triage).not.toBeChecked();
+    await triage.check();
+    expect(wantedReads).toBe(3);
+    await wantedPanel.getByRole("button", { name: "Lire la liste" }).click();
+    await expect(
+      wantedPanel.getByText("Entrée exacte signalée dans la file", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(
+      wantedPanel.getByText(/1 candidats selon métadonnées · 1 liens exacts/u),
+    ).toBeVisible();
+    const filter = wantedPanel.getByRole("combobox", {
+      name: "Filtre de triage",
+    });
+    await filter.selectOption("candidate-unlinked");
+    await expect(wantedPanel.getByRole("listitem")).toHaveCount(0);
+    await filter.selectOption("other");
+    await expect(wantedPanel.getByRole("listitem")).toHaveCount(0);
+    await filter.selectOption("queue");
+    await expect(wantedPanel.getByRole("listitem")).toHaveCount(1);
+    expect(wantedReads).toBe(4);
+    await triage.uncheck();
+    const totals = wantedPanel.getByRole("checkbox", {
+      name: "Synthèse des quatre listes de cette source",
+    });
+    await expect(totals).not.toBeChecked();
+    await totals.check();
+    expect(wantedReads).toBe(4);
+    await wantedPanel.getByRole("button", { name: "Lire la liste" }).click();
+    await expect(
+      wantedPanel.getByText(
+        /Manquants \(surveillés\) : 1 · Manquants \(non surveillés\) : 0 · Qualité cible \(surveillés\) : 3 · Qualité cible \(non surveillés\) : indisponible/u,
+      ),
+    ).toBeVisible();
+    expect(wantedReads).toBe(5);
     await wantedPanel
       .getByText("Manquants et qualité cible", { exact: true })
       .click();

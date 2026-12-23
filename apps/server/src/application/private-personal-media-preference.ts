@@ -36,17 +36,20 @@ export const privatePersonalMediaPreferenceInput = z.strictObject({
   source,
   target: isolatedReleaseLookup,
 });
-const writeInput = privatePersonalMediaPreferenceInput.extend({
-  expectedVersion: z.int().min(0).max(2147483646),
-  preference: preferenceFields,
-});
+export const privatePersonalMediaPreferenceWriteInput =
+  privatePersonalMediaPreferenceInput.extend({
+    expectedVersion: z.int().min(0).max(2147483646),
+    preference: preferenceFields,
+  });
 export const privatePersonalMediaPreferenceWebInput = z.discriminatedUnion(
   "action",
   [
     privatePersonalMediaPreferenceInput.extend({
       action: z.literal("preference-read"),
     }),
-    writeInput.extend({ action: z.literal("preference-save") }),
+    privatePersonalMediaPreferenceWriteInput.extend({
+      action: z.literal("preference-save"),
+    }),
   ],
 );
 const projectedPreference = preferenceFields
@@ -135,6 +138,11 @@ export function createPrivatePersonalMediaPreference(
     request: WebInput,
     permission: Permission,
     sessionToken?: string,
+    authorizeOAuthWrite?: (
+      actor: string,
+      source: string,
+      revision: string,
+    ) => Uint8Array | null,
   ): Promise<Output> {
     const query = privatePersonalMediaPreferenceWebInput.safeParse(request);
     if (
@@ -147,7 +155,7 @@ export function createPrivatePersonalMediaPreference(
       saving = value.action === "preference-save";
     const digest =
       saving && sessionToken ? readWebSessionDigest(sessionToken) : null;
-    if (saving && !digest) return unavailable;
+    if (saving && !digest && !authorizeOAuthWrite) return unavailable;
     try {
       const observation = await withActive(
         actor,
@@ -188,6 +196,7 @@ export function createPrivatePersonalMediaPreference(
             : {}),
         },
         digest ?? undefined,
+        ...(authorizeOAuthWrite ? ([authorizeOAuthWrite] as const) : []),
       );
       if (
         !saving &&
@@ -218,7 +227,35 @@ export function createPrivatePersonalMediaPreference(
     }
   }
   return {
-    web: run,
+    web(
+      actor: string,
+      request: WebInput,
+      permission: Permission,
+      sessionToken?: string,
+    ) {
+      return run(actor, request, permission, sessionToken);
+    },
+    writeOAuth(
+      actor: string,
+      input: unknown,
+      permission: Permission,
+      authorizeOAuthWrite: (
+        actor: string,
+        source: string,
+        revision: string,
+      ) => Uint8Array | null,
+    ) {
+      const query = privatePersonalMediaPreferenceWriteInput.safeParse(input);
+      return query.success
+        ? run(
+            actor,
+            { action: "preference-save", ...query.data },
+            permission,
+            undefined,
+            authorizeOAuthWrite,
+          )
+        : Promise.resolve(unavailable);
+    },
     read(actor: string, request: ReadInput, permission: Permission) {
       const query = privatePersonalMediaPreferenceInput.safeParse(request);
       return query.success

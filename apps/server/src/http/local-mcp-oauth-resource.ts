@@ -35,12 +35,16 @@ export function createLocalMcpOAuthResource({
   issuer,
   verifier,
   resourceName = "ArrPilot local OAuth fixture",
+  enablePreferences = false,
+  enablePreferenceWrite = false,
   read,
 }: {
   resourceOrigin: string;
   issuer: string;
   verifier: OAuthTokenVerifier;
   resourceName?: string;
+  enablePreferences?: boolean;
+  enablePreferenceWrite?: boolean;
   read: (request: Request, auth: AuthInfo) => Promise<Response>;
 }) {
   const expectedOrigin = loopbackOrigin(resourceOrigin);
@@ -57,7 +61,13 @@ export function createLocalMcpOAuthResource({
       response_types_supported: ["code"],
     } satisfies OAuthMetadata,
     resourceServerUrl: resource,
-    scopesSupported: [scope],
+    scopesSupported: enablePreferences
+      ? [
+          scope,
+          "preferences:read",
+          ...(enablePreferenceWrite ? ["preferences:write"] : []),
+        ]
+      : [scope],
     resourceName,
   });
   const requireRead = requireBearerAuth({

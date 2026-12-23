@@ -1,3 +1,4 @@
+import { readWebSessionDigest } from "@arrpilot/security";
 import { privatePersonalMediaPreferenceWebInput } from "../application/private-personal-media-preference.js";
 import {
   privateQualityProfileInput,
@@ -416,6 +417,8 @@ const oauthConsentDecision = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("approve"),
     renew: z.literal(true).optional(),
+    preferencesRead: z.literal(true).optional(),
+    preferencesWrite: z.literal(true).optional(),
     sources: z
       .array(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/u))
       .min(1)
@@ -794,6 +797,9 @@ export function createLocalWebLoginRoutes(
     port: number;
     login: Login;
     resolveSession: (token: string) => Promise<{ userId: string } | null>;
+    // This guard is required for OAuth write consent: local browser admission
+    // must still hold synchronously after the DB writer takes its lock.
+    isSessionIssued?: (token: string) => boolean;
     checkMcpConnection?: () => ReturnType<
       typeof checkLocalFixtureMcpConnection
     >;
@@ -1077,6 +1083,7 @@ export function createLocalWebLoginRoutes(
     port,
     login,
     resolveSession,
+    isSessionIssued,
     oauthGrants,
     oauthConsent,
     privateMcpConsent,
@@ -1349,6 +1356,10 @@ export function createLocalWebLoginRoutes(
               body.value,
               stillOwner,
               stillSignedIn,
+              isSessionIssued
+                ? () =>
+                    isSessionIssued(token) ? readWebSessionDigest(token) : null
+                : undefined,
             )
           : await fixtureConsent?.decide(
               userId,

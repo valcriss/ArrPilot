@@ -391,6 +391,10 @@ export default {
   demoOAuthRevoked: "Authorization revoked.",
   demoOAuthEmpty: "No demo authorizations.",
   demoOAuthRead: "Read the library",
+  privatePreferenceConsent:
+    "Also allow reading my personal preferences (priority, exclusions, dates and reasons).",
+  privatePreferenceWriteConsent:
+    "Also allow changing my personal preferences. No changes in Sonarr or Radarr.",
   demoOAuthNoSources: "No currently allowed sources",
   demoOAuthPrompt:
     "The client will lose library access through this authorization.",
@@ -400,6 +404,8 @@ export default {
   demoConsentTitle: "Authorize a demo MCP client",
   privateConsentNote:
     "Allow catalogue reads only for the sources you select. No changes or downloads.",
+  privateConsentWriteNote:
+    "Allow catalogue reads and, if you confirm, local changes to your preferences for the selected sources. No downloads or changes in Arr.",
   privateConsentApproved:
     "Approval recorded. Return to the connection request to finish.",
   privateConsentDenied:

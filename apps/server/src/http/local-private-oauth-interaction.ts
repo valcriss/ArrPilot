@@ -4,6 +4,8 @@ import type { createLocalMcpPrivateConsent } from "../application/local-mcp-priv
 import {
   localPrivateInteractionPath,
   localPrivateOAuthScope,
+  localPrivatePreferenceWriteScope,
+  parsePrivateOAuthScope,
 } from "../application/local-private-oauth-provider.js";
 
 type Pending = ReturnType<typeof createLocalPrivateWebConsentRequests>;
@@ -51,6 +53,8 @@ export function createLocalPrivateOAuthInteraction({
   approvals,
   onPending,
   now = Date.now,
+  enablePreferences = false,
+  enablePreferenceWrite = false,
 }: {
   provider: Provider;
   accountId: string;
@@ -62,6 +66,8 @@ export function createLocalPrivateOAuthInteraction({
   approvals: Active;
   onPending: (handle: string, res: ServerResponse) => void;
   now?: () => number;
+  enablePreferences?: boolean;
+  enablePreferenceWrite?: boolean;
 }) {
   const handles = new Map<string, { handle: string; expiresAt: number }>();
   const sources = [...sourceIds];
@@ -70,13 +76,18 @@ export function createLocalPrivateOAuthInteraction({
 
   return async (req: IncomingMessage, res: ServerResponse) => {
     const { uid, prompt, params } = await provider.interactionDetails(req, res);
+    const scope = parsePrivateOAuthScope(
+      params.scope,
+      enablePreferences,
+      enablePreferenceWrite,
+    );
     if (
       req.method !== "GET" ||
       !/^[A-Za-z0-9_-]{1,128}$/u.test(uid) ||
       req.url !== localPrivateInteractionPath + uid ||
       params.client_id !== clientId ||
       params.redirect_uri !== redirectUri ||
-      params.scope !== localPrivateOAuthScope ||
+      scope === null ||
       !(
         params.resource === audience ||
         (Array.isArray(params.resource) &&
@@ -109,6 +120,12 @@ export function createLocalPrivateOAuthInteraction({
               accountId,
               client: clientId,
               sources,
+              ...(scope === localPrivatePreferenceWriteScope
+                ? { preferencesWrite: true as const }
+                : {}),
+              ...(scope !== localPrivateOAuthScope
+                ? { preferencesRead: true as const }
+                : {}),
             })
           : null;
       if (!handle) {
@@ -120,7 +137,15 @@ export function createLocalPrivateOAuthInteraction({
       return;
     }
     handles.delete(uid);
-    if (!row || row.expiresAt <= now() || decision.kind === "deny") {
+    if (
+      !row ||
+      row.expiresAt <= now() ||
+      decision.kind === "deny" ||
+      (decision.preferencesRead === true) !==
+        (scope !== localPrivateOAuthScope) ||
+      (decision.preferencesWrite === true) !==
+        (scope === localPrivatePreferenceWriteScope)
+    ) {
       await provider.interactionFinished(
         req,
         res,
@@ -131,7 +156,7 @@ export function createLocalPrivateOAuthInteraction({
     }
 
     const grant = new provider.Grant({ accountId, clientId });
-    grant.addResourceScope(audience, localPrivateOAuthScope);
+    grant.addResourceScope(audience, scope);
     const grantId = await grant.save();
     try {
       if (

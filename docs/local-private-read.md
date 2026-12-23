@@ -773,7 +773,63 @@ l’identité a changé. Elle ne modifie aucun monitoring, profil, fichier ou
 commande Arr, ne masque pas automatiquement une ligne native et ne déclenche
 aucune recherche. Les résumés personnels de la page Web actuelle permettent
 un tri par priorité et des filtres d’exclusion explicites, sans modifier la
-pagination native ni masquer les identités inconnues par défaut. La lecture des préférences personnelles par MCP et les
-écritures MCP restent désactivées tant que les scopes personnels explicites
-et leur consentement séparé ne sont pas disponibles ; aucun grant
-`library:read` existant n’est élargi. Le formulaire Web reste disponible.
+pagination native ni masquer les identités inconnues par défaut.
+
+Dans l'essai OAuth local **sur sources actives uniquement**, le client peut
+demander `library:read preferences:read` sur les sources choisies. La page de
+consentement exige une seconde case explicite : elle indique que le motif
+personnel sera lisible. Le jeton garde son scope exact, lié au consentement,
+au compte, à la session Web d'origine et aux révisions des sources ; un jeton
+`library:read` ancien ou créé sans cette demande n'expose pas l'outil.
+`read_local_arr_personal_preference` lit la préférence du compte propriétaire
+pour une identité native vérifiée, exclusivement sur une source consentie.
+Aucun motif n'est transmis à un autre compte, aucune recherche native n'est
+déclenchée. Sans scope d’écriture, `canEdit: false` et aucun outil d'écriture
+n'est exposé. Le proxy et les brouillons restent exclus.
+
+Le même essai local peut demander explicitement
+`library:read preferences:read preferences:write`. La page exige les deux
+cases personnelles (lecture, modification), indépendamment des sources
+cochées. Ce scope ne donne aucun droit de changer les données Arr.
+`write_local_arr_personal_preference` permet, après choix explicite de
+l'utilisateur dans l'hôte MCP, d'enregistrer uniquement sa préférence
+personnelle locale sur un média exact. Lire d'abord la préférence et
+transmettre `expectedVersion` ; un conflit exige une nouvelle lecture et un
+nouveau choix. Le serveur vérifie à nouveau le grant OAuth, son expiration,
+le client, le compte, la source et sa révision, l'admission de la session Web
+d'origine et sa validité réelle, le rôle et le droit courant, dans la même
+transaction SQLite que l'écriture et son contrôle de version. Révocation ou
+expiration avant COMMIT annule la transaction. Aucun jeton ni digest de
+session n'est retourné. Si la réponse n'est pas confirmée, relire avant toute
+nouvelle tentative. Aucun monitoring, fichier, profil, recherche ou
+téléchargement natif. Le formulaire Web reste disponible.
+
+### Triage des manquants (lecture explicite)
+
+Dans la liste native des manquants/cutoff, cocher « Analyser aussi la première
+page de la file » puis lire la liste. Le même paramètre optionnel
+`triage: true` de `read_local_arr_wanted_page` demande une lecture
+supplémentaire de la première page **non filtrée** de la file native.
+Sans ce paramètre, la file n'est jamais consultée par cette vue. Le triage
+classifie les métadonnées de cette seule page : non surveillé, amélioration
+de qualité, spécial, futur, indisponibilité signalée, inconnu ou candidat
+selon les métadonnées. L'âge d'un épisode diffusé est le nombre de jours
+depuis sa date de diffusion connue, non sa durée sans fichier.
+
+Un lien positif identifie une entrée native de file par film ou épisode
+exact, ou une correspondance de série sans épisode attribuable (ambiguë).
+Aucun lien observé sur la première page n'est **pas** une preuve d'absence
+de transfert. La file peut aussi être indisponible. Les comptages et filtres
+locaux de triage n'altèrent ni la pagination ni les totaux natifs, n'exposent
+aucune URL, libellé de file, ID de téléchargement ou chemin, et n'établissent
+jamais à eux seuls la possibilité de recherche. Aucun accès disque, aucune
+commande et aucune recherche automatique.
+
+L’option « Synthèse des quatre listes de cette source » (`sourceTotals: true`
+dans MCP) observe explicitement les totaux natifs des listes manquants/cutoff,
+surveillés/non surveillés. Elle réutilise le total de la page demandée, puis
+lit successivement la première page des trois listes restantes sous la même
+autorisation. Chaque total est daté et un échec reste inconnu, jamais zéro.
+Les quatre totaux ne sont ni un instantané simultané, ni un nombre d’œuvres
+dédupliqué, ni un décompte de recherches possibles. Sans demande explicite,
+les trois lectures supplémentaires n'ont pas lieu.

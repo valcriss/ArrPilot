@@ -101,6 +101,63 @@ import {
 } from "./fixture-addition-preview.js";
 import { createPrivateArrDraftInspection } from "./private-arr-draft-inspection.js";
 import { createLocalMcpPrivateConsent } from "./local-mcp-private-consent.js";
+import {
+  createPrivatePersonalMediaPreference,
+  privatePersonalMediaPreferenceInput,
+  privatePersonalMediaPreferenceWriteInput,
+} from "./private-personal-media-preference.js";
+
+/** Only construct in the active-source runtime, not the disabled draft
+ * fixture. The fresh consent is checked both before and after the read. */
+export function createLocalMcpPersonalPreferenceReader(
+  options: Parameters<typeof createPrivatePersonalMediaPreference>[0],
+  oauth: FixtureReadOptions["oauth"],
+) {
+  const authorize = withPrivateConsent(oauth);
+  const preference = createPrivatePersonalMediaPreference(options);
+  return (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+    const query = privatePersonalMediaPreferenceInput.safeParse(input);
+    if (!query.success || !auth.scopes.includes("preferences:read"))
+      return Promise.resolve(null);
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        const result = await preference.read(actor, query.data, permission);
+        return result.state === "visible"
+          ? {
+              ...result,
+              canEdit:
+                result.canEdit && auth.scopes.includes("preferences:write"),
+            }
+          : null;
+      },
+    );
+  };
+}
+
+/** Never call the DB write with an OAuth token pretending to be a Web
+ * session. The exact live grant supplies a capability only for this account,
+ * source, and activation, rechecked synchronously in the transaction. */
+export function createLocalMcpPersonalPreferenceWriter(
+  options: Parameters<typeof createPrivatePersonalMediaPreference>[0],
+  oauth: FixtureReadOptions["oauth"],
+  approvals: ReturnType<typeof createLocalMcpPrivateConsent>,
+) {
+  const authorize = withPrivateConsent(oauth);
+  const preference = createPrivatePersonalMediaPreference(options);
+  return (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+    const query = privatePersonalMediaPreferenceWriteInput.safeParse(input);
+    if (!query.success || !auth.scopes.includes("preferences:write"))
+      return Promise.resolve(null);
+    const guard = approvals.writeAuthorization(auth, query.data.source, signal);
+    if (!guard) return Promise.resolve(null);
+    return authorize(auth, query.data.source, signal, (actor, permission) =>
+      preference.writeOAuth(actor, query.data, permission, guard),
+    );
+  };
+}
 
 type Store = Pick<
   Extract<

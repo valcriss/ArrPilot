@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import { get } from "node:http";
 import type { IncomingHttpHeaders } from "node:http";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
@@ -136,4 +137,270 @@ test("failed OAuth configuration closes the opt-in proxied resource", async () =
   expect(createProvider).toHaveBeenCalledOnce();
   expect(closeResource).toHaveBeenCalledOnce();
   expect(closeApproval).toHaveBeenCalledOnce();
+});
+
+test("real local OIDC authorizes separate preference consent and never widens the old grant", async () => {
+  const base = options();
+  const source = base.sourceIds[0]!;
+  const pending = createLocalPrivateWebConsentRequests({
+    readScope: async () => new Set([source]),
+    enablePreferences: true,
+    enablePreferenceWrite: true,
+  });
+  const approvals = createLocalMcpPrivateConsent({
+    readBinding: async (_account, id) =>
+      id === source ? { id, revision: "verified" } : null,
+  });
+  let handle: string | undefined;
+  let signedIn = true;
+  const target = { kind: "film" as const, movieId: 7, tmdbId: 82 };
+  const preference = {
+    version: 1,
+    updatedAtMs: 1000,
+    priority: "high" as const,
+    exclusion: "ignored" as const,
+    untilMs: null,
+    reason: "Private synthetic reason",
+    effectiveExclusion: "ignored" as const,
+    expired: false,
+  };
+  let wrongTarget = false,
+    canEdit = false;
+  const readPersonalPreference = vi.fn(async () => ({
+    state: "visible" as const,
+    source,
+    target: wrongTarget ? { ...target, movieId: 8 } : target,
+    preference,
+    effect: "personal-local-only" as const,
+    canEdit,
+  }));
+  const writePersonalPreference = vi.fn(async () => ({
+    state: "saved" as const,
+    source,
+    target,
+    preference: { ...preference, version: 2 },
+    effect: "personal-local-only" as const,
+    canEdit: true,
+  }));
+  const sessionDigest = () => new Uint8Array(32).fill(8);
+  const runtime = await startLocalPrivateOAuthRuntime({
+    ...base,
+    pending,
+    approvals,
+    isKnownAccount: async (id) => id === base.accountId,
+    readPersonalPreference,
+    writePersonalPreference,
+    onPending(value, response) {
+      handle = value;
+      response.writeHead(200).end("consent");
+    },
+  });
+  async function tokenFor(preferencesRead: boolean, preferencesWrite = false) {
+    const verifier = randomBytes(32).toString("base64url");
+    const state = randomBytes(16).toString("base64url");
+    const jar = new Map<string, string>();
+    let next = new URL("/auth", runtime.issuer);
+    const scope = preferencesWrite
+      ? "library:read preferences:read preferences:write"
+      : preferencesRead
+        ? "library:read preferences:read"
+        : "library:read";
+    next.search = new URLSearchParams({
+      response_type: "code",
+      client_id: base.clientId,
+      redirect_uri: base.redirectUri,
+      scope,
+      resource: runtime.resource.href,
+      state,
+      code_challenge_method: "S256",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+    }).toString();
+    let approved = false;
+    for (let hop = 0; hop < 8; hop++) {
+      const response = await fetch(next, {
+        redirect: "manual",
+        headers: {
+          Cookie: [...jar].map(([key, value]) => key + "=" + value).join("; "),
+        },
+      });
+      for (const cookie of response.headers.getSetCookie()) {
+        const match = /^([^=]+)=([^;]*)/u.exec(cookie);
+        if (match?.[2]) jar.set(match[1]!, match[2]);
+        else if (match) jar.delete(match[1]!);
+      }
+      if (response.status === 200) {
+        expect(approved).toBe(false);
+        expect(handle).toBeDefined();
+        expect(await pending.preview(base.accountId, handle!)).toMatchObject({
+          scope,
+          sources: [source],
+        });
+        const decision = { kind: "approve" as const, sources: [source] };
+        if (preferencesRead)
+          expect(
+            await pending.decideBound(
+              base.accountId,
+              handle!,
+              decision,
+              async () => true,
+              async () => signedIn,
+            ),
+          ).toBe(false);
+        if (preferencesWrite)
+          expect(
+            await pending.decideBound(
+              base.accountId,
+              handle!,
+              { ...decision, preferencesRead: true },
+              async () => true,
+              async () => signedIn,
+              sessionDigest,
+            ),
+          ).toBe(false);
+        expect(
+          await pending.decideBound(
+            base.accountId,
+            handle!,
+            {
+              ...decision,
+              ...(preferencesRead ? { preferencesRead: true as const } : {}),
+              ...(preferencesWrite ? { preferencesWrite: true as const } : {}),
+            },
+            async () => true,
+            async () => signedIn,
+            sessionDigest,
+          ),
+        ).toBe(true);
+        approved = true;
+        await response.body?.cancel();
+        continue;
+      }
+      expect([302, 303]).toContain(response.status);
+      next = new URL(response.headers.get("location")!, runtime.issuer);
+      await response.body?.cancel();
+      if (next.origin !== runtime.issuer) {
+        expect(approved).toBe(true);
+        expect(next.searchParams.get("state")).toBe(state);
+        const code = next.searchParams.get("code");
+        expect(code).toBeTruthy();
+        const response = await fetch(new URL("/token", runtime.issuer), {
+          method: "POST",
+          redirect: "error",
+          body: new URLSearchParams({
+            grant_type: "authorization_code",
+            client_id: base.clientId,
+            redirect_uri: base.redirectUri,
+            code: code!,
+            code_verifier: verifier,
+            resource: runtime.resource.href,
+          }),
+        });
+        expect(response.status).toBe(200);
+        const payload = (await response.json()) as { access_token: string };
+        return payload.access_token;
+      }
+    }
+    throw new Error("Missing callback");
+  }
+  try {
+    const basic = await tokenFor(false),
+      extended = await tokenFor(true),
+      writer = await tokenFor(true, true);
+    expect(await runtime.revalidate(basic)).toMatchObject({
+      scopes: ["library:read"],
+    });
+    expect(await runtime.revalidate(extended)).toMatchObject({
+      scopes: ["library:read", "preferences:read"],
+    });
+    const writerAuth = await runtime.revalidate(writer);
+    expect(writerAuth).toMatchObject({
+      scopes: ["library:read", "preferences:read", "preferences:write"],
+    });
+    const writeGuard = approvals.writeAuthorization(
+      writerAuth!,
+      source,
+      new AbortController().signal,
+    )!;
+    expect(writeGuard(base.accountId, source, "verified")).toEqual(
+      sessionDigest(),
+    );
+    const call = async (
+      token: string,
+      method = "tools/list",
+      params?: unknown,
+    ) => {
+      const response = await fetch(runtime.resource, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      });
+      expect(response.status).toBe(200);
+      const raw = await response.text();
+      return raw;
+    };
+    expect(await call(basic)).not.toContain(
+      "read_local_arr_personal_preference",
+    );
+    expect(await call(extended)).toContain(
+      "read_local_arr_personal_preference",
+    );
+    const args = {
+      name: "read_local_arr_personal_preference",
+      arguments: { source, target },
+    };
+    expect(await call(basic, "tools/call", args)).not.toContain(
+      preference.reason,
+    );
+    expect(readPersonalPreference).not.toHaveBeenCalled();
+    expect(await call(extended, "tools/call", args)).toContain(
+      preference.reason,
+    );
+    expect(readPersonalPreference).toHaveBeenCalledOnce();
+    wrongTarget = true;
+    expect(await call(extended, "tools/call", args)).not.toContain(
+      preference.reason,
+    );
+    wrongTarget = false;
+    canEdit = true;
+    expect(await call(extended, "tools/call", args)).not.toContain(
+      preference.reason,
+    );
+    const writeTool = "write_local_arr_personal_preference";
+    expect(await call(basic)).not.toContain(writeTool);
+    expect(await call(extended)).not.toContain(writeTool);
+    expect(await call(writer)).toContain(writeTool);
+    const change = {
+      name: writeTool,
+      arguments: {
+        source,
+        target,
+        expectedVersion: 1,
+        preference: {
+          priority: preference.priority,
+          exclusion: preference.exclusion,
+          untilMs: preference.untilMs,
+          reason: preference.reason,
+        },
+      },
+    };
+    expect(await call(extended, "tools/call", change)).not.toContain(
+      preference.reason,
+    );
+    expect(writePersonalPreference).not.toHaveBeenCalled();
+    expect(await call(writer, "tools/call", change)).toContain(
+      preference.reason,
+    );
+    expect(writePersonalPreference).toHaveBeenCalledOnce();
+    signedIn = false;
+    expect(await runtime.revalidate(writer)).toBeNull();
+    expect(await runtime.revalidate(basic)).toBeNull();
+    expect(await runtime.revalidate(extended)).toBeNull();
+  } finally {
+    await runtime.close();
+  }
 });

@@ -164,6 +164,10 @@ export async function runLocalPreviewServe(
                 return session;
               },
             },
+            isSessionIssued: (token) => {
+              const key = tokenKey(token);
+              return key !== null && issued.has(key);
+            },
             resolveSession: async (token) => {
               const key = tokenKey(token);
               return key !== null && issued.has(key)

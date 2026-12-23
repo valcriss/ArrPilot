@@ -6,6 +6,25 @@ import {
 } from "../infrastructure/local-private-oauth-state.js";
 
 export const localPrivateOAuthScope = "library:read";
+export const localPrivatePreferencesScope = "preferences:read";
+export const localPrivateCombinedScope = "library:read preferences:read";
+export const localPrivatePreferenceWriteScope =
+  "library:read preferences:read preferences:write";
+export function parsePrivateOAuthScope(
+  value: unknown,
+  enablePreferences = false,
+  enablePreferenceWrite = false,
+) {
+  if (value === localPrivateOAuthScope) return localPrivateOAuthScope;
+  if (typeof value !== "string" || !enablePreferences) return null;
+  const values = value.split(" ");
+  if (new Set(values).size !== values.length) return null;
+  const canonical = [...values].sort().join(" ");
+  if (canonical === localPrivateCombinedScope) return localPrivateCombinedScope;
+  if (enablePreferenceWrite && canonical === localPrivatePreferenceWriteScope)
+    return localPrivatePreferenceWriteScope;
+  return null;
+}
 export const localPrivateInteractionPath = "/private-interaction/";
 export const localPrivateAuthorizationPath = "/auth";
 
@@ -34,6 +53,8 @@ export function createLocalPrivateOAuthProviderConfig(
     redirectUri,
     isKnownAccount,
     invalidResource,
+    enablePreferences = false,
+    enablePreferenceWrite = false,
   }: {
     issuer: string;
     resource: URL;
@@ -41,6 +62,8 @@ export function createLocalPrivateOAuthProviderConfig(
     redirectUri: string;
     isKnownAccount: (id: string) => Promise<boolean>;
     invalidResource: () => Error;
+    enablePreferences?: boolean;
+    enablePreferenceWrite?: boolean;
   },
   resourceProtocol: "http:" | "https:" = "http:",
 ) {
@@ -125,7 +148,11 @@ export function createLocalPrivateOAuthProviderConfig(
         async getResourceServerInfo(_context: unknown, requested: string) {
           if (requested !== target.href) throw invalidResource();
           return {
-            scope: localPrivateOAuthScope,
+            scope: enablePreferences
+              ? enablePreferenceWrite
+                ? localPrivatePreferenceWriteScope
+                : localPrivateCombinedScope
+              : localPrivateOAuthScope,
             audience: target.href,
             accessTokenFormat: "opaque",
             accessTokenTTL: 90,
@@ -177,25 +204,38 @@ export function createLocalPrivateOAuthTokenReader({
   findToken,
   readConsent,
   now = Date.now,
+  enablePreferences = false,
+  enablePreferenceWrite = false,
 }: {
   resource: URL;
   clientId: string;
   findToken: (token: string) => Promise<AccessToken | undefined>;
-  readConsent: (
-    id: string,
-  ) => Promise<{ id: string; accountId: string; clientId: string } | null>;
+  readConsent: (id: string) => Promise<{
+    id: string;
+    accountId: string;
+    clientId: string;
+    preferencesRead?: true;
+    preferencesWrite?: true;
+  } | null>;
   now?: () => number;
+  enablePreferences?: boolean;
+  enablePreferenceWrite?: boolean;
 }) {
   const audience = resource.href;
   return async (token: string): Promise<AuthInfo | null> => {
     try {
       if (!/^[A-Za-z0-9_-]{16,256}$/u.test(token)) return null;
       const record = await findToken(token);
+      const scope = parsePrivateOAuthScope(
+        record?.scope,
+        enablePreferences,
+        enablePreferenceWrite,
+      );
       if (
         !record?.isValid ||
         record.clientId !== clientId ||
         record.aud !== audience ||
-        record.scope !== localPrivateOAuthScope ||
+        scope === null ||
         !Number.isSafeInteger(record.exp) ||
         !record.accountId ||
         !record.grantId
@@ -207,6 +247,10 @@ export function createLocalPrivateOAuthTokenReader({
         consent?.id !== record.grantId ||
         consent.accountId !== record.accountId ||
         consent.clientId !== record.clientId ||
+        (consent.preferencesRead === true) !==
+          (scope !== localPrivateOAuthScope) ||
+        (consent.preferencesWrite === true) !==
+          (scope === localPrivatePreferenceWriteScope) ||
         !Number.isSafeInteger(time) ||
         record.exp <= Math.floor(time / 1000)
       )
@@ -216,7 +260,7 @@ export function createLocalPrivateOAuthTokenReader({
         clientId,
         resource: new URL(audience),
         expiresAt: record.exp,
-        scopes: [localPrivateOAuthScope],
+        scopes: scope.split(" "),
         extra: { accountId: record.accountId, consentId: record.grantId },
       };
     } catch {
