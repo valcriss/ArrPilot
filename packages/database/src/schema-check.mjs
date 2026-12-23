@@ -539,6 +539,45 @@ export function assertDatabaseSchema(databasePath) {
           .get(),
       "DATABASE_SCHEMA_LAYOUT",
     );
+    for (const [name, columns, pk] of [
+      [
+        "arr_notification_delivery_routes",
+        "id,route_digest,actor_id,source_id,activation_id,channel,mode,approved_by,approved_at_ms,enabled",
+        1,
+      ],
+      [
+        "arr_notification_deliveries",
+        "id,route_id,route_digest,actor_id,activation_id,window_key,item_count,truncated,state,attempts,due_at_ms,created_at_ms,updated_at_ms,claim_digest,reason",
+        1,
+      ],
+      ["arr_notification_delivery_items", "delivery_id,event_id", 2],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_notification_delivery_claim_idx' AND type='index' AND sql LIKE '%WHERE claim_digest IS NOT NULL%'",
+        )
+        .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM pragma_foreign_key_list('arr_notification_delivery_items') WHERE \"from\"='delivery_id' AND \"table\"='arr_notification_deliveries' AND on_delete='CASCADE'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     const schedulerForeignKey = db
       .prepare(
         `SELECT 1 FROM pragma_foreign_key_list('arr_command_intents') WHERE "from"='scheduler_run_id' AND "table"='arr_scheduled_search_runs' AND "to"='id' AND on_delete='RESTRICT' AND on_update='RESTRICT'`,

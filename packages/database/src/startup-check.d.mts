@@ -460,6 +460,50 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       readonly readLocalMetricsAggregate: () => Promise<
         import("./local-system-health-types.js").LocalMetricsAggregate | null
       >;
+      readonly reviewNotificationRoutes: (
+        actor: string,
+        digest: Uint8Array,
+        routes: readonly import("./local-notification-delivery-types.js").DeliveryRouteBinding[],
+      ) => Promise<
+        | readonly import("./local-notification-delivery-types.js").DeliveryRouteReview[]
+        | null
+      >;
+      readonly approveNotificationRoute: (
+        actor: string,
+        digest: Uint8Array,
+        route: import("./local-notification-delivery-types.js").DeliveryRouteBinding,
+      ) => Promise<boolean>;
+      readonly disableNotificationRoute: (
+        actor: string,
+        digest: Uint8Array,
+        id: string,
+      ) => Promise<boolean>;
+      readonly enqueueNotificationDeliveries: (
+        routes: readonly import("./local-notification-delivery-types.js").DeliveryRouteBinding[],
+      ) => Promise<number>;
+      readonly claimNotificationDelivery: (
+        routes: readonly import("./local-notification-delivery-types.js").DeliveryRouteBinding[],
+        digest: Uint8Array,
+      ) => Promise<
+        import("./local-notification-delivery-types.js").DeliveryClaim | null
+      >;
+      readonly admitNotificationDelivery: (
+        route: import("./local-notification-delivery-types.js").DeliveryRouteBinding,
+        id: string,
+        digest: Uint8Array,
+      ) => Promise<
+        import("./local-notification-delivery-types.js").DeliveryPayload | null
+      >;
+      readonly checkNotificationDispatch: (
+        route: import("./local-notification-delivery-types.js").DeliveryRouteBinding,
+        id: string,
+        digest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly finishNotificationDelivery: (
+        id: string,
+        digest: Uint8Array,
+        result: import("./local-notification-delivery-types.js").DeliveryResult,
+      ) => Promise<boolean>;
       readonly recordBackupNotifications: (
         status: import("./local-backup-status-types.js").LocalBackupStatus,
       ) => Promise<boolean>;

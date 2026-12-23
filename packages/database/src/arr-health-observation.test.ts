@@ -1,4 +1,18 @@
 import {
+  approveNotificationRouteUnderLease,
+  reviewNotificationRoutesUnderLease,
+  disableNotificationRouteUnderLease,
+  enqueueNotificationDeliveriesUnderLease,
+  claimNotificationDeliveryUnderLease,
+  admitNotificationDeliveryUnderLease,
+  checkNotificationDispatchUnderLease,
+  finishNotificationDeliveryUnderLease,
+  recoverNotificationDeliveriesUnderLease,
+  normalizedNotificationRecipientDigest,
+  completedNotificationWindow,
+} from "./local-notification-delivery.js";
+import type { DeliveryRouteBinding } from "./local-notification-delivery-types.js";
+import {
   markSourceNotificationUnderLease,
   setSourceNotificationPreferenceUnderLease,
   recordBackupNotificationsUnderLease,
@@ -1165,4 +1179,317 @@ test("global backup alerts preserve evidence on unknown and deduplicate failure/
   } finally {
     f.close();
   }
+});
+
+test("delivery outbox requires exact operator binding and MFA approval, retries only proven rejection and never ambiguous delivery", () => {
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    const digest = Buffer.alloc(32, 7);
+    f.db
+      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .run(
+        randomUUID(),
+        "admin",
+        digest,
+        f.now() - 1000,
+        f.now() - 100,
+        f.now() + 60000,
+      );
+    const route: DeliveryRouteBinding = {
+      id: randomUUID(),
+      digest: "a".repeat(64),
+      actorId: "admin",
+      source: f.source,
+      channel: "smtp",
+      mode: "individual",
+      recipientDigest: normalizedNotificationRecipientDigest(
+        "admin@fixture.invalid",
+      ),
+      timeZone: "Europe/Paris",
+      hour: 9,
+    };
+    expect(
+      approveNotificationRouteUnderLease(
+        f.file,
+        "admin",
+        Buffer.alloc(32, 8),
+        route,
+      ),
+    ).toBe(false);
+    expect(
+      approveNotificationRouteUnderLease(f.file, "admin", digest, {
+        ...route,
+        recipientDigest: "b".repeat(64),
+      }),
+    ).toBe(false);
+    expect(
+      reviewNotificationRoutesUnderLease(f.file, "admin", digest, [route])?.[0]
+        ?.approved,
+    ).toBe(false);
+    expect(
+      approveNotificationRouteUnderLease(f.file, "admin", digest, route),
+    ).toBe(true);
+    expect(
+      reviewNotificationRoutesUnderLease(f.file, "admin", digest, [route])?.[0]
+        ?.approved,
+    ).toBe(true);
+    const warn = {
+      nativeHealth: "warning" as const,
+      storage: "normal" as const,
+      latency: "normal" as const,
+    };
+    f.advance(m);
+    expect(
+      record(f.file, b, {
+        state: "degraded",
+        observedAtMs: f.now(),
+        latencyMs: 20,
+        alertEvidence: warn,
+      }),
+    ).toBe("recorded");
+    expect(
+      enqueueNotificationDeliveriesUnderLease(f.file, [
+        { ...route, digest: "b".repeat(64) },
+      ]),
+    ).toBe(0);
+    expect(enqueueNotificationDeliveriesUnderLease(f.file, [route])).toBe(1);
+    expect(enqueueNotificationDeliveriesUnderLease(f.file, [route])).toBe(0);
+    const claim = Buffer.alloc(32, 1);
+    const first = claimNotificationDeliveryUnderLease(f.file, [route], claim)!;
+    expect(first).toMatchObject({
+      routeId: route.id,
+      routeDigest: route.digest,
+    });
+    const p = admitNotificationDeliveryUnderLease(
+      f.file,
+      route,
+      first.id,
+      claim,
+    )!;
+    expect(p.items).toMatchObject([
+      { code: "native-health-warning", transition: "opened" },
+    ]);
+    expect(JSON.stringify(p)).not.toMatch(
+      /admin@|fixture.invalid|actorId|sourceId|activationId|https:/,
+    );
+    expect(
+      admitNotificationDeliveryUnderLease(f.file, route, first.id, claim),
+    ).toBeNull();
+    expect(
+      checkNotificationDispatchUnderLease(f.file, route, first.id, claim),
+    ).toBe(true);
+    expect(
+      finishNotificationDeliveryUnderLease(f.file, first.id, claim, {
+        outcome: "accepted",
+      }),
+    ).toBe(true);
+    expect(
+      claimNotificationDeliveryUnderLease(f.file, [route], Buffer.alloc(32, 2)),
+    ).toBeNull();
+    f.advance(m);
+    expect(
+      record(f.file, b, {
+        state: "operational",
+        observedAtMs: f.now(),
+        latencyMs: 20,
+        alertEvidence: { ...warn, nativeHealth: "normal" },
+      }),
+    ).toBe("recorded");
+    expect(enqueueNotificationDeliveriesUnderLease(f.file, [route])).toBe(1);
+    const secondClaim = Buffer.alloc(32, 2),
+      second = claimNotificationDeliveryUnderLease(
+        f.file,
+        [route],
+        secondClaim,
+      )!;
+    expect(
+      admitNotificationDeliveryUnderLease(
+        f.file,
+        route,
+        second.id,
+        secondClaim,
+      ),
+    ).not.toBeNull();
+    expect(
+      finishNotificationDeliveryUnderLease(f.file, second.id, secondClaim, {
+        outcome: "rejected",
+        retryable: true,
+      }),
+    ).toBe(true);
+    expect(
+      claimNotificationDeliveryUnderLease(f.file, [route], Buffer.alloc(32, 3)),
+    ).toBeNull();
+    f.advance(m);
+    const thirdClaim = Buffer.alloc(32, 3),
+      retry = claimNotificationDeliveryUnderLease(f.file, [route], thirdClaim)!;
+    expect(retry.id).toBe(second.id);
+    expect(
+      admitNotificationDeliveryUnderLease(f.file, route, retry.id, thirdClaim),
+    ).not.toBeNull();
+    expect(
+      finishNotificationDeliveryUnderLease(f.file, retry.id, thirdClaim, {
+        outcome: "unknown",
+      }),
+    ).toBe(true);
+    recoverNotificationDeliveriesUnderLease(f.file);
+    expect(enqueueNotificationDeliveriesUnderLease(f.file, [route])).toBe(0);
+    expect(
+      claimNotificationDeliveryUnderLease(f.file, [route], Buffer.alloc(32, 4)),
+    ).toBeNull();
+    expect(
+      f.db
+        .prepare(
+          "SELECT state,attempts FROM arr_notification_deliveries WHERE id=?",
+        )
+        .get(second.id),
+    ).toMatchObject({ state: "unknown", attempts: 2 });
+    f.advance(m);
+    expect(
+      record(f.file, b, {
+        state: "degraded",
+        observedAtMs: f.now(),
+        latencyMs: 20,
+        alertEvidence: warn,
+      }),
+    ).toBe("recorded");
+    expect(enqueueNotificationDeliveriesUnderLease(f.file, [route])).toBe(1);
+    const fourthClaim = Buffer.alloc(32, 4),
+      fourth = claimNotificationDeliveryUnderLease(
+        f.file,
+        [route],
+        fourthClaim,
+      )!;
+    f.db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id='admin' AND instance_id=?",
+      )
+      .run(f.source);
+    expect(
+      admitNotificationDeliveryUnderLease(
+        f.file,
+        route,
+        fourth.id,
+        fourthClaim,
+      ),
+    ).toBeNull();
+    expect(
+      f.db
+        .prepare("SELECT state FROM arr_notification_deliveries WHERE id=?")
+        .get(fourth.id),
+    ).toMatchObject({ state: "cancelled" });
+  } finally {
+    f.close();
+  }
+});
+
+test("delivery recovery quarantines admitted claims and restoration invalidates all approved destinations", () => {
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    const digest = Buffer.alloc(32, 7);
+    f.db
+      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .run(
+        randomUUID(),
+        "admin",
+        digest,
+        f.now() - 1000,
+        f.now() - 100,
+        f.now() + 60000,
+      );
+    const route: DeliveryRouteBinding = {
+      id: randomUUID(),
+      digest: "c".repeat(64),
+      actorId: "admin",
+      source: f.source,
+      channel: "webhook",
+      mode: "individual",
+      recipientDigest: null,
+      timeZone: "UTC",
+      hour: 9,
+    };
+    expect(
+      approveNotificationRouteUnderLease(f.file, "admin", digest, route),
+    ).toBe(true);
+    expect(
+      record(f.file, b, {
+        state: "degraded",
+        observedAtMs: f.now(),
+        latencyMs: 20,
+        alertEvidence: {
+          nativeHealth: "warning",
+          storage: "normal",
+          latency: "normal",
+        },
+      }),
+    ).toBe("recorded");
+    enqueueNotificationDeliveriesUnderLease(f.file, [route]);
+    const d = Buffer.alloc(32, 1),
+      c = claimNotificationDeliveryUnderLease(f.file, [route], d)!;
+    expect(
+      admitNotificationDeliveryUnderLease(f.file, route, c.id, d),
+    ).not.toBeNull();
+    recoverNotificationDeliveriesUnderLease(f.file);
+    expect(
+      f.db
+        .prepare("SELECT state FROM arr_notification_deliveries WHERE id=?")
+        .get(c.id),
+    ).toMatchObject({ state: "unknown" });
+    expect(
+      claimNotificationDeliveryUnderLease(f.file, [route], Buffer.alloc(32, 2)),
+    ).toBeNull();
+    expect(
+      disableNotificationRouteUnderLease(f.file, "admin", digest, route.id),
+    ).toBe(true);
+    expect(
+      approveNotificationRouteUnderLease(f.file, "admin", digest, route),
+    ).toBe(true);
+    resetRestoredAccess(f.file, () => f.now());
+    expect(
+      f.db
+        .prepare(
+          "SELECT enabled FROM arr_notification_delivery_routes WHERE id=?",
+        )
+        .get(route.id),
+    ).toMatchObject({ enabled: 0 });
+    expect(enqueueNotificationDeliveriesUnderLease(f.file, [route])).toBe(0);
+  } finally {
+    f.close();
+  }
+});
+
+test("scheduled delivery windows use completed local calendar days/weeks including DST", () => {
+  const r: DeliveryRouteBinding = {
+    id: randomUUID(),
+    digest: "a".repeat(64),
+    actorId: "admin",
+    source: null,
+    channel: "webhook",
+    mode: "daily",
+    recipientDigest: null,
+    timeZone: "Europe/Paris",
+    hour: 9,
+  };
+  expect(
+    completedNotificationWindow(r, Date.parse("2026-03-30T06:59:00Z")),
+  ).toBeNull();
+  const spring = completedNotificationWindow(
+    r,
+    Date.parse("2026-03-30T07:00:00Z"),
+  )!;
+  expect(spring.key).toBe("daily:2026-03-29");
+  expect(spring.to - spring.from).toBe(23 * 3600000);
+  const fall = completedNotificationWindow(
+    r,
+    Date.parse("2026-10-26T08:00:00Z"),
+  )!;
+  expect(fall.key).toBe("daily:2026-10-25");
+  expect(fall.to - fall.from).toBe(25 * 3600000);
+  const weekly = completedNotificationWindow(
+    { ...r, mode: "weekly" },
+    Date.parse("2026-03-30T07:00:00Z"),
+  )!;
+  expect(weekly.key).toBe("weekly:2026-03-23");
+  expect(weekly.to - weekly.from).toBe(167 * 3600000);
 });

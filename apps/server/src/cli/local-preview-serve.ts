@@ -1,3 +1,6 @@
+import { readPrivateNotificationDeliveryFile } from "../infrastructure/private-notification-delivery-file.js";
+import { createNotificationDeliveryWorker } from "../application/notification-delivery-worker.js";
+import { createLocalNotificationTransport } from "../network/local-notification-transport.js";
 import { readLocalMetricsTokenFile } from "../infrastructure/local-metrics-token.js";
 import { createLocalMetricsReader } from "../application/local-metrics.js";
 import { createActiveArrHealthCollector } from "../application/active-arr-health-collector.js";
@@ -158,6 +161,30 @@ export async function runLocalPreviewServe(
       backupEnabled && archiveKeyFile
         ? await loadPrivateRecoveryKeyFile(archiveKeyFile)
         : undefined;
+    const notificationDeliveryEnabled =
+      env.ARRPILOT_NOTIFICATION_DELIVERY === "1";
+    const deliveryFile = env.ARRPILOT_NOTIFICATION_DELIVERY_FILE;
+    if (
+      notificationDeliveryEnabled &&
+      (!activeSources || !approval || !deliveryFile)
+    ) {
+      io.stderr(
+        "Notification delivery requires explicit private active mode and a private operator delivery file.\n",
+      );
+      return 2;
+    }
+    const deliveryConfig =
+      notificationDeliveryEnabled && deliveryFile
+        ? () => readPrivateNotificationDeliveryFile(deliveryFile)
+        : undefined;
+    if (deliveryConfig) {
+      try {
+        await deliveryConfig();
+      } catch {
+        io.stderr("Private notification delivery file is invalid.\n");
+        return 2;
+      }
+    }
     const vault = await loadExternalSecretEnvelope(env, "installation-v1", {
       privateFile: true,
     });
@@ -196,6 +223,8 @@ export async function runLocalPreviewServe(
       let scheduler: ReturnType<typeof startSchedulerLoop> | undefined;
       let healthMonitor: ReturnType<typeof startSchedulerLoop> | undefined;
       let backupLoop: ReturnType<typeof startSchedulerLoop> | undefined;
+      let notificationDeliveryLoop:
+        ReturnType<typeof startSchedulerLoop> | undefined;
       let backupState:
         Awaited<ReturnType<typeof lease.runLiveDailyBackup>> | undefined;
       if (backupEnabled)
@@ -338,6 +367,14 @@ export async function runLocalPreviewServe(
                 await lease.recordBackupNotifications(backupState);
             }, 60000);
           }
+          if (deliveryConfig) {
+            const worker = createNotificationDeliveryWorker({
+              store: lease,
+              readConfig: deliveryConfig,
+              transport: createLocalNotificationTransport(vault.open),
+            });
+            notificationDeliveryLoop = startSchedulerLoop(worker, 60000);
+          }
           if (schedulerEnabled && approval) {
             const options = {
               store: lease,
@@ -435,6 +472,12 @@ export async function runLocalPreviewServe(
                                 openEnvelope: vault.open,
                                 schedulerAvailable: () =>
                                   scheduler?.available() === true,
+                                ...(deliveryConfig
+                                  ? {
+                                      notificationDeliveryConfig:
+                                        deliveryConfig,
+                                    }
+                                  : {}),
                                 systemHealthRuntime: {
                                   scheduler: () => scheduler?.snapshot(),
                                   collector: () => healthMonitor?.snapshot(),
@@ -497,6 +540,7 @@ export async function runLocalPreviewServe(
             scheduler?.close(),
             healthMonitor?.close(),
             backupLoop?.close(),
+            notificationDeliveryLoop?.close(),
           ]);
         }
       } finally {

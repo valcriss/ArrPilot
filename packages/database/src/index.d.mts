@@ -81,3 +81,15 @@ export type {
   ServiceUpdateEvidence,
   ServiceVersionSummary,
 } from "./arr-service-version-types.js";
+
+export type {
+  DeliveryChannel,
+  DeliveryMode,
+  DeliveryRouteBinding,
+  DeliveryRouteReview,
+  DeliveryItem,
+  DeliveryPayload,
+  DeliveryClaim,
+  DeliveryResult,
+  DeliveryStatistics,
+} from "./local-notification-delivery-types.js";

@@ -81,6 +81,17 @@ const dbOutput = z.strictObject({
   activeAlerts: n,
   unresolvedCommands: n,
   notifications: globalNotificationSummary.optional(),
+  notificationDelivery: z
+    .strictObject({
+      pending: n,
+      reserved: n,
+      dispatching: n,
+      accepted: n,
+      failed: n,
+      unknown: n,
+      cancelled: n,
+    })
+    .optional(),
 });
 export const privateSystemHealthOutput = z.strictObject({
   ...dbOutput.shape,

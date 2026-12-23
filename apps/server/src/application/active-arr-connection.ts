@@ -1,3 +1,4 @@
+import type { PrivateNotificationDelivery } from "../infrastructure/private-notification-delivery-file.js";
 import { createPrivateMcpStatistics } from "./private-mcp-statistics.js";
 import { createPrivateSystemHealth } from "./private-system-health.js";
 import { createPrivateHealthHistory } from "./private-health-history.js";
@@ -122,6 +123,17 @@ export const activeArrInput = z.discriminatedUnion("action", [
     proof: z.string().regex(/^\d{13}\.[0-9a-f]{64}$/u),
   }),
   z.strictObject({ action: z.literal("read"), draftId }),
+  z.strictObject({ action: z.literal("notification-delivery-list") }),
+  z.strictObject({
+    action: z.literal("notification-delivery-approve"),
+    routeId: z.uuidv4(),
+    routeDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+  }),
+  z.strictObject({
+    action: z.literal("notification-delivery-disable"),
+    routeId: z.uuidv4(),
+  }),
+
   z.strictObject({
     action: z.literal("notification-mark"),
     draftId,
@@ -283,6 +295,7 @@ export function createActiveArrConnections(
     store: Store;
     schedulerAvailable?: () => boolean;
     systemHealthRuntime?: Parameters<typeof createPrivateSystemHealth>[1];
+    notificationDeliveryConfig?: () => Promise<PrivateNotificationDelivery>;
     commandConnect?: NonNullable<
       Parameters<typeof createTargetedSearchExecution>[0]["commandConnect"]
     >;
@@ -529,6 +542,80 @@ export function createActiveArrConnections(
       !(await permission.stillSignedIn())
     )
       return { state: "denied" } as const;
+    if (
+      input.action === "notification-delivery-list" ||
+      input.action === "notification-delivery-approve" ||
+      input.action === "notification-delivery-disable"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "denied" } as const;
+      try {
+        if (permission.signal.aborted || !(await permission.stillSignedIn()))
+          return { state: "denied" } as const;
+        if (input.action === "notification-delivery-disable") {
+          return (await store.disableNotificationRoute(
+            actor,
+            digest,
+            input.routeId,
+          ))
+            ? { state: "notification-delivery-disabled" as const }
+            : { state: "denied" as const };
+        }
+        if (!options.notificationDeliveryConfig)
+          return { state: "denied" } as const;
+        const config = await options.notificationDeliveryConfig();
+        if (input.action === "notification-delivery-approve") {
+          const r = config.find(input.routeId);
+          if (
+            !r ||
+            r.binding.digest !== input.routeDigest ||
+            permission.signal.aborted ||
+            !(await permission.stillSignedIn())
+          )
+            return { state: "denied" } as const;
+          return (await store.approveNotificationRoute(
+            actor,
+            digest,
+            r.binding,
+          ))
+            ? { state: "notification-delivery-approved" as const }
+            : { state: "denied" as const };
+        }
+        const reviewed = await store.reviewNotificationRoutes(
+          actor,
+          digest,
+          config.bindings(),
+        );
+        if (
+          !reviewed ||
+          permission.signal.aborted ||
+          !(await permission.stillSignedIn())
+        )
+          return { state: "denied" } as const;
+        return {
+          state: "notification-delivery-list" as const,
+          routes: reviewed.flatMap((row) => {
+            const r = config.find(row.id);
+            return r
+              ? [
+                  {
+                    ...row,
+                    destination: r.destinationLabel,
+                    source: r.binding.source,
+                    recipientActor: r.binding.actorId,
+                    timeZone: r.binding.timeZone,
+                    hour: r.binding.hour,
+                  },
+                ]
+              : [];
+          }),
+        };
+      } catch {
+        return { state: "denied" } as const;
+      } finally {
+        digest.fill(0);
+      }
+    }
     if (input.action === "system-mcp-statistics") {
       const digest = readWebSessionDigest(sessionToken);
       const value = digest

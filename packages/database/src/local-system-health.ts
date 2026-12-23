@@ -1,3 +1,4 @@
+import { readDeliveryStatistics } from "./local-notification-delivery.js";
 import { readGlobalNotificationSummary } from "./local-notifications.js";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -40,6 +41,7 @@ export function readLocalSystemHealthUnderLease(
       ? {
           ...aggregate,
           notifications: readGlobalNotificationSummary(db, actor, now),
+          notificationDelivery: readDeliveryStatistics(db),
         }
       : null;
   });

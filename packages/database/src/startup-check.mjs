@@ -48,6 +48,9 @@ export async function acquireStartupDatabase(databasePath) {
     // Recovery only records interruption; it never sends or repeats a command.
     try {
       recoverInterruptedCommandsUnderLease(lease.database);
+      const { recoverNotificationDeliveriesUnderLease } =
+        await import("./local-notification-delivery.js");
+      recoverNotificationDeliveriesUnderLease(lease.database);
     } catch {
       return block("DATABASE_COMMAND_RECOVERY_UNAVAILABLE");
     }
@@ -492,6 +495,107 @@ export async function acquireStartupDatabase(databasePath) {
             return readLocalMetricsAggregateUnderLease(lease.database);
           })
           .catch(() => null),
+      reviewNotificationRoutes: (actor, digest, routes) =>
+        scope
+          .run(async () => {
+            const { reviewNotificationRoutesUnderLease } =
+              await import("./local-notification-delivery.js");
+            return reviewNotificationRoutesUnderLease(
+              lease.database,
+              actor,
+              digest,
+              routes,
+            );
+          })
+          .catch(() => null),
+      approveNotificationRoute: (actor, digest, route) =>
+        scope
+          .run(async () => {
+            const { approveNotificationRouteUnderLease } =
+              await import("./local-notification-delivery.js");
+            return approveNotificationRouteUnderLease(
+              lease.database,
+              actor,
+              digest,
+              route,
+            );
+          })
+          .catch(() => false),
+      disableNotificationRoute: (actor, digest, id) =>
+        scope
+          .run(async () => {
+            const { disableNotificationRouteUnderLease } =
+              await import("./local-notification-delivery.js");
+            return disableNotificationRouteUnderLease(
+              lease.database,
+              actor,
+              digest,
+              id,
+            );
+          })
+          .catch(() => false),
+      enqueueNotificationDeliveries: (routes) =>
+        scope
+          .run(async () => {
+            const { enqueueNotificationDeliveriesUnderLease } =
+              await import("./local-notification-delivery.js");
+            return enqueueNotificationDeliveriesUnderLease(
+              lease.database,
+              routes,
+            );
+          })
+          .catch(() => 0),
+      claimNotificationDelivery: (routes, digest) =>
+        scope
+          .run(async () => {
+            const { claimNotificationDeliveryUnderLease } =
+              await import("./local-notification-delivery.js");
+            return claimNotificationDeliveryUnderLease(
+              lease.database,
+              routes,
+              digest,
+            );
+          })
+          .catch(() => null),
+      admitNotificationDelivery: (route, id, digest) =>
+        scope
+          .run(async () => {
+            const { admitNotificationDeliveryUnderLease } =
+              await import("./local-notification-delivery.js");
+            return admitNotificationDeliveryUnderLease(
+              lease.database,
+              route,
+              id,
+              digest,
+            );
+          })
+          .catch(() => null),
+      checkNotificationDispatch: (route, id, digest) =>
+        scope
+          .run(async () => {
+            const { checkNotificationDispatchUnderLease } =
+              await import("./local-notification-delivery.js");
+            return checkNotificationDispatchUnderLease(
+              lease.database,
+              route,
+              id,
+              digest,
+            );
+          })
+          .catch(() => false),
+      finishNotificationDelivery: (id, digest, result) =>
+        scope
+          .run(async () => {
+            const { finishNotificationDeliveryUnderLease } =
+              await import("./local-notification-delivery.js");
+            return finishNotificationDeliveryUnderLease(
+              lease.database,
+              id,
+              digest,
+              result,
+            );
+          })
+          .catch(() => false),
       recordBackupNotifications: (status) =>
         scope
           .run(async () => {

@@ -1,3 +1,4 @@
+import type { DeliveryStatistics } from "./local-notification-delivery-types.js";
 import type { NotificationEvent } from "./local-notification-types.js";
 export type LocalDatabaseHealth = Readonly<{
   observedAtMs: number;
@@ -23,6 +24,7 @@ export type LocalDatabaseHealth = Readonly<{
   };
   activeAlerts: number;
   unresolvedCommands: number;
+  notificationDelivery?: DeliveryStatistics;
   notifications?: {
     count: number;
     unread: number;

@@ -129,6 +129,24 @@ function requireNoRestoredAccess(file) {
       if (gate?.write_hold !== 1 || gate.hold_reason !== "restored" || active)
         throw recoveryError("RECOVERY_ACCESS_REMAINS");
     }
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_notification_delivery_routes' AND type='table'",
+        )
+        .get() &&
+      (db
+        .prepare(
+          "SELECT 1 FROM arr_notification_delivery_routes WHERE enabled=1 LIMIT 1",
+        )
+        .get() ||
+        db
+          .prepare(
+            "SELECT 1 FROM arr_notification_deliveries WHERE state IN ('pending','reserved','dispatching') LIMIT 1",
+          )
+          .get())
+    )
+      throw recoveryError("RECOVERY_ACCESS_REMAINS");
   } finally {
     db.close();
   }

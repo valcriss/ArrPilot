@@ -1445,10 +1445,103 @@ administrateur MFA globale peut lire les événements système via
 identifiant de compte ni événement d'une source non autorisée n'est
 diffusé.
 
-Cette tranche ne configure pas encore de destinataire SMTP/webhook
-ni de planification de digest sortant. Les modes enregistrés encadrent la
-future distribution, mais ne promettent aucun email, webhook ou message
-spontané vers une conversation inactive. Les mutations MCP nécessiteront
-un consentement/contrôle de session explicite distinct ; le Web est le
-parcours actuel. Aucune destination réelle n'est utilisée pendant les
-tests.
+### Diffusion externe optionnelle : SMTP et webhook, digests planifiés
+
+La diffusion externe est **désactivée par défaut**. Elle ne s'active ni
+par la connexion MCP, ni par une préférence de notification, ni par le
+simple démarrage du conteneur. L'opérateur local peut sélectionner le mode
+privé avec sources actives et politique d'admission, ajouter
+`ARRPILOT_NOTIFICATION_DELIVERY=1` et définir
+`ARRPILOT_NOTIFICATION_DELIVERY_FILE` sur un fichier JSON monté en lecture
+seule, chemin absolu, fichier régulier privé (0600 ou 0400), sans lien
+symbolique ou lien physique multiple. Le mode privé exige la clé
+d'installation privée habituelle. Le fichier est limité à 64 Kio et 16
+routes ; JSON inconnu ou invalide suspend la diffusion. Voici une pure
+illustration (identifiants, IP, adresse et domaine fictifs à remplacer par
+les valeurs approuvées de l'installation ; pas de secret dans l'exemple) :
+
+```json
+{
+  "version": 1,
+  "routes": [
+    {
+      "id": "bbb00000-1000-4000-8000-000000000001",
+      "actorId": "fixture-account",
+      "source": null,
+      "channel": "smtp",
+      "mode": "daily",
+      "timeZone": "Europe/Paris",
+      "hour": 9,
+      "host": "smtp.example.invalid",
+      "address": "10.10.10.10",
+      "port": 465,
+      "from": "arrpilot@example.invalid",
+      "to": "admin@example.invalid"
+    }
+  ]
+}
+```
+
+`source` est l'identifiant local exact d'une source Arr (ou `null` pour
+les événements système, uniquement administrateur). Une route SMTP vise
+l'identité e-mail normalisée du compte destinataire. Une route webhook
+utilise `channel: "webhook"`, `path: "/events"`, `credentialEnvelope`,
+sans champs `from`/`to`. L'adresse IP épinglée et le nom TLS sont tous
+deux obligatoires. Le connecteur ne résout pas le DNS, ne suit pas les
+redirections, n'accepte pas les adresses de métadonnées, link-local,
+loopback ou réseaux réservés. Une IP privée RFC1918/ULA explicitement
+choisie est permise ; la politique Arr n'autorise jamais implicitement
+une destination de notification.
+
+Pour SMTP avec authentification, ou pour tout webhook, générer
+`credentialEnvelope` au terminal privé de l'installation avec :
+
+```sh
+node apps/server/dist/local-admin.js notification-seal
+```
+
+Indiquer l'UUID de la route et le compte destinataire, puis le canal. Le
+terminal sans écho saisit soit identifiant/mot de passe SMTP, soit clé
+HMAC aléatoire de 32 octets encodée en 64 caractères hexadécimaux. Seul
+le ciphertext lié exactement à ce compte, cette route et ce canal sort
+du terminal. Pas de secret en argument, dans le JSON en clair, dans la
+base ou dans les journaux. SMTP prend en charge TLS implicite, AUTH PLAIN
+sur TLS si une enveloppe est fournie ; pas de SMTP sans TLS ni de STARTTLS
+dans cette implémentation.
+
+Dans la supervision Web privée, l'administrateur MFA courant examine
+le compte, la source, la destination, le mode et l'empreinte exacte de
+la configuration, coche l'accord et approuve la route. La modification
+du fichier, du destinataire, de la préférence ou de l'activation Arr
+impose une nouvelle vérification ; on peut désactiver la route sans
+supprimer l'historique. Une route ne remplace pas un droit de lecture.
+Les modes `individual`, `daily`, `weekly` de la source doivent correspondre
+à la préférence de la catégorie d'événement ; le mode `none` ne diffuse
+rien. Les routes système ont leur mode propre. Une approbation ne
+rediffuse pas les événements antérieurs. Aucun agent MCP ne peut établir
+ou approuver cette route par un simple scope de lecture.
+
+Le travailleur local vérifie chaque minute le dernier jour terminé ou la
+dernière semaine terminée (lundi à l'heure locale choisie), avec gestion
+des passages heure d'été/hiver, sans rattrapage de tous les anciens
+digests. Une route/empreinte/période ou événement individuel ne crée
+qu'une livraison durable ; maximum 100 événements par digest, 4
+tentatives par cycle, 3 tentatives au plus par livraison et délai maximum
+de 7 jours. Le JSON webhook minimal est signé HMAC-SHA256 sur ses octets
+exacts via `X-ArrPilot-Signature: sha256=<hex>`, avec
+`Idempotency-Key` égal à l'UUID de livraison. Les identifiants compte et
+source, chemins privés, réponses brutes et données médias ne sortent pas.
+Un SMTP 250 après DATA ou HTTP 2xx indique l'acceptation par le transport,
+pas la réception finale. Une réponse ambiguë, une interruption après
+admission ou un arrêt durant l'envoi ne permet pas de rejouer
+automatiquement. Les refus certains peuvent être retentés de façon
+bornée. La restauration d'une sauvegarde désactive les routes et met
+en quarantaine toutes les livraisons non terminées ; aucune diffusion
+automatique au redémarrage d'une copie restaurée.
+
+Les tests utilisent une base SQLite isolée et des services TLS SMTP/HTTPS
+de boucle locale avec certificat temporaire, pour vérifier l'enveloppe,
+la signature, la réponse d'acceptation, la perte de connexion, la
+révocation et l'absence de redirection. Aucun message réel ni webhook
+externe n'est envoyé ; une compatibilité Mailpit et une validation
+Docker intégrée à la recette restent à effectuer.

@@ -10,6 +10,7 @@ import {
   activeArrReviewInput,
   createActiveArrConnections,
 } from "./active-arr-connection.js";
+import { parsePrivateNotificationDelivery } from "../infrastructure/private-notification-delivery-file.js";
 import { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
 const draftId = "arr-00000000-0000-0000-0000-000000000001";
 const otherId = "arr-00000000-0000-0000-0000-000000000002";
@@ -1287,4 +1288,123 @@ test("explicit launch uses only prior confirmed review from same write epoch, at
     await call({ action: "targeted-search-execute", draftId, query: second }),
   ).toEqual({ state: "not-submitted" });
   expect(commandDispatch).toHaveBeenCalledTimes(1);
+});
+
+test("notification destination actions require exact current digest and a signed-in session and never expose the envelope", async () => {
+  const f = fixture();
+  const config = parsePrivateNotificationDelivery({
+    version: 1,
+    routes: [
+      {
+        id: "bbb00000-1000-4000-8000-000000000001",
+        actorId: "fixture-actor",
+        source: null,
+        channel: "webhook",
+        mode: "daily",
+        timeZone: "Europe/Paris",
+        hour: 9,
+        host: "notify.fixture.invalid",
+        address: "10.10.10.10",
+        port: 443,
+        path: "/fixture-path",
+        credentialEnvelope: "fictional-envelope",
+      },
+    ],
+  });
+  const route = config.bindings()[0]!;
+  const review = vi.fn<Options["store"]["reviewNotificationRoutes"]>(
+    async (actor) =>
+      actor === "admin"
+        ? [
+            {
+              id: route.id,
+              digest: route.digest,
+              channel: route.channel,
+              mode: route.mode,
+              activationCurrent: true,
+              approved: false,
+            },
+          ]
+        : null,
+  );
+  const approve = vi.fn<Options["store"]["approveNotificationRoute"]>(
+    async (actor) => actor === "admin",
+  );
+  const disable = vi.fn<Options["store"]["disableNotificationRoute"]>(
+    async (actor) => actor === "admin",
+  );
+  const run = createActiveArrConnections({
+    approval,
+    openEnvelope: () => null,
+    connect: f.connect,
+    store: {
+      ...f.store,
+      reviewNotificationRoutes: review,
+      approveNotificationRoute: approve,
+      disableNotificationRoute: disable,
+    } as unknown as Options["store"],
+    notificationDeliveryConfig: async () => config,
+  });
+  const call = (actor: string, input: unknown, permission = f.permission) =>
+    run(
+      actor,
+      f.token.token,
+      "browser-a",
+      activeArrInput.parse(input),
+      permission,
+    );
+  const list = await call("admin", { action: "notification-delivery-list" });
+  expect(list).toMatchObject({
+    state: "notification-delivery-list",
+    routes: [
+      {
+        id: route.id,
+        digest: route.digest,
+        recipientActor: "fixture-actor",
+        source: null,
+        destination: "https://notify.fixture.invalid:443 (path hidden)",
+      },
+    ],
+  });
+  expect(JSON.stringify(list)).not.toContain("fictional-envelope");
+  expect(JSON.stringify(list)).not.toContain("fixture-path");
+  expect(
+    await call("observer", { action: "notification-delivery-list" }),
+  ).toEqual({ state: "denied" });
+  expect(
+    await call("admin", {
+      action: "notification-delivery-approve",
+      routeId: route.id,
+      routeDigest: "a".repeat(64),
+    }),
+  ).toEqual({ state: "denied" });
+  expect(approve).not.toHaveBeenCalled();
+  expect(
+    await call(
+      "admin",
+      {
+        action: "notification-delivery-approve",
+        routeId: route.id,
+        routeDigest: route.digest,
+      },
+      { ...f.permission, stillSignedIn: async () => false },
+    ),
+  ).toEqual({ state: "denied" });
+  expect(approve).not.toHaveBeenCalled();
+  expect(
+    await call("admin", {
+      action: "notification-delivery-approve",
+      routeId: route.id,
+      routeDigest: route.digest,
+    }),
+  ).toEqual({ state: "notification-delivery-approved" });
+  expect(approve).toHaveBeenCalledTimes(1);
+  expect(
+    await call("admin", {
+      action: "notification-delivery-disable",
+      routeId: route.id,
+    }),
+  ).toEqual({ state: "notification-delivery-disabled" });
+  expect(disable).toHaveBeenCalledTimes(1);
+  expect(f.connect).not.toHaveBeenCalled();
 });

@@ -141,6 +141,26 @@ function quarantineHealth(db, now) {
     ).run(t);
   }
 }
+function hasNotificationDelivery(db) {
+  return !!db
+    .prepare(
+      "SELECT 1 FROM sqlite_schema WHERE name='arr_notification_delivery_routes' AND type='table'",
+    )
+    .get();
+}
+function quarantineNotificationDelivery(db, now) {
+  if (!hasNotificationDelivery(db)) return;
+  const t = now();
+  if (!Number.isSafeInteger(t) || t < 1)
+    throw Error("RECOVERY_NOTIFICATION_CLOCK_INVALID");
+  db.exec("UPDATE arr_notification_delivery_routes SET enabled=0");
+  db.prepare(
+    "UPDATE arr_notification_deliveries SET state='cancelled',reason='restored',claim_digest=NULL,updated_at_ms=max(updated_at_ms,?) WHERE state IN ('pending','reserved')",
+  ).run(t);
+  db.prepare(
+    "UPDATE arr_notification_deliveries SET state='unknown',reason='restored',claim_digest=NULL,updated_at_ms=max(updated_at_ms,?) WHERE state='dispatching'",
+  ).run(t);
+}
 export function resetRestoredAccess(file, now = Date.now) {
   const db = new DatabaseSync(file, { allowExtension: false });
   try {
@@ -169,6 +189,7 @@ export function resetRestoredAccess(file, now = Date.now) {
     quarantineCommands(db, now);
     quarantineScheduler(db, now);
     quarantineHealth(db, now);
+    quarantineNotificationDelivery(db, now);
     // Restored credentials are retained, but become inactive drafts. A fresh
     // operator approval and a successful connection test are mandatory.
     if (
@@ -246,6 +267,18 @@ export function previewRestoreImpact(file, archive, format, installationKey) {
               healthAlertsQuarantined: count(
                 "arr_health_alerts",
                 "WHERE closed_at_ms IS NULL",
+              ),
+            }
+          : {}),
+        ...(hasNotificationDelivery(db)
+          ? {
+              notificationRoutesDisabled: count(
+                "arr_notification_delivery_routes",
+                "WHERE enabled=1",
+              ),
+              notificationDeliveriesQuarantined: count(
+                "arr_notification_deliveries",
+                "WHERE state IN ('pending','reserved','dispatching')",
               ),
             }
           : {}),

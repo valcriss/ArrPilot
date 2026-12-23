@@ -502,6 +502,8 @@ node --input-type=module -e '
       healthIncidentsQuarantined: 0,
       healthTrackersCleared: 0,
       healthAlertsQuarantined: 0,
+      notificationRoutesDisabled: 0,
+      notificationDeliveriesQuarantined: 0,
       commandsQuarantined: 0,
       commandWritesHeld: 1,
     },

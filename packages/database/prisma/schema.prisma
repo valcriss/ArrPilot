@@ -26,6 +26,10 @@ model Role {
 }
 
 model UserAccount {
+  notificationDeliveryRoutes ArrNotificationDeliveryRoute[] @relation("NotificationDeliveryRecipient")
+  notificationDeliveryApprovals ArrNotificationDeliveryRoute[] @relation("NotificationDeliveryApprover")
+  notificationDeliveries ArrNotificationDelivery[]
+
   notificationReads ArrNotificationRead[]
   notificationPreferences ArrNotificationPreference[]
 
@@ -123,6 +127,7 @@ model ArrInstance {
   serviceVersions ArrServiceVersionObservation[]
   serviceUpdates ArrServiceUpdateObservation[]
   notificationEvents ArrNotificationEvent[]
+  notificationDeliveryRoutes ArrNotificationDeliveryRoute[]
   notificationPreferences ArrNotificationPreference[]
 
   @@map("arr_instances")
@@ -589,6 +594,7 @@ model ArrNotificationEvent {
   candidateVersion String? @map("candidate_version")
   instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
   reads ArrNotificationRead[]
+  deliveryItems ArrNotificationDeliveryItem[]
   @@index([observedAtMs],map:"arr_notification_retention_idx")
   @@index([instanceId,activationId,observedAtMs,id],map:"arr_notification_source_idx")
   @@map("arr_notification_events")
@@ -617,4 +623,54 @@ model ArrNotificationSystemState {
   active Int
   observedAtMs BigInt @map("observed_at_ms")
   @@map("arr_notification_system_states")
+}
+
+model ArrNotificationDeliveryRoute {
+  id String @id
+  routeDigest String @map("route_digest")
+  actorId String @map("actor_id")
+  sourceId String? @map("source_id")
+  activationId String? @map("activation_id")
+  channel String
+  mode String
+  approvedBy String? @map("approved_by")
+  approvedAtMs BigInt @map("approved_at_ms")
+  enabled Int
+  actor UserAccount @relation("NotificationDeliveryRecipient",fields:[actorId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  approver UserAccount? @relation("NotificationDeliveryApprover",fields:[approvedBy],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  source ArrInstance? @relation(fields:[sourceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  deliveries ArrNotificationDelivery[]
+  @@map("arr_notification_delivery_routes")
+}
+model ArrNotificationDelivery {
+  id String @id
+  routeId String @map("route_id")
+  routeDigest String @map("route_digest")
+  actorId String @map("actor_id")
+  activationId String? @map("activation_id")
+  windowKey String @map("window_key")
+  itemCount Int @map("item_count")
+  truncated Int
+  state String
+  attempts Int
+  dueAtMs BigInt @map("due_at_ms")
+  createdAtMs BigInt @map("created_at_ms")
+  updatedAtMs BigInt @map("updated_at_ms")
+  claimDigest Bytes? @map("claim_digest")
+  reason String?
+  route ArrNotificationDeliveryRoute @relation(fields:[routeId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  actor UserAccount @relation(fields:[actorId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  items ArrNotificationDeliveryItem[]
+  @@unique([routeId,routeDigest,windowKey])
+  @@index([state,dueAtMs],map:"arr_notification_delivery_due_idx")
+  @@index([updatedAtMs],map:"arr_notification_delivery_retention_idx")
+  @@map("arr_notification_deliveries")
+}
+model ArrNotificationDeliveryItem {
+  deliveryId String @map("delivery_id")
+  eventId String @map("event_id")
+  delivery ArrNotificationDelivery @relation(fields:[deliveryId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  event ArrNotificationEvent @relation(fields:[eventId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([deliveryId,eventId])
+  @@map("arr_notification_delivery_items")
 }

@@ -6797,6 +6797,8 @@ function attachSystemHealth(){
       const backupLabel=({verified:label("Archive vérifiée","Verified archive"),pending:label("En attente","Pending"),failed:label("Échec","Failed"),"missing-or-changed":label("Archive absente ou modifiée","Archive missing or changed"),unknown:label("état inconnu","unknown")})[r.runtime.backupStatus]||label("état inconnu","unknown");
       backup.textContent=label("Sauvegarde :","Backup status:")+" "+backupLabel+(proof?.lastSuccessAtMs?" · "+label("Dernière vérification réussie","Last successful verification")+" "+new Date(proof.lastSuccessAtMs).toLocaleString(fixtureLocale()):"")+(proof?.archiveEvidence==="missing-or-changed"?" · "+label("Archive absente ou modifiée","Archive missing or changed"):"")+(proof?.overdue?" · "+label("Retard > 48 h","Overdue > 48 h"):"");jobs.append(backup);
       if(r.notifications){const notice=document.createElement("li");notice.textContent=label("Notifications système non lues","Unread system notifications")+" : "+r.notifications.unread;jobs.append(notice);}
+      if(r.notificationDelivery){const delivery=document.createElement("li"),v=r.notificationDelivery;delivery.textContent=label("Diffusion externe","External delivery")+" · "+label("En attente","Pending")+" "+v.pending+" · "+label("Acceptées par transport","Transport accepted")+" "+v.accepted+" · "+label("Échecs","Failed")+" "+v.failed+" · "+label("Résultat inconnu","Unknown")+" "+v.unknown;jobs.append(delivery);}
+
 
     }catch{status.textContent=label("Supervision système indisponible ou autorisation retirée.","System health unavailable or authorization withdrawn.");}finally{read.disabled=false;}
   });
@@ -6819,7 +6821,31 @@ function attachSystemHealth(){
       for(const [name,group] of [[label("Outils","Tools"),r.tools],[label("Clients OAuth","OAuth clients"),r.clients],[label("Comptes (identifiants)","Accounts (IDs)"),r.actors]])for(const row of group){const li=document.createElement("li");li.textContent=name+" · "+row.key+" : "+row.calls+" "+label("appels","calls")+" / "+row.errors+" "+label("erreurs","errors");statsRows.append(li);}
     }catch{statsStatus.textContent=label("Statistiques indisponibles ou autorisation retirée.","Statistics unavailable or authorization withdrawn.");}finally{statsRead.disabled=statsDays.disabled=false;}
   });
-  section.append(title,read,status,jobs,statsDays,statsRead,statsStatus,statsRows);rows.before(section);
+  const deliveryTitle=document.createElement("h4"),deliveryRead=document.createElement("button"),deliveryStatus=document.createElement("p"),deliveryRows=document.createElement("ul");
+  deliveryTitle.textContent=label("Diffusion externe des notifications","External notification delivery");deliveryRead.type="button";deliveryRead.textContent=label("Examiner les destinations opérateur","Review operator destinations");deliveryStatus.setAttribute("role","status");deliveryRows.setAttribute("aria-label",label("Destinations de diffusion","Delivery destinations"));
+  async function deliveryRequest(input){
+    const res=await fetch("${activeArrConnectionsPath}",{method:"POST",headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify(input)});
+    if(!res.ok)throw Error("denied");return res.json();
+  }
+  async function reviewDelivery(){
+    deliveryRead.disabled=true;deliveryRows.replaceChildren();deliveryStatus.textContent=label("Lecture des destinations…","Reading destinations…");
+    try{
+      const data=await deliveryRequest({action:"notification-delivery-list"});
+      if(data.state!=="notification-delivery-list"||!Array.isArray(data.routes))throw Error("denied");
+      deliveryStatus.textContent=data.routes.length?label("Vérifier la destination avant toute activation. Les notifications futures peuvent être envoyées.","Verify the destination before activation. Future notifications may be sent."):label("Aucune destination opérateur.","No operator destinations.");
+      for(const route of data.routes){
+        const li=document.createElement("li"),desc=document.createElement("p"),confirm=document.createElement("input"),confirmation=document.createElement("label"),activate=document.createElement("button"),disable=document.createElement("button");
+        desc.textContent=route.channel.toUpperCase()+" · "+route.destination+" · "+label("Compte destinataire","Recipient account")+" "+route.recipientActor+" · "+label("Source","Source")+" "+(route.source||label("Système","System"))+" · "+label("Route","Route")+" "+route.id+" · "+route.mode+" · "+route.timeZone+" "+route.hour+" h · "+label("Empreinte","Fingerprint")+" "+route.digest+" · "+(route.approved?label("Approuvée","Approved"):label("Non approuvée","Not approved"));confirm.type="checkbox";confirmation.append(confirm," "+label("Je confirme cette destination exacte et sa diffusion future.","I confirm this exact destination and future delivery."));
+        activate.type=disable.type="button";activate.textContent=label("Approuver la diffusion","Approve delivery");disable.textContent=label("Désactiver","Disable");activate.disabled=true;disable.disabled=!route.approved;
+        confirm.addEventListener("change",()=>{activate.disabled=!confirm.checked||!route.activationCurrent||route.approved;});
+        activate.addEventListener("click",async()=>{if(!confirm.checked)return;activate.disabled=true;try{const result=await deliveryRequest({action:"notification-delivery-approve",routeId:route.id,routeDigest:route.digest});if(result.state!=="notification-delivery-approved")throw Error("denied");await reviewDelivery();}catch{deliveryStatus.textContent=label("Approbation refusée ou configuration modifiée.","Approval denied or configuration changed.");}});
+        disable.addEventListener("click",async()=>{disable.disabled=true;try{const result=await deliveryRequest({action:"notification-delivery-disable",routeId:route.id});if(result.state!=="notification-delivery-disabled")throw Error("denied");await reviewDelivery();}catch{deliveryStatus.textContent=label("Désactivation refusée.","Disable denied.");disable.disabled=false;}});
+        li.append(desc,confirmation,activate,disable);deliveryRows.append(li);
+      }
+    }catch{deliveryStatus.textContent=label("Diffusion non configurée ou autorisation retirée.","Delivery not configured or authorization withdrawn.");}finally{deliveryRead.disabled=false;}
+  }
+  deliveryRead.addEventListener("click",reviewDelivery);
+  section.append(title,read,status,jobs,statsDays,statsRead,statsStatus,statsRows,deliveryTitle,deliveryRead,deliveryStatus,deliveryRows);rows.before(section);
 }
 async function renderActiveSources() {
   const result=await activeSourceRequest("list");
