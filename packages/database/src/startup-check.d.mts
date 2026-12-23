@@ -460,6 +460,22 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       readonly readLocalMetricsAggregate: () => Promise<
         import("./local-system-health-types.js").LocalMetricsAggregate | null
       >;
+      readonly recordBackupNotifications: (
+        status: import("./local-backup-status-types.js").LocalBackupStatus,
+      ) => Promise<boolean>;
+      readonly markSourceNotification: (
+        actor: string,
+        source: string,
+        id: string,
+        digest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly setSourceNotificationPreference: (
+        actor: string,
+        source: string,
+        category: "health" | "version",
+        mode: import("./local-notification-types.js").NotificationMode,
+        digest: Uint8Array,
+      ) => Promise<boolean>;
       readonly readLocalSystemHealth: (
         actor: string,
         digest: Uint8Array,

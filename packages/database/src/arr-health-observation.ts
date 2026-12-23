@@ -1,4 +1,9 @@
 import {
+  readSourceNotifications,
+  readSourceDigest,
+  pruneLocalNotifications,
+} from "./local-notifications.js";
+import {
   validServiceVersionEvidence,
   recordServiceVersionEvidence,
   readServiceVersionSummary,
@@ -298,6 +303,7 @@ export function recordHealthObservationUnderLease(
     );
     pruneHealthAlerts(db, now);
     pruneServiceVersions(db, now);
+    pruneLocalNotifications(db, now);
     if (sample.versionEvidence)
       recordServiceVersionEvidence(db, b, at, sample.versionEvidence);
     // Raw retention is coordinated by the rollup maintenance transaction.
@@ -465,10 +471,21 @@ export function readHealthHistoryUnderLease(
       now,
       latest ? Number(latest.observed_at_ms) : null,
     );
+    const notifications = readSourceNotifications(db, actor, {
+      source,
+      days,
+      page: 1,
+      unreadOnly: false,
+    });
+    const dailyDigest = readSourceDigest(db, actor, source, "daily");
+    const weeklyDigest = readSourceDigest(db, actor, source, "weekly");
     return {
       source,
       observedAtMs: now,
       ...(versions ? { versions } : {}),
+      ...(notifications ? { notifications } : {}),
+      ...(dailyDigest ? { dailyDigest } : {}),
+      ...(weeklyDigest ? { weeklyDigest } : {}),
       days,
       ...(long
         ? {

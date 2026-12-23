@@ -1,3 +1,7 @@
+import {
+  globalNotificationSummary,
+  matchesNotificationEvents,
+} from "./private-notifications.js";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import { readWebSessionDigest } from "@arrpilot/security";
 import { z } from "zod";
@@ -76,6 +80,7 @@ const dbOutput = z.strictObject({
   }),
   activeAlerts: n,
   unresolvedCommands: n,
+  notifications: globalNotificationSummary.optional(),
 });
 export const privateSystemHealthOutput = z.strictObject({
   ...dbOutput.shape,
@@ -136,6 +141,17 @@ export function createPrivateSystemHealth(
         p.signal.aborted ||
         !(await p.stillSignedIn()) ||
         p.signal.aborted
+      )
+        return null;
+      if (
+        snapshot.data.notifications &&
+        (!matchesNotificationEvents(
+          snapshot.data.notifications.items,
+          null,
+          snapshot.data.observedAtMs,
+        ) ||
+          snapshot.data.notifications.unread >
+            snapshot.data.notifications.count)
       )
         return null;
       const memory = process.memoryUsage();

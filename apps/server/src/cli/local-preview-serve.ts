@@ -334,6 +334,8 @@ export async function runLocalPreviewServe(
                   overdue: backupState?.overdue ?? false,
                 };
               }
+              if (!signal.aborted && backupState)
+                await lease.recordBackupNotifications(backupState);
             }, 60000);
           }
           if (schedulerEnabled && approval) {

@@ -1,3 +1,4 @@
+import { readGlobalNotificationSummary } from "./local-notifications.js";
 import type { DatabaseSync } from "node:sqlite";
 import {
   withArrConnectionRead as read,
@@ -34,7 +35,13 @@ export function readLocalSystemHealthUnderLease(
   return read(file, (db) => {
     const now = Date.now();
     if (!signedInAdministrator(db, actor, digest, now)) return null;
-    return readAggregate(db, now);
+    const aggregate = readAggregate(db, now);
+    return aggregate
+      ? {
+          ...aggregate,
+          notifications: readGlobalNotificationSummary(db, actor, now),
+        }
+      : null;
   });
 }
 function readAggregate(

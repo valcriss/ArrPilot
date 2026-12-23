@@ -2144,6 +2144,10 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         "get_service_versions",
         "get_available_updates",
         "get_version_compatibility",
+        "get_notifications",
+        "get_daily_digest",
+        "get_weekly_digest",
+        "get_notification_preferences",
       ]) {
         const tool = activeTools.tools.find((t) => t.name === name);
         assert.equal(tool?.annotations?.readOnlyHint, true);
@@ -2206,6 +2210,13 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           enabled: false,
           state: "unknown",
         });
+        const systemNotifications = await supervisionClient.callTool({
+          name: "get_supervision_notifications",
+          arguments: {},
+        });
+        assert.notEqual(systemNotifications.isError, true);
+        assert.equal(systemNotifications.structuredContent.unread, 0);
+
         assert.doesNotMatch(
           JSON.stringify(raw.structuredContent),
           /baseUrl|apiKey|actorId|databaseFile/,
@@ -2708,6 +2719,19 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           );
           assert.equal(versions.structuredContent.update.state, "unknown");
         }
+        const notices = await activeClient.callTool({
+          name: "get_notifications",
+          arguments: { source: id },
+        });
+        assert.notEqual(notices.isError, true);
+        assert.equal(notices.structuredContent.source, id);
+        assert.equal(notices.structuredContent.unread, 0);
+        const daily = await activeClient.callTool({
+          name: "get_daily_digest",
+          arguments: { source: id },
+        });
+        assert.notEqual(daily.isError, true);
+        assert.equal(daily.structuredContent.period, "daily");
         const alerts = await activeClient.callTool({
           name: "get_active_health_alerts",
           arguments: { source: id },
@@ -2876,6 +2900,10 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "get_service_versions",
           "get_available_updates",
           "get_version_compatibility",
+          "get_notifications",
+          "get_daily_digest",
+          "get_weekly_digest",
+          "get_notification_preferences",
         ])
           await activeClient.callTool({ name, arguments: { source: id } }).then(
             (result) => assert.equal(result.isError, true),

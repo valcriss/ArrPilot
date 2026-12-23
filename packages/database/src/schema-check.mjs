@@ -503,6 +503,42 @@ export function assertDatabaseSchema(databasePath) {
         "DATABASE_SCHEMA_LAYOUT",
       );
     }
+    for (const [name, columns, pk] of [
+      [
+        "arr_notification_events",
+        "id,dedup_key,instance_id,activation_id,category,code,transition,severity,observed_at_ms,candidate_version",
+        1,
+      ],
+      ["arr_notification_reads", "user_id,event_id,read_at_ms", 2],
+      ["arr_notification_preferences", "user_id,instance_id,category,mode", 3],
+      ["arr_notification_system_states", "code,active,observed_at_ms", 1],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_notification_source_idx' AND type='index'",
+        )
+        .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM pragma_foreign_key_list('arr_notification_reads') WHERE \"from\"='event_id' AND \"table\"='arr_notification_events' AND on_delete='CASCADE'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     const schedulerForeignKey = db
       .prepare(
         `SELECT 1 FROM pragma_foreign_key_list('arr_command_intents') WHERE "from"='scheduler_run_id' AND "table"='arr_scheduled_search_runs' AND "to"='id' AND on_delete='RESTRICT' AND on_update='RESTRICT'`,

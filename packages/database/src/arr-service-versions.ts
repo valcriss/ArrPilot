@@ -1,3 +1,4 @@
+import { recordVersionUpdateNotification } from "./local-notifications.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { HealthCollectorBinding } from "./arr-health-types.js";
 import type {
@@ -136,20 +137,32 @@ export function recordServiceVersionEvidence(
       s.version,
       s.branch,
     );
-  if (u && serviceUpdateDue(db, b, u.checkedAtMs))
-    db.prepare(
-      `INSERT OR IGNORE INTO arr_service_update_observations(instance_id,activation_id,day_start_ms,checked_at_ms,installed_version,branch,state,candidate_version)
+  if (u && serviceUpdateDue(db, b, u.checkedAtMs)) {
+    const inserted =
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO arr_service_update_observations(instance_id,activation_id,day_start_ms,checked_at_ms,installed_version,branch,state,candidate_version)
       VALUES(?,?,?,?,?,?,?,?)`,
-    ).run(
-      b.sourceId,
-      b.activationId,
-      Math.floor(u.checkedAtMs / day) * day,
-      u.checkedAtMs,
-      s.version,
-      s.branch,
-      u.state,
-      u.candidateVersion,
-    );
+        )
+        .run(
+          b.sourceId,
+          b.activationId,
+          Math.floor(u.checkedAtMs / day) * day,
+          u.checkedAtMs,
+          s.version,
+          s.branch,
+          u.state,
+          u.candidateVersion,
+        ).changes === 1;
+    if (inserted && u.state === "available" && u.candidateVersion !== null)
+      recordVersionUpdateNotification(
+        db,
+        b.sourceId,
+        b.activationId,
+        u.candidateVersion,
+        u.checkedAtMs,
+      );
+  }
 }
 function versionRow(
   r: Record<string, unknown> | undefined,

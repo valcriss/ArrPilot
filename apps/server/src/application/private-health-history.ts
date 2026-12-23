@@ -1,3 +1,8 @@
+import {
+  notificationInbox,
+  notificationDigest,
+  matchesNotificationEvents,
+} from "./private-notifications.js";
 import { z } from "zod";
 import {
   branchFamily,
@@ -222,6 +227,9 @@ export const privateHealthHistoryOutput = z.strictObject({
   source,
   observedAtMs: time,
   versions: privateVersionSummaryOutput.optional(),
+  notifications: notificationInbox.optional(),
+  dailyDigest: notificationDigest.optional(),
+  weeklyDigest: notificationDigest.optional(),
   days: z.union([z.literal(1), z.literal(7), z.literal(30), z.literal(365)]),
   windowBasis: z.literal("utc-calendar-days").optional(),
   quantilePrecisionMs: z.literal(100).optional(),
@@ -406,6 +414,33 @@ export function matchesHealthHistory(
     result.days === input.days &&
     (!result.versions ||
       matchesVersions(result.versions, result.observedAtMs)) &&
+    (!result.notifications ||
+      (result.notifications.source === result.source &&
+        matchesNotificationEvents(
+          result.notifications.items,
+          result.source,
+          result.notifications.observedAtMs,
+        ))) &&
+    (!result.dailyDigest ||
+      (result.dailyDigest.source === result.source &&
+        result.dailyDigest.period === "daily" &&
+        result.dailyDigest.count >= result.dailyDigest.items.length &&
+        result.dailyDigest.unread <= result.dailyDigest.count &&
+        matchesNotificationEvents(
+          result.dailyDigest.items,
+          result.source,
+          result.dailyDigest.observedAtMs,
+        ))) &&
+    (!result.weeklyDigest ||
+      (result.weeklyDigest.source === result.source &&
+        result.weeklyDigest.period === "weekly" &&
+        result.weeklyDigest.count >= result.weeklyDigest.items.length &&
+        result.weeklyDigest.unread <= result.weeklyDigest.count &&
+        matchesNotificationEvents(
+          result.weeklyDigest.items,
+          result.source,
+          result.weeklyDigest.observedAtMs,
+        ))) &&
     matchesTrend(result, input) &&
     matchesIncidentTotals(result) &&
     (!result.alerts ||

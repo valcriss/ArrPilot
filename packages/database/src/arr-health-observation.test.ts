@@ -1,4 +1,9 @@
 import {
+  markSourceNotificationUnderLease,
+  setSourceNotificationPreferenceUnderLease,
+  recordBackupNotificationsUnderLease,
+} from "./local-notifications.js";
+import {
   recordMcpToolObservationUnderLease,
   readLocalMcpStatisticsUnderLease,
 } from "./local-mcp-statistics.js";
@@ -925,6 +930,238 @@ test("version proof retention is bounded and prior activation history is not vis
       observed: null,
       update: { state: "unknown", checkedAtMs: null },
     });
+  } finally {
+    f.close();
+  }
+});
+
+test("internal notification events deduplicate persistent alert transitions, enforce current visibility, mark read and honor actor modes", () => {
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    const digest = Buffer.alloc(32, 7);
+    f.db
+      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .run(
+        randomUUID(),
+        "admin",
+        digest,
+        f.now() - 1000,
+        f.now() - 100,
+        f.now() + 60000,
+      );
+    f.db
+      .prepare(
+        "INSERT OR REPLACE INTO installation_settings VALUES(1,'fr','Europe/Paris')",
+      )
+      .run();
+    const evidence = {
+      nativeHealth: "warning" as const,
+      storage: "normal" as const,
+      latency: "normal" as const,
+    };
+    expect(
+      record(f.file, b, {
+        state: "degraded",
+        observedAtMs: f.now(),
+        latencyMs: 20,
+        alertEvidence: evidence,
+        versionEvidence: {
+          status: {
+            version: b.version,
+            branch: "master",
+            observedAtMs: f.now(),
+          },
+          update: {
+            checkedAtMs: f.now(),
+            state: "available",
+            candidateVersion: "7.0.4.1",
+          },
+        },
+      }),
+    ).toBe("recorded");
+    const first = history(f.file, "admin", f.source, 1)!;
+    expect(first.notifications?.unread).toBe(2);
+    expect(first.notifications?.items.map((i) => i.code).sort()).toEqual([
+      "native-health-warning",
+      "version-update",
+    ]);
+    expect(first.dailyDigest).toMatchObject({
+      count: 2,
+      unread: 2,
+      timeZone: "Europe/Paris",
+    });
+    expect(first.weeklyDigest?.count).toBe(2);
+    expect(
+      history(f.file, "observer", f.source, 1)?.notifications?.items,
+    ).toEqual([]);
+    const event = first.notifications?.items.find(
+      (i) => i.code === "native-health-warning",
+    );
+    expect(event).toBeDefined();
+    expect(
+      markSourceNotificationUnderLease(
+        f.file,
+        "admin",
+        f.source,
+        event!.id,
+        digest,
+      ),
+    ).toBe(true);
+    expect(
+      markSourceNotificationUnderLease(
+        f.file,
+        "admin",
+        f.source,
+        event!.id,
+        digest,
+      ),
+    ).toBe(true);
+    expect(
+      markSourceNotificationUnderLease(
+        f.file,
+        "observer",
+        f.source,
+        event!.id,
+        digest,
+      ),
+    ).toBe(false);
+    expect(history(f.file, "admin", f.source, 1)?.notifications?.unread).toBe(
+      1,
+    );
+    expect(
+      setSourceNotificationPreferenceUnderLease(
+        f.file,
+        "admin",
+        f.source,
+        "version",
+        "none",
+        digest,
+      ),
+    ).toBe(true);
+    expect(
+      history(f.file, "admin", f.source, 1)?.notifications?.items.map(
+        (i) => i.code,
+      ),
+    ).toEqual(["native-health-warning"]);
+    f.advance(m);
+    expect(
+      record(f.file, b, {
+        state: "degraded",
+        observedAtMs: f.now(),
+        latencyMs: 20,
+        alertEvidence: evidence,
+      }),
+    ).toBe("recorded");
+    expect(
+      f.db.prepare("SELECT count(*) AS n FROM arr_notification_events").get()
+        ?.n,
+    ).toBe(2);
+    f.advance(m);
+    expect(
+      record(f.file, b, {
+        state: "operational",
+        observedAtMs: f.now(),
+        latencyMs: 20,
+        alertEvidence: { ...evidence, nativeHealth: "normal" },
+      }),
+    ).toBe("recorded");
+    expect(
+      history(f.file, "admin", f.source, 1)?.notifications?.items.map(
+        (i) => i.transition,
+      ),
+    ).toEqual(["closed", "opened"]);
+    f.db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id='admin' AND instance_id=?",
+      )
+      .run(f.source);
+    expect(history(f.file, "admin", f.source, 1)).toBeNull();
+    expect(
+      markSourceNotificationUnderLease(
+        f.file,
+        "admin",
+        f.source,
+        event!.id,
+        digest,
+      ),
+    ).toBe(false);
+    digest.fill(0);
+  } finally {
+    f.close();
+  }
+});
+
+test("global backup alerts preserve evidence on unknown and deduplicate failure/recovery, admin only", () => {
+  const f = fixture();
+  try {
+    f.db.exec(
+      "CREATE TABLE _prisma_migrations (id TEXT PRIMARY KEY,finished_at TEXT,rolled_back_at TEXT); INSERT INTO _prisma_migrations VALUES('fixture','2026',NULL)",
+    );
+    const digest = Buffer.alloc(32, 7);
+    f.db
+      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .run(
+        randomUUID(),
+        "admin",
+        digest,
+        f.now() - 1000,
+        f.now() - 100,
+        f.now() + 60000,
+      );
+    const failed = {
+      enabled: true as const,
+      state: "failed" as const,
+      archiveEvidence: "unknown" as const,
+      lastSuccessAtMs: null,
+      lastAttemptAtMs: f.now(),
+      attemptsToday: 1,
+      overdue: true,
+    };
+    expect(recordBackupNotificationsUnderLease(f.file, failed)).toBe(true);
+    expect(recordBackupNotificationsUnderLease(f.file, failed)).toBe(true);
+    const global = readLocalSystemHealthUnderLease(
+      f.file,
+      "admin",
+      digest,
+    )?.notifications;
+    expect(global).toMatchObject({ count: 2, unread: 2 });
+    expect(global?.items.map((i) => i.code).sort()).toEqual([
+      "backup-failed",
+      "backup-overdue",
+    ]);
+    expect(history(f.file, "admin", f.source, 1)?.notifications?.items).toEqual(
+      [],
+    );
+    expect(
+      readLocalSystemHealthUnderLease(f.file, "observer", digest),
+    ).toBeNull();
+    expect(
+      recordBackupNotificationsUnderLease(f.file, {
+        ...failed,
+        state: "unknown",
+        overdue: false,
+      }),
+    ).toBe(true);
+    expect(
+      readLocalSystemHealthUnderLease(f.file, "admin", digest)?.notifications
+        ?.count,
+    ).toBe(2);
+    f.advance(1000);
+    expect(
+      recordBackupNotificationsUnderLease(f.file, {
+        ...failed,
+        state: "verified",
+        archiveEvidence: "verified",
+        lastSuccessAtMs: f.now(),
+        overdue: false,
+      }),
+    ).toBe(true);
+    expect(
+      readLocalSystemHealthUnderLease(f.file, "admin", digest)?.notifications
+        ?.count,
+    ).toBe(4);
+    digest.fill(0);
   } finally {
     f.close();
   }

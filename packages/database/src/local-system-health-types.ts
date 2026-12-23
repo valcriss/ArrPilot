@@ -1,3 +1,4 @@
+import type { NotificationEvent } from "./local-notification-types.js";
 export type LocalDatabaseHealth = Readonly<{
   observedAtMs: number;
   database: {
@@ -22,6 +23,12 @@ export type LocalDatabaseHealth = Readonly<{
   };
   activeAlerts: number;
   unresolvedCommands: number;
+  notifications?: {
+    count: number;
+    unread: number;
+    items: readonly NotificationEvent[];
+    truncated: boolean;
+  };
 }>;
 
 export type LocalMetricsAggregate = Readonly<{

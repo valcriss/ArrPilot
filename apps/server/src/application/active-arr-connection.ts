@@ -123,6 +123,18 @@ export const activeArrInput = z.discriminatedUnion("action", [
   }),
   z.strictObject({ action: z.literal("read"), draftId }),
   z.strictObject({
+    action: z.literal("notification-mark"),
+    draftId,
+    eventId: z.uuidv4(),
+  }),
+  z.strictObject({
+    action: z.literal("notification-preference"),
+    draftId,
+    category: z.enum(["health", "version"]),
+    mode: z.enum(["individual", "daily", "weekly", "none"]),
+  }),
+
+  z.strictObject({
     action: z.literal("health-history"),
     draftId,
     days: z
@@ -531,6 +543,39 @@ export function createActiveArrConnections(
       return value
         ? { state: "system-health" as const, result: value }
         : { state: "denied" as const };
+    }
+    if (
+      input.action === "notification-mark" ||
+      input.action === "notification-preference"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "denied" } as const;
+      try {
+        if (permission.signal.aborted || !(await permission.stillSignedIn()))
+          return { state: "denied" } as const;
+        const changed =
+          input.action === "notification-mark"
+            ? await store.markSourceNotification(
+                actor,
+                input.draftId,
+                input.eventId,
+                digest,
+              )
+            : await store.setSourceNotificationPreference(
+                actor,
+                input.draftId,
+                input.category,
+                input.mode,
+                digest,
+              );
+        return changed &&
+          !permission.signal.aborted &&
+          (await permission.stillSignedIn())
+          ? { state: "notification-saved" as const }
+          : { state: "denied" as const };
+      } finally {
+        digest.fill(0);
+      }
     }
     if (input.action === "health-history") {
       const value = await healthHistory(

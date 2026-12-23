@@ -492,6 +492,49 @@ export async function acquireStartupDatabase(databasePath) {
             return readLocalMetricsAggregateUnderLease(lease.database);
           })
           .catch(() => null),
+      recordBackupNotifications: (status) =>
+        scope
+          .run(async () => {
+            const { recordBackupNotificationsUnderLease } =
+              await import("./local-notifications.js");
+            return recordBackupNotificationsUnderLease(lease.database, status);
+          })
+          .catch(() => false),
+      markSourceNotification: (actor, source, id, digest) =>
+        scope
+          .run(async () => {
+            const { markSourceNotificationUnderLease } =
+              await import("./local-notifications.js");
+            return markSourceNotificationUnderLease(
+              lease.database,
+              actor,
+              source,
+              id,
+              digest,
+            );
+          })
+          .catch(() => false),
+      setSourceNotificationPreference: (
+        actor,
+        source,
+        category,
+        mode,
+        digest,
+      ) =>
+        scope
+          .run(async () => {
+            const { setSourceNotificationPreferenceUnderLease } =
+              await import("./local-notifications.js");
+            return setSourceNotificationPreferenceUnderLease(
+              lease.database,
+              actor,
+              source,
+              category,
+              mode,
+              digest,
+            );
+          })
+          .catch(() => false),
       readLocalSystemHealth: (actor, digest) =>
         scope
           .run(async () => {

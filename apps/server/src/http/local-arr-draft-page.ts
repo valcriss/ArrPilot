@@ -6796,6 +6796,8 @@ function attachSystemHealth(){
       const backup=document.createElement("li"),proof=r.runtime.backup;
       const backupLabel=({verified:label("Archive vérifiée","Verified archive"),pending:label("En attente","Pending"),failed:label("Échec","Failed"),"missing-or-changed":label("Archive absente ou modifiée","Archive missing or changed"),unknown:label("état inconnu","unknown")})[r.runtime.backupStatus]||label("état inconnu","unknown");
       backup.textContent=label("Sauvegarde :","Backup status:")+" "+backupLabel+(proof?.lastSuccessAtMs?" · "+label("Dernière vérification réussie","Last successful verification")+" "+new Date(proof.lastSuccessAtMs).toLocaleString(fixtureLocale()):"")+(proof?.archiveEvidence==="missing-or-changed"?" · "+label("Archive absente ou modifiée","Archive missing or changed"):"")+(proof?.overdue?" · "+label("Retard > 48 h","Overdue > 48 h"):"");jobs.append(backup);
+      if(r.notifications){const notice=document.createElement("li");notice.textContent=label("Notifications système non lues","Unread system notifications")+" : "+r.notifications.unread;jobs.append(notice);}
+
     }catch{status.textContent=label("Supervision système indisponible ou autorisation retirée.","System health unavailable or authorization withdrawn.");}finally{read.disabled=false;}
   });
   const statsRead=document.createElement("button"),statsDays=document.createElement("select"),statsStatus=document.createElement("p"),statsRows=document.createElement("ul");
@@ -6843,6 +6845,13 @@ async function renderActiveSources() {
     const healthLabel=(fr,en)=>fixtureLocale()==="en"?en:fr;
     const healthVersions=document.createElement("section"),versionSummary=document.createElement("p"),versionTrail=document.createElement("ul");
     healthVersions.setAttribute("aria-label",healthLabel("Versions et mises à jour","Versions and updates"));healthVersions.append(versionSummary,versionTrail);
+    const noticePanel=document.createElement("section"),noticeSummary=document.createElement("p"),noticeRows=document.createElement("ul"),noticePrefs=document.createElement("div");
+    noticePanel.setAttribute("aria-label",healthLabel("Notifications internes","Internal notifications"));noticePanel.append(noticeSummary,noticePrefs,noticeRows);
+    async function noticeMutation(input){
+      const response=await fetch("${activeArrConnectionsPath}",{method:"POST",headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({...input,draftId:item.id})});
+      if(!response.ok||(await response.json()).state!=="notification-saved")throw Error("denied");
+    }
+
 
     const healthNames={"operational":healthLabel("Opérationnelle","Operational"),"degraded":healthLabel("Dégradée","Degraded"),"unavailable":healthLabel("Inaccessible","Unavailable"),"auth-rejected":healthLabel("Authentification refusée","Authentication rejected"),"incompatible":healthLabel("Incompatible","Incompatible"),"maintenance":healthLabel("Maintenance","Maintenance"),"unknown":healthLabel("Inconnue","Unknown")};
     healthTitle.textContent=healthLabel("Supervision observée","Observed health");
@@ -6857,7 +6866,7 @@ async function renderActiveSources() {
     healthDays.add(new Option(healthLabel("365 jours calendaires UTC","365 UTC calendar days"),"365"));
     healthNote.setAttribute("role","status");
     let healthPage=1,healthNextPage=null;
-    const resetHealth=()=>{healthNote.textContent="";healthTotals.textContent="";healthIncidents.replaceChildren();healthTrend.replaceChildren();healthAlerts.replaceChildren();versionSummary.textContent="";versionTrail.replaceChildren();healthNext.hidden=healthPrev.hidden=true;healthNextPage=null;};
+    const resetHealth=()=>{healthNote.textContent="";healthTotals.textContent="";healthIncidents.replaceChildren();healthTrend.replaceChildren();healthAlerts.replaceChildren();versionSummary.textContent="";versionTrail.replaceChildren();noticeSummary.textContent="";noticeRows.replaceChildren();noticePrefs.replaceChildren();healthNext.hidden=healthPrev.hidden=true;healthNextPage=null;};
     healthDays.addEventListener("change",resetHealth);
     async function readHealth(page){
       resetHealth();healthRead.disabled=healthDays.disabled=healthNext.disabled=healthPrev.disabled=true;healthNote.textContent=healthLabel("Lecture de la supervision…","Reading health…");
@@ -6881,6 +6890,17 @@ async function renderActiveSources() {
           if(v.historyTruncated){const li=document.createElement("li");li.textContent=healthLabel("30 dernières transitions horaires affichées.","Latest 30 hourly changes shown.");versionTrail.append(li);}
           if(v.officialReleasesUrl==="https://github.com/Sonarr/Sonarr/releases"||v.officialReleasesUrl==="https://github.com/Radarr/Radarr/releases"){const link=document.createElement("a");link.href=v.officialReleasesUrl;link.textContent=healthLabel("Versions officielles","Official releases");link.target="_blank";link.rel="noopener noreferrer";versionSummary.append(" · ",link);}
         }
+        const notices=r.notifications;
+        if(notices){
+          noticeSummary.textContent=notices.unread+" "+healthLabel("notifications non lues","unread notifications")+(r.dailyDigest?" · "+healthLabel("Aujourd’hui","Today")+": "+r.dailyDigest.count:"")+(r.weeklyDigest?" · "+healthLabel("Cette semaine","This week")+": "+r.weeklyDigest.count:"");
+          const codeLabels={"source-incident":healthLabel("Incident de connexion","Connectivity incident"),"native-health-warning":healthLabel("Avertissement natif","Native warning"),"native-health-error":healthLabel("Erreur native","Native error"),"storage-warning":healthLabel("Stockage faible","Low storage"),"storage-critical":healthLabel("Stockage critique","Critical storage"),"latency-warning":healthLabel("Latence élevée","High latency"),"version-update":healthLabel("Mise à jour signalée","Update reported")};
+          for(const n of notices.items||[]){const li=document.createElement("li"),label=document.createElement("span");label.textContent=(codeLabels[n.code]||healthLabel("Notification","Notification"))+" · "+new Date(n.observedAtMs).toLocaleString(fixtureLocale())+(n.candidateVersion?" · "+n.candidateVersion:"")+(n.transition==="closed"?" · "+healthLabel("Rétablissement","Recovery"):"");li.append(label);
+            if(n.readAtMs===null){const mark=document.createElement("button");mark.type="button";mark.textContent=healthLabel("Marquer lu","Mark read");mark.addEventListener("click",async()=>{mark.disabled=true;try{await noticeMutation({action:"notification-mark",eventId:n.id});await readHealth(page);}catch{noticeSummary.textContent=healthLabel("Marquage refusé.","Mark refused.");mark.disabled=false;}});li.append(" ",mark);}
+            noticeRows.append(li);}
+          for(const category of ["health","version"]){const selector=document.createElement("select"),label=document.createElement("label");label.textContent=category==="health"?healthLabel("Santé","Health"):healthLabel("Versions","Versions");
+            for(const [mode,labelText] of [["individual",healthLabel("Individuel","Individual")],["daily",healthLabel("Résumé quotidien","Daily digest")],["weekly",healthLabel("Résumé hebdomadaire","Weekly digest")],["none",healthLabel("Aucun","None")]])selector.add(new Option(labelText,mode));
+            selector.value=notices.preferences[category];selector.addEventListener("change",async()=>{selector.disabled=true;try{await noticeMutation({action:"notification-preference",category,mode:selector.value});await readHealth(page);}catch{selector.value=notices.preferences[category];noticeSummary.textContent=healthLabel("Préférence refusée.","Preference refused.");selector.disabled=false;}});label.append(" ",selector);noticePrefs.append(label," ");}
+        }
         const totals=r.incidentTotals;
         if(totals){const mins=v=>Math.round(v/60000).toLocaleString(fixtureLocale())+" min";healthTotals.textContent=totals.count+" "+healthLabel("incidents","incidents")+" · "+totals.open+" "+healthLabel("ouverts","open")+" · "+healthLabel("Indisponibilité observée","Observed downtime")+" "+mins(totals.observedUnavailableMs)+" · "+healthLabel("Durée écoulée des incidents (périodes non observées incluses)","Incident elapsed time (includes unobserved gaps)")+" "+mins(totals.elapsedMs);}
         const alertLabels={"source-incident":healthLabel("Incident de connexion","Connectivity incident"),"native-health-warning":healthLabel("Avertissement natif","Native warning"),"native-health-error":healthLabel("Erreur native","Native error"),"storage-warning":healthLabel("Stockage sous 10 %","Storage below 10%"),"storage-critical":healthLabel("Stockage sous 5 %","Storage below 5%"),"latency-warning":healthLabel("Latence au-dessus de 2 s","Latency above 2 s")};
@@ -6894,7 +6914,7 @@ async function renderActiveSources() {
     healthRead.addEventListener("click",()=>readHealth(1));
     healthNext.addEventListener("click",()=>{if(healthNextPage!==null)void readHealth(healthNextPage);});
     healthPrev.addEventListener("click",()=>{if(healthPage>1)void readHealth(healthPage-1);});
-    healthPanel.append(healthTitle,healthDays,healthRead,healthNote,healthVersions,healthTotals,healthAlerts,healthIncidents,healthTrend,healthPrev,healthNext);
+    healthPanel.append(healthTitle,healthDays,healthRead,healthNote,healthVersions,noticePanel,healthTotals,healthAlerts,healthIncidents,healthTrend,healthPrev,healthNext);
     const journal=document.createElement("button"),journalNext=document.createElement("button"),journalRows=document.createElement("ol"),journalStatus=document.createElement("p");
     const journalOperation=document.createElement("select"),journalDays=document.createElement("select"),operationLabel=document.createElement("label"),daysLabel=document.createElement("label"),journalStats=document.createElement("section");
     journalOperation.add(new Option("Toutes les opérations",""));journalOperation.add(new Option("Recherches ciblées","targeted-search"));journalOperation.add(new Option("Sélections de release","release-grab"));

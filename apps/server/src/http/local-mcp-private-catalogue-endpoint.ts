@@ -1,4 +1,12 @@
 import {
+  notificationQuery,
+  notificationSource,
+  notificationInbox,
+  notificationDigest,
+  notificationPreferences,
+  globalNotificationSummary,
+} from "../application/private-notifications.js";
+import {
   privateMcpStatisticsInput,
   privateMcpStatisticsOutput,
   matchesMcpStatistics,
@@ -1076,6 +1084,169 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               };
             },
           );
+      }
+      if (health) {
+        const consult = async (
+          auth: AuthInfo | undefined,
+          source: string,
+          days: 1 | 7 | 30 | 365,
+          signal: AbortSignal,
+        ) => {
+          try {
+            if (!auth || signal.aborted) return null;
+            const query = { source, days };
+            const out = privateHealthHistoryOutput.safeParse(
+              await health(auth, query, signal),
+            );
+            return out.success &&
+              !signal.aborted &&
+              matchesHealthHistory(out.data, query)
+              ? out.data
+              : null;
+          } catch {
+            return null;
+          }
+        };
+        const annotations = {
+          readOnlyHint: true,
+          destructiveHint: false,
+          openWorldHint: false,
+        };
+        server.registerTool(
+          "get_notifications",
+          {
+            description:
+              "Read the current authorized source's normalized internal notifications and unread count over the selected period, first 30 entries. No external send, no state change.",
+            inputSchema: notificationQuery,
+            outputSchema: notificationInbox,
+            annotations,
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            const data = (
+              await consult(authInfo, input.source, input.days, signal)
+            )?.notifications;
+            if (!data)
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(data) }],
+              structuredContent: data,
+            };
+          },
+        );
+        for (const [name, period] of [
+          ["get_daily_digest", "daily"],
+          ["get_weekly_digest", "weekly"],
+        ] as const) {
+          server.registerTool(
+            name,
+            {
+              description:
+                "Read an on-demand internal notification digest in the installation local calendar. Does not send or schedule a message.",
+              inputSchema: notificationSource,
+              outputSchema: notificationDigest,
+              annotations,
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              const h = await consult(authInfo, input.source, 1, signal),
+                data = period === "daily" ? h?.dailyDigest : h?.weeklyDigest;
+              if (!data)
+                return {
+                  isError: true,
+                  content: [{ type: "text", text: "Source not visible." }],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(data) }],
+                structuredContent: data,
+              };
+            },
+          );
+        }
+        server.registerTool(
+          "get_notification_preferences",
+          {
+            description:
+              "Read current actor's notification modes for one authorized source; no change.",
+            inputSchema: notificationSource,
+            outputSchema: notificationPreferences,
+            annotations,
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            const data = (await consult(authInfo, input.source, 1, signal))
+              ?.notifications?.preferences;
+            if (!data)
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(data) }],
+              structuredContent: data,
+            };
+          },
+        );
+      }
+      if (
+        systemHealth &&
+        authInfo?.scopes.length === 2 &&
+        authInfo.scopes.includes("supervision:read") &&
+        authInfo.scopes.includes("library:read")
+      ) {
+        server.registerTool(
+          "get_supervision_notifications",
+          {
+            description:
+              "Read global administrative internal notifications, including verified backup failures. Explicit administrator supervision consent required.",
+            inputSchema: z.strictObject({}),
+            outputSchema: globalNotificationSummary,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (_input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: unknown = null;
+            try {
+              if (!signal.aborted)
+                result = await systemHealth(authInfo, signal);
+            } catch {
+              /* redact */
+            }
+            const out = privateSystemHealthOutput.safeParse(result);
+            if (!out.success || !out.data.notifications || signal.aborted)
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "Supervision not authorized." },
+                ],
+              };
+            return {
+              content: [
+                { type: "text", text: JSON.stringify(out.data.notifications) },
+              ],
+              structuredContent: out.data.notifications,
+            };
+          },
+        );
       }
       const inventory = options.readSchedulerInventory;
       if (inventory) {

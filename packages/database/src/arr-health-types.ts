@@ -1,4 +1,8 @@
 import type {
+  NotificationInbox,
+  NotificationDigest,
+} from "./local-notification-types.js";
+import type {
   ServiceVersionEvidence,
   ServiceVersionSummary,
 } from "./arr-service-version-types.js";
@@ -92,6 +96,9 @@ export type HealthHistory = Readonly<{
   incidentTotals?: HealthIncidentTotals;
   alerts?: readonly HealthAlertSummary[];
   versions?: ServiceVersionSummary;
+  notifications?: NotificationInbox;
+  dailyDigest?: NotificationDigest;
+  weeklyDigest?: NotificationDigest;
   latest:
     | (HealthSample & Readonly<{ stale: boolean; state: ObservedHealthState }>)
     | null;

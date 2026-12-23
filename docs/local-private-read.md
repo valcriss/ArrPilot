@@ -1410,3 +1410,45 @@ provient de leur SystemController au même tag. La compatibilité native
 isolée observe le statut réel ; les réponses de mise à jour sont
 testées sur fixtures sans accès au fournisseur amont. L'absence de
 preuve reste affichée comme telle.
+
+### Centre interne de notifications et résumés à la demande
+
+Les transitions réellement observées des alertes de santé et les nouvelles
+versions signalées alimentent des événements normalisés et durables ; une
+alerte répétée ne recrée pas d'événement. Les notifications de sauvegarde
+globale distinguent échec, retard et preuve absente/modifiée, et ne déclarent
+un rétablissement que lorsque la preuve appropriée revient. Une absence de
+preuve ne constitue pas un rétablissement. Les événements sont bornés et
+retirés après 366 jours ; la saturation ne déclenche ni envoi ni donnée
+inventée. Aucun contenu de conversation, chemin, URL, clé, email, titre
+média ni message brut n'est conservé.
+
+Le Web privé affiche les notifications de la source, leur compteur non lu,
+les résumés du jour et de la semaine (calendrier du fuseau de l'installation,
+semaine débutant lundi). Le marquage lu et les modes personnels distincts
+santé/versions (individuel, résumé quotidien, hebdomadaire, aucun) utilisent
+la session MFA actuelle, le compte exact et son droit courant sur la
+source. Les valeurs sont persistées ; l'opération ne modifie aucun service
+Arr. Par défaut, les administrateurs voient les événements, les autres
+rôles ne les voient qu'après activation de leur préférence ; retirer un
+droit ou remplacer une activation rend immédiatement ses anciens
+événements non consultables.
+
+Le MCP de lecture autorisée par source fournit `get_notifications` (les
+30 premiers événements de la période demandée et compteur), `get_daily_digest`,
+`get_weekly_digest` et `get_notification_preferences`. Les résultats
+proviennent uniquement des observations conservées, les résumés sont à la
+demande et bornés à 100 événements, et aucun envoi ni changement de
+préférence n'est autorisé par le simple scope de lecture. La supervision
+administrateur MFA globale peut lire les événements système via
+`get_supervision_notifications` avec le scope global séparé. Aucun
+identifiant de compte ni événement d'une source non autorisée n'est
+diffusé.
+
+Cette tranche ne configure pas encore de destinataire SMTP/webhook
+ni de planification de digest sortant. Les modes enregistrés encadrent la
+future distribution, mais ne promettent aucun email, webhook ou message
+spontané vers une conversation inactive. Les mutations MCP nécessiteront
+un consentement/contrôle de session explicite distinct ; le Web est le
+parcours actuel. Aucune destination réelle n'est utilisée pendant les
+tests.

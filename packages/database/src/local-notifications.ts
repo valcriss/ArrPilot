@@ -1,0 +1,580 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { withArrConnectionWrite as write } from "./arr-active-connection.js";
+import type {
+  NotificationCategory,
+  NotificationCode,
+  NotificationDigest,
+  NotificationEvent,
+  NotificationInbox,
+  NotificationMode,
+  NotificationQuery,
+  NotificationSeverity,
+} from "./local-notification-types.js";
+import type { LocalBackupStatus } from "./local-backup-status-types.js";
+const day = 86400000,
+  maxEvents = 100000,
+  maxReads = 200000;
+const sourcePattern = /^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
+const modes = ["individual", "daily", "weekly", "none"] as const;
+const severities = ["info", "warning", "critical"] as const;
+const healthCodes = [
+  "source-incident",
+  "native-health-warning",
+  "native-health-error",
+  "storage-warning",
+  "storage-critical",
+  "latency-warning",
+] as const;
+const backupCodes = [
+  "backup-failed",
+  "backup-overdue",
+  "backup-proof-missing",
+] as const;
+const time = (n: unknown): n is number =>
+  typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+const validVersion = (s: unknown): s is string =>
+  typeof s === "string" && /^(?:\d{1,5}\.){3}\d{1,5}$/u.test(s);
+function insert(
+  db: DatabaseSync,
+  e: {
+    key: string;
+    source: string | null;
+    activation: string | null;
+    category: NotificationCategory;
+    code: NotificationCode;
+    transition: NotificationEvent["transition"];
+    severity: NotificationSeverity;
+    at: number;
+    candidate: string | null;
+  },
+) {
+  if (!time(e.at) || e.key.length > 160) return false;
+  if (
+    db
+      .prepare("SELECT 1 FROM arr_notification_events WHERE dedup_key=?")
+      .get(e.key)
+  )
+    return true;
+  if (
+    Number(
+      db.prepare("SELECT count(*) AS n FROM arr_notification_events").get()?.n,
+    ) >= maxEvents
+  )
+    return false;
+  return (
+    db
+      .prepare(
+        "INSERT OR IGNORE INTO arr_notification_events VALUES(?,?,?,?,?,?,?,?,?,?)",
+      )
+      .run(
+        randomUUID(),
+        e.key,
+        e.source,
+        e.activation,
+        e.category,
+        e.code,
+        e.transition,
+        e.severity,
+        e.at,
+        e.candidate,
+      ).changes === 1
+  );
+}
+export function pruneLocalNotifications(db: DatabaseSync, now: number) {
+  db.prepare("DELETE FROM arr_notification_events WHERE observed_at_ms<?").run(
+    now - 366 * day,
+  );
+}
+export function recordHealthNotification(
+  db: DatabaseSync,
+  source: string,
+  activation: string,
+  alert: string,
+  code: NotificationCode,
+  transition: "opened" | "closed" | "interrupted",
+  at: number,
+) {
+  if (
+    !sourcePattern.test(source) ||
+    !uuid.test(activation) ||
+    !uuid.test(alert) ||
+    !(healthCodes as readonly string[]).includes(code)
+  )
+    return;
+  const severity =
+    transition !== "opened"
+      ? "info"
+      : ["source-incident", "native-health-error", "storage-critical"].includes(
+            code,
+          )
+        ? "critical"
+        : "warning";
+  insert(db, {
+    key: "alert:" + alert + ":" + transition,
+    source,
+    activation,
+    category: "health",
+    code,
+    transition,
+    severity,
+    at,
+    candidate: null,
+  });
+}
+export function recordVersionUpdateNotification(
+  db: DatabaseSync,
+  source: string,
+  activation: string,
+  candidate: string,
+  at: number,
+) {
+  if (
+    !sourcePattern.test(source) ||
+    !uuid.test(activation) ||
+    !validVersion(candidate)
+  )
+    return;
+  insert(db, {
+    key: "update:" + source + ":" + activation + ":" + candidate,
+    source,
+    activation,
+    category: "version",
+    code: "version-update",
+    transition: "available",
+    severity: "info",
+    at,
+    candidate,
+  });
+}
+export function recordBackupNotificationsUnderLease(
+  file: string,
+  status: LocalBackupStatus,
+) {
+  const at = Date.now();
+  if (!status || status.enabled !== true || !time(at)) return false;
+  return write(file, (db) => {
+    pruneLocalNotifications(db, at);
+    for (const code of backupCodes) {
+      const condition =
+        code === "backup-failed"
+          ? status.state === "failed"
+          : code === "backup-overdue"
+            ? status.overdue
+            : status.archiveEvidence === "missing-or-changed";
+      const clear =
+        code === "backup-failed"
+          ? status.state === "verified"
+          : code === "backup-overdue"
+            ? status.state === "verified" && !status.overdue
+            : status.archiveEvidence === "verified";
+      const old = db
+        .prepare(
+          "SELECT active,observed_at_ms FROM arr_notification_system_states WHERE code=?",
+        )
+        .get(code);
+      if (time(old?.observed_at_ms) && old.observed_at_ms > at) continue;
+      if (
+        (condition === true && old?.active !== 1) ||
+        (!condition && clear && old?.active === 1)
+      ) {
+        const transition = condition ? "opened" : "closed";
+        if (
+          !insert(db, {
+            key: "system:" + code + ":" + at + ":" + transition,
+            source: null,
+            activation: null,
+            category: "system",
+            code,
+            transition,
+            severity: condition ? "critical" : "info",
+            at,
+            candidate: null,
+          })
+        )
+          continue;
+        db.prepare(
+          "INSERT INTO arr_notification_system_states VALUES(?,?,?) ON CONFLICT(code) DO UPDATE SET active=excluded.active,observed_at_ms=excluded.observed_at_ms WHERE excluded.observed_at_ms>=arr_notification_system_states.observed_at_ms",
+        ).run(code, condition ? 1 : 0, at);
+      }
+    }
+    return true;
+  });
+}
+function visible(db: DatabaseSync, actor: string, source: string) {
+  const row = db
+    .prepare(
+      `SELECT c.activation_id AS activation,u.role_key AS role FROM arr_instances i
+    JOIN arr_instance_connections c ON c.instance_id=i.id
+    JOIN arr_instance_grants g ON g.instance_id=i.id
+    JOIN user_accounts u ON u.id=g.user_id JOIN roles r ON r.key=u.role_key AND r.is_builtin=1
+    WHERE i.id=? AND i.is_enabled=1 AND u.id=? AND u.is_active=1
+    AND g.level IN ('read','write') AND r.key IN ('administrator','user','observer')
+    AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id)`,
+    )
+    .get(source, actor);
+  return row &&
+    typeof row.activation === "string" &&
+    uuid.test(row.activation) &&
+    typeof row.role === "string"
+    ? { activation: row.activation, role: row.role }
+    : null;
+}
+function preferences(
+  db: DatabaseSync,
+  actor: string,
+  source: string,
+  role: string,
+) {
+  const fallback: NotificationMode =
+    role === "administrator" ? "individual" : "none";
+  const out: { health: NotificationMode; version: NotificationMode } = {
+    health: fallback,
+    version: fallback,
+  };
+  for (const row of db
+    .prepare(
+      "SELECT category,mode FROM arr_notification_preferences WHERE user_id=? AND instance_id=?",
+    )
+    .all(actor, source)) {
+    if (
+      (row.category === "health" || row.category === "version") &&
+      modes.includes(row.mode as NotificationMode)
+    )
+      out[row.category] = row.mode as NotificationMode;
+  }
+  return out;
+}
+type Filter = { where: string; params: (string | number)[] };
+function sourceFilter(
+  actor: string,
+  source: string,
+  activation: string,
+  from: number,
+  now: number,
+  prefs: { health: NotificationMode; version: NotificationMode },
+  category?: "health" | "version",
+  severity?: NotificationSeverity,
+  unreadOnly = false,
+): Filter {
+  return {
+    where: `e.instance_id=? AND e.activation_id=? AND e.observed_at_ms BETWEEN ? AND ?
+    AND ((e.category='health' AND ?<>'none') OR (e.category='version' AND ?<>'none'))
+    AND (?='' OR e.category=?) AND (?='' OR e.severity=?)
+    ${unreadOnly ? "AND r.read_at_ms IS NULL" : ""}`,
+    params: [
+      actor,
+      source,
+      activation,
+      from,
+      now,
+      prefs.health,
+      prefs.version,
+      category ?? "",
+      category ?? "",
+      severity ?? "",
+      severity ?? "",
+    ],
+  };
+}
+const joined =
+  "FROM arr_notification_events e LEFT JOIN arr_notification_reads r ON r.event_id=e.id AND r.user_id=?";
+function rows(
+  db: DatabaseSync,
+  filter: Filter,
+  limit: number,
+  offset = 0,
+): NotificationEvent[] {
+  const { where, params } = filter;
+  return db
+    .prepare(
+      `SELECT e.id,e.instance_id,e.category,e.code,e.transition,e.severity,e.observed_at_ms,e.candidate_version,r.read_at_ms ${joined} WHERE ${where} ORDER BY e.observed_at_ms DESC,e.id DESC LIMIT ? OFFSET ?`,
+    )
+    .all(...params, limit, offset)
+    .map((r) => ({
+      id: String(r.id),
+      source: r.instance_id === null ? null : String(r.instance_id),
+      category: r.category as NotificationCategory,
+      code: r.code as NotificationCode,
+      transition: r.transition as NotificationEvent["transition"],
+      severity: r.severity as NotificationSeverity,
+      observedAtMs: Number(r.observed_at_ms),
+      candidateVersion:
+        r.candidate_version === null ? null : String(r.candidate_version),
+      readAtMs: r.read_at_ms === null ? null : Number(r.read_at_ms),
+    }));
+}
+function counts(db: DatabaseSync, filter: Filter) {
+  const { where, params } = filter;
+  const c = db
+    .prepare(
+      `SELECT count(*) AS count,coalesce(sum(CASE WHEN r.read_at_ms IS NULL THEN 1 ELSE 0 END),0) AS unread ${joined} WHERE ${where}`,
+    )
+    .get(...params);
+  return { count: Number(c?.count ?? 0), unread: Number(c?.unread ?? 0) };
+}
+export function readSourceNotifications(
+  db: DatabaseSync,
+  actor: string,
+  q: NotificationQuery,
+): NotificationInbox | null {
+  if (
+    typeof actor !== "string" ||
+    !q ||
+    !sourcePattern.test(q.source) ||
+    ![1, 7, 30, 365].includes(q.days) ||
+    !Number.isSafeInteger(q.page) ||
+    q.page < 1 ||
+    q.page > 10 ||
+    typeof q.unreadOnly !== "boolean" ||
+    (q.category !== undefined &&
+      q.category !== "health" &&
+      q.category !== "version") ||
+    (q.severity !== undefined && !severities.includes(q.severity))
+  )
+    return null;
+  const v = visible(db, actor, q.source);
+  if (!v) return null;
+  const now = Date.now(),
+    prefs = preferences(db, actor, q.source, v.role);
+  const filter = sourceFilter(
+    actor,
+    q.source,
+    v.activation,
+    now - q.days * day,
+    now,
+    prefs,
+    q.category,
+    q.severity,
+    q.unreadOnly,
+  );
+  const unread = counts(
+    db,
+    sourceFilter(
+      actor,
+      q.source,
+      v.activation,
+      now - q.days * day,
+      now,
+      prefs,
+      q.category,
+      q.severity,
+    ),
+  ).unread;
+  const items = rows(db, filter, 31, (q.page - 1) * 30);
+  return {
+    source: q.source,
+    observedAtMs: now,
+    items: items.slice(0, 30),
+    unread,
+    page: q.page,
+    nextPage: items.length > 30 && q.page < 10 ? q.page + 1 : null,
+    preferences: prefs,
+  };
+}
+function dateFormatter(zone: string) {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: zone,
+      calendar: "iso8601",
+      numberingSystem: "latn",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+  } catch {
+    return null;
+  }
+}
+function localDate(f: Intl.DateTimeFormat, at: number) {
+  const p = Object.fromEntries(
+    f.formatToParts(at).map(({ type, value }) => [type, value]),
+  );
+  return p["year"] + "-" + p["month"] + "-" + p["day"];
+}
+function localMidnight(f: Intl.DateTimeFormat, label: string) {
+  const approx = Date.parse(label + "T00:00:00Z");
+  let lo = approx - 2 * day,
+    hi = approx + 2 * day;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (localDate(f, mid) < label) lo = mid;
+    else hi = mid;
+  }
+  return hi;
+}
+export function readSourceDigest(
+  db: DatabaseSync,
+  actor: string,
+  source: string,
+  period: "daily" | "weekly",
+): NotificationDigest | null {
+  if (
+    typeof actor !== "string" ||
+    !sourcePattern.test(source) ||
+    (period !== "daily" && period !== "weekly")
+  )
+    return null;
+  const v = visible(db, actor, source);
+  if (!v) return null;
+  const zone = db
+    .prepare("SELECT timeZone FROM installation_settings WHERE id=1")
+    .get()?.timeZone;
+  const timeZone =
+    typeof zone === "string" && dateFormatter(zone) ? zone : "UTC";
+  const format = dateFormatter(timeZone)!;
+  const now = Date.now(),
+    throughLocalDate = localDate(format, now),
+    serial = Date.parse(throughLocalDate + "T00:00:00Z") / day;
+  const start = period === "weekly" ? serial - ((serial + 3) % 7) : serial;
+  const fromLocalDate = new Date(start * day).toISOString().slice(0, 10),
+    from = localMidnight(format, fromLocalDate);
+  const filter = sourceFilter(
+    actor,
+    source,
+    v.activation,
+    from,
+    now,
+    preferences(db, actor, source, v.role),
+  );
+  const { count, unread } = counts(db, filter),
+    items = rows(db, filter, 100);
+  return {
+    source,
+    observedAtMs: now,
+    period,
+    timeZone,
+    fromLocalDate,
+    throughLocalDate,
+    count,
+    unread,
+    items,
+    truncated: count > items.length,
+  };
+}
+function signedInNotificationActor(
+  db: DatabaseSync,
+  actor: string,
+  digest: Uint8Array,
+  now: number,
+) {
+  const row = db
+    .prepare(
+      `SELECT s.created_at_ms AS created,s.last_activity_at_ms AS last,s.absolute_expires_at_ms AS expiry
+    FROM web_sessions s JOIN user_accounts u ON u.id=s.user_id JOIN roles r ON r.key=u.role_key AND r.is_builtin=1
+    JOIN totp_factors f ON f.user_id=u.id AND f.confirmed_at_ms IS NOT NULL
+    WHERE s.token_digest=? AND s.user_id=? AND s.revoked_at_ms IS NULL AND u.is_active=1
+      AND r.key IN ('administrator','user','observer') LIMIT 1`,
+    )
+    .get(digest, actor);
+  return (
+    !!row &&
+    time(row.created) &&
+    time(row.last) &&
+    time(row.expiry) &&
+    row.last >= row.created &&
+    row.last <= now &&
+    row.expiry > now &&
+    row.expiry - row.created <= 30 * day &&
+    now - row.last < day
+  );
+}
+export function markSourceNotificationUnderLease(
+  file: string,
+  actor: string,
+  source: string,
+  eventId: string,
+  digest: Uint8Array,
+) {
+  if (
+    typeof actor !== "string" ||
+    !sourcePattern.test(source) ||
+    !uuid.test(eventId) ||
+    !(digest instanceof Uint8Array) ||
+    digest.length !== 32
+  )
+    return false;
+  const now = Date.now();
+  return write(file, (db) => {
+    if (!signedInNotificationActor(db, actor, digest, now)) return false;
+    const v = visible(db, actor, source);
+    if (!v) return false;
+    const prefs = preferences(db, actor, source, v.role);
+    const row = db
+      .prepare(
+        "SELECT category,observed_at_ms FROM arr_notification_events WHERE id=? AND instance_id=? AND activation_id=?",
+      )
+      .get(eventId, source, v.activation);
+    if (
+      !row ||
+      !time(row.observed_at_ms) ||
+      row.observed_at_ms > now ||
+      (row.category !== "health" && row.category !== "version") ||
+      prefs[row.category] === "none"
+    )
+      return false;
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM arr_notification_reads WHERE user_id=? AND event_id=?",
+        )
+        .get(actor, eventId)
+    )
+      return true;
+    if (
+      Number(
+        db.prepare("SELECT count(*) AS n FROM arr_notification_reads").get()?.n,
+      ) >= maxReads
+    )
+      return false;
+    return (
+      db
+        .prepare("INSERT INTO arr_notification_reads VALUES(?,?,?)")
+        .run(actor, eventId, now).changes === 1
+    );
+  });
+}
+export function setSourceNotificationPreferenceUnderLease(
+  file: string,
+  actor: string,
+  source: string,
+  category: "health" | "version",
+  mode: NotificationMode,
+  digest: Uint8Array,
+) {
+  if (
+    typeof actor !== "string" ||
+    !sourcePattern.test(source) ||
+    !(digest instanceof Uint8Array) ||
+    digest.length !== 32 ||
+    (category !== "health" && category !== "version") ||
+    !modes.includes(mode)
+  )
+    return false;
+  return write(file, (db) => {
+    if (
+      !signedInNotificationActor(db, actor, digest, Date.now()) ||
+      !visible(db, actor, source)
+    )
+      return false;
+    db.prepare(
+      "INSERT INTO arr_notification_preferences VALUES(?,?,?,?) ON CONFLICT(user_id,instance_id,category) DO UPDATE SET mode=excluded.mode",
+    ).run(actor, source, category, mode);
+    return true;
+  });
+}
+export function readGlobalNotificationSummary(
+  db: DatabaseSync,
+  actor: string,
+  now: number,
+) {
+  const filter = {
+    where:
+      "e.instance_id IS NULL AND e.category='system' AND e.observed_at_ms BETWEEN ? AND ?",
+    params: [actor, now - 30 * day, now],
+  };
+  const { count, unread } = counts(db, filter),
+    items = rows(db, filter, 30);
+  return { count, unread, items, truncated: count > items.length };
+}

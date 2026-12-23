@@ -5475,6 +5475,29 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                 latest: null,
                 incidents: [],
                 incidentsTruncated: false,
+                notifications: {
+                  source: id,
+                  observedAtMs: 1800000000000,
+                  unread: 1,
+                  page: 1,
+                  nextPage: null,
+                  preferences: { health: "individual", version: "individual" },
+                  items: [
+                    {
+                      id: "f4f3d87c-72d8-4e8d-a572-af977ead97c1",
+                      source: id,
+                      category: "version",
+                      code: "version-update",
+                      transition: "available",
+                      severity: "info",
+                      observedAtMs: 1800000000000,
+                      candidateVersion: "4.0.21.1",
+                      readAtMs: null,
+                    },
+                  ],
+                },
+                dailyDigest: { count: 1 },
+                weeklyDigest: { count: 1 },
                 versions: {
                   kind: "sonarr",
                   activationVersion: "4.0.20.3014",
@@ -6334,6 +6357,17 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await expect(
       page.getByRole("link", { name: "Versions officielles" }),
     ).toHaveAttribute("href", "https://github.com/Sonarr/Sonarr/releases");
+    await expect(page.getByLabel("Notifications internes")).toContainText(
+      "1 notifications non lues",
+    );
+    await expect(page.getByLabel("Notifications internes")).toContainText(
+      "Mise à jour signalée",
+    );
+    await expect(
+      page
+        .getByLabel("Notifications internes")
+        .getByRole("button", { name: "Marquer lu" }),
+    ).toBeVisible();
 
     await page.getByLabel("Période de supervision").selectOption("365");
     await page.getByRole("button", { name: "Consulter la santé" }).click();
