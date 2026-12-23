@@ -163,15 +163,17 @@ export async function runLocalPreviewServe(
             );
           if (signal?.aborted) return 0;
           const consent = runtime?.pending ?? privateMcpConsent;
-          if (healthEnabled && approval)
-            healthMonitor = startSchedulerLoop(
-              createActiveArrHealthCollector({
-                store: lease,
-                approval,
-                openEnvelope: vault.open,
-              }),
-              60000,
-            );
+          if (healthEnabled && approval) {
+            const collect = createActiveArrHealthCollector({
+              store: lease,
+              approval,
+              openEnvelope: vault.open,
+            });
+            healthMonitor = startSchedulerLoop(async (signal) => {
+              await lease.maintainHealthRollups();
+              if (!signal.aborted) await collect(signal);
+            }, 60000);
+          }
           if (schedulerEnabled && approval) {
             const options = {
               store: lease,

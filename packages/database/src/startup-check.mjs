@@ -432,7 +432,15 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => "denied"),
-      readHealthHistory: (actor, source, days) =>
+      maintainHealthRollups: () =>
+        scope
+          .run(async () => {
+            const { maintainHealthRollupsUnderLease } =
+              await import("./arr-health-rollup-store.js");
+            return maintainHealthRollupsUnderLease(lease.database);
+          })
+          .catch(() => null),
+      readHealthHistory: (actor, source, days, trendPage) =>
         scope
           .run(async () => {
             const { readHealthHistoryUnderLease } =
@@ -442,6 +450,7 @@ export async function acquireStartupDatabase(databasePath) {
               actor,
               source,
               days,
+              trendPage,
             );
           })
           .catch(() => null),

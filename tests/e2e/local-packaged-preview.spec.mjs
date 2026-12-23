@@ -5398,14 +5398,34 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
               result: {
                 source: id,
                 days: input.days,
+                ...(input.days === 30
+                  ? {
+                      windowBasis: "utc-calendar-days",
+                      quantilePrecisionMs: 100,
+                    }
+                  : {}),
                 statistics: {
                   coverageRatio: 0,
                   availableRatio: null,
-                  latency: null,
+                  latency: input.days === 30 ? { p95Ms: 350 } : null,
                 },
                 latest: null,
                 incidents: [],
                 incidentsTruncated: false,
+                trend: {
+                  page: input.trendPage,
+                  total: input.days,
+                  nextPage:
+                    input.days === 365 && input.trendPage === 1 ? 2 : null,
+                  granularity: input.days === 1 ? "hour" : "day",
+                  buckets: [
+                    {
+                      fromMs: 1800000000000,
+                      coverageRatio: 0,
+                      availableRatio: null,
+                    },
+                  ],
+                },
               },
             },
           });
@@ -6207,6 +6227,21 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
         /Les périodes non observées ne sont pas comptées comme disponibles/u,
       ),
     ).toBeVisible();
+    await page.getByLabel("Période de supervision").selectOption("30");
+    await page.getByRole("button", { name: "Consulter la santé" }).click();
+    await expect(page.getByText(/Latence p95 ≈ 350 ms/u)).toBeVisible();
+    await page.getByLabel("Période de supervision").selectOption("365");
+    await page.getByRole("button", { name: "Consulter la santé" }).click();
+    await expect(
+      page.getByRole("button", { name: "Périodes précédentes" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Périodes précédentes" }).click();
+    await expect(
+      page.getByRole("button", { name: "Périodes plus récentes" }),
+    ).toBeVisible();
+    await expect(page.getByLabel("Historique de supervision")).toContainText(
+      "Couverture 0 %",
+    );
     expect(reviews).toEqual([]);
     const wanted = page.locator("details").filter({
       has: page.getByText("Manquants et qualité cible", { exact: true }),
@@ -6565,6 +6600,9 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "test",
       "activate",
       "read",
+      "health-history",
+      "health-history",
+      "health-history",
       "health-history",
       "health-history",
       "journal",

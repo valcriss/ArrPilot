@@ -680,7 +680,36 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
       },
     },
     readPage: async () => null,
-    readHealthHistory: async () => health,
+    readHealthHistory: async (_auth, input) => {
+      if (
+        typeof input === "object" &&
+        input !== null &&
+        "trendPage" in input &&
+        input.trendPage === 1
+      ) {
+        return {
+          ...health,
+          trend: {
+            page: 1,
+            nextPage: null,
+            total: 24,
+            granularity: "hour" as const,
+            buckets: Array.from({ length: 24 }, (_, i) => ({
+              fromMs: observedAtMs - (i + 1) * 3600000,
+              toMs: observedAtMs - i * 3600000,
+              duration: { ...health.statistics.duration, unknown: 3600000 },
+              coverageRatio: 0,
+              availableRatio: null,
+              observedChecks: 0,
+              errorRatio: null,
+              latency: null,
+              quantilePrecisionMs: 0 as const,
+            })),
+          },
+        };
+      }
+      return health;
+    },
     readSchedulerInventory,
   });
   async function post(method: string, params?: unknown) {
@@ -773,6 +802,28 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
         source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
       }),
     ).not.toHaveProperty("result.structuredContent");
+    for (const name of [
+      "get_instance_uptime",
+      "get_instance_performance",
+      "get_active_health_alerts",
+    ]) {
+      expect(await call(name)).toMatchObject({
+        result: {
+          structuredContent: {
+            source,
+            statistics: { coverageRatio: 0, availableRatio: null },
+          },
+        },
+      });
+    }
+    expect(await call("get_supervision_history")).toMatchObject({
+      result: {
+        structuredContent: {
+          source,
+          trend: { page: 1, total: 24, nextPage: null },
+        },
+      },
+    });
     const count = readSchedulerInventory.mock.calls.length;
     expect(
       await call("get_scheduler_status", { source, action: "cancel" }),

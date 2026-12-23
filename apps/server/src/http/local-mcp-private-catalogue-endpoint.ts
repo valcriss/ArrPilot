@@ -739,48 +739,77 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       const health = options.readHealthHistory;
-      if (health)
-        server.registerTool(
-          "get_instance_health",
-          {
-            description:
-              "Consult persisted health observations for one currently authorized active instance (last 1 or 7 days). Includes latest observed status, observation coverage, operational and available ratios excluding maintenance, status-check latency summary and confirmed incidents. Unknown periods are not counted as available. No live native request or configuration change.",
-            inputSchema: privateHealthHistoryInput,
-            outputSchema: privateHealthHistoryOutput,
-            annotations: {
-              readOnlyHint: true,
-              destructiveHint: false,
-              openWorldHint: false,
+      if (health) {
+        const healthTools = [
+          [
+            "get_instance_health",
+            "Consult the latest status, observed availability, latency, coverage and incident summary.",
+          ],
+          [
+            "get_instance_uptime",
+            "Consult observed uptime, downtime and maintenance, not reconstructed host uptime.",
+          ],
+          [
+            "get_instance_performance",
+            "Consult status-check latency and error ratio, never reconstructed from percentiles.",
+          ],
+          [
+            "get_active_health_alerts",
+            "Consult deduplicated active source alerts with severity, first/last observation and explicit stale status. Maintenance and missing evidence never manufacture recovery.",
+          ],
+          [
+            "get_supervision_history",
+            "Read the health summary and paginated UTC hourly/daily trend; defaults to trendPage=1, use nextPage for more.",
+          ],
+        ] as const;
+        for (const [name, description] of healthTools)
+          server.registerTool(
+            name,
+            {
+              description:
+                description +
+                " One currently authorized active instance; last 1 or 7 rolling days or 30 or 365 UTC calendar days including today. Unknown periods are not counted as available. Long periods combine retained daily counts and a detailed tail; median/p95 are explicitly approximate to 100 ms using a histogram. Incident elapsed durations include unobserved gaps and are distinct from measured unavailable time. No live native request or configuration change.",
+              inputSchema: privateHealthHistoryInput,
+              outputSchema: privateHealthHistoryOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
             },
-          },
-          async (input, ctx) => {
-            const signal = AbortSignal.any([
-              AbortSignal.timeout(6000),
-              ctx.mcpReq.signal,
-            ]);
-            let result: unknown = null;
-            try {
-              if (authInfo && !signal.aborted)
-                result = await health(authInfo, input, signal);
-            } catch {
-              /* redact */
-            }
-            const out = privateHealthHistoryOutput.safeParse(result);
-            if (
-              !out.success ||
-              signal.aborted ||
-              !matchesHealthHistory(out.data, input)
-            )
+            async (input, ctx) => {
+              const query =
+                name === "get_supervision_history"
+                  ? { ...input, trendPage: input.trendPage ?? 1 }
+                  : input;
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              let result: unknown = null;
+              try {
+                if (authInfo && !signal.aborted)
+                  result = await health(authInfo, query, signal);
+              } catch {
+                /* redact */
+              }
+              const out = privateHealthHistoryOutput.safeParse(result);
+              if (
+                !out.success ||
+                signal.aborted ||
+                !matchesHealthHistory(out.data, query)
+              )
+                return {
+                  isError: true,
+                  content: [{ type: "text", text: "Source not visible." }],
+                };
               return {
-                isError: true,
-                content: [{ type: "text", text: "Source not visible." }],
+                content: [{ type: "text", text: JSON.stringify(out.data) }],
+                structuredContent: out.data,
               };
-            return {
-              content: [{ type: "text", text: JSON.stringify(out.data) }],
-              structuredContent: out.data,
-            };
-          },
-        );
+            },
+          );
+      }
       const inventory = options.readSchedulerInventory;
       if (inventory) {
         async function readInventory(

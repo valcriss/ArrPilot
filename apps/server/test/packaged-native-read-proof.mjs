@@ -2067,6 +2067,10 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         "get_scheduler_status",
         "get_maintenance_windows",
         "get_instance_health",
+        "get_instance_uptime",
+        "get_instance_performance",
+        "get_supervision_history",
+        "get_active_health_alerts",
       ]) {
         const tool = activeTools.tools.find((t) => t.name === name);
         assert.equal(tool?.annotations?.readOnlyHint, true);
@@ -2499,6 +2503,29 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.notEqual(health.isError, true);
         assert.equal(health.structuredContent.statistics.coverageRatio, 0);
         assert.equal(health.structuredContent.latest, null);
+        const alerts = await activeClient.callTool({
+          name: "get_active_health_alerts",
+          arguments: { source: id },
+        });
+        assert.notEqual(alerts.isError, true);
+        assert.deepEqual(alerts.structuredContent.alerts, []);
+
+        const trend = await activeClient.callTool({
+          name: "get_supervision_history",
+          arguments: { source: id, days: 365 },
+        });
+        assert.notEqual(trend.isError, true);
+        assert.equal(trend.structuredContent.windowBasis, "utc-calendar-days");
+        assert.equal(trend.structuredContent.quantilePrecisionMs, 100);
+        assert.equal(trend.structuredContent.trend.total, 365);
+        assert.equal(trend.structuredContent.trend.nextPage, 2);
+        assert.equal(trend.structuredContent.trend.buckets.length, 31);
+        assert.ok(
+          trend.structuredContent.trend.buckets.every(
+            (b) => b.coverageRatio === 0 && b.availableRatio === null,
+          ),
+        );
+
         assert.equal(sources[kind].hits.length, before);
         const webJournal = await active({ action: "journal", draftId: id });
         assert.equal(webJournal.state, "journal");
@@ -2637,6 +2664,10 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "get_scheduler_status",
           "get_maintenance_windows",
           "get_instance_health",
+          "get_instance_uptime",
+          "get_instance_performance",
+          "get_supervision_history",
+          "get_active_health_alerts",
         ])
           await activeClient.callTool({ name, arguments: { source: id } }).then(
             (result) => assert.equal(result.isError, true),

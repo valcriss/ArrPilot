@@ -1,3 +1,5 @@
+import { disableArrConnectionUnderLease } from "./arr-active-connection.js";
+import { maintainHealthRollupsUnderLease as rollup } from "./arr-health-rollup-store.js";
 import {
   previewRestoreImpact,
   resetRestoredAccess,
@@ -139,6 +141,14 @@ test("persistent health collector uses exact authorized activation and bounded o
       operational: m,
     });
     expect(result.statistics.coverageRatio).toBe((5 * m) / 86400000);
+    expect(result.incidentTotals).toMatchObject({
+      count: 1,
+      open: 0,
+      observedRecoveries: 1,
+      interrupted: 0,
+      elapsedMs: 4 * m,
+      observedUnavailableMs: 3 * m,
+    });
     expect(JSON.stringify(result)).not.toMatch(
       /activationId|actorId|fixture.invalid|envelope/u,
     );
@@ -218,6 +228,7 @@ test("restore preserves observations but quarantines the incident and clears tra
     ).toMatchObject({
       healthIncidentsQuarantined: 1,
       healthTrackersCleared: 1,
+      healthAlertsQuarantined: 1,
     });
     f.advance(m);
     resetRestoredAccess(f.file, f.now);
@@ -227,11 +238,361 @@ test("restore preserves observations but quarantines the incident and clears tra
         .get(),
     ).toMatchObject({ resolution: "restored", closed_at_ms: at + m });
     expect(
+      f.db.prepare("SELECT resolution FROM arr_health_alerts").get()
+        ?.resolution,
+    ).toBe("restored");
+    expect(
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM arr_health_alert_events WHERE kind='interrupted'",
+        )
+        .get()?.n,
+    ).toBe(1);
+    expect(
       f.db.prepare("SELECT count(*) AS n FROM arr_health_trackers").get()?.n,
     ).toBe(0);
     expect(
       f.db.prepare("SELECT count(*) AS n FROM arr_health_observations").get()
         ?.n,
+    ).toBe(1);
+    expect(history(f.file, "admin", f.source, 1)).toBeNull();
+  } finally {
+    f.close();
+  }
+});
+
+test("closed-hour contributions persist exactly once, old detailed data cannot be purged before rollup and daily data survives hourly retention", () => {
+  const f = fixture(),
+    hour = 3600000,
+    day = 86400000;
+  try {
+    const b = bind(f.file, f.source)!;
+    f.advance(hour - 30000);
+    expect(
+      record(f.file, b, {
+        state: "operational",
+        observedAtMs: f.now(),
+        latencyMs: 190,
+      }),
+    ).toBe("recorded");
+    f.advance(40000);
+    expect(
+      record(f.file, b, {
+        state: "unavailable",
+        observedAtMs: f.now(),
+        latencyMs: 900,
+      }),
+    ).toBe("recorded");
+    f.advance(8 * day);
+    expect(rollup(f.file, 1)).toMatchObject({
+      hoursFinalized: 1,
+      rawDeleted: 0,
+    });
+    expect(
+      f.db.prepare("SELECT count(*) AS n FROM arr_health_observations").get()
+        ?.n,
+    ).toBe(2);
+    expect(rollup(f.file, 1)).toMatchObject({
+      hoursFinalized: 1,
+      rawDeleted: 2,
+    });
+    const result = history(f.file, "admin", f.source, 30)!;
+    expect(result).toMatchObject({
+      days: 30,
+      windowBasis: "utc-calendar-days",
+      quantilePrecisionMs: 100,
+      statistics: {
+        duration: { operational: 40000, unavailable: 60000 },
+        observedChecks: 2,
+        errorRatio: 0.5,
+        latency: { count: 2, minMs: 190, maxMs: 900, meanMs: 545 },
+      },
+      latest: null,
+    });
+    expect(result.statistics.coverageRatio).toBe(
+      100000 / (result.statistics.toMs - result.statistics.fromMs),
+    );
+    expect(rollup(f.file)).toMatchObject({ hoursFinalized: 0, rawDeleted: 0 });
+    expect(history(f.file, "admin", f.source, 30)?.statistics).toEqual(
+      result.statistics,
+    );
+    f.advance(95 * day);
+    expect(rollup(f.file)).toMatchObject({
+      hoursFinalized: 0,
+      hoursDeleted: 2,
+    });
+    expect(
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM arr_health_rollups WHERE period='day'",
+        )
+        .get()?.n,
+    ).toBe(1);
+    expect(history(f.file, "admin", f.source, 365)?.statistics).toMatchObject({
+      duration: { operational: 40000, unavailable: 60000 },
+      observedChecks: 2,
+    });
+    expect(history(f.file, "admin", f.source, 30)?.statistics).toMatchObject({
+      coverageRatio: 0,
+      availableRatio: null,
+    });
+    f.advance(730 * day);
+    expect(rollup(f.file)).toMatchObject({ daysDeleted: 1 });
+  } finally {
+    f.close();
+  }
+});
+test("maintenance after restart cannot materialize an incomplete or future hour; unknown gaps are not filled", () => {
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    expect(
+      record(f.file, b, {
+        state: "operational",
+        observedAtMs: f.now(),
+        latencyMs: 200,
+      }),
+    ).toBe("recorded");
+    expect(rollup(f.file)).toMatchObject({ hoursFinalized: 0 });
+    f.advance(3600000);
+    expect(rollup(f.file)).toMatchObject({ hoursFinalized: 0 });
+    f.advance(60000);
+    expect(rollup(f.file)).toMatchObject({ hoursFinalized: 1 });
+    f.advance(10 * 86400000);
+    expect(rollup(f.file)).toMatchObject({ hoursFinalized: 0, rawDeleted: 1 });
+    const r = history(f.file, "observer", f.source, 30)!;
+    expect(r.statistics.duration.operational).toBe(60000);
+    expect(r.statistics.duration.unknown).toBe(
+      r.statistics.toMs - r.statistics.fromMs - 60000,
+    );
+    f.db
+      .prepare("DELETE FROM arr_instance_grants WHERE user_id='observer'")
+      .run();
+    expect(history(f.file, "observer", f.source, 30)).toBeNull();
+  } finally {
+    f.close();
+  }
+});
+
+test("trend pages cover the chosen UTC interval exactly with unknown gaps and no hidden rows", () => {
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    expect(
+      record(f.file, b, {
+        state: "operational",
+        observedAtMs: f.now(),
+        latencyMs: 190,
+      }),
+    ).toBe("recorded");
+    f.advance(8 * 86400000);
+    rollup(f.file);
+    const long = history(f.file, "admin", f.source, 365, 1)!;
+    expect(long.trend).toMatchObject({
+      page: 1,
+      total: 365,
+      nextPage: 2,
+      granularity: "day",
+    });
+    expect(long.trend?.buckets).toHaveLength(31);
+    expect(long.trend?.buckets[0]?.toMs).toBe(f.now());
+    const measured = long.trend?.buckets.find((b) => b.observedChecks > 0);
+    expect(measured).toMatchObject({
+      quantilePrecisionMs: 100,
+      duration: { operational: 60000 },
+      latency: { count: 1, minMs: 190, maxMs: 190 },
+    });
+    expect(
+      long.trend?.buckets.some(
+        (b) => b.coverageRatio === 0 && b.availableRatio === null,
+      ),
+    ).toBe(true);
+    const last = history(f.file, "admin", f.source, 365, 12)!;
+    expect(last.trend).toMatchObject({ page: 12, total: 365, nextPage: null });
+    expect(last.trend?.buckets).toHaveLength(24);
+    expect(history(f.file, "admin", f.source, 365, 13)).toBeNull();
+    expect(
+      history(f.file, "observer", f.source, 1, 1)?.trend?.granularity,
+    ).toBe("hour");
+    expect(history(f.file, "observer", f.source, 1, 2)).toBeNull();
+  } finally {
+    f.close();
+  }
+});
+
+test("detailed observation cap applies backpressure instead of silently dropping unrolled evidence", () => {
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    f.db
+      .prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<10800)
+      INSERT INTO arr_health_observations(instance_id,activation_id,observed_at_ms,slot,state,latency_ms)
+      SELECT ?,?,?-i*60000,(?-i*60000)/60000,'operational',100 FROM n`,
+      )
+      .run(f.source, f.activation, f.now(), f.now());
+    expect(
+      record(f.file, b, {
+        state: "operational",
+        observedAtMs: f.now(),
+        latencyMs: 100,
+      }),
+    ).toBe("denied");
+    expect(
+      f.db.prepare("SELECT count(*) AS n FROM arr_health_observations").get()
+        ?.n,
+    ).toBe(10800);
+    expect(rollup(f.file)?.hoursFinalized).toBe(32);
+    expect(
+      Number(
+        f.db.prepare("SELECT count(*) AS n FROM arr_health_observations").get()
+          ?.n,
+      ),
+    ).toBeLessThan(10800);
+    expect(
+      record(f.file, b, {
+        state: "operational",
+        observedAtMs: f.now(),
+        latencyMs: 100,
+      }),
+    ).toBe("recorded");
+  } finally {
+    f.close();
+  }
+});
+
+test("active health alert events deduplicate, require known evidence for recovery, and preserve maintenance and unknown gaps", () => {
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    const warning = {
+      nativeHealth: "critical" as const,
+      storage: "warning" as const,
+      latency: "warning" as const,
+    };
+    const unknown = {
+      nativeHealth: "unknown" as const,
+      storage: "unknown" as const,
+      latency: "unknown" as const,
+    };
+    const normal = {
+      nativeHealth: "normal" as const,
+      storage: "normal" as const,
+      latency: "normal" as const,
+    };
+    const sample = (
+      state: "degraded" | "operational" | "unknown",
+      alertEvidence: typeof warning | typeof unknown | typeof normal,
+    ) =>
+      record(f.file, b, {
+        state,
+        alertEvidence,
+        observedAtMs: f.now(),
+        latencyMs: 2200,
+      });
+    expect(sample("degraded", warning)).toBe("recorded");
+    const alerts = history(f.file, "observer", f.source, 1)?.alerts;
+    expect(alerts?.map((a) => a.code).sort()).toEqual([
+      "latency-warning",
+      "native-health-error",
+      "storage-warning",
+    ]);
+    f.advance(m);
+    expect(sample("degraded", warning)).toBe("recorded");
+    expect(
+      history(f.file, "observer", f.source, 1)?.alerts?.map((a) => a.id),
+    ).toEqual(alerts?.map((a) => a.id));
+    expect(
+      f.db.prepare("SELECT count(*) AS n FROM arr_health_alert_events").get()
+        ?.n,
+    ).toBe(3);
+    f.advance(3 * m);
+    expect(sample("unknown", unknown)).toBe("recorded");
+    expect(
+      history(f.file, "observer", f.source, 1)?.alerts?.every((a) => a.stale),
+    ).toBe(true);
+    f.advance(m);
+    f.db
+      .prepare(
+        "INSERT INTO arr_scheduler_maintenance_windows(id,instance_id,creator_id,created_at_ms,starts_at_ms,duration_ms,repeat_ms,ends_at_ms) VALUES(?,?,?,?,?,?,?,?)",
+      )
+      .run(
+        randomUUID(),
+        f.source,
+        "admin",
+        f.now() - 1,
+        f.now(),
+        m,
+        0,
+        f.now() + m,
+      );
+    expect(sample("operational", normal)).toBe("recorded");
+    expect(history(f.file, "observer", f.source, 1)?.alerts).toHaveLength(3);
+    f.advance(m);
+    expect(sample("operational", normal)).toBe("recorded");
+    expect(history(f.file, "observer", f.source, 1)?.alerts).toEqual([]);
+    expect(
+      f.db.prepare("SELECT count(*) AS n FROM arr_health_alert_events").get()
+        ?.n,
+    ).toBe(6);
+    f.advance(m);
+    expect(sample("degraded", warning)).toBe("recorded");
+    expect(
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM arr_health_alert_events WHERE kind='opened'",
+        )
+        .get()?.n,
+    ).toBe(6);
+    f.db
+      .prepare("DELETE FROM arr_instance_grants WHERE user_id='observer'")
+      .run();
+    expect(history(f.file, "observer", f.source, 1)).toBeNull();
+  } finally {
+    f.close();
+  }
+});
+
+test("explicit source disable terminates incident and alert evidence without claiming recovery", () => {
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    expect(
+      record(f.file, b, {
+        state: "auth-rejected",
+        observedAtMs: f.now(),
+        latencyMs: 20,
+      }),
+    ).toBe("recorded");
+    f.advance(m);
+    const token = Buffer.alloc(32, 7);
+    f.db
+      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .run(
+        randomUUID(),
+        "admin",
+        token,
+        f.now() - 1000,
+        f.now() - 100,
+        f.now() + 60000,
+      );
+    expect(
+      disableArrConnectionUnderLease(f.file, "admin", f.source, token),
+    ).toBe(true);
+    expect(
+      f.db.prepare("SELECT resolution FROM arr_health_incidents").get()
+        ?.resolution,
+    ).toBe("activation-ended");
+    expect(
+      f.db.prepare("SELECT resolution FROM arr_health_alerts").get()
+        ?.resolution,
+    ).toBe("activation-ended");
+    expect(
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM arr_health_alert_events WHERE kind='interrupted'",
+        )
+        .get()?.n,
     ).toBe(1);
     expect(history(f.file, "admin", f.source, 1)).toBeNull();
   } finally {

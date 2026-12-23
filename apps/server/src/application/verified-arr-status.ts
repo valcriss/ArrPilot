@@ -400,9 +400,11 @@ export function projectSupervisionHealth(bytes: Uint8Array) {
         JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
       );
     return {
-      state: rows.some((r) => r.type === "warning" || r.type === "error")
-        ? "degraded"
-        : "normal",
+      state: rows.some((r) => r.type === "error")
+        ? "critical"
+        : rows.some((r) => r.type === "warning")
+          ? "warning"
+          : "normal",
     } as const;
   } catch {
     return { state: "unavailable" } as const;
@@ -425,9 +427,11 @@ export function projectSupervisionStorage(bytes: Uint8Array) {
     if (rows.some((r) => r.freeSpace > r.totalSpace))
       return { state: "unavailable" } as const;
     return {
-      state: rows.some((r) => r.freeSpace / r.totalSpace < 0.1)
-        ? "degraded"
-        : "normal",
+      state: rows.some((r) => r.freeSpace / r.totalSpace < 0.05)
+        ? "critical"
+        : rows.some((r) => r.freeSpace / r.totalSpace < 0.1)
+          ? "warning"
+          : "normal",
     } as const;
   } catch {
     return { state: "unavailable" } as const;

@@ -1174,3 +1174,49 @@ La vue Web « Supervision observée » et `get_instance_health` consultent
 les mêmes observations persistées, sans interroger Arr au moment de la
 lecture. Les droits courants sont revérifiés ; aucune donnée brute du
 fournisseur, clé ou URL ne quitte le canal de collecte.
+
+### Agrégats longue durée
+
+La maintenance SQLite finalise au plus 32 heures UTC closes par cycle
+(avec une minute de marge après leur fin). Chaque contribution horaire
+est insérée une seule fois et additionnée atomiquement au jour UTC
+correspondant. Une mesure à cheval sur deux heures est découpée aux
+frontières ; le nombre de contrôles et les latences ne sont comptés
+qu'à son instant réel. Les heures/jours manquants demeurent inconnus.
+Les mesures détaillées de plus de sept jours ne sont supprimées
+qu'après persistance de toutes leurs contributions : en cas de retard
+du traitement on conserve temporairement la preuve au lieu de la perdre.
+Un plafond de protection (10 800 mesures par activation et 200 000 au
+total) suspend la collecte si le traitement des preuves ne peut plus
+suivre ; les nouveaux créneaux restent alors inconnus jusqu’à reprise.
+Les heures sont conservées 90 jours et les jours 24 mois calendaires.
+Aucun agrégat n'est inventé pour le passé antérieur à la collecte.
+
+En plus des 24 h et 7 jours glissants, la vue Web et les outils MCP
+consultent 30 ou 365 jours calendaires UTC (jour courant inclus). Ils
+combinent les jours persistés et la tranche détaillée récente sans
+chevauchement. Moyenne, min/max, effectifs et couverture sont exacts pour
+les preuves retenues. Médiane/p95 longue durée sont explicitement
+approximatives par histogramme de pas 100 ms ; les percentiles ne sont
+jamais moyennés. Les durées d'incident écoulées (y compris les éventuels
+trous d'observation) restent distinctes de la durée d'indisponibilité
+observée. Les outils `get_instance_uptime`, `get_instance_performance`
+et `get_supervision_history` sont des vues de ce même instantané autorisé,
+le dernier proposant les heures/jours par pages de 31, de la plus récente
+à la plus ancienne. Une période inconnue n'est jamais disponible par défaut.
+
+### Alertes internes de supervision
+
+Les incidents de connexion confirmés et les signaux natifs observés
+(avertissement/erreur santé Arr, stockage sous 10 % ou 5 %, latence du
+contrôle de statut supérieure à 2 s) ouvrent des alertes persistées,
+dédoublonnées par code et activation. Une répétition actualise la dernière
+preuve sans créer un nouvel événement. Un changement de sévérité vérifié,
+un rétablissement observé ou l'interruption explicite de l'activation
+clôturent l'alerte avec le motif exact. Maintenance et preuve inconnue ne
+fabriquent pas de rétablissement. Les alertes actives de la source autorisée
+sont visibles dans le Web et `get_active_health_alerts`, avec indication
+de preuve ancienne. Le serveur ne transmet aucun message externe par ce
+parcours ; le journal interne préserve les transitions, pas les messages
+bruts du fournisseur. Les alertes clôturées et leurs événements sont purgés
+après 366 jours.

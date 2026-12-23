@@ -123,7 +123,10 @@ export const activeArrInput = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("health-history"),
     draftId,
-    days: z.union([z.literal(1), z.literal(7)]).default(1),
+    days: z
+      .union([z.literal(1), z.literal(7), z.literal(30), z.literal(365)])
+      .default(1),
+    trendPage: z.int().min(1).max(13).optional(),
   }),
   z.strictObject({
     action: z.literal("command-status"),
@@ -503,7 +506,13 @@ export function createActiveArrConnections(
     if (input.action === "health-history") {
       const value = await healthHistory(
         actor,
-        { source: input.draftId, days: input.days },
+        {
+          source: input.draftId,
+          days: input.days,
+          ...(input.trendPage !== undefined
+            ? { trendPage: input.trendPage }
+            : {}),
+        },
         permission,
       );
       return value
