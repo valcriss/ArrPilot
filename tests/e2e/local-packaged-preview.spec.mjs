@@ -4611,7 +4611,7 @@ test("private interactive release search is explicit and pages reuse the scoped 
   }
 });
 
-test("the opt-in active-source UI requires a test and an explicit activation, then exposes only read and disable", async ({
+test("the opt-in active-source UI requires a test and an explicit activation, then exposes read, journal and disable", async ({
   page,
 }) => {
   const child = spawn(
@@ -4696,7 +4696,36 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                     kind: "sonarr",
                     library: { series: [{ title: "Série de recette" }] },
                   }
-                : { state: active ? "activated" : "disabled" };
+                : input.action === "journal"
+                  ? {
+                      state: "journal",
+                      receipts: [
+                        {
+                          createdAt: "2026-12-22T00:00:00.000Z",
+                          target: {
+                            kind: "episode",
+                            seriesId: 2,
+                            seasonNumber: 1,
+                            episodeNumber: 3,
+                          },
+                          state: "accepted",
+                          operation: "targeted-search",
+                          channel: "mcp",
+                          operationId: "12345678-1234-4234-8234-123456789abc",
+                          nativeCommandId: 9,
+                          events: [
+                            {
+                              observedAt: "2026-12-22T00:00:00.000Z",
+                              state: "accepted",
+                              origin: "adapter",
+                              reason: "adapter-accepted",
+                            },
+                          ],
+                        },
+                      ],
+                      next: null,
+                    }
+                  : { state: active ? "activated" : "disabled" };
         await route.fulfill({ json: response });
       },
     );
@@ -4722,6 +4751,23 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       page.getByText("Lecture vérifiée : 1 médias. Série de recette"),
     ).toBeVisible();
     await page
+      .getByRole("button", { name: "Consulter le journal des commandes" })
+      .click();
+    await expect(
+      page.getByText(
+        "État des commandes uniquement : transfert et fichier non vérifiés.",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/Série 2 S1 E3.*Acceptée par Arr/u),
+    ).toBeVisible();
+    await page.getByText("Détails et preuves du journal").click();
+    await expect(
+      page.getByText(
+        "Référence : 12345678-1234-4234-8234-123456789abc · Commande Arr : 9",
+      ),
+    ).toBeVisible();
+    await page
       .getByRole("button", { name: "Désactiver (retour au brouillon)" })
       .click();
     await expect(testButton).toBeVisible();
@@ -4730,6 +4776,7 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "test",
       "activate",
       "read",
+      "journal",
       "disable",
     ]);
   } finally {

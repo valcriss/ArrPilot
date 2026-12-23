@@ -1,4 +1,9 @@
 import {
+  privateCommandJournalInput,
+  privateCommandJournalOutput,
+  matchesCommandJournal,
+} from "../application/private-command-journal.js";
+import {
   privateReleaseSearchInput,
   privateReleasePageOutput,
   matchesPrivateReleasePage,
@@ -70,6 +75,7 @@ type ReadMixedCatalogue = PrivateCatalogue["readMixedCatalogue"];
 type ReadWorkCatalogue = PrivateCatalogue["readWorkCatalogue"];
 type ReadQueuePair = PrivateCatalogue["readQueuePair"];
 type ReadHistory = PrivateCatalogue["readHistory"];
+type ReadCommandJournal = PrivateCatalogue["readCommandJournal"];
 type ReadMediaEvidence = PrivateCatalogue["readMediaEvidence"];
 type ReadReleases = PrivateCatalogue["readReleases"];
 type ReadQueue = PrivateCatalogue["readQueue"];
@@ -184,6 +190,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readDestination?: ReadDestination;
   readQueue?: ReadQueue;
   readHistory?: ReadHistory;
+  readCommandJournal?: ReadCommandJournal;
   readMediaEvidence?: ReadMediaEvidence;
   readReleases?: ReadReleases;
   readQueuePair?: ReadQueuePair;
@@ -491,6 +498,49 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 input.secondPage,
                 input.filters,
               )
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
+        );
+      const journal = options.readCommandJournal;
+      if (journal)
+        server.registerTool(
+          "read_local_arr_command_journal",
+          {
+            description:
+              "Read one page of your own recorded ArrPilot command receipts for an explicitly authorized active source. Only journal states; accepted does not prove a download or a file. No Arr contact, dispatch, retry or other mutation. Use the returned next cursor for the following page.",
+            inputSchema: privateCommandJournalInput,
+            outputSchema: privateCommandJournalOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: Awaited<ReturnType<ReadCommandJournal>> = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await journal(authInfo, input, signal);
+            } catch {
+              /* no details */
+            }
+            const output = privateCommandJournalOutput.safeParse(result);
+            if (
+              !output.success ||
+              signal.aborted ||
+              !matchesCommandJournal(output.data, input)
             )
               return {
                 isError: true,

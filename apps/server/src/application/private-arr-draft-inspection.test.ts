@@ -4186,3 +4186,68 @@ test("concurrent confirmation of one reference is admitted once, and expiry duri
     vi.useRealTimers();
   }
 });
+
+test("MCP command journal is scoped by current consent and performs no Arr requests", async () => {
+  const f = fixture("radarr");
+  const auth = {
+    token: "mock",
+    clientId: "test-client",
+    scopes: ["library:read"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    resource: new URL("http://127.0.0.1:8081/mcp"),
+    extra: { accountId: "admin", consentId: "journal-only" },
+  };
+  const journal = vi.fn(async () => ({
+    state: "listed" as const,
+    receipts: [],
+    next: null,
+  }));
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    f.options,
+    [draftId],
+    async () => auth,
+    false,
+    journal,
+  );
+  try {
+    expect(
+      await catalogue.readPage.readCommandJournal(
+        auth,
+        { source: draftId },
+        f.permission.signal,
+      ),
+    ).toBeNull();
+    expect(journal).not.toHaveBeenCalled();
+    expect(
+      await catalogue.consent.activate({
+        id: "journal-only",
+        clientId: auth.clientId,
+        accountId: "admin",
+        sources: [draftId],
+        stillSignedIn: async () => true,
+      }),
+    ).toBe(true);
+    expect(
+      await catalogue.readPage.readCommandJournal(
+        auth,
+        { source: draftId },
+        f.permission.signal,
+      ),
+    ).toEqual({ state: "listed", receipts: [], next: null });
+    expect(journal).toHaveBeenCalledTimes(1);
+    expect(
+      catalogue.consent.revokeSource("admin", "journal-only", draftId),
+    ).toBe(true);
+    expect(
+      await catalogue.readPage.readCommandJournal(
+        auth,
+        { source: draftId },
+        f.permission.signal,
+      ),
+    ).toBeNull();
+    expect(journal).toHaveBeenCalledTimes(1);
+    expect(f.paths).toEqual([]);
+  } finally {
+    catalogue.consent.close();
+  }
+});

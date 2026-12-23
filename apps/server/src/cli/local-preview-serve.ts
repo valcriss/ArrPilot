@@ -138,6 +138,7 @@ export async function runLocalPreviewServe(
                 openEnvelope: vault.open,
               },
               webOrigin,
+              activeSources,
             );
           if (signal?.aborted) return 0;
           const consent = runtime?.pending ?? privateMcpConsent;

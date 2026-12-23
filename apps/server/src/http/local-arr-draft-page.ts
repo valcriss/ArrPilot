@@ -6054,11 +6054,11 @@ function makePrivateReadGroup() {
 }
 let mixedAgenda;
 let mixedQueue;
-async function activeSourceRequest(action, draftId, proof) {
+async function activeSourceRequest(action, draftId, proof, after) {
   const request = await fetch("${activeArrConnectionsPath}", {
     method: "POST",
     headers: {"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},
-    body: JSON.stringify({action,...(draftId ? {draftId} : {}),...(proof ? {proof} : {})}),
+    body: JSON.stringify({action,...(draftId ? {draftId} : {}),...(proof ? {proof} : {}),...(after ? {after} : {})}),
   });
   if (!request.ok) throw new Error("unavailable");
   return request.json();
@@ -6118,6 +6118,37 @@ async function renderActiveSources() {
       } catch {output.textContent="Lecture indisponible.";}
       finally {button.disabled=false;}
     });
+    const journal=document.createElement("button"),journalNext=document.createElement("button"),journalRows=document.createElement("ol"),journalStatus=document.createElement("p");
+    journal.type=journalNext.type="button";
+    journal.textContent="Consulter le journal des commandes";
+    journalNext.textContent="Page suivante";journalNext.hidden=true;
+    journalStatus.setAttribute("role","status");
+    let next=null;
+    async function showJournal(after) {
+      journal.disabled=journalNext.disabled=true;journalNext.hidden=true;next=null;
+      journalRows.replaceChildren();journalStatus.textContent="Lecture du journal…";
+      try {
+        const response=await activeSourceRequest("journal",item.id,undefined,after);
+        if(response.state!=="journal"){journalStatus.textContent="Journal indisponible ou autorisation retirée.";return;}
+        journalStatus.textContent=response.receipts.length===0?"Aucune commande enregistrée.":"État des commandes uniquement : transfert et fichier non vérifiés.";
+        const labels={"reserved":"Réservée","dispatching":"En cours d’envoi","accepted":"Acceptée par Arr","rejected":"Rejetée","outcome-unknown":"Résultat inconnu","cancelled-before-dispatch":"Annulée avant envoi"};
+        for(const receipt of response.receipts){
+          const li=document.createElement("li"),target=receipt.target;
+          const media=target.kind==="film"?"Film "+target.movieId:"Série "+target.seriesId+" S"+target.seasonNumber+" E"+target.episodeNumber;
+          const summaryLine=document.createElement("p");
+          summaryLine.textContent=new Date(receipt.createdAt).toLocaleString("fr-FR")+" · "+media+" · "+labels[receipt.state]+" · "+(receipt.operation==="release-grab"?"Sélection de release":"Recherche ciblée")+" · "+(receipt.channel==="web"?"Web":"MCP");
+          const details=document.createElement("details"),summary=document.createElement("summary"),identity=document.createElement("p"),events=document.createElement("ol");
+          summary.textContent="Détails et preuves du journal";
+          identity.textContent="Référence : "+receipt.operationId+(receipt.nativeCommandId===null?"":" · Commande Arr : "+receipt.nativeCommandId);
+          for(const event of receipt.events){const line=document.createElement("li");line.textContent=new Date(event.observedAt).toLocaleString("fr-FR")+" · "+labels[event.state]+" · "+event.origin+" · "+event.reason;events.append(line);}
+          details.append(summary,identity,events);li.append(summaryLine,details);journalRows.append(li);
+        }
+        next=response.next;journalNext.hidden=next===null;
+      } catch {journalStatus.textContent="Journal indisponible.";}
+      finally {journal.disabled=journalNext.disabled=false;}
+    }
+    journal.addEventListener("click",()=>showJournal(undefined));
+    journalNext.addEventListener("click",()=>{if(next) return showJournal(next);});
     const disable=document.createElement("button");
     disable.type="button";disable.textContent="Désactiver (retour au brouillon)";
     disable.addEventListener("click",async()=>{
@@ -6129,7 +6160,7 @@ async function renderActiveSources() {
       } catch {output.textContent="Désactivation non confirmée.";}
       finally {button.disabled=false;disable.disabled=false;}
     });
-    row.append(label,button,disable,output);rows.append(row);
+    row.append(label,button,disable,output,journal,journalStatus,journalRows,journalNext);rows.append(row);
   }
   if(result.truncated){const notice=document.createElement("li");notice.textContent="Les 100 premières sources actives sont affichées.";rows.append(notice);}
 }
