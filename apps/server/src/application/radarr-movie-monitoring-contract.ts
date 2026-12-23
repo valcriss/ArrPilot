@@ -43,6 +43,7 @@ export const movieMonitoringIntent = movieMonitoringTarget.extend({
   operationId: uuid,
   activationId: uuid,
   writeEpoch: uuid,
+  revision: digest,
   monitored: z.boolean(),
   evidenceDigest: digest,
   channel: z.enum(["web", "mcp"]),
@@ -145,6 +146,7 @@ export function bindMovieMonitoringEvidence(
       i.source,
       i.activationId,
       i.writeEpoch,
+      i.revision,
       i.tmdbId,
       i.nativeMovieId,
       v.monitored,
@@ -227,6 +229,49 @@ export function matchesMovieMonitoringObservation(
   );
 }
 
+export function movieMonitoringObservationDigest(raw: unknown) {
+  const e = movieMonitoringEvidence.safeParse(raw);
+  if (!e.success) return null;
+  const v = e.data;
+  return sha([
+    v.source,
+    v.tmdbId,
+    v.nativeMovieId,
+    v.monitored,
+    v.configurationDigest,
+  ]);
+}
+export function expectedMovieMonitoringObservation(
+  intent: unknown,
+  before: unknown,
+) {
+  const i = movieMonitoringIntent.safeParse(intent);
+  const b = bindMovieMonitoringEvidence(intent, before);
+  if (
+    !i.success ||
+    !b ||
+    b.hash !== i.data.evidenceDigest ||
+    b.evidence.monitored === i.data.monitored
+  )
+    return null;
+  const observationDigest = movieMonitoringObservationDigest({
+    ...b.evidence,
+    monitored: i.data.monitored,
+  });
+  return observationDigest
+    ? { observationDigest, beforeMonitored: b.evidence.monitored }
+    : null;
+}
+export function matchesMovieMonitoringDigest(
+  expected: unknown,
+  observation: unknown,
+) {
+  return (
+    typeof expected === "string" &&
+    digest.safeParse(expected).success &&
+    movieMonitoringObservationDigest(observation) === expected
+  );
+}
 /** Radarr monitoring of a collection is not future-only. Its bulk update
  * enqueues a refresh and can register all missing eligible known titles,
  * searching too if SearchOnAdd is configured. Do not silently substitute

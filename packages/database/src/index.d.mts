@@ -9,6 +9,7 @@ export {
   type ArrDraftList,
   type ActiveArrWriteBinding,
   type EpisodeMonitoringReceipt,
+  type MovieMonitoringReceipt,
   type TargetedSearchAccess,
   type StartupDatabaseCheck,
   type WebSessionSnapshot,

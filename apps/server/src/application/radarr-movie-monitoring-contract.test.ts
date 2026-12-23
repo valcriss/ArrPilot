@@ -19,6 +19,7 @@ const base = {
   operationId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
   activationId: "11111111-2222-4333-8444-555555555555",
   writeEpoch: "66666666-7777-4888-8999-aaaaaaaaaaaa",
+  revision: "a".repeat(64),
   monitored: true,
   evidenceDigest: "0".repeat(64),
   channel: "mcp" as const,

@@ -4,6 +4,11 @@ import {
   runEpisodeMonitoringLedgerUnderLease,
 } from "./arr-episode-monitoring-ledger.mjs";
 import {
+  quarantineMovieMonitoringUnderLease,
+  captureMovieMonitoringRequest,
+  runMovieMonitoringLedgerUnderLease,
+} from "./arr-movie-monitoring-ledger.mjs";
+import {
   quarantineSeriesAdditionsUnderLease,
   captureSeriesAdditionRequest,
   runSeriesAdditionLedgerUnderLease,
@@ -66,6 +71,7 @@ export async function acquireStartupDatabase(databasePath) {
       quarantineMovieAdditionsUnderLease(lease.database);
       quarantineSeriesAdditionsUnderLease(lease.database);
       quarantineEpisodeMonitoringUnderLease(lease.database);
+      quarantineMovieMonitoringUnderLease(lease.database);
       const { recoverNotificationDeliveriesUnderLease } =
         await import("./local-notification-delivery.js");
       recoverNotificationDeliveriesUnderLease(lease.database);
@@ -664,6 +670,103 @@ export async function acquireStartupDatabase(databasePath) {
             const { readActiveEpisodeMonitoringMaterialUnderLease } =
               await import("./arr-active-connection.js");
             return readActiveEpisodeMonitoringMaterialUnderLease(
+              lease.database,
+              actor,
+              id,
+              url,
+              address,
+              key,
+              session,
+              open,
+              revision,
+              activationId,
+              writeEpoch,
+            );
+          })
+          .catch(() => null)
+          .finally(() => {
+            key.fill(0);
+            session.fill(0);
+          });
+      },
+      readActiveMovieMonitoringBinding: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        sessionDigest,
+        open,
+      ) => {
+        if (
+          typeof actor !== "string" ||
+          typeof id !== "string" ||
+          typeof url !== "string" ||
+          typeof address !== "string" ||
+          !(keyDigest instanceof Uint8Array) ||
+          keyDigest.byteLength !== 32 ||
+          !(sessionDigest instanceof Uint8Array) ||
+          sessionDigest.byteLength !== 32 ||
+          typeof open !== "function"
+        )
+          return Promise.resolve(null);
+        const key = new Uint8Array(keyDigest),
+          session = new Uint8Array(sessionDigest);
+        return scope
+          .run(async () => {
+            const { readActiveMovieMonitoringMaterialUnderLease } =
+              await import("./arr-active-connection.js");
+            return readActiveMovieMonitoringMaterialUnderLease(
+              lease.database,
+              actor,
+              id,
+              url,
+              address,
+              key,
+              session,
+              open,
+            );
+          })
+          .catch(() => null)
+          .finally(() => {
+            key.fill(0);
+            session.fill(0);
+          });
+      },
+      readActiveMovieMonitoringKey: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        sessionDigest,
+        open,
+        revision,
+        activationId,
+        writeEpoch,
+      ) => {
+        if (
+          typeof actor !== "string" ||
+          typeof id !== "string" ||
+          typeof url !== "string" ||
+          typeof address !== "string" ||
+          !(keyDigest instanceof Uint8Array) ||
+          keyDigest.byteLength !== 32 ||
+          !(sessionDigest instanceof Uint8Array) ||
+          sessionDigest.byteLength !== 32 ||
+          typeof open !== "function" ||
+          typeof revision !== "string" ||
+          typeof activationId !== "string" ||
+          typeof writeEpoch !== "string"
+        )
+          return Promise.resolve(null);
+        const key = new Uint8Array(keyDigest),
+          session = new Uint8Array(sessionDigest);
+        return scope
+          .run(async () => {
+            const { readActiveMovieMonitoringMaterialUnderLease } =
+              await import("./arr-active-connection.js");
+            return readActiveMovieMonitoringMaterialUnderLease(
               lease.database,
               actor,
               id,
@@ -1469,6 +1572,21 @@ export async function acquireStartupDatabase(databasePath) {
         return scope
           .run(() =>
             runEpisodeMonitoringLedgerUnderLease(lease.database, request),
+          )
+          .catch(() => ({ state: "unavailable" }))
+          .finally(() => request.token.fill(0));
+      },
+      runArrMovieMonitoringLedger: (actor, action, value, token) => {
+        const request = captureMovieMonitoringRequest(
+          actor,
+          action,
+          value,
+          token,
+        );
+        if (!request) return Promise.resolve({ state: "invalid" });
+        return scope
+          .run(() =>
+            runMovieMonitoringLedgerUnderLease(lease.database, request),
           )
           .catch(() => ({ state: "unavailable" }))
           .finally(() => request.token.fill(0));

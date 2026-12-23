@@ -1,0 +1,154 @@
+import { z } from "zod";
+import {
+  movieMonitoringInspectQuery,
+  movieMonitoringPrepareQuery,
+  movieMonitoringConfirmQuery,
+  movieMonitoringReceiptQuery,
+} from "./active-movie-monitoring-execution.js";
+const source = movieMonitoringInspectQuery.shape.source;
+const id = z.int().positive().max(2147483647);
+const identity = { source, tmdbId: id, nativeMovieId: id };
+const title = z.string().min(1).max(200);
+const year = z.int().min(1800).max(9999).nullable();
+const denied = z.strictObject({ state: z.literal("not-submitted") });
+const noSearch = z.literal(false);
+export const movieMonitoringInspectionOutput = z.discriminatedUnion("state", [
+  denied,
+  z
+    .strictObject({
+      state: z.literal("movie-monitoring-inspection"),
+      ...identity,
+      title,
+      year,
+      monitored: z.boolean(),
+      effectiveMonitored: z.boolean(),
+      hasFile: z.boolean().nullable(),
+      searchRequested: noSearch,
+    })
+    .refine((v) => v.monitored === v.effectiveMonitored),
+]);
+export const movieMonitoringReviewOutput = z.discriminatedUnion("state", [
+  denied,
+  z.strictObject({
+    state: z.literal("already-configured"),
+    ...identity,
+    monitored: z.boolean(),
+  }),
+  z
+    .strictObject({
+      state: z.literal("movie-monitoring-review"),
+      ...identity,
+      title,
+      year,
+      proof: z.uuidv4(),
+      expiresInMs: z.literal(120000),
+      before: z.boolean(),
+      after: z.boolean(),
+      hasFile: z.boolean().nullable(),
+      futureAutomaticSearchPossible: z.boolean(),
+      searchRequested: noSearch,
+      otherSettingsChanged: z.literal(false),
+      authorization: z.literal("confirmation-required"),
+    })
+    .refine(
+      (v) =>
+        v.before !== v.after && v.futureAutomaticSearchPossible === v.after,
+    ),
+]);
+export const movieMonitoringReceipt = z
+  .strictObject({
+    operationId: z.uuidv4(),
+    source: source.nullable(),
+    tmdbId: id,
+    nativeMovieId: id,
+    channel: z.enum(["web", "mcp"]),
+    beforeMonitored: z.boolean(),
+    monitored: z.boolean(),
+    state: z.enum([
+      "reserved",
+      "dispatching",
+      "reported",
+      "outcome-unknown",
+      "change-observed",
+      "refused",
+    ]),
+    reason: z.enum([
+      "confirmed",
+      "claimed",
+      "dispatch-admitted",
+      "native-reported",
+      "transport-unknown",
+      "restored-uncertain",
+      "restart-uncertain",
+      "authorization-changed",
+      "change-observed",
+      "revoked-before-dispatch",
+      "preflight-refused",
+      "interrupted-before-dispatch",
+    ]),
+    createdAtMs: z.int().positive(),
+    updatedAtMs: z.int().positive(),
+    searchRequested: noSearch,
+    download: z.literal("not-verified"),
+  })
+  .refine(
+    (v) => v.beforeMonitored !== v.monitored && v.updatedAtMs >= v.createdAtMs,
+  );
+export const movieMonitoringExecutionOutput = z.discriminatedUnion("state", [
+  denied,
+  z.strictObject({ state: z.literal("needs-reconciliation") }),
+  z.strictObject({
+    state: z.literal("journal-result"),
+    result: z.union([
+      z.strictObject({
+        state: z.enum(["recorded", "replayed"]),
+        receipt: movieMonitoringReceipt,
+      }),
+      z.strictObject({
+        state: z.enum(["conflict", "denied", "invalid", "unavailable"]),
+      }),
+    ]),
+  }),
+]);
+export const movieMonitoringReceiptOutput = z.discriminatedUnion("state", [
+  denied,
+  z.strictObject({
+    state: z.literal("movie-monitoring-receipt"),
+    receipt: movieMonitoringReceipt,
+  }),
+]);
+export const inspectMovieMonitoringWebInput = z
+  .strictObject({
+    action: z.literal("movie-monitoring-inspect"),
+    draftId: source,
+    query: movieMonitoringInspectQuery,
+  })
+  .refine((v) => v.draftId === v.query.source);
+export const prepareMovieMonitoringWebInput = z
+  .strictObject({
+    action: z.literal("movie-monitoring-prepare"),
+    draftId: source,
+    query: movieMonitoringPrepareQuery,
+  })
+  .refine((v) => v.draftId === v.query.source);
+export const executeMovieMonitoringWebInput = z
+  .strictObject({
+    action: z.literal("movie-monitoring-confirm"),
+    draftId: source,
+    query: movieMonitoringConfirmQuery,
+  })
+  .refine((v) => v.draftId === v.query.source);
+export const readMovieMonitoringReceiptWebInput = z
+  .strictObject({
+    action: z.literal("movie-monitoring-receipt"),
+    draftId: source,
+    query: movieMonitoringReceiptQuery,
+  })
+  .refine((v) => v.draftId === v.query.source);
+export const reconcileMovieMonitoringReceiptWebInput = z
+  .strictObject({
+    action: z.literal("movie-monitoring-reconcile"),
+    draftId: source,
+    query: movieMonitoringReceiptQuery,
+  })
+  .refine((v) => v.draftId === v.query.source);

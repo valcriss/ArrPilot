@@ -33,6 +33,7 @@ const base = {
   ...target,
   activationId: "11111111-2222-4333-8444-555555555555",
   writeEpoch: "66666666-7777-4888-8999-aaaaaaaaaaaa",
+  revision: "a".repeat(64),
   operationId: "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff",
   monitored: true,
   channel: "mcp",

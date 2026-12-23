@@ -782,6 +782,74 @@ export function assertDatabaseSchema(databasePath) {
         "DATABASE_SCHEMA_LAYOUT",
       );
     }
+    for (const [name, columns, pk] of [
+      [
+        "arr_movie_monitoring_grants",
+        "user_id,instance_id,activation_id,write_epoch,approved_at_ms",
+        2,
+      ],
+      [
+        "arr_movie_monitoring_intents",
+        "id,creator_id,instance_id,activation_id,write_epoch,revision,channel,native_movie_id,tmdb_id,before_monitored,monitored,evidence_digest,expected_observation_digest,state,reason,created_at_ms,updated_at_ms,claim_digest,dispatched_at_ms",
+        1,
+      ],
+      [
+        "arr_movie_monitoring_events",
+        "id,intent_id,observed_at_ms,state,reason",
+        1,
+      ],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('arr_movie_monitoring_intents') WHERE name='arr_movie_monitoring_pending_guard' AND "unique"=1 AND partial=1`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('arr_movie_monitoring_intents') WHERE name='arr_movie_monitoring_native_pending_guard' AND "unique"=1 AND partial=1`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const name of [
+      "arr_movie_monitoring_identity_guard",
+      "arr_movie_monitoring_state_guard",
+      "arr_movie_monitoring_insert_guard",
+      "arr_movie_monitoring_intent_no_delete",
+      "arr_movie_monitoring_event_no_update",
+      "arr_movie_monitoring_event_no_delete",
+      "arr_movie_monitoring_audit_insert",
+      "arr_movie_monitoring_audit_update",
+      "arr_movie_monitoring_grant_activation_guard",
+      "arr_movie_monitoring_grant_revoke",
+      "arr_movie_monitoring_grant_no_update",
+    ]) {
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger'",
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
     requireSchema(
       db
         .prepare(

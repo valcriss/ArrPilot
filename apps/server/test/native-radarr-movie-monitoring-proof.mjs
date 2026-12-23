@@ -93,6 +93,7 @@ export async function qualifyNativeRadarrMovieMonitoring({
         operationId: randomUUID(),
         activationId: randomUUID(),
         writeEpoch: randomUUID(),
+        revision: "a".repeat(64),
         channel: "web",
         monitored,
         evidenceDigest: "0".repeat(64),
