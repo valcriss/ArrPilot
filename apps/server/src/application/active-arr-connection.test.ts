@@ -22,7 +22,7 @@ const approval = parsePrivateArrApproval({
 });
 type Options = Parameters<typeof createActiveArrConnections>[0];
 type Channel = Awaited<ReturnType<NonNullable<Options["connect"]>>>;
-function fixture() {
+function fixture(commandConnect?: Options["commandConnect"]) {
   const store = {
     readPrivateArrDraftBinding: vi.fn(async () => ({
       id: draftId,
@@ -42,6 +42,18 @@ function fixture() {
     ),
     runArrCommandLedger: vi.fn<Options["store"]["runArrCommandLedger"]>(
       async () => ({ state: "listed", next: null, receipts: [] }),
+    ),
+    readTargetedSearchAccess: vi.fn<
+      Options["store"]["readTargetedSearchAccess"]
+    >(async () => null),
+    changeTargetedSearchAccess: vi.fn<
+      Options["store"]["changeTargetedSearchAccess"]
+    >(async () => false),
+    readActiveArrWriteBinding: vi.fn<
+      Options["store"]["readActiveArrWriteBinding"]
+    >(async () => null),
+    readActiveArrWriteKey: vi.fn<Options["store"]["readActiveArrWriteKey"]>(
+      async () => null,
     ),
     readActiveArrKey: vi.fn<Options["store"]["readActiveArrKey"]>(
       async () => null,
@@ -95,6 +107,7 @@ function fixture() {
     store: store as unknown as Options["store"],
     openEnvelope: () => null,
     connect,
+    ...(commandConnect ? { commandConnect } : {}),
   };
   const activation = createActiveArrConnections(options),
     token = createWebSessionToken();
@@ -948,4 +961,330 @@ test("active Web targeted search plan checks own exclusions and revalidates the 
       ([, action]) => action === "preflight",
     ),
   ).toBe(true);
+});
+
+test("targeted source approval uses separate exact one-use Web confirmation, no native contact", async () => {
+  const f = fixture(),
+    bind = {
+      id: draftId,
+      kind: "sonarr" as const,
+      baseUrl,
+      revision: "a".repeat(64),
+    };
+  const epoch = "fc6f36f8-955a-4abc-86d5-bececce8b3c2";
+  let enabled = false;
+  f.store.readActiveArrBinding.mockResolvedValue(bind);
+  f.store.readTargetedSearchAccess.mockImplementation(async () => ({
+    revision: bind.revision,
+    writeEpoch: enabled ? epoch : null,
+    enabled,
+  }));
+  f.store.changeTargetedSearchAccess.mockImplementation(async (_a, input) => {
+    const x = input as { enable: boolean };
+    enabled = x.enable;
+    return true;
+  });
+  const p = await f.run({
+    action: "targeted-access-prepare",
+    draftId,
+    enable: true,
+  });
+  if (p.state !== "targeted-access-preview") throw Error("prepare");
+  const confirm = {
+    action: "targeted-access-confirm",
+    draftId,
+    enable: true,
+    proof: p.proof,
+  };
+  expect(await f.run(confirm, "wrong-browser")).toEqual({ state: "stale" });
+  expect(f.store.changeTargetedSearchAccess).not.toHaveBeenCalled();
+  expect(await f.run(confirm)).toEqual({
+    state: "targeted-access-changed",
+    enabled: true,
+  });
+  expect(f.store.changeTargetedSearchAccess).toHaveBeenCalledExactlyOnceWith(
+    "admin",
+    { id: draftId, revision: bind.revision, expectedEpoch: null, enable: true },
+    expect.any(Uint8Array),
+  );
+  expect(await f.run(confirm)).toEqual({ state: "stale" });
+  const revoke = await f.run({
+    action: "targeted-access-prepare",
+    draftId,
+    enable: false,
+  });
+  if (revoke.state !== "targeted-access-preview") throw Error("revoke prepare");
+  expect(
+    await f.run({
+      action: "targeted-access-confirm",
+      draftId,
+      enable: false,
+      proof: revoke.proof,
+    }),
+  ).toEqual({ state: "targeted-access-changed", enabled: false });
+  expect(f.store.changeTargetedSearchAccess).toHaveBeenLastCalledWith(
+    "admin",
+    {
+      id: draftId,
+      revision: bind.revision,
+      expectedEpoch: epoch,
+      enable: false,
+    },
+    expect.any(Uint8Array),
+  );
+  expect(f.paths).toHaveLength(0);
+});
+
+test("explicit launch uses only prior confirmed review from same write epoch, atomic journal, fresh final observation", async () => {
+  const target = {
+    kind: "episode" as const,
+    seriesId: 8,
+    episodeId: 91,
+    seasonNumber: 1,
+    episodeNumber: 1,
+  };
+  const commandDispatch = vi.fn(async () => ({
+    status: 201,
+    contentType: "application/json",
+    body: Buffer.from(
+      JSON.stringify({
+        id: 71,
+        name: "EpisodeSearch",
+        body: { episodeIds: [91] },
+        queued: new Date().toISOString(),
+        status: "queued",
+      }),
+    ),
+  }));
+  const commandConnect = vi.fn(async () => ({
+    peer: () => ({
+      address,
+      port: 443,
+      tls: {
+        authorized: true,
+        identity: "arr.fixture.invalid",
+        protocol: "TLSv1.3",
+      },
+    }),
+    close: () => undefined,
+    dispatch: commandDispatch,
+  }));
+  const f = fixture(commandConnect),
+    binding = {
+      id: draftId,
+      kind: "sonarr" as const,
+      baseUrl,
+      revision: "a".repeat(64),
+    },
+    epoch = "fc6f36f8-955a-4abc-86d5-bececce8b3c2";
+  let currentEpoch = epoch,
+    enabled = true,
+    claimed = false,
+    reserved = false;
+  const wantedPath =
+      "/api/v3/wanted/missing?page=1&pageSize=25&monitored=true&includeSeries=true",
+    queuePath = "/api/v3/queue?page=1&pageSize=25";
+  f.reviewBodies.set(wantedPath, {
+    page: 1,
+    pageSize: 25,
+    totalRecords: 1,
+    records: [
+      {
+        id: 91,
+        title: "Episode",
+        seriesId: 8,
+        seasonNumber: 1,
+        episodeNumber: 1,
+        monitored: true,
+        hasFile: false,
+        airDateUtc: "2025-01-01T00:00:00Z",
+        series: {
+          id: 8,
+          title: "Series",
+          monitored: true,
+          qualityProfileId: 7,
+        },
+      },
+    ],
+  });
+  f.reviewBodies.set(queuePath, {
+    page: 1,
+    pageSize: 25,
+    totalRecords: 0,
+    records: [],
+  });
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  f.store.readActiveArrKey.mockImplementation(async () => Buffer.from(key));
+  f.store.readTargetedSearchAccess.mockImplementation(async () => ({
+    revision: binding.revision,
+    writeEpoch: enabled ? currentEpoch : null,
+    enabled,
+  }));
+  f.store.readActiveArrWriteBinding.mockImplementation(async () =>
+    enabled ? { ...binding, writeEpoch: currentEpoch } : null,
+  );
+  f.store.readActiveArrWriteKey.mockImplementation(async () =>
+    Buffer.from(key),
+  );
+  f.store.runPersonalMediaPreference.mockResolvedValue({
+    state: "page",
+    entries: [
+      {
+        target,
+        priority: "normal",
+        exclusion: "none",
+        effectiveExclusion: "none",
+        expired: false,
+      },
+    ],
+  });
+  let receipt: import("@arrpilot/database").CommandReceipt | undefined;
+  f.store.runArrCommandLedger.mockImplementation(
+    async (_actor, action, input) => {
+      if (action === "preflight")
+        return {
+          state: "preflight",
+          entries: [
+            { target, conflict: reserved ? "own-unresolved" : "none-observed" },
+          ],
+        };
+      if (action === "reserve") {
+        reserved = true;
+        const x = input as {
+          operationId: string;
+          sourceId: string;
+          channel: "web";
+          operation: "targeted-search";
+        };
+        const t = new Date().toISOString();
+        receipt = {
+          ...x,
+          target,
+          state: "reserved",
+          reason: "confirmed-intent",
+          createdAt: t,
+          updatedAt: t,
+          dispatchAdmittedAt: null,
+          nativeCommandId: null,
+          transfer: "not-checked",
+          file: "not-checked",
+          events: [],
+        };
+        return { state: "recorded", receipt };
+      }
+      if (action === "claim") {
+        claimed = true;
+        return {
+          state: "claimed",
+          claimId: "fixture-claim",
+          receipt: { ...receipt!, state: "dispatching" },
+        };
+      }
+      if (action === "admit-dispatch") return { state: "admitted" };
+      if (action === "settle") {
+        return {
+          state: "recorded",
+          receipt: { ...receipt!, state: "accepted", nativeCommandId: 71 },
+        };
+      }
+      return { state: "unavailable" };
+    },
+  );
+  const query = {
+    source: draftId,
+    mode: "missing",
+    page: 1,
+    monitored: true,
+    triage: true,
+    selection: [target],
+    targetedSearch: { stage: "prepare" },
+  };
+  const call = (input: unknown, scope = "browser-a") =>
+    f.activation(
+      "admin",
+      f.token.token,
+      scope,
+      activeArrInput.parse(input),
+      f.permission,
+    );
+  const review = (query: unknown, scope = "browser-a") =>
+    f.activation(
+      "admin",
+      f.token.token,
+      scope,
+      activeArrReviewInput.parse({
+        action: "review",
+        draftId,
+        review: "wanted",
+        query,
+      }),
+      f.permission,
+    );
+  async function prepare() {
+    const prepared = await review(query);
+    if (
+      prepared.state !== "review" ||
+      !("targetedSearchPlan" in prepared.result) ||
+      prepared.result.targetedSearchPlan?.state !== "prepared"
+    )
+      throw Error("no plan");
+    return {
+      ...query,
+      targetedSearch: {
+        stage: "confirm",
+        preparationRef: prepared.result.targetedSearchPlan.preparationRef,
+      },
+    };
+  }
+  const first = await prepare();
+  expect(
+    await call({ action: "targeted-search-execute", draftId, query: first }),
+  ).toEqual({ state: "not-submitted" });
+  expect(commandDispatch).not.toHaveBeenCalled();
+  expect(await review(first)).toMatchObject({
+    state: "review",
+    result: { targetedSearchPlan: { state: "confirmed-preview" } },
+  });
+  currentEpoch = "56e9244e-b3db-43ab-9c2a-8108dff55f93";
+  expect(
+    await call({ action: "targeted-search-execute", draftId, query: first }),
+  ).toEqual({ state: "not-submitted" });
+  expect(commandDispatch).not.toHaveBeenCalled();
+  const second = await prepare();
+  expect(await review(second)).toMatchObject({
+    state: "review",
+    result: { targetedSearchPlan: { state: "confirmed-preview" } },
+  });
+  expect(
+    await call(
+      { action: "targeted-search-execute", draftId, query: second },
+      "wrong-browser",
+    ),
+  ).toEqual({ state: "not-submitted" });
+  expect(
+    await call({ action: "targeted-search-execute", draftId, query: second }),
+  ).toMatchObject({
+    state: "journal-result",
+    result: {
+      state: "recorded",
+      receipt: { state: "accepted", nativeCommandId: 71 },
+    },
+  });
+  expect(reserved && claimed).toBe(true);
+  expect(commandDispatch).toHaveBeenCalledTimes(1);
+  expect(commandDispatch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      path: "/api/v3/command",
+      command: { name: "EpisodeSearch", episodeIds: [91] },
+    }),
+    expect.any(AbortSignal),
+  );
+  expect(
+    await call({ action: "targeted-search-execute", draftId, query: second }),
+  ).toEqual({ state: "not-submitted" });
+  enabled = false;
+  expect(
+    await call({ action: "targeted-search-execute", draftId, query: second }),
+  ).toEqual({ state: "not-submitted" });
+  expect(commandDispatch).toHaveBeenCalledTimes(1);
 });

@@ -5096,6 +5096,36 @@ function makePrivateWantedPanel(row,item,group,showProfile,showTarget, fetchRead
       confirm.addEventListener("click",()=>{if(!row.isConnected||group?.blocked()||active||performance.now()>=deadline){confirm.disabled=true;return;}confirm.disabled=true;void load(page,targets,{stage:"confirm",preparationRef:p.preparationRef});});
       selectionResult.append(confirm);
     }
+    if(p.state==="confirmed-preview"&&item.state==="active-targeted-search"&&targets.length===1&&p.personalExclusions==="owner-observed"&&p.items[0].personalExclusion==="none"){
+      const launch=document.createElement("button"),result=document.createElement("p"),deadline=performance.now()+Math.max(0,Math.min(300000,exp-Date.now()));
+      launch.type="button";launch.textContent=label("Lancer maintenant la recherche ciblée","Launch targeted search now");
+      result.setAttribute("role","status");
+      launch.addEventListener("click",async()=>{
+        if(!row.isConnected||group?.blocked()||active||performance.now()>=deadline){launch.disabled=true;return;}
+        launch.disabled=true;
+        const controller=new AbortController();active=controller;read.disabled=true;syncSelection();
+        result.textContent=label("Vérification finale puis envoi éventuel…","Final verification and possible dispatch…");
+        try{
+          const q={source:item.id,mode:data.mode,monitored:data.monitored,page:data.page,triage:true,selection:targets,targetedSearch:{stage:"confirm",preparationRef:p.preparationRef}};
+          const response=await fetch("${activeArrConnectionsPath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({action:"targeted-search-execute",draftId:item.id,query:q})});
+          if(!row.isConnected||active!==controller||controller.signal.aborted)return;
+          if(!response.ok){result.textContent=label("Résultat non confirmé : consulte le journal avant toute nouvelle recherche.","Result unconfirmed: consult the journal before any new search.");return;}
+          const outcome=await response.json();if(active!==controller||controller.signal.aborted)return;
+          if(outcome.state==="not-submitted"){result.textContent=label("Recherche non lancée : la confirmation ou le droit a changé.","Search not submitted: confirmation or access changed.");return;}
+          const r=outcome.result;
+          if(outcome.state==="journal-result"&&r?.receipt?.state==="accepted"&&Number.isSafeInteger(r.receipt.nativeCommandId)&&r.receipt.nativeCommandId>0)
+            result.textContent=label("Commande acceptée par Arr : n° ","Command accepted by Arr: #")+r.receipt.nativeCommandId+label(". Aucun téléchargement ni fichier confirmé.",". No download or file confirmed.");
+          else if(outcome.state==="journal-result"&&["target-unresolved","held","not-visible","conflict"].includes(r?.state))
+            result.textContent=label("Recherche non lancée : conflit, permission ou journal bloquant.","Search not submitted: conflict, access, or journal hold.");
+          else result.textContent=label("Résultat incertain ou déjà enregistré : consulte le journal, ne relance pas.","Uncertain or already recorded result: consult the journal, do not retry.");
+        }catch{if(active===controller&&!controller.signal.aborted)result.textContent=label("Résultat non confirmé : consulte le journal avant toute nouvelle recherche.","Result unconfirmed: consult the journal before any new search.");}
+        finally{if(active===controller){active=undefined;read.disabled=false;syncSelection();}}
+      });
+      const caution=document.createElement("p");caution.textContent=label("Ce bouton envoie une commande native. Arr peut rechercher et télécharger selon ses propres profils et réglages.","This button submits a native command. Arr may search and download under its own profiles and settings.");
+      selectionResult.append(caution,launch,result);
+    }else if(p.state==="confirmed-preview"&&item.state==="active-targeted-search"&&targets.length!==1){
+      const note=document.createElement("p");note.textContent=label("Le lancement groupé n’est pas encore disponible ; choisis un seul élément.","Batch dispatch is not available yet; select exactly one item.");selectionResult.append(note);
+    }
     return true;
   }
   const validPreference=p=>p&&["low","normal","high"].includes(p.priority)&&["none","ignored","deferred"].includes(p.exclusion)&&["none","ignored","deferred"].includes(p.effectiveExclusion)&&typeof p.expired==="boolean"&&(p.expired?p.exclusion==="deferred"&&p.effectiveExclusion==="none":p.exclusion===p.effectiveExclusion);
@@ -6393,11 +6423,11 @@ function makePrivateReadGroup() {
 }
 let mixedAgenda;
 let mixedQueue;
-async function activeSourceRequest(action, draftId, proof, after, operationId, journalOptions) {
+async function activeSourceRequest(action, draftId, proof, after, operationId, journalOptions, targetedAccess) {
   const request = await fetch("${activeArrConnectionsPath}", {
     method: "POST",
     headers: {"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},
-    body: JSON.stringify({action,...(draftId ? {draftId} : {}),...(proof ? {proof} : {}),...(after ? {after} : {}),...(operationId ? {operationId} : {}),...(action==="journal"&&journalOptions?.operation?{operation:journalOptions.operation}:{}),...(action==="journal"&&journalOptions?.summaryDays?{summaryDays:journalOptions.summaryDays}:{})}),
+    body: JSON.stringify({action,...(draftId ? {draftId} : {}),...(proof ? {proof} : {}),...(after ? {after} : {}),...(operationId ? {operationId} : {}),...(action==="journal"&&journalOptions?.operation?{operation:journalOptions.operation}:{}),...(action==="journal"&&journalOptions?.summaryDays?{summaryDays:journalOptions.summaryDays}:{}),...(targetedAccess!==undefined?{enable:targetedAccess}:{})}),
   });
   if (!request.ok) throw new Error("unavailable");
   return request.json();
@@ -6530,7 +6560,7 @@ async function renderActiveSources() {
   if(result.state!=="listed") throw new Error("unavailable");
   for(const item of result.items) {
     const row=document.createElement("li"),label=document.createElement("p"),button=document.createElement("button"),output=document.createElement("p");
-    label.textContent=item.name+" · "+item.kind+" · Active (lecture seule) · version au dernier test "+item.version;
+    label.textContent=item.name+" · "+item.kind+" · "+(item.state==="active-targeted-search"?"Active (recherches ciblées autorisées)":"Active (lecture seule)")+" · version au dernier test "+item.version;
     button.type="button";button.textContent="Lire le catalogue actif";
     output.setAttribute("role","status");
     button.addEventListener("click",async()=>{
@@ -6628,7 +6658,36 @@ async function renderActiveSources() {
       } catch {output.textContent="Désactivation non confirmée.";}
       finally {button.disabled=false;disable.disabled=false;}
     });
-    row.append(label,button,disable,output,operationLabel,daysLabel,journal,journalStatus,journalStats,journalRows,journalNext);
+    const accessPanel=document.createElement("section"),accessPrepare=document.createElement("button"),accessConfirm=document.createElement("button"),accessCancel=document.createElement("button"),accessNote=document.createElement("p");
+    const enableTargeted=item.state!=="active-targeted-search";
+    accessPrepare.type=accessConfirm.type=accessCancel.type="button";
+    accessPrepare.textContent=enableTargeted?"Autoriser les recherches ciblées":"Retirer l’autorisation des recherches ciblées";
+    accessConfirm.textContent=enableTargeted?"Confirmer l’autorisation de recherches ciblées":"Confirmer le retrait";
+    accessCancel.textContent="Annuler";accessConfirm.hidden=accessCancel.hidden=true;
+    accessNote.setAttribute("role","status");let accessProof=null,accessDeadline=0;
+    function clearAccess(){accessProof=null;accessConfirm.hidden=accessCancel.hidden=true;}
+    accessCancel.addEventListener("click",()=>{clearAccess();accessNote.textContent="Action annulée.";});
+    accessPrepare.addEventListener("click",async()=>{
+      clearAccess();accessPrepare.disabled=true;
+      try{
+        const r=await activeSourceRequest("targeted-access-prepare",item.id,undefined,undefined,undefined,undefined,enableTargeted);
+        if(r.state!=="targeted-access-preview"||r.enable!==enableTargeted||typeof r.proof!=="string"||r.expiresInMs!==120000){accessNote.textContent="Autorisation indisponible.";return;}
+        accessProof=r.proof;accessDeadline=performance.now()+r.expiresInMs;
+        accessNote.textContent=enableTargeted?"Cette autorisation locale permettra de lancer des recherches ciblées après confirmation distincte. Arr peut ensuite télécharger selon ses propres profils. Elle ne lance rien maintenant.":"Retire le droit de nouvelles recherches ciblées. N’annule pas une commande déjà envoyée ni un téléchargement en cours.";
+        accessConfirm.hidden=accessCancel.hidden=false;
+      }catch{accessNote.textContent="Autorisation indisponible.";}finally{accessPrepare.disabled=false;}
+    });
+    accessConfirm.addEventListener("click",async()=>{
+      if(!accessProof||performance.now()>=accessDeadline){clearAccess();accessNote.textContent="Préparation expirée, recommence.";return;}
+      const proof=accessProof;clearAccess();accessPrepare.disabled=true;clearReview();
+      try{
+        const r=await activeSourceRequest("targeted-access-confirm",item.id,proof,undefined,undefined,undefined,enableTargeted);
+        if(r.state==="targeted-access-changed"&&r.enabled===enableTargeted){await load();return;}
+        accessNote.textContent="Autorisation modifiée ailleurs ou refusée. Recharge la page.";
+      }catch{accessNote.textContent="Changement non confirmé. Recharge la page.";}finally{accessPrepare.disabled=false;}
+    });
+    accessPanel.append(accessPrepare,accessConfirm,accessCancel,accessNote);
+    row.append(label,button,disable,output,accessPanel,operationLabel,daysLabel,journal,journalStatus,journalStats,journalRows,journalNext);
     const clearReview=attachActiveReviewPanels(row,item);rows.append(row);
   }
   if(result.truncated){const notice=document.createElement("li");notice.textContent="Les 100 premières sources actives sont affichées.";rows.append(notice);}

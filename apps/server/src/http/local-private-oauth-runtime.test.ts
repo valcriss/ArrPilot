@@ -146,8 +146,13 @@ test("real local OIDC authorizes separate preference consent and never widens th
     readScope: async () => new Set([source]),
     enablePreferences: true,
     enablePreferenceWrite: true,
+    enableTargetedSearch: true,
+    readTargetedScope: async () => new Set([source]),
   });
+  let writeEpoch = "a28aa3bb-85ac-4a2e-901e-aa1a7f6dbe80";
   const approvals = createLocalMcpPrivateConsent({
+    readTargetedBinding: async (_a, id) =>
+      id === source ? { id, revision: "verified", writeEpoch } : null,
     readBinding: async (_account, id) =>
       id === source ? { id, revision: "verified" } : null,
   });
@@ -183,7 +188,11 @@ test("real local OIDC authorizes separate preference consent and never widens th
     canEdit: true,
   }));
   const sessionDigest = () => new Uint8Array(32).fill(8);
+  const executeTargetedSearch = vi.fn(async () => ({
+    state: "not-submitted" as const,
+  }));
   const runtime = await startLocalPrivateOAuthRuntime({
+    executeTargetedSearch,
     ...base,
     pending,
     approvals,
@@ -195,16 +204,22 @@ test("real local OIDC authorizes separate preference consent and never widens th
       response.writeHead(200).end("consent");
     },
   });
-  async function tokenFor(preferencesRead: boolean, preferencesWrite = false) {
+  async function tokenFor(
+    preferencesRead: boolean,
+    preferencesWrite = false,
+    targetedSearch = false,
+  ) {
     const verifier = randomBytes(32).toString("base64url");
     const state = randomBytes(16).toString("base64url");
     const jar = new Map<string, string>();
     let next = new URL("/auth", runtime.issuer);
-    const scope = preferencesWrite
-      ? "library:read preferences:read preferences:write"
-      : preferencesRead
-        ? "library:read preferences:read"
-        : "library:read";
+    const scope = targetedSearch
+      ? "downloads:write library:read preferences:read releases:search"
+      : preferencesWrite
+        ? "library:read preferences:read preferences:write"
+        : preferencesRead
+          ? "library:read preferences:read"
+          : "library:read";
     next.search = new URLSearchParams({
       response_type: "code",
       client_id: base.clientId,
@@ -246,7 +261,7 @@ test("real local OIDC authorizes separate preference consent and never widens th
               async () => signedIn,
             ),
           ).toBe(false);
-        if (preferencesWrite)
+        if (preferencesWrite || targetedSearch)
           expect(
             await pending.decideBound(
               base.accountId,
@@ -265,6 +280,7 @@ test("real local OIDC authorizes separate preference consent and never widens th
               ...decision,
               ...(preferencesRead ? { preferencesRead: true as const } : {}),
               ...(preferencesWrite ? { preferencesWrite: true as const } : {}),
+              ...(targetedSearch ? { targetedSearch: true as const } : {}),
             },
             async () => true,
             async () => signedIn,
@@ -305,12 +321,21 @@ test("real local OIDC authorizes separate preference consent and never widens th
   try {
     const basic = await tokenFor(false),
       extended = await tokenFor(true),
-      writer = await tokenFor(true, true);
+      writer = await tokenFor(true, true),
+      targeted = await tokenFor(true, false, true);
     expect(await runtime.revalidate(basic)).toMatchObject({
       scopes: ["library:read"],
     });
     expect(await runtime.revalidate(extended)).toMatchObject({
       scopes: ["library:read", "preferences:read"],
+    });
+    expect(await runtime.revalidate(targeted)).toMatchObject({
+      scopes: [
+        "downloads:write",
+        "library:read",
+        "preferences:read",
+        "releases:search",
+      ],
     });
     const writerAuth = await runtime.revalidate(writer);
     expect(writerAuth).toMatchObject({
@@ -396,6 +421,43 @@ test("real local OIDC authorizes separate preference consent and never widens th
       preference.reason,
     );
     expect(writePersonalPreference).toHaveBeenCalledOnce();
+    const executeTool = "execute_local_arr_targeted_search";
+    for (const token of [basic, extended, writer])
+      expect(await call(token)).not.toContain(executeTool);
+    expect(await call(targeted)).toContain(executeTool);
+    const executeArgs = {
+      name: executeTool,
+      arguments: {
+        confirmedByUser: true,
+        query: {
+          source,
+          mode: "missing",
+          monitored: true,
+          page: 1,
+          triage: true,
+          selection: [target],
+          targetedSearch: {
+            stage: "confirm",
+            preparationRef: "11111111-1111-4111-8111-111111111111",
+          },
+        },
+      },
+    };
+    await call(extended, "tools/call", executeArgs);
+    expect(executeTargetedSearch).not.toHaveBeenCalled();
+    await call(targeted, "tools/call", {
+      ...executeArgs,
+      arguments: { ...executeArgs.arguments, confirmedByUser: false },
+    });
+    expect(executeTargetedSearch).not.toHaveBeenCalled();
+    expect(await call(targeted, "tools/call", executeArgs)).toContain(
+      "not-submitted",
+    );
+    expect(executeTargetedSearch).toHaveBeenCalledOnce();
+    writeEpoch = "b28aa3bb-85ac-4a2e-901e-aa1a7f6dbe80";
+    expect(await runtime.revalidate(targeted)).toBeNull();
+    writeEpoch = "a28aa3bb-85ac-4a2e-901e-aa1a7f6dbe80";
+    expect(await runtime.revalidate(targeted)).toBeNull();
     signedIn = false;
     expect(await runtime.revalidate(writer)).toBeNull();
     expect(await runtime.revalidate(basic)).toBeNull();

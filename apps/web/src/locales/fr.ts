@@ -402,6 +402,10 @@ export default {
   demoOAuthRead: "Lecture de la médiathèque",
   privatePreferenceConsent:
     "Autoriser aussi la lecture de mes préférences personnelles (priorité, exclusions, dates et raisons).",
+  privateTargetedSearchConsent:
+    "Autoriser le client MCP à lancer une recherche ciblée explicitement confirmée sur une source autorisée. Arr peut ensuite télécharger.",
+  privateConsentTargetedSearchNote:
+    "Accès aux sources choisies, avec droit de recherche ciblée et téléchargement potentiel. Chaque lancement exige une confirmation distincte.",
   privatePreferenceWriteConsent:
     "Autoriser aussi la modification de mes préférences personnelles. Aucun changement dans Sonarr ou Radarr.",
   demoOAuthNoSources: "Aucune source actuellement autorisée",

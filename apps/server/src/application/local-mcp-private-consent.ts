@@ -4,6 +4,7 @@ import { privateCataloguePageInput } from "./local-mcp-private-catalogue-page.js
 type SourceBinding = Readonly<{
   id: string;
   revision: string;
+  writeEpoch?: string;
 }>;
 type Consent = Readonly<{
   id: string;
@@ -11,6 +12,7 @@ type Consent = Readonly<{
   clientId: string;
   preferencesRead?: true;
   preferencesWrite?: true;
+  targetedSearch?: true;
   sources: readonly string[];
 }>;
 type Activation = Consent &
@@ -34,9 +36,14 @@ const maxGrants = 32;
  * uniquely issued provider grant. */
 export function createLocalMcpPrivateConsent({
   readBinding,
+  readTargetedBinding,
   clock = Date.now,
 }: {
   readBinding: (
+    accountId: string,
+    source: string,
+  ) => Promise<SourceBinding | null>;
+  readTargetedBinding?: (
     accountId: string,
     source: string,
   ) => Promise<SourceBinding | null>;
@@ -78,6 +85,11 @@ export function createLocalMcpPrivateConsent({
         ) ||
         (input.preferencesWrite === true &&
           (input.preferencesRead !== true || !input.sessionDigest)) ||
+        (input.targetedSearch === true &&
+          (input.preferencesRead !== true ||
+            input.preferencesWrite === true ||
+            !input.sessionDigest ||
+            !readTargetedBinding)) ||
         input.sources.length < 1 ||
         input.sources.length > 2 ||
         new Set(input.sources).size !== input.sources.length ||
@@ -95,9 +107,25 @@ export function createLocalMcpPrivateConsent({
         for (const source of ids) {
           const binding = await readBinding(accountId, source);
           if (binding?.id !== source || !binding.revision) return false;
+          const write =
+            input.targetedSearch === true
+              ? await readTargetedBinding?.(accountId, source)
+              : null;
+          if (
+            input.targetedSearch === true &&
+            (!write ||
+              write.id !== source ||
+              write.revision !== binding.revision ||
+              !write.writeEpoch)
+          )
+            return false;
           sources.set(
             source,
-            Object.freeze({ id: binding.id, revision: binding.revision }),
+            Object.freeze({
+              id: binding.id,
+              revision: binding.revision,
+              ...(write?.writeEpoch ? { writeEpoch: write.writeEpoch } : {}),
+            }),
           );
         }
         const expiresAt = time + lifetimeMs;
@@ -115,6 +143,9 @@ export function createLocalMcpPrivateConsent({
                 preferencesWrite: true as const,
                 sessionDigest: input.sessionDigest,
               }
+            : {}),
+          ...(input.targetedSearch === true
+            ? { targetedSearch: true as const }
             : {}),
           stillSignedIn,
           expiresAt,
@@ -137,7 +168,18 @@ export function createLocalMcpPrivateConsent({
       const observed: string[] = [];
       for (const [source, snapshot] of grant.sources) {
         const binding = await readBinding(grant.accountId, source);
-        if (binding?.id === source && binding.revision === snapshot.revision)
+        const write =
+          grant.targetedSearch === true
+            ? await readTargetedBinding?.(grant.accountId, source)
+            : null;
+        if (
+          binding?.id === source &&
+          binding.revision === snapshot.revision &&
+          (grant.targetedSearch !== true ||
+            (write?.id === source &&
+              write.revision === snapshot.revision &&
+              write.writeEpoch === snapshot.writeEpoch))
+        )
           observed.push(source);
         // Never restore authorization merely by reverting stale configuration.
         else grant.sources.delete(source);
@@ -154,6 +196,9 @@ export function createLocalMcpPrivateConsent({
           : {}),
         ...(grant.preferencesWrite === true
           ? { preferencesWrite: true as const }
+          : {}),
+        ...(grant.targetedSearch === true
+          ? { targetedSearch: true as const }
           : {}),
         sources,
       };

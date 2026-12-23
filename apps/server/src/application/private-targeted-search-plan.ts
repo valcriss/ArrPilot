@@ -274,6 +274,7 @@ type Context = {
   scope: string;
   source: string;
   revision: string;
+  writeEpoch?: string | undefined;
 };
 const ttl = 5 * 60_000;
 /** Bounded, process-local preparation receipts. Confirmation re-observes
@@ -285,7 +286,14 @@ export function createTargetedSearchPlans(
 ) {
   const proofs = new Map<
     string,
-    { context: string; fingerprint: string; until: number; expiresAt: string }
+    {
+      context: string;
+      fingerprint: string;
+      until: number;
+      expiresAt: string;
+      confirmed: boolean;
+      executionConsumed: boolean;
+    }
   >();
   return function review(
     context: Context,
@@ -296,6 +304,7 @@ export function createTargetedSearchPlans(
     exclusions: readonly SearchPersonalExclusion[] = conflicts.map(
       () => "not-checked",
     ),
+    executionReview = false,
   ): TargetedSearchPlan | null {
     if (
       !context.scope ||
@@ -314,6 +323,7 @@ export function createTargetedSearchPlans(
       context.scope,
       context.source,
       context.revision,
+      context.writeEpoch ?? null,
     ]);
     const fingerprint = JSON.stringify([
       wanted.kind,
@@ -328,7 +338,13 @@ export function createTargetedSearchPlans(
     for (const [k, v] of proofs) if (v.until <= now) proofs.delete(k);
     if (request.stage === "confirm") {
       const proof = proofs.get(request.preparationRef);
-      if (!proof || proof.context !== scope) return { ...c, state: "expired" };
+      if (
+        !proof ||
+        proof.context !== scope ||
+        proof.executionConsumed ||
+        (executionReview && (!context.writeEpoch || !proof.confirmed))
+      )
+        return { ...c, state: "expired" };
       if (
         proof.fingerprint !== fingerprint ||
         c.items.some((r) => r.reasons.length)
@@ -336,6 +352,8 @@ export function createTargetedSearchPlans(
         proofs.delete(request.preparationRef);
         return { ...c, state: "changed" };
       }
+      if (executionReview) proof.executionConsumed = true;
+      else proof.confirmed = true;
       return {
         ...c,
         state: "confirmed-preview",
@@ -353,6 +371,8 @@ export function createTargetedSearchPlans(
       fingerprint,
       until: now + ttl,
       expiresAt,
+      confirmed: false,
+      executionConsumed: false,
     });
     return { ...c, state: "prepared", preparationRef, expiresAt };
   };

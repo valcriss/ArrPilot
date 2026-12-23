@@ -11,6 +11,7 @@ const target = { kind: "film" as const, movieId: 8, tmdbId: 401 };
 const q = {
   sourceId: id,
   revision,
+  writeEpoch: "a28aa3bb-85ac-4a2e-901e-aa1a7f6dbe80",
   operationId,
   channel: "web" as const,
   target,
@@ -19,7 +20,13 @@ const pin = parsePrivateArrApproval({
   version: 1,
   sources: [{ draftId: id, baseUrl, address, keySha256: "ab".repeat(32) }],
 });
-const binding = { id, kind: "radarr" as const, baseUrl, revision };
+const binding = {
+  id,
+  kind: "radarr" as const,
+  baseUrl,
+  revision,
+  writeEpoch: q.writeEpoch,
+};
 function fixture() {
   const stamp = vi.fn<
     Parameters<
@@ -33,6 +40,7 @@ function fixture() {
     permission = {
       signal: new AbortController().signal,
       stillAuthorized: valid,
+      beforeDispatch: async () => true,
     };
   const dispatch = vi.fn(async () => ({
     status: 201,
@@ -154,6 +162,7 @@ test("trusted confirmed exact write binding passes durable reserve, claim and ad
     expect.any(Buffer),
     expect.any(Function),
     revision,
+    q.writeEpoch,
   );
   expect(f.key.every((b) => b === 0)).toBe(true);
   expect(f.journal.mock.calls.map((c) => c[1])).toEqual([

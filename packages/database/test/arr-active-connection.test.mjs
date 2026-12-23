@@ -186,7 +186,7 @@ test("activation requires exact draft, fresh authenticated admin session and exp
       digest,
       observedOpen,
     );
-  const writeKey = (revision = active.revision) =>
+  const writeKey = (revision = active.revision, epoch = undefined) =>
     lease.readActiveArrWriteKey(
       "admin",
       draft.id,
@@ -195,12 +195,39 @@ test("activation requires exact draft, fresh authenticated admin session and exp
       digest,
       observedOpen,
       revision,
+      epoch,
     );
   assert.equal(await writeBinding(), null);
   assert.equal(await writeKey(), null);
   assert.equal(opens, 0);
-  // Synthetic grant injection only in the isolated DB: not an application
-  // path to raise a source's permission.
+  const enable = {
+    id: draft.id,
+    revision: active.revision,
+    expectedEpoch: null,
+    enable: true,
+  };
+  assert.deepEqual(await lease.readTargetedSearchAccess("admin", draft.id), {
+    revision: active.revision,
+    writeEpoch: null,
+    enabled: false,
+  });
+  assert.equal(
+    await lease.changeTargetedSearchAccess("other", enable, sessionDigest),
+    false,
+  );
+  assert.equal(
+    await lease.changeTargetedSearchAccess(
+      "admin",
+      { ...enable, revision: "b".repeat(64) },
+      sessionDigest,
+    ),
+    false,
+  );
+  assert.equal(
+    await lease.changeTargetedSearchAccess("admin", enable, Buffer.alloc(32)),
+    false,
+  );
+  // A raw legacy write grant is still not targeted-search consent.
   sql((db) =>
     db
       .prepare(
@@ -208,12 +235,8 @@ test("activation requires exact draft, fresh authenticated admin session and exp
       )
       .run(draft.id),
   );
-  assert.deepEqual(await writeBinding(), active);
-  const owned = await writeKey();
-  assert.equal(owned.toString(), apiKey);
-  owned.fill(0);
-  assert.equal(await writeKey("0".repeat(64)), null);
-  assert.equal(await writeBinding("other"), null);
+  assert.equal(await writeBinding(), null);
+  assert.equal(await lease.readTargetedSearchAccess("admin", draft.id), null);
   sql((db) =>
     db
       .prepare(
@@ -221,10 +244,139 @@ test("activation requires exact draft, fresh authenticated admin session and exp
       )
       .run(draft.id),
   );
+  assert.equal(
+    await lease.changeTargetedSearchAccess("admin", enable, sessionDigest),
+    true,
+  );
+  assert.equal(
+    await lease.changeTargetedSearchAccess("admin", enable, sessionDigest),
+    false,
+  );
+  const approved = await lease.readTargetedSearchAccess("admin", draft.id);
+  assert.equal(approved.enabled, true);
+  assert.equal(approved.revision, active.revision);
+  assert.match(approved.writeEpoch, /^[a-f0-9-]{36}$/u);
+  assert.deepEqual(await writeBinding(), {
+    ...active,
+    writeEpoch: approved.writeEpoch,
+  });
+  assert.equal(
+    (await lease.listActiveArrSources("admin"))[0].state,
+    "active-targeted-search",
+  );
+  assert.equal(await writeKey(), null);
+  const owned = await writeKey(active.revision, approved.writeEpoch);
+  assert.equal(owned.toString(), apiKey);
+  owned.fill(0);
+  assert.equal(await writeKey("0".repeat(64), approved.writeEpoch), null);
+  assert.equal(await writeBinding("other"), null);
+  const command = (episodeId, operation = "targeted-search") => ({
+    sourceId: draft.id,
+    operationId: randomUUID(),
+    operation,
+    channel: "web",
+    target: {
+      kind: "episode",
+      seriesId: 8,
+      episodeId,
+      seasonNumber: 1,
+      episodeNumber: episodeId,
+    },
+  });
+  const reserved = command(91),
+    claimed = command(92);
+  assert.equal(
+    (
+      await lease.runArrCommandLedger(
+        "admin",
+        "reserve",
+        command(93, "release-grab"),
+      )
+    ).state,
+    "not-visible",
+  );
+  assert.equal(
+    (await lease.runArrCommandLedger("admin", "reserve", reserved)).state,
+    "recorded",
+  );
+  assert.equal(
+    (await lease.runArrCommandLedger("admin", "reserve", claimed)).state,
+    "recorded",
+  );
+  const claim = await lease.runArrCommandLedger("admin", "claim", {
+    sourceId: draft.id,
+    operationId: claimed.operationId,
+  });
+  assert.equal(claim.state, "claimed");
+  const disable = {
+    ...enable,
+    enable: false,
+    expectedEpoch: approved.writeEpoch,
+  };
+  assert.equal(
+    await lease.changeTargetedSearchAccess(
+      "admin",
+      { ...disable, expectedEpoch: randomUUID() },
+      sessionDigest,
+    ),
+    false,
+  );
+  assert.equal(
+    await lease.changeTargetedSearchAccess("admin", disable, sessionDigest),
+    true,
+  );
+  assert.equal(
+    await lease.changeTargetedSearchAccess("admin", disable, sessionDigest),
+    false,
+  );
+  assert.equal(
+    (
+      await lease.runArrCommandLedger("admin", "read", {
+        sourceId: draft.id,
+        operationId: reserved.operationId,
+      })
+    ).receipt.state,
+    "cancelled-before-dispatch",
+  );
+  assert.equal(
+    (
+      await lease.runArrCommandLedger("admin", "read", {
+        sourceId: draft.id,
+        operationId: claimed.operationId,
+      })
+    ).receipt.state,
+    "outcome-unknown",
+  );
   const before = opens;
   assert.equal(await writeBinding(), null);
-  assert.equal(await writeKey(), null);
+  assert.equal(await writeKey(active.revision, approved.writeEpoch), null);
   assert.equal(opens, before);
+  assert.equal(
+    await lease.changeTargetedSearchAccess("admin", enable, sessionDigest),
+    true,
+  );
+  const newApproval = await lease.readTargetedSearchAccess("admin", draft.id);
+  assert.notEqual(newApproval.writeEpoch, approved.writeEpoch);
+  assert.equal(newApproval.revision, active.revision);
+  assert.equal(await writeKey(active.revision, approved.writeEpoch), null);
+  assert.equal(
+    (
+      await lease.runArrCommandLedger("admin", "admit-dispatch", {
+        sourceId: draft.id,
+        operationId: claimed.operationId,
+        claimId: claim.claimId,
+      })
+    ).state,
+    "not-visible",
+  );
+  assert.equal(
+    await lease.changeTargetedSearchAccess(
+      "admin",
+      { ...disable, expectedEpoch: newApproval.writeEpoch },
+      sessionDigest,
+    ),
+    true,
+  );
 
   assert.equal(
     await lease.readActiveArrBinding(

@@ -8,6 +8,10 @@ import {
   privateWantedOutput,
   matchesPrivateWantedPage,
 } from "./private-arr-wanted.js";
+import {
+  createTargetedSearchExecution,
+  targetedSearchExecuteQuery,
+} from "./active-arr-targeted-search-execution.js";
 import { createPrivateCommandObservation } from "./private-command-observation.js";
 import { privateCommandStatusInput } from "./private-command-status.js";
 import {
@@ -287,6 +291,23 @@ export function createLocalMcpPrivateCataloguePage(
 
 /** Only an independently verified grant can request the live Web read contract.
  * The supplied database still checks the current actor, source and key revision. */
+type TargetedStore = Parameters<
+  typeof createTargetedSearchExecution
+>[0]["store"];
+type TargetedBundle = {
+  store: TargetedStore;
+  commandConnect?: NonNullable<
+    Parameters<typeof createTargetedSearchExecution>[0]["commandConnect"]
+  >;
+  readBinding: (
+    actor: string,
+    source: string,
+  ) => Promise<import("@arrpilot/database").ActiveArrWriteBinding | null>;
+};
+const hasTargetedScope = (auth: AuthInfo) =>
+  auth.scopes.includes("releases:search") &&
+  auth.scopes.includes("downloads:write") &&
+  auth.scopes.includes("preferences:read");
 export function createLocalMcpApprovedCataloguePage(
   options: Parameters<typeof createPrivateArrDraftInspection>[0] & {
     oauth: FixtureReadOptions["oauth"];
@@ -294,10 +315,22 @@ export function createLocalMcpApprovedCataloguePage(
     enableBoundedRadarrCatalogue?: boolean;
     commandJournal?: ReturnType<typeof createPrivateCommandJournal>;
     commandObservation?: ReturnType<typeof createPrivateCommandObservation>;
+    targeted?: TargetedBundle;
   },
 ) {
   const authorize = withPrivateConsent(options.oauth);
   const inspect = createPrivateArrDraftInspection(options, "private-web");
+  const executeTargeted = options.targeted
+    ? createTargetedSearchExecution({
+        approval: options.approval,
+        store: options.targeted.store,
+        openEnvelope: options.openEnvelope,
+        inspectWanted: inspect.inspectWanted,
+        ...(options.targeted.commandConnect
+          ? { commandConnect: options.targeted.commandConnect }
+          : {}),
+      })
+    : undefined;
   const inspectPaged = options.enableBoundedRadarrCatalogue
     ? createPrivateArrDraftInspection(options, "private-web", {
         streamRadarr: true,
@@ -870,12 +903,17 @@ export function createLocalMcpApprovedCataloguePage(
         if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
         activeScopes.add(actor);
         try {
+          const write =
+            query.data.targetedSearch && hasTargetedScope(auth)
+              ? await options.targeted?.readBinding(actor, query.data.source)
+              : null;
           const output = privateWantedOutput.safeParse(
             await inspect.inspectWanted(actor, query.data, {
               ...permission,
               ...(query.data.targetedSearch
                 ? {
                     selectionScope: scopeFor(auth),
+                    ...(write ? { planWriteEpoch: write.writeEpoch } : {}),
                     ...(auth.scopes.includes("preferences:read")
                       ? { planPreferences: true as const }
                       : {}),
@@ -887,6 +925,35 @@ export function createLocalMcpApprovedCataloguePage(
             matchesPrivateWantedPage(output.data, query.data)
             ? output.data
             : null;
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
+  async function executeTargetedSearch(
+    auth: AuthInfo,
+    raw: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = targetedSearchExecuteQuery.safeParse(raw);
+    if (!query.success || !executeTargeted || !hasTargetedScope(auth))
+      return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          return await executeTargeted(
+            actor,
+            scopeFor(auth),
+            query.data,
+            "mcp",
+            permission,
+          );
         } finally {
           activeScopes.delete(actor);
         }
@@ -1055,6 +1122,7 @@ export function createLocalMcpApprovedCataloguePage(
     readQueue,
     readHistory,
     readWanted,
+    executeTargetedSearch,
     readQualityProfiles,
     readCommandJournal,
     readCommandStatus,
@@ -1074,6 +1142,8 @@ export function createLocalMcpAdminConsentCatalogue(
   enableBoundedRadarrCatalogue = false,
   commandJournal?: ReturnType<typeof createPrivateCommandJournal>,
   commandObservation?: ReturnType<typeof createPrivateCommandObservation>,
+  targetedStore?: TargetedStore,
+  commandConnect?: TargetedBundle["commandConnect"],
 ) {
   const sources = new Set(draftIds);
   if (
@@ -1112,7 +1182,35 @@ export function createLocalMcpAdminConsentCatalogue(
     }
     return allowed;
   }
-  const consent = createLocalMcpPrivateConsent({ readBinding });
+  async function readTargetedBinding(actor: string, source: string) {
+    if (!targetedStore || !sources.has(source)) return null;
+    const pin = inspection.approval.find(source);
+    if (!pin) return null;
+    const digest = Buffer.from(pin.keySha256, "hex");
+    try {
+      return await targetedStore.readActiveArrWriteBinding(
+        actor,
+        source,
+        pin.baseUrl,
+        pin.address,
+        digest,
+        inspection.openEnvelope,
+      );
+    } finally {
+      digest.fill(0);
+    }
+  }
+  async function readTargetedScope(actor: string) {
+    const allowed = new Set<string>();
+    for (const source of sources)
+      if ((await readTargetedBinding(actor, source))?.id === source)
+        allowed.add(source);
+    return allowed;
+  }
+  const consent = createLocalMcpPrivateConsent({
+    readBinding,
+    ...(targetedStore ? { readTargetedBinding } : {}),
+  });
   const readPage = createLocalMcpApprovedCataloguePage({
     ...inspection,
     oauth: { readConsent: consent.read, revalidate },
@@ -1120,8 +1218,17 @@ export function createLocalMcpAdminConsentCatalogue(
     enableBoundedRadarrCatalogue,
     ...(commandJournal ? { commandJournal } : {}),
     ...(commandObservation ? { commandObservation } : {}),
+    ...(targetedStore
+      ? {
+          targeted: {
+            store: targetedStore,
+            readBinding: readTargetedBinding,
+            ...(commandConnect ? { commandConnect } : {}),
+          },
+        }
+      : {}),
   });
-  return { consent, readPage, readScope };
+  return { consent, readPage, readScope, readTargetedScope };
 }
 
 export function createLocalMcpPrivateArrAddition(

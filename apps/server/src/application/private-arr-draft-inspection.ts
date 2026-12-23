@@ -111,6 +111,8 @@ type Permission = Readonly<{
   signal: AbortSignal;
   selectionScope?: string;
   planPreferences?: true;
+  planWriteEpoch?: string;
+  targetedExecutionReview?: true;
   stillSignedIn: () => Promise<boolean>;
 }>;
 
@@ -1305,12 +1307,14 @@ export function createPrivateArrDraftInspection(
               scope: permission.selectionScope!,
               source: query.data.source,
               revision,
+              writeEpoch: permission.planWriteEpoch,
             },
             output,
             wantedQueueCoverage(output, queueRaw),
             conflicts,
             query.data.targetedSearch,
             exclusions,
+            permission.targetedExecutionReview === true,
           );
           const checked = privateWantedOutput.safeParse({
             ...output,

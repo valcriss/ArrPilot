@@ -1,3 +1,7 @@
+import { z } from "zod";
+import { targetedSearchExecuteQuery } from "../application/active-arr-targeted-search-execution.js";
+import { privateCommandReceipt } from "../application/private-command-journal.js";
+import { wantedTargetKey } from "../application/private-targeted-search-plan.js";
 import {
   privateQualityProfileInput,
   privateQualityProfileOutput,
@@ -100,6 +104,7 @@ type ReadWorkCatalogue = PrivateCatalogue["readWorkCatalogue"];
 type ReadQueuePair = PrivateCatalogue["readQueuePair"];
 type ReadHistory = PrivateCatalogue["readHistory"];
 type ReadWanted = PrivateCatalogue["readWanted"];
+type ExecuteTargetedSearch = PrivateCatalogue["executeTargetedSearch"];
 type ReadQualityProfiles = PrivateCatalogue["readQualityProfiles"];
 type ReadCommandJournal = PrivateCatalogue["readCommandJournal"];
 type ReadCommandStatus = PrivateCatalogue["readCommandStatus"];
@@ -218,6 +223,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readQueue?: ReadQueue;
   readHistory?: ReadHistory;
   readWanted?: ReadWanted;
+  executeTargetedSearch?: ExecuteTargetedSearch;
   readQualityProfiles?: ReadQualityProfiles;
   readCommandJournal?: ReadCommandJournal;
   readCommandStatus?: ReadCommandStatus;
@@ -795,6 +801,127 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+      const executeTargetedSearch = options.executeTargetedSearch;
+      if (
+        executeTargetedSearch &&
+        authInfo?.scopes.includes("releases:search") &&
+        authInfo.scopes.includes("downloads:write") &&
+        authInfo.scopes.includes("preferences:read")
+      ) {
+        const executionOutput = z.discriminatedUnion("state", [
+          z.strictObject({
+            state: z.enum(["not-submitted", "needs-reconciliation"]),
+          }),
+          z.strictObject({
+            state: z.literal("journal-result"),
+            result: z.discriminatedUnion("state", [
+              z.strictObject({
+                state: z.enum(["recorded", "replayed", "visible"]),
+                receipt: privateCommandReceipt,
+              }),
+              z.strictObject({
+                state: z.literal("held"),
+                reason: z.enum(["migration-review", "restored"]),
+              }),
+              z.strictObject({
+                state: z.enum([
+                  "invalid",
+                  "unavailable",
+                  "not-visible",
+                  "conflict",
+                  "target-unresolved",
+                  "invalid-target",
+                  "not-claimable",
+                  "invalid-result",
+                  "admitted",
+                ]),
+              }),
+            ]),
+          }),
+        ]);
+        server.registerTool(
+          "execute_local_arr_targeted_search",
+          {
+            description:
+              "Launch ONE explicitly selected native missing film or episode automatic search. Arr may download based on its profiles. Requires separate releases:search + downloads:write + preferences:read consent, current source write approval, and a previously confirmed targetedSearch review on this exact token and activation. ONLY call after the user separately confirms actual launch for the exact target and source, not merely the preparation. Reuses the exact confirmed query and one-use reference. Re-check native evidence, personal exclusions and durable global conflicts; never changes monitoring, retries unknown outcomes, or claims files/downloads. Inspect command journal if uncertain.",
+            inputSchema: z.strictObject({
+              query: targetedSearchExecuteQuery,
+              confirmedByUser: z.literal(true),
+            }),
+            outputSchema: executionOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: true,
+              idempotentHint: true,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(24000),
+              ctx.mcpReq.signal,
+            ]);
+            try {
+              const r = await executeTargetedSearch(
+                authInfo,
+                input.query,
+                signal,
+              );
+              const out = executionOutput.safeParse(r);
+              if (!out.success || signal.aborted)
+                return {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: "Execution outcome not verified; consult the local command journal. Do not retry.",
+                    },
+                  ],
+                };
+              if (
+                out.data.state === "journal-result" &&
+                "receipt" in out.data.result
+              ) {
+                const receipt = out.data.result.receipt;
+                if (
+                  receipt.sourceId !== input.query.source ||
+                  receipt.channel !== "mcp" ||
+                  receipt.operation !== "targeted-search" ||
+                  input.query.targetedSearch?.stage !== "confirm" ||
+                  receipt.operationId !==
+                    input.query.targetedSearch.preparationRef ||
+                  !input.query.selection?.[0] ||
+                  wantedTargetKey(receipt.target) !==
+                    wantedTargetKey(input.query.selection[0])
+                )
+                  return {
+                    isError: true,
+                    content: [
+                      {
+                        type: "text",
+                        text: "Execution evidence not verified; consult the journal. Do not retry.",
+                      },
+                    ],
+                  };
+              }
+              return {
+                content: [{ type: "text", text: JSON.stringify(out.data) }],
+                structuredContent: out.data,
+              };
+            } catch {
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Execution outcome unavailable; consult the journal. Do not retry.",
+                  },
+                ],
+              };
+            }
+          },
+        );
+      }
       const readWanted = options.readWanted;
       if (readWanted)
         server.registerTool(
@@ -991,6 +1118,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       enablePreferences: options.readPersonalPreference !== undefined,
       enablePreferenceWrite:
         options.writePersonalPreference !== undefined &&
+        options.readPersonalPreference !== undefined,
+      enableTargetedSearch:
+        options.executeTargetedSearch !== undefined &&
         options.readPersonalPreference !== undefined,
       read: (request, authInfo) =>
         request.method === "POST"

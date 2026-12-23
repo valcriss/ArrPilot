@@ -85,6 +85,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readQueuePair?: NonNullable<Endpoint["readQueuePair"]>;
   readPersonalPreference?: NonNullable<Endpoint["readPersonalPreference"]>;
   writePersonalPreference?: NonNullable<Endpoint["writePersonalPreference"]>;
+  executeTargetedSearch?: NonNullable<Endpoint["executeTargetedSearch"]>;
 };
 
 type ResourceLifetime = { close: () => Promise<void> };
@@ -100,15 +101,21 @@ export async function startLocalPrivateOAuthRuntime(
   options: LocalPrivateOAuthRuntimeOptions,
   proxy?: ProxiedRehearsalResource,
 ) {
-  if (options.writePersonalPreference && !options.readPersonalPreference)
+  if (
+    (options.writePersonalPreference || options.executeTargetedSearch) &&
+    !options.readPersonalPreference
+  )
     throw new Error("Personal write requires read consent");
   if (
     proxy &&
-    (options.readPersonalPreference || options.writePersonalPreference)
+    (options.readPersonalPreference ||
+      options.writePersonalPreference ||
+      options.executeTargetedSearch)
   )
     throw new Error("Personal preference scope is local only");
   const enablePreferences = options.readPersonalPreference !== undefined;
   const enablePreferenceWrite = options.writePersonalPreference !== undefined;
+  const enableTargetedSearch = options.executeTargetedSearch !== undefined;
   const edgeOrigin = proxy?.origin;
   if (edgeOrigin !== undefined) {
     const edge = new URL(edgeOrigin);
@@ -258,6 +265,9 @@ export async function startLocalPrivateOAuthRuntime(
             ...(options.writePersonalPreference
               ? { writePersonalPreference: options.writePersonalPreference }
               : {}),
+            ...(options.executeTargetedSearch
+              ? { executeTargetedSearch: options.executeTargetedSearch }
+              : {}),
             resourceOrigin,
           }),
       );
@@ -271,6 +281,7 @@ export async function startLocalPrivateOAuthRuntime(
         resource,
         enablePreferences,
         enablePreferenceWrite,
+        enableTargetedSearch,
       },
       proxy ? "https:" : "http:",
     );
@@ -282,6 +293,7 @@ export async function startLocalPrivateOAuthRuntime(
       resource,
       enablePreferences,
       enablePreferenceWrite,
+      enableTargetedSearch,
     });
     readToken = createLocalPrivateOAuthTokenReader({
       resource,
@@ -290,6 +302,7 @@ export async function startLocalPrivateOAuthRuntime(
       readConsent: options.approvals.read,
       enablePreferences,
       enablePreferenceWrite,
+      enableTargetedSearch,
     });
     return Object.freeze({
       issuer: issuerOrigin,

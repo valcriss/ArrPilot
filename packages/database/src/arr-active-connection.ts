@@ -7,10 +7,14 @@ import { isSupportedWalEngine } from "./wal-maintenance.mjs";
 import type {
   PrivateArrDraftBinding,
   ActiveArrSource,
+  ActiveArrWriteBinding,
+  TargetedSearchAccess,
 } from "./startup-check.mjs";
 
 type Open = (encoded: string, context: SecretEnvelopeContext) => Buffer | null;
 const idPattern = /^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
+const epochPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const revisionPattern = /^[0-9a-f]{64}$/u;
 const versionPattern = /^(?:\d{1,5}\.){3}\d{1,5}$/u;
 const maxAge = 5 * 60_000;
@@ -199,14 +203,19 @@ export function readActiveArrMaterialUnderLease(
   open: Open,
   revision?: string,
   requireWrite = false,
-): PrivateArrDraftBinding | Buffer | null {
+  expectedWriteEpoch?: string,
+): PrivateArrDraftBinding | ActiveArrWriteBinding | Buffer | null {
   if (
     typeof id !== "string" ||
     !idPattern.test(id) ||
     !isIP(address) ||
     !(digest instanceof Uint8Array) ||
     digest.length !== 32 ||
-    typeof open !== "function"
+    typeof open !== "function" ||
+    (requireWrite &&
+      revision !== undefined &&
+      (typeof expectedWriteEpoch !== "string" ||
+        !epochPattern.test(expectedWriteEpoch)))
   )
     return null;
   let handed: Buffer | null = null;
@@ -216,10 +225,11 @@ export function readActiveArrMaterialUnderLease(
         .prepare(
           `
       SELECT i.id, i.kind, c.base_url AS baseUrl, c.api_key_envelope AS envelope,
-        c.activated_at_ms AS activated, c.version,c.activation_id AS activationId, g.level AS level, r.key AS role
+        c.activated_at_ms AS activated, c.version,c.activation_id AS activationId, g.level AS level, r.key AS role, t.write_epoch AS writeEpoch
       FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id
       JOIN arr_instance_grants g ON g.instance_id=i.id
       JOIN user_accounts u ON u.id=g.user_id JOIN roles r ON r.key=u.role_key
+      LEFT JOIN arr_targeted_search_grants t ON t.instance_id=i.id AND t.user_id=u.id AND t.activation_id=c.activation_id
       WHERE i.id=? AND i.is_enabled=1 AND c.base_url=? AND c.address=?
         AND u.id=? AND u.is_active=1 AND r.is_builtin=1
         AND r.key IN ('administrator','user','observer') AND g.level IN ('read','write')
@@ -230,7 +240,13 @@ export function readActiveArrMaterialUnderLease(
       if (
         !row ||
         (row.kind !== "sonarr" && row.kind !== "radarr") ||
-        (requireWrite && (row.level !== "write" || row.role === "observer")) ||
+        (requireWrite &&
+          (row.level !== "write" ||
+            row.role === "observer" ||
+            typeof row.writeEpoch !== "string" ||
+            !epochPattern.test(row.writeEpoch) ||
+            (expectedWriteEpoch !== undefined &&
+              row.writeEpoch !== expectedWriteEpoch))) ||
         typeof row.baseUrl !== "string" ||
         typeof row.envelope !== "string"
       )
@@ -269,6 +285,7 @@ export function readActiveArrMaterialUnderLease(
           kind: row.kind,
           baseUrl: row.baseUrl,
           revision: stamp,
+          ...(requireWrite ? { writeEpoch: row.writeEpoch as string } : {}),
         });
       } finally {
         if (!handed) key.fill(0);
@@ -279,6 +296,159 @@ export function readActiveArrMaterialUnderLease(
     throw error;
   }
 }
+/** Local explicit source-capability lifecycle. The caller first matches the
+ * server pin and shows the separate command-side-effect confirmation.
+ * The SQLite transaction binds a fresh MFA session, activation revision,
+ * actor and expected approval epoch. No request contacts a native endpoint. */
+export function readTargetedSearchAccessUnderLease(
+  canonical: string,
+  actor: string,
+  id: string,
+): TargetedSearchAccess | null {
+  if (typeof actor !== "string" || !idPattern.test(id)) return null;
+  return read(canonical, (db) => {
+    const row = db
+      .prepare(
+        `SELECT c.base_url AS url,c.api_key_envelope AS envelope,c.address,c.version,
+      c.activated_at_ms AS activated,c.activation_id AS activationId,i.kind,g.level,t.write_epoch AS epoch
+      FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id
+      JOIN arr_instance_grants g ON g.instance_id=i.id JOIN user_accounts u ON u.id=g.user_id
+      JOIN roles r ON r.key=u.role_key
+      LEFT JOIN arr_targeted_search_grants t ON t.user_id=u.id AND t.instance_id=i.id AND t.activation_id=c.activation_id
+      WHERE i.id=? AND u.id=? AND i.is_enabled=1 AND u.is_active=1
+      AND r.key='administrator' AND r.is_builtin=1 AND g.level IN ('read','write')
+      AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id)`,
+      )
+      .get(id, actor);
+    if (
+      !row ||
+      !["sonarr", "radarr"].includes(String(row.kind)) ||
+      typeof row.url !== "string" ||
+      typeof row.envelope !== "string" ||
+      (row.epoch !== null &&
+        (typeof row.epoch !== "string" || !epochPattern.test(row.epoch))) ||
+      (row.epoch !== null) !== (row.level === "write")
+    )
+      return null;
+    return Object.freeze({
+      revision: hash([
+        id,
+        row.kind,
+        row.url,
+        row.envelope,
+        row.address,
+        String(row.activated),
+        row.version,
+        row.activationId,
+      ]),
+      writeEpoch: row.epoch as string | null,
+      enabled: row.epoch !== null,
+    });
+  });
+}
+export function changeTargetedSearchAccessUnderLease(
+  canonical: string,
+  actor: string,
+  input: unknown,
+  digest: Uint8Array,
+): boolean {
+  if (
+    typeof input !== "object" ||
+    input === null ||
+    !(digest instanceof Uint8Array) ||
+    digest.length !== 32
+  )
+    return false;
+  const value = input as Record<string, unknown>,
+    { id, revision, expectedEpoch, enable } = value;
+  if (
+    Object.keys(value).length !== 4 ||
+    typeof id !== "string" ||
+    !idPattern.test(id) ||
+    typeof revision !== "string" ||
+    !revisionPattern.test(revision) ||
+    typeof enable !== "boolean" ||
+    (expectedEpoch !== null &&
+      (typeof expectedEpoch !== "string" ||
+        !epochPattern.test(expectedEpoch))) ||
+    (expectedEpoch === null) !== enable
+  )
+    return false;
+  return write(canonical, (db) => {
+    const now = Date.now();
+    if (!signedInAdministrator(db, actor, digest, now)) return false;
+    const row = db
+      .prepare(
+        `SELECT c.base_url AS url,c.api_key_envelope AS envelope,c.address,c.version,
+      c.activated_at_ms AS activated,c.activation_id AS activationId,i.kind,g.level,t.write_epoch AS epoch
+      FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id
+      JOIN arr_instance_grants g ON g.instance_id=i.id
+      LEFT JOIN arr_targeted_search_grants t ON t.user_id=g.user_id AND t.instance_id=i.id AND t.activation_id=c.activation_id
+      WHERE i.id=? AND g.user_id=? AND i.is_enabled=1 AND g.level IN ('read','write')
+      AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id)`,
+      )
+      .get(id, actor);
+    if (
+      !row ||
+      !["sonarr", "radarr"].includes(String(row.kind)) ||
+      typeof row.url !== "string" ||
+      !row.url.startsWith("https://") ||
+      typeof row.envelope !== "string" ||
+      typeof row.activationId !== "string" ||
+      !epochPattern.test(row.activationId) ||
+      row.epoch !== expectedEpoch ||
+      (enable ? row.level !== "read" : row.level !== "write") ||
+      hash([
+        id,
+        row.kind,
+        row.url,
+        row.envelope,
+        row.address,
+        String(row.activated),
+        row.version,
+        row.activationId,
+      ]) !== revision
+    )
+      return false;
+    if (enable) {
+      db.prepare(
+        "INSERT INTO arr_targeted_search_grants(user_id,instance_id,activation_id,write_epoch,approved_at_ms) VALUES(?,?,?,?,?)",
+      ).run(actor, id, row.activationId, randomUUID(), now);
+      db.prepare(
+        "UPDATE arr_instance_grants SET level='write' WHERE user_id=? AND instance_id=? AND level='read'",
+      ).run(actor, id);
+    } else {
+      // In-flight intents of this approval can never be resumed after a
+      // revoke/re-enable. Reserved work was not sent; claimed dispatch is
+      // uncertain until independently reconciled.
+      db.prepare(
+        `INSERT INTO arr_command_events(command_id,observed_at_ms,state,reason,origin)
+        SELECT id,?,'cancelled-before-dispatch','actor-cancelled','actor'
+        FROM arr_command_intents WHERE creator_id=? AND instance_id=? AND targeted_write_epoch=? AND state='reserved'`,
+      ).run(now, actor, id, expectedEpoch);
+      db.prepare(
+        `UPDATE arr_command_intents SET state='cancelled-before-dispatch',reason='actor-cancelled',updated_at_ms=?
+        WHERE creator_id=? AND instance_id=? AND targeted_write_epoch=? AND state='reserved'`,
+      ).run(now, actor, id, expectedEpoch);
+      db.prepare(
+        `INSERT INTO arr_command_events(command_id,observed_at_ms,state,reason,origin)
+        SELECT id,?,'outcome-unknown','authorization-changed','system'
+        FROM arr_command_intents WHERE creator_id=? AND instance_id=? AND targeted_write_epoch=? AND state='dispatching'`,
+      ).run(now, actor, id, expectedEpoch);
+      db.prepare(
+        `UPDATE arr_command_intents SET state='outcome-unknown',reason='authorization-changed',updated_at_ms=?
+        WHERE creator_id=? AND instance_id=? AND targeted_write_epoch=? AND state='dispatching'`,
+      ).run(now, actor, id, expectedEpoch);
+      db.prepare(
+        "DELETE FROM arr_targeted_search_grants WHERE user_id=? AND instance_id=? AND write_epoch=?",
+      ).run(actor, id, expectedEpoch);
+      db.prepare(
+        "UPDATE arr_instance_grants SET level='read' WHERE user_id=? AND instance_id=? AND level='write'",
+      ).run(actor, id);
+    }
+    return true;
+  });
+}
 export function listActiveArrSourcesUnderLease(
   canonical: string,
   actor: string,
@@ -287,8 +457,9 @@ export function listActiveArrSourcesUnderLease(
     db
       .prepare(
         `
-      SELECT i.id,i.kind,i.name,c.version FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id
+      SELECT i.id,i.kind,i.name,c.version,g.level,r.key AS role,t.write_epoch AS writeEpoch FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id
       JOIN arr_instance_grants g ON g.instance_id=i.id JOIN user_accounts u ON u.id=g.user_id JOIN roles r ON r.key=u.role_key
+      LEFT JOIN arr_targeted_search_grants t ON t.instance_id=i.id AND t.user_id=u.id AND t.activation_id=c.activation_id
       WHERE i.is_enabled=1 AND u.id=? AND u.is_active=1 AND r.is_builtin=1
       AND r.key IN ('administrator','user','observer') AND g.level IN ('read','write')
       AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id)
@@ -306,7 +477,13 @@ export function listActiveArrSourcesUnderLease(
                 kind: r.kind,
                 name: r.name,
                 version: r.version,
-                state: "active-read-only" as const,
+                state:
+                  r.level === "write" &&
+                  r.role !== "observer" &&
+                  typeof r.writeEpoch === "string" &&
+                  epochPattern.test(r.writeEpoch)
+                    ? ("active-targeted-search" as const)
+                    : ("active-read-only" as const),
               },
             ]
           : [],

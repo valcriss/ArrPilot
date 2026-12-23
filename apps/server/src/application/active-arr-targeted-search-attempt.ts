@@ -21,6 +21,7 @@ const attempt = z.strictObject({
     .string()
     .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
   revision: z.string().regex(/^[0-9a-f]{64}$/u),
+  writeEpoch: z.uuidv4(),
   operationId: z.uuidv4(),
   channel: z.enum(["web", "mcp"]),
   target: isolatedReleaseTarget,
@@ -31,6 +32,8 @@ type Authorization = Readonly<{
    * session/grant, source write approval epoch, and fresh target eligibility.
    * A read-only preparation receipt alone is not such authorization. */
   stillAuthorized: () => Promise<boolean>;
+  /** Fresh native target and preference check after atomic admission, before POST. */
+  beforeDispatch: () => Promise<boolean>;
 }>;
 /** Internal composition: the caller must supply an already confirmed and
  * authorized single-target dispatch. This module is not installed into any
@@ -78,6 +81,7 @@ export function createActiveArrTargetedSearchAttempt({
         snapshot.id !== q.data.sourceId ||
         snapshot.baseUrl !== pin.baseUrl ||
         snapshot.revision !== q.data.revision ||
+        snapshot.writeEpoch !== q.data.writeEpoch ||
         (q.data.target.kind === "film") !== (snapshot.kind === "radarr") ||
         !(await authorized())
       )
@@ -88,12 +92,13 @@ export function createActiveArrTargetedSearchAttempt({
         return (
           fresh?.id === snapshot.id &&
           fresh.revision === snapshot.revision &&
+          fresh.writeEpoch === snapshot.writeEpoch &&
           fresh.kind === snapshot.kind &&
           fresh.baseUrl === snapshot.baseUrl &&
           (await authorized())
         );
       };
-      const transport = createVerifiedTargetedSearchTransport({
+      const nativeTransport = createVerifiedTargetedSearchTransport({
         admit: approval.admit,
         ...(connect ? { connect } : {}),
         readKey: async (id, signal) =>
@@ -107,6 +112,7 @@ export function createActiveArrTargetedSearchAttempt({
                 digest,
                 openEnvelope,
                 snapshot.revision,
+                snapshot.writeEpoch,
               ),
       })(
         {
@@ -117,6 +123,17 @@ export function createActiveArrTargetedSearchAttempt({
         },
         { signal: permission.signal, canContinue },
       );
+      const transport = async (
+        intent: Parameters<typeof nativeTransport>[0],
+      ) => {
+        if (
+          !(await canContinue()) ||
+          !(await permission.beforeDispatch()) ||
+          !(await canContinue())
+        )
+          return { status: "unknown" as const };
+        return nativeTransport(intent);
+      };
       // The exact validated target is captured by the durable coordinator.
       coordinatorEntered = true;
       return await createCommandLedgerCoordinator(
