@@ -106,6 +106,7 @@ export async function startLocalPrivateMcpTrial(
       readQueue: catalogue.readPage.readQueue,
       readHistory: catalogue.readPage.readHistory,
       readWanted: catalogue.readPage.readWanted,
+      readQualityProfiles: catalogue.readPage.readQualityProfiles,
       ...(activeSources
         ? {
             readCommandJournal: catalogue.readPage.readCommandJournal,

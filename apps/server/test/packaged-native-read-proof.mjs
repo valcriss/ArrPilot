@@ -968,6 +968,45 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             name: "search_local_arr_release_page",
             arguments: args,
           });
+        // Native quality profile summaries and exact detail via approved Web/MCP.
+        const profileInput = { source: source.saved.id };
+        const beforeProfiles = source.hits.length;
+        const summaryResponse = await fetch(
+          draftPath + "/private-quality-profiles",
+          { cookie, csrf: list.csrf, json: profileInput },
+        );
+        assert.equal(summaryResponse.status, 200);
+        const summary = await summaryResponse.json();
+        assert.equal(summary.state, "observed");
+        assert.ok(summary.profiles.length > 0);
+        const profileId = summary.profiles[0].id;
+        const detailInput = { ...profileInput, profileId };
+        const detailResponse = await fetch(
+          draftPath + "/private-quality-profiles",
+          { cookie, csrf: list.csrf, json: detailInput },
+        );
+        assert.equal(detailResponse.status, 200);
+        const detail = await detailResponse.json();
+        assert.equal(detail.selected.state, "observed");
+        assert.equal(detail.selected.profile.id, profileId);
+        assert.equal(detail.compliance, "not-evaluated");
+        assert.ok(detail.selected.profile.orderedItems.length > 0);
+        const mcpDetail = await client.callTool({
+          name: "read_local_arr_quality_profiles",
+          arguments: detailInput,
+        });
+        assert.notEqual(mcpDetail.isError, true);
+        assert.deepEqual(mcpDetail.structuredContent, {
+          ...detail,
+          observedAt: mcpDetail.structuredContent.observedAt,
+        });
+        assert.deepEqual(
+          source.hits.slice(beforeProfiles),
+          Array.from({ length: 3 }, () => [
+            "/api/v3/system/status",
+            "/api/v3/qualityprofile",
+          ]).flat(),
+        );
         // Pinned native wanted endpoint with populated fictional catalogue and no files.
         for (const [mode, monitored, expectedCount] of [
           ["missing", true, 1],

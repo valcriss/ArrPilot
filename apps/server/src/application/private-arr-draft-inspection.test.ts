@@ -87,6 +87,7 @@ function fixture(
     totalRecords: 0,
     records: [] as unknown[],
   };
+  const profiles = { rows: [{ id: 5, name: "Profil privé" }] as unknown[] };
   const movies = { rows: [] as unknown[] };
   const releases = { rows: [] as unknown[] };
   const episodeOverride = { value: null as unknown[] | null };
@@ -168,7 +169,7 @@ function fixture(
                     : path.includes("/calendar?")
                       ? calendar.rows
                       : path.endsWith("/qualityprofile")
-                        ? [{ id: 5, name: "Profil privé" }]
+                        ? profiles.rows
                         : path.endsWith("/rootfolder")
                           ? [{ id: 6, path: "/test" }]
                           : kind === "sonarr"
@@ -249,6 +250,7 @@ function fixture(
     queue,
     history,
     wanted,
+    profiles,
     movies,
     releases,
     selectedMedia,
@@ -4556,5 +4558,67 @@ test("approved wanted lists use only the native source, exact mode, monitoring f
         f.permission,
       ),
     ).not.toHaveProperty("rows");
+  }
+});
+
+test("approved native profile detail is scoped to the source, safe and denied after binding change", async () => {
+  for (const kind of ["sonarr", "radarr"] as const) {
+    const f = fixture(kind),
+      inspect = createPrivateArrDraftInspection(f.options, "private-web");
+    f.profiles.rows = [
+      {
+        id: 7,
+        name: "Example profile",
+        cutoff: 5,
+        upgradeAllowed: true,
+        items: [
+          {
+            id: 0,
+            quality: { id: 5, name: "Example quality" },
+            allowed: true,
+            items: [],
+          },
+        ],
+        formatItems: [{ format: 4, name: "Example format", score: 10 }],
+        minFormatScore: 0,
+        cutoffFormatScore: 10,
+        minUpgradeFormatScore: 1,
+        path: "/private",
+      },
+    ];
+    const q = { source: draftId, profileId: 7 };
+    const v = await inspect.inspectQualityProfiles("admin", q, f.permission);
+    expect(v).toMatchObject({
+      state: "observed",
+      kind,
+      selected: {
+        state: "observed",
+        profile: {
+          id: 7,
+          cutoff: { kind: "quality", id: 5 },
+          formatScores: [{ id: 4, score: 10 }],
+        },
+      },
+    });
+    expect(JSON.stringify(v)).not.toContain("/private");
+    expect(f.paths).toEqual([
+      "/private/api/v3/system/status",
+      "/private/api/v3/qualityprofile",
+    ]);
+    f.paths.length = 0;
+    expect(
+      await inspect.inspectQualityProfiles(
+        "admin",
+        { ...q, path: "/private" },
+        f.permission,
+      ),
+    ).toEqual({ state: "not-approved" });
+    expect(f.paths).toHaveLength(0);
+    f.onRead.callback = () => {
+      if (f.paths.at(-1)?.endsWith("/qualityprofile")) f.mutate();
+    };
+    expect(
+      await inspect.inspectQualityProfiles("admin", q, f.permission),
+    ).not.toHaveProperty("profiles");
   }
 });

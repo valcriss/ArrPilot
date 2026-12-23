@@ -1,4 +1,9 @@
 import {
+  privateQualityProfileInput,
+  privateQualityProfileOutput,
+  matchesPrivateQualityProfile,
+} from "../application/private-arr-quality-profile.js";
+import {
   privateWantedInput,
   privateWantedOutput,
   matchesPrivateWantedPage,
@@ -85,6 +90,7 @@ type ReadWorkCatalogue = PrivateCatalogue["readWorkCatalogue"];
 type ReadQueuePair = PrivateCatalogue["readQueuePair"];
 type ReadHistory = PrivateCatalogue["readHistory"];
 type ReadWanted = PrivateCatalogue["readWanted"];
+type ReadQualityProfiles = PrivateCatalogue["readQualityProfiles"];
 type ReadCommandJournal = PrivateCatalogue["readCommandJournal"];
 type ReadCommandStatus = PrivateCatalogue["readCommandStatus"];
 type ReadMediaEvidence = PrivateCatalogue["readMediaEvidence"];
@@ -202,6 +208,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readQueue?: ReadQueue;
   readHistory?: ReadHistory;
   readWanted?: ReadWanted;
+  readQualityProfiles?: ReadQualityProfiles;
   readCommandJournal?: ReadCommandJournal;
   readCommandStatus?: ReadCommandStatus;
   readMediaEvidence?: ReadMediaEvidence;
@@ -598,6 +605,49 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               !output.success ||
               signal.aborted ||
               !matchesCommandJournal(output.data, input)
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
+        );
+      const readQualityProfiles = options.readQualityProfiles;
+      if (readQualityProfiles)
+        server.registerTool(
+          "read_local_arr_quality_profiles",
+          {
+            description:
+              "Read native Sonarr/Radarr quality profile descriptions for one approved source. Without profileId lists bounded profile summaries; with an exact ID includes native quality/group order, allowed flags, cutoff identity and custom-format score targets where validated. No local quality ranking, compliance decision, search or profile modification.",
+            inputSchema: privateQualityProfileInput,
+            outputSchema: privateQualityProfileOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: Awaited<ReturnType<ReadQualityProfiles>> = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await readQualityProfiles(authInfo, input, signal);
+            } catch {
+              /* no upstream error details */
+            }
+            const output = privateQualityProfileOutput.safeParse(result);
+            if (
+              !output.success ||
+              signal.aborted ||
+              !matchesPrivateQualityProfile(output.data, input)
             )
               return {
                 isError: true,

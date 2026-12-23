@@ -1,3 +1,4 @@
+import { privateQualityProfileInput } from "./private-arr-quality-profile.js";
 import { privateWantedInput } from "./private-arr-wanted.js";
 import { createPreparedDuplicateReader } from "./private-arr-release-duplicate.js";
 import {
@@ -65,6 +66,7 @@ import {
   createVerifiedPrivateQueueReader,
   createVerifiedPrivateHistoryReader,
   createVerifiedPrivateWantedReader,
+  createVerifiedPrivateQualityProfileReader,
   createVerifiedRelatedHistoryReader,
   createVerifiedPrivateMediaEvidenceReader,
   createVerifiedPrivateReleaseTargetReader,
@@ -1120,6 +1122,31 @@ export function createPrivateArrDraftInspection(
     return result.state === "available" ? result.value : null;
   }
 
+  async function inspectQualityProfiles(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    const query = privateQualityProfileInput.safeParse(request);
+    if (contract !== "private-web" || !query.success)
+      return { state: "not-approved" } as const;
+    const result = await withDraft(
+      actor,
+      query.data.source,
+      permission,
+      async (read, input, permit) => {
+        const status = await createVerifiedArrStatus(read)(input, permit);
+        if (status.state !== "reachable") return null;
+        const profiles = await createVerifiedPrivateQualityProfileReader(read)(
+          input,
+          permit,
+          query.data,
+        );
+        return profiles.state === "observed" ? profiles : null;
+      },
+    );
+    return result.state === "available" ? result.value : result;
+  }
   async function inspectWanted(
     actor: string,
     request: unknown,
@@ -1356,6 +1383,7 @@ export function createPrivateArrDraftInspection(
     inspectQueue,
     inspectHistory,
     inspectWanted,
+    inspectQualityProfiles,
     inspectMediaEvidence,
     inspectReleases,
     inspectQueuePair,

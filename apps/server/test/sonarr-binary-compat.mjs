@@ -1,3 +1,4 @@
+import { projectPrivateQualityProfiles } from "../dist/application/private-arr-quality-profile.js";
 import { projectPrivateWanted } from "../dist/application/private-arr-wanted.js";
 import {
   createLocalArrReadFixture,
@@ -755,6 +756,63 @@ async function checkPinnedHistory(kind, binary, version) {
         target = { kind: "film", movieId: catalogue.movies[0].id };
         foreign = { ...target, movieId: target.movieId + 1_000_000 };
       }
+      // Direct native profile metadata uses the exact same projection as the
+      // private TLS read; no local ranking, no profile edits.
+      const nativeKindForQuality = kind === "sonarr" ? "Sonarr" : "Radarr";
+      const qualityResponse = await globalThis.fetch(
+        "http://127.0.0.1:" + port + "/compat/api/v3/qualityprofile",
+        {
+          headers: { "X-Api-Key": key },
+          redirect: "error",
+          signal: globalThis.AbortSignal.timeout(6000),
+        },
+      );
+      assert.equal(qualityResponse.status, 200);
+      const nativeProfiles = await qualityResponse.json();
+      const profileInput = {
+        source: "arr-12345678-1234-1234-1234-123456789abc",
+      };
+      const profileList = projectPrivateQualityProfiles(
+        nativeKindForQuality,
+        profileInput,
+        nativeProfiles,
+      );
+      assert.equal(profileList.state, "observed");
+      assert.ok(profileList.profiles.length > 0);
+      const selectedProfile = profileList.profiles[0].id;
+      const profileDetail = projectPrivateQualityProfiles(
+        nativeKindForQuality,
+        { ...profileInput, profileId: selectedProfile },
+        nativeProfiles,
+      );
+      assert.equal(profileDetail.state, "observed");
+      assert.equal(
+        profileDetail.selected.state,
+        "observed",
+        kind +
+          " selected native profile detail shape " +
+          JSON.stringify(
+            nativeProfiles
+              .filter((p) => p.id === selectedProfile)
+              .map((p) => ({
+                id: p.id,
+                cutoff: p.cutoff,
+                items: p.items?.map((i) => ({
+                  id: i.id,
+                  quality: i.quality?.id,
+                  allowed: i.allowed,
+                  children: i.items?.map((j) => ({
+                    id: j.id,
+                    quality: j.quality?.id,
+                    allowed: j.allowed,
+                  })),
+                })),
+              })),
+          ),
+      );
+      assert.equal(profileDetail.selected.profile.id, selectedProfile);
+      assert.ok(profileDetail.selected.profile.orderedItems.length > 0);
+      assert.equal(profileDetail.compliance, "not-evaluated");
       // Verify the exact pinned wanted API independently from the TLS relay.
       // No media file, client, feed or write exists in this isolated catalogue.
       for (const [mode, monitored, total] of [

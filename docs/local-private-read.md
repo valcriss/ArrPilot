@@ -698,3 +698,20 @@ compteurs de la page actuelle, pas un nombre global d'œuvres uniques.
 Une réponse incohérente, une source indisponible ou un accès révoqué
 n'est pas une liste vide. Ce parcours ne contrôle pas les transferts
 ou le disque, ne déduit pas l'actionnabilité et ne lance aucune recherche.
+
+### Profils de qualité natifs
+
+Le panneau **Profils de qualité natifs** liste les profils d'une source
+explicitement approuvée. Choisir un profil puis **Lire le détail** affiche
+les qualités et groupes dans l'ordre natif, les autorisations, le cutoff
+lorsque son identité est résolue, et les scores de formats personnalisés
+lorsque les données sont vérifiables. Depuis un média de la liste des
+manquants/qualité cible, **Voir le profil de qualité** ouvre le même détail
+pour l'identifiant déclaré par ce média. Le profil ne prouve pas l'éligibilité
+d'une release ni la conformité du fichier. Aucun profil n'est modifié.
+
+MCP : `read_local_arr_quality_profiles` avec `source` et, facultativement,
+`profileId`. Sans ID, retour des résumés ; avec ID, détail revérifié auprès de
+la même source, sans substitution. Si le profil n'est pas observé ou ses
+groupes sont ambigus, l'état correspondant est renvoyé. Un profil de l'autre
+source ne peut pas être emprunté. L'accès révoqué empêche la lecture.

@@ -1,4 +1,9 @@
 import {
+  privateQualityProfileInput,
+  projectPrivateQualityProfiles,
+  type PrivateQualityProfileInput,
+} from "./private-arr-quality-profile.js";
+import {
   privateWantedInput,
   projectPrivateWanted,
   type PrivateWantedInput,
@@ -574,6 +579,33 @@ export function createVerifiedRelatedHistoryReader(options: Options) {
       maxPrivateHistoryBytes,
     )(input, permit);
     return result.state === "observed" ? result : unavailable;
+  };
+}
+
+/** Native profile descriptions and ordering; never profile modification. */
+export function createVerifiedPrivateQualityProfileReader(options: Options) {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    request: PrivateQualityProfileInput,
+  ) => {
+    const query = privateQualityProfileInput.safeParse(request);
+    if (!permit || !query.success || query.data.source !== input.instanceId)
+      return { state: "unavailable" } as const;
+    const result = await createVerifiedRead(
+      options,
+      "/api/v3/qualityprofile",
+      (kind, body) =>
+        projectPrivateQualityProfiles(
+          kind,
+          query.data,
+          JSON.parse(Buffer.from(body).toString("utf8")),
+        ),
+      maxArrProfileBytes,
+    )(input, permit);
+    return result.state === "observed"
+      ? result
+      : ({ state: "unavailable" } as const);
   };
 }
 

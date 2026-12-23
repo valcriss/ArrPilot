@@ -4286,6 +4286,104 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
     await expect(
       wantedPanel.getByText("Fichier déclaré absent", { exact: false }),
     ).toBeVisible();
+    await page.route(
+      "**/instance-drafts/private-quality-profiles",
+      async (route) => {
+        const input = route.request().postDataJSON();
+        if (input.profileId === undefined)
+          expect(input).toEqual({ source: wantedSource });
+        else expect(input).toEqual({ source: wantedSource, profileId: 9 });
+        const p = {
+          id: 9,
+          name: "Profil qualité fictif",
+          upgradeAllowed: true,
+          cutoffId: 1001,
+        };
+        await route.fulfill({
+          json: {
+            state: "observed",
+            kind: "radarr",
+            observedAt: "2026-12-23T00:00:00Z",
+            profiles: [p],
+            provenance: "source-native-profile-order",
+            compliance: "not-evaluated",
+            selected:
+              input.profileId === undefined
+                ? { state: "not-requested" }
+                : {
+                    state: "observed",
+                    profile: {
+                      ...p,
+                      cutoff: {
+                        kind: "group",
+                        id: 1001,
+                        name: "Groupe 1080p",
+                        allowed: true,
+                      },
+                      orderedItems: [
+                        {
+                          kind: "quality",
+                          quality: { id: 0, name: "Inconnu", allowed: false },
+                        },
+                        {
+                          kind: "group",
+                          id: 1001,
+                          name: "Groupe 1080p",
+                          allowed: true,
+                          qualities: [
+                            { id: 3, name: "HD 1080p", allowed: true },
+                          ],
+                        },
+                      ],
+                      formatScores: [
+                        { id: 4, name: "Format fictif", score: 12 },
+                      ],
+                      minFormatScore: 0,
+                      cutoffFormatScore: 100,
+                      minUpgradeFormatScore: 1,
+                    },
+                  },
+          },
+        });
+      },
+    );
+    await wantedPanel
+      .getByRole("button", { name: "Voir le profil de qualité" })
+      .click();
+    const profilePanel = sourceRow.locator("details").filter({
+      has: page.getByText("Profils de qualité natifs", { exact: true }),
+    });
+    await expect(
+      profilePanel.getByText("Cible native : Groupe 1080p (#1001)", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      profilePanel.getByRole("list", { name: "Ordre natif" }),
+    ).toContainText("HD 1080p");
+    await expect(
+      profilePanel.getByRole("list", { name: "Formats personnalisés" }),
+    ).toContainText("Format fictif : 12");
+    await profilePanel
+      .getByRole("button", { name: "Lire les profils" })
+      .click();
+    await expect(
+      profilePanel.getByRole("combobox", { name: "Profil" }),
+    ).toContainText("Profil qualité fictif");
+    await expect(
+      profilePanel.getByRole("list", { name: "Ordre natif" }),
+    ).toHaveCount(0);
+    await profilePanel
+      .getByRole("combobox", { name: "Profil" })
+      .selectOption("9");
+    await profilePanel.getByRole("button", { name: "Lire le détail" }).click();
+    await expect(
+      profilePanel.getByRole("list", { name: "Ordre natif" }),
+    ).toContainText("HD 1080p");
+    await profilePanel
+      .getByText("Profils de qualité natifs", { exact: true })
+      .click();
+    await page.unroute("**/instance-drafts/private-quality-profiles");
     await wantedPanel
       .getByRole("combobox", { name: "Liste native" })
       .selectOption("cutoff");

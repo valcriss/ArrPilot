@@ -1,4 +1,9 @@
 import {
+  privateQualityProfileInput,
+  privateQualityProfileOutput,
+  matchesPrivateQualityProfile,
+} from "./private-arr-quality-profile.js";
+import {
   privateWantedInput,
   privateWantedOutput,
   matchesPrivateWantedPage,
@@ -765,6 +770,34 @@ export function createLocalMcpApprovedCataloguePage(
     );
   }
 
+  async function readQualityProfiles(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateQualityProfileInput.safeParse(input);
+    if (!query.success) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          const output = privateQualityProfileOutput.safeParse(
+            await inspect.inspectQualityProfiles(actor, query.data, permission),
+          );
+          return output.success &&
+            matchesPrivateQualityProfile(output.data, query.data)
+            ? output.data
+            : null;
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
   async function readWanted(
     auth: AuthInfo,
     input: unknown,
@@ -955,6 +988,7 @@ export function createLocalMcpApprovedCataloguePage(
     readQueue,
     readHistory,
     readWanted,
+    readQualityProfiles,
     readCommandJournal,
     readCommandStatus,
     readMediaEvidence,
