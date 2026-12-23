@@ -191,12 +191,16 @@ test("real local OIDC authorizes separate preference consent and never widens th
   const executeTargetedSearch = vi.fn(async () => ({
     state: "not-submitted" as const,
   }));
+  const executeTargetedBatch = vi.fn(async () => ({
+    state: "not-submitted" as const,
+  }));
   const reconcileCommandReceipt = vi.fn(async () => ({
     state: "not-reconciled" as const,
     reason: "not-terminal" as const,
   }));
   const runtime = await startLocalPrivateOAuthRuntime({
     executeTargetedSearch,
+    executeTargetedBatch,
     reconcileCommandReceipt,
     ...base,
     pending,
@@ -459,6 +463,30 @@ test("real local OIDC authorizes separate preference consent and never widens th
       "not-submitted",
     );
     expect(executeTargetedSearch).toHaveBeenCalledOnce();
+    const batchTool = "execute_local_arr_targeted_search_batch";
+    for (const token of [basic, extended, writer])
+      expect(await call(token)).not.toContain(batchTool);
+    expect(await call(targeted)).toContain(batchTool);
+    const batchArgs = {
+      name: batchTool,
+      arguments: {
+        confirmedByUser: true,
+        query: {
+          ...executeArgs.arguments.query,
+          selection: [target, { ...target, movieId: 8, tmdbId: 83 }],
+        },
+      },
+    };
+    await call(extended, "tools/call", batchArgs);
+    await call(targeted, "tools/call", {
+      ...batchArgs,
+      arguments: { ...batchArgs.arguments, confirmedByUser: false },
+    });
+    expect(executeTargetedBatch).not.toHaveBeenCalled();
+    expect(await call(targeted, "tools/call", batchArgs)).toContain(
+      "not-submitted",
+    );
+    expect(executeTargetedBatch).toHaveBeenCalledOnce();
     const reconcileTool = "reconcile_local_arr_targeted_search";
     for (const token of [basic, extended, writer])
       expect(await call(token)).not.toContain(reconcileTool);

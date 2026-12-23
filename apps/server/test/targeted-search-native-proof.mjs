@@ -17,6 +17,7 @@ import {
 import { parsePrivateArrApproval } from "../dist/infrastructure/private-arr-approval-file.js";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { createSecretEnvelope, readWebSessionDigest } from "@arrpilot/security";
+import { createPrivateCommandJournal } from "../dist/application/private-command-journal.js";
 import { createPrivateCommandObservation } from "../dist/application/private-command-observation.js";
 import { createLocalMcpAdminConsentCatalogue } from "../dist/application/local-mcp-private-arr.js";
 import { localPreviewFixture } from "./local-preview-fixture.mjs";
@@ -43,11 +44,17 @@ async function fixtureOnly() {
 /** Real pinned native command through the Web application handler and
  * real SQLite lease, without touching any personal Arr instance. The vendor fixture has no download clients and
  * the fake feed is empty with automatic search disabled. */
-export async function assertTargetedSearchNativeContract(kind, native, feed) {
+export async function assertTargetedSearchNativeContract(
+  kind,
+  native,
+  feed,
+  { batch = false, dropFirstResponse = false } = {},
+) {
   await fixtureOnly();
   assert.ok(["sonarr", "radarr"].includes(kind));
+  assert.ok(!dropFirstResponse || batch);
   feed.change("empty");
-  const catalogue = await native.populate(feed, { destination: true });
+  const catalogue = await native.populate(feed, { destination: true, batch });
   const localOrigin = "http://127.0.0.1:" + native.port + "/compat";
   async function get(path) {
     assert.match(
@@ -62,29 +69,41 @@ export async function assertTargetedSearchNativeContract(kind, native, feed) {
     assert.equal(r.status, 200);
     return r.json();
   }
-  let target;
+  let targets;
   if (kind === "sonarr") {
     const seriesId = catalogue.series[0].id,
       episodes = await get("/api/v3/episode?seriesId=" + seriesId);
-    assert.equal(episodes.length, 1);
-    const e = episodes[0];
-    assert.equal(e.hasFile, false);
-    target = {
-      kind: "episode",
-      seriesId,
-      episodeId: e.id,
-      seasonNumber: e.seasonNumber,
-      episodeNumber: e.episodeNumber,
-    };
+    assert.equal(episodes.length, batch ? 2 : 1);
+    targets = episodes
+      .sort((a, b) => a.episodeNumber - b.episodeNumber)
+      .map((e) => {
+        assert.equal(e.hasFile, false);
+        return {
+          kind: "episode",
+          seriesId,
+          episodeId: e.id,
+          seasonNumber: e.seasonNumber,
+          episodeNumber: e.episodeNumber,
+        };
+      });
   } else {
-    const movie = catalogue.movies[0];
-    assert.equal(movie.hasFile, false);
-    target = { kind: "film", movieId: movie.id, tmdbId: 2_000_000_003 };
+    assert.equal(catalogue.movies.length, batch ? 2 : 1);
+    targets = catalogue.movies.map((movie, index) => {
+      assert.equal(movie.hasFile, false);
+      return {
+        kind: "film",
+        movieId: movie.id,
+        tmdbId: index === 0 ? 2_000_000_003 : 2_000_000_005,
+      };
+    });
   }
-  const expected =
+  const expectedCommands = targets.map((target) =>
     target.kind === "film"
       ? { name: "MoviesSearch", movieIds: [target.movieId] }
-      : { name: "EpisodeSearch", episodeIds: [target.episodeId] };
+      : { name: "EpisodeSearch", episodeIds: [target.episodeId] },
+  );
+  const target = targets[0],
+    expected = expectedCommands[0];
   const identity = kind + "-command.fixture.invalid",
     { key, cert, ca } = await makeFixtureCertificate(
       identity,
@@ -92,6 +111,7 @@ export async function assertTargetedSearchNativeContract(kind, native, feed) {
     );
   const seen = [],
     reads = [];
+  let droppedNativeId = null;
   const allowedReads = new Set([
     "/api/v3/system/status",
     "/api/v3/qualityprofile",
@@ -155,7 +175,8 @@ export async function assertTargetedSearchNativeContract(kind, native, feed) {
         let raw;
         try {
           raw = JSON.parse(Buffer.concat(chunks).toString());
-          assert.deepEqual(raw, expected);
+          assert.ok(seen.length < expectedCommands.length);
+          assert.deepEqual(raw, expectedCommands[seen.length]);
         } catch {
           outgoing.writeHead(400, { Connection: "close" }).end();
           return;
@@ -177,6 +198,35 @@ export async function assertTargetedSearchNativeContract(kind, native, feed) {
             timeout: 6000,
           },
           (response) => {
+            if (dropFirstResponse && seen.length === 1) {
+              // Deliberately lose the reply only AFTER the isolated vendor
+              // accepted and returned the command. No response reaches the
+              // application and it must never invent the native ID.
+              const pieces = [];
+              let total = 0;
+              response.on("data", (chunk) => {
+                total += chunk.length;
+                if (total <= 65536) pieces.push(chunk);
+                else response.destroy();
+              });
+              response.on("error", () => outgoing.destroy());
+              response.on("end", () => {
+                try {
+                  const raw = JSON.parse(Buffer.concat(pieces).toString());
+                  if (
+                    [200, 201, 202].includes(response.statusCode) &&
+                    Number.isSafeInteger(raw.id) &&
+                    raw.id > 0
+                  )
+                    droppedNativeId = raw.id;
+                } catch {
+                  /* asserted later without exposing native response */
+                }
+                outgoing.destroy();
+              });
+              return;
+            }
+
             outgoing.writeHead(response.statusCode ?? 502, {
               "Content-Type":
                 response.headers["content-type"] ?? "application/json",
@@ -303,11 +353,11 @@ export async function assertTargetedSearchNativeContract(kind, native, feed) {
         monitored: true,
         page: 1,
         triage: true,
-        selection: [target],
+        selection: targets,
         targetedSearch: { stage: "prepare" },
       };
       const channel = kind === "sonarr" ? "web" : "mcp";
-      let review, launch, reconcile;
+      let review, launch, reconcile, readBatchJournal;
       if (channel === "web") {
         review = async (query) =>
           (
@@ -319,7 +369,13 @@ export async function assertTargetedSearchNativeContract(kind, native, feed) {
             })
           ).result;
         launch = (query) =>
-          call({ action: "targeted-search-execute", draftId: draft.id, query });
+          call({
+            action: batch
+              ? "targeted-batch-execute"
+              : "targeted-search-execute",
+            draftId: draft.id,
+            query,
+          });
         reconcile = (query) =>
           call({
             action: "command-reconcile",
@@ -351,7 +407,7 @@ export async function assertTargetedSearchNativeContract(kind, native, feed) {
           [draft.id],
           async () => auth,
           false,
-          undefined,
+          createPrivateCommandJournal(lease),
           createPrivateCommandObservation(
             {
               approval,
@@ -384,11 +440,16 @@ export async function assertTargetedSearchNativeContract(kind, native, feed) {
             query,
             globalThis.AbortSignal.timeout(25000),
           );
+        const execute = batch
+          ? cat.readPage.executeTargetedBatch
+          : cat.readPage.executeTargetedSearch;
         launch = (query) =>
-          cat.readPage.executeTargetedSearch(
+          execute(auth, query, globalThis.AbortSignal.timeout(25000));
+        readBatchJournal = (query) =>
+          cat.readPage.readCommandJournal(
             auth,
             query,
-            globalThis.AbortSignal.timeout(25000),
+            globalThis.AbortSignal.timeout(6000),
           );
         reconcile = (query) =>
           cat.readPage.reconcileCommandReceipt(
@@ -408,7 +469,7 @@ export async function assertTargetedSearchNativeContract(kind, native, feed) {
           null,
         );
         assert.equal(
-          await cat.readPage.executeTargetedSearch(
+          await execute(
             { ...auth, scopes: ["library:read"] },
             wanted,
             globalThis.AbortSignal.timeout(5000),
@@ -442,6 +503,236 @@ export async function assertTargetedSearchNativeContract(kind, native, feed) {
       assert.equal(confirmed.targetedSearchPlan.state, "confirmed-preview");
       assert.equal(seen.length, 0);
       const result = await launch(confirmedQuery);
+      if (batch) {
+        assert.equal(result.state, "batch-result", JSON.stringify(result));
+        assert.equal(
+          result.batchRef,
+          confirmedQuery.targetedSearch.preparationRef,
+        );
+        assert.equal(result.source, draft.id);
+        assert.equal(result.file, "not-checked");
+        assert.equal(result.transfer, "not-checked");
+        assert.equal(result.entries.length, 2);
+        if (dropFirstResponse) {
+          assert.deepEqual(
+            result.entries.map((e) => e.outcome),
+            ["outcome-unknown", "not-attempted"],
+            JSON.stringify(result),
+          );
+          assert.ok(
+            result.entries.every((e) => e.nativeCommandId === undefined),
+          );
+          assert.deepEqual(
+            result.entries.map((e) => e.target),
+            targets,
+          );
+          assert.deepEqual(seen, [expectedCommands[0]]);
+          assert.ok(
+            Number.isSafeInteger(droppedNativeId) && droppedNativeId > 0,
+          );
+          const actual = await get("/api/v3/command/" + droppedNativeId);
+          assert.equal(actual.id, droppedNativeId);
+          assert.equal(actual.name, expectedCommands[0].name);
+          if (kind === "radarr")
+            assert.deepEqual(
+              actual.body.movieIds,
+              expectedCommands[0].movieIds,
+            );
+          else
+            assert.deepEqual(
+              actual.body.episodeIds,
+              expectedCommands[0].episodeIds,
+            );
+          const local = await lease.runArrCommandLedger(
+            fixture.adminId,
+            "list",
+            { sourceId: draft.id, batchRef: result.batchRef },
+          );
+          assert.equal(local.state, "listed");
+          assert.equal(local.receipts.length, 1);
+          const row = local.receipts[0];
+          assert.equal(row.operationId, result.entries[0].operationId);
+          assert.equal(row.state, "outcome-unknown");
+          assert.equal(row.nativeCommandId, null);
+          assert.deepEqual(row.batch, {
+            reference: result.batchRef,
+            position: 1,
+            size: 2,
+          });
+          assert.equal(row.file, "not-checked");
+          assert.equal(row.transfer, "not-checked");
+          if (readBatchJournal) {
+            const journal = await readBatchJournal({
+              source: draft.id,
+              batchRef: result.batchRef,
+            });
+            assert.deepEqual(journal.receipts, local.receipts);
+          }
+          assert.equal((await launch(confirmedQuery)).state, "not-submitted");
+          const preflight = await lease.runArrCommandLedger(
+            fixture.adminId,
+            "preflight",
+            { sourceId: draft.id, targets },
+          );
+          assert.deepEqual(
+            preflight.entries.map((e) => e.conflict),
+            ["own-unresolved", "none-observed"],
+          );
+          const revoke = await call({
+            action: "targeted-access-prepare",
+            draftId: draft.id,
+            enable: false,
+          });
+          assert.equal(revoke.state, "targeted-access-preview");
+          assert.equal(
+            (
+              await call({
+                action: "targeted-access-confirm",
+                draftId: draft.id,
+                enable: false,
+                proof: revoke.proof,
+              })
+            ).state,
+            "targeted-access-changed",
+          );
+          const refused = await launch(confirmedQuery);
+          if (channel === "web") assert.equal(refused.state, "not-submitted");
+          else assert.equal(refused, null);
+          assert.deepEqual(seen, [expectedCommands[0]]);
+          assert.equal(feed.stats().downloads, 0);
+          process.stdout.write(
+            "Verified lost response after REAL native command acceptance stops the two-target batch; unknown first receipt, no second POST or replay, on isolated " +
+              kind +
+              ".\n",
+          );
+          return;
+        }
+        assert.deepEqual(
+          result.entries.map((e) => e.outcome),
+          ["accepted", "accepted"],
+          JSON.stringify(result),
+        );
+        assert.deepEqual(
+          result.entries.map((e) => e.target),
+          targets,
+        );
+        assert.equal(new Set(result.entries.map((e) => e.operationId)).size, 2);
+        assert.equal(
+          new Set(result.entries.map((e) => e.nativeCommandId)).size,
+          2,
+        );
+        assert.deepEqual(seen, expectedCommands);
+        const local = await lease.runArrCommandLedger(fixture.adminId, "list", {
+          sourceId: draft.id,
+          batchRef: result.batchRef,
+        });
+        assert.equal(local.state, "listed");
+        assert.equal(local.receipts.length, 2);
+        for (let i = 0; i < result.entries.length; i++) {
+          const e = result.entries[i],
+            row = local.receipts.find((r) => r.operationId === e.operationId);
+          assert.equal(row.state, "accepted");
+          assert.equal(row.sourceBinding, "current-activation");
+          assert.equal(row.channel, channel);
+          assert.deepEqual(row.target, targets[i]);
+          assert.equal(row.nativeCommandId, e.nativeCommandId);
+          assert.deepEqual(row.batch, {
+            reference: result.batchRef,
+            position: i + 1,
+            size: 2,
+          });
+          assert.equal(row.file, "not-checked");
+          assert.equal(row.transfer, "not-checked");
+          let command;
+          for (let j = 0; j < 60; j++) {
+            command = await get("/api/v3/command/" + e.nativeCommandId);
+            assert.equal(command.id, e.nativeCommandId);
+            assert.equal(command.name, expectedCommands[i].name);
+            if (kind === "radarr")
+              assert.deepEqual(
+                command.body.movieIds,
+                expectedCommands[i].movieIds,
+              );
+            else
+              assert.deepEqual(
+                command.body.episodeIds,
+                expectedCommands[i].episodeIds,
+              );
+            if (
+              [
+                "completed",
+                "failed",
+                "aborted",
+                "cancelled",
+                "orphaned",
+              ].includes(command.status)
+            )
+              break;
+            await delay(250);
+          }
+          assert.ok(
+            ["completed", "failed", "aborted", "cancelled"].includes(
+              command.status,
+            ),
+          );
+        }
+        if (channel === "mcp") {
+          const listed = await readBatchJournal({
+            source: draft.id,
+            batchRef: result.batchRef,
+          });
+          assert.equal(listed.state, "listed");
+          assert.deepEqual(listed.receipts, local.receipts);
+        } else {
+          const listed = await call({ action: "journal", draftId: draft.id });
+          assert.equal(listed.state, "journal");
+          assert.deepEqual(listed.receipts, local.receipts);
+        }
+        const preflight = await lease.runArrCommandLedger(
+          fixture.adminId,
+          "preflight",
+          { sourceId: draft.id, targets },
+        );
+        assert.ok(
+          preflight.entries.every((e) => e.conflict === "own-unresolved"),
+        );
+        assert.equal((await launch(confirmedQuery)).state, "not-submitted");
+        const revoke = await call({
+          action: "targeted-access-prepare",
+          draftId: draft.id,
+          enable: false,
+        });
+        assert.equal(revoke.state, "targeted-access-preview");
+        assert.equal(
+          (
+            await call({
+              action: "targeted-access-confirm",
+              draftId: draft.id,
+              enable: false,
+              proof: revoke.proof,
+            })
+          ).state,
+          "targeted-access-changed",
+        );
+        const revoked = await launch(confirmedQuery);
+        if (channel === "web") assert.equal(revoked.state, "not-submitted");
+        else assert.equal(revoked, null);
+        assert.deepEqual(seen, expectedCommands);
+        assert.equal(
+          (await get("/api/v3/queue?page=1&pageSize=25")).totalRecords,
+          0,
+        );
+        assert.equal(feed.stats().downloads, 0);
+        process.stdout.write(
+          "Verified real confirmed two-target batch through " +
+            channel +
+            " on isolated " +
+            kind +
+            ", exact singleton POSTs, persisted child receipts and replay/revocation refusal; no transfer or monitoring change.\n",
+        );
+        return;
+      }
+
       assert.equal(result.state, "journal-result");
       assert.equal(
         result.result.receipt.state,

@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  targetedBatchChildId,
+  targetedBatchExecuteQuery,
+  targetedBatchOutput,
+} from "../application/active-arr-targeted-batch-execution.js";
 import { targetedSearchExecuteQuery } from "../application/active-arr-targeted-search-execution.js";
 import { privateCommandReconciliationOutput } from "../application/private-command-reconciliation.js";
 import { privateCommandReceipt } from "../application/private-command-journal.js";
@@ -226,6 +231,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readHistory?: ReadHistory;
   readWanted?: ReadWanted;
   executeTargetedSearch?: ExecuteTargetedSearch;
+  executeTargetedBatch?: PrivateCatalogue["executeTargetedBatch"];
   readQualityProfiles?: ReadQualityProfiles;
   readCommandJournal?: ReadCommandJournal;
   readCommandStatus?: ReadCommandStatus;
@@ -724,7 +730,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "read_local_arr_command_journal",
           {
             description:
-              "Read one page of your own recorded ArrPilot command receipts for an explicitly authorized active source. Only journal states; accepted does not prove a download or a file. No Arr contact, dispatch, retry or other mutation. Use the returned next cursor with the same operation filter for the following page. Optional operation filters the journal before pagination; summaryDays (7,30,90,365,730) gives counts of your persisted intents created in the rolling UTC window, their current journal states, dispatch admission (not proof of transport), activation binding and daily/monthly buckets independent of pagination. No transfer or file success metric.",
+              "Read one page of your own recorded ArrPilot command receipts for an explicitly authorized active source. Only journal states; accepted does not prove a download or a file. No Arr contact, dispatch, retry or other mutation. Use the returned next cursor with the same operation and batchRef filters for the following page. Optionally batchRef restricts to your recorded attempts for an exact batch reference; do not combine it with summaryDays. Optional operation filters the journal before pagination; summaryDays (7,30,90,365,730) gives counts of your persisted intents created in the rolling UTC window, their current journal states, dispatch admission (not proof of transport), activation binding and daily/monthly buckets independent of pagination. No transfer or file success metric.",
             inputSchema: privateCommandJournalInput,
             outputSchema: privateCommandJournalOutput,
             annotations: {
@@ -922,6 +928,84 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 ],
               };
             }
+          },
+        );
+      }
+      const executeBatch = options.executeTargetedBatch;
+      if (
+        executeBatch &&
+        authInfo?.scopes.includes("releases:search") &&
+        authInfo.scopes.includes("downloads:write") &&
+        authInfo.scopes.includes("preferences:read")
+      ) {
+        server.registerTool(
+          "execute_local_arr_targeted_search_batch",
+          {
+            description:
+              "Launch explicitly selected 2–25 monitored missing items after a fresh confirmed group plan and distinct user authorization. Sequential singleton native searches only; Arr may download under its profiles. Each item is rechecked, bounded by the request budget, duplicate-safe, and linked to the group reference in the journal. Stops on uncertain outcome or revoked authorization. Unattempted items are never automatically resumed. No transfer or file claim.",
+            inputSchema: z.strictObject({
+              query: targetedBatchExecuteQuery,
+              confirmedByUser: z.literal(true),
+            }),
+            outputSchema: targetedBatchOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: true,
+              idempotentHint: true,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(24000),
+              ctx.mcpReq.signal,
+            ]);
+            try {
+              const r = targetedBatchOutput.safeParse(
+                await executeBatch(authInfo, input.query, signal),
+              );
+              if (
+                r.success &&
+                !signal.aborted &&
+                (r.data.state === "not-submitted" ||
+                  (r.data.source === input.query.source &&
+                    input.query.targetedSearch?.stage === "confirm" &&
+                    r.data.batchRef ===
+                      input.query.targetedSearch.preparationRef &&
+                    r.data.entries.length === input.query.selection?.length &&
+                    r.data.entries.every(
+                      (e, i) =>
+                        wantedTargetKey(e.target) ===
+                          wantedTargetKey(input.query.selection![i]!) &&
+                        e.operationId ===
+                          targetedBatchChildId(
+                            r.data.state === "batch-result"
+                              ? r.data.batchRef
+                              : "",
+                            input.query.source,
+                            i,
+                            e.target,
+                          ) &&
+                        (e.outcome === "accepted") ===
+                          (e.nativeCommandId !== undefined),
+                    )))
+              )
+                return {
+                  content: [{ type: "text", text: JSON.stringify(r.data) }],
+                  structuredContent: r.data,
+                };
+            } catch {
+              /* never expose upstream data */
+            }
+            return {
+              isError: true,
+              content: [
+                {
+                  type: "text",
+                  text: "Batch outcome not verified; consult the local command journal by the preparation reference. Do not retry blindly.",
+                },
+              ],
+            };
           },
         );
       }

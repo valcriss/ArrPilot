@@ -71,7 +71,7 @@ function feed(item, origin, show, detailed, date) {
 /** Fixture only. No links have content and no user configuration is accepted. */
 export async function startNativeReleaseFeedFixture(
   kind,
-  { detailed = false } = {},
+  { detailed = false, batch = false } = {},
 ) {
   assert.ok(kind === "sonarr" || kind === "radarr");
   const item = cases[kind];
@@ -105,10 +105,17 @@ export async function startNativeReleaseFeedFixture(
     } else if (
       type === item.query &&
       query.getAll(item.identity).length === 1 &&
-      query.get(item.identity) === item.id &&
+      (query.get(item.identity) === item.id ||
+        (batch &&
+          mode === "empty" &&
+          kind === "radarr" &&
+          query.get(item.identity) === "2000000005")) &&
       (kind !== "sonarr" ||
         (/^0?1$/u.test(query.get("season") ?? "") &&
-          /^0?1$/u.test(query.get("ep") ?? "")))
+          (/^0?1$/u.test(query.get("ep") ?? "") ||
+            (batch &&
+              mode === "empty" &&
+              /^0?2$/u.test(query.get("ep") ?? "")))))
     ) {
       stats.searches++;
       if (mode === "outage") {

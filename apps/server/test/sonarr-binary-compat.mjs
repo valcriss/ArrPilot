@@ -635,11 +635,11 @@ async function withVendor(kind, binary, version, run) {
       port,
       key,
       stop: () => stopChild(child),
-      populate: async (feed, { destination = false } = {}) => {
+      populate: async (feed, { destination = false, batch = false } = {}) => {
         await stopForSeeding();
         const expected = await (kind === "sonarr"
-          ? seedSyntheticSeries(data)
-          : seedSyntheticMovie(data));
+          ? seedSyntheticSeries(data, { batch })
+          : seedSyntheticMovie(data, { batch }));
         if (destination) {
           const folder = join(data, "empty-fictional-root");
           await mkdir(folder, { mode: 0o700 });
@@ -1397,6 +1397,36 @@ if (kind === "mixed") {
     );
     await withVendor("radarr", peerBinary, peerVersion, (native) =>
       assertTargetedSearchNativeContract("radarr", native, radarrCommandFeed),
+    );
+    await using sonarrBatchFeed = await startNativeReleaseFeedFixture(
+      "sonarr",
+      { batch: true },
+    );
+    await using radarrBatchFeed = await startNativeReleaseFeedFixture(
+      "radarr",
+      { batch: true },
+    );
+    await withVendor("sonarr", binary, version, (native) =>
+      assertTargetedSearchNativeContract("sonarr", native, sonarrBatchFeed, {
+        batch: true,
+      }),
+    );
+    await withVendor("radarr", peerBinary, peerVersion, (native) =>
+      assertTargetedSearchNativeContract("radarr", native, radarrBatchFeed, {
+        batch: true,
+      }),
+    );
+    await using radarrLostReplyFeed = await startNativeReleaseFeedFixture(
+      "radarr",
+      { batch: true },
+    );
+    await withVendor("radarr", peerBinary, peerVersion, (native) =>
+      assertTargetedSearchNativeContract(
+        "radarr",
+        native,
+        radarrLostReplyFeed,
+        { batch: true, dropFirstResponse: true },
+      ),
     );
   }
 } else {

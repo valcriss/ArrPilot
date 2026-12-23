@@ -5096,9 +5096,9 @@ function makePrivateWantedPanel(row,item,group,showProfile,showTarget, fetchRead
       confirm.addEventListener("click",()=>{if(!row.isConnected||group?.blocked()||active||performance.now()>=deadline){confirm.disabled=true;return;}confirm.disabled=true;void load(page,targets,{stage:"confirm",preparationRef:p.preparationRef});});
       selectionResult.append(confirm);
     }
-    if(p.state==="confirmed-preview"&&item.state==="active-targeted-search"&&targets.length===1&&p.personalExclusions==="owner-observed"&&p.items[0].personalExclusion==="none"){
+    if(p.state==="confirmed-preview"&&item.state==="active-targeted-search"&&targets.length>=1&&targets.length<=25&&p.personalExclusions==="owner-observed"&&p.items.every(r=>r.personalExclusion==="none")){
       const launch=document.createElement("button"),result=document.createElement("p"),deadline=performance.now()+Math.max(0,Math.min(300000,exp-Date.now()));
-      launch.type="button";launch.textContent=label("Lancer maintenant la recherche ciblée","Launch targeted search now");
+      launch.type="button";launch.textContent=targets.length===1?label("Lancer maintenant la recherche ciblée","Launch targeted search now"):label("Lancer la recherche groupée (","Launch batch search (")+targets.length+label(" éléments)"," items)");
       result.setAttribute("role","status");
       launch.addEventListener("click",async()=>{
         if(!row.isConnected||group?.blocked()||active||performance.now()>=deadline){launch.disabled=true;return;}
@@ -5107,11 +5107,21 @@ function makePrivateWantedPanel(row,item,group,showProfile,showTarget, fetchRead
         result.textContent=label("Vérification finale puis envoi éventuel…","Final verification and possible dispatch…");
         try{
           const q={source:item.id,mode:data.mode,monitored:data.monitored,page:data.page,triage:true,selection:targets,targetedSearch:{stage:"confirm",preparationRef:p.preparationRef}};
-          const response=await fetch("${activeArrConnectionsPath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({action:"targeted-search-execute",draftId:item.id,query:q})});
+          const response=await fetch("${activeArrConnectionsPath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({action:targets.length===1?"targeted-search-execute":"targeted-batch-execute",draftId:item.id,query:q})});
           if(!row.isConnected||active!==controller||controller.signal.aborted)return;
           if(!response.ok){result.textContent=label("Résultat non confirmé : consulte le journal avant toute nouvelle recherche.","Result unconfirmed: consult the journal before any new search.");return;}
           const outcome=await response.json();if(active!==controller||controller.signal.aborted)return;
           if(outcome.state==="not-submitted"){result.textContent=label("Recherche non lancée : la confirmation ou le droit a changé.","Search not submitted: confirmation or access changed.");return;}
+          if(targets.length>1){
+            const outcomes={"accepted":label("Acceptée","Accepted"),"rejected":label("Rejetée","Rejected"),"outcome-unknown":label("Résultat incertain","Unknown outcome"),"not-attempted":label("Non tentée","Not attempted"),"skipped":label("Ignorée après vérification","Skipped after check"),"not-submitted":label("Non envoyée","Not submitted")};
+            if(outcome.state!=="batch-result"||outcome.source!==item.id||outcome.batchRef!==p.preparationRef||outcome.entries?.length!==targets.length||outcome.transfer!=="not-checked"||outcome.file!=="not-checked"||!outcome.entries.every((e,i)=>targetKey(e.target)===targetKey(targets[i])&&Object.hasOwn(outcomes,e.outcome)&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(e.operationId)&&(e.outcome==="accepted"?pos(e.nativeCommandId):e.nativeCommandId===undefined))){
+              result.textContent=label("Résultat groupé non confirmé. Consulte le journal avec la référence ","Batch outcome unverified. Consult the journal using reference ")+p.preparationRef;return;
+            }
+            result.textContent=label("Lot terminé ou arrêté · référence ","Batch finished or stopped · reference ")+p.preparationRef+label(" · Aucun téléchargement ni fichier confirmé. Les éléments non tentés ne sont jamais repris automatiquement."," · No download or file confirmed. Unattempted items are never resumed automatically.");
+            const summary=document.createElement("ol");
+            for(const e of outcome.entries){const line=document.createElement("li");line.textContent=(e.target.kind==="film"?label("Film n°","Film #")+e.target.movieId:label("Épisode n°","Episode #")+e.target.episodeId)+" · "+outcomes[e.outcome]+(e.nativeCommandId?label(" · Commande n° "," · Command #")+e.nativeCommandId:"");summary.append(line);}
+            selectionResult.append(summary);return;
+          }
           const r=outcome.result;
           if(outcome.state==="journal-result"&&r?.receipt?.state==="accepted"&&Number.isSafeInteger(r.receipt.nativeCommandId)&&r.receipt.nativeCommandId>0)
             result.textContent=label("Commande acceptée par Arr : n° ","Command accepted by Arr: #")+r.receipt.nativeCommandId+label(". Aucun téléchargement ni fichier confirmé.",". No download or file confirmed.");
@@ -5121,10 +5131,8 @@ function makePrivateWantedPanel(row,item,group,showProfile,showTarget, fetchRead
         }catch{if(active===controller&&!controller.signal.aborted)result.textContent=label("Résultat non confirmé : consulte le journal avant toute nouvelle recherche.","Result unconfirmed: consult the journal before any new search.");}
         finally{if(active===controller){active=undefined;read.disabled=false;syncSelection();}}
       });
-      const caution=document.createElement("p");caution.textContent=label("Ce bouton envoie une commande native. Arr peut rechercher et télécharger selon ses propres profils et réglages.","This button submits a native command. Arr may search and download under its own profiles and settings.");
+      const caution=document.createElement("p");caution.textContent=targets.length===1?label("Ce bouton envoie une commande native. Arr peut rechercher et télécharger selon ses propres profils et réglages.","This button submits a native command. Arr may search and download under its own profiles and settings."):label("Recherche groupée en série, arrêt en cas d’incertitude ou autorisation retirée, résultat partiel possible. Arr peut télécharger selon ses profils. Référence du lot : ","Sequential batch search; stops on uncertain outcome or revoked approval. Partial result possible. Arr may download under its profiles. Batch reference: ")+p.preparationRef;
       selectionResult.append(caution,launch,result);
-    }else if(p.state==="confirmed-preview"&&item.state==="active-targeted-search"&&targets.length!==1){
-      const note=document.createElement("p");note.textContent=label("Le lancement groupé n’est pas encore disponible ; choisis un seul élément.","Batch dispatch is not available yet; select exactly one item.");selectionResult.append(note);
     }
     return true;
   }
@@ -6622,7 +6630,7 @@ async function renderActiveSources() {
           summaryLine.textContent=new Date(receipt.createdAt).toLocaleString("fr-FR")+" · "+media+" · "+labels[receipt.state]+" · "+(receipt.operation==="release-grab"?"Sélection de release":"Recherche ciblée")+" · "+(receipt.channel==="web"?"Web":"MCP");
           const details=document.createElement("details"),summary=document.createElement("summary"),identity=document.createElement("p"),events=document.createElement("ol");
           summary.textContent="Détails et preuves du journal";
-          identity.textContent="Référence : "+receipt.operationId+(receipt.nativeCommandId===null?"":" · Commande Arr : "+receipt.nativeCommandId);
+          identity.textContent="Référence : "+receipt.operationId+(receipt.nativeCommandId===null?"":" · Commande Arr : "+receipt.nativeCommandId)+(receipt.batch?" · Lot : "+receipt.batch.reference+" ("+receipt.batch.position+"/"+receipt.batch.size+")":"");
           for(const event of receipt.events){const line=document.createElement("li");line.textContent=new Date(event.observedAt).toLocaleString("fr-FR")+" · "+labels[event.state]+" · "+event.origin+" · "+event.reason;events.append(line);}
           const observed=document.createElement("p"),observeButton=document.createElement("button"),reconcileButton=document.createElement("button");
           const french=fixtureLocale()==="fr", phrase=(fr,en)=>french?fr:en, terminal=["completed","failed","aborted","cancelled"];

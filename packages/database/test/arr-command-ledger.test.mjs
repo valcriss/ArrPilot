@@ -433,7 +433,8 @@ test("additive migration preserves prior accounts and sets a review hold for exi
       !String(path).includes("20261223040000_arr_command_source_provenance") &&
       !String(path).includes("20261223071500_arr_personal_media_preferences") &&
       !String(path).includes("20261223093000_arr_targeted_search_grants") &&
-      !String(path).includes("20261223102000_arr_command_reconciliation"),
+      !String(path).includes("20261223102000_arr_command_reconciliation") &&
+      !String(path).includes("20261223103200_arr_command_batch_link"),
   });
   const schema = join(dir, "old.prisma");
   await writeFile(schema, 'datasource db {\n provider = "sqlite"\n }\n');
@@ -960,4 +961,108 @@ test("terminal native reconciliation preserves acceptance and blocks a recent du
   const old = await run("read", key(q));
   assert.equal(old.receipt.state, "accepted");
   assert.equal(old.receipt.reconciliation.status, "completed");
+});
+
+test("linked manual batch receipts are immutable, owner-only and filterable without broadening native targets", async (t) => {
+  const { file, db } = await fixture(t),
+    lease = await leaseFor(t, file),
+    run = command(lease);
+  const reference = randomUUID(),
+    activation = randomUUID(),
+    epoch = randomUUID();
+  const first = {
+    ...intent(movie, "films", "targeted-search"),
+    batch: { reference, position: 1, size: 2 },
+  };
+  assert.deepEqual(await run("reserve", first), { state: "not-visible" });
+  db.prepare("INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)").run(
+    "films",
+    "https://fixture.invalid/",
+    "fixture-envelope",
+    "192.168.10.2",
+    "7.0.3.10918",
+    Date.now(),
+    activation,
+  );
+  db.prepare("INSERT INTO arr_targeted_search_grants VALUES(?,?,?,?,?)").run(
+    "admin",
+    "films",
+    activation,
+    epoch,
+    Date.now(),
+  );
+  const a = await run("reserve", first);
+  assert.equal(a.state, "recorded");
+  assert.deepEqual(a.receipt.batch, first.batch);
+  assert.equal((await run("reserve", first)).state, "replayed");
+  assert.equal(
+    (await run("reserve", { ...first, batch: { ...first.batch, position: 2 } }))
+      .state,
+    "conflict",
+  );
+  const secondTarget = { ...movie, movieId: 9, tmdbId: 402 };
+  assert.equal(
+    (
+      await run("reserve", {
+        ...intent(secondTarget, "films", "targeted-search"),
+        batch: { reference, position: 1, size: 2 },
+      })
+    ).state,
+    "conflict",
+  );
+  assert.equal(
+    (
+      await run("reserve", {
+        ...intent(secondTarget, "films", "targeted-search"),
+        batch: { reference, position: 2, size: 3 },
+      })
+    ).state,
+    "conflict",
+  );
+  const second = {
+    ...intent(secondTarget, "films", "targeted-search"),
+    batch: { reference, position: 2, size: 2 },
+  };
+  assert.equal((await run("reserve", second)).state, "recorded");
+  const independent = intent(
+    { ...movie, movieId: 11, tmdbId: 411 },
+    "films",
+    "targeted-search",
+  );
+  assert.equal((await run("reserve", independent)).state, "recorded");
+  assert.equal((await run("list", { sourceId: "films" })).receipts.length, 3);
+  const list = await run("list", { sourceId: "films", batchRef: reference });
+  assert.equal(list.state, "listed");
+  assert.equal(list.receipts.length, 2);
+  assert.ok(list.receipts.every((row) => row.batch?.reference === reference));
+  assert.deepEqual(
+    (
+      await command(lease, "member")("list", {
+        sourceId: "films",
+        batchRef: reference,
+      })
+    ).receipts,
+    [],
+  );
+  assert.deepEqual(
+    await run("list", {
+      sourceId: "films",
+      batchRef: reference,
+      summaryDays: 7,
+    }),
+    { state: "invalid" },
+  );
+  assert.deepEqual(
+    await run("list", {
+      sourceId: "films",
+      batchRef: reference,
+      after: {
+        operationId: independent.operationId,
+        createdAtMs: Date.parse(
+          (await run("read", key(independent))).receipt.createdAt,
+        ),
+      },
+    }),
+    { state: "not-visible" },
+  );
 });
