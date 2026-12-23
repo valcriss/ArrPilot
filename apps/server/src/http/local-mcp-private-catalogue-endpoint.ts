@@ -1,4 +1,17 @@
 import {
+  episodeMonitoringInspectQuery,
+  episodeMonitoringPrepareQuery,
+  episodeMonitoringConfirmQuery,
+  episodeMonitoringReceiptQuery,
+} from "../application/active-episode-monitoring-execution.js";
+import {
+  episodeMonitoringInspectionOutput,
+  episodeMonitoringReviewOutput,
+  episodeMonitoringExecutionOutput,
+  episodeMonitoringReceiptOutput,
+  matchesEpisodeMonitoringReview,
+} from "../application/episode-monitoring-web-contract.js";
+import {
   privateSonarrSeriesPreparationInput,
   privateSonarrSeriesPreparationOutput,
 } from "../application/private-sonarr-series-preparation.js";
@@ -327,6 +340,12 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   executeSeriesAddition?: PrivateCatalogue["executeSeriesAddition"];
   readSeriesAdditionReceipt?: PrivateCatalogue["readSeriesAdditionReceipt"];
   reconcileSeriesAdditionReceipt?: PrivateCatalogue["reconcileSeriesAdditionReceipt"];
+  inspectEpisodeMonitoring?: PrivateCatalogue["inspectEpisodeMonitoring"];
+  prepareEpisodeMonitoring?: PrivateCatalogue["prepareEpisodeMonitoring"];
+  executeEpisodeMonitoring?: PrivateCatalogue["executeEpisodeMonitoring"];
+  readEpisodeMonitoringReceipt?: PrivateCatalogue["readEpisodeMonitoringReceipt"];
+  reconcileEpisodeMonitoringReceipt?: PrivateCatalogue["reconcileEpisodeMonitoringReceipt"];
+
   readQueuePair?: ReadQueuePair;
   readPersonalPreference?: ReturnType<
     typeof createLocalMcpPersonalPreferenceReader
@@ -2323,6 +2342,208 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               content: [{ type: "text", text: JSON.stringify(r.data) }],
               structuredContent: r.data,
             };
+          },
+        );
+      }
+      const seriesMonitor =
+        !!authInfo &&
+        authInfo.scopes.length === 2 &&
+        authInfo.scopes.includes("library:read") &&
+        authInfo.scopes.includes("series:monitor");
+      if (
+        seriesMonitor &&
+        authInfo &&
+        options.inspectEpisodeMonitoring &&
+        options.prepareEpisodeMonitoring &&
+        options.executeEpisodeMonitoring &&
+        options.readEpisodeMonitoringReceipt &&
+        options.reconcileEpisodeMonitoringReceipt
+      ) {
+        const auth = authInfo;
+        const unavailable = (message: string) => ({
+          isError: true,
+          content: [{ type: "text" as const, text: message }],
+        });
+        const available = (data: Record<string, unknown>) => ({
+          content: [{ type: "text" as const, text: JSON.stringify(data) }],
+          structuredContent: data,
+        });
+        server.registerTool(
+          "inspect_series_episode_monitoring",
+          {
+            description:
+              "Read exact current episodes and monitoring/file flags of one already registered Sonarr series. Use native seriesId and TVDB identity in the same source. No changes or search; requires the separate series:monitor grant.",
+            inputSchema: episodeMonitoringInspectQuery,
+            outputSchema: episodeMonitoringInspectionOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = episodeMonitoringInspectionOutput.safeParse(
+              await options.inspectEpisodeMonitoring!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state === "episode-monitoring-inspection" &&
+              r.data.source === input.source &&
+              r.data.seriesId === input.seriesId &&
+              r.data.tvdbId === input.tvdbId
+              ? available(r.data)
+              : unavailable("Series not verified or not authorized.");
+          },
+        );
+        server.registerTool(
+          "review_episode_monitoring",
+          {
+            description:
+              "Prepare an exact additive or removal change on a registered Sonarr series for explicitly selected season/episode positions (up to 100). S00 requires explicit includeSpecials. A globally disabled series cannot be activated. No season/future changes or explicit search. Show every before/after result and obtain explicit user confirmation before calling set_episode_monitoring with the unmodified proof. An already-configured result needs no write.",
+            inputSchema: episodeMonitoringPrepareQuery,
+            outputSchema: episodeMonitoringReviewOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = episodeMonitoringReviewOutput.safeParse(
+              await options.prepareEpisodeMonitoring!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state !== "not-submitted" &&
+              matchesEpisodeMonitoringReview(r.data, input)
+              ? available(r.data)
+              : unavailable("Monitoring review unavailable or not authorized.");
+          },
+        );
+        server.registerTool(
+          "set_episode_monitoring",
+          {
+            description:
+              "ONLY after the user explicitly confirms this exact review, submit the unchanged source and one-use proof returned by review_episode_monitoring. Performs at most one exact episode monitoring PUT, no series/season/future changes or explicit search. Monitoring may lead to future acquisition by Sonarr. A native response alone is not proof; a matching independent observation verifies the change. Never retry an ambiguous outcome; read the receipt.",
+            inputSchema: episodeMonitoringConfirmQuery,
+            outputSchema: episodeMonitoringExecutionOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(90000),
+            ]);
+            const r = episodeMonitoringExecutionOutput.safeParse(
+              await options.executeEpisodeMonitoring!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              (r.data.state !== "journal-result" ||
+                !("receipt" in r.data.result) ||
+                (r.data.result.receipt.source === input.source &&
+                  r.data.result.receipt.operationId === input.proof))
+              ? available(r.data)
+              : unavailable(
+                  "Operation outcome unconfirmed. Read receipt; never retry automatically.",
+                );
+          },
+        );
+        server.registerTool(
+          "get_episode_monitoring_receipt",
+          {
+            description:
+              "Read the owner-only recorded episode monitoring receipt by source and exact operation ID (review proof). No native requests or retries. Reported does not mean independently observed.",
+            inputSchema: episodeMonitoringReceiptQuery,
+            outputSchema: episodeMonitoringReceiptOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(10000),
+            ]);
+            const r = episodeMonitoringReceiptOutput.safeParse(
+              await options.readEpisodeMonitoringReceipt!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state === "episode-monitoring-receipt" &&
+              r.data.receipt.source === input.source &&
+              r.data.receipt.operationId === input.operationId
+              ? available(r.data)
+              : unavailable("Receipt not visible.");
+          },
+        );
+        server.registerTool(
+          "reconcile_episode_monitoring_receipt",
+          {
+            description:
+              "Explicitly observe the exact complete snapshot of one reported or uncertain operation under its original readable active source. Only a matching observation changes the local receipt; no native write, search, or retry. A live series:monitor consent is required; after revocation use the Web receipt lookup.",
+            inputSchema: episodeMonitoringReceiptQuery,
+            outputSchema: episodeMonitoringReceiptOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = episodeMonitoringReceiptOutput.safeParse(
+              await options.reconcileEpisodeMonitoringReceipt!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state === "episode-monitoring-receipt" &&
+              r.data.receipt.source === input.source &&
+              r.data.receipt.operationId === input.operationId &&
+              r.data.receipt.state === "change-observed"
+              ? available(r.data)
+              : unavailable(
+                  "Observation unavailable or inconsistent; never retry.",
+                );
           },
         );
       }

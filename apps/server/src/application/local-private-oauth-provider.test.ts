@@ -561,3 +561,100 @@ test("resource server advertises the independent series scope only when metadata
     }
   }
 });
+test("exact episode monitoring scope is independent of metadata search/addition and requires an explicit matching flag", async () => {
+  const scope = "library:read series:monitor";
+  expect(
+    parsePrivateOAuthScope(scope, true, true, true, true, true, true, true),
+  ).toBeNull();
+  expect(
+    parsePrivateOAuthScope(
+      "series:monitor library:read",
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+    ),
+  ).toBe(scope);
+  for (const bad of [
+    scope + " media:search",
+    scope + " series:add",
+    scope + " media:add",
+    scope + " preferences:read",
+    scope + " supervision:read",
+    scope + " releases:search downloads:write",
+    "series:monitor",
+    scope + " series:monitor",
+  ])
+    expect(
+      parsePrivateOAuthScope(
+        bad,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+      ),
+    ).toBeNull();
+  let seriesMonitor = true,
+    tokenScope = scope,
+    seriesAdd = false;
+  const read = createLocalPrivateOAuthTokenReader({
+    resource,
+    clientId,
+    enableSeriesMonitor: true,
+    enableSeriesAdd: true,
+    enableMediaSearch: true,
+    now: () => 1000,
+    findToken: async () => ({
+      isValid: true,
+      clientId,
+      accountId,
+      aud: resource.href,
+      exp: 200,
+      scope: tokenScope,
+      grantId,
+    }),
+    readConsent: async () => ({
+      id: grantId,
+      accountId,
+      clientId,
+      ...(seriesMonitor ? { seriesMonitor: true as const } : {}),
+      ...(seriesAdd ? { seriesAdd: true as const } : {}),
+    }),
+  });
+  expect(await read(token)).toMatchObject({ scopes: scope.split(" ") });
+  seriesAdd = true;
+  expect(await read(token)).toBeNull();
+  seriesAdd = false;
+  seriesMonitor = false;
+  expect(await read(token)).toBeNull();
+  seriesMonitor = true;
+  tokenScope = "library:read";
+  expect(await read(token)).toBeNull();
+  const provider = createLocalPrivateOAuthProviderConfig({
+    issuer,
+    resource,
+    clientId,
+    redirectUri,
+    isKnownAccount: async () => true,
+    invalidResource: () => Error("invalid"),
+    enableSeriesMonitor: true,
+  });
+  try {
+    expect(
+      await provider.configuration.features.resourceIndicators.getResourceServerInfo(
+        null,
+        resource.href,
+      ),
+    ).toMatchObject({ scope });
+  } finally {
+    provider.close();
+  }
+});

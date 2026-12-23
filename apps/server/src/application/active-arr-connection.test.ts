@@ -27,6 +27,7 @@ function fixture(
   commandConnect?: Options["commandConnect"],
   movieConnect?: Options["movieConnect"],
   seriesConnect?: Options["seriesConnect"],
+  monitorConnect?: Options["monitorConnect"],
 ) {
   const store = {
     readPrivateArrDraftBinding: vi.fn(async () => ({
@@ -48,6 +49,15 @@ function fixture(
     runArrCommandLedger: vi.fn<Options["store"]["runArrCommandLedger"]>(
       async () => ({ state: "listed", next: null, receipts: [] }),
     ),
+    runArrEpisodeMonitoringLedger: vi.fn<
+      Options["store"]["runArrEpisodeMonitoringLedger"]
+    >(async () => ({ state: "denied" })),
+    readActiveEpisodeMonitoringBinding: vi.fn<
+      Options["store"]["readActiveEpisodeMonitoringBinding"]
+    >(async () => null),
+    readActiveEpisodeMonitoringKey: vi.fn<
+      Options["store"]["readActiveEpisodeMonitoringKey"]
+    >(async () => null),
     runArrSeriesAdditionLedger: vi.fn<
       Options["store"]["runArrSeriesAdditionLedger"]
     >(async () => ({ state: "denied" })),
@@ -133,6 +143,7 @@ function fixture(
     ...(commandConnect ? { commandConnect } : {}),
     ...(movieConnect ? { movieConnect } : {}),
     ...(seriesConnect ? { seriesConnect } : {}),
+    ...(monitorConnect ? { monitorConnect } : {}),
   };
   const activation = createActiveArrConnections(options),
     token = createWebSessionToken();
@@ -2623,4 +2634,270 @@ test("Web series addition uses independent explicit grant and exact one-use seri
   });
   expect(f.paths).toHaveLength(readCount);
   expect(dispatch).toHaveBeenCalledTimes(1);
+});
+
+test("episode monitoring Web routes require exact source, separate grant, one confirmation and observed receipt", async () => {
+  const revision = "a".repeat(64),
+    activationId = "11111111-2222-4333-8444-555555555555",
+    writeEpoch = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+  let enabled = false,
+    state =
+      "reserved" as import("@arrpilot/database").EpisodeMonitoringReceipt["state"];
+  let plan:
+    | {
+        intent: import("./sonarr-episode-monitoring-contract.js").EpisodeMonitoringIntent;
+        changedIds: number[];
+        expectedObservationDigest: string;
+      }
+    | undefined;
+  const episodes = [
+    {
+      id: 12,
+      tvdbId: 101,
+      seriesId: 81,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      monitored: false,
+      hasFile: false,
+      episodeFileId: 0,
+    },
+  ];
+  const dispatch = vi.fn<
+    Awaited<ReturnType<NonNullable<Options["monitorConnect"]>>>["dispatch"]
+  >(async (q) => {
+    expect(q.path).toBe("/api/v3/episode/monitor");
+    expect(q.command).toEqual({ episodeIds: [12], monitored: true });
+    episodes[0]!.monitored = true;
+    return {
+      status: 202,
+      contentType: "application/json",
+      body: Buffer.from(JSON.stringify(episodes)),
+    };
+  });
+  const f = fixture(undefined, undefined, undefined, async () => ({
+    peer: () => ({
+      address,
+      port: 443,
+      tls: {
+        authorized: true,
+        identity: "arr.fixture.invalid",
+        protocol: "TLSv1.3",
+      },
+    }),
+    dispatch,
+    close: () => {},
+  }));
+  f.store.readActiveArrBinding.mockResolvedValue({
+    id: draftId,
+    kind: "sonarr",
+    baseUrl,
+    revision,
+  });
+  f.store.readActiveEpisodeMonitoringBinding.mockImplementation(async () =>
+    enabled
+      ? {
+          id: draftId,
+          kind: "sonarr",
+          baseUrl,
+          revision,
+          activationId,
+          writeEpoch,
+        }
+      : null,
+  );
+  f.store.readActiveEpisodeMonitoringKey.mockImplementation(async () =>
+    Buffer.from(key),
+  );
+  f.reviewBodies.set("/api/v3/series/81", {
+    id: 81,
+    tvdbId: 420,
+    monitored: true,
+    monitorNewItems: "none",
+    qualityProfileId: 2,
+    seriesType: "standard",
+    seasonFolder: true,
+    path: "/fixture/series",
+    seasons: [{ seasonNumber: 1, monitored: false }],
+    tags: [],
+  });
+  f.reviewBodies.set("/api/v3/episode?seriesId=81", episodes);
+  const receipt =
+    (): import("@arrpilot/database").EpisodeMonitoringReceipt => ({
+      operationId: plan!.intent.operationId,
+      source: draftId,
+      seriesId: 81,
+      tvdbId: 420,
+      operation: "add-only",
+      targets: plan!.intent.targets,
+      changedIds: plan!.changedIds,
+      state,
+      reason:
+        state === "change-observed"
+          ? "change-observed"
+          : state === "reported"
+            ? "native-reported"
+            : "confirmed",
+      createdAtMs: 1000,
+      updatedAtMs: 1001,
+      searchRequested: false,
+      seriesActivationRequested: false,
+    });
+  f.store.runArrEpisodeMonitoringLedger.mockImplementation(
+    async (_a, action, value) => {
+      if (action === "access")
+        return {
+          state: "access",
+          enabled,
+          writeHeld: false,
+          activationId,
+          revision,
+          writeEpoch: enabled ? writeEpoch : null,
+        };
+      if (action === "grant") {
+        enabled = true;
+        return { state: "granted", activationId, writeEpoch };
+      }
+      if (action === "reserve") {
+        plan = value as typeof plan;
+        state = "reserved";
+        return { state: "reserved", receipt: receipt() };
+      }
+      if (action === "claim") {
+        state = "dispatching";
+        return {
+          state: "claimed",
+          claimId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          receipt: receipt(),
+        };
+      }
+      if (action === "admit") return { state: "admitted" };
+      if (action === "settle") {
+        state = "reported";
+        return { state: "recorded", receipt: receipt() };
+      }
+      if (action === "reconcile") {
+        state = "change-observed";
+        return { state: "recorded", receipt: receipt() };
+      }
+      if (action === "read") return { state: "observed", receipt: receipt() };
+      return { state: "denied" };
+    },
+  );
+  const identity = { source: draftId, seriesId: 81, tvdbId: 420 },
+    query = {
+      ...identity,
+      operation: "add-only",
+      includeSpecials: false,
+      positions: [{ seasonNumber: 1, episodeNumber: 1 }],
+    };
+  expect(
+    activeArrInput.safeParse({
+      action: "episode-monitoring-prepare",
+      draftId: otherId,
+      query,
+    }).success,
+  ).toBe(false);
+  expect(
+    activeArrInput.safeParse({
+      action: "episode-monitoring-prepare",
+      draftId,
+      query: { ...query, positions: [{ seasonNumber: 0, episodeNumber: 1 }] },
+    }).success,
+  ).toBe(false);
+  expect(
+    activeArrInput.safeParse({
+      action: "episode-monitoring-prepare",
+      draftId,
+      query: { ...query, episodeIds: [12] },
+    }).success,
+  ).toBe(false);
+  expect(
+    await f.run({
+      action: "episode-monitoring-inspect",
+      draftId,
+      query: identity,
+    }),
+  ).toEqual({ state: "not-submitted" });
+  expect(
+    await f.run({ action: "episode-monitoring-access-status", draftId }),
+  ).toMatchObject({
+    state: "episode-monitoring-access-status",
+    enabled: false,
+  });
+  const access = await f.run({
+    action: "episode-monitoring-access-prepare",
+    draftId,
+    enable: true,
+  });
+  if (access.state !== "episode-monitoring-access-preview")
+    throw Error("access review");
+  expect(
+    await f.run({
+      action: "episode-monitoring-access-confirm",
+      draftId,
+      enable: true,
+      proof: access.proof,
+    }),
+  ).toMatchObject({
+    state: "episode-monitoring-access-changed",
+    enabled: true,
+  });
+  expect(
+    await f.run({
+      action: "episode-monitoring-inspect",
+      draftId,
+      query: identity,
+    }),
+  ).toMatchObject({
+    state: "episode-monitoring-inspection",
+    episodes: [
+      { seasonNumber: 1, episodeNumber: 1, monitored: false, hasFile: false },
+    ],
+  });
+  const prepared = await f.run({
+    action: "episode-monitoring-prepare",
+    draftId,
+    query,
+  });
+  if (prepared.state !== "episode-monitoring-review") throw Error("review");
+  expect(prepared.episodes[0]).not.toHaveProperty("id");
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(
+    await f.run(
+      {
+        action: "episode-monitoring-confirm",
+        draftId,
+        query: { source: draftId, proof: prepared.proof },
+      },
+      "other-browser",
+    ),
+  ).toEqual({ state: "not-submitted" });
+  expect(
+    await f.run({
+      action: "episode-monitoring-confirm",
+      draftId,
+      query: { source: draftId, proof: prepared.proof },
+    }),
+  ).toMatchObject({
+    state: "journal-result",
+    result: { receipt: { state: "change-observed" } },
+  });
+  expect(
+    await f.run({
+      action: "episode-monitoring-confirm",
+      draftId,
+      query: { source: draftId, proof: prepared.proof },
+    }),
+  ).toEqual({ state: "not-submitted" });
+  expect(
+    await f.run({
+      action: "episode-monitoring-receipt",
+      draftId,
+      query: { source: draftId, operationId: prepared.proof },
+    }),
+  ).toMatchObject({
+    state: "episode-monitoring-receipt",
+    receipt: { state: "change-observed" },
+  });
+  expect(dispatch).toHaveBeenCalledOnce();
 });

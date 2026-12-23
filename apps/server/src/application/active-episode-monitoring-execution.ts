@@ -24,6 +24,11 @@ const position = z.strictObject({
   seasonNumber: z.int().min(0).max(999),
   episodeNumber: z.int().min(0).max(999999),
 });
+export const episodeMonitoringInspectQuery = z.strictObject({
+  source,
+  seriesId: id,
+  tvdbId: id,
+});
 export const episodeMonitoringPrepareQuery = z
   .strictObject({
     source,
@@ -251,6 +256,41 @@ export function createActiveEpisodeMonitoringExecution(
     }
   }
 
+  async function inspect(cap: Capability, raw: unknown) {
+    const q = episodeMonitoringInspectQuery.safeParse(raw);
+    if (!q.success) return denied;
+    return withLive(
+      cap,
+      q.data.source,
+      async ({ binding, canContinue, readEvidence }) => {
+        const evidence = await readEvidence({
+          ...q.data,
+          activationId: binding.activationId,
+          writeEpoch: binding.writeEpoch,
+          revision: binding.revision,
+        });
+        if (!evidence || !(await canContinue())) return denied;
+        return {
+          state: "episode-monitoring-inspection" as const,
+          ...q.data,
+          seriesMonitored: evidence.series.monitored,
+          episodes: [...evidence.episodes]
+            .sort(
+              (a, b) =>
+                a.seasonNumber - b.seasonNumber ||
+                a.episodeNumber - b.episodeNumber,
+            )
+            .map((e) => ({
+              seasonNumber: e.seasonNumber,
+              episodeNumber: e.episodeNumber,
+              monitored: e.monitored,
+              hasFile: e.hasFile,
+            })),
+          searchRequested: false as const,
+        };
+      },
+    );
+  }
   async function prepare(cap: Capability, raw: unknown) {
     const q = episodeMonitoringPrepareQuery.safeParse(raw);
     if (!q.success) return denied;
@@ -579,6 +619,7 @@ export function createActiveEpisodeMonitoringExecution(
     }
   }
   return {
+    inspect,
     prepare,
     execute,
     readReceipt,
