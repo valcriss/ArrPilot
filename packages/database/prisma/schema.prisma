@@ -231,6 +231,7 @@ model ArrCommandIntent {
   claimDigest          String?           @map("claim_digest")
   dispatchAdmittedAtMs BigInt?           @map("dispatch_admitted_at_ms")
   nativeCommandId      Int?              @map("native_command_id")
+  sourceActivationId   String?           @map("source_activation_id")
   creator              UserAccount?      @relation(fields: [creatorId], references: [id], onDelete: SetNull, onUpdate: Restrict)
   instance             ArrInstance?      @relation(fields: [instanceId], references: [id], onDelete: SetNull, onUpdate: Restrict)
   events               ArrCommandEvent[]

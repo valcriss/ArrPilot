@@ -1,4 +1,8 @@
 import {
+  privateCommandStatusInput,
+  privateCommandStatusOutput,
+} from "../application/private-command-status.js";
+import {
   privateCommandJournalInput,
   privateCommandJournalOutput,
   matchesCommandJournal,
@@ -76,6 +80,7 @@ type ReadWorkCatalogue = PrivateCatalogue["readWorkCatalogue"];
 type ReadQueuePair = PrivateCatalogue["readQueuePair"];
 type ReadHistory = PrivateCatalogue["readHistory"];
 type ReadCommandJournal = PrivateCatalogue["readCommandJournal"];
+type ReadCommandStatus = PrivateCatalogue["readCommandStatus"];
 type ReadMediaEvidence = PrivateCatalogue["readMediaEvidence"];
 type ReadReleases = PrivateCatalogue["readReleases"];
 type ReadQueue = PrivateCatalogue["readQueue"];
@@ -191,6 +196,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readQueue?: ReadQueue;
   readHistory?: ReadHistory;
   readCommandJournal?: ReadCommandJournal;
+  readCommandStatus?: ReadCommandStatus;
   readMediaEvidence?: ReadMediaEvidence;
   readReleases?: ReadReleases;
   readQueuePair?: ReadQueuePair;
@@ -498,6 +504,50 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 input.secondPage,
                 input.filters,
               )
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
+        );
+      const commandStatus = options.readCommandStatus;
+      if (commandStatus)
+        server.registerTool(
+          "read_local_arr_command_status",
+          {
+            description:
+              "Observe native state of your own accepted targeted-search receipt on the exact current activation. No caller-supplied command ID, no release/grab/write. Native completion is not proof of transfer or file. Unknown or changed source identity refuses correlation.",
+            inputSchema: privateCommandStatusInput,
+            outputSchema: privateCommandStatusOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: Awaited<ReturnType<ReadCommandStatus>> = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await commandStatus(authInfo, input, signal);
+            } catch {
+              /* no details */
+            }
+            const output = privateCommandStatusOutput.safeParse(result);
+            if (
+              !output.success ||
+              signal.aborted ||
+              output.data.source !== input.source ||
+              output.data.operationId !== input.operationId
             )
               return {
                 isError: true,

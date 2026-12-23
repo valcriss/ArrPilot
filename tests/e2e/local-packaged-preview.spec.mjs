@@ -4713,6 +4713,7 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                           channel: "mcp",
                           operationId: "12345678-1234-4234-8234-123456789abc",
                           nativeCommandId: 9,
+                          sourceBinding: "current-activation",
                           events: [
                             {
                               observedAt: "2026-12-22T00:00:00.000Z",
@@ -4725,7 +4726,15 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                       ],
                       next: null,
                     }
-                  : { state: active ? "activated" : "disabled" };
+                  : input.action === "command-status"
+                    ? {
+                        state: "observed",
+                        status: "completed",
+                        observedAt: "2026-12-22T00:00:00.000Z",
+                        transfer: "not-checked",
+                        file: "not-checked",
+                      }
+                    : { state: active ? "activated" : "disabled" };
         await route.fulfill({ json: response });
       },
     );
@@ -4768,6 +4777,12 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       ),
     ).toBeVisible();
     await page
+      .getByRole("button", { name: "Vérifier l’état de la commande Arr" })
+      .click();
+    await expect(
+      page.getByText(/État Arr : Terminée.*transfert et fichier non vérifiés/u),
+    ).toBeVisible();
+    await page
       .getByRole("button", { name: "Désactiver (retour au brouillon)" })
       .click();
     await expect(testButton).toBeVisible();
@@ -4777,6 +4792,7 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "activate",
       "read",
       "journal",
+      "command-status",
       "disable",
     ]);
   } finally {

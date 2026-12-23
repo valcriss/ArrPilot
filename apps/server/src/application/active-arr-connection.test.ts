@@ -31,7 +31,9 @@ function fixture() {
     runArrCommandLedger: vi.fn<Options["store"]["runArrCommandLedger"]>(
       async () => ({ state: "listed", next: null, receipts: [] }),
     ),
-    readActiveArrKey: vi.fn(async () => null),
+    readActiveArrKey: vi.fn<Options["store"]["readActiveArrKey"]>(
+      async () => null,
+    ),
     activateArrConnection: vi.fn(async () => true),
     disableArrConnection: vi.fn(async () => true),
     listActiveArrSources: vi.fn<Options["store"]["listActiveArrSources"]>(
@@ -40,6 +42,8 @@ function fixture() {
   };
   let version = "4.0.20.3014",
     refsAvailable = true;
+  let commandBody: unknown = null;
+  const paths: string[] = [];
   const connect: Options["connect"] = vi.fn(async () => ({
     peer: () => ({
       address,
@@ -54,11 +58,15 @@ function fixture() {
     close: () => undefined,
     async exchange(request: Parameters<Channel["exchange"]>[0]) {
       expect(request.method).toBe("GET");
-      const content = request.path.endsWith("/status")
-        ? { appName: "Sonarr", version }
-        : request.path.endsWith("/qualityprofile")
-          ? [{ id: 1, name: "HD" }]
-          : [{ id: 1, path: "/fixture" }];
+      paths.push(request.path);
+      const content =
+        request.path === "/api/v3/command/9"
+          ? commandBody
+          : request.path.endsWith("/status")
+            ? { appName: "Sonarr", version }
+            : request.path.endsWith("/qualityprofile")
+              ? [{ id: 1, name: "HD" }]
+              : [{ id: 1, path: "/fixture" }];
       return {
         status: refsAvailable ? 200 : 503,
         contentType: "application/json",
@@ -89,6 +97,10 @@ function fixture() {
   return {
     store,
     connect,
+    paths,
+    setCommandBody: (body: unknown) => {
+      commandBody = body;
+    },
     run,
     activation,
     token,
@@ -203,4 +215,92 @@ test("active Web journal checks pinned binding and never contacts Arr", async ()
     state: "denied",
   });
   expect(f.connect).not.toHaveBeenCalled();
+});
+
+test("command observation reads only a bound owned receipt and never arbitrary native ids", async () => {
+  const f = fixture(),
+    at = new Date().toISOString();
+  const operationId = "12345678-1234-4234-8234-123456789abc";
+  const binding = {
+    id: draftId,
+    kind: "sonarr" as const,
+    baseUrl,
+    revision: "a".repeat(64),
+  };
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  f.store.readActiveArrKey.mockImplementation(async () => Buffer.from(key));
+  const item = {
+    operationId,
+    sourceId: draftId,
+    sourceBinding: "current-activation" as const,
+    operation: "targeted-search" as const,
+    channel: "web" as const,
+    target: {
+      kind: "episode" as const,
+      seriesId: 10,
+      episodeId: 11,
+      seasonNumber: 1,
+      episodeNumber: 2,
+    },
+    state: "accepted" as const,
+    reason: "adapter-accepted",
+    createdAt: at,
+    updatedAt: at,
+    dispatchAdmittedAt: at,
+    nativeCommandId: 9,
+    transfer: "not-checked" as const,
+    file: "not-checked" as const,
+    events: [
+      {
+        sequence: 1,
+        state: "reserved" as const,
+        reason: "confirmed-intent",
+        origin: "actor" as const,
+        observedAt: at,
+      },
+    ],
+  };
+  const query = { action: "command-status", draftId, operationId };
+  f.store.runArrCommandLedger.mockResolvedValue({
+    state: "visible",
+    receipt: { ...item, sourceBinding: "unknown" },
+  });
+  expect(await f.run(query)).toMatchObject({
+    state: "unverified",
+    reason: "source-binding-unknown",
+  });
+  expect(f.paths).toEqual([]);
+  f.store.runArrCommandLedger.mockResolvedValue({
+    state: "visible",
+    receipt: item,
+  });
+  f.setCommandBody({
+    id: 9,
+    name: "EpisodeSearch",
+    body: { episodeIds: [11] },
+    queued: at,
+    status: "completed",
+    message: "private",
+  });
+  const status = await f.run(query);
+  expect(status).toMatchObject({
+    state: "observed",
+    status: "completed",
+    transfer: "not-checked",
+    file: "not-checked",
+  });
+  expect(f.paths).toEqual(["/api/v3/command/9"]);
+  expect(JSON.stringify(status)).not.toContain("private");
+  f.store.runArrCommandLedger.mockResolvedValue({
+    state: "visible",
+    receipt: { ...item, sourceBinding: "changed" },
+  });
+  expect(await f.run(query)).toMatchObject({
+    state: "unverified",
+    reason: "source-binding-changed",
+  });
+  expect(f.paths).toHaveLength(1);
+  expect(
+    activeArrInput.safeParse({ ...query, nativeCommandId: 99 }).success,
+  ).toBe(false);
 });

@@ -4202,12 +4202,24 @@ test("MCP command journal is scoped by current consent and performs no Arr reque
     receipts: [],
     next: null,
   }));
+  const query = {
+    source: draftId,
+    operationId: "12345678-1234-4234-8234-123456789abc",
+  };
+  const observe = vi.fn(async () => ({
+    ...query,
+    state: "unverified" as const,
+    reason: "source-binding-unknown" as const,
+    transfer: "not-checked" as const,
+    file: "not-checked" as const,
+  }));
   const catalogue = createLocalMcpAdminConsentCatalogue(
     f.options,
     [draftId],
     async () => auth,
     false,
     journal,
+    observe,
   );
   try {
     expect(
@@ -4218,6 +4230,14 @@ test("MCP command journal is scoped by current consent and performs no Arr reque
       ),
     ).toBeNull();
     expect(journal).not.toHaveBeenCalled();
+    expect(
+      await catalogue.readPage.readCommandStatus(
+        auth,
+        query,
+        f.permission.signal,
+      ),
+    ).toBeNull();
+    expect(observe).not.toHaveBeenCalled();
     expect(
       await catalogue.consent.activate({
         id: "journal-only",
@@ -4236,6 +4256,14 @@ test("MCP command journal is scoped by current consent and performs no Arr reque
     ).toEqual({ state: "listed", receipts: [], next: null });
     expect(journal).toHaveBeenCalledTimes(1);
     expect(
+      await catalogue.readPage.readCommandStatus(
+        auth,
+        query,
+        f.permission.signal,
+      ),
+    ).toMatchObject({ state: "unverified", reason: "source-binding-unknown" });
+    expect(observe).toHaveBeenCalledTimes(1);
+    expect(
       catalogue.consent.revokeSource("admin", "journal-only", draftId),
     ).toBe(true);
     expect(
@@ -4246,6 +4274,14 @@ test("MCP command journal is scoped by current consent and performs no Arr reque
       ),
     ).toBeNull();
     expect(journal).toHaveBeenCalledTimes(1);
+    expect(
+      await catalogue.readPage.readCommandStatus(
+        auth,
+        query,
+        f.permission.signal,
+      ),
+    ).toBeNull();
+    expect(observe).toHaveBeenCalledTimes(1);
     expect(f.paths).toEqual([]);
   } finally {
     catalogue.consent.close();

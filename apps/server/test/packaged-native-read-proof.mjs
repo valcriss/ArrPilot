@@ -32,6 +32,7 @@ async function openRelay(kind, native, cleanup, target) {
     "ArrPilot fixture CA " + kind,
   );
   const hits = [];
+  let commandStatusFixture;
   const allowed = new Set([
     "/api/v3/system/status",
     "/api/v3/" + apis[kind],
@@ -72,6 +73,11 @@ async function openRelay(kind, native, cleanup, target) {
         return;
       }
       hits.push(path);
+      if (path === "/api/v3/command/901" && commandStatusFixture) {
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(commandStatusFixture));
+        return;
+      }
       const upstream = request(
         {
           host: "127.0.0.1",
@@ -137,6 +143,20 @@ async function openRelay(kind, native, cleanup, target) {
   );
   return {
     hits,
+    allowCommandStatus(queued) {
+      allowed.add("/api/v3/command/901");
+      commandStatusFixture = {
+        id: 901,
+        name: kind === "radarr" ? "MoviesSearch" : "EpisodeSearch",
+        body:
+          kind === "radarr"
+            ? { movieIds: [target.movieId] }
+            : { episodeIds: [target.episodeId] },
+        queued,
+        status: "completed",
+        message: "private fixture diagnostic",
+      };
+    },
     allowCurrentFile(fileId) {
       assert.ok(Number.isSafeInteger(fileId) && fileId > 0);
       allowed.add(
@@ -1180,8 +1200,8 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         const movie = kind === "radarr";
         ledgerDb
           .prepare(
-            `INSERT INTO arr_command_intents (id,creator_id,instance_id,operation,channel,target_kind,media_id,item_id,tmdb_id,season_number,episode_number,state,reason,created_at_ms,updated_at_ms,claim_digest,dispatch_admitted_at_ms,native_command_id)
-        VALUES (?,?,?,'targeted-search','web',?,?,?,?,?,?,'accepted','adapter-accepted',?,?,?,?,?)`,
+            `INSERT INTO arr_command_intents (id,creator_id,instance_id,operation,channel,target_kind,media_id,item_id,tmdb_id,season_number,episode_number,state,reason,created_at_ms,updated_at_ms,claim_digest,dispatch_admitted_at_ms,native_command_id,source_activation_id)
+        VALUES (?,?,?,'targeted-search','web',?,?,?,?,?,?,'accepted','adapter-accepted',?,?,?,?,?,?)`,
           )
           .run(
             id,
@@ -1198,7 +1218,13 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             "b".repeat(64),
             t + 1,
             901,
+            ledgerDb
+              .prepare(
+                "SELECT activation_id FROM arr_instance_connections WHERE instance_id=?",
+              )
+              .get(source.saved.id).activation_id,
           );
+        source.allowCommandStatus(new Date(t + 1).toISOString());
         for (const [offset, state, reason, origin] of [
           [0, "reserved", "confirmed-intent", "actor"],
           [1, "dispatching", "dispatch-intent", "actor"],
@@ -1263,6 +1289,33 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           state: "listed",
         });
         assert.equal(sources[kind].hits.length, before);
+        const webStatus = await active({
+          action: "command-status",
+          draftId: id,
+          operationId: fixtureReceipts.get(id),
+        });
+        assert.equal(webStatus.state, "observed");
+        assert.equal(webStatus.status, "completed");
+        assert.equal(webStatus.file, "not-checked");
+        assert.equal(webStatus.transfer, "not-checked");
+        assert.doesNotMatch(
+          JSON.stringify(webStatus),
+          /private fixture diagnostic/u,
+        );
+        const mcpStatus = await activeClient.callTool({
+          name: "read_local_arr_command_status",
+          arguments: { source: id, operationId: fixtureReceipts.get(id) },
+        });
+        assert.equal(mcpStatus.isError !== true, true);
+        assert.equal(
+          mcpStatus.structuredContent.identity,
+          "current-activation-command-target",
+        );
+        assert.equal(mcpStatus.structuredContent.status, "completed");
+        assert.deepEqual(sources[kind].hits.slice(before), [
+          "/api/v3/command/901",
+          "/api/v3/command/901",
+        ]);
       }
       process.stdout.write(
         "Both activated native catalogues were read through the new OAuth session.\n",

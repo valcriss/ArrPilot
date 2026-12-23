@@ -1,4 +1,9 @@
 import {
+  commandEvidenceEligibility,
+  projectPrivateCommandStatus,
+  type LocalCommandReceipt,
+} from "./private-command-status.js";
+import {
   resolveCurrentFilePointer,
   projectCurrentFile,
 } from "./private-arr-current-file.js";
@@ -178,6 +183,7 @@ type ArrReadPath =
   | HistoryReadPath
   | `/api/v3/movie/${number}`
   | `/api/v3/series/${number}`
+  | `/api/v3/command/${number}`
   | `/api/v3/moviefile/${number}`
   | `/api/v3/episodefile/${number}`
   | `/api/v3/release?episodeId=${number}`
@@ -317,6 +323,34 @@ export function createVerifiedArrStatus(options: Options) {
 }
 
 /** Queue is read via the exact approved Arr binding, not its download client. */
+export function createVerifiedPrivateCommandStatusReader(options: Options) {
+  return async (
+    input: Input,
+    receipt: LocalCommandReceipt,
+    permission: ReadAdmission,
+  ) => {
+    if (
+      !permission ||
+      commandEvidenceEligibility(receipt) !== null ||
+      receipt.nativeCommandId === null ||
+      receipt.sourceId !== input.instanceId ||
+      (input.kind === "Radarr") !== (receipt.target.kind === "film")
+    )
+      return null;
+    const result = await createVerifiedRead(
+      options,
+      `/api/v3/command/${receipt.nativeCommandId}`,
+      (_kind, bytes) =>
+        projectPrivateCommandStatus(
+          receipt,
+          JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+        ),
+      64 * 1024,
+    )(input, permission);
+    return result?.state === "observed" ? result : null;
+  };
+}
+
 export function createVerifiedPrivateQueueReader(options: Options) {
   return async (
     input: Input,

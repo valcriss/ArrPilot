@@ -102,6 +102,7 @@ export type CommandState =
 export type CommandReceipt = Readonly<{
   operationId: string;
   sourceId: string;
+  sourceBinding?: "unknown" | "changed" | "current-activation";
   operation: "release-grab" | "targeted-search";
   channel: "web" | "mcp";
   target: CommandTarget;
