@@ -639,7 +639,9 @@ and `GET /api/v3/wanted/cutoff`, paged and natively filtered by `monitored`.
 For Sonarr, request `includeSeries=true` to validate effective monitoring
 and exact series identity; Radarr's `isAvailable` is a native availability
 declaration. Rows must agree with the requested monitored scope and
-missing/present file declaration. Inconsistent or malformed pages are
+missing/present file declaration. The bounded TLS JSON read uses its shared
+1 MiB ceiling; over-budget responses remain unavailable, never truncated.
+Inconsistent or malformed pages are
 unavailable, not empty. Cutoff membership is native evidence, not a local
 quality ranking or a physical file check. The projection preserves unknown
 dates and availability; summaries describe the current page only. No

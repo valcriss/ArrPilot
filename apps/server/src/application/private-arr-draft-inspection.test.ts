@@ -122,11 +122,22 @@ function fixture(
       },
     }),
     close,
-    async exchange(input: {
-      path: string;
-      authority: string;
-      headers: { "X-Api-Key": string };
-    }) {
+    async exchange(
+      input: {
+        path: string;
+        authority: string;
+        headers: { "X-Api-Key": string };
+      },
+      maxBytes = 1024 * 1024,
+    ) {
+      // The real verified TLS channel rejects over-budget reads before sending
+      // any HTTP request. Model that invariant here, not only in Docker CI.
+      if (
+        maxBytes > 1024 * 1024 ||
+        maxBytes < 1 ||
+        !Number.isSafeInteger(maxBytes)
+      )
+        throw new Error("fixture bounded read rejected");
       expect(input.authority).toBe(draft.identity);
       expect(input.headers["X-Api-Key"]).toBe(key);
       paths.push(input.path);

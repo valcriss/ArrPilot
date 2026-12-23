@@ -126,11 +126,7 @@ async function openRelay(kind, native, cleanup, target) {
             Accept: "application/json",
             Connection: "close",
           },
-          timeout: path.startsWith("/api/v3/release?")
-            ? 15000
-            : path.startsWith("/api/v3/wanted/")
-              ? 4000
-              : 1500,
+          timeout: path.startsWith("/api/v3/release?") ? 15000 : 1500,
           agent: false,
         },
         (reply) => {
@@ -158,7 +154,7 @@ async function openRelay(kind, native, cleanup, target) {
             let bytes = 0;
             reply.on("data", (chunk) => {
               bytes += chunk.length;
-              if (bytes <= 2 * 1024 * 1024) chunks.push(chunk);
+              if (bytes <= 1024 * 1024) chunks.push(chunk);
             });
             reply.once("close", () => {
               let shape = {};

@@ -2,7 +2,6 @@ import { z } from "zod";
 
 export const privateWantedPageSize = 25;
 export const privateWantedMaxPage = 100;
-export const maxPrivateWantedBytes = 2 * 1024 * 1024;
 const id = z.int().positive().max(2_147_483_647);
 const nativePosition = z.int().min(0).max(2_147_483_647);
 const title = z.string().min(1).max(300);

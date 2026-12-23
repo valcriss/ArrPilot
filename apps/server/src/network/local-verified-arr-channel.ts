@@ -21,6 +21,9 @@ function unavailable() {
   return new Error("Arr read channel unavailable");
 }
 
+// Shared hard limit for bounded JSON reads. Streamed Radarr catalogue retains its separate reviewed path.
+export const maxVerifiedArrReadBytes = 1024 * 1024;
+
 export class ArrReadBodyLimit extends Error {
   constructor(readonly contentType: string) {
     super("Arr response exceeded its byte limit");
@@ -156,7 +159,7 @@ export function createLocalVerifiedArrChannel(authorityCertificate?: string) {
           if (
             !Number.isSafeInteger(maxBytes) ||
             maxBytes < 1 ||
-            maxBytes > 1024 * 1024
+            maxBytes > maxVerifiedArrReadBytes
           )
             throw unavailable();
           return exchangeOnce(input, readSignal, async (response) => {

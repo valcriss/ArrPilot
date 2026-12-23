@@ -1,7 +1,6 @@
 import {
   privateWantedInput,
   projectPrivateWanted,
-  maxPrivateWantedBytes,
   type PrivateWantedInput,
 } from "./private-arr-wanted.js";
 import {
@@ -79,7 +78,10 @@ import {
   readArrRootFolders,
 } from "./arr-default-references.js";
 import type { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
-import { ArrReadBodyLimit } from "../network/local-verified-arr-channel.js";
+import {
+  ArrReadBodyLimit,
+  maxVerifiedArrReadBytes,
+} from "../network/local-verified-arr-channel.js";
 import { canonicalIp } from "../network/canonical-ip.js";
 import {
   acceptsArrStatusContentType,
@@ -589,7 +591,7 @@ export function createVerifiedPrivateWantedReader(options: Options) {
     const path =
       `/api/v3/wanted/${value.mode}?page=${value.page}&pageSize=25&monitored=${value.monitored}${input.kind === "Sonarr" ? "&includeSeries=true" : ""}` as const;
     const result = await createVerifiedRead(
-      { ...options, timeoutMs: Math.min(options.timeoutMs ?? 4000, 4000) },
+      options,
       path,
       (kind, body) =>
         projectPrivateWanted(
@@ -597,7 +599,7 @@ export function createVerifiedPrivateWantedReader(options: Options) {
           value,
           JSON.parse(Buffer.from(body).toString("utf8")),
         ),
-      maxPrivateWantedBytes,
+      maxVerifiedArrReadBytes,
     )(input, permit);
     return result.state === "observed"
       ? result
