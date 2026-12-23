@@ -88,6 +88,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readMediaEvidence?: NonNullable<Endpoint["readMediaEvidence"]>;
   readReleases?: NonNullable<Endpoint["readReleases"]>;
   readRadarrLookup?: NonNullable<Endpoint["readRadarrLookup"]>;
+  readSonarrLookup?: NonNullable<Endpoint["readSonarrLookup"]>;
   readRadarrMoviePreparation?: NonNullable<
     Endpoint["readRadarrMoviePreparation"]
   >;
@@ -133,6 +134,7 @@ export async function startLocalPrivateOAuthRuntime(
   if (
     proxy &&
     (options.readRadarrLookup ||
+      options.readSonarrLookup ||
       options.readRadarrMoviePreparation ||
       options.prepareMovieAddition ||
       options.executeMovieAddition ||
@@ -152,7 +154,9 @@ export async function startLocalPrivateOAuthRuntime(
   const enablePreferenceWrite = options.writePersonalPreference !== undefined;
   const enableTargetedSearch = options.executeTargetedSearch !== undefined;
   const enableSupervision = options.readSystemHealth !== undefined;
-  const enableMediaSearch = options.readRadarrLookup !== undefined;
+  const enableMediaSearch =
+    options.readRadarrLookup !== undefined ||
+    options.readSonarrLookup !== undefined;
   const enableMediaAdd = !!(
     options.prepareMovieAddition &&
     options.executeMovieAddition &&
@@ -165,13 +169,13 @@ export async function startLocalPrivateOAuthRuntime(
       options.readMovieAdditionReceipt ||
       options.reconcileMovieAdditionReceipt) &&
     (!enableMediaAdd ||
-      !enableMediaSearch ||
+      !options.readRadarrLookup ||
       !options.readRadarrMoviePreparation)
   )
     throw Error(
       "Movie addition requires complete independent capability and metadata scope",
     );
-  if (options.readRadarrMoviePreparation && !enableMediaSearch)
+  if (options.readRadarrMoviePreparation && !options.readRadarrLookup)
     throw Error("Movie preparation requires separate media search scope");
   if (options.readMcpStatistics && !enableSupervision)
     throw Error("MCP statistics require separate supervision scope");
@@ -326,6 +330,9 @@ export async function startLocalPrivateOAuthRuntime(
             ...capabilities,
             ...(options.readRadarrLookup
               ? { readRadarrLookup: options.readRadarrLookup }
+              : {}),
+            ...(options.readSonarrLookup
+              ? { readSonarrLookup: options.readSonarrLookup }
               : {}),
             ...(options.readRadarrMoviePreparation
               ? {

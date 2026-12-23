@@ -11,6 +11,14 @@ import {
   readRadarrPreparationReferences,
 } from "./private-radarr-movie-preparation.js";
 import {
+  privateSonarrLookupInput,
+  privateSonarrLookupPath,
+  projectPrivateSonarrLookup,
+  maxPrivateSonarrLookupBytes,
+  privateSonarrLookupTimeoutMs,
+  privateSonarrLookupVersion,
+} from "./private-sonarr-title-lookup.js";
+import {
   privateRadarrLookupInput,
   privateRadarrLookupPath,
   projectPrivateRadarrLookup,
@@ -234,6 +242,7 @@ type ArrReadPath =
   | `/api/v3/movie?tmdbId=${number}`
   | "/api/v3/tag"
   | `/api/v3/movie/lookup?${string}`
+  | `/api/v3/series/lookup?${string}`
   | `/api/v3/episode?seriesId=${number}`
   | `/api/v3/episode?seriesId=${number}&includeEpisodeFile=true`
   | `/api/v3/calendar?${string}`
@@ -260,7 +269,9 @@ function createVerifiedRead<T>(
     signal: AbortSignal,
   ) => Promise<T>,
 ) {
-  const metadataLookup = endpoint.startsWith("/api/v3/movie/lookup?");
+  const movieLookup = endpoint.startsWith("/api/v3/movie/lookup?");
+  const seriesLookup = endpoint.startsWith("/api/v3/series/lookup?");
+  const metadataLookup = movieLookup || seriesLookup;
   const moviePreparation =
     endpoint.startsWith("/api/v3/movie?tmdbId=") || endpoint === "/api/v3/tag";
   const releaseSearch =
@@ -293,7 +304,10 @@ function createVerifiedRead<T>(
         !permission
       )
         return { state: "read-denied" };
-      if ((metadataLookup || moviePreparation) && kind !== "Radarr")
+      if (
+        ((movieLookup || moviePreparation) && kind !== "Radarr") ||
+        (seriesLookup && kind !== "Sonarr")
+      )
         return { state: "read-denied" };
       if (
         streamMovies &&
@@ -964,6 +978,34 @@ export function createVerifiedPrivateReleaseTargetReader(options: Options) {
 }
 /** Explicit metadata lookup only, not a local catalogue or release query.
  * First verify the actual service and pinned native contract. */
+export function createVerifiedPrivateSonarrLookupReader(options: Options) {
+  return async (input: Input, permit: ReadAdmission, raw: unknown) => {
+    const query = privateSonarrLookupInput.safeParse(raw),
+      path = privateSonarrLookupPath(raw);
+    if (
+      !permit ||
+      !query.success ||
+      !path ||
+      input.kind !== "Sonarr" ||
+      query.data.source !== input.instanceId
+    )
+      return null;
+    const status = await createVerifiedArrStatus(options)(input, permit);
+    if (status.state !== "reachable") return null;
+    if (status.version !== privateSonarrLookupVersion)
+      return { state: "incompatible" as const, source: input.instanceId };
+    const result = await createVerifiedRead(
+      { ...options, timeoutMs: privateSonarrLookupTimeoutMs },
+      path,
+      (_kind, body) => ({
+        state: "lookup-result" as const,
+        result: projectPrivateSonarrLookup(query.data, body),
+      }),
+      maxPrivateSonarrLookupBytes,
+    )(input, permit);
+    return result.state === "lookup-result" ? result.result : null;
+  };
+}
 export function createVerifiedPrivateRadarrLookupReader(options: Options) {
   return async (input: Input, permit: ReadAdmission, raw: unknown) => {
     const query = privateRadarrLookupInput.safeParse(raw),

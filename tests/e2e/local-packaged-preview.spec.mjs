@@ -7344,3 +7344,142 @@ for (const reconcileUnknown of [false, true])
       }
     },
   );
+
+test("active Sonarr metadata lookup is explicit and shows exact series and known seasons", async ({
+  page,
+}) => {
+  const child = spawn(
+    process.execPath,
+    ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const demo = JSON.parse(
+      (await reader[Symbol.asyncIterator]().next()).value,
+    );
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const id = "arr-00000000-0000-0000-0000-000000000001",
+      calls = [];
+    let revoked = false;
+    await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+      const response = await route.fetch(),
+        body = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...body, activeConnectionsAvailable: true, items: [] },
+      });
+    });
+    await page.route("**/api/v1/local/active-arr-connections", (route) => {
+      const q = route.request().postDataJSON();
+      if (q.action !== "list") return route.fulfill({ status: 404 });
+      return route.fulfill({
+        json: {
+          state: "listed",
+          items: [
+            {
+              id,
+              kind: "sonarr",
+              name: "Sonarr fictif",
+              state: "active-read-only",
+              version: "4.0.20.3014",
+            },
+          ],
+          truncated: false,
+        },
+      });
+    });
+    await page.route("**/api/v1/local/active-arr-review", (route) => {
+      const q = route.request().postDataJSON();
+      calls.push(q);
+      if (revoked || q.review !== "sonarr-lookup")
+        return route.fulfill({ status: 404 });
+      return route.fulfill({
+        json: {
+          state: "observed",
+          source: id,
+          observedAtMs: Date.now(),
+          lookupVersion: "4.0.20.3014",
+          candidates: [
+            {
+              tvdbId: 420,
+              title: "Série nouvelle",
+              year: 2025,
+              imdbId: "tt0000420",
+              originalTitle: null,
+              overview: "Synopsis fictif",
+              genres: null,
+              runtime: null,
+              seriesType: "anime",
+              status: "continuing",
+              seasons: [0, 1, 2],
+              nextAiring: "2027-01-02T18:00:00Z",
+              reportedNativeId: null,
+              registration: "not-checked",
+            },
+          ],
+          matching: 1,
+          conflicting: 0,
+          truncated: false,
+          presence: "not-checked",
+        },
+      });
+    });
+    await page.getByRole("link", { name: "Configurer une instance" }).click();
+    await page
+      .getByText("Rechercher de nouvelles séries dans Sonarr", { exact: true })
+      .click();
+    const mode = page.getByRole("combobox", {
+        name: "Type de recherche",
+        exact: true,
+      }),
+      term = page.getByRole("textbox", {
+        name: "Titre ou identifiant fournisseur",
+      }),
+      search = page.getByRole("button", {
+        name: "Lancer la recherche de métadonnées",
+      });
+    await mode.selectOption("tvdb");
+    await term.fill("420");
+    expect(calls).toEqual([]);
+    await search.click();
+    await expect(
+      page.getByText("Série nouvelle (2025) · TVDB 420", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Saisons connues : S00, S01, S02", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("list", { name: "Résultats de recherche Sonarr" }),
+    ).toContainText("Prochaine diffusion signalée : 2027-01-02T18:00:00Z");
+    expect(calls).toEqual([
+      {
+        action: "review",
+        draftId: id,
+        review: "sonarr-lookup",
+        query: { source: id, query: { mode: "tvdb", id: 420 } },
+      },
+    ]);
+    await term.fill("421");
+    await expect(
+      page.getByText("Série nouvelle (2025) · TVDB 420", { exact: true }),
+    ).toBeHidden();
+    expect(calls).toHaveLength(1);
+    revoked = true;
+    await search.click();
+    await expect(
+      page.getByText(/Lecture active indisponible ou autorisation retirée/u),
+    ).toBeVisible();
+    await expect(search).toBeDisabled();
+    expect(calls).toHaveLength(2);
+  } finally {
+    reader.close();
+    child.kill();
+    await once(child, "close");
+  }
+});

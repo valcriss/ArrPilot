@@ -405,7 +405,7 @@ export default {
   privateTargetedSearchConsent:
     "Autoriser le client MCP à lancer une recherche ciblée ou un lot limité à 25 éléments, explicitement confirmé sur une source autorisée. Arr peut ensuite télécharger.",
   privateMediaSearchNote:
-    "Recherche de métadonnées et prévisualisation consultative d’ajout via une source Radarr active. Radarr peut consulter son fournisseur externe ; aucune recherche de release, aucun ajout, aucune autorisation ni téléchargement.",
+    "Recherche de métadonnées de films ou séries via les sources Radarr/Sonarr actives sélectionnées ; aperçu consultatif des ajouts de films Radarr. Arr peut consulter son fournisseur externe ; aucune recherche de release, aucun ajout, aucune autorisation ni téléchargement.",
   privateMediaSearchConsent:
     "J’autorise la recherche de métadonnées et les prévisualisations consultatives via les sources sélectionnées.",
   privateMediaAddNote:

@@ -1,3 +1,4 @@
+import { projectPrivateSonarrLookup } from "../dist/application/private-sonarr-title-lookup.js";
 import { readExactRadarrRegistration } from "../dist/application/private-radarr-movie-preparation.js";
 import { projectPrivateQualityProfiles } from "../dist/application/private-arr-quality-profile.js";
 import { projectPrivateWanted } from "../dist/application/private-arr-wanted.js";
@@ -1089,6 +1090,20 @@ async function checkNativeTitleLookup(kind, catalogue, { port, key }) {
   assert.equal(projected.candidates[0].service, "tvdb");
   assert.equal(projected.candidates[0].id, 2000000001);
   assert.equal(projected.candidates[0].title, catalogue.series[0].title);
+  // The actual active metadata projection, not only the old disposable reader.
+  const sonarrProjected = projectPrivateSonarrLookup(
+    {
+      source: "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1",
+      query: { mode: "tvdb", id: 2_000_000_001 },
+    },
+    new globalThis.TextEncoder().encode(JSON.stringify(result)),
+  );
+  assert.equal(sonarrProjected?.state, "observed");
+  assert.equal(sonarrProjected.candidates.length, 1);
+  assert.equal(sonarrProjected.candidates[0].tvdbId, 2_000_000_001);
+  assert.equal(sonarrProjected.candidates[0].title, catalogue.series[0].title);
+  assert.equal(sonarrProjected.candidates[0].registration, "not-checked");
+
   process.stdout.write(
     "Pinned Sonarr native title lookup projected one existing fictional series by exact TVDB ID without a metadata provider.\n",
   );

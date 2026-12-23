@@ -1,4 +1,8 @@
 import {
+  privateSonarrLookupInput,
+  privateSonarrLookupOutput,
+} from "./private-sonarr-title-lookup.js";
+import {
   createActiveMovieAdditionExecution,
   movieAdditionPrepareQuery,
   movieAdditionConfirmQuery,
@@ -1257,6 +1261,51 @@ export function createLocalMcpApprovedCataloguePage(
     );
   }
 
+  async function readSonarrLookup(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateSonarrLookupInput.safeParse(input);
+    const mediaSearchAuthorized = options.mediaSearchAuthorized;
+    if (
+      !query.success ||
+      !mediaSearchAuthorized ||
+      auth.scopes.length !== 2 ||
+      !auth.scopes.includes("library:read") ||
+      !auth.scopes.includes("media:search")
+    )
+      return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          const stillSignedIn = async () => {
+            if (!(await permission.stillSignedIn()) || signal.aborted)
+              return false;
+            return (await mediaSearchAuthorized(actor)) && !signal.aborted;
+          };
+          if (!(await stillSignedIn())) return null;
+          const result = await inspect.inspectSonarrLookup(actor, query.data, {
+            signal,
+            stillSignedIn,
+            selectionScope: scopeFor(auth),
+          });
+          if (!(await stillSignedIn())) return null;
+          const output = privateSonarrLookupOutput.safeParse(result);
+          return output.success && output.data.source === query.data.source
+            ? output.data
+            : null;
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
   async function readRadarrLookup(
     auth: AuthInfo,
     input: unknown,
@@ -1470,6 +1519,7 @@ export function createLocalMcpApprovedCataloguePage(
     readMediaEvidence,
     readReleases,
     readRadarrLookup,
+    readSonarrLookup,
     readRadarrMoviePreparation,
     prepareMovieAddition,
     executeMovieAddition,
@@ -1560,7 +1610,10 @@ export function createLocalMcpAdminConsentCatalogue(
       return allowed;
     for (const source of sources) {
       const binding = await readBinding(actor, source);
-      if (binding?.id === source && binding.kind === "radarr")
+      if (
+        binding?.id === source &&
+        (binding.kind === "radarr" || binding.kind === "sonarr")
+      )
         allowed.add(source);
     }
     return allowed;

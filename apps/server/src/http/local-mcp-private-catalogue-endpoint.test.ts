@@ -1372,3 +1372,121 @@ test("metadata lookup tool is hidden for existing library tokens and advertises 
     await endpoint.close();
   }
 });
+
+test("Sonarr lookup requires the exact metadata-only scope and rejects unavailable or mismatched projections", async () => {
+  let scopes = ["library:read"];
+  const lookup = vi
+    .fn<
+      NonNullable<
+        Parameters<
+          typeof createLocalMcpPrivateCatalogueEndpoint
+        >[0]["readSonarrLookup"]
+      >
+    >()
+    .mockResolvedValue({
+      state: "observed",
+      source,
+      observedAtMs: 1800000000000,
+      lookupVersion: "4.0.20.3014",
+      candidates: [],
+      matching: 0,
+      conflicting: 0,
+      truncated: false,
+      presence: "not-checked",
+    });
+  const endpoint = createLocalMcpPrivateCatalogueEndpoint({
+    resourceOrigin: origin,
+    issuer,
+    verifier: {
+      verifyAccessToken: async (token) => ({
+        token,
+        clientId: "sdk",
+        resource,
+        scopes,
+        extra: { accountId: "owner", consentId: "grant" },
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+      }),
+    },
+    readPage: async () => null,
+    readSonarrLookup: lookup,
+  });
+  async function post(method: string, params?: unknown) {
+    const res = await endpoint.fetch(
+      new Request(resource, {
+        method: "POST",
+        body: testMessage(method, params),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+          Authorization: "Bearer fixture-token",
+        },
+      }),
+    );
+    if (res.status !== 200) return { status: res.status };
+    if (res.headers.get("content-type")?.startsWith("text/event-stream")) {
+      const line = (await res.text())
+        .split("\n")
+        .find((x) => x.startsWith("data: "));
+      if (!line) throw Error("missing event");
+      return JSON.parse(line.slice(6)) as unknown;
+    }
+    return res.json() as Promise<unknown>;
+  }
+  const tool = "search_local_sonarr_titles",
+    args = { source, query: { mode: "tvdb", id: 420 } };
+  const request = () => post("tools/call", { name: tool, arguments: args });
+  try {
+    for (const bad of [
+      ["library:read"],
+      ["library:read", "media:add", "media:search"],
+      ["library:read", "preferences:read"],
+    ]) {
+      scopes = bad;
+      expect(await post("tools/list")).not.toMatchObject({
+        result: {
+          tools: expect.arrayContaining([
+            expect.objectContaining({ name: tool }),
+          ]),
+        },
+      });
+      expect(await request()).not.toHaveProperty("result.structuredContent");
+    }
+    expect(lookup).not.toHaveBeenCalled();
+    scopes = ["library:read", "media:search"];
+    expect(await post("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining([
+          expect.objectContaining({
+            name: tool,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          }),
+        ]),
+      },
+    });
+    expect(await request()).toMatchObject({
+      result: {
+        structuredContent: {
+          state: "observed",
+          source,
+          lookupVersion: "4.0.20.3014",
+        },
+      },
+    });
+    lookup.mockResolvedValueOnce({
+      state: "unavailable",
+      source: "arr-00000000-0000-0000-0000-000000000002",
+    });
+    expect(await request()).not.toHaveProperty("result.structuredContent");
+    lookup.mockRejectedValueOnce(Error("private provider error"));
+    expect(await request()).not.toHaveProperty("result.structuredContent");
+    lookup.mockResolvedValueOnce(null);
+    expect(await request()).not.toHaveProperty("result.structuredContent");
+  } finally {
+    await endpoint.close();
+  }
+});

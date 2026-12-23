@@ -167,6 +167,31 @@ export async function startArrHttpsDraftFixture(
             return res.writeHead(404, headers).end();
           payload = [{ id: 12, label: "famille" }];
           break;
+        case basePath + "/api/v3/series/lookup?term=tvdb%3A420":
+        case basePath + "/api/v3/series/lookup?term=imdb%3Att0000420":
+        case basePath + "/api/v3/series/lookup?term=S%C3%A9rie+nouvelle+2025":
+          if (kind !== "sonarr" || !metadataLookup)
+            return res.writeHead(404, headers).end();
+          payload = [
+            {
+              id: 0,
+              tvdbId: 420,
+              title: "Série nouvelle",
+              year: 2025,
+              imdbId: "tt0000420",
+              seriesType: "anime",
+              status: "continuing",
+              seasons: [
+                { seasonNumber: 2 },
+                { seasonNumber: 0 },
+                { seasonNumber: 1 },
+              ],
+              overview: "Synopsis fictif",
+              path: "/not-exposed/fixture",
+              remotePoster: "https://fixture.invalid/poster",
+            },
+          ];
+          break;
         case basePath + "/api/v3/movie/lookup?term=tmdb%3A420":
           if (kind !== "radarr" || !metadataLookup)
             return res.writeHead(404, headers).end();

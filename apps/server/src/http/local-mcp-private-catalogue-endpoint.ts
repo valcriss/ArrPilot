@@ -1,4 +1,8 @@
 import {
+  privateSonarrLookupInput,
+  privateSonarrLookupOutput,
+} from "../application/private-sonarr-title-lookup.js";
+import {
   movieAdditionPrepareQuery,
   movieAdditionConfirmQuery,
   movieAdditionReceiptQuery,
@@ -300,6 +304,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readMediaEvidence?: ReadMediaEvidence;
   readReleases?: ReadReleases;
   readRadarrLookup?: PrivateCatalogue["readRadarrLookup"];
+  readSonarrLookup?: PrivateCatalogue["readSonarrLookup"];
   readRadarrMoviePreparation?: PrivateCatalogue["readRadarrMoviePreparation"];
   prepareMovieAddition?: PrivateCatalogue["prepareMovieAddition"];
   executeMovieAddition?: PrivateCatalogue["executeMovieAddition"];
@@ -1949,6 +1954,60 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+      const sonarrLookup = options.readSonarrLookup;
+      if (
+        sonarrLookup &&
+        authInfo &&
+        authInfo.scopes.length === 2 &&
+        authInfo.scopes.includes("media:search") &&
+        authInfo.scopes.includes("library:read")
+      )
+        server.registerTool(
+          "search_local_sonarr_titles",
+          {
+            description:
+              "Explicit on-demand metadata lookup for new series titles through one approved active Sonarr source. Sonarr may contact its metadata provider; use only for a user-requested lookup. Title with optional year or exact TVDB/IMDb identity. No release search, addition, monitoring change or download. Results are reported provider metadata, known seasons and reported series type/status; local registration is not checked. An empty result does not prove global absence. Requires separate media:search consent.",
+            inputSchema: privateSonarrLookupInput,
+            outputSchema: privateSonarrLookupOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(12000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: unknown = null;
+            try {
+              if (!signal.aborted)
+                result = await sonarrLookup(authInfo, input, signal);
+            } catch {
+              /* redacted */
+            }
+            const checked = privateSonarrLookupOutput.safeParse(result);
+            if (
+              !checked.success ||
+              checked.data.source !== input.source ||
+              signal.aborted
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Metadata lookup not authorized or unavailable.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(checked.data) }],
+              structuredContent: checked.data,
+            };
+          },
+        );
       const preparation = options.readRadarrMoviePreparation;
       if (
         preparation &&
@@ -2248,7 +2307,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       resourceName: "ArrPilot private catalogue",
       enablePreferences: options.readPersonalPreference !== undefined,
       enableSupervision: options.readSystemHealth !== undefined,
-      enableMediaSearch: options.readRadarrLookup !== undefined,
+      enableMediaSearch:
+        options.readRadarrLookup !== undefined ||
+        options.readSonarrLookup !== undefined,
       enableMediaAdd:
         options.prepareMovieAddition !== undefined &&
         options.executeMovieAddition !== undefined &&

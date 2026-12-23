@@ -39,11 +39,13 @@ async function verifyWebConsentAndCatalogue(
   mediaSearch = false,
   movieAddition = false,
   movieAdditionResponseLost = false,
+  sonarrSearch = false,
 ) {
   const f = await localPreviewFixture(t);
   const s = await startArrHttpsDraftFixture("sonarr", {
     datedEpisodes: true,
     releaseSearch: true,
+    metadataLookup: sonarrSearch,
   });
   t.after(s.close);
   const r = await startArrHttpsDraftFixture("radarr", {
@@ -404,6 +406,7 @@ async function verifyWebConsentAndCatalogue(
         ...(mediaSearch
           ? {
               readRadarrLookup: catalogue.readPage.readRadarrLookup,
+              readSonarrLookup: catalogue.readPage.readSonarrLookup,
               readRadarrMoviePreparation:
                 catalogue.readPage.readRadarrMoviePreparation,
             }
@@ -472,7 +475,7 @@ async function verifyWebConsentAndCatalogue(
       const screen = await web(path, session);
       assert.equal(screen.status, 200);
       const { csrf, sources } = await screen.json();
-      assert.deepEqual(sources, mediaSearch ? [radarr] : [sonarr, radarr]);
+      assert.deepEqual(sources, movieAddition ? [radarr] : [sonarr, radarr]);
       if (viaProxy)
         assert.equal((await web(path, session, selection)).status, 403);
       assert.equal((await web(path, session, selection, csrf)).status, 204);
@@ -561,7 +564,7 @@ async function verifyWebConsentAndCatalogue(
     assert.equal(refused.code, null);
     const approved = await authorize({
       kind: "approve",
-      sources: [radarr],
+      sources: [sonarrSearch ? sonarr : radarr],
       ...(mediaSearch ? { mediaSearch: true } : {}),
       ...(movieAddition ? { mediaAdd: true } : {}),
     });
@@ -591,6 +594,61 @@ async function verifyWebConsentAndCatalogue(
         authProvider: { token: async () => tokens.access_token },
       }),
     );
+    if (sonarrSearch) {
+      const tool = "search_local_sonarr_titles";
+      const names = (await sdk.listTools()).tools.map((x) => x.name);
+      assert.ok(names.includes(tool));
+      assert.ok(!names.includes("add_movie"));
+      assert.ok(!names.includes("reconcile_movie_addition_receipt"));
+      assert.equal(
+        (
+          await sdk.callTool({
+            name: tool,
+            arguments: { source: radarr, query: { mode: "tvdb", id: 420 } },
+          })
+        ).isError,
+        true,
+      );
+      assert.equal(s.countReads().received, 0);
+      assert.equal(r.countReads().received, 0);
+      for (const query of [
+        { mode: "tvdb", id: 420 },
+        { mode: "imdb", id: "tt0000420" },
+        { mode: "title", title: "Série nouvelle", year: 2025 },
+      ]) {
+        const result = await sdk.callTool({
+          name: tool,
+          arguments: { source: sonarr, query },
+        });
+        assert.equal(result.structuredContent.state, "observed");
+        const row = result.structuredContent.candidates[0];
+        assert.equal(row.tvdbId, 420);
+        assert.equal(row.title, "Série nouvelle");
+        assert.deepEqual(row.seasons, [0, 1, 2]);
+        assert.equal(row.seriesType, "anime");
+        assert.equal(row.status, "continuing");
+        assert.equal(row.registration, "not-checked");
+        assert.doesNotMatch(
+          JSON.stringify(result),
+          /not-exposed|fixture.invalid\/poster/u,
+        );
+      }
+      assert.equal(s.countReads().received, 6);
+      assert.equal(liveKeyReads.get(sonarr), 6);
+      assert.equal(r.countReads().received, 0);
+      assert.equal(s.countMoviePosts(), 0);
+      fixtures.get(sonarr).revision = "s2";
+      await assert.rejects(
+        sdk.callTool({
+          name: tool,
+          arguments: { source: sonarr, query: { mode: "tvdb", id: 420 } },
+        }),
+        /401|unauthorized|invalid token/iu,
+      );
+      assert.equal(s.countReads().received, 6);
+      await sdk.close();
+      return;
+    }
     if (mediaSearch) {
       const tool = "search_local_radarr_titles";
       assert.ok((await sdk.listTools()).tools.some((x) => x.name === tool));
@@ -669,6 +727,10 @@ async function verifyWebConsentAndCatalogue(
       assert.equal(r.countReads().received, 16);
       assert.equal(liveKeyReads.get(radarr), 16);
       const tools = (await sdk.listTools()).tools;
+      assert.equal(
+        tools.some((x) => x.name === "search_local_sonarr_titles"),
+        !movieAddition,
+      );
       assert.equal(
         tools.some((x) => x.name === "add_movie"),
         movieAddition,
@@ -1471,3 +1533,6 @@ test("actual SDK movie addition uses explicit separate OAuth consent and exactly
 
 test("actual SDK reconciles a lost movie addition response with GET only and no retry", (t) =>
   verifyWebConsentAndCatalogue(t, false, true, true, true));
+
+test("actual SDK Sonarr metadata lookup is explicitly approved per source and uses pinned TLS GET only", (t) =>
+  verifyWebConsentAndCatalogue(t, false, true, false, false, true));

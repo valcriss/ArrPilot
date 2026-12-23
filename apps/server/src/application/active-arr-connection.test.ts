@@ -1529,6 +1529,92 @@ test("explicit Radarr metadata lookup is active-admin only, pinned-version GET, 
   expect(f.paths).toEqual(["/api/v3/system/status"]);
 });
 
+test("explicit Sonarr metadata lookup is active-admin only, pinned-version GET, and rechecks authorization", async () => {
+  const f = fixture(),
+    binding = {
+      id: draftId,
+      kind: "sonarr" as const,
+      baseUrl,
+      revision: "a".repeat(64),
+    };
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  f.store.readActiveArrKey.mockImplementation(async () => Buffer.from(key));
+  const q = activeArrReviewInput.parse({
+    action: "review",
+    draftId,
+    review: "sonarr-lookup",
+    query: { source: draftId, query: { mode: "tvdb", id: 420 } },
+  });
+  const run = () =>
+    f.activation("admin", f.token.token, "browser", q, f.permission);
+  expect(await run()).toEqual({ state: "denied" });
+  expect(f.paths).toEqual([]);
+  f.store.readAdministratorInstallation.mockResolvedValue({
+    state: "available",
+    report: {
+      database: "verified",
+      administrator: "configured",
+      secondFactor: "confirmed",
+    },
+  });
+  f.reviewBodies.set("/api/v3/system/status", {
+    appName: "Sonarr",
+    version: "4.0.19.1",
+  });
+  expect(await run()).toEqual({
+    state: "review",
+    result: { state: "incompatible", source: draftId },
+  });
+  expect(f.paths).toEqual(["/api/v3/system/status"]);
+  f.paths.length = 0;
+  f.reviewBodies.set("/api/v3/system/status", {
+    appName: "Sonarr",
+    version: "4.0.20.3014",
+  });
+  const path = "/api/v3/series/lookup?term=tvdb%3A420";
+  f.reviewBodies.set(path, [
+    {
+      tvdbId: 420,
+      title: "Fixture series",
+      year: 2025,
+      seasons: [{ seasonNumber: 0 }, { seasonNumber: 2 }, { seasonNumber: 1 }],
+      seriesType: "anime",
+      status: "continuing",
+      folder: "/private",
+      remotePoster: "https://fixture.invalid/",
+      id: 0,
+    },
+  ]);
+  const result = await run();
+  expect(result).toMatchObject({
+    state: "review",
+    result: {
+      state: "observed",
+      presence: "not-checked",
+      candidates: [
+        {
+          tvdbId: 420,
+          registration: "not-checked",
+          seriesType: "anime",
+          seasons: [0, 1, 2],
+          status: "continuing",
+        },
+      ],
+    },
+  });
+  expect(JSON.stringify(result)).not.toContain("/private");
+  expect(f.paths).toEqual(["/api/v3/system/status", path]);
+  expect(f.store.readPrivateArrDraftBinding).not.toHaveBeenCalled();
+  expect(f.store.readApprovedArrDraftKey).not.toHaveBeenCalled();
+  f.paths.length = 0;
+  f.onRead.callback = () => {
+    if (f.paths.at(-1) === "/api/v3/system/status")
+      f.store.readActiveArrBinding.mockResolvedValue(null);
+  };
+  expect(await run()).toEqual({ state: "denied" });
+  expect(f.paths).toEqual(["/api/v3/system/status"]);
+});
+
 test("consultative Radarr addition reads exact duplicate first, resolves live settings, and stops on revocation", async () => {
   const f = fixture(),
     binding = {

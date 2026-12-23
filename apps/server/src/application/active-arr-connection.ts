@@ -1,4 +1,8 @@
 import {
+  privateSonarrLookupInput,
+  privateSonarrLookupOutput,
+} from "./private-sonarr-title-lookup.js";
+import {
   createActiveMovieAdditionExecution,
   prepareMovieAdditionWebInput,
   executeMovieAdditionWebInput,
@@ -302,6 +306,12 @@ export const activeArrReviewInput = z
     z.strictObject({
       action: z.literal("review"),
       draftId,
+      review: z.literal("sonarr-lookup"),
+      query: privateSonarrLookupInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
       review: z.literal("radarr-prepare-addition"),
       query: privateRadarrMoviePreparationInput,
     }),
@@ -574,6 +584,14 @@ export function createActiveArrConnections(
           await activeReader.inspectReleases(actor, input.query, scoped),
         );
         return out.success && matchesPrivateReleasePage(out.data, input.query)
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "sonarr-lookup": {
+        const out = privateSonarrLookupOutput.safeParse(
+          await activeReader.inspectSonarrLookup(actor, input.query, scoped),
+        );
+        return out.success && out.data.source === input.draftId
           ? { state: "review" as const, result: out.data }
           : denied;
       }
@@ -914,6 +932,7 @@ export function createActiveArrConnections(
           if (
             input.review !== "releases" &&
             input.review !== "radarr-lookup" &&
+            input.review !== "sonarr-lookup" &&
             input.review !== "radarr-prepare-addition"
           )
             return true;
