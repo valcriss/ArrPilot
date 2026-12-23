@@ -796,6 +796,7 @@ function makeConsentSessionGuard(
 
 export function createLocalWebLoginRoutes(
   options: Readonly<{
+    privateReadiness?: () => Promise<boolean>;
     privateMetrics?: Readonly<{
       authorize: (rawHeaders: readonly string[]) => boolean;
       read: () => Promise<string | null>;
@@ -1087,6 +1088,7 @@ export function createLocalWebLoginRoutes(
 ) {
   const {
     privateMetrics,
+    privateReadiness,
     port,
     login,
     resolveSession,
@@ -1267,6 +1269,17 @@ export function createLocalWebLoginRoutes(
     )
       return reply(response, 403);
 
+    if (request.url === "/health/live" || request.url === "/health/ready") {
+      if (request.method !== "GET") return reply(response, 405);
+      if (request.url === "/health/live")
+        return reply(response, 200, undefined, { status: "ok" });
+      const ready = privateReadiness
+        ? await privateReadiness().catch(() => false)
+        : false;
+      return reply(response, ready ? 200 : 503, undefined, {
+        status: ready ? "ok" : "not_ready",
+      });
+    }
     if (request.url === "/metrics") {
       if (!privateMetrics || request.method !== "GET")
         return reply(response, 404);

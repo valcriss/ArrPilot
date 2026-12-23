@@ -2,7 +2,10 @@ import {
   recordMcpToolObservationUnderLease,
   readLocalMcpStatisticsUnderLease,
 } from "./local-mcp-statistics.js";
-import { readLocalSystemHealthUnderLease } from "./local-system-health.js";
+import {
+  readLocalReadinessUnderLease,
+  readLocalSystemHealthUnderLease,
+} from "./local-system-health.js";
 import { disableArrConnectionUnderLease } from "./arr-active-connection.js";
 import { maintainHealthRollupsUnderLease as rollup } from "./arr-health-rollup-store.js";
 import {
@@ -628,6 +631,12 @@ test("global system health counters require an active administrator MFA browser 
       schemaMigrations: 1,
     });
     expect(r.sources).toMatchObject({ enabled: 1, unknown: 1 });
+    f.db
+      .prepare(
+        "INSERT OR REPLACE INTO installation_settings VALUES(1,'fr','Europe/Paris')",
+      )
+      .run();
+    expect(readLocalReadinessUnderLease(f.file)).toBe(true);
     expect(
       readLocalSystemHealthUnderLease(f.file, "observer", token),
     ).toBeNull();
@@ -647,6 +656,9 @@ test("global system health counters require an active administrator MFA browser 
       sources: { unavailable: 1, unknown: 0 },
       activeAlerts: 1,
     });
+    expect(readLocalReadinessUnderLease(f.file)).toBe(true);
+    f.db.prepare("DELETE FROM installation_settings").run();
+    expect(readLocalReadinessUnderLease(f.file)).toBe(false);
     f.advance(2 * m);
     expect(readLocalSystemHealthUnderLease(f.file, "admin", token)).toBeNull();
   } finally {

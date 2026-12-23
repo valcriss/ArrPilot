@@ -361,6 +361,13 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
     const f = await localPreviewFixture({
       after: (work) => cleanup.push(work),
     });
+    f.withDb((db) =>
+      db
+        .prepare(
+          "INSERT OR IGNORE INTO installation_settings VALUES(1,'fr','UTC')",
+        )
+        .run(),
+    );
     const caPath = join(dirname(f.file), "pinned-test-ca.pem");
     const approvalFile = join(dirname(f.file), "pinned-approval.json");
     const metricsFile = join(dirname(f.file), "private-metrics-token");
@@ -572,6 +579,12 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
 
     let fetch = await start(true);
     assert.equal((await fetch("/metrics")).status, 404);
+    assert.deepEqual(await (await fetch("/health/live")).json(), {
+      status: "ok",
+    });
+    const readiness = await fetch("/health/ready");
+    assert.equal(readiness.status, 200);
+    assert.deepEqual(await readiness.json(), { status: "ok" });
     assert.equal((await fetch(draftPath, first)).status, 401);
     assert.equal(
       (await fetch(readPath, { json: { draftId: sources.sonarr.saved.id } }))

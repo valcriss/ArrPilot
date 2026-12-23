@@ -345,6 +345,7 @@ export async function runLocalPreviewServe(
             });
           }
           routes = createLocalWebLoginRoutes({
+            privateReadiness: () => lease.readLocalReadiness(),
             ...(metricsAuthorize
               ? {
                   privateMetrics: {

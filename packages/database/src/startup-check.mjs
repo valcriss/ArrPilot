@@ -468,6 +468,14 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      readLocalReadiness: () =>
+        scope
+          .run(async () => {
+            const { readLocalReadinessUnderLease } =
+              await import("./local-system-health.js");
+            return readLocalReadinessUnderLease(lease.database);
+          })
+          .catch(() => false),
       readLocalMetricsAggregate: () =>
         scope
           .run(async () => {

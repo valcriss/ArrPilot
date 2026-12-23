@@ -453,6 +453,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       ) => Promise<
         import("./local-mcp-statistics-types.js").LocalMcpStatistics | null
       >;
+      readonly readLocalReadiness: () => Promise<boolean>;
       readonly readLocalMetricsAggregate: () => Promise<
         import("./local-system-health-types.js").LocalMetricsAggregate | null
       >;
