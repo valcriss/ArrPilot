@@ -23,7 +23,10 @@ import {
 } from "../infrastructure/private-arr-approval-file.js";
 import { createPrivateWebLogin } from "../application/private-web-login.js";
 import { resolveWebSession } from "../application/resolve-web-session.js";
-import { loadExternalSecretEnvelope } from "../infrastructure/external-encryption-key.js";
+import {
+  loadExternalSecretEnvelope,
+  loadPrivateRecoveryKeyFile,
+} from "../infrastructure/external-encryption-key.js";
 import { loadLocalWebPreviewBundle } from "../infrastructure/local-web-preview-bundle.js";
 import { createLocalWebLoginRoutes } from "../http/local-web-login-routes.js";
 
@@ -119,6 +122,35 @@ export async function runLocalPreviewServe(
         return 2;
       }
     }
+    const backupEnabled = env.ARRPILOT_LIVE_BACKUP === "1";
+    const archives = env.ARRPILOT_LIVE_BACKUP_ARCHIVE_DIR,
+      scratch = env.ARRPILOT_LIVE_BACKUP_SCRATCH_DIR,
+      journal = env.ARRPILOT_LIVE_BACKUP_JOURNAL_FILE,
+      archiveKeyFile = env.ARRPILOT_LIVE_BACKUP_KEY_FILE;
+    if (
+      backupEnabled &&
+      (!activeSources ||
+        !approval ||
+        !archives ||
+        !scratch ||
+        !journal ||
+        !archiveKeyFile ||
+        archiveKeyFile === env.ARRPILOT_ENCRYPTION_KEY_FILE)
+    ) {
+      io.stderr(
+        "Live backup requires private active mode, distinct private directories and a dedicated archive key file.\n",
+      );
+      return 2;
+    }
+    const retention = {
+      daily: Number(env.ARRPILOT_LIVE_BACKUP_KEEP_DAILY ?? "7"),
+      weekly: Number(env.ARRPILOT_LIVE_BACKUP_KEEP_WEEKLY ?? "4"),
+      monthly: Number(env.ARRPILOT_LIVE_BACKUP_KEEP_MONTHLY ?? "6"),
+    };
+    const archiveKey =
+      backupEnabled && archiveKeyFile
+        ? await loadPrivateRecoveryKeyFile(archiveKeyFile)
+        : undefined;
     const vault = await loadExternalSecretEnvelope(env, "installation-v1", {
       privateFile: true,
     });
@@ -130,9 +162,47 @@ export async function runLocalPreviewServe(
     }
     try {
       if (signal?.aborted) return 0;
+      if (backupEnabled) {
+        try {
+          if (
+            !lease.settings ||
+            !archives ||
+            !scratch ||
+            !journal ||
+            !(await lease.validateLiveBackup({
+              archives,
+              scratch,
+              journal,
+              timeZone: lease.settings.timeZone,
+              retention,
+            }))
+          )
+            throw Error("BACKUP_CONFIG");
+        } catch {
+          io.stderr(
+            "Live backup configuration must use distinct canonical private directories and tmpfs scratch.\n",
+          );
+          return 2;
+        }
+      }
       const login = createPrivateWebLogin(lease, vault.open);
       let scheduler: ReturnType<typeof startSchedulerLoop> | undefined;
       let healthMonitor: ReturnType<typeof startSchedulerLoop> | undefined;
+      let backupLoop: ReturnType<typeof startSchedulerLoop> | undefined;
+      let backupState:
+        Awaited<ReturnType<typeof lease.runLiveDailyBackup>> | undefined;
+      if (backupEnabled)
+        backupState = {
+          enabled: true,
+          state: "unknown",
+          archiveEvidence: "unknown",
+          lastSuccessAtMs: null,
+          lastAttemptAtMs: null,
+          attemptsToday: 0,
+          overdue: false,
+        };
+      const readBackup = () => backupState;
+
       // A browser session from an earlier preview or another service does
       // not open this instance. This set contains digests, not session tokens.
       const issued = new Set<string>();
@@ -186,6 +256,7 @@ export async function runLocalPreviewServe(
                     scheduler: () => scheduler?.snapshot(),
                     collector: () => healthMonitor?.snapshot(),
                     mcpAvailable: () => runtime !== undefined,
+                    backup: readBackup,
                   }
                 : undefined,
             );
@@ -200,6 +271,61 @@ export async function runLocalPreviewServe(
             healthMonitor = startSchedulerLoop(async (signal) => {
               await lease.maintainHealthRollups();
               if (!signal.aborted) await collect(signal);
+            }, 60000);
+          }
+          if (
+            backupEnabled &&
+            archives &&
+            scratch &&
+            journal &&
+            archiveKey &&
+            lease.settings
+          ) {
+            const timeZone = lease.settings.timeZone;
+            let verifyExistingArchive = true;
+            let keyVerificationFailedFor: number | null = null;
+            backupLoop = startSchedulerLoop(async (signal) => {
+              if (signal.aborted) return;
+              try {
+                const next = await lease.runLiveDailyBackup({
+                  archives,
+                  scratch,
+                  journal,
+                  timeZone,
+                  retention,
+                  verifyExistingArchive,
+                  loadArchiveKey: () => archiveKey,
+                  loadVault: () => vault,
+                });
+                if (
+                  verifyExistingArchive &&
+                  next.state === "failed" &&
+                  next.archiveEvidence === "unknown" &&
+                  next.lastSuccessAtMs !== null
+                )
+                  keyVerificationFailedFor = next.lastSuccessAtMs;
+                verifyExistingArchive = false;
+                if (
+                  keyVerificationFailedFor !== null &&
+                  next.lastSuccessAtMs !== keyVerificationFailedFor
+                )
+                  keyVerificationFailedFor = null;
+                backupState =
+                  keyVerificationFailedFor !== null &&
+                  next.archiveEvidence === "verified"
+                    ? { ...next, state: "failed", archiveEvidence: "unknown" }
+                    : next;
+              } catch {
+                backupState = {
+                  enabled: true,
+                  state: "failed",
+                  archiveEvidence: "unknown",
+                  lastSuccessAtMs: backupState?.lastSuccessAtMs ?? null,
+                  lastAttemptAtMs: Date.now(),
+                  attemptsToday: backupState?.attemptsToday ?? 0,
+                  overdue: backupState?.overdue ?? false,
+                };
+              }
             }, 60000);
           }
           if (schedulerEnabled && approval) {
@@ -226,6 +352,7 @@ export async function runLocalPreviewServe(
                     read: createLocalMetricsReader(lease, {
                       scheduler: () => scheduler?.snapshot(),
                       collector: () => healthMonitor?.snapshot(),
+                      backup: readBackup,
                     }),
                   },
                 }
@@ -301,6 +428,7 @@ export async function runLocalPreviewServe(
                                   scheduler: () => scheduler?.snapshot(),
                                   collector: () => healthMonitor?.snapshot(),
                                   mcpAvailable: () => runtime !== undefined,
+                                  backup: readBackup,
                                 },
                               }),
                             }
@@ -357,6 +485,7 @@ export async function runLocalPreviewServe(
             runtime?.close(),
             scheduler?.close(),
             healthMonitor?.close(),
+            backupLoop?.close(),
           ]);
         }
       } finally {

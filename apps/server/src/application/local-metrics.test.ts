@@ -60,3 +60,41 @@ test("local metrics provide fixed aggregate labels and omit unknown durations", 
   read.mockResolvedValueOnce(null);
   expect(await service()).toBeNull();
 });
+
+test("backup metrics report historical verification separately from changed archive evidence", async () => {
+  const read = vi
+    .fn<
+      Parameters<
+        typeof createLocalMetricsReader
+      >[0]["readLocalMetricsAggregate"]
+    >()
+    .mockResolvedValue({
+      system,
+      mcpCallbacksToday: 0,
+      mcpErrorsToday: 0,
+      mcpMeanLatencyMsToday: null,
+    });
+  const service = createLocalMetricsReader(
+    { readLocalMetricsAggregate: read },
+    {
+      scheduler: () => undefined,
+      collector: () => undefined,
+      backup: () => ({
+        enabled: true,
+        state: "missing-or-changed",
+        archiveEvidence: "missing-or-changed",
+        lastSuccessAtMs: 1800000000000,
+        lastAttemptAtMs: 1800000000000,
+        attemptsToday: 1,
+        overdue: true,
+      }),
+    },
+  );
+  const result = await service();
+  expect(result).toContain("arrpilot_backup_enabled 1");
+  expect(result).toContain("arrpilot_backup_archive_verified 0");
+  expect(result).toContain("arrpilot_backup_overdue 1");
+  expect(result).toContain(
+    "arrpilot_backup_last_success_timestamp_seconds 1800000000",
+  );
+});

@@ -5365,7 +5365,8 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       gateReviewed = false,
       savedScheduledDraft = false,
       savedSchedulerRule = null,
-      savedMaintenance = null;
+      savedMaintenance = null,
+      backupVerified = false;
     const scheduledProof = "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1d";
     const scheduledId = "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1e";
     const planRef = "cbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1c";
@@ -5434,7 +5435,20 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                   scheduler: null,
                   collector: null,
                   mcpAvailable: false,
-                  backupStatus: "unknown",
+                  backupStatus: backupVerified ? "verified" : "unknown",
+                  ...(backupVerified
+                    ? {
+                        backup: {
+                          enabled: true,
+                          state: "verified",
+                          archiveEvidence: "verified",
+                          lastSuccessAtMs: 1800000000000,
+                          lastAttemptAtMs: 1800000000000,
+                          attemptsToday: 1,
+                          overdue: false,
+                        },
+                      }
+                    : {}),
                 },
               },
             },
@@ -6300,6 +6314,15 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       ),
     ).toBeVisible();
     await expect(page.getByText(/Sauvegarde : état inconnu/u)).toBeVisible();
+    backupVerified = true;
+    await page
+      .getByRole("button", { name: "Consulter l’état du système" })
+      .click();
+    await expect(
+      page.getByText(
+        /Sauvegarde : Archive vérifiée.*Dernière vérification réussie/u,
+      ),
+    ).toBeVisible();
     await page
       .getByRole("button", { name: "Consulter les statistiques MCP" })
       .click();
@@ -6672,6 +6695,7 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "health-history",
       "health-history",
       "health-history",
+      "system-health",
       "system-health",
       "system-mcp-statistics",
       "journal",

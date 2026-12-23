@@ -71,3 +71,39 @@ test("local system health requires exact MFA browser digest and fresh session, n
   ).toBeNull();
   digest.fill(0);
 });
+
+test("administrator proof reports backup failure separately from the last successful verification", async () => {
+  const { token, digest } = createWebSessionToken();
+  const read = vi
+    .fn<
+      Parameters<typeof createPrivateSystemHealth>[0]["readLocalSystemHealth"]
+    >()
+    .mockResolvedValue(snapshot);
+  const backup = {
+    enabled: true as const,
+    state: "failed" as const,
+    archiveEvidence: "verified" as const,
+    lastSuccessAtMs: at - 172800001,
+    lastAttemptAtMs: at,
+    attemptsToday: 3,
+    overdue: true,
+  };
+  const service = createPrivateSystemHealth(
+    { readLocalSystemHealth: read },
+    {
+      scheduler: () => undefined,
+      collector: () => undefined,
+      mcpAvailable: () => false,
+      backup: () => backup,
+    },
+  );
+  const result = await service("admin", token, {
+    signal: new AbortController().signal,
+    stillSignedIn: async () => true,
+  });
+  expect(result?.runtime).toMatchObject({ backupStatus: "failed", backup });
+  expect(JSON.stringify(result)).not.toMatch(
+    /\.sqlite|\.arrpilot|private path/,
+  );
+  digest.fill(0);
+});

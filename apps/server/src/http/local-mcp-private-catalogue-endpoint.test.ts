@@ -875,7 +875,15 @@ test("global health tools are absent for library-only tokens and read-only with 
       backupStatus: "unknown" as const,
     },
   };
-  const readSystemHealth = vi.fn(async () => snapshot);
+  const readSystemHealth = vi
+    .fn<
+      NonNullable<
+        Parameters<
+          typeof createLocalMcpPrivateCatalogueEndpoint
+        >[0]["readSystemHealth"]
+      >
+    >()
+    .mockResolvedValue(snapshot);
   const record = vi
     .fn<
       NonNullable<
@@ -938,6 +946,9 @@ test("global health tools are absent for library-only tokens and read-only with 
     expect(
       await post("tools/call", { name: "get_system_health", arguments: {} }),
     ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await post("tools/call", { name: "get_backup_status", arguments: {} }),
+    ).not.toHaveProperty("result.structuredContent");
     expect(readSystemHealth).not.toHaveBeenCalled();
     expect(record).not.toHaveBeenCalled();
     granted = true;
@@ -964,6 +975,27 @@ test("global health tools are absent for library-only tokens and read-only with 
       outcome: "success",
       latencyMs: expect.any(Number),
     });
+    expect(
+      await post("tools/call", { name: "get_backup_status", arguments: {} }),
+    ).toMatchObject({
+      result: { structuredContent: { enabled: false, state: "unknown" } },
+    });
+    const backup = {
+      enabled: true as const,
+      state: "verified" as const,
+      archiveEvidence: "verified" as const,
+      lastSuccessAtMs: 1800000000000,
+      lastAttemptAtMs: 1800000000000,
+      attemptsToday: 1,
+      overdue: false,
+    };
+    readSystemHealth.mockResolvedValueOnce({
+      ...snapshot,
+      runtime: { ...snapshot.runtime, backupStatus: "verified", backup },
+    });
+    expect(
+      await post("tools/call", { name: "get_backup_status", arguments: {} }),
+    ).toMatchObject({ result: { structuredContent: backup } });
     expect(Object.keys(record.mock.calls[0]?.[0] ?? {}).sort()).toEqual([
       "actor",
       "client",

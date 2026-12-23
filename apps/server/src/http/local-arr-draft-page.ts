@@ -6792,7 +6792,10 @@ function attachSystemHealth(){
       for(const [name,value] of [[label("Planificateur","Scheduler"),r.runtime.scheduler],[label("Collecteur de santé","Health collector"),r.runtime.collector]]){
         const li=document.createElement("li");li.textContent=name+" : "+(!value||!value.installed?label("Non installé","Not installed"):value.running?label("En cours","Running"):label("Installé","Installed"))+(value?.lastFinishedAtMs?" · "+label("Dernier cycle","Last cycle")+" "+new Date(value.lastFinishedAtMs).toLocaleString(fixtureLocale()):"")+(value?.lastOutcome==="callback-threw"?" · "+label("Erreur du cycle","Cycle error"):"");jobs.append(li);
       }
-      const li=document.createElement("li");li.textContent="MCP : "+(r.runtime.mcpAvailable?label("Actif","Active"):label("Non installé","Not installed"))+" · "+label("Sauvegarde : état inconnu","Backup status: unknown");jobs.append(li);
+      const li=document.createElement("li");li.textContent="MCP : "+(r.runtime.mcpAvailable?label("Actif","Active"):label("Non installé","Not installed"));jobs.append(li);
+      const backup=document.createElement("li"),proof=r.runtime.backup;
+      const backupLabel=({verified:label("Archive vérifiée","Verified archive"),pending:label("En attente","Pending"),failed:label("Échec","Failed"),"missing-or-changed":label("Archive absente ou modifiée","Archive missing or changed"),unknown:label("état inconnu","unknown")})[r.runtime.backupStatus]||label("état inconnu","unknown");
+      backup.textContent=label("Sauvegarde :","Backup status:")+" "+backupLabel+(proof?.lastSuccessAtMs?" · "+label("Dernière vérification réussie","Last successful verification")+" "+new Date(proof.lastSuccessAtMs).toLocaleString(fixtureLocale()):"")+(proof?.archiveEvidence==="missing-or-changed"?" · "+label("Archive absente ou modifiée","Archive missing or changed"):"")+(proof?.overdue?" · "+label("Retard > 48 h","Overdue > 48 h"):"");jobs.append(backup);
     }catch{status.textContent=label("Supervision système indisponible ou autorisation retirée.","System health unavailable or authorization withdrawn.");}finally{read.disabled=false;}
   });
   const statsRead=document.createElement("button"),statsDays=document.createElement("select"),statsStatus=document.createElement("p"),statsRows=document.createElement("ul");

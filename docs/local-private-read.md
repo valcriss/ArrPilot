@@ -1300,3 +1300,59 @@ peuvent revenir à zéro à minuit ; ne pas en calculer un taux de compteur
 monotone. Une durée non observée est omise plutôt que mise à zéro.
 L'heure de fin d'un callback ne vaut pas preuve de disponibilité native.
 Aucun appel à Sonarr/Radarr n'est provoqué par le scrape.
+
+### Sauvegarde quotidienne SQLite à chaud (option locale)
+
+Le parcours privé local permet d'activer une sauvegarde scellée
+indépendamment du collecteur Arr. Rien n'est exécuté par défaut. L'opérateur
+choisit quatre emplacements **privés**, absolus et canoniques, distincts
+de la base, les uns des autres et de ses archives manuelles :
+
+- `ARRPILOT_LIVE_BACKUP=1` dans le mode privé actif avec approbation ;
+- `ARRPILOT_LIVE_BACKUP_ARCHIVE_DIR` : répertoire dédié, 0700, idéalement
+  sur un volume séparé ;
+- `ARRPILOT_LIVE_BACKUP_SCRATCH_DIR` : répertoire privé 0700 sur tmpfs
+  (aucun repli vers du stockage persistant pour le clair) ;
+- `ARRPILOT_LIVE_BACKUP_JOURNAL_FILE` : fichier SQLite distinct dans un
+  autre répertoire privé 0700, créé 0600 si absent ;
+- `ARRPILOT_LIVE_BACKUP_KEY_FILE` : fichier régulier privé avec 64
+  caractères hexadécimaux minuscules, clé d'archive indépendante de la clé
+  d'installation. Conserver les clés requises séparément en lieu sûr.
+
+Le paramétrage invalide ne démarre pas la recette, et aucune destination
+ni clé n'est acceptée via HTTP/MCP. Le cycle sérialisé consulte le
+fuseau enregistré de l'installation ; au plus une archive quotidienne
+après 03 h locale, trois tentatives au maximum. L'intention est durable
+avant publication. Un redémarrage peut reprendre une archive déjà
+publiée mais non confirmée seulement après authentification et contrôle
+des clés nécessaires. La copie utilise l'API native de backup SQLite,
+cohérente avec les commits WAL ; elle ne relit pas une simple copie de
+fichier ouvert. Une voie de lecture dédiée conserve le verrou de
+maintenance serveur pendant le snapshot et laisse les opérations
+ordinaires admises ; l'arrêt attend le backup.
+
+La rétention par défaut garde 7 jours, 4 semaines et 6 mois calendaires
+(`ARRPILOT_LIVE_BACKUP_KEEP_DAILY` 1–30,
+`ARRPILOT_LIVE_BACKUP_KEEP_WEEKLY` 1–12,
+`ARRPILOT_LIVE_BACKUP_KEEP_MONTHLY` 1–12). Elle ne s'applique qu'aux
+archives vérifiées créées par ce journal, dont l'identité et l'empreinte
+de métadonnées n'ont pas changé ; la dernière vérifiée est protégée.
+Une archive manuelle, inconnue, modifiée ou occupée n'est jamais
+supprimée. Le répertoire est borné et un manque de capacité provoque
+un échec explicite, pas la suppression d'archives étrangères.
+
+L'administration Web MFA et `get_backup_status` (scope distinct
+`supervision:read`) affichent la date de dernière vérification
+réussie, la preuve actuelle de présence/identité, l'échec ou le retard
+de plus de 48 heures. Ces valeurs n'exposent ni chemins, ni noms
+d'archives, ni clé ni contenu ; la présence d'un fichier seule
+n'est pas une preuve de réussite. Prometheus local peut exploiter
+`arrpilot_backup_last_success_timestamp_seconds`,
+`arrpilot_backup_archive_verified` et `arrpilot_backup_overdue`.
+Une archive modifiée après vérification est signalée comme telle. Au
+redémarrage, la dernière archive est authentifiée avec les clés courantes ;
+un échec reste signalé jusqu’à une nouvelle vérification réussie.
+Ne pas confondre dernier succès historique et preuve actuelle.
+Recette de restauration hors ligne toujours obligatoire avant production ;
+aucune restauration automatique ou MCP. Ne pas monter ces volumes
+sur la recette Arr personnelle sans décision explicite de l'opérateur.

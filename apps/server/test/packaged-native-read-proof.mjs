@@ -2162,6 +2162,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "get_system_health",
           "get_arrpilot_health",
           "get_supervision_report",
+          "get_backup_status",
         ])
           assert.equal(
             tools.tools.find((t) => t.name === name)?.annotations?.readOnlyHint,
@@ -2180,6 +2181,15 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.equal(raw.structuredContent.database.journalMode, "wal");
         assert.equal(raw.structuredContent.sources.enabled, 2);
         assert.equal(raw.structuredContent.runtime.backupStatus, "unknown");
+        const backup = await supervisionClient.callTool({
+          name: "get_backup_status",
+          arguments: {},
+        });
+        assert.notEqual(backup.isError, true);
+        assert.deepEqual(backup.structuredContent, {
+          enabled: false,
+          state: "unknown",
+        });
         assert.doesNotMatch(
           JSON.stringify(raw.structuredContent),
           /baseUrl|apiKey|actorId|databaseFile/,

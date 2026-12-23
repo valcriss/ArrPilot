@@ -15,6 +15,16 @@ export function createLocalMetricsReader(
   runtime: {
     scheduler: () => Job | undefined;
     collector: () => Job | undefined;
+    backup?: () =>
+      | Awaited<
+          ReturnType<
+            Extract<
+              Awaited<ReturnType<typeof acquireStartupDatabase>>,
+              { status: "verified" }
+            >["runLiveDailyBackup"]
+          >
+        >
+      | undefined;
   },
 ) {
   return async () => {
@@ -135,6 +145,30 @@ export function createLocalMetricsReader(
             value.lastFinishedAtMs / 1000,
             "Time the last callback finished, not proof of native health.",
             '{loop="' + name + '"}',
+          );
+      }
+      const backup = runtime.backup?.();
+      if (backup) {
+        gauge(
+          "arrpilot_backup_enabled",
+          1,
+          "Whether the local sealed backup loop is enabled.",
+        );
+        gauge(
+          "arrpilot_backup_archive_verified",
+          backup.archiveEvidence === "verified" ? 1 : 0,
+          "Whether the latest verified archive still matches its receipt.",
+        );
+        gauge(
+          "arrpilot_backup_overdue",
+          backup.overdue ? 1 : 0,
+          "Whether the last verified backup is older than 48 hours.",
+        );
+        if (backup.lastSuccessAtMs !== null)
+          gauge(
+            "arrpilot_backup_last_success_timestamp_seconds",
+            backup.lastSuccessAtMs / 1000,
+            "Timestamp of the last verified local sealed backup.",
           );
       }
       return lines.join("\n") + "\n";

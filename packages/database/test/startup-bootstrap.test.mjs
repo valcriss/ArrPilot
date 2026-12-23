@@ -415,3 +415,34 @@ test("leases redacted evidence to the exact active owner with a current grant", 
     state: "unavailable",
   });
 });
+
+test("the dedicated online backup lane does not block ordinary operations and drains with the startup lease", async () => {
+  let releaseCount = 0,
+    finish;
+  const gate = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const scope = createStartupLeaseScope(async () => {
+    releaseCount++;
+  });
+  const backup = scope.runBackup(() => gate);
+  await assert.rejects(
+    scope.runBackup(async () => {}),
+    { code: "DATABASE_STARTUP_BACKUP_BUSY" },
+  );
+  assert.equal(await scope.run(async () => 37), 37);
+  const closed = scope.release();
+  await assert.rejects(
+    scope.run(async () => {}),
+    { code: "DATABASE_STARTUP_LEASE_CLOSED" },
+  );
+  await assert.rejects(
+    scope.runBackup(async () => {}),
+    { code: "DATABASE_STARTUP_LEASE_CLOSED" },
+  );
+  assert.equal(releaseCount, 0);
+  finish();
+  await backup;
+  await closed;
+  assert.equal(releaseCount, 1);
+});

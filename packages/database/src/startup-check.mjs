@@ -116,6 +116,21 @@ export async function acquireStartupDatabase(databasePath) {
       status: "verified",
       settings,
       release: scope.release,
+      // Only trusted local startup code gets this capability. No HTTP or
+      // MCP route accepts backup paths, keys or mutation parameters.
+      validateLiveBackup: (options) =>
+        scope.runBackup(async () => {
+          const { validateLiveBackupConfiguration } =
+            await import("./local-live-backup.mjs");
+          await validateLiveBackupConfiguration(lease.database, options);
+          return true;
+        }),
+      runLiveDailyBackup: (options) =>
+        scope.runBackup(async () => {
+          const { runLiveDailyBackupUnderLease } =
+            await import("./local-live-backup.mjs");
+          return runLiveDailyBackupUnderLease(lease.database, options);
+        }),
       readPendingBootstrapDeadline: () =>
         scope.run(async () => {
           const { readPendingBootstrapDeadlineUnderStartupLease } =

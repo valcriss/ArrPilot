@@ -22,6 +22,7 @@ import {
 import { checkLocalRecoveryKeys } from "./local-recovery-keys.mjs";
 import {
   backupLocalInstallation,
+  backupLocalInstallationUnderLease,
   restoreLocalInstallation,
 } from "./local-recovery.mjs";
 import { withDatabaseMaintenance } from "./maintenance-lock.mjs";
@@ -282,12 +283,12 @@ async function authenticate(
   }
 }
 
-export async function createSealedRecoveryArchive(
-  database,
+async function createSealedRecoveryArchiveWithSnapshot(
   directory,
   scratch,
   at,
   loadKey,
+  snapshot,
 ) {
   const name = formatRecoveryArchiveName(at) + ".enc";
   const { root } = await resolveRecoveryCollection(directory);
@@ -299,7 +300,7 @@ export async function createSealedRecoveryArchive(
     if (await entry(destination)) throw fail("RECOVERY_TARGET_EXISTS");
     await makeScratch(scratch, async (payload) => {
       // The unencrypted, standalone SQLite snapshot exists only on tmpfs.
-      await backupLocalInstallation(database, payload);
+      await snapshot(payload);
       const stage = await mkdtemp(join(root, ".arrpilot-sealed-"));
       try {
         const sealed = join(stage, "archive");
@@ -317,6 +318,41 @@ export async function createSealedRecoveryArchive(
     });
   });
   return name;
+}
+
+export function createSealedRecoveryArchive(
+  database,
+  directory,
+  scratch,
+  at,
+  loadKey,
+) {
+  return createSealedRecoveryArchiveWithSnapshot(
+    directory,
+    scratch,
+    at,
+    loadKey,
+    (payload) => backupLocalInstallation(database, payload),
+  );
+}
+
+/** The startup lease holder calls this internal variant with its canonical
+ * database path. No new source lease is acquired; SQLite online backup reads
+ * transactionally consistent data while ordinary server operations continue. */
+export function createSealedRecoveryArchiveUnderLease(
+  database,
+  directory,
+  scratch,
+  at,
+  loadKey,
+) {
+  return createSealedRecoveryArchiveWithSnapshot(
+    directory,
+    scratch,
+    at,
+    loadKey,
+    (payload) => backupLocalInstallationUnderLease(database, payload),
+  );
 }
 
 function withAuthenticatedSnapshot(

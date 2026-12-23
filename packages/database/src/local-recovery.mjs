@@ -159,6 +159,31 @@ export function backupLocalInstallation(database, snapshot) {
   });
 }
 
+/** Internal online snapshot; only the startup lease holder may invoke this
+ * via its dedicated backup lane. SQLite backup() observes a consistent
+ * database including WAL commits; it does not copy an open file or replace
+ * the source, and the target remains a new private standalone snapshot. */
+export async function backupLocalInstallationUnderLease(database, snapshot) {
+  const [source, target] = await Promise.all([
+    privatePath(database),
+    privatePath(snapshot),
+  ]);
+  if (source !== database || source === target || target !== snapshot)
+    throw recoveryError("RECOVERY_UNSAFE_PATH");
+  await requireSource(source);
+  return withDatabaseMaintenance(target, async (lockedTarget) => {
+    if (lockedTarget !== target) throw recoveryError("RECOVERY_UNSAFE_PATH");
+    await requireFreshTarget(target);
+    // Verify the *snapshot*, not a potentially concurrent version of rows
+    // read independently from the live database. Startup verified the schema.
+    await publishVerifiedCopy(source, target, async (staged) => {
+      assertDatabaseSchema(staged);
+      makePortableCopy(staged);
+      await flushStandalone(staged);
+    });
+  });
+}
+
 /** Restore only into a new file, using an archive made by this installation. */
 export function restoreLocalInstallation(snapshot, newDatabase, { now } = {}) {
   return withOfflinePaths(snapshot, newDatabase, async (source, target) => {
