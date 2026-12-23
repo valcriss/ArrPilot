@@ -211,6 +211,12 @@ export async function startLocalPrivateMcpTrial(
               catalogue.readPage.reconcileSeriesAdditionReceipt,
             inspectEpisodeMonitoring:
               catalogue.readPage.inspectEpisodeMonitoring,
+            readEpisodeMonitoringHistory:
+              catalogue.readPage.readEpisodeMonitoringHistory,
+            prepareEpisodeMonitoringUndo:
+              catalogue.readPage.prepareEpisodeMonitoringUndo,
+            executeEpisodeMonitoringUndo:
+              catalogue.readPage.executeEpisodeMonitoringUndo,
             prepareEpisodeMonitoring:
               catalogue.readPage.prepareEpisodeMonitoring,
             executeEpisodeMonitoring:

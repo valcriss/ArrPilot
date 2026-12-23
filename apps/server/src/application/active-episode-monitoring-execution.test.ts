@@ -130,6 +130,35 @@ function fixture() {
         enabled = false;
         return { state: "revoked" };
       }
+      if (action === "undo-check")
+        return enabled &&
+          plan &&
+          state === "change-observed" &&
+          (value as { operationId: string }).operationId ===
+            plan.intent.operationId
+          ? {
+              state: "undo-ready",
+              receipt: receipt(),
+              expectedObservationDigest: plan.expectedObservationDigest,
+            }
+          : { state: "denied" };
+      if (action === "history")
+        return {
+          state: "history",
+          source,
+          entries: plan
+            ? [
+                {
+                  actor: "owner",
+                  channel: plan.intent.channel,
+                  receipt: receipt(),
+                  undoOf: null,
+                  events: [{ observedAtMs: 1001, state, reason: "fixture" }],
+                },
+              ]
+            : [],
+          next: null,
+        };
       if (action === "reserve") {
         plan = value as typeof plan;
         state = "reserved";
@@ -215,8 +244,11 @@ function fixture() {
   });
   const dispatch = vi.fn<WriteChannel["dispatch"]>(async (q) => {
     expect(q.path).toBe("/arr/api/v3/episode/monitor");
-    expect(q.command).toEqual({ episodeIds: [12], monitored: true });
-    episodes[0]!.monitored = true;
+    expect(q.command).toEqual({
+      episodeIds: [12],
+      monitored: !episodes[0]!.monitored,
+    });
+    episodes[0]!.monitored = !episodes[0]!.monitored;
     if (lost) throw Error("Lost response after write");
     return response([episodes[0]], 202);
   });
@@ -426,4 +458,150 @@ test("access is an independent per-source review, qualification gated and single
   });
   expect(f.exchange).not.toHaveBeenCalled();
   expect(f.dispatch).not.toHaveBeenCalled();
+});
+
+test("episode undo targets only the originally changed positions and preserves a selected but already monitored special", async () => {
+  const f = fixture();
+  f.qualify();
+  f.enable();
+  f.episodes[1]!.monitored = true;
+  const r = await f.service.prepare(f.cap, {
+    source,
+    seriesId: 81,
+    tvdbId: 420,
+    operation: "add-only",
+    includeSpecials: true,
+    positions: [
+      { seasonNumber: 1, episodeNumber: 1 },
+      { seasonNumber: 0, episodeNumber: 1 },
+    ],
+  });
+  if (r.state !== "episode-monitoring-review") throw Error("review");
+  expect(r.episodes).toEqual([
+    {
+      seasonNumber: 1,
+      episodeNumber: 1,
+      before: false,
+      after: true,
+      hasFile: false,
+    },
+    {
+      seasonNumber: 0,
+      episodeNumber: 1,
+      before: true,
+      after: true,
+      hasFile: false,
+    },
+  ]);
+  await f.service.execute(f.cap, { source, proof: r.proof });
+  const reads = f.exchange.mock.calls.length;
+  expect(
+    await f.service.history(f.cap, { source, limit: 10, before: null }),
+  ).toMatchObject({
+    state: "episode-monitoring-history",
+    entries: [
+      {
+        actor: "owner",
+        channel: "web",
+        receipt: { operationId: r.proof, changedIds: [12] },
+      },
+    ],
+  });
+  expect(f.exchange.mock.calls.length).toBe(reads);
+  f.revoke();
+  expect(
+    await f.service.history(f.cap, { source, limit: 10, before: null }),
+  ).toMatchObject({ state: "episode-monitoring-history" });
+  expect(
+    await f.service.prepareUndo(f.cap, { source, operationId: r.proof }),
+  ).toEqual({ state: "not-submitted" });
+  f.enable();
+  f.series.qualityProfileId = 42;
+  expect(
+    await f.service.prepareUndo(f.cap, { source, operationId: r.proof }),
+  ).toEqual({ state: "not-submitted" });
+  f.series.qualityProfileId = 2;
+  const u = await f.service.prepareUndo(f.cap, {
+    source,
+    operationId: r.proof,
+  });
+  if (u.state !== "episode-monitoring-undo-review")
+    throw Error("inverse review");
+  expect(u).toMatchObject({
+    undoOf: r.proof,
+    operation: "remove-only",
+    includeSpecials: false,
+    downloadCancellation: false,
+    episodes: [
+      {
+        seasonNumber: 1,
+        episodeNumber: 1,
+        before: true,
+        after: false,
+        hasFile: false,
+      },
+    ],
+  });
+  expect(f.dispatch).toHaveBeenCalledOnce();
+  expect(await f.service.execute(f.cap, { source, proof: u.proof })).toEqual({
+    state: "not-submitted",
+  });
+  expect(
+    await f.service.executeUndo(f.cap, { source, proof: u.proof }),
+  ).toMatchObject({
+    result: {
+      receipt: {
+        state: "change-observed",
+        operation: "remove-only",
+        changedIds: [12],
+      },
+    },
+  });
+  expect(f.dispatch).toHaveBeenCalledTimes(2);
+  expect(f.episodes.map((e) => e.monitored)).toEqual([false, true]);
+  expect(f.run).toHaveBeenCalledWith(
+    "owner",
+    "reserve",
+    expect.objectContaining({
+      undo: {
+        originalOperationId: r.proof,
+        currentObservationDigest: expect.stringMatching(/^[0-9a-f]{64}$/u),
+      },
+    }),
+    expect.any(Uint8Array),
+  );
+  expect(
+    await f.service.executeUndo(f.cap, { source, proof: u.proof }),
+  ).toEqual({
+    state: "not-submitted",
+  });
+});
+test("a new episode or file state after inverse review invalidates it without writing", async () => {
+  const f = fixture();
+  f.qualify();
+  f.enable();
+  const r = await f.service.prepare(f.cap, {
+    source,
+    seriesId: 81,
+    tvdbId: 420,
+    operation: "add-only",
+    includeSpecials: false,
+    positions: [{ seasonNumber: 1, episodeNumber: 1 }],
+  });
+  if (r.state !== "episode-monitoring-review") throw Error("review");
+  await f.service.execute(f.cap, { source, proof: r.proof });
+  const u = await f.service.prepareUndo(f.cap, {
+    source,
+    operationId: r.proof,
+  });
+  if (u.state !== "episode-monitoring-undo-review")
+    throw Error("inverse review");
+  f.episodes[1]!.hasFile = true;
+  f.episodes[1]!.episodeFileId = 90;
+  expect(
+    await f.service.executeUndo(f.cap, { source, proof: u.proof }),
+  ).toEqual({
+    state: "not-submitted",
+  });
+  expect(f.dispatch).toHaveBeenCalledOnce();
 });

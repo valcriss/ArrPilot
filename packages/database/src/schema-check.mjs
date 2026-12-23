@@ -738,6 +738,11 @@ export function assertDatabaseSchema(databasePath) {
         "id,intent_id,observed_at_ms,state,reason",
         1,
       ],
+      [
+        "arr_episode_monitoring_reversals",
+        "undo_intent_id,original_intent_id",
+        1,
+      ],
     ]) {
       requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
       db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
@@ -772,6 +777,9 @@ export function assertDatabaseSchema(databasePath) {
       "arr_episode_monitoring_grant_activation_guard",
       "arr_episode_monitoring_grant_revoke",
       "arr_episode_monitoring_grant_no_update",
+      "arr_episode_monitoring_reversal_insert_guard",
+      "arr_episode_monitoring_reversal_no_update",
+      "arr_episode_monitoring_reversal_no_delete",
     ]) {
       requireSchema(
         db

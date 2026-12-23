@@ -120,6 +120,15 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
     Endpoint["reconcileSeriesAdditionReceipt"]
   >;
   inspectEpisodeMonitoring?: NonNullable<Endpoint["inspectEpisodeMonitoring"]>;
+  readEpisodeMonitoringHistory?: NonNullable<
+    Endpoint["readEpisodeMonitoringHistory"]
+  >;
+  prepareEpisodeMonitoringUndo?: NonNullable<
+    Endpoint["prepareEpisodeMonitoringUndo"]
+  >;
+  executeEpisodeMonitoringUndo?: NonNullable<
+    Endpoint["executeEpisodeMonitoringUndo"]
+  >;
   prepareEpisodeMonitoring?: NonNullable<Endpoint["prepareEpisodeMonitoring"]>;
   executeEpisodeMonitoring?: NonNullable<Endpoint["executeEpisodeMonitoring"]>;
   readEpisodeMonitoringReceipt?: NonNullable<
@@ -195,6 +204,9 @@ export async function startLocalPrivateOAuthRuntime(
       options.readSeriesAdditionReceipt ||
       options.reconcileSeriesAdditionReceipt ||
       options.inspectEpisodeMonitoring ||
+      options.readEpisodeMonitoringHistory ||
+      options.prepareEpisodeMonitoringUndo ||
+      options.executeEpisodeMonitoringUndo ||
       options.prepareEpisodeMonitoring ||
       options.executeEpisodeMonitoring ||
       options.readEpisodeMonitoringReceipt ||
@@ -290,6 +302,20 @@ export async function startLocalPrivateOAuthRuntime(
   )
     throw Error(
       "Episode monitoring requires a complete independent capability",
+    );
+  const enableEpisodeHistory = !!(
+    options.readEpisodeMonitoringHistory &&
+    options.prepareEpisodeMonitoringUndo &&
+    options.executeEpisodeMonitoringUndo
+  );
+  if (
+    (options.readEpisodeMonitoringHistory ||
+      options.prepareEpisodeMonitoringUndo ||
+      options.executeEpisodeMonitoringUndo) &&
+    (!enableEpisodeHistory || !enableSeriesMonitor)
+  )
+    throw Error(
+      "Episode history and undo require the complete independent monitoring capability",
     );
   const enableMovieMonitor = !!(
     options.inspectMovieMonitoring &&
@@ -518,6 +544,16 @@ export async function startLocalPrivateOAuthRuntime(
                   readSeriesAdditionReceipt: options.readSeriesAdditionReceipt!,
                   reconcileSeriesAdditionReceipt:
                     options.reconcileSeriesAdditionReceipt!,
+                }
+              : {}),
+            ...(enableEpisodeHistory
+              ? {
+                  readEpisodeMonitoringHistory:
+                    options.readEpisodeMonitoringHistory!,
+                  prepareEpisodeMonitoringUndo:
+                    options.prepareEpisodeMonitoringUndo!,
+                  executeEpisodeMonitoringUndo:
+                    options.executeEpisodeMonitoringUndo!,
                 }
               : {}),
             ...(enableSeriesMonitor

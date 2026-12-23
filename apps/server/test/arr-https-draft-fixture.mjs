@@ -67,6 +67,7 @@ export async function startArrHttpsDraftFixture(
     seriesAdditionResponseLost = false,
     episodeMonitoring = false,
     episodeMonitoringResponseLost = false,
+    episodeMonitoringUndo = false,
     movieMonitoring = false,
     movieMonitoringResponseLost = false,
     movieMonitoringUndo = false,
@@ -276,7 +277,8 @@ export async function startArrHttpsDraftFixture(
         req.url === basePath + "/api/v3/episode/monitor"
       ) {
         monitoringPuts++;
-        if (monitoringPuts !== 1) return res.writeHead(409, headers).end();
+        if (monitoringPuts > (episodeMonitoringUndo ? 2 : 1))
+          return res.writeHead(409, headers).end();
         const chunks = [];
         let size = 0;
         req.on("data", (chunk) => {
@@ -290,10 +292,10 @@ export async function startArrHttpsDraftFixture(
             if (
               Object.keys(payload).length !== 2 ||
               JSON.stringify(payload.episodeIds) !== "[33]" ||
-              payload.monitored !== true
+              payload.monitored !== (monitoringPuts === 1)
             )
               return res.writeHead(400, headers).end();
-            monitoringRows[0].monitored = true;
+            monitoringRows[0].monitored = payload.monitored;
             if (episodeMonitoringResponseLost) return res.destroy();
             res
               .writeHead(202, {

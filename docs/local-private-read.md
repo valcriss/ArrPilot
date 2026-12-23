@@ -2008,3 +2008,31 @@ distincte, puis `set_movie_monitoring` avec la **nouvelle** preuve et
 sans jamais rejouer une écriture ambiguë. La révocation du scope bloque le
 MCP ; l'historique Web propriétaire reste accessible si l'accès en lecture
 et la session restent valides.
+
+### Historique réel et annulation de la surveillance des épisodes Sonarr
+
+Dans la source Sonarr active, le propriétaire peut lire son historique
+d'actions réelles, avec identités, positions sélectionnées, identifiants
+des positions réellement modifiées, canal, date, événements et lien
+éventuel à une intention originale. La lecture ne contacte pas Sonarr.
+L'annulation est une **nouvelle action inverse** : seuls les épisodes
+effectivement changés dans le reçu original sont proposés, même si
+d'autres positions avaient été sélectionnées. Le changement de la
+série, d'une saison, des fichiers déclarés ou d'un autre épisode dans
+l'observation complète peut rendre l'inverse non vérifiable.
+
+La fenêtre de 30 jours, le droit distinct, l'activation, la révision,
+l'époque et l'absence de décision plus récente sur la série sont
+revérifiés. Aucun changement de série global, de saison, de politique
+future, ni recherche ou annulation de téléchargement n'est demandé.
+
+Pour MCP, sous `library:read series:monitor` uniquement :
+`get_episode_monitoring_history` reçoit `source`, `limit` (1–50),
+`before:null` au départ, puis le curseur `next` tel quel.
+`prepare_episode_monitoring_undo` reçoit `source` et le
+`operationId` d'un reçu observé. Montrer la revue de l'inverse,
+obtenir une nouvelle confirmation, puis appeler
+`undo_episode_monitoring` avec `source`, la nouvelle preuve et
+`confirmedByUser: true`. Une preuve d'inverse ne peut pas être
+utilisée par `set_episode_monitoring`. Après réponse perdue, relire
+le reçu et réconcilier sans réémettre.

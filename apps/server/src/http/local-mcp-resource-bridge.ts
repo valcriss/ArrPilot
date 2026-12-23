@@ -123,7 +123,10 @@ export async function serveLocalMcpResource(
           if (message?.method !== "tools/call") return;
           const name = message.params?.name;
           if (
-            (seriesMonitor && name === "set_episode_monitoring") ||
+            (seriesMonitor &&
+              ["set_episode_monitoring", "undo_episode_monitoring"].includes(
+                name,
+              )) ||
             (movieMonitor && name === "set_movie_monitoring")
           )
             response.setTimeout(95000);
@@ -142,6 +145,7 @@ export async function serveLocalMcpResource(
             [
               "inspect_series_episode_monitoring",
               "review_episode_monitoring",
+              "prepare_episode_monitoring_undo",
               "reconcile_episode_monitoring_receipt",
             ].includes(name)
           )

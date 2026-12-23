@@ -27,7 +27,8 @@ for (const uncertain of [false, true])
         await page.getByRole("button", { name: "Continuer" }).click();
         const id = "arr-00000000-0000-0000-0000-000000000001",
           accessProof = "11111111-2222-4333-8444-555555555555",
-          reviewProof = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+          reviewProof = "66666666-7777-4888-8999-aaaaaaaaaaaa",
+          undoProof = "77777777-8888-4999-aaaa-bbbbbbbbbbbb";
         const identity = { source: id, seriesId: 21, tvdbId: 401 };
         const episodes = [
           {
@@ -52,7 +53,8 @@ for (const uncertain of [false, true])
         const calls = [];
         let granted = false,
           submitted = false,
-          observed = false;
+          observed = false,
+          undone = false;
         const receipt = () => ({
           operationId: reviewProof,
           ...identity,
@@ -69,6 +71,15 @@ for (const uncertain of [false, true])
           updatedAtMs: 1001,
           searchRequested: false,
           seriesActivationRequested: false,
+        });
+        const inverseReceipt = () => ({
+          ...receipt(),
+          operationId: undoProof,
+          operation: "remove-only",
+          createdAtMs: 2000,
+          updatedAtMs: 2001,
+          state: "change-observed",
+          reason: "change-observed",
         });
         await page.route("**/api/v1/demo/instance-drafts", async (route) => {
           const response = await route.fetch(),
@@ -168,6 +179,86 @@ for (const uncertain of [false, true])
                   seasonFlagsChanged: false,
                   futurePolicyChanged: false,
                   authorization: "confirmation-required",
+                },
+              });
+            case "episode-monitoring-history":
+              expect(q.query).toEqual({ source: id, limit: 10, before: null });
+              return route.fulfill({
+                json: {
+                  state: "episode-monitoring-history",
+                  source: id,
+                  entries: [
+                    ...(undone
+                      ? [
+                          {
+                            actor: "fixture-owner",
+                            channel: "web",
+                            receipt: inverseReceipt(),
+                            undoOf: reviewProof,
+                            events: [
+                              {
+                                observedAtMs: 2001,
+                                state: "change-observed",
+                                reason: "change-observed",
+                              },
+                            ],
+                          },
+                        ]
+                      : []),
+                    {
+                      actor: "fixture-owner",
+                      channel: "web",
+                      receipt: receipt(),
+                      undoOf: null,
+                      events: [
+                        {
+                          observedAtMs: 1001,
+                          state: "change-observed",
+                          reason: "change-observed",
+                        },
+                      ],
+                    },
+                  ],
+                  next: null,
+                },
+              });
+            case "episode-monitoring-undo-prepare":
+              expect(q.query).toEqual({ source: id, operationId: reviewProof });
+              expect(undone).toBe(false);
+              return route.fulfill({
+                json: {
+                  state: "episode-monitoring-undo-review",
+                  ...identity,
+                  operation: "remove-only",
+                  proof: undoProof,
+                  undoOf: reviewProof,
+                  expiresInMs: 120000,
+                  episodes: episodes
+                    .slice(0, 2)
+                    .map((e) => ({
+                      seasonNumber: e.seasonNumber,
+                      episodeNumber: e.episodeNumber,
+                      before: true,
+                      after: false,
+                      hasFile: e.hasFile,
+                    })),
+                  includeSpecials: true,
+                  seriesActivationRequested: false,
+                  searchRequested: false,
+                  seasonFlagsChanged: false,
+                  futurePolicyChanged: false,
+                  authorization: "confirmation-required",
+                  downloadCancellation: false,
+                },
+              });
+            case "episode-monitoring-undo-confirm":
+              expect(q.query).toEqual({ source: id, proof: undoProof });
+              expect(undone).toBe(false);
+              undone = true;
+              return route.fulfill({
+                json: {
+                  state: "journal-result",
+                  result: { state: "recorded", receipt: inverseReceipt() },
                 },
               });
             case "episode-monitoring-confirm":
@@ -295,6 +386,48 @@ for (const uncertain of [false, true])
         expect(
           calls.filter((q) => q.action === "episode-monitoring-confirm"),
         ).toHaveLength(1);
+        await panel
+          .getByRole("button", {
+            name: "Lire l’historique de surveillance des épisodes",
+          })
+          .click();
+        await expect(
+          panel.getByText(
+            "Historique propriétaire. Une annulation reste à vérifier.",
+          ),
+        ).toBeVisible();
+        await panel
+          .getByRole("button", { name: "Prévisualiser l’annulation" })
+          .click();
+        await expect(
+          panel.getByText(/Vérifie l’annulation : S00E01 suivi → non suivi/u),
+        ).toBeVisible();
+        expect(
+          calls.filter((q) => q.action === "episode-monitoring-undo-confirm"),
+        ).toHaveLength(0);
+        await panel
+          .getByRole("button", { name: "Annuler cette revue" })
+          .click();
+        await panel
+          .getByRole("button", { name: "Prévisualiser l’annulation" })
+          .click();
+        await panel
+          .getByRole("button", {
+            name: "Confirmer l’annulation de cette surveillance",
+          })
+          .click();
+        await expect(
+          panel.getByText(/Changement exact observé · 2 épisode/u),
+        ).toBeVisible();
+        expect(
+          calls.filter((q) => q.action === "episode-monitoring-undo-confirm"),
+        ).toHaveLength(1);
+        await panel
+          .getByRole("button", {
+            name: "Lire l’historique de surveillance des épisodes",
+          })
+          .click();
+        await expect(panel.getByText(/Annulation liée/u)).toBeVisible();
         expect(
           await page.evaluate(
             () =>

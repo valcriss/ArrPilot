@@ -18,12 +18,16 @@ import {
   episodeMonitoringPrepareQuery,
   episodeMonitoringConfirmQuery,
   episodeMonitoringReceiptQuery,
+  episodeMonitoringHistoryQuery,
+  episodeMonitoringUndoQuery,
 } from "../application/active-episode-monitoring-execution.js";
 import {
   episodeMonitoringInspectionOutput,
   episodeMonitoringReviewOutput,
   episodeMonitoringExecutionOutput,
   episodeMonitoringReceiptOutput,
+  episodeMonitoringHistoryOutput,
+  episodeMonitoringUndoReviewOutput,
   matchesEpisodeMonitoringReview,
 } from "../application/episode-monitoring-web-contract.js";
 import {
@@ -378,6 +382,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readSeriesAdditionReceipt?: PrivateCatalogue["readSeriesAdditionReceipt"];
   reconcileSeriesAdditionReceipt?: PrivateCatalogue["reconcileSeriesAdditionReceipt"];
   inspectEpisodeMonitoring?: PrivateCatalogue["inspectEpisodeMonitoring"];
+  readEpisodeMonitoringHistory?: PrivateCatalogue["readEpisodeMonitoringHistory"];
+  prepareEpisodeMonitoringUndo?: PrivateCatalogue["prepareEpisodeMonitoringUndo"];
+  executeEpisodeMonitoringUndo?: PrivateCatalogue["executeEpisodeMonitoringUndo"];
   prepareEpisodeMonitoring?: PrivateCatalogue["prepareEpisodeMonitoring"];
   executeEpisodeMonitoring?: PrivateCatalogue["executeEpisodeMonitoring"];
   readEpisodeMonitoringReceipt?: PrivateCatalogue["readEpisodeMonitoringReceipt"];
@@ -2619,6 +2626,123 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           content: [{ type: "text" as const, text: JSON.stringify(data) }],
           structuredContent: data,
         });
+        if (
+          options.readEpisodeMonitoringHistory &&
+          options.prepareEpisodeMonitoringUndo &&
+          options.executeEpisodeMonitoringUndo
+        ) {
+          server.registerTool(
+            "get_episode_monitoring_history",
+            {
+              description:
+                "Read owner-only, source-specific recorded episode monitoring history with exact positions, actually changed IDs, actor, channel, dates, outcome and events, bounded page. No native read or write.",
+              inputSchema: episodeMonitoringHistoryQuery,
+              outputSchema: episodeMonitoringHistoryOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(10000),
+              ]);
+              const r = episodeMonitoringHistoryOutput.safeParse(
+                await options.readEpisodeMonitoringHistory!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "episode-monitoring-history" &&
+                r.data.source === input.source &&
+                r.data.entries.length <= input.limit &&
+                r.data.entries.every(
+                  (e) => e.actor === auth.extra?.["accountId"],
+                )
+                ? available(r.data)
+                : unavailable("History not visible.");
+            },
+          );
+          server.registerTool(
+            "prepare_episode_monitoring_undo",
+            {
+              description:
+                "Review inverse monitoring ONLY of the original actually changed episode positions, within 30 days and exact unchanged context. No series/season/future flag change, search or download cancellation. Obtain explicit confirmation before undo_episode_monitoring with the unchanged new proof.",
+              inputSchema: episodeMonitoringUndoQuery,
+              outputSchema: episodeMonitoringUndoReviewOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(30000),
+              ]);
+              const r = episodeMonitoringUndoReviewOutput.safeParse(
+                await options.prepareEpisodeMonitoringUndo!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "episode-monitoring-undo-review" &&
+                r.data.source === input.source &&
+                r.data.undoOf === input.operationId
+                ? available(r.data)
+                : unavailable("Undo review unavailable or conflicting.");
+            },
+          );
+          server.registerTool(
+            "undo_episode_monitoring",
+            {
+              description:
+                "Only after user explicitly confirmed the inverse review, submit the unchanged source and new proof with confirmedByUser true. Only original changed positions; one new durable inverse; never retry an uncertain outcome. Does not cancel downloads.",
+              inputSchema: episodeMonitoringConfirmQuery.extend({
+                confirmedByUser: z.literal(true),
+              }),
+              outputSchema: episodeMonitoringExecutionOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: true,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(90000),
+              ]);
+              const r = episodeMonitoringExecutionOutput.safeParse(
+                await options.executeEpisodeMonitoringUndo!(
+                  auth,
+                  { source: input.source, proof: input.proof },
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                (r.data.state !== "journal-result" ||
+                  !("receipt" in r.data.result) ||
+                  (r.data.result.receipt.source === input.source &&
+                    r.data.result.receipt.operationId === input.proof))
+                ? available(r.data)
+                : unavailable(
+                    "Outcome unconfirmed. Read receipt; never retry.",
+                  );
+            },
+          );
+        }
         server.registerTool(
           "inspect_series_episode_monitoring",
           {

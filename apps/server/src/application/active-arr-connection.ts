@@ -23,6 +23,9 @@ import {
   confirmEpisodeMonitoringAccessInput,
 } from "./active-episode-monitoring-access.js";
 import {
+  prepareEpisodeMonitoringUndoWebInput,
+  executeEpisodeMonitoringUndoWebInput,
+  episodeMonitoringHistoryWebInput,
   inspectEpisodeMonitoringWebInput,
   prepareEpisodeMonitoringWebInput,
   executeEpisodeMonitoringWebInput,
@@ -32,6 +35,8 @@ import {
   episodeMonitoringReviewOutput,
   episodeMonitoringExecutionOutput,
   episodeMonitoringReceiptOutput,
+  episodeMonitoringUndoReviewOutput,
+  episodeMonitoringHistoryOutput,
   matchesEpisodeMonitoringReview,
 } from "./episode-monitoring-web-contract.js";
 import { createActiveMovieMonitoringExecution } from "./active-movie-monitoring-execution.js";
@@ -344,6 +349,9 @@ export const activeArrInput = z.discriminatedUnion("action", [
   statusEpisodeMonitoringAccessInput,
   prepareEpisodeMonitoringAccessInput,
   confirmEpisodeMonitoringAccessInput,
+  prepareEpisodeMonitoringUndoWebInput,
+  executeEpisodeMonitoringUndoWebInput,
+  episodeMonitoringHistoryWebInput,
   inspectEpisodeMonitoringWebInput,
   prepareEpisodeMonitoringWebInput,
   executeEpisodeMonitoringWebInput,
@@ -1253,6 +1261,9 @@ export function createActiveArrConnections(
       return result;
     }
     if (
+      input.action === "episode-monitoring-history" ||
+      input.action === "episode-monitoring-undo-prepare" ||
+      input.action === "episode-monitoring-undo-confirm" ||
       input.action === "episode-monitoring-inspect" ||
       input.action === "episode-monitoring-prepare" ||
       input.action === "episode-monitoring-confirm" ||
@@ -1269,6 +1280,29 @@ export function createActiveArrConnections(
           sessionDigest: digest,
           permission,
         };
+        if (input.action === "episode-monitoring-history") {
+          const r = episodeMonitoringHistoryOutput.safeParse(
+            await episodeMonitor.history(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state === "not-submitted" ||
+              (r.data.source === input.draftId &&
+                r.data.entries.length <= input.query.limit &&
+                r.data.entries.every((e) => e.actor === actor)))
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "episode-monitoring-undo-prepare") {
+          const r = episodeMonitoringUndoReviewOutput.safeParse(
+            await episodeMonitor.prepareUndo(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state === "not-submitted" ||
+              (r.data.source === input.draftId &&
+                r.data.undoOf === input.query.operationId))
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
         if (input.action === "episode-monitoring-inspect") {
           const r = episodeMonitoringInspectionOutput.safeParse(
             await episodeMonitor.inspect(cap, input.query),
@@ -1290,9 +1324,14 @@ export function createActiveArrConnections(
             ? r.data
             : { state: "not-submitted" as const };
         }
-        if (input.action === "episode-monitoring-confirm") {
+        if (
+          input.action === "episode-monitoring-confirm" ||
+          input.action === "episode-monitoring-undo-confirm"
+        ) {
           const r = episodeMonitoringExecutionOutput.safeParse(
-            await episodeMonitor.execute(cap, input.query),
+            await (input.action === "episode-monitoring-undo-confirm"
+              ? episodeMonitor.executeUndo(cap, input.query)
+              : episodeMonitor.execute(cap, input.query)),
           );
           return r.success &&
             (r.data.state !== "journal-result" ||
