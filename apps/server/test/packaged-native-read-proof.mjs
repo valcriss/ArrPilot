@@ -1853,11 +1853,20 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         });
         assert.equal(hidden.isError, true);
         assert.equal(other.hits.length, before);
-        const legacy = await activeClient.callTool({
-          name: personalTool,
-          arguments: { source: chosen.saved.id, target: chosen.target },
-        });
-        assert.equal(legacy.isError, true);
+        // An unregistered tool is a JSON-RPC protocol error, not a tool
+        // result. Require the exact legacy-scope refusal, not any exception.
+        const beforeLegacy = chosen.hits.length;
+        await assert.rejects(
+          activeClient.callTool({
+            name: personalTool,
+            arguments: { source: chosen.saved.id, target: chosen.target },
+          }),
+          (error) =>
+            error instanceof Error &&
+            error.code === -32602 &&
+            error.message === "Tool " + personalTool + " not found",
+        );
+        assert.equal(chosen.hits.length, beforeLegacy);
         process.stdout.write(
           "Explicit personal read grant observed its own persisted reason on selected active Sonarr, denied unselected Radarr before contact and kept the legacy grant unchanged.\n",
         );
