@@ -35,6 +35,9 @@ on:
       - "packages/database/src/startup-check.*"
       - "packages/database/src/schema-check.mjs"
       - "apps/server/test/sonarr-binary-compat.mjs"
+      - "apps/server/test/native-sonarr-*.mjs"
+      - "apps/server/src/application/sonarr-addition-contract.ts"
+      - "tests/docker/run-sonarr-addition-isolated.sh"
       - "apps/server/test/pinned-arr-catalogue-seeds.mjs"
       - "apps/server/test/packaged-native-read-proof.mjs"
       - "apps/server/src/cli/local-preview-serve.ts"
@@ -93,7 +96,7 @@ jobs:
             peer_url: https://github.com/Radarr/Radarr/releases/download/v7.0.3.10918/Radarr.master.7.0.3.10918.linux-core-x64.tar.gz
             peer_sha256: 1737e72150ea991c8f224fcf529c419b7e6c567ba672cbf27a61f11c9a51fe8e
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -161,6 +164,15 @@ jobs:
             exec setpriv --reuid "$run_uid" --regid "$run_gid" --clear-groups --no-new-privs \
               env -i PATH=/usr/bin:/bin LANG=C.UTF-8 ARRPILOT_CHECK_PACKAGED_NATIVE="$packaged" "$@"
           ' bash "$(id -u)" "$(id -g)" "$ARR_KIND" "$(command -v node)" "${args[@]}"
+      - name: Qualify unmonitored Sonarr addition with synthetic metadata
+        if: matrix.kind == 'sonarr'
+        id: isolated_addition
+        env:
+          ARR_VERSION: ${{ matrix.version }}
+        run: |
+          bash tests/docker/run-sonarr-addition-isolated.sh \
+            "$PWD/apps/server/test/native-sonarr-addition-proof.mjs" \
+            "$RUNNER_TEMP/arr-compat/Sonarr/Sonarr" "$ARR_VERSION"
       - name: Summarize pinned Arr compatibility
         if: always()
         shell: bash
@@ -172,6 +184,7 @@ jobs:
           BUILD_OUTCOME: ${{ steps.build.outcome }}
           VERIFY_OUTCOME: ${{ steps.verify_binary.outcome }}
           READ_OUTCOME: ${{ steps.isolated_read.outcome }}
+          ADDITION_OUTCOME: ${{ steps.isolated_addition.outcome }}
         run: |
           set -euo pipefail
           outcome_label() {
@@ -189,11 +202,12 @@ jobs:
             if [[ -n "$ARR_PEER_VERSION" ]]; then
               printf -- '- Pinned peer: Radarr `%s`\n' "$ARR_PEER_VERSION"
             fi
-            printf '\nScenario: read-only adapter, loopback-only process network, disposable data.\n\n'
+            printf '\nScenario: loopback-only process network, disposable read and synthetic-addition data.\n\n'
             printf '| Step | Outcome |\n| --- | --- |\n'
             printf '| Install dependencies | %s |\n' "$(outcome_label "$INSTALL_OUTCOME")"
             printf '| Build server | %s |\n' "$(outcome_label "$BUILD_OUTCOME")"
             printf '| Fetch and verify pinned binaries | %s |\n' "$(outcome_label "$VERIFY_OUTCOME")"
             printf '| Isolated adapter read | %s |\n' "$(outcome_label "$READ_OUTCOME")"
-            printf '\nNot covered: other versions, real instances or credentials, remote MCP, write actions and media downloads.\n'
+            printf '| Sonarr synthetic unmonitored addition | %s |\n' "$(outcome_label "$ADDITION_OUTCOME")"
+            printf '\nNot covered: other versions, real instances or credentials, remote MCP, watched-series addition, real write actions and media downloads.\n'
           } >> "$GITHUB_STEP_SUMMARY"
