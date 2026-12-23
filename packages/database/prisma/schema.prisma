@@ -112,6 +112,9 @@ model ArrInstance {
   scheduledSearchRules ArrScheduledSearchRule[]
   scheduledSearchRuns ArrScheduledSearchRun[]
   schedulerMaintenanceWindows ArrSchedulerMaintenanceWindow[]
+  healthObservations ArrHealthObservation[]
+  healthTrackers ArrHealthTracker[]
+  healthIncidents ArrHealthIncident[]
 
   @@map("arr_instances")
 }
@@ -445,4 +448,42 @@ model ArrSchedulerMaintenanceWindow {
   creator UserAccount? @relation(fields:[creatorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
   @@index([instanceId,startsAtMs,endsAtMs],map:"arr_scheduler_maintenance_source_idx")
   @@map("arr_scheduler_maintenance_windows")
+}
+
+model ArrHealthObservation {
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  slot BigInt
+  observedAtMs BigInt @map("observed_at_ms")
+  state String
+  latencyMs Int? @map("latency_ms")
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([instanceId,activationId,slot])
+  @@index([observedAtMs],map:"arr_health_observations_retention_idx")
+  @@map("arr_health_observations")
+}
+model ArrHealthTracker {
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  lastObservationMs BigInt @map("last_observation_ms")
+  consecutiveFailures Int @map("consecutive_failures")
+  suspectedSinceMs BigInt? @map("suspected_since_ms")
+  incidentSinceMs BigInt? @map("incident_since_ms")
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([instanceId,activationId])
+  @@map("arr_health_trackers")
+}
+model ArrHealthIncident {
+  id String @id
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  suspectedAtMs BigInt @map("suspected_at_ms")
+  openedAtMs BigInt @map("opened_at_ms")
+  closedAtMs BigInt? @map("closed_at_ms")
+  reason String
+  resolution String?
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@index([instanceId,activationId,openedAtMs],map:"arr_health_incident_history_idx")
+  @@index([closedAtMs],map:"arr_health_incident_retention_idx")
+  @@map("arr_health_incidents")
 }

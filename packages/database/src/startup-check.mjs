@@ -404,6 +404,47 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      listHealthCollectorSources: () =>
+        scope
+          .run(async () => {
+            const { listHealthCollectorSourcesUnderLease } =
+              await import("./arr-health-observation.js");
+            return listHealthCollectorSourcesUnderLease(lease.database);
+          })
+          .catch(() => []),
+      readHealthCollectorBinding: (source) =>
+        scope
+          .run(async () => {
+            const { readHealthCollectorBindingUnderLease } =
+              await import("./arr-health-observation.js");
+            return readHealthCollectorBindingUnderLease(lease.database, source);
+          })
+          .catch(() => null),
+      recordHealthObservation: (binding, sample) =>
+        scope
+          .run(async () => {
+            const { recordHealthObservationUnderLease } =
+              await import("./arr-health-observation.js");
+            return recordHealthObservationUnderLease(
+              lease.database,
+              binding,
+              sample,
+            );
+          })
+          .catch(() => "denied"),
+      readHealthHistory: (actor, source, days) =>
+        scope
+          .run(async () => {
+            const { readHealthHistoryUnderLease } =
+              await import("./arr-health-observation.js");
+            return readHealthHistoryUnderLease(
+              lease.database,
+              actor,
+              source,
+              days,
+            );
+          })
+          .catch(() => null),
       readSchedulerInventory: (actor, source) =>
         scope
           .run(async () => {

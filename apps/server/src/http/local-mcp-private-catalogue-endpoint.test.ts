@@ -635,6 +635,34 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
       >
     >()
     .mockResolvedValue(inventory);
+  const health = {
+    source,
+    observedAtMs,
+    days: 1 as const,
+    statistics: {
+      fromMs: observedAtMs - 86400000,
+      toMs: observedAtMs,
+      duration: {
+        operational: 0,
+        degraded: 0,
+        unavailable: 0,
+        "auth-rejected": 0,
+        incompatible: 0,
+        maintenance: 0,
+        unknown: 86400000,
+      },
+      coverageRatio: 0,
+      availableRatio: null,
+      operationalRatio: null,
+      eligibleObservedMs: 0,
+      observedChecks: 0,
+      errorRatio: null,
+      latency: null,
+    },
+    latest: null,
+    incidents: [],
+    incidentsTruncated: false,
+  };
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
     resourceOrigin: origin,
     issuer,
@@ -652,6 +680,7 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
       },
     },
     readPage: async () => null,
+    readHealthHistory: async () => health,
     readSchedulerInventory,
   });
   async function post(method: string, params?: unknown) {
@@ -728,6 +757,19 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     );
     expect(
       await call("get_scheduler_status", {
+        source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(await call("get_instance_health")).toMatchObject({
+      result: {
+        structuredContent: {
+          source,
+          statistics: { coverageRatio: 0, availableRatio: null },
+        },
+      },
+    });
+    expect(
+      await call("get_instance_health", {
         source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
       }),
     ).not.toHaveProperty("result.structuredContent");

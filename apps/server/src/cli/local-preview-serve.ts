@@ -1,3 +1,4 @@
+import { createActiveArrHealthCollector } from "../application/active-arr-health-collector.js";
 import {
   activeArrBindingStore,
   createActiveArrConnections,
@@ -83,6 +84,13 @@ export async function runLocalPreviewServe(
       );
       return 2;
     }
+    const healthEnabled = env.ARRPILOT_HEALTH_MONITOR === "1";
+    if (healthEnabled && (!activeSources || !approval)) {
+      io.stderr(
+        "Health monitoring requires explicitly active local sources and a pinned source approval file.\n",
+      );
+      return 2;
+    }
     const schedulerEnabled = env.ARRPILOT_SCHEDULED_SEARCH === "1";
     if (schedulerEnabled && (!activeSources || !approval)) {
       io.stderr(
@@ -103,6 +111,7 @@ export async function runLocalPreviewServe(
       if (signal?.aborted) return 0;
       const login = createPrivateWebLogin(lease, vault.open);
       let scheduler: ReturnType<typeof startSchedulerLoop> | undefined;
+      let healthMonitor: ReturnType<typeof startSchedulerLoop> | undefined;
       // A browser session from an earlier preview or another service does
       // not open this instance. This set contains digests, not session tokens.
       const issued = new Set<string>();
@@ -154,6 +163,15 @@ export async function runLocalPreviewServe(
             );
           if (signal?.aborted) return 0;
           const consent = runtime?.pending ?? privateMcpConsent;
+          if (healthEnabled && approval)
+            healthMonitor = startSchedulerLoop(
+              createActiveArrHealthCollector({
+                store: lease,
+                approval,
+                openEnvelope: vault.open,
+              }),
+              60000,
+            );
           if (schedulerEnabled && approval) {
             const options = {
               store: lease,
@@ -288,7 +306,12 @@ export async function runLocalPreviewServe(
         } finally {
           signal?.removeEventListener("abort", stop);
           stop();
-          await Promise.all([closed, runtime?.close(), scheduler?.close()]);
+          await Promise.all([
+            closed,
+            runtime?.close(),
+            scheduler?.close(),
+            healthMonitor?.close(),
+          ]);
         }
       } finally {
         issued.clear();

@@ -120,6 +120,8 @@ test("creates dated entries and restores the explicit older choice, not the late
       commandWritesHeld: 1,
       scheduledRulesSuspended: 0,
       schedulerRunsQuarantined: 0,
+      healthIncidentsQuarantined: 0,
+      healthTrackersCleared: 0,
     },
   });
   await restoreDatedRecoveryArchive(collection, first, restored);
@@ -314,6 +316,8 @@ test("previews the exact restore reset without changing the source, archive or d
       commandWritesHeld: 1,
       scheduledRulesSuspended: 0,
       schedulerRunsQuarantined: 0,
+      healthIncidentsQuarantined: 0,
+      healthTrackersCleared: 0,
     },
   });
   assert.equal(JSON.stringify(preview).includes(email), false);

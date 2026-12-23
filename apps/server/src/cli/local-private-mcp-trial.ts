@@ -1,3 +1,4 @@
+import { createPrivateHealthHistory } from "../application/private-health-history.js";
 import { createPrivateSchedulerInventory } from "../application/private-scheduler-inventory.js";
 import { createPrivateCommandObservation } from "../application/private-command-observation.js";
 import { createPrivateCommandJournal } from "../application/private-command-journal.js";
@@ -85,6 +86,7 @@ export async function startLocalPrivateMcpTrial(
     activeSources
       ? createPrivateSchedulerInventory(inspection.store)
       : undefined,
+    activeSources ? createPrivateHealthHistory(inspection.store) : undefined,
   );
   try {
     const readScope = async (id: string) =>
@@ -145,6 +147,7 @@ export async function startLocalPrivateMcpTrial(
             ),
             readCommandJournal: catalogue.readPage.readCommandJournal,
             readSchedulerInventory: catalogue.readPage.readSchedulerInventory,
+            readHealthHistory: catalogue.readPage.readHealthHistory,
             readCommandStatus: catalogue.readPage.readCommandStatus,
             reconcileCommandReceipt: catalogue.readPage.reconcileCommandReceipt,
             executeTargetedSearch: catalogue.readPage.executeTargetedSearch,

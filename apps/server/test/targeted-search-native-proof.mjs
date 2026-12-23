@@ -1,3 +1,5 @@
+import { createActiveArrHealthCollector } from "../dist/application/active-arr-health-collector.js";
+import { createPrivateHealthHistory } from "../dist/application/private-health-history.js";
 import assert from "node:assert/strict";
 import process from "node:process";
 import { Buffer } from "node:buffer";
@@ -621,6 +623,27 @@ export async function assertTargetedSearchNativeContract(
               ).state,
               "scheduled-rule-cancelled",
             );
+            const healthCollector = createActiveArrHealthCollector({
+              approval,
+              store: lease,
+              openEnvelope: envelope.open,
+              connect: createLocalVerifiedArrChannel(ca),
+            });
+            await healthCollector(globalThis.AbortSignal.timeout(20000));
+            const webHealth = await call({
+              action: "health-history",
+              draftId: draft.id,
+              days: 1,
+            });
+            assert.equal(webHealth.state, "health-history");
+            assert.ok(
+              ["operational", "degraded"].includes(
+                webHealth.result.latest?.state,
+              ),
+            );
+            assert.equal(webHealth.result.latest.stale, false);
+            assert.ok(webHealth.result.statistics.coverageRatio < 0.01);
+            assert.equal(webHealth.result.incidents.length, 0);
             const inventoryAuth = {
               token: "isolated-scheduler-inventory-token",
               clientId: "fixture-client",
@@ -647,6 +670,7 @@ export async function assertTargetedSearchNativeContract(
               undefined,
               undefined,
               createPrivateSchedulerInventory(lease),
+              createPrivateHealthHistory(lease),
             );
             try {
               assert.equal(
@@ -685,8 +709,28 @@ export async function assertTargetedSearchNativeContract(
                 ),
                 null,
               );
+              const mcpHealth =
+                await inventoryCatalogue.readPage.readHealthHistory(
+                  inventoryAuth,
+                  { source: draft.id, days: 1 },
+                  globalThis.AbortSignal.timeout(6000),
+                );
+              assert.deepEqual(mcpHealth.latest, webHealth.result.latest);
+              assert.equal(mcpHealth.incidents.length, 0);
+              assert.doesNotMatch(
+                JSON.stringify(mcpHealth),
+                /activationId|actorId|apiKey|baseUrl/,
+              );
               inventoryCatalogue.consent.close();
               assert.equal(await readInventory(), null);
+              assert.equal(
+                await inventoryCatalogue.readPage.readHealthHistory(
+                  inventoryAuth,
+                  { source: draft.id, days: 1 },
+                  globalThis.AbortSignal.timeout(6000),
+                ),
+                null,
+              );
               assert.equal(seen.length, targets.length);
             } finally {
               inventoryCatalogue.consent.close();
@@ -694,7 +738,7 @@ export async function assertTargetedSearchNativeContract(
             process.stdout.write(
               "Verified " +
                 kind +
-                " scheduler durable consent, true singleton native POSTs, scheduler provenance, Web opt-in, native health/maintenance, independent terminal reconciliation, read-only OAuth scheduler inventory and revocation, no replay; isolated fixture only\n",
+                " scheduler durable consent, true singleton native POSTs, scheduler provenance, Web opt-in, native health/maintenance, independent terminal reconciliation, read-only OAuth scheduler inventory and revocation, independent native observed health with Web/MCP parity, no replay; isolated fixture only\n",
             );
             return;
           }
