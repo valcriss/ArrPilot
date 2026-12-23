@@ -5342,7 +5342,16 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await page.getByLabel("Code de vérification").fill(demo.code);
     await page.getByRole("button", { name: "Continuer" }).click();
     const id = "arr-00000000-0000-0000-0000-000000000001";
-    let active = false;
+    let active = false,
+      writeEnabled = false;
+    const planRef = "cbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1c";
+    const selectedTarget = {
+      kind: "episode",
+      seriesId: 2,
+      episodeId: 3,
+      seasonNumber: 1,
+      episodeNumber: 3,
+    };
     const actions = [];
     await page.route("**/api/v1/demo/instance-drafts", async (route) => {
       const response = await route.fetch();
@@ -5377,6 +5386,46 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
           active = true;
         }
         if (input.action === "disable") active = false;
+        if (input.action === "targeted-access-prepare")
+          return route.fulfill({
+            json: {
+              state: "targeted-access-preview",
+              enable: input.enable,
+              proof: planRef,
+              expiresInMs: 120000,
+              effect: input.enable
+                ? "allow-explicit-targeted-search-only"
+                : "revoke-targeted-search-no-transfer-cancellation",
+            },
+          });
+        if (input.action === "targeted-access-confirm") {
+          expect(input.proof).toBe(planRef);
+          writeEnabled = input.enable;
+          return route.fulfill({
+            json: { state: "targeted-access-changed", enabled: writeEnabled },
+          });
+        }
+        if (input.action === "targeted-search-execute") {
+          expect(writeEnabled).toBe(true);
+          expect(input.query).toEqual({
+            source: id,
+            mode: "missing",
+            monitored: true,
+            page: 1,
+            triage: true,
+            selection: [selectedTarget],
+            targetedSearch: { stage: "confirm", preparationRef: planRef },
+          });
+          return route.fulfill({
+            json: {
+              state: "journal-result",
+              result: {
+                state: "recorded",
+                receipt: { state: "accepted", nativeCommandId: 71 },
+              },
+            },
+          });
+        }
         const counts = {
           total: 1,
           dispatchAdmitted: 1,
@@ -5401,7 +5450,9 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                         kind: "sonarr",
                         name: "Source active de recette",
                         version: "4.0.0.1",
-                        state: "active-read-only",
+                        state: writeEnabled
+                          ? "active-targeted-search"
+                          : "active-read-only",
                       },
                     ]
                   : [],
@@ -5497,12 +5548,21 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       expect(q.query.source).toBe(id);
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
       if (q.review === "wanted") {
+        const planning = !!q.query.targetedSearch;
         expect(q.query).toEqual({
           source: id,
           mode: "missing",
           monitored: true,
           page: 1,
+          ...(planning
+            ? {
+                triage: true,
+                selection: [selectedTarget],
+                targetedSearch: q.query.targetedSearch,
+              }
+            : {}),
         });
+        if (planning) expect(writeEnabled).toBe(true);
         return route.fulfill({
           json: {
             state: "observed",
@@ -5514,7 +5574,80 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
             nextPage: null,
             beyondPageLimit: false,
             observedAt: "2026-12-23T00:00:00Z",
-            transferEvidence: "not-checked",
+            transferEvidence: planning
+              ? "first-queue-page-checked"
+              : "not-checked",
+            ...(planning
+              ? {
+                  triage: {
+                    scope: "wanted-page-and-first-queue-page",
+                    queueObservedAt: "2026-12-23T00:00:01Z",
+                    queueTotalRecords: 0,
+                    queueRowsObserved: 0,
+                    rows: [
+                      {
+                        nativeId: 3,
+                        eligibility: "eligible-metadata",
+                        queueRelation: "not-observed-first-page",
+                        daysSinceAir: 1,
+                      },
+                    ],
+                    eligibilityCounts: {
+                      unmonitored: 0,
+                      "quality-upgrade": 0,
+                      special: 0,
+                      future: 0,
+                      "not-available": 0,
+                      unknown: 0,
+                      "eligible-metadata": 1,
+                    },
+                    queueCounts: {
+                      "reported-exact": 0,
+                      "reported-series-only": 0,
+                      "not-observed-first-page": 1,
+                      unavailable: 0,
+                    },
+                  },
+                  selectionPreview: {
+                    scope: "explicit-selection-on-current-wanted-page",
+                    execution: "not-authorized",
+                    items: [
+                      {
+                        state: "reviewed",
+                        target: selectedTarget,
+                        eligibility: "eligible-metadata",
+                        queueRelation: "not-observed-first-page",
+                        declaredFile: "absent",
+                      },
+                    ],
+                  },
+                  targetedSearchPlan: {
+                    scope: "explicit-targeted-search-review",
+                    operation: "targeted-search",
+                    nativeCommand: "EpisodeSearch",
+                    queueCoverage: "complete-identities",
+                    items: [
+                      {
+                        target: selectedTarget,
+                        qualityProfileId: 9,
+                        lastSearchAt: null,
+                        localConflict: "none-observed",
+                        personalExclusion: "none",
+                        reasons: [],
+                      },
+                    ],
+                    execution: "not-authorized",
+                    globalConflicts: "not-checked",
+                    personalExclusions: "owner-observed",
+                    state:
+                      q.query.targetedSearch.stage === "prepare"
+                        ? "prepared"
+                        : "confirmed-preview",
+                    preparationRef: planRef,
+                    expiresAt: new Date(Date.now() + 300000).toISOString(),
+                  },
+                }
+              : {}),
             diskEvidence: "not-checked",
             actionability: "not-established",
             personalPreferences: {
@@ -5864,6 +5997,65 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       ),
     ).toBeVisible();
     await page
+      .getByRole("button", { name: "Autoriser les recherches ciblées" })
+      .click();
+    await expect(
+      page.getByText(/Elle ne lance rien maintenant/u),
+    ).toBeVisible();
+    expect(actions).not.toContain("targeted-access-confirm");
+    await page
+      .getByRole("button", {
+        name: "Confirmer l’autorisation de recherches ciblées",
+      })
+      .click();
+    await expect(
+      page.getByText("Active (recherches ciblées autorisées)", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    const dispatchPanel = page.locator("details").filter({
+      has: page.getByText("Manquants et qualité cible", { exact: true }),
+    });
+    await dispatchPanel
+      .getByText("Manquants et qualité cible", { exact: true })
+      .click();
+    await dispatchPanel.getByRole("button", { name: "Lire la liste" }).click();
+    await dispatchPanel
+      .getByRole("checkbox", { name: /Sélectionner Série de recette S1 E3/u })
+      .check();
+    await dispatchPanel
+      .getByRole("button", {
+        name: "Préparer une recherche ciblée (sans lancement)",
+      })
+      .click();
+    const launch = dispatchPanel.getByRole("button", {
+      name: "Lancer maintenant la recherche ciblée",
+    });
+    await expect(launch).toHaveCount(0);
+    await dispatchPanel
+      .getByRole("button", {
+        name: "Confirmer cette préparation (sans lancer)",
+      })
+      .click();
+    await expect(launch).toBeVisible();
+    expect(actions).not.toContain("targeted-search-execute");
+    await launch.click();
+    await expect(
+      dispatchPanel.getByText(/Commande acceptée par Arr : n° 71/u),
+    ).toBeVisible();
+    expect(actions.filter((a) => a === "targeted-search-execute")).toHaveLength(
+      1,
+    );
+    await page
+      .getByRole("button", {
+        name: "Retirer l’autorisation des recherches ciblées",
+      })
+      .click();
+    await page.getByRole("button", { name: "Confirmer le retrait" }).click();
+    await expect(
+      page.getByText("Active (lecture seule)", { exact: false }),
+    ).toBeVisible();
+    await page
       .getByRole("button", { name: "Désactiver (retour au brouillon)" })
       .click();
     await expect(testButton).toBeVisible();
@@ -5879,6 +6071,11 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "journal",
       "command-status",
       "journal",
+      "targeted-access-prepare",
+      "targeted-access-confirm",
+      "targeted-search-execute",
+      "targeted-access-prepare",
+      "targeted-access-confirm",
       "disable",
     ]);
   } finally {

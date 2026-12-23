@@ -17,6 +17,7 @@ type Preview = {
   renewalAvailable: boolean;
   preferencesRead: boolean;
   preferencesWrite: boolean;
+  targetedSearch: boolean;
 };
 
 export function readDemoOAuthConsentHandle(): string | null {
@@ -35,7 +36,9 @@ function readPreview(input: unknown): Preview {
     !("scope" in input) ||
     (input.scope !== "library:read" &&
       input.scope !== "library:read preferences:read" &&
-      input.scope !== "library:read preferences:read preferences:write") ||
+      input.scope !== "library:read preferences:read preferences:write" &&
+      input.scope !==
+        "downloads:write library:read preferences:read releases:search") ||
     !("csrf" in input) ||
     typeof input.csrf !== "string" ||
     !/^[A-Za-z0-9_-]{43}$/u.test(input.csrf) ||
@@ -55,6 +58,9 @@ function readPreview(input: unknown): Preview {
     preferencesRead: input.scope !== "library:read",
     preferencesWrite:
       input.scope === "library:read preferences:read preferences:write",
+    targetedSearch:
+      input.scope ===
+      "downloads:write library:read preferences:read releases:search",
     renewalAvailable:
       "renewalAvailable" in input && input.renewalAvailable === true,
   };
@@ -74,6 +80,7 @@ export function DemoOAuthConsentPanel({
   const [renew, setRenew] = useState(false);
   const [preferencesRead, setPreferencesRead] = useState(false);
   const [preferencesWrite, setPreferencesWrite] = useState(false);
+  const [targetedSearch, setTargetedSearch] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [state, setState] = useState<
     "loading" | "ready" | "approved" | "denied" | "error"
@@ -99,6 +106,7 @@ export function DemoOAuthConsentPanel({
           setRenew(false);
           setPreferencesRead(false);
           setPreferencesWrite(false);
+          setTargetedSearch(false);
           setPreview(data);
           setState("ready");
         }
@@ -123,7 +131,8 @@ export function DemoOAuthConsentPanel({
       (kind === "approve" &&
         (selected.length === 0 ||
           (preview.preferencesRead && !preferencesRead) ||
-          (preview.preferencesWrite && !preferencesWrite)))
+          (preview.preferencesWrite && !preferencesWrite) ||
+          (preview.targetedSearch && !targetedSearch)))
     )
       return;
     const controller = new AbortController();
@@ -146,6 +155,9 @@ export function DemoOAuthConsentPanel({
               ...(preview.renewalAvailable && renew ? { renew: true } : {}),
               ...(preview.preferencesRead && preferencesRead
                 ? { preferencesRead: true }
+                : {}),
+              ...(preview.targetedSearch && targetedSearch
+                ? { targetedSearch: true }
                 : {}),
               ...(preview.preferencesWrite && preferencesWrite
                 ? { preferencesWrite: true }
@@ -183,9 +195,11 @@ export function DemoOAuthConsentPanel({
           <p>
             {t(
               privateCatalogue
-                ? preview?.preferencesWrite
-                  ? "privateConsentWriteNote"
-                  : "privateConsentNote"
+                ? preview?.targetedSearch
+                  ? "privateConsentTargetedSearchNote"
+                  : preview?.preferencesWrite
+                    ? "privateConsentWriteNote"
+                    : "privateConsentNote"
                 : "demoConsentNote",
             )}
           </p>
@@ -264,6 +278,18 @@ export function DemoOAuthConsentPanel({
               </label>
             </p>
           )}
+          {preview.targetedSearch && (
+            <p>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={targetedSearch}
+                  onChange={(event) => setTargetedSearch(event.target.checked)}
+                />{" "}
+                {t("privateTargetedSearchConsent")}
+              </label>
+            </p>
+          )}
           {preview.renewalAvailable && (
             <p>
               <label>
@@ -282,7 +308,8 @@ export function DemoOAuthConsentPanel({
               disabled={
                 !selected.length ||
                 (preview.preferencesRead && !preferencesRead) ||
-                (preview.preferencesWrite && !preferencesWrite)
+                (preview.preferencesWrite && !preferencesWrite) ||
+                (preview.targetedSearch && !targetedSearch)
               }
               onClick={() => decide("approve")}
             >

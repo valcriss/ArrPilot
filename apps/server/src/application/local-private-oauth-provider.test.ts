@@ -2,6 +2,7 @@ import { expect, test, vi } from "vitest";
 import {
   createLocalPrivateOAuthProviderConfig,
   createLocalPrivateOAuthTokenReader,
+  parsePrivateOAuthScope,
 } from "./local-private-oauth-provider.js";
 
 const issuer = "http://127.0.0.1:31001";
@@ -240,4 +241,26 @@ test("write token requires the exact separately approved scope and never upgrade
   expect(await write(token)).toMatchObject({
     scopes: ["library:read", "preferences:read"],
   });
+});
+
+test("targeted search scope is separate, opt-in and requires both search and download scopes", () => {
+  const scope = "downloads:write library:read preferences:read releases:search";
+  expect(parsePrivateOAuthScope(scope, true, true, false)).toBeNull();
+  expect(parsePrivateOAuthScope(scope, false, true, true)).toBeNull();
+  expect(
+    parsePrivateOAuthScope(
+      "releases:search preferences:read library:read downloads:write",
+      true,
+      true,
+      true,
+    ),
+  ).toBe(scope);
+  for (const partial of [
+    "library:read releases:search",
+    "downloads:write library:read preferences:read",
+    "downloads:write library:read releases:search",
+    scope + " preferences:write",
+    scope + " downloads:write",
+  ])
+    expect(parsePrivateOAuthScope(partial, true, true, true)).toBeNull();
 });

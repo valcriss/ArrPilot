@@ -112,6 +112,8 @@ model ArrInstanceGrant {
   user       UserAccount @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict)
   instance   ArrInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
+  targetedSearchGrant ArrTargetedSearchGrant?
+
   @@id([userId, instanceId])
   @@index([instanceId])
   @@map("arr_instance_grants")
@@ -138,7 +140,23 @@ model ArrInstanceConnection {
   activationId   String      @map("activation_id")
   instance       ArrInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
+  targetedSearchGrants ArrTargetedSearchGrant[]
+
   @@map("arr_instance_connections")
+}
+
+model ArrTargetedSearchGrant {
+  userId String @map("user_id")
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  approvedAtMs BigInt @map("approved_at_ms")
+  grant ArrInstanceGrant @relation(fields:[userId,instanceId],references:[userId,instanceId],onDelete:Cascade,onUpdate:Restrict)
+  connection ArrInstanceConnection @relation(fields:[instanceId],references:[instanceId],onDelete:Cascade,onUpdate:Restrict)
+
+  @@id([userId,instanceId])
+  @@index([instanceId])
+  @@map("arr_targeted_search_grants")
 }
 
 model ArrPersonalMediaPreference {
@@ -253,6 +271,7 @@ model ArrCommandIntent {
   dispatchAdmittedAtMs BigInt?           @map("dispatch_admitted_at_ms")
   nativeCommandId      Int?              @map("native_command_id")
   sourceActivationId   String?           @map("source_activation_id")
+  targetedWriteEpoch   String?           @map("targeted_write_epoch")
   creator              UserAccount?      @relation(fields: [creatorId], references: [id], onDelete: SetNull, onUpdate: Restrict)
   instance             ArrInstance?      @relation(fields: [instanceId], references: [id], onDelete: SetNull, onUpdate: Restrict)
   events               ArrCommandEvent[]

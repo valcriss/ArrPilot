@@ -79,6 +79,7 @@ export async function startLocalPrivateMcpTrial(
     activeSources
       ? createPrivateCommandObservation(inspection, inspection.store)
       : undefined,
+    activeSources ? inspection.store : undefined,
   );
   try {
     const readScope = async (id: string) =>
@@ -92,6 +93,9 @@ export async function startLocalPrivateMcpTrial(
       readScope,
       enablePreferences: activeSources,
       enablePreferenceWrite: activeSources,
+      enableTargetedSearch: activeSources,
+      readTargetedScope: async (id) =>
+        (await isKnownAccount(id)) ? catalogue.readTargetedScope(id) : null,
     });
     runtime = await startLocalPrivateOAuthRuntime({
       ...trial,
@@ -136,6 +140,7 @@ export async function startLocalPrivateMcpTrial(
             ),
             readCommandJournal: catalogue.readPage.readCommandJournal,
             readCommandStatus: catalogue.readPage.readCommandStatus,
+            executeTargetedSearch: catalogue.readPage.executeTargetedSearch,
           }
         : {}),
       readMediaEvidence: catalogue.readPage.readMediaEvidence,

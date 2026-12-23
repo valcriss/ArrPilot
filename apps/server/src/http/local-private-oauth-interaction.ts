@@ -5,6 +5,7 @@ import {
   localPrivateInteractionPath,
   localPrivateOAuthScope,
   localPrivatePreferenceWriteScope,
+  localPrivateTargetedSearchScope,
   parsePrivateOAuthScope,
 } from "../application/local-private-oauth-provider.js";
 
@@ -55,6 +56,7 @@ export function createLocalPrivateOAuthInteraction({
   now = Date.now,
   enablePreferences = false,
   enablePreferenceWrite = false,
+  enableTargetedSearch = false,
 }: {
   provider: Provider;
   accountId: string;
@@ -68,6 +70,7 @@ export function createLocalPrivateOAuthInteraction({
   now?: () => number;
   enablePreferences?: boolean;
   enablePreferenceWrite?: boolean;
+  enableTargetedSearch?: boolean;
 }) {
   const handles = new Map<string, { handle: string; expiresAt: number }>();
   const sources = [...sourceIds];
@@ -80,6 +83,7 @@ export function createLocalPrivateOAuthInteraction({
       params.scope,
       enablePreferences,
       enablePreferenceWrite,
+      enableTargetedSearch,
     );
     if (
       req.method !== "GET" ||
@@ -120,6 +124,9 @@ export function createLocalPrivateOAuthInteraction({
               accountId,
               client: clientId,
               sources,
+              ...(scope === localPrivateTargetedSearchScope
+                ? { targetedSearch: true as const }
+                : {}),
               ...(scope === localPrivatePreferenceWriteScope
                 ? { preferencesWrite: true as const }
                 : {}),
@@ -144,7 +151,9 @@ export function createLocalPrivateOAuthInteraction({
       (decision.preferencesRead === true) !==
         (scope !== localPrivateOAuthScope) ||
       (decision.preferencesWrite === true) !==
-        (scope === localPrivatePreferenceWriteScope)
+        (scope === localPrivatePreferenceWriteScope) ||
+      (decision.targetedSearch === true) !==
+        (scope === localPrivateTargetedSearchScope)
     ) {
       await provider.interactionFinished(
         req,

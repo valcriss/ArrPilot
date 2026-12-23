@@ -36,6 +36,15 @@ import {
   createPrivatePersonalMediaPreference,
   privatePersonalMediaPreferenceWebInput,
 } from "./private-personal-media-preference.js";
+import {
+  createActiveTargetedAccess,
+  prepareTargetedAccessInput,
+  confirmTargetedAccessInput,
+} from "./active-arr-targeted-access.js";
+import {
+  createTargetedSearchExecution,
+  targetedSearchExecuteQuery,
+} from "./active-arr-targeted-search-execution.js";
 import { createPrivateCommandObservation } from "./private-command-observation.js";
 import { privateCommandStatusInput } from "./private-command-status.js";
 import {
@@ -66,6 +75,13 @@ type Permission = Parameters<ReturnType<typeof createPrivateRead>>[2];
 const draftId = z
   .string()
   .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u);
+export const targetedSearchExecuteInput = z
+  .strictObject({
+    action: z.literal("targeted-search-execute"),
+    draftId,
+    query: targetedSearchExecuteQuery,
+  })
+  .refine((v) => v.draftId === v.query.source);
 export const activeArrInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("test"), draftId }),
   z.strictObject({
@@ -86,6 +102,9 @@ export const activeArrInput = z.discriminatedUnion("action", [
     operation: commandJournalOperation.optional(),
     summaryDays: commandJournalSummaryDays.optional(),
   }),
+  prepareTargetedAccessInput,
+  confirmTargetedAccessInput,
+  targetedSearchExecuteInput,
   z.strictObject({ action: z.literal("disable"), draftId }),
   z.strictObject({ action: z.literal("list") }),
 ]);
@@ -174,11 +193,17 @@ export function activeArrBindingStore({
 /** Separate from the disabled-draft kit. Active reads always require current
  * permission and matching mounted approval, with the verified TLS channel. */
 export function createActiveArrConnections(
-  options: Omit<Options, "store"> & { store: Store },
+  options: Omit<Options, "store"> & {
+    store: Store;
+    commandConnect?: NonNullable<
+      Parameters<typeof createTargetedSearchExecution>[0]["commandConnect"]
+    >;
+  },
 ) {
   const { store, approval } = options;
   const withDraft = createPrivateRead(options);
   const journal = createPrivateCommandJournal(store);
+  const targetedAccess = createActiveTargetedAccess(options);
   const commandStatus = createPrivateCommandObservation(
     { ...options, store: activeArrBindingStore(options) },
     store,
@@ -202,6 +227,15 @@ export function createActiveArrConnections(
     "private-web",
     { streamRadarr: true },
   );
+  const executeTargeted = createTargetedSearchExecution({
+    approval,
+    store,
+    openEnvelope: options.openEnvelope,
+    inspectWanted: activeReader.inspectWanted,
+    ...(options.commandConnect
+      ? { commandConnect: options.commandConnect }
+      : {}),
+  });
   async function reviewActive(
     actor: string,
     scope: string,
@@ -221,8 +255,18 @@ export function createActiveArrConnections(
     // validates admission again before returning; do not fall back to drafts.
     switch (input.review) {
       case "wanted": {
+        const writeAccess = input.query.targetedSearch
+          ? await store.readTargetedSearchAccess(actor, input.draftId)
+          : null;
         const out = privateWantedOutput.safeParse(
-          await activeReader.inspectWanted(actor, input.query, scoped),
+          await activeReader.inspectWanted(actor, input.query, {
+            ...scoped,
+            ...(writeAccess?.enabled &&
+            writeAccess.revision === bindingRevision &&
+            writeAccess.writeEpoch
+              ? { planWriteEpoch: writeAccess.writeEpoch }
+              : {}),
+          }),
         );
         if (!out.success || !matchesPrivateWantedPage(out.data, input.query))
           return denied;
@@ -356,6 +400,13 @@ export function createActiveArrConnections(
       input.action === "preference-save"
     )
       return preference.web(actor, input, permission, sessionToken);
+    if (
+      input.action === "targeted-access-prepare" ||
+      input.action === "targeted-access-confirm"
+    )
+      return targetedAccess(actor, sessionToken, scope, input, permission);
+    if (input.action === "targeted-search-execute")
+      return executeTargeted(actor, scope, input.query, "web", permission);
     if (input.action === "review") {
       const denied = { state: "denied" } as const;
       if (!activeArrReviewInput.safeParse(input).success) return denied;

@@ -738,7 +738,7 @@ de produire cette analyse.
 
 ### Parcours de lecture après activation
 
-Les sources actives (lecture seule) disposent également des panneaux de
+Les sources actives (en lecture seule par défaut) disposent également des panneaux de
 manquants/qualité cible, analyse du fichier et profil assigné, file,
 historique (y compris depuis une entrée de file), preuves média, recherche
 interactive explicite de releases et pagination Radarr. Les panneaux ne
@@ -752,7 +752,8 @@ préparation et confirmation de sélection ne déclenchent aucun téléchargemen
 Ces vues utilisent exclusivement le binding actif et le droit courant,
 y compris après redémarrage. Elles ne tentent jamais de réutiliser un
 brouillon après révocation ou désactivation. L'écran ne modifie aucun
-profil ni surveillance ; les écritures natives restent non autorisées.
+profil ni surveillance. Une recherche automatique ciblée exige l'autorisation
+et la confirmation distinctes décrites ci-dessous.
 
 ### Priorités et exclusions personnelles (sources actives)
 
@@ -895,7 +896,60 @@ command intent, permission to execute, or proof of transfer absence. Effective p
 Web session or separate MCP `preferences:read` grant authorizes that check.
 An ignored/deferred item or an unavailable authorized preference read blocks
 preparation; a library-only grant reveals no preference data and explicitly
-reports not checked. No reasons or private preference text are returned. Global
-conflicts, any unverified exclusions, write authorization and atomic admission
-must still be checked in a future dispatch path. The current surface never
-dispatches; disabled drafts cannot pass the active journal check.
+reports not checked. No reasons or private preference text are returned. Global conflicts, any unverified exclusions, write authorization and atomic admission
+are checked separately by the execution path. Preparation and confirmation
+alone never dispatch; disabled drafts cannot pass the active journal check.
+
+### Lancer une recherche automatique ciblée (autorisation distincte)
+
+Les sources restent en lecture seule par défaut. Un administrateur avec second
+facteur vérifié peut activer explicitement et révoquer indépendamment la
+permission de recherche ciblée sur une source active. La confirmation possède
+une durée courte, est liée à la session et à la révision, et ne déclenche
+aucune commande en elle-même. La révocation annule les réservations non
+envoyées, invalide les autorisations OAuth associées et ne relance jamais une
+commande dont l'issue est incertaine. Une restauration ne réattribue pas ces
+autorisations.
+
+Pour lancer une recherche, choisir **un seul** film ou épisode surveillé et
+manquant, préparer et confirmer l'aperçu, puis demander explicitement
+**Lancer maintenant la recherche ciblée**. ArrPilot réobserve le média et
+la file, vérifie l'exclusion personnelle, l'autorisation et la réservation
+atomique avant le transport. Le seul appel natif possible est
+`MoviesSearch` ou `EpisodeSearch` sur l'identité exacte. Arr peut ensuite
+télécharger selon ses propres profils et réglages ; ArrPilot ne change ni
+surveillance, ni qualité, ni fichier, et ne sélectionne aucune release.
+L'acceptation n'est pas une preuve de téléchargement ou de présence du fichier.
+En cas de réponse ambiguë, consulter le journal ; aucun renvoi automatique.
+L'exécution groupée et planifiée restent hors de ce parcours.
+
+Pour un client MCP local sur sources actives, demander explicitement le scope
+`downloads:write library:read preferences:read releases:search`. Il exige
+un consentement séparé et une source déjà autorisée pour la recherche ciblée.
+L'outil `execute_local_arr_targeted_search` exige la même sélection unique
+et la référence d'aperçu confirmé, ainsi que `confirmedByUser: true` après
+le choix de l'utilisateur. Une révocation ou une nouvelle autorisation de
+source invalide l'ancien grant. Les autres scopes, l'observateur, le proxy
+et les brouillons ne disposent pas de cette action.
+
+### Execute one targeted automatic search
+
+Active sources are read-only by default. A verified administrator may
+separately enable/revoke targeted-search access. The short-lived approval is
+bound to the session, exact source revision and write epoch; it sends no
+command by itself. After preparing and confirming exactly one eligible
+monitored missing item, the user must explicitly request execution. ArrPilot
+rechecks the item, complete queue identity coverage, personal exclusion and
+durable conflict/admission controls. Only the exact native
+`MoviesSearch` or `EpisodeSearch` command may be sent. Arr may start a
+download according to its own configuration; no monitoring, profile, file
+or selected-release changes are performed. Acceptance does not establish
+download or file presence; uncertain outcomes are never blindly retried.
+
+For the local active-source MCP, the exact scope
+`downloads:write library:read preferences:read releases:search` requires
+separate consent and an already write-approved source. The tool
+`execute_local_arr_targeted_search` requires the confirmed plan, exact
+single-item selection and affirmative `confirmedByUser: true`. Revocation
+invalidates existing grants and cancels unsent reservations. No generic
+write access, batch execution, scheduled search or release grab is enabled.

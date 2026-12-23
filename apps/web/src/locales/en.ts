@@ -393,6 +393,10 @@ export default {
   demoOAuthRead: "Read the library",
   privatePreferenceConsent:
     "Also allow reading my personal preferences (priority, exclusions, dates and reasons).",
+  privateTargetedSearchConsent:
+    "Allow the MCP client to launch an explicitly confirmed targeted search on an approved source. Arr may then download.",
+  privateConsentTargetedSearchNote:
+    "Access to selected sources with targeted search and potential download permission. Every launch requires separate confirmation.",
   privatePreferenceWriteConsent:
     "Also allow changing my personal preferences. No changes in Sonarr or Radarr.",
   demoOAuthNoSources: "No currently allowed sources",

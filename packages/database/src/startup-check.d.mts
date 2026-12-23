@@ -74,13 +74,21 @@ export type ActiveArrSource = Readonly<{
   kind: "sonarr" | "radarr";
   name: string;
   version: string;
-  state: "active-read-only";
+  state: "active-read-only" | "active-targeted-search";
 }>;
 export type PrivateArrDraftBinding = Readonly<{
   id: string;
   kind: "sonarr" | "radarr";
   baseUrl: string;
   revision: string;
+}>;
+
+export type ActiveArrWriteBinding = PrivateArrDraftBinding &
+  Readonly<{ writeEpoch: string }>;
+export type TargetedSearchAccess = Readonly<{
+  revision: string;
+  writeEpoch: string | null;
+  enabled: boolean;
 }>;
 
 export type CommandTarget =
@@ -329,6 +337,41 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         ) => Buffer | null,
         revision: unknown,
       ) => Promise<Buffer | null>;
+      /** Internal write-specific active permit. Never substitute a read binding.
+       * The application must additionally verify confirmation and write authorization. */
+      readonly readActiveArrWriteBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        digest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveArrWriteBinding | null>;
+      readonly readActiveArrWriteKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        digest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
+      readonly readTargetedSearchAccess: (
+        actor: string,
+        id: string,
+      ) => Promise<TargetedSearchAccess | null>;
+      readonly changeTargetedSearchAccess: (
+        actor: string,
+        input: unknown,
+        sessionDigest: Uint8Array,
+      ) => Promise<boolean>;
       /** Private stamp only. The caller must supply its server-approved address. */
       readonly readPrivateArrDraftBinding: (
         actorId: unknown,

@@ -53,6 +53,7 @@ import {
   resolveHistoryTransferAnchor,
   projectRelatedTransferHistory,
 } from "../dist/application/private-arr-history.js";
+import { assertTargetedSearchNativeContract } from "./targeted-search-native-proof.mjs";
 import { assertPackagedNativeRead } from "./packaged-native-read-proof.mjs";
 import { checkRadarrEmptyFileCatalogue } from "./radarr-file-read-proof.mjs";
 import {
@@ -1386,6 +1387,16 @@ if (kind === "mixed") {
           radarr: radarrPositive,
         }),
       ),
+    );
+    await using sonarrCommandFeed =
+      await startNativeReleaseFeedFixture("sonarr");
+    await using radarrCommandFeed =
+      await startNativeReleaseFeedFixture("radarr");
+    await withVendor("sonarr", binary, version, (native) =>
+      assertTargetedSearchNativeContract("sonarr", native, sonarrCommandFeed),
+    );
+    await withVendor("radarr", peerBinary, peerVersion, (native) =>
+      assertTargetedSearchNativeContract("radarr", native, radarrCommandFeed),
     );
   }
 } else {

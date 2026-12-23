@@ -431,7 +431,8 @@ test("additive migration preserves prior accounts and sets a review hold for exi
     filter: (path) =>
       !String(path).includes("20261222114500_arr_command_ledger") &&
       !String(path).includes("20261223040000_arr_command_source_provenance") &&
-      !String(path).includes("20261223071500_arr_personal_media_preferences"),
+      !String(path).includes("20261223071500_arr_personal_media_preferences") &&
+      !String(path).includes("20261223093000_arr_targeted_search_grants"),
   });
   const schema = join(dir, "old.prisma");
   await writeFile(schema, 'datasource db {\n provider = "sqlite"\n }\n');
@@ -553,6 +554,14 @@ test("command receipts retain original activation and cannot dispatch after sour
     "7.0.3.10918",
     Date.now(),
     activation,
+  );
+  assert.deepEqual(await run("reserve", q), { state: "not-visible" });
+  db.prepare("INSERT INTO arr_targeted_search_grants VALUES(?,?,?,?,?)").run(
+    "admin",
+    "films",
+    activation,
+    randomUUID(),
+    Date.now(),
   );
   assert.deepEqual(await run("claim", key(old)), { state: "not-visible" });
   const reserved = await run("reserve", q);

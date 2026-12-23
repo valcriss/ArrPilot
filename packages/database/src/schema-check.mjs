@@ -321,7 +321,7 @@ export function assertDatabaseSchema(databasePath) {
       "SELECT id, write_hold, hold_reason FROM arr_command_ledger_state LIMIT 0",
     );
     db.prepare(
-      "SELECT id, creator_id, instance_id, operation, channel, target_kind, media_id, item_id, tmdb_id, season_number, episode_number, state, reason, created_at_ms, updated_at_ms, claim_digest, dispatch_admitted_at_ms, native_command_id, source_activation_id FROM arr_command_intents LIMIT 0",
+      "SELECT id, creator_id, instance_id, operation, channel, target_kind, media_id, item_id, tmdb_id, season_number, episode_number, state, reason, created_at_ms, updated_at_ms, claim_digest, dispatch_admitted_at_ms, native_command_id, source_activation_id, targeted_write_epoch FROM arr_command_intents LIMIT 0",
     );
     db.prepare(
       "SELECT id, command_id, observed_at_ms, state, reason, origin FROM arr_command_events LIMIT 0",
@@ -432,6 +432,43 @@ export function assertDatabaseSchema(databasePath) {
         personalFks[1]?.target === "user_accounts" &&
         personalIndex.length === 1 &&
         personalIndex[0]?.name === "instance_id",
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      table.get("arr_targeted_search_grants"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT user_id,instance_id,activation_id,write_epoch,approved_at_ms FROM arr_targeted_search_grants LIMIT 0",
+    );
+    const commandGrantPk = db
+      .prepare(
+        "SELECT name FROM pragma_table_info('arr_targeted_search_grants') WHERE pk>0 ORDER BY pk",
+      )
+      .all();
+    const commandGrantFks = db
+      .prepare(
+        `SELECT "from" AS name,"table" AS target,"to" AS destination FROM pragma_foreign_key_list('arr_targeted_search_grants') WHERE on_delete='CASCADE' AND on_update='RESTRICT' ORDER BY "table","from"`,
+      )
+      .all();
+    const commandGrantIndex = db
+      .prepare(
+        "SELECT name FROM pragma_index_info('arr_targeted_search_grants_instance_id_idx') ORDER BY seqno",
+      )
+      .all();
+    requireSchema(
+      JSON.stringify(commandGrantPk.map((c) => c.name)) ===
+        JSON.stringify(["user_id", "instance_id"]) &&
+        JSON.stringify(
+          commandGrantFks.map((c) => [c.name, c.target, c.destination]),
+        ) ===
+          JSON.stringify([
+            ["instance_id", "arr_instance_connections", "instance_id"],
+            ["instance_id", "arr_instance_grants", "instance_id"],
+            ["user_id", "arr_instance_grants", "user_id"],
+          ]) &&
+        commandGrantIndex.length === 1 &&
+        commandGrantIndex[0]?.name === "instance_id",
       "DATABASE_SCHEMA_LAYOUT",
     );
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");

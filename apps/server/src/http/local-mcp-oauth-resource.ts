@@ -37,6 +37,7 @@ export function createLocalMcpOAuthResource({
   resourceName = "ArrPilot local OAuth fixture",
   enablePreferences = false,
   enablePreferenceWrite = false,
+  enableTargetedSearch = false,
   read,
 }: {
   resourceOrigin: string;
@@ -45,6 +46,7 @@ export function createLocalMcpOAuthResource({
   resourceName?: string;
   enablePreferences?: boolean;
   enablePreferenceWrite?: boolean;
+  enableTargetedSearch?: boolean;
   read: (request: Request, auth: AuthInfo) => Promise<Response>;
 }) {
   const expectedOrigin = loopbackOrigin(resourceOrigin);
@@ -66,6 +68,9 @@ export function createLocalMcpOAuthResource({
           scope,
           "preferences:read",
           ...(enablePreferenceWrite ? ["preferences:write"] : []),
+          ...(enableTargetedSearch
+            ? ["releases:search", "downloads:write"]
+            : []),
         ]
       : [scope],
     resourceName,

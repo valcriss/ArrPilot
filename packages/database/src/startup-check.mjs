@@ -308,6 +308,79 @@ export async function acquireStartupDatabase(databasePath) {
                 );
               })
               .catch(() => null),
+      readActiveArrWriteBinding: (actor, id, url, address, digest, open) =>
+        scope
+          .run(async () => {
+            const { readActiveArrMaterialUnderLease } =
+              await import("./arr-active-connection.js");
+            return readActiveArrMaterialUnderLease(
+              lease.database,
+              actor,
+              id,
+              url,
+              address,
+              digest,
+              open,
+              undefined,
+              true,
+            );
+          })
+          .catch(() => null),
+      readActiveArrWriteKey: (
+        actor,
+        id,
+        url,
+        address,
+        digest,
+        open,
+        revision,
+        writeEpoch,
+      ) =>
+        typeof revision !== "string" || typeof writeEpoch !== "string"
+          ? Promise.resolve(null)
+          : scope
+              .run(async () => {
+                const { readActiveArrMaterialUnderLease } =
+                  await import("./arr-active-connection.js");
+                return readActiveArrMaterialUnderLease(
+                  lease.database,
+                  actor,
+                  id,
+                  url,
+                  address,
+                  digest,
+                  open,
+                  revision,
+                  true,
+                  writeEpoch,
+                );
+              })
+              .catch(() => null),
+      readTargetedSearchAccess: (actor, id) =>
+        scope
+          .run(async () => {
+            const { readTargetedSearchAccessUnderLease } =
+              await import("./arr-active-connection.js");
+            return readTargetedSearchAccessUnderLease(
+              lease.database,
+              actor,
+              id,
+            );
+          })
+          .catch(() => null),
+      changeTargetedSearchAccess: (actor, input, sessionDigest) =>
+        scope
+          .run(async () => {
+            const { changeTargetedSearchAccessUnderLease } =
+              await import("./arr-active-connection.js");
+            return changeTargetedSearchAccessUnderLease(
+              lease.database,
+              actor,
+              input,
+              sessionDigest,
+            );
+          })
+          .catch(() => false),
       readPrivateArrDraftBinding: (actorId, draftId, url, digest, open) =>
         readApprovedDraft(actorId, draftId, url, digest, open),
       readApprovedArrDraftKey: (

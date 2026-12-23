@@ -761,3 +761,25 @@ without contacting native command or search endpoints. Positive preparation,
 fresh confirmation, scope expiry and changed evidence are covered by
 fixture-level application tests and the Web browser journey. No native
 search command, monitoring change, or download is submitted by this feature.
+
+A dedicated internal targeted search transport now has a separate bounded
+TLS POST capability: exact singleton `MoviesSearch` or `EpisodeSearch`,
+verified source and peer, no redirects, retries, arbitrary body, or path.
+A positive response must echo the native command name, exact target, ID and
+plausible timestamp; malformed or ambiguous responses remain unknown. The
+read-only Web/MCP routes do not use this transport. Unit tests use a private
+TLS fixture; the mixed pinned-vendor proof is designed to execute an exact
+command only in a fresh loopback-only synthetic native fixture, without
+download clients, with an empty feed and automatic indexer search disabled.
+Actual native proof remains a CI requirement. Consent, source write activation,
+global conflicts, atomic admission and a user-facing dispatch route are
+separate requirements; no existing read grant is expanded.
+
+The internal coordinator composition additionally retrieves the approved
+source and current activation through **write-specific** SQLite readers
+before reserve, claim, key delivery and native dispatch. Read-only activation
+cannot open a write key or reserve an intent. The explicit execution
+authorization and current source write-approval lifecycle are still
+trusted caller requirements; no existing route grants write access. The
+local fixture exercises loss of the current grant and an exact admitted
+receipt without retry.

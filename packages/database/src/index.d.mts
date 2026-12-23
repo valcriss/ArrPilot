@@ -7,6 +7,8 @@ export {
   type ArrDraft,
   type ArrDemoDefaults,
   type ArrDraftList,
+  type ActiveArrWriteBinding,
+  type TargetedSearchAccess,
   type StartupDatabaseCheck,
   type WebSessionSnapshot,
   type CommandTarget,
