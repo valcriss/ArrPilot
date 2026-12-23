@@ -6,6 +6,7 @@ import type { parsePrivateArrApproval } from "../infrastructure/private-arr-appr
 import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
 import {
   createVerifiedRadarrMovieAdditionEvidenceReader,
+  createVerifiedRadarrMovieRegistrationObservation,
   type VerifiedArrConnect,
 } from "./verified-arr-status.js";
 import { createVerifiedRadarrMovieAdditionTransport } from "./verified-radarr-movie-addition.js";
@@ -51,6 +52,13 @@ export const executeMovieAdditionWebInput = z
 export const readMovieAdditionReceiptWebInput = z
   .strictObject({
     action: z.literal("movie-addition-receipt"),
+    draftId: source,
+    query: movieAdditionReceiptQuery,
+  })
+  .refine((v) => v.draftId === v.query.source);
+export const reconcileMovieAdditionReceiptWebInput = z
+  .strictObject({
+    action: z.literal("movie-addition-reconcile"),
     draftId: source,
     query: movieAdditionReceiptQuery,
   })
@@ -142,6 +150,8 @@ type Store = Pick<
     Awaited<ReturnType<typeof acquireStartupDatabase>>,
     { status: "verified" }
   >,
+  | "readActiveArrBinding"
+  | "readActiveArrKey"
   | "readActiveMovieAdditionBinding"
   | "readActiveMovieAdditionKey"
   | "runArrMovieAdditionLedger"
@@ -467,10 +477,132 @@ export function createActiveMovieAdditionExecution(
       digest.fill(0);
     }
   }
+  /** Explicit positive-only reconciliation under the original active source.
+   * This path cannot obtain a write key or dispatch a native command. A
+   * revoked addition grant does not itself revoke an administrator's read. */
+  async function reconcileReceipt(cap: Capability, raw: unknown) {
+    const q = movieAdditionReceiptQuery.safeParse(raw);
+    if (
+      !q.success ||
+      !cap.actor ||
+      !cap.scope ||
+      !(cap.sessionDigest instanceof Uint8Array) ||
+      cap.sessionDigest.byteLength !== 32 ||
+      cap.permission.signal.aborted ||
+      !(await cap.permission.stillSignedIn())
+    )
+      return denied;
+    const source = q.data.source,
+      pin = approval.find(source);
+    if (!pin) return denied;
+    const token = new Uint8Array(cap.sessionDigest),
+      digest = Buffer.from(pin.keySha256, "hex");
+    try {
+      const current = () =>
+        store.runArrMovieAdditionLedger(
+          cap.actor,
+          "reconcile-check",
+          { source, operationId: q.data.operationId },
+          token,
+        );
+      const initial = await current();
+      if (initial.state !== "reconcile-ready") return denied;
+      const binding = () =>
+        store.readActiveArrBinding(
+          cap.actor,
+          source,
+          pin.baseUrl,
+          pin.address,
+          digest,
+          openEnvelope,
+        );
+      const readAllowed = async () => {
+        if (
+          cap.permission.signal.aborted ||
+          !(await cap.permission.stillSignedIn())
+        )
+          return false;
+        const live = await current(),
+          b = await binding();
+        return (
+          live.state === "reconcile-ready" &&
+          live.tmdbId === initial.tmdbId &&
+          live.activationId === initial.activationId &&
+          live.revision === initial.revision &&
+          b?.id === source &&
+          b.kind === "radarr" &&
+          b.baseUrl === pin.baseUrl &&
+          b.revision === initial.revision &&
+          !cap.permission.signal.aborted &&
+          (await cap.permission.stillSignedIn())
+        );
+      };
+      if (!(await readAllowed())) return denied;
+      const read = createVerifiedRadarrMovieRegistrationObservation({
+        admit: approval.admit,
+        connect,
+        readKey: async (id, signal) =>
+          id === source && !signal.aborted && (await readAllowed())
+            ? store.readActiveArrKey(
+                cap.actor,
+                source,
+                pin.baseUrl,
+                pin.address,
+                digest,
+                openEnvelope,
+                initial.revision,
+              )
+            : null,
+      });
+      const observed = await read(
+        {
+          kind: "Radarr",
+          instanceId: source,
+          storedBaseUrl: pin.baseUrl,
+          addresses: [pin.address],
+        },
+        {
+          signal: AbortSignal.any([
+            cap.permission.signal,
+            AbortSignal.timeout(10000),
+          ]),
+          canContinue: readAllowed,
+        },
+        initial.tmdbId,
+      );
+      if (!observed || !(await readAllowed())) return denied;
+      const result = await store.runArrMovieAdditionLedger(
+        cap.actor,
+        "reconcile",
+        {
+          source,
+          operationId: q.data.operationId,
+          revision: initial.revision,
+          ...observed,
+        },
+        token,
+      );
+      return result.state === "recorded" &&
+        result.receipt.state === "registration-observed" &&
+        result.receipt.source === source &&
+        result.receipt.operationId === q.data.operationId &&
+        result.receipt.tmdbId === initial.tmdbId &&
+        result.receipt.nativeMovieId === observed.nativeMovieId &&
+        (await cap.permission.stillSignedIn())
+        ? { state: "movie-addition-receipt" as const, receipt: result.receipt }
+        : denied;
+    } catch {
+      return denied;
+    } finally {
+      token.fill(0);
+      digest.fill(0);
+    }
+  }
   return {
     prepare,
     execute,
     readReceipt,
+    reconcileReceipt,
     clearSource(sourceId: string) {
       for (const [id, p] of prepared)
         if (p.intent.source === sourceId) prepared.delete(id);

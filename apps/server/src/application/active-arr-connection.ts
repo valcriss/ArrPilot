@@ -3,6 +3,7 @@ import {
   prepareMovieAdditionWebInput,
   executeMovieAdditionWebInput,
   readMovieAdditionReceiptWebInput,
+  reconcileMovieAdditionReceiptWebInput,
   movieAdditionReviewOutput,
   movieAdditionExecutionOutput,
   movieAdditionReceiptOutput,
@@ -233,6 +234,7 @@ export const activeArrInput = z.discriminatedUnion("action", [
   prepareMovieAdditionWebInput,
   executeMovieAdditionWebInput,
   readMovieAdditionReceiptWebInput,
+  reconcileMovieAdditionReceiptWebInput,
   targetedSearchExecuteInput,
   z
     .strictObject({
@@ -841,7 +843,8 @@ export function createActiveArrConnections(
     if (
       input.action === "movie-addition-prepare" ||
       input.action === "movie-addition-confirm" ||
-      input.action === "movie-addition-receipt"
+      input.action === "movie-addition-receipt" ||
+      input.action === "movie-addition-reconcile"
     ) {
       const digest = readWebSessionDigest(sessionToken);
       if (!digest) return { state: "not-submitted" as const };
@@ -877,7 +880,9 @@ export function createActiveArrConnections(
             : { state: "needs-reconciliation" as const };
         }
         const result = movieAdditionReceiptOutput.safeParse(
-          await movieAddition.readReceipt(cap, input.query),
+          input.action === "movie-addition-reconcile"
+            ? await movieAddition.reconcileReceipt(cap, input.query)
+            : await movieAddition.readReceipt(cap, input.query),
         );
         return result.success &&
           (result.data.state === "not-submitted" ||

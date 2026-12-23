@@ -992,6 +992,55 @@ export function createVerifiedPrivateRadarrLookupReader(options: Options) {
     return result.state === "lookup-result" ? result.result : null;
   };
 }
+/**
+ * Internal positive-only reconciliation observation. No provider lookup,
+ * settings inference, search, admission or write. The caller must enforce
+ * owner receipt and original active binding before calling this reader.
+ */
+export function createVerifiedRadarrMovieRegistrationObservation(
+  options: Options,
+) {
+  return async (input: Input, permission: ReadAdmission, raw: unknown) => {
+    const tmdb = privateRadarrMoviePreparationInput.shape.tmdbId.safeParse(raw);
+    if (
+      !tmdb.success ||
+      !permission ||
+      input.kind !== "Radarr" ||
+      permission.signal.aborted ||
+      !(await permission.canContinue())
+    )
+      return null;
+    const status = await createVerifiedArrStatus(options)(input, permission);
+    if (
+      status.state !== "reachable" ||
+      status.version !== privateRadarrLookupVersion ||
+      !(await permission.canContinue())
+    )
+      return null;
+    const observation = await createVerifiedRead(
+      options,
+      `/api/v3/movie?tmdbId=${tmdb.data}`,
+      (_kind, body) => ({
+        state: "movie-registration" as const,
+        result: readExactRadarrRegistration(tmdb.data, body),
+      }),
+      256 * 1024,
+    )(input, permission);
+    if (
+      observation.state !== "movie-registration" ||
+      observation.result?.state !== "existing" ||
+      permission.signal.aborted ||
+      !(await permission.canContinue())
+    )
+      return null;
+    return {
+      tmdbId: tmdb.data,
+      nativeMovieId: observation.result.movie.nativeId,
+      observedAtMs: Date.now(),
+    };
+  };
+}
+
 /** Exact, consultative new-movie preparation. Get current registration before
  * provider or reference reads; every GET uses the same revocable binding. */
 export function createVerifiedRadarrMoviePreparationReader(options: Options) {

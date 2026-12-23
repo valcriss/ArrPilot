@@ -61,6 +61,7 @@ export async function startArrHttpsDraftFixture(
     releaseSearch = false,
     metadataLookup = false,
     movieAddition = false,
+    movieAdditionResponseLost = false,
   } = {},
 ) {
   const vendor = vendors.get(kind);
@@ -125,6 +126,7 @@ export async function startArrHttpsDraftFixture(
               return res.writeHead(400, headers).end();
             }
             addedMovie = { ...payload, id: 81 };
+            if (movieAdditionResponseLost) return res.destroy();
             res
               .writeHead(201, {
                 ...headers,
@@ -153,6 +155,12 @@ export async function startArrHttpsDraftFixture(
           payload = [...rows, ...(addedMovie ? [addedMovie] : [])].filter(
             (row) => row.tmdbId === Number(req.url.split("=")[1]),
           );
+          if (
+            addedMovie &&
+            payload.some((row) => row.id === addedMovie.id) &&
+            referenceScenario === "registration-conflict"
+          )
+            payload = [...payload, { ...addedMovie, id: 82 }];
           break;
         case basePath + "/api/v3/tag":
           if (kind !== "radarr" || !metadataLookup)

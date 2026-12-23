@@ -853,10 +853,17 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           | "admit"
           | "settle"
           | "read"
-          | "reconcile",
+          | "reconcile"
+          | "reconcile-check",
         value: unknown,
         token: unknown,
       ) => Promise<
+        | {
+            state: "reconcile-ready";
+            tmdbId: number;
+            activationId: string;
+            revision: string;
+          }
         | {
             state: "access";
             enabled: boolean;

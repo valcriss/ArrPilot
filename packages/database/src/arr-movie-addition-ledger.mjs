@@ -537,6 +537,51 @@ export function readMovieAdditionReceiptUnderLease(
     db.close();
   }
 }
+/** Internal positive eligibility before a read-only reconciliation GET.
+ * The original activation must remain current; do not require a write grant.
+ * No external caller receives the revision or activation identifier. */
+export function readMovieAdditionReconciliationBindingUnderLease(
+  file,
+  actor,
+  token,
+  q,
+) {
+  if (
+    !actorId(actor) ||
+    !session(token) ||
+    !strict(q, ["source", "operationId"]) ||
+    !source(q.source) ||
+    !uuid(q.operationId)
+  )
+    return denied;
+  const db = new DatabaseSync(file, {
+    readOnly: true,
+    allowExtension: false,
+    timeout: 500,
+  });
+  try {
+    db.exec("PRAGMA trusted_schema=OFF; BEGIN");
+    const a = active(db, actor, token, q.source, Date.now(), false, false);
+    const r = select(db, q.operationId);
+    if (
+      !a ||
+      !r ||
+      r.creator_id !== actor ||
+      r.instance_id !== q.source ||
+      r.activation_id !== a.activationId ||
+      r.state !== "outcome-unknown"
+    )
+      return denied;
+    return {
+      state: "reconcile-ready",
+      tmdbId: r.tmdb_id,
+      activationId: a.activationId,
+      revision: a.revision,
+    };
+  } finally {
+    db.close();
+  }
+}
 /** An exact native registration observed under the original active binding
  * may reconcile an unknown receipt. It is not proof of causal attribution,
  * command execution, search or download, and never enables a retry. */
@@ -550,24 +595,27 @@ export function reconcileMovieAdditionUnderLease(file, actor, token, q) {
       "tmdbId",
       "nativeMovieId",
       "observedAtMs",
+      "revision",
     ]) ||
     !source(q.source) ||
     !uuid(q.operationId) ||
     !number(q.tmdbId) ||
     !number(q.nativeMovieId) ||
+    !correctDigest(q.revision) ||
     !Number.isSafeInteger(q.observedAtMs)
   )
     return denied;
   return transact(file, (db) => {
     const now = Date.now(),
       r = select(db, q.operationId),
-      a = active(db, actor, token, q.source, now, false);
+      a = active(db, actor, token, q.source, now, false, false);
     if (
       !a ||
       !r ||
       r.creator_id !== actor ||
       r.instance_id !== q.source ||
       r.activation_id !== a.activationId ||
+      q.revision !== a.revision ||
       r.tmdb_id !== q.tmdbId ||
       q.observedAtMs > now ||
       now - q.observedAtMs > 60000 ||
@@ -598,6 +646,20 @@ export function captureMovieAdditionRequest(actor, action, raw, token) {
       operationId: raw.operationId,
     };
   }
+  if (action === "reconcile-check") {
+    if (
+      !strict(raw, ["source", "operationId"]) ||
+      !source(raw.source) ||
+      !uuid(raw.operationId)
+    )
+      return null;
+    return {
+      actor,
+      action,
+      token: new Uint8Array(token),
+      evidence: { ...raw },
+    };
+  }
   if (action === "reconcile") {
     if (
       !strict(raw, [
@@ -606,11 +668,13 @@ export function captureMovieAdditionRequest(actor, action, raw, token) {
         "tmdbId",
         "nativeMovieId",
         "observedAtMs",
+        "revision",
       ]) ||
       !source(raw.source) ||
       !uuid(raw.operationId) ||
       !number(raw.tmdbId) ||
       !number(raw.nativeMovieId) ||
+      !correctDigest(raw.revision) ||
       !Number.isSafeInteger(raw.observedAtMs)
     )
       return null;
@@ -715,6 +779,13 @@ export function runMovieAdditionLedgerUnderLease(file, request) {
         actor,
         token,
         operationId,
+      );
+    case "reconcile-check":
+      return readMovieAdditionReconciliationBindingUnderLease(
+        file,
+        actor,
+        token,
+        evidence,
       );
     case "reconcile":
       return reconcileMovieAdditionUnderLease(file, actor, token, evidence);

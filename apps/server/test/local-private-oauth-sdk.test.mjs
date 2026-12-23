@@ -38,6 +38,7 @@ async function verifyWebConsentAndCatalogue(
   viaProxy,
   mediaSearch = false,
   movieAddition = false,
+  movieAdditionResponseLost = false,
 ) {
   const f = await localPreviewFixture(t);
   const s = await startArrHttpsDraftFixture("sonarr", {
@@ -50,6 +51,7 @@ async function verifyWebConsentAndCatalogue(
     releaseSearch: true,
     metadataLookup: mediaSearch,
     movieAddition,
+    movieAdditionResponseLost,
   });
   t.after(r.close);
   const fixtures = new Map([
@@ -72,6 +74,28 @@ async function verifyWebConsentAndCatalogue(
   let receipt = null;
   let admitted = false;
   const movieStore = {
+    async readActiveArrBinding(owner, id, url, address, digest) {
+      const row = fixtures.get(id);
+      return owner === f.adminId &&
+        id === radarr &&
+        row?.binding.expectedBaseUrl === url &&
+        address === "127.0.0.1" &&
+        row.binding.digest.equals(digest)
+        ? { id, kind: "radarr", baseUrl: url, revision: row.revision }
+        : null;
+    },
+    async readActiveArrKey(owner, id, url, address, digest, _open, revision) {
+      const b = await this.readActiveArrBinding(
+        owner,
+        id,
+        url,
+        address,
+        digest,
+      );
+      if (!b || b.revision !== revision) return null;
+      liveKeyReads.set(id, (liveKeyReads.get(id) ?? 0) + 1);
+      return Buffer.from(r.apiKey, "ascii");
+    },
     async listActiveArrSources(owner) {
       return owner === f.adminId
         ? [{ id: radarr, kind: "radarr", movieAdditionEnabled: granted }]
@@ -142,6 +166,35 @@ async function verifyWebConsentAndCatalogue(
         return receipt && raw.operationId === receipt.operationId
           ? { state: "observed", receipt }
           : { state: "denied" };
+      if (action === "reconcile-check")
+        return receipt?.state === "outcome-unknown" &&
+          raw.operationId === receipt.operationId &&
+          raw.source === receipt.source
+          ? {
+              state: "reconcile-ready",
+              tmdbId: receipt.tmdbId,
+              activationId,
+              revision: fixtures.get(radarr).revision,
+            }
+          : { state: "denied" };
+      if (
+        action === "reconcile" &&
+        receipt?.state === "outcome-unknown" &&
+        raw.operationId === receipt.operationId &&
+        raw.source === receipt.source &&
+        raw.tmdbId === receipt.tmdbId &&
+        raw.revision === fixtures.get(radarr).revision &&
+        raw.nativeMovieId === 81
+      ) {
+        receipt = {
+          ...receipt,
+          state: "registration-observed",
+          reason: "registration-observed",
+          nativeMovieId: 81,
+          updatedAtMs: Date.now(),
+        };
+        return { state: "recorded", receipt };
+      }
       if (!granted) return { state: "denied" };
       if (action === "reserve") {
         if (receipt) return { state: "replayed", receipt };
@@ -344,6 +397,8 @@ async function verifyWebConsentAndCatalogue(
               executeMovieAddition: catalogue.readPage.executeMovieAddition,
               readMovieAdditionReceipt:
                 catalogue.readPage.readMovieAdditionReceipt,
+              reconcileMovieAdditionReceipt:
+                catalogue.readPage.reconcileMovieAdditionReceipt,
             }
           : {}),
         ...(mediaSearch
@@ -618,6 +673,10 @@ async function verifyWebConsentAndCatalogue(
         tools.some((x) => x.name === "add_movie"),
         movieAddition,
       );
+      assert.equal(
+        tools.some((x) => x.name === "reconcile_movie_addition_receipt"),
+        movieAddition,
+      );
       let expectedReads = 16;
       if (movieAddition) {
         assert.equal(
@@ -651,8 +710,14 @@ async function verifyWebConsentAndCatalogue(
           })
         ).structuredContent;
         assert.equal(confirmed.state, "journal-result");
-        assert.equal(confirmed.result.receipt.state, "accepted");
-        assert.equal(confirmed.result.receipt.nativeMovieId, 81);
+        assert.equal(
+          confirmed.result.receipt.state,
+          movieAdditionResponseLost ? "outcome-unknown" : "accepted",
+        );
+        assert.equal(
+          confirmed.result.receipt.nativeMovieId,
+          movieAdditionResponseLost ? null : 81,
+        );
         assert.equal(confirmed.result.receipt.download, "not-verified");
         assert.equal(r.countMoviePosts(), 1);
         expectedReads = 35;
@@ -671,7 +736,60 @@ async function verifyWebConsentAndCatalogue(
           })
         ).structuredContent;
         assert.equal(observed.state, "movie-addition-receipt");
-        assert.equal(observed.receipt.nativeMovieId, 81);
+        assert.equal(
+          observed.receipt.nativeMovieId,
+          movieAdditionResponseLost ? null : 81,
+        );
+        const reconcileArgs = { source: radarr, operationId: review.proof };
+        assert.ok(
+          tools.some((x) => x.name === "reconcile_movie_addition_receipt"),
+        );
+        if (movieAdditionResponseLost) {
+          r.setReferenceScenario("registration-conflict");
+          assert.equal(
+            (
+              await sdk.callTool({
+                name: "reconcile_movie_addition_receipt",
+                arguments: reconcileArgs,
+              })
+            ).isError,
+            true,
+          );
+          expectedReads += 2;
+          assert.equal(r.countReads().received, expectedReads);
+          assert.equal(
+            (
+              await sdk.callTool({
+                name: "get_movie_addition_receipt",
+                arguments: reconcileArgs,
+              })
+            ).structuredContent.receipt.state,
+            "outcome-unknown",
+          );
+          r.setReferenceScenario("normal");
+          const reconciled = (
+            await sdk.callTool({
+              name: "reconcile_movie_addition_receipt",
+              arguments: reconcileArgs,
+            })
+          ).structuredContent;
+          assert.equal(reconciled.receipt.state, "registration-observed");
+          assert.equal(reconciled.receipt.nativeMovieId, 81);
+          assert.equal(reconciled.receipt.searchRequested, false);
+          assert.equal(reconciled.receipt.download, "not-verified");
+          expectedReads += 2;
+        }
+        // Completed receipts never cause another native read.
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: "reconcile_movie_addition_receipt",
+              arguments: reconcileArgs,
+            })
+          ).isError,
+          true,
+        );
+        assert.equal(r.countReads().received, expectedReads);
         assert.equal(r.countMoviePosts(), 1);
         granted = false;
         await assert.rejects(
@@ -1350,3 +1468,6 @@ test("separately approved media:search scope reaches Radarr over pinned TLS with
 
 test("actual SDK movie addition uses explicit separate OAuth consent and exactly one pinned fixture POST", (t) =>
   verifyWebConsentAndCatalogue(t, false, true, true));
+
+test("actual SDK reconciles a lost movie addition response with GET only and no retry", (t) =>
+  verifyWebConsentAndCatalogue(t, false, true, true, true));

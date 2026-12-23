@@ -310,6 +310,36 @@ test("explicit independent TMDB grants, exact durable receipts and single native
   assert.equal((await f.call("claim", later)).state, "denied");
   const own = await f.call("read", { operationId: i.operationId });
   assert.equal(own.receipt.state, "outcome-unknown");
+  const check = await f.call("reconcile-check", {
+    source,
+    operationId: i.operationId,
+  });
+  assert.equal(check.state, "reconcile-ready");
+  assert.equal(check.tmdbId, i.tmdbId);
+  assert.equal(
+    (
+      await f.call(
+        "reconcile-check",
+        { source, operationId: i.operationId },
+        other,
+        otherToken,
+      )
+    ).state,
+    "denied",
+  );
+  assert.equal(
+    (
+      await f.call("reconcile", {
+        source,
+        operationId: i.operationId,
+        tmdbId: i.tmdbId,
+        nativeMovieId: 81,
+        observedAtMs: Date.now(),
+        revision: "a".repeat(64),
+      })
+    ).state,
+    "denied",
+  );
   assert.equal(
     (await f.call("read", { operationId: i.operationId }, other, otherToken))
       .state,
@@ -323,6 +353,7 @@ test("explicit independent TMDB grants, exact durable receipts and single native
         tmdbId: 999,
         nativeMovieId: 81,
         observedAtMs: Date.now(),
+        revision: check.revision,
       })
     ).state,
     "denied",
@@ -333,6 +364,7 @@ test("explicit independent TMDB grants, exact durable receipts and single native
     tmdbId: i.tmdbId,
     nativeMovieId: 81,
     observedAtMs: Date.now(),
+    revision: check.revision,
   });
   assert.equal(observed.receipt.state, "registration-observed");
   assert.equal(observed.receipt.searchRequested, false);

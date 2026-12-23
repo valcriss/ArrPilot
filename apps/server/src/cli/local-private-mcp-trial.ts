@@ -170,6 +170,8 @@ export async function startLocalPrivateMcpTrial(
             executeMovieAddition: catalogue.readPage.executeMovieAddition,
             readMovieAdditionReceipt:
               catalogue.readPage.readMovieAdditionReceipt,
+            reconcileMovieAdditionReceipt:
+              catalogue.readPage.reconcileMovieAdditionReceipt,
             readPersonalPreference: createLocalMcpPersonalPreferenceReader(
               inspection,
               {

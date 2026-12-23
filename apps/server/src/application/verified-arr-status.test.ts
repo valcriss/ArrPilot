@@ -8,6 +8,7 @@ import {
   createVerifiedArrFixtureRegistration,
   createVerifiedArrReferences,
   createVerifiedArrStatus,
+  createVerifiedRadarrMovieRegistrationObservation,
   createVerifiedArrVersionStatus,
   createVerifiedArrUpdates,
   projectSupervisionHealth,
@@ -1268,5 +1269,62 @@ test("calendar observation uses one admitted exact GET for each native kind; rev
       expect.any(AbortSignal),
     );
     expect(f.key.every((b) => b === 0)).toBe(true);
+  }
+});
+
+test("reconciliation observes only one exact native registration using two bounded GETs, never metadata or writes", async () => {
+  for (const [rows, positive] of [
+    [
+      [{ id: 81, tmdbId: 420, title: "Fixture", year: 2025, hasFile: false }],
+      true,
+    ],
+    [[{ id: 81, tmdbId: 421, title: "Fixture", year: 2025 }], false],
+    [[], false],
+    [
+      [
+        { id: 81, tmdbId: 420, title: "Fixture", year: 2025 },
+        { id: 82, tmdbId: 420, title: "Duplicate", year: 2025 },
+      ],
+      false,
+    ],
+  ] as const) {
+    const f = fixture();
+    f.readKey.mockImplementation(async () =>
+      Buffer.from("synthetic-key-for-fixture"),
+    );
+    f.exchange.mockResolvedValueOnce({
+      ...f.reply,
+      body: Buffer.from(
+        JSON.stringify({ appName: "Radarr", version: "7.0.3.10918" }),
+      ),
+    });
+    f.exchange.mockResolvedValueOnce({
+      ...f.reply,
+      body: Buffer.from(JSON.stringify(rows)),
+    });
+    const read = createVerifiedRadarrMovieRegistrationObservation(f);
+    const permission = {
+      signal: new AbortController().signal,
+      canContinue: async () => true,
+    };
+    expect(await read(input, permission, 420)).toBeNull();
+    const radarr = { ...input, kind: "Radarr" } as const;
+    expect(await read(radarr, permission, 0)).toBeNull();
+    expect(f.exchange).not.toHaveBeenCalled();
+    const result = await read(radarr, permission, 420);
+    if (positive)
+      expect(result).toEqual({
+        tmdbId: 420,
+        nativeMovieId: 81,
+        observedAtMs: expect.any(Number),
+      });
+    else expect(result).toBeNull();
+    const requests = f.exchange.mock.calls as unknown as [
+      { method: string; path: string },
+    ][];
+    expect(requests.map(([q]) => [q.method, q.path])).toEqual([
+      ["GET", "/arr/api/v3/system/status"],
+      ["GET", "/arr/api/v3/movie?tmdbId=420"],
+    ]);
   }
 });

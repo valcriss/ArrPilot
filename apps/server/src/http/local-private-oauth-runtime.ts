@@ -94,6 +94,9 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   prepareMovieAddition?: NonNullable<Endpoint["prepareMovieAddition"]>;
   executeMovieAddition?: NonNullable<Endpoint["executeMovieAddition"]>;
   readMovieAdditionReceipt?: NonNullable<Endpoint["readMovieAdditionReceipt"]>;
+  reconcileMovieAdditionReceipt?: NonNullable<
+    Endpoint["reconcileMovieAdditionReceipt"]
+  >;
   readQueuePair?: NonNullable<Endpoint["readQueuePair"]>;
   readPersonalPreference?: NonNullable<Endpoint["readPersonalPreference"]>;
   writePersonalPreference?: NonNullable<Endpoint["writePersonalPreference"]>;
@@ -134,6 +137,7 @@ export async function startLocalPrivateOAuthRuntime(
       options.prepareMovieAddition ||
       options.executeMovieAddition ||
       options.readMovieAdditionReceipt ||
+      options.reconcileMovieAdditionReceipt ||
       options.readSystemHealth ||
       options.readMcpStatistics ||
       options.recordToolObservation ||
@@ -152,12 +156,14 @@ export async function startLocalPrivateOAuthRuntime(
   const enableMediaAdd = !!(
     options.prepareMovieAddition &&
     options.executeMovieAddition &&
-    options.readMovieAdditionReceipt
+    options.readMovieAdditionReceipt &&
+    options.reconcileMovieAdditionReceipt
   );
   if (
     (options.prepareMovieAddition ||
       options.executeMovieAddition ||
-      options.readMovieAdditionReceipt) &&
+      options.readMovieAdditionReceipt ||
+      options.reconcileMovieAdditionReceipt) &&
     (!enableMediaAdd ||
       !enableMediaSearch ||
       !options.readRadarrMoviePreparation)
@@ -332,6 +338,8 @@ export async function startLocalPrivateOAuthRuntime(
                   prepareMovieAddition: options.prepareMovieAddition!,
                   executeMovieAddition: options.executeMovieAddition!,
                   readMovieAdditionReceipt: options.readMovieAdditionReceipt!,
+                  reconcileMovieAdditionReceipt:
+                    options.reconcileMovieAdditionReceipt!,
                 }
               : {}),
             ...(options.readMcpStatistics

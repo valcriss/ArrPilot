@@ -1354,7 +1354,7 @@ export function createLocalMcpApprovedCataloguePage(
     );
   }
   async function runMovieAddition(
-    action: "prepare" | "execute" | "readReceipt",
+    action: "prepare" | "execute" | "readReceipt" | "reconcileReceipt",
     auth: AuthInfo,
     input: unknown,
     signal: AbortSignal,
@@ -1417,6 +1417,11 @@ export function createLocalMcpApprovedCataloguePage(
     input: unknown,
     signal: AbortSignal,
   ) => runMovieAddition("readReceipt", auth, input, signal);
+  const reconcileMovieAdditionReceipt = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieAddition("reconcileReceipt", auth, input, signal);
   async function readDestination(
     auth: AuthInfo,
     input: unknown,
@@ -1469,6 +1474,7 @@ export function createLocalMcpApprovedCataloguePage(
     prepareMovieAddition,
     executeMovieAddition,
     readMovieAdditionReceipt,
+    reconcileMovieAdditionReceipt,
     readQueuePair,
   });
 }

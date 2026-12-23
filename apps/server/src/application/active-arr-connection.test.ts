@@ -1945,3 +1945,119 @@ test("Web movie addition uses independent explicit grant and exact one-use movie
   expect(f.paths).toHaveLength(readCount);
   expect(dispatch).toHaveBeenCalledTimes(1);
 });
+
+test("owner may reconcile an unknown movie receipt without an addition grant using only exact registration GETs", async () => {
+  const f = fixture(),
+    operationId = "11111111-2222-4333-8444-555555555555",
+    activationId = "66666666-7777-4888-8999-aaaaaaaaaaaa",
+    revision = "a".repeat(64),
+    tmdbId = 420;
+  let currentRevision = revision,
+    unknown = true;
+  const receipt = {
+    operationId,
+    source: draftId,
+    tmdbId,
+    state: "outcome-unknown" as const,
+    reason: "transport-unknown",
+    nativeMovieId: null,
+    createdAtMs: Date.now() - 1000,
+    updatedAtMs: Date.now(),
+    searchRequested: false,
+    download: "not-verified" as const,
+  };
+  f.store.readActiveArrBinding.mockImplementation(async () => ({
+    id: draftId,
+    kind: "radarr",
+    baseUrl,
+    revision: currentRevision,
+  }));
+  f.store.readActiveArrKey.mockImplementation(async () => Buffer.from(key));
+  f.store.runArrMovieAdditionLedger.mockImplementation(
+    async (actor, action, raw) => {
+      if (actor !== "admin") return { state: "denied" };
+      if (action === "read") return { state: "observed", receipt };
+      if (action === "reconcile-check" && unknown)
+        return {
+          state: "reconcile-ready",
+          tmdbId,
+          activationId,
+          revision: currentRevision,
+        };
+      if (action === "reconcile" && unknown) {
+        expect(raw).toMatchObject({
+          source: draftId,
+          operationId,
+          tmdbId,
+          nativeMovieId: 81,
+          revision,
+          observedAtMs: expect.any(Number),
+        });
+        unknown = false;
+        return {
+          state: "recorded",
+          receipt: {
+            ...receipt,
+            state: "registration-observed",
+            reason: "registration-observed",
+            nativeMovieId: 81,
+          },
+        };
+      }
+      return { state: "denied" };
+    },
+  );
+  const call = {
+    action: "movie-addition-reconcile",
+    draftId,
+    query: { source: draftId, operationId },
+  };
+  f.reviewBodies.set("/api/v3/system/status", {
+    appName: "Radarr",
+    version: "7.0.3.10918",
+  });
+  f.reviewBodies.set("/api/v3/movie?tmdbId=420", []);
+  expect(await f.run(call, "browser-a", "other")).toEqual({
+    state: "not-submitted",
+  });
+  expect(f.paths).toEqual([]);
+  expect(await f.run(call)).toEqual({ state: "not-submitted" });
+  expect(f.paths).toEqual([
+    "/api/v3/system/status",
+    "/api/v3/movie?tmdbId=420",
+  ]);
+  const row = { id: 81, tmdbId, title: "Fixture", year: 2025, hasFile: false };
+  f.reviewBodies.set("/api/v3/movie?tmdbId=420", [row, { ...row, id: 82 }]);
+  expect(await f.run(call)).toEqual({ state: "not-submitted" });
+  expect(unknown).toBe(true);
+  f.reviewBodies.set("/api/v3/movie?tmdbId=420", [row]);
+  f.onRead.callback = () => {
+    if (f.paths.at(-1) === "/api/v3/movie?tmdbId=420")
+      currentRevision = "b".repeat(64);
+  };
+  expect(await f.run(call)).toEqual({ state: "not-submitted" });
+  expect(unknown).toBe(true);
+  currentRevision = revision;
+  f.onRead.callback = () => undefined;
+  const result = await f.run(call);
+  expect(result).toMatchObject({
+    state: "movie-addition-receipt",
+    receipt: {
+      state: "registration-observed",
+      nativeMovieId: 81,
+      searchRequested: false,
+      download: "not-verified",
+    },
+  });
+  expect(unknown).toBe(false);
+  const completed = f.paths.length;
+  expect(await f.run(call)).toEqual({ state: "not-submitted" });
+  expect(f.paths).toHaveLength(completed);
+  expect(f.store.readActiveMovieAdditionBinding).not.toHaveBeenCalled();
+  expect(f.store.readActiveMovieAdditionKey).not.toHaveBeenCalled();
+  expect(
+    f.store.runArrMovieAdditionLedger.mock.calls.filter(
+      (x) => x[1] === "reconcile",
+    ),
+  ).toHaveLength(1);
+});

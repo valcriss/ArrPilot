@@ -116,6 +116,11 @@ export async function serveLocalMcpResource(
             )
           )
             response.setTimeout(75000);
+          else if (
+            message?.method === "tools/call" &&
+            message.params?.name === "reconcile_movie_addition_receipt"
+          )
+            response.setTimeout(20000);
         } catch {
           /* Invalid JSON retains the default idle deadline. */
         }

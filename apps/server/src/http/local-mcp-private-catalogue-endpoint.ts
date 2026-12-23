@@ -304,6 +304,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   prepareMovieAddition?: PrivateCatalogue["prepareMovieAddition"];
   executeMovieAddition?: PrivateCatalogue["executeMovieAddition"];
   readMovieAdditionReceipt?: PrivateCatalogue["readMovieAdditionReceipt"];
+  reconcileMovieAdditionReceipt?: PrivateCatalogue["reconcileMovieAdditionReceipt"];
   readQueuePair?: ReadQueuePair;
   readPersonalPreference?: ReturnType<
     typeof createLocalMcpPersonalPreferenceReader
@@ -2010,7 +2011,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         authInfo &&
         options.prepareMovieAddition &&
         options.executeMovieAddition &&
-        options.readMovieAdditionReceipt
+        options.readMovieAdditionReceipt &&
+        options.reconcileMovieAdditionReceipt
       ) {
         const auth = authInfo;
         server.registerTool(
@@ -2139,6 +2141,51 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+        server.registerTool(
+          "reconcile_movie_addition_receipt",
+          {
+            description:
+              "Explicitly observe one prior owner receipt with unknown outcome under its original active source. Reads exactly the current Radarr registration, never resends an addition or contacts a metadata provider. A unique positive registration updates only the local receipt; it does not establish causality, search, download or import. Absence, conflict or unavailable data leave the unknown receipt unchanged. Requires live media:add consent; after revocation use the Web receipt lookup.",
+            inputSchema: movieAdditionReceiptQuery,
+            outputSchema: movieAdditionReceiptOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(15000),
+            ]);
+            const r = movieAdditionReceiptOutput.safeParse(
+              await options.reconcileMovieAdditionReceipt!(auth, input, signal),
+            );
+            if (
+              !r.success ||
+              signal.aborted ||
+              r.data.state !== "movie-addition-receipt" ||
+              r.data.receipt.operationId !== input.operationId ||
+              r.data.receipt.source !== input.source ||
+              r.data.receipt.state !== "registration-observed"
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Registration not verified; receipt unchanged or unavailable. Never retry the addition.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(r.data) }],
+              structuredContent: r.data,
+            };
+          },
+        );
       }
       const readReleases = options.readReleases;
       if (readReleases)
@@ -2205,7 +2252,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       enableMediaAdd:
         options.prepareMovieAddition !== undefined &&
         options.executeMovieAddition !== undefined &&
-        options.readMovieAdditionReceipt !== undefined,
+        options.readMovieAdditionReceipt !== undefined &&
+        options.reconcileMovieAdditionReceipt !== undefined,
       enablePreferenceWrite:
         options.writePersonalPreference !== undefined &&
         options.readPersonalPreference !== undefined,
