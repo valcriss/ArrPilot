@@ -6912,6 +6912,43 @@ test("active Radarr metadata lookup is explicit and clears results on editing or
       const q = route.request().postDataJSON();
       calls.push(q);
       if (denied) return route.fulfill({ status: 404 });
+      if (q.review === "radarr-prepare-addition") {
+        const profiles = [{ id: 2, label: "HD" }],
+          folders = [{ id: 3, label: "films" }],
+          tags = [{ id: 4, label: "famille" }];
+        const selection = q.query.selection;
+        return route.fulfill({
+          json: {
+            state: selection ? "prepared" : "choose-settings",
+            source: id,
+            tmdbId: 420,
+            movie: {
+              tmdbId: 420,
+              title: "Film nouveau fictif",
+              year: 2025,
+              imdbId: null,
+            },
+            references: { profiles, folders, tags },
+            registration: "not-observed",
+            authorization: "not-granted",
+            observedAtMs: Date.now(),
+            ...(selection
+              ? {
+                  settings: {
+                    profile: profiles[0],
+                    folder: folders[0],
+                    tags: [],
+                    minimumAvailability: selection.minimumAvailability,
+                    mode: selection.mode,
+                    monitored: false,
+                    searchForMovie: false,
+                    futureAutomaticSearchPossible: false,
+                  },
+                }
+              : {}),
+          },
+        });
+      }
       return route.fulfill({
         json: {
           state: "observed",
@@ -6972,18 +7009,81 @@ test("active Radarr metadata lookup is explicit and clears results on editing or
         query: { source: id, query: { mode: "tmdb", id: 420 } },
       },
     ]);
+    await page
+      .getByRole("button", { name: "Préparer l’ajout de ce film" })
+      .click();
+    const prepareId = page.getByRole("textbox", {
+      name: "Identifiant TMDB du film",
+    });
+    await expect(prepareId).toHaveValue("420");
+    expect(calls).toHaveLength(1);
+    await page
+      .getByRole("button", { name: "Vérifier le film et les réglages" })
+      .click();
+    await expect(
+      page.getByText(
+        "Aucune inscription observée pour cet identifiant. Choisis les réglages.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    expect(calls[1]).toEqual({
+      action: "review",
+      draftId: id,
+      review: "radarr-prepare-addition",
+      query: { source: id, tmdbId: 420 },
+    });
+    const preview = page.getByRole("button", {
+      name: "Prévisualiser les réglages choisis",
+    });
+    await expect(preview).toBeDisabled();
+    await page
+      .getByRole("combobox", { name: "Profil de qualité", exact: true })
+      .selectOption("2");
+    await page
+      .getByRole("combobox", { name: "Dossier racine", exact: true })
+      .selectOption("3");
+    await page
+      .getByRole("combobox", { name: "Disponibilité minimale", exact: true })
+      .selectOption("announced");
+    await page
+      .getByRole("combobox", { name: "Mode d’ajout", exact: true })
+      .selectOption("unmonitored");
+    expect(calls).toHaveLength(2);
+    await preview.click();
+    await expect(
+      page.getByText(/Prévisualisation seulement — aucun ajout/u),
+    ).toBeVisible();
+    expect(calls[2]).toEqual({
+      action: "review",
+      draftId: id,
+      review: "radarr-prepare-addition",
+      query: {
+        source: id,
+        tmdbId: 420,
+        selection: {
+          profileId: 2,
+          folderId: 3,
+          tagIds: [],
+          minimumAvailability: "announced",
+          mode: "unmonitored",
+        },
+      },
+    });
     await term.fill("421");
     await expect(
-      page.getByText("Film nouveau fictif (2025) · TMDB 420", { exact: true }),
+      page
+        .getByRole("list", { name: "Résultats de recherche Radarr" })
+        .getByText("Film nouveau fictif (2025) · TMDB 420", { exact: true }),
     ).toBeHidden();
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(3);
     denied = true;
     await button.click();
     await expect(
       page.getByText(/Lecture active indisponible ou autorisation retirée/u),
     ).toBeVisible();
     await expect(button).toBeDisabled();
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(4);
+    await expect(preview).toBeHidden();
   } finally {
     reader.close();
     child.kill();

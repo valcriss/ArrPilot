@@ -1515,3 +1515,114 @@ test("explicit Radarr metadata lookup is active-admin only, pinned-version GET, 
   expect(await run()).toEqual({ state: "denied" });
   expect(f.paths).toEqual(["/api/v3/system/status"]);
 });
+
+test("consultative Radarr addition reads exact duplicate first, resolves live settings, and stops on revocation", async () => {
+  const f = fixture(),
+    binding = {
+      id: draftId,
+      kind: "radarr" as const,
+      baseUrl,
+      revision: "a".repeat(64),
+    };
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  f.store.readActiveArrKey.mockImplementation(async () => Buffer.from(key));
+  const request = activeArrReviewInput.parse({
+    action: "review",
+    draftId,
+    review: "radarr-prepare-addition",
+    query: {
+      source: draftId,
+      tmdbId: 420,
+      selection: {
+        profileId: 2,
+        folderId: 3,
+        tagIds: [4],
+        minimumAvailability: "announced",
+        mode: "unmonitored",
+      },
+    },
+  });
+  const run = () =>
+    f.activation("admin", f.token.token, "browser", request, f.permission);
+  expect(await run()).toEqual({ state: "denied" });
+  expect(f.paths).toEqual([]);
+  f.store.readAdministratorInstallation.mockResolvedValue({
+    state: "available",
+    report: {
+      database: "verified",
+      administrator: "configured",
+      secondFactor: "confirmed",
+    },
+  });
+  const status = "/api/v3/system/status",
+    registration = "/api/v3/movie?tmdbId=420",
+    lookup = "/api/v3/movie/lookup?term=tmdb%3A420";
+  f.reviewBodies.set(status, { appName: "Radarr", version: "7.0.3.10918" });
+  f.reviewBodies.set(registration, [
+    {
+      id: 7,
+      tmdbId: 420,
+      title: "Existing",
+      hasFile: true,
+      monitored: false,
+      qualityProfileId: 2,
+      path: "/secret",
+    },
+  ]);
+  expect(await run()).toMatchObject({
+    state: "review",
+    result: {
+      state: "existing",
+      movie: { nativeId: 7, tmdbId: 420, fileState: "reported" },
+      authorization: "not-granted",
+    },
+  });
+  expect(f.paths).toEqual([status, registration]);
+  f.paths.length = 0;
+  f.reviewBodies.set(registration, [{ id: 7, tmdbId: 421, title: "Wrong" }]);
+  expect(await run()).toMatchObject({
+    state: "review",
+    result: { state: "unavailable" },
+  });
+  expect(f.paths).toEqual([status, registration]);
+  f.paths.length = 0;
+  f.reviewBodies.set(registration, []);
+  f.reviewBodies.set(lookup, [
+    { tmdbId: 420, id: 0, title: "Future", year: 2031 },
+  ]);
+  f.reviewBodies.set("/api/v3/qualityprofile", [{ id: 2, name: "HD" }]);
+  f.reviewBodies.set("/api/v3/rootfolder", [
+    { id: 3, path: "/private/movies" },
+  ]);
+  f.reviewBodies.set("/api/v3/tag", [{ id: 4, label: "family" }]);
+  const r = await run();
+  expect(r).toMatchObject({
+    state: "review",
+    result: {
+      state: "prepared",
+      authorization: "not-granted",
+      registration: "not-observed",
+      settings: {
+        monitored: false,
+        searchForMovie: false,
+        folder: { id: 3, label: "movies" },
+      },
+    },
+  });
+  expect(JSON.stringify(r)).not.toContain("/private");
+  expect(f.paths).toEqual([
+    status,
+    registration,
+    lookup,
+    "/api/v3/qualityprofile",
+    "/api/v3/rootfolder",
+    "/api/v3/tag",
+  ]);
+  f.paths.length = 0;
+  f.onRead.callback = () => {
+    if (f.paths.at(-1) === registration)
+      f.store.readActiveArrBinding.mockResolvedValue(null);
+  };
+  expect(await run()).toEqual({ state: "denied" });
+  expect(f.paths).toEqual([status, registration]);
+});

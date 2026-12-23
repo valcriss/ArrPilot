@@ -405,9 +405,9 @@ export default {
   privateTargetedSearchConsent:
     "Autoriser le client MCP à lancer une recherche ciblée ou un lot limité à 25 éléments, explicitement confirmé sur une source autorisée. Arr peut ensuite télécharger.",
   privateMediaSearchNote:
-    "Recherche interactive de métadonnées via une source Radarr active. Radarr peut consulter son fournisseur externe ; aucune recherche de release, aucun ajout ni téléchargement.",
+    "Recherche de métadonnées et prévisualisation consultative d’ajout via une source Radarr active. Radarr peut consulter son fournisseur externe ; aucune recherche de release, aucun ajout, aucune autorisation ni téléchargement.",
   privateMediaSearchConsent:
-    "J’autorise la recherche de métadonnées via les sources sélectionnées.",
+    "J’autorise la recherche de métadonnées et les prévisualisations consultatives via les sources sélectionnées.",
   privateSupervisionNote:
     "Cette autorisation distincte donne accès aux agrégats de supervision globale ArrPilot (processus, base et compteurs administratifs), sans secrets ni modification.",
   privateSupervisionConsent:

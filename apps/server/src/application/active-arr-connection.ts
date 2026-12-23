@@ -1,4 +1,8 @@
 import {
+  privateRadarrMoviePreparationInput,
+  privateRadarrMoviePreparationOutput,
+} from "./private-radarr-movie-preparation.js";
+import {
   privateRadarrLookupInput,
   privateRadarrLookupOutput,
 } from "./private-radarr-title-lookup.js";
@@ -275,6 +279,12 @@ export const activeArrReviewInput = z
     z.strictObject({
       action: z.literal("review"),
       draftId,
+      review: z.literal("radarr-prepare-addition"),
+      query: privateRadarrMoviePreparationInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
       review: z.literal("radarr-page"),
       query: privateWebRadarrPageInput,
     }),
@@ -547,6 +557,20 @@ export function createActiveArrConnections(
           ? { state: "review" as const, result: out.data }
           : denied;
       }
+      case "radarr-prepare-addition": {
+        const out = privateRadarrMoviePreparationOutput.safeParse(
+          await activeReader.inspectRadarrMoviePreparation(
+            actor,
+            input.query,
+            scoped,
+          ),
+        );
+        return out.success &&
+          out.data.source === input.draftId &&
+          out.data.tmdbId === input.query.tmdbId
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
       case "radarr-page": {
         const out = privateSingleCataloguePageOutput.safeParse(
           await activeReader.inspectRadarrPage(actor, input.query, scoped),
@@ -789,7 +813,11 @@ export function createActiveArrConnections(
         stillSignedIn: async () => {
           if (!(await permission.stillSignedIn()) || permission.signal.aborted)
             return false;
-          if (input.review !== "releases" && input.review !== "radarr-lookup")
+          if (
+            input.review !== "releases" &&
+            input.review !== "radarr-lookup" &&
+            input.review !== "radarr-prepare-addition"
+          )
             return true;
           const role = await store.readAdministratorInstallation(actor);
           return (

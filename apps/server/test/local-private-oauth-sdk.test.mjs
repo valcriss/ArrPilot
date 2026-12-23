@@ -193,7 +193,11 @@ async function verifyWebConsentAndCatalogue(t, viaProxy, mediaSearch = false) {
         readDestination: catalogue.readPage.readDestination,
         readReleases: catalogue.readPage.readReleases,
         ...(mediaSearch
-          ? { readRadarrLookup: catalogue.readPage.readRadarrLookup }
+          ? {
+              readRadarrLookup: catalogue.readPage.readRadarrLookup,
+              readRadarrMoviePreparation:
+                catalogue.readPage.readRadarrMoviePreparation,
+            }
           : {}),
       },
       edge,
@@ -407,6 +411,53 @@ async function verifyWebConsentAndCatalogue(t, viaProxy, mediaSearch = false) {
       assert.equal(r.countReads().received, 2);
       assert.equal(liveKeyReads.get(radarr), 2);
       assert.equal(liveKeyReads.has(sonarr), false);
+      const prepare = "prepare_movie_addition";
+      assert.ok(
+        (await sdk.listTools()).tools.some(
+          (x) => x.name === prepare && x.annotations?.readOnlyHint === true,
+        ),
+      );
+      const existing = (
+        await sdk.callTool({
+          name: prepare,
+          arguments: { source: radarr, tmdbId: 401 },
+        })
+      ).structuredContent;
+      assert.equal(existing.state, "existing");
+      assert.equal(existing.movie.nativeId, 21);
+      assert.equal(r.countReads().received, 4);
+      const choices = (
+        await sdk.callTool({
+          name: prepare,
+          arguments: { source: radarr, tmdbId: 420 },
+        })
+      ).structuredContent;
+      assert.equal(choices.state, "choose-settings");
+      assert.equal(choices.references.folders[0].label, "radarr-recette");
+      assert.equal(r.countReads().received, 10);
+      const prepared = (
+        await sdk.callTool({
+          name: prepare,
+          arguments: {
+            source: radarr,
+            tmdbId: 420,
+            selection: {
+              profileId: 11,
+              folderId: 31,
+              tagIds: [12],
+              minimumAvailability: "announced",
+              mode: "unmonitored",
+            },
+          },
+        })
+      ).structuredContent;
+      assert.equal(prepared.state, "prepared");
+      assert.equal(prepared.authorization, "not-granted");
+      assert.equal(prepared.settings.monitored, false);
+      assert.equal(prepared.settings.searchForMovie, false);
+      assert.doesNotMatch(JSON.stringify(prepared), /not-exposed|\/demo\//u);
+      assert.equal(r.countReads().received, 16);
+      assert.equal(liveKeyReads.get(radarr), 16);
       fixtures.get(radarr).revision = "r2";
       await assert.rejects(
         sdk.callTool({
@@ -415,7 +466,7 @@ async function verifyWebConsentAndCatalogue(t, viaProxy, mediaSearch = false) {
         }),
         /401|unauthorized|invalid token/iu,
       );
-      assert.equal(r.countReads().received, 2);
+      assert.equal(r.countReads().received, 16);
       await sdk.close();
       return;
     }

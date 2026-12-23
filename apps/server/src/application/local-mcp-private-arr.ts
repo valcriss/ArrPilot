@@ -1,4 +1,8 @@
 import {
+  privateRadarrMoviePreparationInput,
+  privateRadarrMoviePreparationOutput,
+} from "./private-radarr-movie-preparation.js";
+import {
   privateRadarrLookupInput,
   privateRadarrLookupOutput,
 } from "./private-radarr-title-lookup.js";
@@ -1268,6 +1272,57 @@ export function createLocalMcpApprovedCataloguePage(
       },
     );
   }
+  async function readRadarrMoviePreparation(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateRadarrMoviePreparationInput.safeParse(input);
+    const mediaSearchAuthorized = options.mediaSearchAuthorized;
+    if (
+      !query.success ||
+      !mediaSearchAuthorized ||
+      auth.scopes.length !== 2 ||
+      !auth.scopes.includes("library:read") ||
+      !auth.scopes.includes("media:search")
+    )
+      return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          const stillSignedIn = async () => {
+            if (!(await permission.stillSignedIn()) || signal.aborted)
+              return false;
+            return (await mediaSearchAuthorized(actor)) && !signal.aborted;
+          };
+          if (!(await stillSignedIn())) return null;
+          const result = await inspect.inspectRadarrMoviePreparation(
+            actor,
+            query.data,
+            {
+              signal,
+              stillSignedIn,
+              selectionScope: scopeFor(auth),
+            },
+          );
+          if (!(await stillSignedIn())) return null;
+          const output = privateRadarrMoviePreparationOutput.safeParse(result);
+          return output.success &&
+            output.data.source === query.data.source &&
+            output.data.tmdbId === query.data.tmdbId
+            ? output.data
+            : null;
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
   async function readDestination(
     auth: AuthInfo,
     input: unknown,
@@ -1316,6 +1371,7 @@ export function createLocalMcpApprovedCataloguePage(
     readMediaEvidence,
     readReleases,
     readRadarrLookup,
+    readRadarrMoviePreparation,
     readQueuePair,
   });
 }

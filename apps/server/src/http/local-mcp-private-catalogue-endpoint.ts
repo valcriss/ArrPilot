@@ -1,4 +1,8 @@
 import {
+  privateRadarrMoviePreparationInput,
+  privateRadarrMoviePreparationOutput,
+} from "../application/private-radarr-movie-preparation.js";
+import {
   privateRadarrLookupInput,
   privateRadarrLookupOutput,
 } from "../application/private-radarr-title-lookup.js";
@@ -288,6 +292,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readMediaEvidence?: ReadMediaEvidence;
   readReleases?: ReadReleases;
   readRadarrLookup?: PrivateCatalogue["readRadarrLookup"];
+  readRadarrMoviePreparation?: PrivateCatalogue["readRadarrMoviePreparation"];
   readQueuePair?: ReadQueuePair;
   readPersonalPreference?: ReturnType<
     typeof createLocalMcpPersonalPreferenceReader
@@ -1915,6 +1920,62 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                   {
                     type: "text",
                     text: "Metadata lookup not authorized or unavailable.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(checked.data) }],
+              structuredContent: checked.data,
+            };
+          },
+        );
+      const preparation = options.readRadarrMoviePreparation;
+      if (
+        preparation &&
+        lookup &&
+        authInfo?.scopes.length === 2 &&
+        authInfo.scopes.includes("media:search") &&
+        authInfo.scopes.includes("library:read")
+      )
+        server.registerTool(
+          "prepare_movie_addition",
+          {
+            description:
+              "Consultative Radarr addition preview for one selected exact TMDB identity. No approval or write. First reads exact native registration and returns an existing film unchanged. If not observed it queries metadata via Radarr and reads current profile, folder and tag IDs. Radarr may contact its metadata provider; use on explicit user request. Omit selection to see available references; supply all settings explicitly (profileId, folderId, tagIds, minimumAvailability, mode) to preview. Monitored modes may result in future automatic searches; unmonitored avoids them. No download, no mutation, no persistent action receipt. Preparation is not authorization to add. Requires explicit media:search consent.",
+            inputSchema: privateRadarrMoviePreparationInput,
+            outputSchema: privateRadarrMoviePreparationOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(25000),
+              ctx.mcpReq.signal,
+            ]);
+            let output: unknown = null;
+            try {
+              if (!signal.aborted)
+                output = await preparation(authInfo, input, signal);
+            } catch {
+              /* redacted */
+            }
+            const checked =
+              privateRadarrMoviePreparationOutput.safeParse(output);
+            if (
+              !checked.success ||
+              checked.data.source !== input.source ||
+              checked.data.tmdbId !== input.tmdbId ||
+              signal.aborted
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Movie preparation not authorized or unavailable.",
                   },
                 ],
               };

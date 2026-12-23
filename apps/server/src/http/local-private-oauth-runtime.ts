@@ -88,6 +88,9 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readMediaEvidence?: NonNullable<Endpoint["readMediaEvidence"]>;
   readReleases?: NonNullable<Endpoint["readReleases"]>;
   readRadarrLookup?: NonNullable<Endpoint["readRadarrLookup"]>;
+  readRadarrMoviePreparation?: NonNullable<
+    Endpoint["readRadarrMoviePreparation"]
+  >;
   readQueuePair?: NonNullable<Endpoint["readQueuePair"]>;
   readPersonalPreference?: NonNullable<Endpoint["readPersonalPreference"]>;
   writePersonalPreference?: NonNullable<Endpoint["writePersonalPreference"]>;
@@ -124,6 +127,7 @@ export async function startLocalPrivateOAuthRuntime(
   if (
     proxy &&
     (options.readRadarrLookup ||
+      options.readRadarrMoviePreparation ||
       options.readSystemHealth ||
       options.readMcpStatistics ||
       options.recordToolObservation ||
@@ -139,6 +143,8 @@ export async function startLocalPrivateOAuthRuntime(
   const enableTargetedSearch = options.executeTargetedSearch !== undefined;
   const enableSupervision = options.readSystemHealth !== undefined;
   const enableMediaSearch = options.readRadarrLookup !== undefined;
+  if (options.readRadarrMoviePreparation && !enableMediaSearch)
+    throw Error("Movie preparation requires separate media search scope");
   if (options.readMcpStatistics && !enableSupervision)
     throw Error("MCP statistics require separate supervision scope");
   const edgeOrigin = proxy?.origin;
@@ -292,6 +298,12 @@ export async function startLocalPrivateOAuthRuntime(
             ...capabilities,
             ...(options.readRadarrLookup
               ? { readRadarrLookup: options.readRadarrLookup }
+              : {}),
+            ...(options.readRadarrMoviePreparation
+              ? {
+                  readRadarrMoviePreparation:
+                    options.readRadarrMoviePreparation,
+                }
               : {}),
             ...(options.readMcpStatistics
               ? { readMcpStatistics: options.readMcpStatistics }

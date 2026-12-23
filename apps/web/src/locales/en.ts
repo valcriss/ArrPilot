@@ -396,9 +396,9 @@ export default {
   privateTargetedSearchConsent:
     "Allow the MCP client to launch an explicitly confirmed targeted search or batch of up to 25 items on an approved source. Arr may then download.",
   privateMediaSearchNote:
-    "Interactive metadata lookup through an active Radarr source. Radarr may consult its external provider; no release search, addition or download.",
+    "Interactive metadata lookup and consultative movie-addition preview through an active Radarr source. Radarr may consult its external provider; no release search, addition, authorization or download.",
   privateMediaSearchConsent:
-    "I authorize metadata lookup through the selected sources.",
+    "I authorize metadata lookup and consultative movie previews through the selected sources.",
   privateSupervisionNote:
     "This separate grant allows reading ArrPilot-wide supervision aggregates (process, database and administrative counters), without secrets or changes.",
   privateSupervisionConsent: "Authorize read-only ArrPilot-wide supervision",

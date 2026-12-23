@@ -158,6 +158,8 @@ export async function startLocalPrivateMcpTrial(
       ...(activeSources
         ? {
             readRadarrLookup: catalogue.readPage.readRadarrLookup,
+            readRadarrMoviePreparation:
+              catalogue.readPage.readRadarrMoviePreparation,
             readPersonalPreference: createLocalMcpPersonalPreferenceReader(
               inspection,
               {

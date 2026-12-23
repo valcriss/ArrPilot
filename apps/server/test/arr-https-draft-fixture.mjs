@@ -94,6 +94,19 @@ export async function startArrHttpsDraftFixture(
             version: changedVersion ? "0.0.0.1" : version,
           };
           break;
+        case basePath + "/api/v3/movie?tmdbId=420":
+        case basePath + "/api/v3/movie?tmdbId=401":
+          if (kind !== "radarr" || !metadataLookup)
+            return res.writeHead(404, headers).end();
+          payload = rows.filter(
+            (row) => row.tmdbId === Number(req.url.split("=")[1]),
+          );
+          break;
+        case basePath + "/api/v3/tag":
+          if (kind !== "radarr" || !metadataLookup)
+            return res.writeHead(404, headers).end();
+          payload = [{ id: 12, label: "famille" }];
+          break;
         case basePath + "/api/v3/movie/lookup?term=tmdb%3A420":
           if (kind !== "radarr" || !metadataLookup)
             return res.writeHead(404, headers).end();

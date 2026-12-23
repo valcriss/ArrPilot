@@ -605,6 +605,37 @@ injecté et un véritable serveur HTTPS isolé avec PKCE et SDK, sans appeler
 le fournisseur externe ou une instance personnelle. La recette positive
 native externe est encore à qualifier.
 
+### Préparation consultative d’un ajout Radarr
+
+Un résultat de recherche peut être sélectionné dans le Web via « Préparer
+l’ajout de ce film », puis « Vérifier le film et les réglages ». Le MCP local
+expose `prepare_movie_addition` sous **le même consentement explicite**
+`library:read media:search`, avec `{source, tmdbId}`. L’opération vérifie le
+statut et la version Radarr de référence, puis le GET exact
+`/api/v3/movie?tmdbId=<id>` (contrat [MovieController](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Movies/MovieController.cs)). Une copie existante
+est retournée sans autre appel, avec les données déclarées par Radarr ;
+plusieurs copies dans la même réponse ou une identité différente rendent
+l’observation indisponible. Aucune présomption de présence physique.
+
+En l’absence observée d’une copie, le GET de métadonnée est limité au TMDB
+choisi. Une exclusion ou une identité contradictoire arrête le parcours.
+Les GET `qualityprofile`, `rootfolder` et `tag` récupèrent les références
+courantes, sans rendre les chemins racine : uniquement ID, libellé et
+comparaison exacte. Le choix reste explicite. Pour prévisualiser, fournir
+`selection: {profileId, folderId, tagIds, minimumAvailability, mode}`.
+Disponibilité : `announced`, `inCinemas` ou `released` (pas une garantie de
+release). Modes : `automatic-search`, `manual-later`, `monitor-only`,
+`unmonitored`. Les trois premiers surveillent le film, seul le premier
+sélectionne une recherche initiale. Un film surveillé peut faire l’objet
+de recherches automatiques futures même sans recherche initiale. Les
+références sont vérifiées de nouveau au clic ; les choix obsolètes ne sont
+pas remplacés. Aucune écriture, aucun jeton de confirmation, aucun droit
+d’ajout, aucun téléchargement. `authorization: "not-granted"` est constant
+pour une prévisualisation. La revocation de la source/session arrête
+immédiatement les lectures ; délai total borné à 25 s. L’ajout effectif,
+les collections, le groupe multi-film et les autres instances restent à
+qualifier séparément.
+
 ### Aperçu des saisons Sonarr
 
 Dans la fiche d’une série, le filtre **Disponibilité des épisodes**

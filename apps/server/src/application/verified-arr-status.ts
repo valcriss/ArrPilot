@@ -1,4 +1,10 @@
 import {
+  privateRadarrMoviePreparationInput,
+  projectRadarrMoviePreparation,
+  readExactRadarrRegistration,
+  readRadarrPreparationReferences,
+} from "./private-radarr-movie-preparation.js";
+import {
   privateRadarrLookupInput,
   privateRadarrLookupPath,
   projectPrivateRadarrLookup,
@@ -219,6 +225,8 @@ type ArrReadPath =
   | "/api/v3/rootfolder"
   | "/api/v3/series"
   | "/api/v3/movie"
+  | `/api/v3/movie?tmdbId=${number}`
+  | "/api/v3/tag"
   | `/api/v3/movie/lookup?${string}`
   | `/api/v3/episode?seriesId=${number}`
   | `/api/v3/episode?seriesId=${number}&includeEpisodeFile=true`
@@ -247,6 +255,8 @@ function createVerifiedRead<T>(
   ) => Promise<T>,
 ) {
   const metadataLookup = endpoint.startsWith("/api/v3/movie/lookup?");
+  const moviePreparation =
+    endpoint.startsWith("/api/v3/movie?tmdbId=") || endpoint === "/api/v3/tag";
   const releaseSearch =
     /^\/api\/v3\/release\?(?:movieId|episodeId)=[1-9][0-9]{0,9}$/u.test(
       endpoint,
@@ -270,11 +280,15 @@ function createVerifiedRead<T>(
     try {
       signal.throwIfAborted();
       if (
-        (releaseSearch || metadataLookup || endpoint === "/api/v3/update") &&
+        (releaseSearch ||
+          metadataLookup ||
+          moviePreparation ||
+          endpoint === "/api/v3/update") &&
         !permission
       )
         return { state: "read-denied" };
-      if (metadataLookup && kind !== "Radarr") return { state: "read-denied" };
+      if ((metadataLookup || moviePreparation) && kind !== "Radarr")
+        return { state: "read-denied" };
       if (
         streamMovies &&
         (!permission || kind !== "Radarr" || endpoint !== "/api/v3/movie")
@@ -970,6 +984,102 @@ export function createVerifiedPrivateRadarrLookupReader(options: Options) {
       maxPrivateRadarrLookupBytes,
     )(input, permit);
     return result.state === "lookup-result" ? result.result : null;
+  };
+}
+/** Exact, consultative new-movie preparation. Get current registration before
+ * provider or reference reads; every GET uses the same revocable binding. */
+export function createVerifiedRadarrMoviePreparationReader(options: Options) {
+  return async (input: Input, permit: ReadAdmission, raw: unknown) => {
+    const parsed = privateRadarrMoviePreparationInput.safeParse(raw);
+    if (
+      !permit ||
+      !parsed.success ||
+      input.kind !== "Radarr" ||
+      parsed.data.source !== input.instanceId
+    )
+      return null;
+    const request = parsed.data;
+    const base = { source: request.source, tmdbId: request.tmdbId };
+    const status = await createVerifiedArrStatus(options)(input, permit);
+    if (status.state !== "reachable")
+      return { state: "unavailable" as const, ...base };
+    if (status.version !== privateRadarrLookupVersion)
+      return { state: "incompatible" as const, ...base };
+    const registrationResult = await createVerifiedRead(
+      options,
+      `/api/v3/movie?tmdbId=${request.tmdbId}`,
+      (_k, body) => ({
+        state: "movie-registration" as const,
+        result: readExactRadarrRegistration(request.tmdbId, body),
+      }),
+      256 * 1024,
+    )(input, permit);
+    if (
+      registrationResult.state !== "movie-registration" ||
+      registrationResult.result === null
+    )
+      return { state: "unavailable" as const, ...base };
+    const registration = registrationResult.result;
+    if (registration.state === "existing")
+      return projectRadarrMoviePreparation(request, registration, null, null);
+    const lookupRequest = {
+      source: request.source,
+      query: { mode: "tmdb" as const, id: request.tmdbId },
+    };
+    const lookupPath = privateRadarrLookupPath(lookupRequest);
+    if (!lookupPath || !(await permit.canContinue())) return null;
+    const meta = await createVerifiedRead(
+      { ...options, timeoutMs: privateRadarrLookupTimeoutMs },
+      lookupPath,
+      (_k, body) => ({
+        state: "lookup-result" as const,
+        result: projectPrivateRadarrLookup(lookupRequest, body),
+      }),
+      maxPrivateRadarrLookupBytes,
+    )(input, permit);
+    if (meta.state !== "lookup-result")
+      return { state: "unavailable" as const, ...base };
+    const preview = projectRadarrMoviePreparation(
+      request,
+      registration,
+      meta.result,
+      { profiles: [], folders: [], tags: [] },
+    );
+    if (
+      preview === null ||
+      !(
+        preview.state === "choose-settings" ||
+        preview.state === "settings-unavailable"
+      )
+    )
+      return preview;
+    const readBytes = (path: ArrReadPath, limit: number) =>
+      createVerifiedRead(
+        options,
+        path,
+        (_k, body) => ({ state: "reference-bytes" as const, body }),
+        limit,
+      )(input, permit);
+    const profiles = await readBytes("/api/v3/qualityprofile", 256 * 1024);
+    if (profiles.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const folders = await readBytes("/api/v3/rootfolder", maxArrStatusBytes);
+    if (folders.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const tags = await readBytes("/api/v3/tag", 128 * 1024);
+    if (tags.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const refs = readRadarrPreparationReferences(
+      profiles.body,
+      folders.body,
+      tags.body,
+    );
+    return projectRadarrMoviePreparation(
+      request,
+      registration,
+      meta.result,
+      refs,
+    );
   };
 }
 /** Only the explicit interactive Arr GET has the longer search budget. */

@@ -1207,6 +1207,31 @@ test("metadata lookup tool is hidden for existing library tokens and advertises 
       truncated: false,
       presence: "not-checked",
     });
+  const prepare = vi
+    .fn<
+      NonNullable<
+        Parameters<
+          typeof createLocalMcpPrivateCatalogueEndpoint
+        >[0]["readRadarrMoviePreparation"]
+      >
+    >()
+    .mockResolvedValue({
+      state: "existing",
+      source,
+      tmdbId: 420,
+      movie: {
+        nativeId: 5,
+        tmdbId: 420,
+        title: "Existing",
+        year: 2025,
+        monitored: false,
+        profileId: 2,
+        fileState: "none",
+        quality: null,
+      },
+      registration: "observed",
+      authorization: "not-granted",
+    });
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
     resourceOrigin: origin,
     issuer,
@@ -1222,6 +1247,7 @@ test("metadata lookup tool is hidden for existing library tokens and advertises 
     },
     readPage: async () => null,
     readRadarrLookup: lookup,
+    readRadarrMoviePreparation: prepare,
   });
   async function post(method: string, params?: unknown) {
     const res = await endpoint.fetch(
@@ -1260,6 +1286,21 @@ test("metadata lookup tool is hidden for existing library tokens and advertises 
       await post("tools/call", { name: tool, arguments: args }),
     ).not.toHaveProperty("result.structuredContent");
     expect(lookup).not.toHaveBeenCalled();
+    const preparation = "prepare_movie_addition";
+    expect(await post("tools/list")).not.toMatchObject({
+      result: {
+        tools: expect.arrayContaining([
+          expect.objectContaining({ name: preparation }),
+        ]),
+      },
+    });
+    expect(
+      await post("tools/call", {
+        name: preparation,
+        arguments: { source, tmdbId: 420 },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(prepare).not.toHaveBeenCalled();
     granted = true;
     expect(await post("tools/list")).toMatchObject({
       result: {
@@ -1292,6 +1333,41 @@ test("metadata lookup tool is hidden for existing library tokens and advertises 
       arguments: { ...args, write: true },
     });
     expect(lookup).toHaveBeenCalledTimes(1);
+    expect(await post("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining([
+          expect.objectContaining({
+            name: preparation,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          }),
+        ]),
+      },
+    });
+    expect(
+      await post("tools/call", {
+        name: preparation,
+        arguments: { source, tmdbId: 420 },
+      }),
+    ).toMatchObject({
+      result: {
+        structuredContent: {
+          state: "existing",
+          source,
+          tmdbId: 420,
+          authorization: "not-granted",
+        },
+      },
+    });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    await post("tools/call", {
+      name: preparation,
+      arguments: { source, tmdbId: 420, approve: true },
+    });
+    expect(prepare).toHaveBeenCalledTimes(1);
   } finally {
     await endpoint.close();
   }
