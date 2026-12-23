@@ -790,11 +790,9 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await queuePanel
       .getByRole("button", { name: "Voir l’historique de ce transfert" })
       .click();
-    const linkedHistory = movieRow
-      .locator("details")
-      .filter({
-        has: page.getByText("Historique des téléchargements", { exact: true }),
-      });
+    const linkedHistory = movieRow.locator("details").filter({
+      has: page.getByText("Historique des téléchargements", { exact: true }),
+    });
     await expect(
       linkedHistory.getByText(
         "Même transfert déclaré (file, entrée n°3). Ni état final ni fichier prouvé.",
