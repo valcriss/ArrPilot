@@ -5343,8 +5343,10 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await page.getByRole("button", { name: "Continuer" }).click();
     const id = "arr-00000000-0000-0000-0000-000000000001";
     let active = false,
-      writeEnabled = false;
+      writeEnabled = false,
+      batchMode = false;
     const planRef = "cbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1c";
+    const batchRef = "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1c";
     const selectedTarget = {
       kind: "episode",
       seriesId: 2,
@@ -5352,6 +5354,7 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       seasonNumber: 1,
       episodeNumber: 3,
     };
+    const secondTarget = { ...selectedTarget, episodeId: 4, episodeNumber: 4 };
     const actions = [];
     await page.route("**/api/v1/demo/instance-drafts", async (route) => {
       const response = await route.fetch();
@@ -5420,6 +5423,40 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                 operationId: input.operationId,
                 reconciliation: { status: "completed" },
               },
+            },
+          });
+        }
+        if (input.action === "targeted-batch-execute") {
+          expect(batchMode && writeEnabled).toBe(true);
+          expect(input.query).toEqual({
+            source: id,
+            mode: "missing",
+            monitored: true,
+            page: 1,
+            triage: true,
+            selection: [selectedTarget, secondTarget],
+            targetedSearch: { stage: "confirm", preparationRef: batchRef },
+          });
+          return route.fulfill({
+            json: {
+              state: "batch-result",
+              source: id,
+              batchRef,
+              transfer: "not-checked",
+              file: "not-checked",
+              entries: [
+                {
+                  target: selectedTarget,
+                  operationId: "11111111-1111-4111-8111-111111111111",
+                  outcome: "accepted",
+                  nativeCommandId: 72,
+                },
+                {
+                  target: secondTarget,
+                  operationId: "22222222-2222-4222-8222-222222222222",
+                  outcome: "not-attempted",
+                },
+              ],
             },
           });
         }
@@ -5567,6 +5604,9 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
       if (q.review === "wanted") {
         const planning = !!q.query.targetedSearch;
+        const fixtureTargets = batchMode
+          ? [selectedTarget, secondTarget]
+          : [selectedTarget];
         expect(q.query).toEqual({
           source: id,
           mode: "missing",
@@ -5575,150 +5615,181 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
           ...(planning
             ? {
                 triage: true,
-                selection: [selectedTarget],
+                selection: fixtureTargets,
                 targetedSearch: q.query.targetedSearch,
               }
             : {}),
         });
         if (planning) expect(writeEnabled).toBe(true);
-        return route.fulfill({
-          json: {
-            state: "observed",
-            kind: "sonarr",
-            mode: "missing",
-            monitored: true,
-            page: 1,
-            totalRecords: 1,
-            nextPage: null,
-            beyondPageLimit: false,
-            observedAt: "2026-12-23T00:00:00Z",
-            transferEvidence: planning
-              ? "first-queue-page-checked"
-              : "not-checked",
-            ...(planning
-              ? {
-                  triage: {
-                    scope: "wanted-page-and-first-queue-page",
-                    queueObservedAt: "2026-12-23T00:00:01Z",
-                    queueTotalRecords: 0,
-                    queueRowsObserved: 0,
-                    rows: [
-                      {
-                        nativeId: 3,
-                        eligibility: "eligible-metadata",
-                        queueRelation: "not-observed-first-page",
-                        daysSinceAir: 1,
-                      },
-                    ],
-                    eligibilityCounts: {
-                      unmonitored: 0,
-                      "quality-upgrade": 0,
-                      special: 0,
-                      future: 0,
-                      "not-available": 0,
-                      unknown: 0,
-                      "eligible-metadata": 1,
+        const json = {
+          state: "observed",
+          kind: "sonarr",
+          mode: "missing",
+          monitored: true,
+          page: 1,
+          totalRecords: 1,
+          nextPage: null,
+          beyondPageLimit: false,
+          observedAt: "2026-12-23T00:00:00Z",
+          transferEvidence: planning
+            ? "first-queue-page-checked"
+            : "not-checked",
+          ...(planning
+            ? {
+                triage: {
+                  scope: "wanted-page-and-first-queue-page",
+                  queueObservedAt: "2026-12-23T00:00:01Z",
+                  queueTotalRecords: 0,
+                  queueRowsObserved: 0,
+                  rows: [
+                    {
+                      nativeId: 3,
+                      eligibility: "eligible-metadata",
+                      queueRelation: "not-observed-first-page",
+                      daysSinceAir: 1,
                     },
-                    queueCounts: {
-                      "reported-exact": 0,
-                      "reported-series-only": 0,
-                      "not-observed-first-page": 1,
-                      unavailable: 0,
-                    },
+                  ],
+                  eligibilityCounts: {
+                    unmonitored: 0,
+                    "quality-upgrade": 0,
+                    special: 0,
+                    future: 0,
+                    "not-available": 0,
+                    unknown: 0,
+                    "eligible-metadata": 1,
                   },
-                  selectionPreview: {
-                    scope: "explicit-selection-on-current-wanted-page",
-                    execution: "not-authorized",
-                    items: [
-                      {
-                        state: "reviewed",
-                        target: selectedTarget,
-                        eligibility: "eligible-metadata",
-                        queueRelation: "not-observed-first-page",
-                        declaredFile: "absent",
-                      },
-                    ],
+                  queueCounts: {
+                    "reported-exact": 0,
+                    "reported-series-only": 0,
+                    "not-observed-first-page": 1,
+                    unavailable: 0,
                   },
-                  targetedSearchPlan: {
-                    scope: "explicit-targeted-search-review",
-                    operation: "targeted-search",
-                    nativeCommand: "EpisodeSearch",
-                    queueCoverage: "complete-identities",
-                    items: [
-                      {
-                        target: selectedTarget,
-                        qualityProfileId: 9,
-                        lastSearchAt: null,
-                        localConflict: "none-observed",
-                        personalExclusion: "none",
-                        reasons: [],
-                      },
-                    ],
-                    execution: "not-authorized",
-                    globalConflicts: "not-checked",
-                    personalExclusions: "owner-observed",
-                    state:
-                      q.query.targetedSearch.stage === "prepare"
-                        ? "prepared"
-                        : "confirmed-preview",
-                    preparationRef: planRef,
-                    expiresAt: new Date(Date.now() + 300000).toISOString(),
-                  },
-                }
-              : {}),
-            diskEvidence: "not-checked",
-            actionability: "not-established",
-            personalPreferences: {
-              state: "observed",
-              entries: [
-                {
-                  target: {
-                    kind: "episode",
-                    seriesId: 2,
-                    episodeId: 3,
-                    seasonNumber: 1,
-                    episodeNumber: 3,
-                  },
-                  priority: "normal",
-                  exclusion: "none",
-                  effectiveExclusion: "none",
-                  expired: false,
                 },
-              ],
-            },
-            rows: [
+                selectionPreview: {
+                  scope: "explicit-selection-on-current-wanted-page",
+                  execution: "not-authorized",
+                  items: [
+                    {
+                      state: "reviewed",
+                      target: selectedTarget,
+                      eligibility: "eligible-metadata",
+                      queueRelation: "not-observed-first-page",
+                      declaredFile: "absent",
+                    },
+                  ],
+                },
+                targetedSearchPlan: {
+                  scope: "explicit-targeted-search-review",
+                  operation: "targeted-search",
+                  nativeCommand: "EpisodeSearch",
+                  queueCoverage: "complete-identities",
+                  items: [
+                    {
+                      target: selectedTarget,
+                      qualityProfileId: 9,
+                      lastSearchAt: null,
+                      localConflict: "none-observed",
+                      personalExclusion: "none",
+                      reasons: [],
+                    },
+                  ],
+                  execution: "not-authorized",
+                  globalConflicts: "not-checked",
+                  personalExclusions: "owner-observed",
+                  state:
+                    q.query.targetedSearch.stage === "prepare"
+                      ? "prepared"
+                      : "confirmed-preview",
+                  preparationRef: planRef,
+                  expiresAt: new Date(Date.now() + 300000).toISOString(),
+                },
+              }
+            : {}),
+          diskEvidence: "not-checked",
+          actionability: "not-established",
+          personalPreferences: {
+            state: "observed",
+            entries: [
               {
-                media: {
+                target: {
                   kind: "episode",
                   seriesId: 2,
                   episodeId: 3,
-                  seriesTitle: "Série de recette",
-                  episodeTitle: "Épisode actif",
                   seasonNumber: 1,
                   episodeNumber: 3,
-                  episodeMonitored: true,
-                  seriesMonitored: true,
-                  airAt: "2026-12-22T00:00:00Z",
-                  airing: "aired",
-                  qualityProfileId: 9,
                 },
-                monitored: true,
-                declaredFile: "absent",
-                evidence: "native-missing",
-                lastSearchAt: null,
+                priority: "normal",
+                exclusion: "none",
+                effectiveExclusion: "none",
+                expired: false,
               },
             ],
-            summary: {
-              scope: "current-page-only",
-              entries: 1,
-              monitored: 1,
-              unmonitored: 0,
-              futureEpisodes: 0,
-              specials: 0,
-              availabilityUnknown: 0,
-            },
           },
-        });
+          rows: [
+            {
+              media: {
+                kind: "episode",
+                seriesId: 2,
+                episodeId: 3,
+                seriesTitle: "Série de recette",
+                episodeTitle: "Épisode actif",
+                seasonNumber: 1,
+                episodeNumber: 3,
+                episodeMonitored: true,
+                seriesMonitored: true,
+                airAt: "2026-12-22T00:00:00Z",
+                airing: "aired",
+                qualityProfileId: 9,
+              },
+              monitored: true,
+              declaredFile: "absent",
+              evidence: "native-missing",
+              lastSearchAt: null,
+            },
+          ],
+          summary: {
+            scope: "current-page-only",
+            entries: 1,
+            monitored: 1,
+            unmonitored: 0,
+            futureEpisodes: 0,
+            specials: 0,
+            availabilityUnknown: 0,
+          },
+        };
+        if (batchMode) {
+          json.totalRecords = 2;
+          json.summary.entries = json.summary.monitored = 2;
+          const row = json.rows[0];
+          json.rows.push({
+            ...row,
+            media: {
+              ...row.media,
+              episodeId: 4,
+              episodeNumber: 4,
+              episodeTitle: "Épisode suivant",
+            },
+          });
+          json.personalPreferences.entries.push({
+            ...json.personalPreferences.entries[0],
+            target: secondTarget,
+          });
+          if (planning) {
+            json.triage.rows.push({ ...json.triage.rows[0], nativeId: 4 });
+            json.triage.eligibilityCounts["eligible-metadata"] = 2;
+            json.triage.queueCounts["not-observed-first-page"] = 2;
+            json.selectionPreview.items.push({
+              ...json.selectionPreview.items[0],
+              target: secondTarget,
+            });
+            json.targetedSearchPlan.items.push({
+              ...json.targetedSearchPlan.items[0],
+              target: secondTarget,
+            });
+            json.targetedSearchPlan.preparationRef = batchRef;
+          }
+        }
+        return route.fulfill({ json });
       }
       if (q.review === "quality") {
         expect(q.query).toEqual({
@@ -6084,6 +6155,47 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     expect(actions.filter((a) => a === "targeted-search-execute")).toHaveLength(
       1,
     );
+    batchMode = true;
+    await dispatchPanel
+      .getByRole("checkbox", {
+        name: "Analyser aussi la première page de la file",
+      })
+      .uncheck();
+    await dispatchPanel.getByRole("button", { name: "Lire la liste" }).click();
+    await dispatchPanel
+      .getByRole("checkbox", { name: /Sélectionner Série de recette S1 E3/u })
+      .check();
+    await dispatchPanel
+      .getByRole("checkbox", { name: /Sélectionner Série de recette S1 E4/u })
+      .check();
+    await dispatchPanel
+      .getByRole("button", {
+        name: "Préparer une recherche ciblée (sans lancement)",
+      })
+      .click();
+    const batchLaunch = dispatchPanel.getByRole("button", {
+      name: "Lancer la recherche groupée (2 éléments)",
+    });
+    await expect(batchLaunch).toHaveCount(0);
+    await dispatchPanel
+      .getByRole("button", {
+        name: "Confirmer cette préparation (sans lancer)",
+      })
+      .click();
+    await expect(batchLaunch).toBeVisible();
+    expect(actions).not.toContain("targeted-batch-execute");
+    await batchLaunch.click();
+    await expect(
+      dispatchPanel.getByText(
+        /Lot terminé ou arrêté.*Aucun téléchargement ni fichier confirmé/u,
+      ),
+    ).toBeVisible();
+    await expect(
+      dispatchPanel.getByText("Épisode n°4 · Non tentée", { exact: true }),
+    ).toBeVisible();
+    expect(actions.filter((a) => a === "targeted-batch-execute")).toHaveLength(
+      1,
+    );
     await page
       .getByRole("button", {
         name: "Retirer l’autorisation des recherches ciblées",
@@ -6115,6 +6227,7 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "command-status",
       "command-reconcile",
       "targeted-search-execute",
+      "targeted-batch-execute",
       "targeted-access-prepare",
       "targeted-access-confirm",
       "disable",

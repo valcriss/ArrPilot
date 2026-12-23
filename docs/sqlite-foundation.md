@@ -353,3 +353,14 @@ No real Sonarr/Radarr command is issued, and the fixture is not a production
 transport. Native command execution, live source configuration, permission
 reconciliation and a user-facing historical command view remain separate
 work.
+
+### Manual batch provenance
+
+For grouped targeted searches, each admitted singleton intent can retain
+an exact confirmed batch reference, position and bounded group size. The
+owner/source/reference/position key is unique; replays cannot substitute
+another target or rewrite group metadata. The journal filters by that
+reference without exposing other owners or inventing unattempted items.
+Group dispatch is ordered and bounded, with no automatic resume or retry
+of uncertain commands. Native acceptance remains distinct from transfer
+or file evidence.

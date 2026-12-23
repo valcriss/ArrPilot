@@ -276,6 +276,9 @@ model ArrCommandIntent {
   reconciledQueuedAtMs BigInt?           @map("reconciled_queued_at_ms")
   reconciledObservedAtMs BigInt?         @map("reconciled_observed_at_ms")
   reconciledAtMs       BigInt?           @map("reconciled_at_ms")
+  batchRef             String?           @map("batch_ref")
+  batchPosition        Int?              @map("batch_position")
+  batchSize            Int?              @map("batch_size")
   creator              UserAccount?      @relation(fields: [creatorId], references: [id], onDelete: SetNull, onUpdate: Restrict)
   instance             ArrInstance?      @relation(fields: [instanceId], references: [id], onDelete: SetNull, onUpdate: Restrict)
   events               ArrCommandEvent[]

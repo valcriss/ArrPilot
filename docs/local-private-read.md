@@ -965,7 +965,7 @@ télécharger selon ses propres profils et réglages ; ArrPilot ne change ni
 surveillance, ni qualité, ni fichier, et ne sélectionne aucune release.
 L'acceptation n'est pas une preuve de téléchargement ou de présence du fichier.
 En cas de réponse ambiguë, consulter le journal ; aucun renvoi automatique.
-L'exécution groupée et planifiée restent hors de ce parcours.
+L'exécution groupée et la planification sont des parcours distincts.
 
 Pour un client MCP local sur sources actives, demander explicitement le scope
 `downloads:write library:read preferences:read releases:search`. Il exige
@@ -996,4 +996,49 @@ separate consent and an already write-approved source. The tool
 `execute_local_arr_targeted_search` requires the confirmed plan, exact
 single-item selection and affirmative `confirmedByUser: true`. Revocation
 invalidates existing grants and cancels unsent reservations. No generic
-write access, batch execution, scheduled search or release grab is enabled.
+write access, scheduled search or release grab is enabled by this singleton action.
+
+### Lancer un lot explicite de manquants
+
+Choisir de 2 à 25 identités exactes sur la même page et la même source,
+préparer puis confirmer le plan, et enfin demander explicitement **Lancer
+la recherche groupée**. La source doit avoir le droit dédié. Chaque élément
+est relu séparément, puis réservé et admis dans le journal sous la même
+activation et autorisation avant l'unique commande native. Les profils,
+la surveillance, les fichiers et les releases ne sont jamais modifiés.
+Le délai de requête est borné : chaque résultat individuel indique
+acceptation, rejet, saut, non-envoi, résultat incertain ou non tenté.
+Toute incertitude, expiration ou révocation arrête le reste du lot. Les
+éléments non tentés ne sont jamais relancés automatiquement.
+
+Dans le MCP local sur sources actives avec le scope séparé de recherche
+ciblée, utiliser `execute_local_arr_targeted_search_batch` avec le plan
+confirmé exact et `confirmedByUser: true`. La référence du plan est celle
+du lot. Chaque tentative durable porte la référence, la position et la
+taille du lot. En cas de perte de réponse, consulter
+`read_local_arr_command_journal` avec `source` et `batchRef` (sans
+`summaryDays`), utiliser le curseur pour poursuivre. La liste ne contient
+que les propres reçus enregistrés, pas les éléments jamais tentés. Ne pas
+réessayer un résultat incertain. Aucun téléchargement ni fichier confirmé.
+Le délai local de 24 h et les contrôles de conflits restent applicables.
+
+### Explicit missing-media batch
+
+Choose 2–25 exact items from the same current Wanted page and source,
+prepare and confirm the review, then explicitly launch the batch. The
+local write approval and fresh, per-item eligibility and conflict checks
+apply to each sequential singleton command. An uncertain outcome, expired
+budget or revoked authorization stops the remainder; unattempted items
+are never resumed automatically. The response distinguishes each item's
+outcome and does not establish a download or a file. The native source may
+download according to its own configuration; no monitoring or profile is
+modified.
+
+Local active-source MCP uses `execute_local_arr_targeted_search_batch`,
+the exact previously confirmed query, and `confirmedByUser: true` under
+the distinct targeted-search scope. The preparation reference identifies
+the batch. Durable receipts retain their position and group reference.
+Use `read_local_arr_command_journal` with `source` and `batchRef`
+(without `summaryDays`) to retrieve the caller's own recorded attempts
+and page through them. A lost response is not permission to resend.
+Scheduled execution remains separate.

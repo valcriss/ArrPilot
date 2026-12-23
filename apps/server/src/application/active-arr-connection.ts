@@ -45,6 +45,10 @@ import {
   createTargetedSearchExecution,
   targetedSearchExecuteQuery,
 } from "./active-arr-targeted-search-execution.js";
+import {
+  createTargetedSearchBatchExecution,
+  targetedBatchExecuteQuery,
+} from "./active-arr-targeted-batch-execution.js";
 import { createPrivateCommandReconciliation } from "./private-command-reconciliation.js";
 import { createPrivateCommandObservation } from "./private-command-observation.js";
 import { privateCommandStatusInput } from "./private-command-status.js";
@@ -111,6 +115,13 @@ export const activeArrInput = z.discriminatedUnion("action", [
   prepareTargetedAccessInput,
   confirmTargetedAccessInput,
   targetedSearchExecuteInput,
+  z
+    .strictObject({
+      action: z.literal("targeted-batch-execute"),
+      draftId,
+      query: targetedBatchExecuteQuery,
+    })
+    .refine((v) => v.draftId === v.query.source),
   z.strictObject({ action: z.literal("disable"), draftId }),
   z.strictObject({ action: z.literal("list") }),
 ]);
@@ -238,6 +249,15 @@ export function createActiveArrConnections(
     { streamRadarr: true },
   );
   const executeTargeted = createTargetedSearchExecution({
+    approval,
+    store,
+    openEnvelope: options.openEnvelope,
+    inspectWanted: activeReader.inspectWanted,
+    ...(options.commandConnect
+      ? { commandConnect: options.commandConnect }
+      : {}),
+  });
+  const executeBatch = createTargetedSearchBatchExecution({
     approval,
     store,
     openEnvelope: options.openEnvelope,
@@ -417,6 +437,8 @@ export function createActiveArrConnections(
       return targetedAccess(actor, sessionToken, scope, input, permission);
     if (input.action === "targeted-search-execute")
       return executeTargeted(actor, scope, input.query, "web", permission);
+    if (input.action === "targeted-batch-execute")
+      return executeBatch(actor, scope, input.query, "web", permission);
     if (input.action === "review") {
       const denied = { state: "denied" } as const;
       if (!activeArrReviewInput.safeParse(input).success) return denied;

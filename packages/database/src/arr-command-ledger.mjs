@@ -86,6 +86,8 @@ export function parseCommandLedgerRequest(action, actor, value) {
         "queuedAtMs",
         "observedAtMs",
         "terminalStatus",
+        "batch",
+        "batchRef",
       ],
     ) ||
     !validId(value.sourceId)
@@ -117,11 +119,20 @@ export function parseCommandLedgerRequest(action, actor, value) {
   }
   if (action === "list") {
     if (
-      !shape(value, ["sourceId"], ["after", "operation", "summaryDays"]) ||
+      !shape(
+        value,
+        ["sourceId"],
+        ["after", "operation", "summaryDays", "batchRef"],
+      ) ||
       (value.operation !== undefined &&
         !["release-grab", "targeted-search"].includes(value.operation)) ||
       (value.summaryDays !== undefined &&
-        ![7, 30, 90, 365, 730].includes(value.summaryDays))
+        ![7, 30, 90, 365, 730].includes(value.summaryDays)) ||
+      (value.batchRef !== undefined &&
+        (!uuid(value.batchRef) ||
+          value.summaryDays !== undefined ||
+          (value.operation !== undefined &&
+            value.operation !== "targeted-search")))
     )
       return null;
     const after = value.after;
@@ -137,6 +148,7 @@ export function parseCommandLedgerRequest(action, actor, value) {
       actor,
       sourceId,
       ...(value.operation ? { operation: value.operation } : {}),
+      ...(value.batchRef ? { batchRef: value.batchRef } : {}),
       ...(value.summaryDays !== undefined
         ? { summaryDays: value.summaryDays }
         : {}),
@@ -154,13 +166,18 @@ export function parseCommandLedgerRequest(action, actor, value) {
   const common = { actor, sourceId, operationId: value.operationId };
   if (action === "reserve") {
     if (
-      !shape(value, [
-        "sourceId",
-        "operationId",
-        "operation",
-        "channel",
-        "target",
-      ]) ||
+      !shape(
+        value,
+        ["sourceId", "operationId", "operation", "channel", "target"],
+        ["batch"],
+      ) ||
+      (value.batch !== undefined &&
+        (!shape(value.batch, ["reference", "position", "size"]) ||
+          !uuid(value.batch.reference) ||
+          value.batch.reference === value.operationId ||
+          !num(value.batch.size, 2, 25) ||
+          !num(value.batch.position, 1, value.batch.size) ||
+          value.operation !== "targeted-search")) ||
       !["release-grab", "targeted-search"].includes(value.operation) ||
       !["web", "mcp"].includes(value.channel)
     )
@@ -173,6 +190,15 @@ export function parseCommandLedgerRequest(action, actor, value) {
           operation: value.operation,
           channel: value.channel,
           target,
+          ...(value.batch
+            ? {
+                batch: {
+                  reference: value.batch.reference,
+                  position: value.batch.position,
+                  size: value.batch.size,
+                },
+              }
+            : {}),
         }
       : null;
   }
@@ -433,6 +459,15 @@ function receipt(db, row) {
         ? null
         : new Date(row.dispatch_admitted_at_ms).toISOString(),
     nativeCommandId: row.native_command_id,
+    ...(row.batch_ref === null
+      ? {}
+      : {
+          batch: {
+            reference: row.batch_ref,
+            position: row.batch_position,
+            size: row.batch_size,
+          },
+        }),
     ...(row.reconciled_at_ms === null
       ? {}
       : {
@@ -484,8 +519,9 @@ function transition(
 }
 function reserve(db, q, permission) {
   if (
-    permission.activationId !== null &&
-    (q.operation !== "targeted-search" || !uuid(permission.targetedEpoch))
+    (q.batch && !uuid(permission.activationId)) ||
+    (permission.activationId !== null &&
+      (q.operation !== "targeted-search" || !uuid(permission.targetedEpoch)))
   )
     return hidden;
   if (permission.kind !== (q.target.kind === "film" ? "radarr" : "sonarr"))
@@ -496,13 +532,38 @@ function reserve(db, q, permission) {
     if (
       existing.operation !== q.operation ||
       existing.channel !== q.channel ||
-      JSON.stringify(storedTarget(existing)) !== JSON.stringify(q.target)
+      JSON.stringify(storedTarget(existing)) !== JSON.stringify(q.target) ||
+      JSON.stringify(
+        existing.batch_ref === null
+          ? null
+          : {
+              reference: existing.batch_ref,
+              position: existing.batch_position,
+              size: existing.batch_size,
+            },
+      ) !== JSON.stringify(q.batch ?? null)
     )
       return { state: "conflict" };
     return recorded(db, existing, "replayed");
   }
   const hold = gate(db);
   if (hold.write_hold !== 0) return { state: "held", reason: hold.hold_reason };
+  if (
+    q.batch &&
+    db
+      .prepare(
+        `SELECT 1 FROM arr_command_intents WHERE creator_id=? AND instance_id=? AND batch_ref=?
+  AND (batch_position=? OR batch_size<>?) LIMIT 1`,
+      )
+      .get(
+        q.actor,
+        q.sourceId,
+        q.batch.reference,
+        q.batch.position,
+        q.batch.size,
+      )
+  )
+    return { state: "conflict" };
   const film = q.target.kind === "film",
     mediaId = film ? q.target.movieId : q.target.seriesId,
     itemId = film ? q.target.movieId : q.target.episodeId;
@@ -519,8 +580,8 @@ function reserve(db, q, permission) {
     return { state: "target-unresolved" };
   const at = clock();
   db.prepare(
-    `INSERT INTO arr_command_intents (id,creator_id,instance_id,operation,channel,target_kind,media_id,item_id,tmdb_id,season_number,episode_number,state,reason,created_at_ms,updated_at_ms,source_activation_id,targeted_write_epoch)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,'reserved','confirmed-intent',?,?,?,?)`,
+    `INSERT INTO arr_command_intents (id,creator_id,instance_id,operation,channel,target_kind,media_id,item_id,tmdb_id,season_number,episode_number,state,reason,created_at_ms,updated_at_ms,source_activation_id,targeted_write_epoch,batch_ref,batch_position,batch_size)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,'reserved','confirmed-intent',?,?,?,?,?,?,?)`,
   ).run(
     q.operationId,
     q.actor,
@@ -537,6 +598,9 @@ function reserve(db, q, permission) {
     at,
     permission.activationId ?? null,
     permission.targetedEpoch ?? null,
+    q.batch?.reference ?? null,
+    q.batch?.position ?? null,
+    q.batch?.size ?? null,
   );
   append(db, q.operationId, "reserved", "confirmed-intent", "actor", at);
   return recorded(db, get(db, q.operationId));
@@ -640,18 +704,21 @@ function list(db, q, permission) {
   // A filtered cursor must identify the last visible receipt of that same
   // operation, not a cursor from another filter/owner/source.
   if (
-    q.operation &&
+    (q.operation || q.batchRef) &&
     after &&
     !db
       .prepare(
-        "SELECT 1 FROM arr_command_intents WHERE id=? AND creator_id=? AND instance_id=? AND target_kind=? AND operation=? AND created_at_ms=?",
+        "SELECT 1 FROM arr_command_intents WHERE id=? AND creator_id=? AND instance_id=? AND target_kind=? AND (? IS NULL OR operation=?) AND (? IS NULL OR batch_ref=?) AND created_at_ms=?",
       )
       .get(
         after.operationId,
         q.actor,
         q.sourceId,
         permission.kind === "radarr" ? "film" : "episode",
-        q.operation,
+        q.operation ?? null,
+        q.operation ?? null,
+        q.batchRef ?? null,
+        q.batchRef ?? null,
         after.createdAtMs,
       )
   )
@@ -659,7 +726,7 @@ function list(db, q, permission) {
   const rows = db
     .prepare(
       `SELECT * FROM arr_command_intents WHERE creator_id=? AND instance_id=? AND target_kind=?
-    AND (? IS NULL OR operation=?) AND (? IS NULL OR (created_at_ms,id) > (?,?)) ORDER BY created_at_ms,id LIMIT 21`,
+    AND (? IS NULL OR operation=?) AND (? IS NULL OR batch_ref=?) AND (? IS NULL OR (created_at_ms,id) > (?,?)) ORDER BY created_at_ms,id LIMIT 21`,
     )
     .all(
       q.actor,
@@ -667,6 +734,8 @@ function list(db, q, permission) {
       permission.kind === "radarr" ? "film" : "episode",
       q.operation ?? null,
       q.operation ?? null,
+      q.batchRef ?? null,
+      q.batchRef ?? null,
       after?.createdAtMs ?? null,
       after?.createdAtMs ?? null,
       after?.operationId ?? null,

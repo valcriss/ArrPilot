@@ -4,6 +4,7 @@ import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
 import { createCommandLedgerCoordinator } from "./command-ledger-coordinator.js";
 import { createVerifiedTargetedSearchTransport } from "./verified-targeted-search-command.js";
+import { commandBatchLink } from "./private-command-journal.js";
 import { isolatedReleaseTarget } from "./isolated-arr-release-projection.js";
 
 type Store = Pick<
@@ -16,16 +17,19 @@ type Store = Pick<
 type Connect = NonNullable<
   Parameters<typeof createVerifiedTargetedSearchTransport>[0]["connect"]
 >;
-const attempt = z.strictObject({
-  sourceId: z
-    .string()
-    .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
-  revision: z.string().regex(/^[0-9a-f]{64}$/u),
-  writeEpoch: z.uuidv4(),
-  operationId: z.uuidv4(),
-  channel: z.enum(["web", "mcp"]),
-  target: isolatedReleaseTarget,
-});
+const attempt = z
+  .strictObject({
+    sourceId: z
+      .string()
+      .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
+    revision: z.string().regex(/^[0-9a-f]{64}$/u),
+    writeEpoch: z.uuidv4(),
+    operationId: z.uuidv4(),
+    channel: z.enum(["web", "mcp"]),
+    target: isolatedReleaseTarget,
+    batch: commandBatchLink.optional(),
+  })
+  .refine((q) => !q.batch || q.batch.reference !== q.operationId);
 type Authorization = Readonly<{
   signal: AbortSignal;
   /** Trusted caller revalidates the explicit execution confirmation, exact
@@ -146,6 +150,7 @@ export function createActiveArrTargetedSearchAttempt({
         channel: q.data.channel,
         target: q.data.target,
         operation: "targeted-search",
+        ...(q.data.batch ? { batch: q.data.batch } : {}),
       });
     } catch {
       return coordinatorEntered

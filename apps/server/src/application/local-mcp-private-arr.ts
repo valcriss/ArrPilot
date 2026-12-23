@@ -13,6 +13,10 @@ import {
   targetedSearchExecuteQuery,
 } from "./active-arr-targeted-search-execution.js";
 import { createPrivateCommandObservation } from "./private-command-observation.js";
+import {
+  createTargetedSearchBatchExecution,
+  targetedBatchExecuteQuery,
+} from "./active-arr-targeted-batch-execution.js";
 import { createPrivateCommandReconciliation } from "./private-command-reconciliation.js";
 import { privateCommandStatusInput } from "./private-command-status.js";
 import {
@@ -323,6 +327,17 @@ export function createLocalMcpApprovedCataloguePage(
   const inspect = createPrivateArrDraftInspection(options, "private-web");
   const executeTargeted = options.targeted
     ? createTargetedSearchExecution({
+        approval: options.approval,
+        store: options.targeted.store,
+        openEnvelope: options.openEnvelope,
+        inspectWanted: inspect.inspectWanted,
+        ...(options.targeted.commandConnect
+          ? { commandConnect: options.targeted.commandConnect }
+          : {}),
+      })
+    : undefined;
+  const executeBatch = options.targeted
+    ? createTargetedSearchBatchExecution({
         approval: options.approval,
         store: options.targeted.store,
         openEnvelope: options.openEnvelope,
@@ -994,6 +1009,34 @@ export function createLocalMcpApprovedCataloguePage(
       },
     );
   }
+  async function executeTargetedBatch(
+    auth: AuthInfo,
+    raw: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = targetedBatchExecuteQuery.safeParse(raw);
+    if (!query.success || !executeBatch || !hasTargetedScope(auth)) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          return await executeBatch(
+            actor,
+            scopeFor(auth),
+            query.data,
+            "mcp",
+            permission,
+          );
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
   async function readHistory(
     auth: AuthInfo,
     input: unknown,
@@ -1157,6 +1200,7 @@ export function createLocalMcpApprovedCataloguePage(
     readHistory,
     readWanted,
     executeTargetedSearch,
+    executeTargetedBatch,
     readQualityProfiles,
     readCommandJournal,
     readCommandStatus,

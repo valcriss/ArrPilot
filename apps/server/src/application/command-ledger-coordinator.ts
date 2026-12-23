@@ -3,6 +3,7 @@ import type {
   CommandReceipt,
   CommandTarget,
   CommandLedgerResult,
+  CommandBatchLink,
 } from "@arrpilot/database";
 
 type Journal = Pick<
@@ -18,6 +19,7 @@ type Intent = Readonly<{
   operation: "release-grab" | "targeted-search";
   channel: "web" | "mcp";
   target: CommandTarget;
+  batch?: CommandBatchLink;
 }>;
 type TransportResult =
   | { status: "accepted"; nativeCommandId?: number }
@@ -72,7 +74,9 @@ export function createCommandLedgerCoordinator(
       receipt.sourceId === intent.sourceId &&
       receipt.operation === intent.operation &&
       receipt.channel === intent.channel &&
-      sameTarget(receipt.target, intent.target)
+      sameTarget(receipt.target, intent.target) &&
+      JSON.stringify(receipt.batch ?? null) ===
+        JSON.stringify(intent.batch ?? null)
     );
   }
   return async function attempt(
@@ -82,6 +86,7 @@ export function createCommandLedgerCoordinator(
     const requested: Intent = Object.freeze({
       ...intent,
       target: Object.freeze({ ...intent.target }),
+      ...(intent.batch ? { batch: Object.freeze({ ...intent.batch }) } : {}),
     });
     if (!(await allowed())) return { state: "not-submitted" };
     const reserved = await call(actor, "reserve", requested);
