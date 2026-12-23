@@ -589,7 +589,7 @@ export function createVerifiedPrivateWantedReader(options: Options) {
     const path =
       `/api/v3/wanted/${value.mode}?page=${value.page}&pageSize=25&monitored=${value.monitored}${input.kind === "Sonarr" ? "&includeSeries=true" : ""}` as const;
     const result = await createVerifiedRead(
-      options,
+      { ...options, timeoutMs: Math.min(options.timeoutMs ?? 4000, 4000) },
       path,
       (kind, body) =>
         projectPrivateWanted(

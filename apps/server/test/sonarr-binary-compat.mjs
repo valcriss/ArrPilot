@@ -1,3 +1,4 @@
+import { projectPrivateWanted } from "../dist/application/private-arr-wanted.js";
 import {
   createLocalArrReadFixture,
   createLocalArrReleaseFixture,
@@ -753,6 +754,77 @@ async function checkPinnedHistory(kind, binary, version) {
       } else {
         target = { kind: "film", movieId: catalogue.movies[0].id };
         foreign = { ...target, movieId: target.movieId + 1_000_000 };
+      }
+      // Verify the exact pinned wanted API independently from the TLS relay.
+      // No media file, client, feed or write exists in this isolated catalogue.
+      for (const [mode, monitored, total] of [
+        ["missing", true, 1],
+        ["missing", false, 0],
+        ["cutoff", true, 0],
+      ]) {
+        const input = {
+          source: "arr-12345678-1234-1234-1234-123456789abc",
+          mode,
+          monitored,
+          page: 1,
+        };
+        const url =
+          "http://127.0.0.1:" +
+          port +
+          "/compat/api/v3/wanted/" +
+          mode +
+          "?page=1&pageSize=25&monitored=" +
+          monitored +
+          (kind === "sonarr" ? "&includeSeries=true" : "");
+        const response = await globalThis.fetch(url, {
+          headers: { "X-Api-Key": key },
+          redirect: "error",
+          signal: globalThis.AbortSignal.timeout(6000),
+        });
+        assert.equal(
+          response.status,
+          200,
+          kind + " native wanted " + mode + " monitored=" + monitored,
+        );
+        const raw = await response.json();
+        const result = projectPrivateWanted(
+          kind === "sonarr" ? "Sonarr" : "Radarr",
+          input,
+          raw,
+        );
+        assert.equal(
+          result.state,
+          "observed",
+          kind +
+            " native wanted " +
+            mode +
+            " shape " +
+            JSON.stringify({
+              page: raw.page,
+              pageSize: raw.pageSize,
+              totalRecords: raw.totalRecords,
+              rows: Array.isArray(raw.records)
+                ? raw.records.map((r) => ({
+                    id: r.id,
+                    seriesId: r.seriesId,
+                    monitored: r.monitored,
+                    hasFile: r.hasFile,
+                    episodeFileId: r.episodeFileId,
+                    movieFileId: r.movieFileId,
+                    titleType: typeof r.title,
+                    series: r.series
+                      ? {
+                          id: r.series.id,
+                          monitored: r.series.monitored,
+                          titleType: typeof r.series.title,
+                        }
+                      : null,
+                  }))
+                : null,
+            }),
+        );
+        assert.equal(result.totalRecords, total);
+        assert.equal(result.actionability, "not-established");
       }
       const limits = {
         receiptCorrelation: "not-established",

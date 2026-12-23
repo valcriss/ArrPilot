@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -125,7 +126,11 @@ async function openRelay(kind, native, cleanup, target) {
             Accept: "application/json",
             Connection: "close",
           },
-          timeout: path.startsWith("/api/v3/release?") ? 15000 : 1500,
+          timeout: path.startsWith("/api/v3/release?")
+            ? 15000
+            : path.startsWith("/api/v3/wanted/")
+              ? 4000
+              : 1500,
           agent: false,
         },
         (reply) => {
@@ -148,6 +153,65 @@ async function openRelay(kind, native, cleanup, target) {
               );
             });
           }
+          if (path.startsWith("/api/v3/wanted/")) {
+            const chunks = [];
+            let bytes = 0;
+            reply.on("data", (chunk) => {
+              bytes += chunk.length;
+              if (bytes <= 2 * 1024 * 1024) chunks.push(chunk);
+            });
+            reply.once("close", () => {
+              let shape = {};
+              try {
+                const value = JSON.parse(
+                  Buffer.concat(chunks).toString("utf8"),
+                );
+                const records = Array.isArray(value.records)
+                  ? value.records
+                  : [];
+                shape = {
+                  page: value.page,
+                  pageSize: value.pageSize,
+                  totalRecords: value.totalRecords,
+                  records: records.map((row) => ({
+                    id: row.id,
+                    seriesId: row.seriesId,
+                    seasonNumber: row.seasonNumber,
+                    episodeNumber: row.episodeNumber,
+                    monitored: row.monitored,
+                    hasFile: row.hasFile,
+                    episodeFileId: row.episodeFileId,
+                    movieFileId: row.movieFileId,
+                    titleType: typeof row.title,
+                    series: row.series
+                      ? {
+                          id: row.series.id,
+                          monitored: row.series.monitored,
+                          titleType: typeof row.series.title,
+                        }
+                      : null,
+                  })),
+                };
+              } catch {
+                /* never log unparsed native body */
+              }
+              process.stdout.write(
+                "Isolated wanted fixture " +
+                  kind +
+                  " " +
+                  path +
+                  " HTTP " +
+                  reply.statusCode +
+                  " bytes " +
+                  bytes +
+                  " complete " +
+                  reply.complete +
+                  " " +
+                  JSON.stringify(shape) +
+                  "\n",
+              );
+            });
+          }
           response.writeHead(reply.statusCode ?? 502, {
             "Content-Type":
               reply.headers["content-type"] ?? "application/octet-stream",
@@ -158,7 +222,13 @@ async function openRelay(kind, native, cleanup, target) {
         },
       );
       response.once("close", () => upstream.destroy());
-      upstream.on("timeout", () => upstream.destroy());
+      upstream.on("timeout", () => {
+        if (path.startsWith("/api/v3/wanted/"))
+          process.stdout.write(
+            "Isolated wanted fixture " + kind + " " + path + " relay timeout\n",
+          );
+        upstream.destroy();
+      });
       upstream.on("error", () => {
         if (!response.headersSent)
           response.writeHead(502, { Connection: "close" }).end();
@@ -922,7 +992,17 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           });
           assert.equal(wantedResponse.status, 200);
           const webWanted = await wantedResponse.json();
-          assert.equal(webWanted.state, "observed");
+          assert.equal(
+            webWanted.state,
+            "observed",
+            kind +
+              " native " +
+              mode +
+              " monitored=" +
+              monitored +
+              "; HTTP relay hits " +
+              JSON.stringify(source.hits.slice(beforeWanted)),
+          );
           assert.equal(webWanted.totalRecords, expectedCount);
           assert.equal(webWanted.actionability, "not-established");
           assert.equal(webWanted.diskEvidence, "not-checked");
