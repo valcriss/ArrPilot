@@ -42,6 +42,10 @@ export function createMovieMonitoringCoordinator(
     evidence: MovieMonitoringEvidence,
   ) => Promise<TransportResult>,
   now = () => Date.now(),
+  undo?: Readonly<{
+    originalOperationId: string;
+    currentObservationDigest: string;
+  }>,
 ) {
   return async (actor: string, sessionDigest: Uint8Array, raw: unknown) => {
     const parsed = movieMonitoringIntent.safeParse(raw);
@@ -91,11 +95,18 @@ export function createMovieMonitoringCoordinator(
         return notSubmitted;
       const before = await readFresh();
       const expected = expectedMovieMonitoringObservation(intent, before);
-      if (!before || !expected) return notSubmitted;
+      if (
+        !before ||
+        !expected ||
+        (undo &&
+          !matchesMovieMonitoringDigest(undo.currentObservationDigest, before))
+      )
+        return notSubmitted;
       const plan = {
         intent,
         expectedObservationDigest: expected.observationDigest,
         beforeMonitored: expected.beforeMonitored,
+        ...(undo ? { undo } : {}),
       };
       const identity = (r: MovieMonitoringReceipt) =>
         r.operationId === intent.operationId &&
@@ -140,7 +151,12 @@ export function createMovieMonitoringCoordinator(
         !evidence ||
         !next ||
         next.observationDigest !== plan.expectedObservationDigest ||
-        next.beforeMonitored !== plan.beforeMonitored
+        next.beforeMonitored !== plan.beforeMonitored ||
+        (undo &&
+          !matchesMovieMonitoringDigest(
+            undo.currentObservationDigest,
+            evidence,
+          ))
       )
         return settle("refused");
       if ((await call("admit", bound)).state !== "admitted")

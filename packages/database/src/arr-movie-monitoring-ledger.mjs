@@ -55,19 +55,65 @@ function parseIntent(v) {
     return null;
   return Object.freeze({ ...v });
 }
+function parseUndo(v) {
+  return strict(v, ["originalOperationId", "currentObservationDigest"]) &&
+    uuid(v.originalOperationId) &&
+    correctDigest(v.currentObservationDigest)
+    ? Object.freeze({ ...v })
+    : null;
+}
 function parsePlan(v) {
+  const ordinary = strict(v, [
+    "intent",
+    "expectedObservationDigest",
+    "beforeMonitored",
+  ]);
+  const reversal = strict(v, [
+    "intent",
+    "expectedObservationDigest",
+    "beforeMonitored",
+    "undo",
+  ]);
   if (
-    !strict(v, ["intent", "expectedObservationDigest", "beforeMonitored"]) ||
+    (!ordinary && !reversal) ||
     !correctDigest(v.expectedObservationDigest) ||
     typeof v.beforeMonitored !== "boolean"
   )
     return null;
   const intent = parseIntent(v.intent);
-  if (!intent || v.beforeMonitored === intent.monitored) return null;
+  const undo = reversal ? parseUndo(v.undo) : null;
+  if (
+    !intent ||
+    v.beforeMonitored === intent.monitored ||
+    (reversal && (!undo || undo.originalOperationId === intent.operationId))
+  )
+    return null;
   return Object.freeze({
     intent,
     expectedObservationDigest: v.expectedObservationDigest,
     beforeMonitored: v.beforeMonitored,
+    ...(undo ? { undo } : {}),
+  });
+}
+function parseHistory(v) {
+  if (
+    !strict(v, ["source", "limit", "before"]) ||
+    !source(v.source) ||
+    !Number.isInteger(v.limit) ||
+    v.limit < 1 ||
+    v.limit > 50 ||
+    !(
+      v.before === null ||
+      (strict(v.before, ["createdAtMs", "operationId"]) &&
+        Number.isSafeInteger(v.before.createdAtMs) &&
+        v.before.createdAtMs > 0 &&
+        uuid(v.before.operationId))
+    )
+  )
+    return null;
+  return Object.freeze({
+    ...v,
+    before: v.before === null ? null : Object.freeze({ ...v.before }),
   });
 }
 function transact(file, run) {
@@ -166,7 +212,13 @@ function current(db, actor, token, i, now) {
 
 const select = (db, id) =>
   db.prepare("SELECT * FROM arr_movie_monitoring_intents WHERE id=?").get(id);
-const owned = (r, actor, p) => {
+const reversalOf = (db, id) =>
+  db
+    .prepare(
+      "SELECT original_intent_id FROM arr_movie_monitoring_reversals WHERE undo_intent_id=?",
+    )
+    .get(id)?.original_intent_id ?? null;
+const owned = (db, r, actor, p) => {
   const i = p.intent;
   return (
     r &&
@@ -181,7 +233,11 @@ const owned = (r, actor, p) => {
     r.monitored === Number(i.monitored) &&
     r.before_monitored === Number(p.beforeMonitored) &&
     r.evidence_digest === i.evidenceDigest &&
-    r.expected_observation_digest === p.expectedObservationDigest
+    r.expected_observation_digest === p.expectedObservationDigest &&
+    reversalOf(db, r.id) === (p.undo?.originalOperationId ?? null) &&
+    (!p.undo ||
+      select(db, p.undo.originalOperationId)?.expected_observation_digest ===
+        p.undo.currentObservationDigest)
   );
 };
 const receipt = (r) => ({
@@ -200,6 +256,63 @@ const receipt = (r) => ({
   download: "not-verified",
 });
 const denied = { state: "denied" };
+const undoWindowMs = 30 * 86400000;
+function undoCandidate(db, actor, token, q, now, exclude = null) {
+  const a = active(db, actor, token, q.source, now);
+  const r = select(db, q.operationId);
+  if (
+    !a ||
+    !r ||
+    r.creator_id !== actor ||
+    r.instance_id !== q.source ||
+    r.activation_id !== a.activationId ||
+    r.write_epoch !== a.writeEpoch ||
+    r.revision !== a.revision ||
+    r.state !== "change-observed" ||
+    r.dispatched_at_ms === null ||
+    r.created_at_ms > now ||
+    now - r.created_at_ms > undoWindowMs
+  )
+    return null;
+  // Even a newer refused review is a later intent. Fail closed on timestamp ties.
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM arr_movie_monitoring_intents WHERE instance_id=? AND (tmdb_id=? OR native_movie_id=?) AND created_at_ms>=? AND id<>? AND (? IS NULL OR id<>?) LIMIT 1",
+      )
+      .get(
+        q.source,
+        r.tmdb_id,
+        r.native_movie_id,
+        r.created_at_ms,
+        r.id,
+        exclude,
+        exclude,
+      )
+  )
+    return null;
+  return r;
+}
+function validUndo(db, actor, token, p, now) {
+  if (!p.undo) return true;
+  const r = undoCandidate(
+    db,
+    actor,
+    token,
+    { source: p.intent.source, operationId: p.undo.originalOperationId },
+    now,
+    p.intent.operationId,
+  );
+  return (
+    !!r &&
+    r.native_movie_id === p.intent.nativeMovieId &&
+    r.tmdb_id === p.intent.tmdbId &&
+    r.monitored === Number(p.beforeMonitored) &&
+    r.before_monitored === Number(p.intent.monitored) &&
+    r.expected_observation_digest === p.undo.currentObservationDigest
+  );
+}
+
 export function readMovieMonitoringAccessUnderLease(
   file,
   actor,
@@ -343,9 +456,10 @@ export function reserveMovieMonitoringUnderLease(file, actor, token, value) {
     if (!current(db, actor, token, i, now)) return denied;
     const previous = select(db, i.operationId);
     if (previous)
-      return owned(previous, actor, p)
+      return owned(db, previous, actor, p)
         ? { state: "replayed", receipt: receipt(previous) }
         : denied;
+    if (!validUndo(db, actor, token, p, now)) return denied;
     if (
       db
         .prepare(
@@ -374,6 +488,11 @@ export function reserveMovieMonitoringUnderLease(file, actor, token, value) {
       now,
       now,
     );
+    if (p.undo)
+      db.prepare("INSERT INTO arr_movie_monitoring_reversals VALUES (?,?)").run(
+        i.operationId,
+        p.undo.originalOperationId,
+      );
     return { state: "reserved", receipt: receipt(select(db, i.operationId)) };
   });
 }
@@ -385,7 +504,7 @@ export function claimMovieMonitoringUnderLease(file, actor, token, value) {
     const now = Date.now(),
       r = select(db, i.operationId);
     if (
-      !owned(r, actor, p) ||
+      !owned(db, r, actor, p) ||
       r.state !== "reserved" ||
       !current(db, actor, token, i, now)
     )
@@ -419,11 +538,12 @@ export function admitMovieMonitoringUnderLease(
     const now = Date.now(),
       r = select(db, i.operationId);
     if (
-      !owned(r, actor, p) ||
+      !owned(db, r, actor, p) ||
       r.state !== "dispatching" ||
       r.claim_digest !== hash(claim) ||
       r.dispatched_at_ms !== null ||
-      !current(db, actor, token, i, now)
+      !current(db, actor, token, i, now) ||
+      !validUndo(db, actor, token, p, now)
     )
       return denied;
     const at = Math.max(now, r.updated_at_ms);
@@ -459,7 +579,7 @@ export function settleMovieMonitoringUnderLease(
     const now = Date.now(),
       r = select(db, i.operationId);
     if (
-      !owned(r, actor, p) ||
+      !owned(db, r, actor, p) ||
       r.state !== "dispatching" ||
       r.claim_digest !== hash(claim)
     )
@@ -536,6 +656,75 @@ export function readMovieMonitoringReceiptUnderLease(
     const r = select(db, operationId);
     return r?.creator_id === actor
       ? { state: "observed", receipt: receipt(r) }
+      : denied;
+  });
+}
+/** Owner's audit history, bounded keyset pagination. No source keys, paths,
+ * observation hashes or other users' entries are returned. */
+export function readMovieMonitoringHistoryUnderLease(file, actor, token, raw) {
+  const q = parseHistory(raw);
+  if (!actorId(actor) || !session(token) || !q) return denied;
+  return read(file, (db) => {
+    if (!active(db, actor, token, q.source, Date.now(), false, false))
+      return denied;
+    const rows =
+      q.before === null
+        ? db
+            .prepare(
+              "SELECT * FROM arr_movie_monitoring_intents WHERE creator_id=? AND instance_id=? ORDER BY created_at_ms DESC,id DESC LIMIT ?",
+            )
+            .all(actor, q.source, q.limit + 1)
+        : db
+            .prepare(
+              "SELECT * FROM arr_movie_monitoring_intents WHERE creator_id=? AND instance_id=? AND (created_at_ms<? OR (created_at_ms=? AND id<?)) ORDER BY created_at_ms DESC,id DESC LIMIT ?",
+            )
+            .all(
+              actor,
+              q.source,
+              q.before.createdAtMs,
+              q.before.createdAtMs,
+              q.before.operationId,
+              q.limit + 1,
+            );
+    const page = rows.slice(0, q.limit),
+      last = page.at(-1);
+    return {
+      state: "history",
+      source: q.source,
+      entries: page.map((r) => ({
+        actor: r.creator_id,
+        receipt: receipt(r),
+        undoOf: reversalOf(db, r.id),
+        events: db
+          .prepare(
+            "SELECT observed_at_ms AS observedAtMs,state,reason FROM arr_movie_monitoring_events WHERE intent_id=? ORDER BY id LIMIT 8",
+          )
+          .all(r.id),
+      })),
+      next:
+        rows.length > q.limit && last
+          ? { createdAtMs: last.created_at_ms, operationId: last.id }
+          : null,
+    };
+  });
+}
+export function readMovieMonitoringUndoUnderLease(file, actor, token, q) {
+  if (
+    !actorId(actor) ||
+    !session(token) ||
+    !strict(q, ["source", "operationId"]) ||
+    !source(q.source) ||
+    !uuid(q.operationId)
+  )
+    return denied;
+  return read(file, (db) => {
+    const r = undoCandidate(db, actor, token, q, Date.now());
+    return r
+      ? {
+          state: "undo-ready",
+          receipt: receipt(r),
+          expectedObservationDigest: r.expected_observation_digest,
+        }
       : denied;
   });
 }
@@ -690,6 +879,11 @@ export function captureMovieMonitoringRequest(actor, action, raw, token) {
       };
       break;
     }
+    case "history":
+      value = parseHistory(raw);
+      if (!value) return null;
+      break;
+    case "undo-check":
     case "reconcile-check":
       if (
         !strict(raw, ["source", "operationId"]) ||
@@ -772,6 +966,10 @@ export function runMovieMonitoringLedgerUnderLease(
       );
     case "read":
       return readMovieMonitoringReceiptUnderLease(file, actor, token, value);
+    case "history":
+      return readMovieMonitoringHistoryUnderLease(file, actor, token, value);
+    case "undo-check":
+      return readMovieMonitoringUndoUnderLease(file, actor, token, value);
     case "reconcile-check":
       return readMovieMonitoringObservationBindingUnderLease(
         file,

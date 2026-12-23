@@ -3,7 +3,14 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -249,7 +256,10 @@ async function main() {
     assert.equal((await api("queue?page=1&pageSize=10")).totalRecords, 0);
     assert.equal((await api("history?page=1&pageSize=10")).totalRecords, 0);
     assert.deepEqual(await api("collection"), []);
+    const monitoringDatabase = join(work, "movie-monitoring.db");
+    await copyFile(databaseFile, monitoringDatabase);
     await qualifyNativeRadarrMovieMonitoring({
+      databaseFile: monitoringDatabase,
       api,
       apiKey,
       key: await readFile(keyFile),

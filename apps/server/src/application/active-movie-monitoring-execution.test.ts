@@ -99,6 +99,35 @@ function fixture() {
         enabled = false;
         return { state: "revoked" };
       }
+      if (action === "undo-check") {
+        return enabled &&
+          plan &&
+          state === "change-observed" &&
+          (value as { operationId: string }).operationId ===
+            plan.intent.operationId
+          ? {
+              state: "undo-ready",
+              receipt: receipt(),
+              expectedObservationDigest: plan.expectedObservationDigest,
+            }
+          : { state: "denied" };
+      }
+      if (action === "history")
+        return {
+          state: "history",
+          source,
+          entries: plan
+            ? [
+                {
+                  actor: "owner",
+                  receipt: receipt(),
+                  undoOf: null,
+                  events: [{ observedAtMs: 1001, state, reason: "fixture" }],
+                },
+              ]
+            : [],
+          next: null,
+        };
       if (action === "reserve") {
         plan = value as typeof plan;
         state = "reserved";
@@ -185,10 +214,10 @@ function fixture() {
     expect(q.path).toBe("/arr/api/v3/movie/editor");
     expect(q.command).toEqual({
       movieIds: [81],
-      monitored: true,
+      monitored: !movie.monitored,
       moveFiles: false,
     });
-    movie.monitored = true;
+    movie.monitored = !movie.monitored;
     if (lost) throw Error("Lost response after write");
     return response([movie], 200);
   });
@@ -387,4 +416,93 @@ test("access is an independent per-source review, qualification gated and single
   });
   expect(f.exchange).not.toHaveBeenCalled();
   expect(f.dispatch).not.toHaveBeenCalled();
+});
+
+test("history performs no native reads; inverse review compares the original observed digest and requires its own one-use confirmation", async () => {
+  const f = fixture();
+  f.qualify();
+  f.enable();
+  const r = await f.service.prepare(f.cap, query);
+  if (r.state !== "movie-monitoring-review") throw Error("review");
+  await f.service.execute(f.cap, { source, proof: r.proof });
+  const readCount = f.exchange.mock.calls.length;
+  const h = await f.service.history(f.cap, { source, limit: 10, before: null });
+  expect(h).toMatchObject({
+    state: "movie-monitoring-history",
+    entries: [
+      {
+        actor: "owner",
+        receipt: { operationId: r.proof, state: "change-observed" },
+      },
+    ],
+  });
+  expect(f.exchange.mock.calls.length).toBe(readCount);
+  f.revoke();
+  expect(
+    await f.service.history(f.cap, { source, limit: 10, before: null }),
+  ).toMatchObject({ state: "movie-monitoring-history" });
+  expect(
+    await f.service.prepareUndo(f.cap, { source, operationId: r.proof }),
+  ).toEqual({ state: "not-submitted" });
+  f.enable();
+  f.movie.qualityProfileId = 42;
+  expect(
+    await f.service.prepareUndo(f.cap, { source, operationId: r.proof }),
+  ).toEqual({ state: "not-submitted" });
+  f.movie.qualityProfileId = 2;
+  const review = await f.service.prepareUndo(f.cap, {
+    source,
+    operationId: r.proof,
+  });
+  if (review.state !== "movie-monitoring-undo-review")
+    throw Error("undo review");
+  expect(review).toMatchObject({
+    undoOf: r.proof,
+    before: true,
+    after: false,
+    downloadCancellation: false,
+    searchRequested: false,
+  });
+  expect(f.dispatch).toHaveBeenCalledOnce();
+  expect(JSON.stringify(review)).not.toMatch(/Digest|fixture\/movie/u);
+  expect(
+    await f.service.execute(f.cap, { source, proof: review.proof }),
+  ).toMatchObject({
+    result: { receipt: { state: "change-observed", monitored: false } },
+  });
+  expect(f.dispatch).toHaveBeenCalledTimes(2);
+  expect(f.run).toHaveBeenCalledWith(
+    "owner",
+    "reserve",
+    expect.objectContaining({
+      undo: {
+        originalOperationId: r.proof,
+        currentObservationDigest: expect.stringMatching(/^[0-9a-f]{64}$/u),
+      },
+    }),
+    expect.any(Uint8Array),
+  );
+  expect(
+    await f.service.execute(f.cap, { source, proof: review.proof }),
+  ).toEqual({ state: "not-submitted" });
+  expect(f.dispatch).toHaveBeenCalledTimes(2);
+});
+test("an external configuration change after undo review prevents reservation and inverse PUT", async () => {
+  const f = fixture();
+  f.qualify();
+  f.enable();
+  const r = await f.service.prepare(f.cap, query);
+  if (r.state !== "movie-monitoring-review") throw Error("review");
+  await f.service.execute(f.cap, { source, proof: r.proof });
+  const u = await f.service.prepareUndo(f.cap, {
+    source,
+    operationId: r.proof,
+  });
+  if (u.state !== "movie-monitoring-undo-review") throw Error("undo review");
+  f.movie.path = "/fixture/changed";
+  expect(await f.service.execute(f.cap, { source, proof: u.proof })).toEqual({
+    state: "not-submitted",
+  });
+  expect(f.dispatch).toHaveBeenCalledOnce();
+  expect(f.run.mock.calls.filter((x) => x[1] === "reserve")).toHaveLength(1);
 });

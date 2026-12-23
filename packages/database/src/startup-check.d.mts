@@ -1178,7 +1178,9 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           | "settle"
           | "read"
           | "reconcile"
-          | "reconcile-check",
+          | "reconcile-check"
+          | "history"
+          | "undo-check",
         value: unknown,
         token: unknown,
       ) => Promise<
@@ -1208,6 +1210,26 @@ export function acquireStartupDatabase(databasePath: string): Promise<
             state: "claimed";
             claimId: string;
             receipt: MovieMonitoringReceipt;
+          }
+        | {
+            state: "history";
+            source: string;
+            entries: {
+              actor: string;
+              receipt: MovieMonitoringReceipt;
+              undoOf: string | null;
+              events: {
+                observedAtMs: number;
+                state: MovieMonitoringReceipt["state"];
+                reason: string;
+              }[];
+            }[];
+            next: { createdAtMs: number; operationId: string } | null;
+          }
+        | {
+            state: "undo-ready";
+            receipt: MovieMonitoringReceipt;
+            expectedObservationDigest: string;
           }
         | {
             state: "observation-ready";

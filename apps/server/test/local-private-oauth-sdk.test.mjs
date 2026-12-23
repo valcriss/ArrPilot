@@ -52,6 +52,7 @@ async function verifyWebConsentAndCatalogue(
   movieBatch = false,
   movieMonitoring = false,
   movieMonitoringResponseLost = false,
+  movieMonitoringUndo = false,
 ) {
   const f = await localPreviewFixture(t);
   const s = await startArrHttpsDraftFixture("sonarr", {
@@ -73,6 +74,7 @@ async function verifyWebConsentAndCatalogue(
     movieAdditionResponseLost,
     movieMonitoring,
     movieMonitoringResponseLost,
+    movieMonitoringUndo,
   });
   t.after(r.close);
   const fixtures = new Map([
@@ -556,6 +558,7 @@ async function verifyWebConsentAndCatalogue(
     },
   };
   let movieMonitoringPlan = null;
+  const priorMovieMonitoring = [];
   const movieMonitorStore = {
     readActiveArrBinding: movieStore.readActiveArrBinding,
     readActiveArrKey: movieStore.readActiveArrKey,
@@ -571,6 +574,45 @@ async function verifyWebConsentAndCatalogue(
     async runArrMovieMonitoringLedger(owner, action, raw, session) {
       if (owner !== f.adminId || session?.byteLength !== 32)
         return { state: "denied" };
+      if (action === "history")
+        return {
+          state: "history",
+          source: radarr,
+          entries: [
+            ...(receipt
+              ? [
+                  {
+                    actor: f.adminId,
+                    receipt,
+                    undoOf:
+                      movieMonitoringPlan.undo?.originalOperationId ?? null,
+                    events: [
+                      {
+                        observedAtMs: receipt.updatedAtMs,
+                        state: receipt.state,
+                        reason: receipt.reason,
+                      },
+                    ],
+                  },
+                ]
+              : []),
+            ...priorMovieMonitoring,
+          ],
+          next: null,
+        };
+      if (action === "undo-check")
+        return movieMonitoringUndo &&
+          granted &&
+          receipt?.state === "change-observed" &&
+          !movieMonitoringPlan.undo &&
+          raw.operationId === receipt.operationId
+          ? {
+              state: "undo-ready",
+              receipt,
+              expectedObservationDigest:
+                movieMonitoringPlan.expectedObservationDigest,
+            }
+          : { state: "denied" };
       if (action === "read")
         return receipt && raw.operationId === receipt.operationId
           ? { state: "observed", receipt }
@@ -606,7 +648,31 @@ async function verifyWebConsentAndCatalogue(
       }
       if (!granted) return { state: "denied" };
       if (action === "reserve") {
-        if (receipt) return { state: "replayed", receipt };
+        if (receipt) {
+          if (
+            !movieMonitoringUndo ||
+            !raw.undo ||
+            receipt.state !== "change-observed" ||
+            movieMonitoringPlan.undo ||
+            raw.undo.originalOperationId !== receipt.operationId ||
+            raw.undo.currentObservationDigest !==
+              movieMonitoringPlan.expectedObservationDigest
+          )
+            return { state: "replayed", receipt };
+          priorMovieMonitoring.push({
+            actor: f.adminId,
+            receipt,
+            undoOf: null,
+            events: [
+              {
+                observedAtMs: receipt.updatedAtMs,
+                state: receipt.state,
+                reason: receipt.reason,
+              },
+            ],
+          });
+          admitted = false;
+        }
         movieMonitoringPlan = raw;
         receipt = {
           operationId: raw.intent.operationId,
@@ -898,6 +964,14 @@ async function verifyWebConsentAndCatalogue(
         ...(movieMonitoring
           ? {
               inspectMovieMonitoring: catalogue.readPage.inspectMovieMonitoring,
+              ...(movieMonitoringUndo
+                ? {
+                    readMovieMonitoringHistory:
+                      catalogue.readPage.readMovieMonitoringHistory,
+                    prepareMovieMonitoringUndo:
+                      catalogue.readPage.prepareMovieMonitoringUndo,
+                  }
+                : {}),
               prepareMovieMonitoring: catalogue.readPage.prepareMovieMonitoring,
               executeMovieMonitoring: catalogue.readPage.executeMovieMonitoring,
               readMovieMonitoringReceipt:
@@ -1387,6 +1461,100 @@ async function verifyWebConsentAndCatalogue(
           [22, 402, true, 11, "/fixture/private-other", [12]],
         ],
       );
+      if (movieMonitoringUndo) {
+        assert.ok(names.includes("get_movie_monitoring_history"));
+        assert.ok(names.includes("prepare_movie_monitoring_undo"));
+        const hArgs = { source: radarr, limit: 10, before: null };
+        const before = r.countMovieMonitoringGets();
+        const history = (
+          await sdk.callTool({
+            name: "get_movie_monitoring_history",
+            arguments: hArgs,
+          })
+        ).structuredContent;
+        assert.equal(history.entries.length, 1);
+        assert.equal(history.entries[0].receipt.operationId, review.proof);
+        assert.equal(r.countMovieMonitoringGets(), before);
+        const undo = (
+          await sdk.callTool({
+            name: "prepare_movie_monitoring_undo",
+            arguments: receiptQuery,
+          })
+        ).structuredContent;
+        assert.equal(undo.state, "movie-monitoring-undo-review");
+        assert.equal(undo.undoOf, review.proof);
+        assert.equal(undo.before, true);
+        assert.equal(undo.after, false);
+        assert.equal(undo.downloadCancellation, false);
+        assert.equal(r.countMovieMonitoringPuts(), 1);
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: "set_movie_monitoring",
+              arguments: { source: radarr, proof: undo.proof },
+            })
+          ).isError,
+          true,
+        );
+        const uArgs = {
+          source: radarr,
+          proof: undo.proof,
+          confirmedByUser: true,
+        };
+        const inverse = (
+          await sdk.callTool({ name: "set_movie_monitoring", arguments: uArgs })
+        ).structuredContent;
+        assert.equal(inverse.result.receipt.state, "change-observed");
+        assert.equal(inverse.result.receipt.monitored, false);
+        assert.equal(r.countMovieMonitoringPuts(), 2);
+        const after = (
+          await sdk.callTool({
+            name: "get_movie_monitoring_history",
+            arguments: hArgs,
+          })
+        ).structuredContent;
+        assert.deepEqual(
+          after.entries.map((e) => [e.receipt.operationId, e.undoOf]),
+          [
+            [undo.proof, review.proof],
+            [review.proof, null],
+          ],
+        );
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: "set_movie_monitoring",
+              arguments: uArgs,
+            })
+          ).structuredContent.state,
+          "not-submitted",
+        );
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: "prepare_movie_monitoring_undo",
+              arguments: receiptQuery,
+            })
+          ).isError,
+          true,
+        );
+        assert.equal(r.countMovieMonitoringPuts(), 2);
+        assert.deepEqual(
+          r
+            .movieMonitoringSnapshot()
+            .map((e) => [
+              e.id,
+              e.monitored,
+              e.qualityProfileId,
+              e.path,
+              e.tags,
+            ]),
+          [
+            [21, false, 11, "/fixture/private-name", [12]],
+            [22, true, 11, "/fixture/private-other", [12]],
+          ],
+        );
+      }
       assert.equal(s.countReads().received, 0);
       granted = false;
       await assert.rejects(
@@ -2848,3 +3016,22 @@ for (const unknown of [false, true])
         unknown,
       ),
   );
+
+test("actual SDK Radarr owner history and explicit linked undo via pinned TLS", (t) =>
+  verifyWebConsentAndCatalogue(
+    t,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    false,
+    true,
+  ));

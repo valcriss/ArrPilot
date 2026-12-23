@@ -2042,6 +2042,41 @@ test("movie monitoring tools are independent from metadata/addition and enforce 
     reconcile = vi
       .fn<NonNullable<Options["reconcileMovieMonitoringReceipt"]>>()
       .mockResolvedValue(settled as never);
+  const historyData = {
+    state: "movie-monitoring-history",
+    source,
+    entries: [
+      {
+        actor: "owner",
+        receipt: settled.receipt,
+        undoOf: null,
+        events: [
+          {
+            observedAtMs: 1001,
+            state: "change-observed",
+            reason: "change-observed",
+          },
+        ],
+      },
+    ],
+    next: null,
+  };
+  const undoData = {
+    ...review,
+    state: "movie-monitoring-undo-review",
+    proof: "22222222-2222-4222-8222-222222222222",
+    undoOf: proof,
+    before: true,
+    after: false,
+    futureAutomaticSearchPossible: false,
+    downloadCancellation: false,
+  };
+  const history = vi
+    .fn<NonNullable<Options["readMovieMonitoringHistory"]>>()
+    .mockResolvedValue(historyData as never);
+  const undo = vi
+    .fn<NonNullable<Options["prepareMovieMonitoringUndo"]>>()
+    .mockResolvedValue(undoData as never);
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
     resourceOrigin: origin,
     issuer,
@@ -2057,6 +2092,8 @@ test("movie monitoring tools are independent from metadata/addition and enforce 
     },
     readPage: async () => null,
     inspectMovieMonitoring: inspection,
+    readMovieMonitoringHistory: history,
+    prepareMovieMonitoringUndo: undo,
     prepareMovieMonitoring: prepare,
     executeMovieMonitoring: execute,
     readMovieMonitoringReceipt: read,
@@ -2121,7 +2158,15 @@ test("movie monitoring tools are independent from metadata/addition and enforce 
       });
       expect(await call(2)).not.toHaveProperty("result.structuredContent");
     }
-    for (const cb of [inspection, prepare, execute, read, reconcile])
+    for (const cb of [
+      inspection,
+      prepare,
+      execute,
+      read,
+      reconcile,
+      history,
+      undo,
+    ])
       expect(cb).not.toHaveBeenCalled();
     scopes = ["library:read", "movie:monitor"];
     expect(await post("tools/list")).toMatchObject({
@@ -2159,6 +2204,56 @@ test("movie monitoring tools are independent from metadata/addition and enforce 
     expect(await call(4)).toMatchObject({
       result: { structuredContent: settled },
     });
+    const hArgs = { source, limit: 10, before: null },
+      uArgs = { source, operationId: proof };
+    expect(await post("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining(
+          [
+            { name: "get_movie_monitoring_history" },
+            { name: "prepare_movie_monitoring_undo" },
+          ].map((n) => expect.objectContaining(n)),
+        ),
+      },
+    });
+    expect(
+      await post("tools/call", {
+        name: "get_movie_monitoring_history",
+        arguments: hArgs,
+      }),
+    ).toMatchObject({ result: { structuredContent: historyData } });
+    expect(
+      await post("tools/call", {
+        name: "prepare_movie_monitoring_undo",
+        arguments: uArgs,
+      }),
+    ).toMatchObject({ result: { structuredContent: undoData } });
+    history.mockResolvedValueOnce({
+      ...historyData,
+      entries: [{ ...historyData.entries[0], actor: "different-owner" }],
+    } as never);
+    undo.mockResolvedValueOnce({
+      ...undoData,
+      undoOf: "33333333-3333-4333-8333-333333333333",
+    } as never);
+    expect(
+      await post("tools/call", {
+        name: "get_movie_monitoring_history",
+        arguments: hArgs,
+      }),
+    ).toMatchObject({ result: { isError: true } });
+    expect(
+      await post("tools/call", {
+        name: "prepare_movie_monitoring_undo",
+        arguments: uArgs,
+      }),
+    ).toMatchObject({ result: { isError: true } });
+    expect(
+      await post("tools/call", {
+        name: "get_movie_monitoring_history",
+        arguments: { ...hArgs, limit: 51 },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
     inspection.mockResolvedValueOnce({ ...inspect, tmdbId: 999 } as never);
     prepare.mockResolvedValueOnce({
       ...review,

@@ -129,6 +129,12 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
     Endpoint["reconcileEpisodeMonitoringReceipt"]
   >;
   inspectMovieMonitoring?: NonNullable<Endpoint["inspectMovieMonitoring"]>;
+  readMovieMonitoringHistory?: NonNullable<
+    Endpoint["readMovieMonitoringHistory"]
+  >;
+  prepareMovieMonitoringUndo?: NonNullable<
+    Endpoint["prepareMovieMonitoringUndo"]
+  >;
   prepareMovieMonitoring?: NonNullable<Endpoint["prepareMovieMonitoring"]>;
   executeMovieMonitoring?: NonNullable<Endpoint["executeMovieMonitoring"]>;
   readMovieMonitoringReceipt?: NonNullable<
@@ -194,6 +200,8 @@ export async function startLocalPrivateOAuthRuntime(
       options.readEpisodeMonitoringReceipt ||
       options.reconcileEpisodeMonitoringReceipt ||
       options.inspectMovieMonitoring ||
+      options.readMovieMonitoringHistory ||
+      options.prepareMovieMonitoringUndo ||
       options.prepareMovieMonitoring ||
       options.executeMovieMonitoring ||
       options.readMovieMonitoringReceipt ||
@@ -299,6 +307,17 @@ export async function startLocalPrivateOAuthRuntime(
     !enableMovieMonitor
   )
     throw Error("Movie monitoring requires a complete independent capability");
+  const enableMovieHistory = !!(
+    options.readMovieMonitoringHistory && options.prepareMovieMonitoringUndo
+  );
+  if (
+    (options.readMovieMonitoringHistory ||
+      options.prepareMovieMonitoringUndo) &&
+    (!enableMovieHistory || !enableMovieMonitor)
+  )
+    throw Error(
+      "Movie history and undo require the complete independent monitoring capability",
+    );
   if (options.readSonarrSeriesPreparation && !options.readSonarrLookup)
     throw Error("Series preparation requires separate metadata search scope");
   if (options.readRadarrMoviePreparation && !options.readRadarrLookup)
@@ -510,6 +529,14 @@ export async function startLocalPrivateOAuthRuntime(
                     options.readEpisodeMonitoringReceipt!,
                   reconcileEpisodeMonitoringReceipt:
                     options.reconcileEpisodeMonitoringReceipt!,
+                }
+              : {}),
+            ...(enableMovieHistory
+              ? {
+                  readMovieMonitoringHistory:
+                    options.readMovieMonitoringHistory!,
+                  prepareMovieMonitoringUndo:
+                    options.prepareMovieMonitoringUndo!,
                 }
               : {}),
             ...(enableMovieMonitor

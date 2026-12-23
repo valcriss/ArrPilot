@@ -1977,3 +1977,34 @@ et peut demander leur recherche selon `SearchOnAdd`. Cette fonction
 native ne sera pas substituée à une demande de suivi futur uniquement.
 La sélection explicite des membres connus reste un ajout groupé distinct ;
 une éventuelle autorisation plus large doit en montrer tous les effets.
+
+### Historique réel et annulation de la surveillance d’un film
+
+La source Radarr active en lecture permet au propriétaire de consulter ses
+propres intentions effectivement enregistrées, avec les états avant/après,
+le canal, la date et les transitions du journal, sans appel natif ni accès
+aux chemins. Les opérations d’autres comptes ne sont jamais affichées.
+Dans le Web, ouvrir le panneau de surveillance d'un film puis **Lire
+l’historique de surveillance des films**. Une action observée peut proposer
+une revue d'annulation, mais seule la nouvelle revue confirme l'éligibilité.
+
+La fenêtre est de 30 jours à partir de la création de l'intention originale ;
+une nouvelle décision locale sur la même identité (même d’un autre compte
+ou refusée avant émission), une autorisation révoquée/réactivée, une révision
+changée ou une observation native discordante bloquent l'inverse. ArrPilot
+compare à nouveau le drapeau et l'empreinte des réglages, vérifie le journal
+à la réservation puis à l'admission. La confirmation explicite crée une
+nouvelle intention liée au reçu original, jamais un effacement d'historique.
+Une annulation ne peut annuler un téléchargement déjà initié ni prouver
+qu'un changement natif antérieur est imputable à ArrPilot.
+
+MCP : avec le consentement exact `library:read movie:monitor`, appeler
+`get_movie_monitoring_history` avec `source`, `limit` (1–50) et `before:null`
+pour la première page ; reprendre le curseur `next` tel quel.
+`prepare_movie_monitoring_undo` prend `source` et le `operationId` du reçu
+original observé. Présenter cette revue d'inverse et obtenir la confirmation
+distincte, puis `set_movie_monitoring` avec la **nouvelle** preuve et
+`confirmedByUser: true`. Lire les reçus et, si nécessaire, les réconcilier
+sans jamais rejouer une écriture ambiguë. La révocation du scope bloque le
+MCP ; l'historique Web propriétaire reste accessible si l'accès en lecture
+et la session restent valides.

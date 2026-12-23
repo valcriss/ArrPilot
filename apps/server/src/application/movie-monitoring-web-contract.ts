@@ -4,6 +4,8 @@ import {
   movieMonitoringPrepareQuery,
   movieMonitoringConfirmQuery,
   movieMonitoringReceiptQuery,
+  movieMonitoringHistoryQuery,
+  movieMonitoringUndoQuery,
 } from "./active-movie-monitoring-execution.js";
 const source = movieMonitoringInspectQuery.shape.source;
 const id = z.int().positive().max(2147483647);
@@ -117,6 +119,87 @@ export const movieMonitoringReceiptOutput = z.discriminatedUnion("state", [
     receipt: movieMonitoringReceipt,
   }),
 ]);
+export const movieMonitoringUndoReviewOutput = z.discriminatedUnion("state", [
+  denied,
+  z
+    .strictObject({
+      state: z.literal("movie-monitoring-undo-review"),
+      ...identity,
+      title,
+      year,
+      proof: z.uuidv4(),
+      undoOf: z.uuidv4(),
+      expiresInMs: z.literal(120000),
+      before: z.boolean(),
+      after: z.boolean(),
+      hasFile: z.boolean().nullable(),
+      futureAutomaticSearchPossible: z.boolean(),
+      searchRequested: noSearch,
+      otherSettingsChanged: z.literal(false),
+      authorization: z.literal("confirmation-required"),
+      downloadCancellation: z.literal(false),
+    })
+    .refine(
+      (v) =>
+        v.before !== v.after &&
+        v.futureAutomaticSearchPossible === v.after &&
+        v.proof !== v.undoOf,
+    ),
+]);
+export const movieMonitoringHistoryOutput = z.discriminatedUnion("state", [
+  denied,
+  z
+    .strictObject({
+      state: z.literal("movie-monitoring-history"),
+      source,
+      entries: z
+        .array(
+          z.strictObject({
+            actor: z.string().min(1).max(128),
+            receipt: movieMonitoringReceipt,
+            undoOf: z.uuidv4().nullable(),
+            events: z
+              .array(
+                z.strictObject({
+                  observedAtMs: z.int().positive(),
+                  state: movieMonitoringReceipt.shape.state,
+                  reason: movieMonitoringReceipt.shape.reason,
+                }),
+              )
+              .min(1)
+              .max(8),
+          }),
+        )
+        .max(50),
+      next: movieMonitoringHistoryQuery.shape.before,
+    })
+    .refine(
+      (v) =>
+        v.entries.every(
+          (e) =>
+            e.receipt.source === v.source && e.undoOf !== e.receipt.operationId,
+        ) &&
+        new Set(v.entries.map((e) => e.receipt.operationId)).size ===
+          v.entries.length &&
+        (!v.next ||
+          (v.entries.at(-1)?.receipt.operationId === v.next.operationId &&
+            v.entries.at(-1)?.receipt.createdAtMs === v.next.createdAtMs)),
+    ),
+]);
+export const prepareMovieMonitoringUndoWebInput = z
+  .strictObject({
+    action: z.literal("movie-monitoring-undo-prepare"),
+    draftId: source,
+    query: movieMonitoringUndoQuery,
+  })
+  .refine((v) => v.draftId === v.query.source);
+export const movieMonitoringHistoryWebInput = z
+  .strictObject({
+    action: z.literal("movie-monitoring-history"),
+    draftId: source,
+    query: movieMonitoringHistoryQuery,
+  })
+  .refine((v) => v.draftId === v.query.source);
 export const inspectMovieMonitoringWebInput = z
   .strictObject({
     action: z.literal("movie-monitoring-inspect"),

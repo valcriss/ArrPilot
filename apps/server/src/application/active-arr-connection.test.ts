@@ -2947,10 +2947,10 @@ test("movie monitoring Web routes require exact source, separate grant, one conf
     expect(q.path).toBe("/api/v3/movie/editor");
     expect(q.command).toEqual({
       movieIds: [81],
-      monitored: true,
+      monitored: !movie.monitored,
       moveFiles: false,
     });
-    movie.monitored = true;
+    movie.monitored = !movie.monitored;
     return {
       status: 200,
       contentType: "application/json",
@@ -3002,8 +3002,8 @@ test("movie monitoring Web routes require exact source, separate grant, one conf
     nativeMovieId: 81,
     tmdbId: 420,
     channel: "web",
-    beforeMonitored: false,
-    monitored: true,
+    beforeMonitored: plan!.beforeMonitored,
+    monitored: plan!.intent.monitored,
     state,
     reason:
       state === "change-observed"
@@ -3017,7 +3017,7 @@ test("movie monitoring Web routes require exact source, separate grant, one conf
     download: "not-verified",
   });
   f.store.runArrMovieMonitoringLedger.mockImplementation(
-    async (_a, action, value) => {
+    async (actor, action, value) => {
       if (action === "access")
         return {
           state: "access",
@@ -3031,6 +3031,36 @@ test("movie monitoring Web routes require exact source, separate grant, one conf
         enabled = true;
         return { state: "granted", activationId, writeEpoch };
       }
+      if (action === "history")
+        return {
+          state: "history",
+          source: draftId,
+          entries: plan
+            ? [
+                {
+                  actor: String(actor),
+                  receipt: receipt(),
+                  undoOf: null,
+                  events: [
+                    { observedAtMs: 1001, state, reason: "change-observed" },
+                  ],
+                },
+              ]
+            : [],
+          next: null,
+        };
+      if (
+        action === "undo-check" &&
+        plan &&
+        state === "change-observed" &&
+        (value as { operationId: string }).operationId ===
+          plan.intent.operationId
+      )
+        return {
+          state: "undo-ready",
+          receipt: receipt(),
+          expectedObservationDigest: plan.expectedObservationDigest,
+        };
       if (action === "reserve") {
         plan = value as typeof plan;
         state = "reserved";
@@ -3175,6 +3205,40 @@ test("movie monitoring Web routes require exact source, separate grant, one conf
     receipt: { state: "change-observed" },
   });
   expect(dispatch).toHaveBeenCalledOnce();
+  expect(
+    await f.run({
+      action: "movie-monitoring-history",
+      draftId,
+      query: { source: draftId, limit: 10, before: null },
+    }),
+  ).toMatchObject({
+    state: "movie-monitoring-history",
+    entries: [{ actor: "admin", receipt: { operationId: prepared.proof } }],
+  });
+  const undo = await f.run({
+    action: "movie-monitoring-undo-prepare",
+    draftId,
+    query: { source: draftId, operationId: prepared.proof },
+  });
+  if (undo.state !== "movie-monitoring-undo-review") throw Error("undo review");
+  expect(undo).toMatchObject({
+    undoOf: prepared.proof,
+    before: true,
+    after: false,
+    downloadCancellation: false,
+  });
+  expect(dispatch).toHaveBeenCalledOnce();
+  expect(
+    await f.run({
+      action: "movie-monitoring-confirm",
+      draftId,
+      query: { source: draftId, proof: undo.proof },
+    }),
+  ).toMatchObject({
+    state: "journal-result",
+    result: { receipt: { state: "change-observed", monitored: false } },
+  });
+  expect(dispatch).toHaveBeenCalledTimes(2);
 });
 
 test("active known Radarr collection review keeps the source and TMDB identity exact without metadata or writes", async () => {

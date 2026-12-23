@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID, randomBytes, createHash } from "node:crypto";
 import process from "node:process";
 import { createVerifiedRadarrMovieMonitoringEvidenceReader } from "../dist/application/verified-arr-status.js";
-import {
-  bindMovieMonitoringEvidence,
-  matchesMovieMonitoringObservation,
-  movieMonitoringIntent,
-  collectionFutureOnlyMonitoringCapability,
-} from "../dist/application/radarr-movie-monitoring-contract.js";
-import { createVerifiedRadarrMovieMonitoringTransport } from "../dist/application/verified-radarr-movie-monitoring.js";
+import { collectionFutureOnlyMonitoringCapability } from "../dist/application/radarr-movie-monitoring-contract.js";
+import { createActiveMovieMonitoringExecution } from "../dist/application/active-movie-monitoring-execution.js";
+import { DatabaseSync } from "node:sqlite";
+import { acquireStartupDatabase } from "@arrpilot/database";
+import { createSecretEnvelope } from "@arrpilot/security";
+import { enableDatabaseWal } from "../../../packages/database/src/wal-maintenance.mjs";
 import { parsePrivateArrApproval } from "../dist/infrastructure/private-arr-approval-file.js";
 import { createLocalVerifiedArrChannel } from "../dist/network/local-verified-arr-channel.js";
 import { createLocalVerifiedMovieMonitoringChannel } from "../dist/network/local-verified-radarr-movie-monitoring-channel.js";
@@ -20,10 +19,12 @@ const address = "192.168.249.17";
 
 /** Native binary proof only. The caller has already enforced a loopback-only
  * isolated namespace and selected an invented movie. No production admission,
- * no personal source, no durable grant is created by this harness. */
+ * no personal source. Durable grants and receipts exist only in the isolated
+ * migrated fixture database, never in the installation. */
 export async function qualifyNativeRadarrMovieMonitoring({
   api,
   apiKey,
+  databaseFile,
   key,
   cert,
   ca,
@@ -38,7 +39,86 @@ export async function qualifyNativeRadarrMovieMonitoring({
     existing: target.tmdbId,
     monitoringTarget: target,
   });
+  const actor = "native-monitoring-owner",
+    token = randomBytes(32),
+    activationId = randomUUID();
+  const envelope = createSecretEnvelope(
+    "fixture",
+    new Map([["fixture", randomBytes(32)]]),
+  );
+  let lease;
   try {
+    await enableDatabaseWal(databaseFile);
+    const db = new DatabaseSync(databaseFile);
+    try {
+      db.exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON");
+      db.prepare(
+        "INSERT INTO arr_instances(id,kind,name,is_enabled) VALUES(?,'radarr','Fixture monitor',1)",
+      ).run(sourceId);
+      db.prepare(
+        "INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)",
+      ).run(
+        sourceId,
+        adapter.baseUrl,
+        envelope.seal(Buffer.from(apiKey), {
+          purpose: "arr-api-key",
+          ownerId: "arrpilot-instance",
+          recordId: sourceId,
+        }),
+        address,
+        "7.0.3.10918",
+        Date.now(),
+        activationId,
+      );
+      db.prepare(
+        "INSERT INTO user_accounts(id,email_normalized,is_active,role_key,created_at) VALUES(?,?,1,'administrator',CURRENT_TIMESTAMP)",
+      ).run(actor, "monitor@example.invalid");
+      db.prepare("INSERT INTO totp_factors VALUES(?,?,?,1,2,0)").run(
+        actor + "-factor",
+        actor,
+        envelope.seal(randomBytes(20), {
+          purpose: "totp",
+          ownerId: actor,
+          recordId: actor + "-factor",
+        }),
+      );
+      const now = Date.now();
+      db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
+        actor + "-session",
+        actor,
+        token,
+        now - 2000,
+        now - 1000,
+        now + 600000,
+      );
+      db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')").run(
+        actor,
+        sourceId,
+      );
+    } finally {
+      db.close();
+    }
+    lease = await acquireStartupDatabase(databaseFile);
+    assert.equal(lease.status, "verified");
+    const access = await lease.runArrMovieMonitoringLedger(
+      actor,
+      "access",
+      { source: sourceId },
+      token,
+    );
+    assert.equal(access.state, "access");
+    const grant = await lease.runArrMovieMonitoringLedger(
+      actor,
+      "grant",
+      {
+        source: sourceId,
+        activationId: access.activationId,
+        revision: access.revision,
+        expectedEpoch: access.writeEpoch,
+      },
+      token,
+    );
+    assert.equal(grant.state, "granted");
     const approval = parsePrivateArrApproval({
       version: 1,
       sources: [
@@ -68,11 +148,6 @@ export async function qualifyNativeRadarrMovieMonitoring({
       connect: createLocalVerifiedArrChannel(ca),
       readKey,
     });
-    const transport = createVerifiedRadarrMovieMonitoringTransport({
-      admit: approval.admit,
-      connect: createLocalVerifiedMovieMonitoringChannel(ca),
-      readKey,
-    });
     const original = await reader(native, permission, exact);
     assert.ok(original, "Native exact movie monitoring evidence must project");
     assert.equal(original.monitored, false);
@@ -85,35 +160,95 @@ export async function qualifyNativeRadarrMovieMonitoring({
       null,
     );
     const unrelatedBefore = await api("movie?tmdbId=" + unrelatedTmdbId);
-    for (const monitored of [true, false]) {
-      const before = await reader(native, permission, exact);
-      assert.ok(before);
-      const base = {
-        ...exact,
-        operationId: randomUUID(),
-        activationId: randomUUID(),
-        writeEpoch: randomUUID(),
-        revision: "a".repeat(64),
-        channel: "web",
-        monitored,
-        evidenceDigest: "0".repeat(64),
-      };
-      const intent = movieMonitoringIntent.parse({
-        ...base,
-        evidenceDigest: bindMovieMonitoringEvidence(base, before).hash,
+    const makeExecution = () =>
+      createActiveMovieMonitoringExecution({
+        store: lease,
+        approval,
+        openEnvelope: envelope.open,
+        connect: createLocalVerifiedArrChannel(ca),
+        monitorConnect: createLocalVerifiedMovieMonitoringChannel(ca),
+        nativeQualified: () => true,
       });
-      const send = transport(native, permission);
-      const receipt = await send(intent, before);
-      assert.deepEqual(receipt, { state: "accepted", ...target, monitored });
-      assert.deepEqual(await send(intent, before), { state: "unknown" });
-      const after = await reader(native, permission, exact);
-      assert.ok(
-        matchesMovieMonitoringObservation(intent, before, after),
-        "Actual native observed flag and all bound settings",
-      );
-      assert.equal(after.configurationDigest, original.configurationDigest);
-      assert.equal(after.hasFile, false);
-    }
+    let exec = makeExecution();
+    const cap = {
+      actor,
+      scope: "native-movie-monitoring-proof",
+      channel: "web",
+      sessionDigest: token,
+      permission: {
+        signal: globalThis.AbortSignal.timeout(240000),
+        stillSignedIn: async () => true,
+      },
+    };
+    const review = await exec.prepare(cap, { ...exact, monitored: true });
+    assert.equal(review.state, "movie-monitoring-review");
+    assert.deepEqual(adapter.monitorWrites(), []);
+    const written = await exec.execute(cap, {
+      source: sourceId,
+      proof: review.proof,
+    });
+    assert.equal(written.result.receipt.state, "change-observed");
+    const after = await reader(native, permission, exact);
+    assert.equal(after.monitored, true);
+    assert.equal(after.configurationDigest, original.configurationDigest);
+    assert.equal(after.hasFile, false);
+    await lease.release();
+    lease = await acquireStartupDatabase(databaseFile);
+    assert.equal(lease.status, "verified");
+    exec = makeExecution();
+    const hQuery = { source: sourceId, limit: 10, before: null };
+    const history = await exec.history(cap, hQuery);
+    assert.equal(history.state, "movie-monitoring-history");
+    assert.deepEqual(
+      history.entries.map((e) => [
+        e.receipt.operationId,
+        e.receipt.state,
+        e.undoOf,
+      ]),
+      [[review.proof, "change-observed", null]],
+    );
+    const inverse = await exec.prepareUndo(cap, {
+      source: sourceId,
+      operationId: review.proof,
+    });
+    assert.equal(inverse.state, "movie-monitoring-undo-review");
+    assert.equal(inverse.before, true);
+    assert.equal(inverse.after, false);
+    assert.equal(inverse.downloadCancellation, false);
+    assert.equal(adapter.monitorWrites().length, 1);
+    const reversed = await exec.execute(cap, {
+      source: sourceId,
+      proof: inverse.proof,
+    });
+    assert.equal(reversed.result.receipt.state, "change-observed");
+    const final = await reader(native, permission, exact);
+    assert.equal(final.monitored, false);
+    assert.equal(final.configurationDigest, original.configurationDigest);
+    assert.equal(final.hasFile, false);
+    assert.deepEqual(
+      await exec.execute(cap, { source: sourceId, proof: inverse.proof }),
+      { state: "not-submitted" },
+    );
+    assert.deepEqual(
+      await exec.prepareUndo(cap, {
+        source: sourceId,
+        operationId: review.proof,
+      }),
+      { state: "not-submitted" },
+    );
+    const verified = await exec.history(cap, hQuery);
+    assert.deepEqual(
+      verified.entries.map((e) => [e.receipt.operationId, e.undoOf]),
+      [
+        [inverse.proof, review.proof],
+        [review.proof, null],
+      ],
+    );
+    assert.ok(
+      verified.entries.every(
+        (e) => e.events.at(-1)?.state === "change-observed",
+      ),
+    );
     const unrelatedAfter = await api("movie?tmdbId=" + unrelatedTmdbId);
     const fields = (rows) =>
       rows.map(
@@ -156,9 +291,11 @@ export async function qualifyNativeRadarrMovieMonitoring({
       "unsupported",
     );
     process.stdout.write(
-      "Pinned Radarr exact movie monitoring proof: TLS editor PUT enable/disable, exact observed identity, no profile/folder/tag/other movie change or additional search/transfer.\n",
+      "Pinned Radarr exact movie monitoring proof: real TLS editor PUT enable and explicitly reviewed inverse after SQLite reopening; linked audit and no replay, exact observed identity, no profile/folder/tag/other movie change or additional search/transfer.\n",
     );
   } finally {
+    token.fill(0);
+    await lease?.release();
     await adapter.close();
   }
 }
