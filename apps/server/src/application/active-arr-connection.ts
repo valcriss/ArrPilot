@@ -55,6 +55,14 @@ import {
   prepareCommandGateInput,
   confirmCommandGateInput,
 } from "./command-migration-review.js";
+import {
+  createScheduledSearchDraftReview,
+  prepareScheduledDraftInput,
+  saveScheduledDraftInput,
+  listScheduledDraftInput,
+  readScheduledDraftInput,
+  cancelScheduledDraftInput,
+} from "./scheduled-search-draft-review.js";
 import { createPrivateCommandReconciliation } from "./private-command-reconciliation.js";
 import { createPrivateCommandObservation } from "./private-command-observation.js";
 import { privateCommandStatusInput } from "./private-command-status.js";
@@ -121,6 +129,11 @@ export const activeArrInput = z.discriminatedUnion("action", [
   readCommandGateInput,
   prepareCommandGateInput,
   confirmCommandGateInput,
+  prepareScheduledDraftInput,
+  saveScheduledDraftInput,
+  listScheduledDraftInput,
+  readScheduledDraftInput,
+  cancelScheduledDraftInput,
   prepareTargetedAccessInput,
   confirmTargetedAccessInput,
   targetedSearchExecuteInput,
@@ -257,6 +270,28 @@ export function createActiveArrConnections(
     { ...options, store: activeArrBindingStore(options) },
     "private-web",
     { streamRadarr: true },
+  );
+  const scheduledDrafts = createScheduledSearchDraftReview(
+    store,
+    activeReader.inspectQualityProfiles,
+    async (actor, id) => {
+      const pin = approval.find(id);
+      if (!pin) return null;
+      const digest = Buffer.from(pin.keySha256, "hex");
+      try {
+        const binding = await store.readActiveArrBinding(
+          actor,
+          id,
+          pin.baseUrl,
+          pin.address,
+          digest,
+          options.openEnvelope,
+        );
+        return binding?.revision ?? null;
+      } finally {
+        digest.fill(0);
+      }
+    },
   );
   const executeTargeted = createTargetedSearchExecution({
     approval,
@@ -446,6 +481,14 @@ export function createActiveArrConnections(
       input.action === "command-gate-confirm"
     )
       return gateReview(actor, sessionToken, scope, input, permission);
+    if (
+      input.action === "scheduled-draft-prepare" ||
+      input.action === "scheduled-draft-save" ||
+      input.action === "scheduled-draft-list" ||
+      input.action === "scheduled-draft-read" ||
+      input.action === "scheduled-draft-cancel"
+    )
+      return scheduledDrafts(actor, sessionToken, scope, input, permission);
     if (
       input.action === "targeted-access-prepare" ||
       input.action === "targeted-access-confirm"

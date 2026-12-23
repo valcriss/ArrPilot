@@ -382,6 +382,39 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         revision: unknown,
         writeEpoch: unknown,
       ) => Promise<Buffer | null>;
+      readonly readScheduledSearchDraftBinding: (
+        actor: string,
+        id: string,
+        sessionDigest: Uint8Array,
+      ) => Promise<
+        import("./scheduled-search-draft.js").ScheduledSearchDraftBinding | null
+      >;
+      readonly createScheduledSearchDraft: (
+        actor: string,
+        input: unknown,
+        sessionDigest: Uint8Array,
+      ) => Promise<
+        import("./scheduled-search-draft.js").ScheduledSearchDraft | null
+      >;
+      readonly readScheduledSearchDraft: (
+        actor: string,
+        id: string,
+        sessionDigest: Uint8Array,
+      ) => Promise<
+        import("./scheduled-search-draft.js").ScheduledSearchDraft | null
+      >;
+      readonly listScheduledSearchDrafts: (
+        actor: string,
+        sourceId: string,
+        sessionDigest: Uint8Array,
+      ) => Promise<
+        import("./scheduled-search-draft.js").ScheduledSearchDraftList | null
+      >;
+      readonly cancelScheduledSearchDraft: (
+        actor: string,
+        id: string,
+        sessionDigest: Uint8Array,
+      ) => Promise<boolean>;
       readonly readCommandMigrationReview: (
         actor: string,
         sessionDigest: Uint8Array,

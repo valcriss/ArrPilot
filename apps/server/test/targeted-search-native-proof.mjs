@@ -120,6 +120,15 @@ export async function assertTargetedSearchNativeContract(
       (kind === "sonarr" ? "&includeSeries=true" : ""),
     "/api/v3/queue?page=1&pageSize=25",
   ]);
+  if (batch && !dropFirstResponse) {
+    for (const t of targets) {
+      if (t.kind === "film") allowedReads.add("/api/v3/movie/" + t.movieId);
+      else {
+        allowedReads.add("/api/v3/series/" + t.seriesId);
+        allowedReads.add("/api/v3/episode?seriesId=" + t.seriesId);
+      }
+    }
+  }
   const relay = createServer(
     { key, cert, minVersion: "TLSv1.2" },
     (incoming, outgoing) => {
@@ -347,6 +356,88 @@ export async function assertTargetedSearchNativeContract(
         (await call({ action: "list" })).items[0].state,
         "active-targeted-search",
       );
+      if (batch && !dropFirstResponse) {
+        const preview = await call({
+          action: "scheduled-draft-prepare",
+          draftId: draft.id,
+          mode: "missing",
+          selection: targets.map((target) => ({ target, priority: 50 })),
+          intervalDays: 1,
+          perRun: 10,
+          perDay: 50,
+          cooldownDays: 1,
+        });
+        assert.equal(preview.state, "scheduled-draft-preview");
+        assert.equal(preview.effect, "save-disabled-draft-only");
+        assert.equal(preview.execution, "not-attempted");
+        assert.equal(preview.items.length, targets.length);
+        const plan = {
+          action: "scheduled-draft-save",
+          draftId: draft.id,
+          proof: preview.proof,
+        };
+        assert.equal(
+          (await call(plan, "other-scope")).state,
+          "scheduled-draft-stale",
+        );
+        const saved = await call(plan);
+        assert.equal(saved.state, "scheduled-draft-saved");
+        assert.equal(saved.status, "draft");
+        assert.equal(saved.execution, "not-attempted");
+        assert.equal((await call(plan)).state, "scheduled-draft-stale");
+        const inventory = await call({
+          action: "scheduled-draft-list",
+          draftId: draft.id,
+        });
+        assert.equal(inventory.state, "scheduled-drafts");
+        assert.equal(inventory.rules.length, 1);
+        assert.equal(inventory.rules[0].id, saved.ruleId);
+        const review = await call({
+          action: "scheduled-draft-read",
+          draftId: draft.id,
+          ruleId: saved.ruleId,
+        });
+        assert.equal(review.state, "scheduled-draft");
+        assert.deepEqual(
+          review.draft.targets.map(({ target }) => target),
+          targets,
+        );
+        const digest = readWebSessionDigest(fixture.previous);
+        try {
+          const durable = await lease.readScheduledSearchDraft(
+            fixture.adminId,
+            saved.ruleId,
+            digest,
+          );
+          assert.equal(durable.status, "draft");
+          assert.equal(durable.targets.length, targets.length);
+          for (const row of durable.targets)
+            assert.match(row.profileRevision, /^[a-f0-9]{64}$/u);
+        } finally {
+          digest.fill(0);
+        }
+        assert.equal(
+          (
+            await call({
+              action: "scheduled-draft-cancel",
+              draftId: draft.id,
+              ruleId: saved.ruleId,
+            })
+          ).state,
+          "scheduled-draft-cancelled",
+        );
+        assert.deepEqual(
+          (await call({ action: "scheduled-draft-list", draftId: draft.id }))
+            .rules,
+          [],
+        );
+        assert.equal(seen.length, 0);
+        process.stdout.write(
+          "Verified native " +
+            kind +
+            " exact selected profile draft prepare/save/read/cancel; no command POST\n",
+        );
+      }
       const wanted = {
         source: draft.id,
         mode: "missing",

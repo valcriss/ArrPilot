@@ -270,6 +270,177 @@ test("activation requires exact draft, fresh authenticated admin session and exp
   owned.fill(0);
   assert.equal(await writeKey("0".repeat(64), approved.writeEpoch), null);
   assert.equal(await writeBinding("other"), null);
+  const activationId = sql(
+    (db) =>
+      db
+        .prepare(
+          "SELECT activation_id FROM arr_instance_connections WHERE instance_id=?",
+        )
+        .get(draft.id).activation_id,
+  );
+  const draftInput = {
+    sourceId: draft.id,
+    activationId,
+    writeEpoch: approved.writeEpoch,
+    mode: "missing",
+    nextRunMs: now + 86400000,
+    intervalMs: 86400000,
+    perRun: 10,
+    perDay: 50,
+    cooldownMs: 86400000,
+    targets: [
+      {
+        target: {
+          kind: "episode",
+          seriesId: 8,
+          episodeId: 91,
+          seasonNumber: 1,
+          episodeNumber: 1,
+        },
+        profileRevision: "a".repeat(64),
+        priority: 20,
+      },
+    ],
+  };
+  assert.equal(
+    await lease.createScheduledSearchDraft("other", draftInput, sessionDigest),
+    null,
+  );
+  assert.equal(
+    await lease.createScheduledSearchDraft(
+      "admin",
+      draftInput,
+      Buffer.alloc(32),
+    ),
+    null,
+  );
+  for (const patch of [
+    { status: "scheduled" },
+    { schedulerConsent: true },
+    { writeEpoch: randomUUID() },
+    { activationId: randomUUID() },
+    { nextRunMs: now - 1 },
+    { perRun: 11 },
+    { perDay: 51 },
+    { cooldownMs: 1 },
+    { targets: [...draftInput.targets, ...draftInput.targets] },
+    {
+      targets: [
+        {
+          ...draftInput.targets[0],
+          target: { kind: "film", movieId: 5, tmdbId: 123 },
+        },
+      ],
+    },
+  ])
+    assert.equal(
+      await lease.createScheduledSearchDraft(
+        "admin",
+        { ...draftInput, ...patch },
+        sessionDigest,
+      ),
+      null,
+    );
+  const scheduledDraft = await lease.createScheduledSearchDraft(
+    "admin",
+    draftInput,
+    sessionDigest,
+  );
+  assert.equal(scheduledDraft.status, "draft");
+  assert.equal(scheduledDraft.execution, "not-attempted");
+  assert.deepEqual(
+    await lease.listScheduledSearchDrafts("admin", draft.id, sessionDigest),
+    [
+      {
+        id: scheduledDraft.id,
+        createdAtMs: scheduledDraft.createdAtMs,
+        visibility: "current",
+      },
+    ],
+  );
+  assert.equal(
+    await lease.listScheduledSearchDrafts("other", draft.id, sessionDigest),
+    null,
+  );
+
+  assert.equal(scheduledDraft.targets[0].target.episodeId, 91);
+  assert.match(scheduledDraft.targets[0].key, /^[0-9a-f]{64}$/u);
+  assert.deepEqual(
+    await lease.readScheduledSearchDraft(
+      "admin",
+      scheduledDraft.id,
+      sessionDigest,
+    ),
+    scheduledDraft,
+  );
+  assert.equal(
+    await lease.readScheduledSearchDraft(
+      "other",
+      scheduledDraft.id,
+      sessionDigest,
+    ),
+    null,
+  );
+  assert.equal(
+    await lease.readScheduledSearchDraft(
+      "admin",
+      scheduledDraft.id,
+      Buffer.alloc(32),
+    ),
+    null,
+  );
+  const cancelDraft = await lease.createScheduledSearchDraft(
+    "admin",
+    { ...draftInput, mode: "upgrade" },
+    sessionDigest,
+  );
+  assert.equal(
+    await lease.cancelScheduledSearchDraft(
+      "other",
+      cancelDraft.id,
+      sessionDigest,
+    ),
+    false,
+  );
+  assert.equal(
+    await lease.cancelScheduledSearchDraft(
+      "admin",
+      cancelDraft.id,
+      sessionDigest,
+    ),
+    true,
+  );
+  assert.equal(
+    await lease.cancelScheduledSearchDraft(
+      "admin",
+      cancelDraft.id,
+      sessionDigest,
+    ),
+    false,
+  );
+  assert.equal(
+    await lease.readScheduledSearchDraft(
+      "admin",
+      cancelDraft.id,
+      sessionDigest,
+    ),
+    null,
+  );
+  sql((db) => {
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            "UPDATE arr_scheduled_search_drafts SET status='scheduled' WHERE id=?",
+          )
+          .run(scheduledDraft.id),
+      /CHECK constraint failed/,
+    );
+    assert.equal(
+      db.prepare("SELECT count(*) AS n FROM arr_command_intents").get().n,
+      0,
+    );
+  });
   const command = (episodeId, operation = "targeted-search") => ({
     sourceId: draft.id,
     operationId: randomUUID(),
@@ -355,8 +526,45 @@ test("activation requires exact draft, fresh authenticated admin session and exp
     await lease.changeTargetedSearchAccess("admin", enable, sessionDigest),
     true,
   );
+  assert.equal(
+    await lease.readScheduledSearchDraft(
+      "admin",
+      scheduledDraft.id,
+      sessionDigest,
+    ),
+    null,
+  );
+  assert.equal(
+    await lease.createScheduledSearchDraft("admin", draftInput, sessionDigest),
+    null,
+  );
+  assert.deepEqual(
+    await lease.listScheduledSearchDrafts("admin", draft.id, sessionDigest),
+    [
+      {
+        id: scheduledDraft.id,
+        createdAtMs: scheduledDraft.createdAtMs,
+        visibility: "stale",
+      },
+    ],
+  );
+  assert.equal(
+    await lease.cancelScheduledSearchDraft(
+      "admin",
+      scheduledDraft.id,
+      sessionDigest,
+    ),
+    true,
+  );
   const newApproval = await lease.readTargetedSearchAccess("admin", draft.id);
   assert.notEqual(newApproval.writeEpoch, approved.writeEpoch);
+  const restoreDraft = await lease.createScheduledSearchDraft(
+    "admin",
+    { ...draftInput, writeEpoch: newApproval.writeEpoch },
+    sessionDigest,
+  );
+  assert.equal(restoreDraft.status, "draft");
+
   assert.equal(newApproval.revision, active.revision);
   assert.equal(await writeKey(active.revision, approved.writeEpoch), null);
   assert.equal(
@@ -494,6 +702,24 @@ test("activation requires exact draft, fresh authenticated admin session and exp
   );
   await lease.release();
   resetRestoredAccess(file);
+  sql((db) => {
+    const row = db
+      .prepare(
+        "SELECT status,write_epoch FROM arr_scheduled_search_drafts WHERE id=?",
+      )
+      .get(restoreDraft.id);
+    assert.equal(row.status, "draft");
+    assert.equal(row.write_epoch, newApproval.writeEpoch);
+    assert.equal(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM arr_scheduled_search_drafts WHERE status NOT IN ('draft','cancelled')",
+        )
+        .get().n,
+      0,
+    );
+  });
+
   sql((db) => {
     assert.equal(
       db.prepare("SELECT count(*) AS n FROM arr_instance_connections").get().n,

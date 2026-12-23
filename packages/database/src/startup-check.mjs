@@ -356,6 +356,71 @@ export async function acquireStartupDatabase(databasePath) {
                 );
               })
               .catch(() => null),
+      readScheduledSearchDraftBinding: (actor, id, digest) =>
+        scope
+          .run(async () => {
+            const { readScheduledSearchDraftBindingUnderLease } =
+              await import("./arr-active-connection.js");
+            return readScheduledSearchDraftBindingUnderLease(
+              lease.database,
+              actor,
+              id,
+              digest,
+            );
+          })
+          .catch(() => null),
+      createScheduledSearchDraft: (actor, input, digest) =>
+        scope
+          .run(async () => {
+            const { createScheduledSearchDraftUnderLease } =
+              await import("./arr-active-connection.js");
+            return createScheduledSearchDraftUnderLease(
+              lease.database,
+              actor,
+              input,
+              digest,
+            );
+          })
+          .catch(() => null),
+      readScheduledSearchDraft: (actor, id, digest) =>
+        scope
+          .run(async () => {
+            const { readScheduledSearchDraftUnderLease } =
+              await import("./arr-active-connection.js");
+            return readScheduledSearchDraftUnderLease(
+              lease.database,
+              actor,
+              id,
+              digest,
+            );
+          })
+          .catch(() => null),
+      listScheduledSearchDrafts: (actor, sourceId, digest) =>
+        scope
+          .run(async () => {
+            const { listScheduledSearchDraftsUnderLease } =
+              await import("./arr-active-connection.js");
+            return listScheduledSearchDraftsUnderLease(
+              lease.database,
+              actor,
+              sourceId,
+              digest,
+            );
+          })
+          .catch(() => null),
+      cancelScheduledSearchDraft: (actor, id, digest) =>
+        scope
+          .run(async () => {
+            const { cancelScheduledSearchDraftUnderLease } =
+              await import("./arr-active-connection.js");
+            return cancelScheduledSearchDraftUnderLease(
+              lease.database,
+              actor,
+              id,
+              digest,
+            );
+          })
+          .catch(() => false),
       readCommandMigrationReview: (actor, digest) =>
         scope
           .run(async () => {

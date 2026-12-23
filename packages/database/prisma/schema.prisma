@@ -43,6 +43,7 @@ model UserAccount {
 
   @@index([roleKey, isActive])
   commandMigrationReviews ArrCommandMigrationReview[]
+  scheduledSearchDrafts ArrScheduledSearchDraft[]
 
   @@map("user_accounts")
 }
@@ -103,6 +104,8 @@ model ArrInstance {
   monitoringRules          MonitoringRuleIntent[]
   commandIntents           ArrCommandIntent[]
   personalMediaPreferences ArrPersonalMediaPreference[]
+
+  scheduledSearchDrafts ArrScheduledSearchDraft[]
 
   @@map("arr_instances")
 }
@@ -313,4 +316,47 @@ model ArrCommandMigrationReview {
   reviewer UserAccount? @relation(fields:[reviewerId],references:[id],onDelete:SetNull,onUpdate:Restrict)
 
   @@map("arr_command_migration_review")
+}
+
+model ArrScheduledSearchDraft {
+  id String @id
+  creatorId String? @map("creator_id")
+  instanceId String? @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  mode String
+  status String @default("draft")
+  version Int @default(1)
+  createdAtMs BigInt @map("created_at_ms")
+  nextRunMs BigInt @map("next_run_ms")
+  intervalMs BigInt @map("interval_ms")
+  perRun Int @map("per_run")
+  perDay Int @map("per_day")
+  cooldownMs BigInt @map("cooldown_ms")
+  creator UserAccount? @relation(fields:[creatorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  targets ArrScheduledSearchDraftTarget[]
+
+  @@index([creatorId,instanceId,status,id],map:"arr_scheduled_search_drafts_owner_source_idx")
+  @@map("arr_scheduled_search_drafts")
+}
+
+model ArrScheduledSearchDraftTarget {
+  draftId String @map("draft_id")
+  ordinal Int
+  targetKey String @map("target_key")
+  targetKind String @map("target_kind")
+  mediaId Int @map("media_id")
+  itemId Int @map("item_id")
+  tmdbId Int? @map("tmdb_id")
+  seasonNumber Int? @map("season_number")
+  episodeNumber Int? @map("episode_number")
+  profileRevision String @map("profile_revision")
+  priority Int
+  draft ArrScheduledSearchDraft @relation(fields:[draftId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+
+  @@id([draftId,ordinal])
+  @@unique([draftId,targetKind,itemId])
+  @@unique([draftId,targetKey])
+  @@map("arr_scheduled_search_draft_targets")
 }
