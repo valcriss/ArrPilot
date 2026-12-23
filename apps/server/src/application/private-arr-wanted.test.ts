@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
 import {
   attachPrivateWantedTriage,
+  attachPrivateWantedSourceSummary,
+  otherWantedSourceBuckets,
   privateWantedInput,
   privateWantedOutput,
   projectPrivateWanted,
@@ -441,4 +443,73 @@ test("movie availability uses native flag and cutoff, not calendar dates as miss
       projectPrivateQueue("Radarr", 1, raw, now),
     ),
   ).toMatchObject({ triage: { rows: [{ eligibility: "unmonitored" }] } });
+});
+
+test("four separately observed source totals distinguish cutoff and monitoring and retain unavailable buckets", () => {
+  const request = { ...missing, sourceTotals: true as const };
+  const main = projectPrivateWanted("Radarr", request, page([movie]), now);
+  const others = otherWantedSourceBuckets(request);
+  expect(others).toEqual([
+    { source, page: 1, mode: "missing", monitored: false },
+    { source, page: 1, mode: "cutoff", monitored: true },
+    { source, page: 1, mode: "cutoff", monitored: false },
+  ]);
+  const partial = attachPrivateWantedSourceSummary(main, [
+    projectPrivateWanted("Radarr", others[0]!, page([]), now),
+    projectPrivateWanted(
+      "Radarr",
+      others[1]!,
+      page([{ ...movie, hasFile: true }]),
+      now,
+    ),
+    { state: "unavailable" },
+  ]);
+  expect(matchesPrivateWantedPage(partial, request)).toBe(true);
+  expect(matchesPrivateWantedPage(partial, missing)).toBe(false);
+  expect(partial).toMatchObject({
+    state: "observed",
+    sourceSummary: {
+      scope: "source-native-list-counts",
+      state: "partial",
+      buckets: [
+        { mode: "missing", monitored: true, totalRecords: 1 },
+        { mode: "missing", monitored: false, totalRecords: 0 },
+        { mode: "cutoff", monitored: true, totalRecords: 1 },
+        {
+          mode: "cutoff",
+          monitored: false,
+          totalRecords: null,
+          observedAt: null,
+        },
+      ],
+    },
+  });
+  if (partial.state !== "observed" || !partial.sourceSummary)
+    throw Error("summary");
+  expect(
+    privateWantedOutput.safeParse({
+      ...partial,
+      sourceSummary: { ...partial.sourceSummary, state: "observed" },
+    }).success,
+  ).toBe(false);
+  expect(
+    privateWantedOutput.safeParse({
+      ...partial,
+      sourceSummary: {
+        ...partial.sourceSummary,
+        buckets: [...partial.sourceSummary.buckets].reverse(),
+      },
+    }).success,
+  ).toBe(false);
+  const complete = attachPrivateWantedSourceSummary(main, [
+    projectPrivateWanted("Radarr", others[0]!, page([]), now),
+    projectPrivateWanted(
+      "Radarr",
+      others[1]!,
+      page([{ ...movie, hasFile: true }]),
+      now,
+    ),
+    projectPrivateWanted("Radarr", others[2]!, page([]), now),
+  ]);
+  expect(complete).toMatchObject({ sourceSummary: { state: "observed" } });
 });

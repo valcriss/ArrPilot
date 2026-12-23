@@ -729,3 +729,9 @@ movie availability. Exact queue media identities yield positive links;
 series-only links are ambiguous, and no link on the first page is never
 proof of absence. Queue unavailability is preserved. No native transfer
 labels, IDs, paths, searches, writes, or actionability claims are exposed.
+
+The separate optional `sourceTotals: true` observes four source-native
+wanted counts (missing/cutoff and monitored/unmonitored), with timestamp per
+bucket and null for unavailable observations. Native calls are sequential,
+permission revalidated within the exact source binding; no implied
+cross-instance sum, snapshot, deduplication or search.

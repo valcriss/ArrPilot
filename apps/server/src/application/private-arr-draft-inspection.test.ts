@@ -4531,6 +4531,57 @@ test("approved wanted lists use only the native source, exact mode, monitoring f
         (kind === "sonarr" ? "&includeSeries=true" : ""),
     ]);
     f.paths.length = 0;
+    f.onRead.callback = () => {
+      const path = f.paths.at(-1) ?? "";
+      if (!path.includes("/wanted/")) return;
+      if (path.includes("/missing?") && path.includes("monitored=true")) {
+        f.wanted.records = [row];
+        f.wanted.totalRecords = 1;
+      } else if (
+        path.includes("/cutoff?") &&
+        path.includes("monitored=false")
+      ) {
+        f.wanted.records = [];
+        f.wanted.totalRecords = 2;
+      } else {
+        f.wanted.records = [];
+        f.wanted.totalRecords = 0;
+      }
+    };
+    const totals = await inspect.inspectWanted(
+      "admin",
+      { ...q, sourceTotals: true },
+      f.permission,
+    );
+    expect(totals).toMatchObject({
+      state: "observed",
+      transferEvidence: "not-checked",
+      sourceSummary: {
+        state: "partial",
+        buckets: [
+          { totalRecords: 1 },
+          { totalRecords: 0 },
+          { totalRecords: 0 },
+          { totalRecords: null },
+        ],
+      },
+    });
+    const suffix = kind === "sonarr" ? "&includeSeries=true" : "";
+    expect(f.paths).toEqual([
+      "/private/api/v3/system/status",
+      ...["missing?", "missing?", "cutoff?", "cutoff?"].map(
+        (p, i) =>
+          "/private/api/v3/wanted/" +
+          p +
+          "page=1&pageSize=25&monitored=" +
+          (i % 2 === 0) +
+          suffix,
+      ),
+    ]);
+    f.onRead.callback = () => undefined;
+    f.wanted.records = [row];
+    f.wanted.totalRecords = 1;
+    f.paths.length = 0;
     f.queue.totalRecords = 1;
     f.queue.records = [
       {

@@ -2,6 +2,9 @@ import { privateQualityProfileInput } from "./private-arr-quality-profile.js";
 import {
   privateWantedInput,
   attachPrivateWantedTriage,
+  attachPrivateWantedSourceSummary,
+  otherWantedSourceBuckets,
+  type PrivateWantedOutput,
 } from "./private-arr-wanted.js";
 import { createPreparedDuplicateReader } from "./private-arr-release-duplicate.js";
 import {
@@ -1172,20 +1175,39 @@ export function createPrivateArrDraftInspection(
           query.data,
         );
         if (wanted.state !== "observed") return null;
-        if (query.data.triage !== true) return wanted;
-        let queueRaw: unknown;
-        const queue = await createVerifiedPrivateQueueReader(read)(
-          input,
-          permit,
-          1,
-          undefined,
-          undefined,
-          (raw) => {
-            queueRaw = raw;
-          },
-        );
-        if (!(await permit.canContinue())) return null;
-        return attachPrivateWantedTriage(wanted, queueRaw, queue);
+        let output: PrivateWantedOutput = wanted;
+        if (query.data.triage === true) {
+          let queueRaw: unknown;
+          const queue = await createVerifiedPrivateQueueReader(read)(
+            input,
+            permit,
+            1,
+            undefined,
+            undefined,
+            (raw) => {
+              queueRaw = raw;
+            },
+          );
+          if (!(await permit.canContinue())) return null;
+          output = attachPrivateWantedTriage(wanted, queueRaw, queue);
+        }
+        if (query.data.sourceTotals === true && output.state === "observed") {
+          const observations: PrivateWantedOutput[] = [];
+          // Sequential native reads under the same exact admission; do not
+          // infer an empty list when an individual observation fails.
+          for (const bucket of otherWantedSourceBuckets(query.data)) {
+            if (!(await permit.canContinue())) return null;
+            const observation = await createVerifiedPrivateWantedReader(read)(
+              input,
+              permit,
+              bucket,
+            );
+            observations.push(observation);
+          }
+          if (!(await permit.canContinue())) return null;
+          output = attachPrivateWantedSourceSummary(output, observations);
+        }
+        return output.state === "observed" ? output : null;
       },
     );
     return result.state === "available" ? result.value : result;

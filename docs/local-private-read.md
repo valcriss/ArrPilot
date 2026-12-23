@@ -824,3 +824,12 @@ locaux de triage n'altèrent ni la pagination ni les totaux natifs, n'exposent
 aucune URL, libellé de file, ID de téléchargement ou chemin, et n'établissent
 jamais à eux seuls la possibilité de recherche. Aucun accès disque, aucune
 commande et aucune recherche automatique.
+
+L’option « Synthèse des quatre listes de cette source » (`sourceTotals: true`
+dans MCP) observe explicitement les totaux natifs des listes manquants/cutoff,
+surveillés/non surveillés. Elle réutilise le total de la page demandée, puis
+lit successivement la première page des trois listes restantes sous la même
+autorisation. Chaque total est daté et un échec reste inconnu, jamais zéro.
+Les quatre totaux ne sont ni un instantané simultané, ni un nombre d’œuvres
+dédupliqué, ni un décompte de recherches possibles. Sans demande explicite,
+les trois lectures supplémentaires n'ont pas lieu.

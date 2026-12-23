@@ -20,6 +20,7 @@ export const privateWantedInput = z.strictObject({
   monitored: z.boolean().default(true),
   page: z.int().min(1).max(privateWantedMaxPage).default(1),
   triage: z.literal(true).optional(),
+  sourceTotals: z.literal(true).optional(),
 });
 export type PrivateWantedInput = z.infer<typeof privateWantedInput>;
 const media = z.discriminatedUnion("kind", [
@@ -99,6 +100,25 @@ const wantedTriage = z.strictObject({
   eligibilityCounts: z.record(z.enum(eligibilityStates), count),
   queueCounts: z.record(z.enum(queueRelations), count),
 });
+const sourceBuckets = [
+  { mode: "missing", monitored: true },
+  { mode: "missing", monitored: false },
+  { mode: "cutoff", monitored: true },
+  { mode: "cutoff", monitored: false },
+] as const;
+const sourceBucket = z
+  .strictObject({
+    mode,
+    monitored: z.boolean(),
+    totalRecords: z.int().min(0).max(2_147_483_647).nullable(),
+    observedAt: instant.nullable(),
+  })
+  .refine((row) => (row.totalRecords === null) === (row.observedAt === null));
+const sourceSummary = z.strictObject({
+  scope: z.literal("source-native-list-counts"),
+  state: z.enum(["observed", "partial"]),
+  buckets: z.array(sourceBucket).length(4),
+});
 export const privateWantedOutput = z
   .discriminatedUnion("state", [
     z.strictObject({ state: z.literal("unavailable") }),
@@ -120,6 +140,7 @@ export const privateWantedOutput = z
         "queue-page-unavailable",
       ]),
       triage: wantedTriage.optional(),
+      sourceSummary: sourceSummary.optional(),
       diskEvidence: z.literal("not-checked"),
       actionability: z.literal("not-established"),
     }),
@@ -169,7 +190,8 @@ export const privateWantedOutput = z
         value.observedAt,
         value.transferEvidence,
         value.triage,
-      )
+      ) &&
+      validSourceSummary(value)
     );
   });
 export type PrivateWantedOutput = z.infer<typeof privateWantedOutput>;
@@ -429,6 +451,79 @@ export function attachPrivateWantedTriage(
   });
   return result.success ? result.data : { state: "unavailable" };
 }
+type SourceSummary = z.infer<typeof sourceSummary>;
+type CountObservation = {
+  mode: "missing" | "cutoff";
+  monitored: boolean;
+  totalRecords: number;
+  observedAt: string;
+};
+function validSourceSummary(
+  value: CountObservation & { sourceSummary?: SourceSummary | undefined },
+) {
+  const summary = value.sourceSummary;
+  if (!summary) return true;
+  if (summary.buckets.length !== sourceBuckets.length) return false;
+  const exact = summary.buckets.every(
+    (b, i) =>
+      b.mode === sourceBuckets[i]?.mode &&
+      b.monitored === sourceBuckets[i]?.monitored,
+  );
+  const own = summary.buckets.find(
+    (b) => b.mode === value.mode && b.monitored === value.monitored,
+  );
+  return (
+    exact &&
+    own?.totalRecords === value.totalRecords &&
+    own.observedAt === value.observedAt &&
+    summary.state ===
+      (summary.buckets.every((b) => b.totalRecords !== null)
+        ? "observed"
+        : "partial")
+  );
+}
+export function otherWantedSourceBuckets(request: PrivateWantedInput) {
+  return sourceBuckets
+    .filter((b) => b.mode !== request.mode || b.monitored !== request.monitored)
+    .map((b) => ({ source: request.source, page: 1, ...b }));
+}
+/** Four native totals scoped to one verified instance, not a simultaneous
+ * snapshot or deduplicated/work-level total. Failed buckets stay unknown. */
+export function attachPrivateWantedSourceSummary(
+  wanted: PrivateWantedOutput,
+  other: readonly PrivateWantedOutput[],
+): PrivateWantedOutput {
+  if (wanted.state !== "observed") return wanted;
+  const observed = [
+    wanted,
+    ...other.filter(
+      (o): o is Extract<PrivateWantedOutput, { state: "observed" }> =>
+        o.state === "observed" && o.kind === wanted.kind,
+    ),
+  ];
+  const buckets = sourceBuckets.map((bucket) => {
+    const candidates = observed.filter(
+      (o) => o.mode === bucket.mode && o.monitored === bucket.monitored,
+    );
+    const value = candidates.length === 1 ? candidates[0] : undefined;
+    return {
+      ...bucket,
+      totalRecords: value?.totalRecords ?? null,
+      observedAt: value?.observedAt ?? null,
+    };
+  });
+  const result = privateWantedOutput.safeParse({
+    ...wanted,
+    sourceSummary: {
+      scope: "source-native-list-counts",
+      state: buckets.every((b) => b.totalRecords !== null)
+        ? "observed"
+        : "partial",
+      buckets,
+    },
+  });
+  return result.success ? result.data : { state: "unavailable" };
+}
 export function matchesPrivateWantedPage(
   value: PrivateWantedOutput,
   request: PrivateWantedInput,
@@ -438,7 +533,8 @@ export function matchesPrivateWantedPage(
     (value.mode === request.mode &&
       value.page === request.page &&
       value.monitored === request.monitored &&
-      (value.triage !== undefined) === (request.triage === true))
+      (value.triage !== undefined) === (request.triage === true) &&
+      (value.sourceSummary !== undefined) === (request.sourceTotals === true))
   );
 }
 /** Only the native wanted page is reported. Membership in cutoff is not a

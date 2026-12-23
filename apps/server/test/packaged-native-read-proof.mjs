@@ -1235,6 +1235,60 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             kind +
             ": native wanted and first queue page, no absence or search claimed.\n",
         );
+        const totalsInput = {
+          source: source.saved.id,
+          page: 1,
+          mode: "missing",
+          monitored: true,
+          sourceTotals: true,
+        };
+        const beforeTotals = source.hits.length,
+          beforeTotalsSearch = feed.stats().searches;
+        const totalsResponse = await fetch(draftPath + "/private-wanted", {
+          cookie,
+          csrf: list.csrf,
+          json: totalsInput,
+        });
+        assert.equal(totalsResponse.status, 200);
+        const webTotals = await totalsResponse.json();
+        assert.equal(webTotals.sourceSummary.state, "observed");
+        assert.deepEqual(
+          webTotals.sourceSummary.buckets.map((b) => b.totalRecords),
+          [1, 0, 0, 0],
+        );
+        const mcpTotals = await client.callTool({
+          name: "read_local_arr_wanted_page",
+          arguments: totalsInput,
+        });
+        assert.notEqual(mcpTotals.isError, true);
+        assert.deepEqual(
+          mcpTotals.structuredContent.sourceSummary.buckets.map(
+            (b) => b.totalRecords,
+          ),
+          [1, 0, 0, 0],
+        );
+        const wantedSuffix = kind === "sonarr" ? "&includeSeries=true" : "",
+          nativeTotalsPaths = [
+            "/api/v3/system/status",
+            ...["missing", "missing", "cutoff", "cutoff"].map(
+              (mode, i) =>
+                "/api/v3/wanted/" +
+                mode +
+                "?page=1&pageSize=25&monitored=" +
+                (i % 2 === 0) +
+                wantedSuffix,
+            ),
+          ];
+        assert.deepEqual(source.hits.slice(beforeTotals), [
+          ...nativeTotalsPaths,
+          ...nativeTotalsPaths,
+        ]);
+        assert.equal(feed.stats().searches, beforeTotalsSearch);
+        process.stdout.write(
+          "Verified explicitly requested four source-native wanted totals on " +
+            kind +
+            " through Web and MCP; no aggregate actionability or search.\n",
+        );
         const otherBefore = other.hits.length;
         assert.equal(
           (

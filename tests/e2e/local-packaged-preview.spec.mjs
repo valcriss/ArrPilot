@@ -4272,8 +4272,10 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
       if (wantedReads === 3) return route.fulfill({ status: 404 });
       const cutoff = wantedReads === 2;
-      const triage = wantedReads === 4;
+      const triage = wantedReads === 4,
+        totals = wantedReads === 5;
       expect(input.triage).toBe(triage ? true : undefined);
+      expect(input.sourceTotals).toBe(totals ? true : undefined);
       expect(input.mode).toBe(cutoff ? "cutoff" : "missing");
       expect(input.monitored).toBe(!cutoff);
       return route.fulfill({
@@ -4318,6 +4320,40 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
                     "not-observed-first-page": 0,
                     unavailable: 0,
                   },
+                },
+              }
+            : {}),
+          ...(totals
+            ? {
+                sourceSummary: {
+                  scope: "source-native-list-counts",
+                  state: "partial",
+                  buckets: [
+                    {
+                      mode: "missing",
+                      monitored: true,
+                      totalRecords: 1,
+                      observedAt: "2026-12-23T00:00:00Z",
+                    },
+                    {
+                      mode: "missing",
+                      monitored: false,
+                      totalRecords: 0,
+                      observedAt: "2026-12-23T00:00:01Z",
+                    },
+                    {
+                      mode: "cutoff",
+                      monitored: true,
+                      totalRecords: 3,
+                      observedAt: "2026-12-23T00:00:02Z",
+                    },
+                    {
+                      mode: "cutoff",
+                      monitored: false,
+                      totalRecords: null,
+                      observedAt: null,
+                    },
+                  ],
                 },
               }
             : {}),
@@ -4592,6 +4628,20 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
     await filter.selectOption("queue");
     await expect(wantedPanel.getByRole("listitem")).toHaveCount(1);
     expect(wantedReads).toBe(4);
+    await triage.uncheck();
+    const totals = wantedPanel.getByRole("checkbox", {
+      name: "Synthèse des quatre listes de cette source",
+    });
+    await expect(totals).not.toBeChecked();
+    await totals.check();
+    expect(wantedReads).toBe(4);
+    await wantedPanel.getByRole("button", { name: "Lire la liste" }).click();
+    await expect(
+      wantedPanel.getByText(
+        /Manquants \(surveillés\) : 1 · Manquants \(non surveillés\) : 0 · Qualité cible \(surveillés\) : 3 · Qualité cible \(non surveillés\) : indisponible/u,
+      ),
+    ).toBeVisible();
+    expect(wantedReads).toBe(5);
     await wantedPanel
       .getByText("Manquants et qualité cible", { exact: true })
       .click();
