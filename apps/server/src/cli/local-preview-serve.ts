@@ -1,3 +1,5 @@
+import { readLocalMetricsTokenFile } from "../infrastructure/local-metrics-token.js";
+import { createLocalMetricsReader } from "../application/local-metrics.js";
 import { createActiveArrHealthCollector } from "../application/active-arr-health-collector.js";
 import {
   activeArrBindingStore,
@@ -98,6 +100,25 @@ export async function runLocalPreviewServe(
       );
       return 2;
     }
+    const metricsEnabled = env.ARRPILOT_METRICS === "1";
+    let metricsAuthorize:
+      Awaited<ReturnType<typeof readLocalMetricsTokenFile>> | undefined;
+    if (metricsEnabled) {
+      if (!activeSources || !approval || !env.ARRPILOT_METRICS_TOKEN_FILE) {
+        io.stderr(
+          "Local metrics requires active private sources, pinned approval and a private metrics token file.\n",
+        );
+        return 2;
+      }
+      try {
+        metricsAuthorize = await readLocalMetricsTokenFile(
+          env.ARRPILOT_METRICS_TOKEN_FILE,
+        );
+      } catch {
+        io.stderr("Local metrics token file is invalid or unavailable.\n");
+        return 2;
+      }
+    }
     const vault = await loadExternalSecretEnvelope(env, "installation-v1", {
       privateFile: true,
     });
@@ -160,18 +181,27 @@ export async function runLocalPreviewServe(
               },
               webOrigin,
               activeSources,
+              activeSources
+                ? {
+                    scheduler: () => scheduler?.snapshot(),
+                    collector: () => healthMonitor?.snapshot(),
+                    mcpAvailable: () => runtime !== undefined,
+                  }
+                : undefined,
             );
           if (signal?.aborted) return 0;
           const consent = runtime?.pending ?? privateMcpConsent;
-          if (healthEnabled && approval)
-            healthMonitor = startSchedulerLoop(
-              createActiveArrHealthCollector({
-                store: lease,
-                approval,
-                openEnvelope: vault.open,
-              }),
-              60000,
-            );
+          if (healthEnabled && approval) {
+            const collect = createActiveArrHealthCollector({
+              store: lease,
+              approval,
+              openEnvelope: vault.open,
+            });
+            healthMonitor = startSchedulerLoop(async (signal) => {
+              await lease.maintainHealthRollups();
+              if (!signal.aborted) await collect(signal);
+            }, 60000);
+          }
           if (schedulerEnabled && approval) {
             const options = {
               store: lease,
@@ -189,6 +219,17 @@ export async function runLocalPreviewServe(
             });
           }
           routes = createLocalWebLoginRoutes({
+            ...(metricsAuthorize
+              ? {
+                  privateMetrics: {
+                    authorize: metricsAuthorize,
+                    read: createLocalMetricsReader(lease, {
+                      scheduler: () => scheduler?.snapshot(),
+                      collector: () => healthMonitor?.snapshot(),
+                    }),
+                  },
+                }
+              : {}),
             port: address.port,
             ...(sourceSetup && consent ? { privateMcpConsent: consent } : {}),
             login: {
@@ -256,6 +297,11 @@ export async function runLocalPreviewServe(
                                 openEnvelope: vault.open,
                                 schedulerAvailable: () =>
                                   scheduler?.available() === true,
+                                systemHealthRuntime: {
+                                  scheduler: () => scheduler?.snapshot(),
+                                  collector: () => healthMonitor?.snapshot(),
+                                  mcpAvailable: () => runtime !== undefined,
+                                },
                               }),
                             }
                           : {}),

@@ -6,6 +6,7 @@ import {
   localPrivateOAuthScope,
   localPrivatePreferenceWriteScope,
   localPrivateTargetedSearchScope,
+  localPrivateSupervisionScope,
   parsePrivateOAuthScope,
 } from "../application/local-private-oauth-provider.js";
 
@@ -57,6 +58,7 @@ export function createLocalPrivateOAuthInteraction({
   enablePreferences = false,
   enablePreferenceWrite = false,
   enableTargetedSearch = false,
+  enableSupervision = false,
 }: {
   provider: Provider;
   accountId: string;
@@ -71,6 +73,7 @@ export function createLocalPrivateOAuthInteraction({
   enablePreferences?: boolean;
   enablePreferenceWrite?: boolean;
   enableTargetedSearch?: boolean;
+  enableSupervision?: boolean;
 }) {
   const handles = new Map<string, { handle: string; expiresAt: number }>();
   const sources = [...sourceIds];
@@ -84,6 +87,7 @@ export function createLocalPrivateOAuthInteraction({
       enablePreferences,
       enablePreferenceWrite,
       enableTargetedSearch,
+      enableSupervision,
     );
     if (
       req.method !== "GET" ||
@@ -124,13 +128,17 @@ export function createLocalPrivateOAuthInteraction({
               accountId,
               client: clientId,
               sources,
+              ...(scope === localPrivateSupervisionScope
+                ? { supervisionRead: true as const }
+                : {}),
               ...(scope === localPrivateTargetedSearchScope
                 ? { targetedSearch: true as const }
                 : {}),
               ...(scope === localPrivatePreferenceWriteScope
                 ? { preferencesWrite: true as const }
                 : {}),
-              ...(scope !== localPrivateOAuthScope
+              ...(scope !== localPrivateOAuthScope &&
+              scope !== localPrivateSupervisionScope
                 ? { preferencesRead: true as const }
                 : {}),
             })
@@ -149,11 +157,14 @@ export function createLocalPrivateOAuthInteraction({
       row.expiresAt <= now() ||
       decision.kind === "deny" ||
       (decision.preferencesRead === true) !==
-        (scope !== localPrivateOAuthScope) ||
+        (scope !== localPrivateOAuthScope &&
+          scope !== localPrivateSupervisionScope) ||
       (decision.preferencesWrite === true) !==
         (scope === localPrivatePreferenceWriteScope) ||
       (decision.targetedSearch === true) !==
-        (scope === localPrivateTargetedSearchScope)
+        (scope === localPrivateTargetedSearchScope) ||
+      (decision.supervisionRead === true) !==
+        (scope === localPrivateSupervisionScope)
     ) {
       await provider.interactionFinished(
         req,

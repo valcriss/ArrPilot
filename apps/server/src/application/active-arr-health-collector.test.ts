@@ -73,11 +73,14 @@ test("checks one pinned source once, distinguishes healthy API from vendor healt
     expect.objectContaining({ state: "operational" }),
   );
   expect(mocks.status).toHaveBeenCalledTimes(1);
-  mocks.health.mockResolvedValue({ state: "degraded" });
+  mocks.health.mockResolvedValue({ state: "warning" });
   await f.run();
   expect(f.record).toHaveBeenLastCalledWith(
     expect.anything(),
-    expect.objectContaining({ state: "degraded" }),
+    expect.objectContaining({
+      state: "degraded",
+      alertEvidence: expect.objectContaining({ nativeHealth: "warning" }),
+    }),
   );
   mocks.health.mockResolvedValue({ state: "normal" });
   mocks.storage.mockResolvedValue({ state: "unavailable" });

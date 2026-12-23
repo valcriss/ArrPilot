@@ -680,7 +680,36 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
       },
     },
     readPage: async () => null,
-    readHealthHistory: async () => health,
+    readHealthHistory: async (_auth, input) => {
+      if (
+        typeof input === "object" &&
+        input !== null &&
+        "trendPage" in input &&
+        input.trendPage === 1
+      ) {
+        return {
+          ...health,
+          trend: {
+            page: 1,
+            nextPage: null,
+            total: 24,
+            granularity: "hour" as const,
+            buckets: Array.from({ length: 24 }, (_, i) => ({
+              fromMs: observedAtMs - (i + 1) * 3600000,
+              toMs: observedAtMs - i * 3600000,
+              duration: { ...health.statistics.duration, unknown: 3600000 },
+              coverageRatio: 0,
+              availableRatio: null,
+              observedChecks: 0,
+              errorRatio: null,
+              latency: null,
+              quantilePrecisionMs: 0 as const,
+            })),
+          },
+        };
+      }
+      return health;
+    },
     readSchedulerInventory,
   });
   async function post(method: string, params?: unknown) {
@@ -773,6 +802,28 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
         source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
       }),
     ).not.toHaveProperty("result.structuredContent");
+    for (const name of [
+      "get_instance_uptime",
+      "get_instance_performance",
+      "get_active_health_alerts",
+    ]) {
+      expect(await call(name)).toMatchObject({
+        result: {
+          structuredContent: {
+            source,
+            statistics: { coverageRatio: 0, availableRatio: null },
+          },
+        },
+      });
+    }
+    expect(await call("get_supervision_history")).toMatchObject({
+      result: {
+        structuredContent: {
+          source,
+          trend: { page: 1, total: 24, nextPage: null },
+        },
+      },
+    });
     const count = readSchedulerInventory.mock.calls.length;
     expect(
       await call("get_scheduler_status", { source, action: "cancel" }),
@@ -783,6 +834,149 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     expect(readSchedulerInventory).toHaveBeenCalledTimes(count);
     revoked = true;
     expect(await call("get_scheduler_status")).toEqual({ status: 401 });
+  } finally {
+    await endpoint.close();
+  }
+});
+
+test("global health tools are absent for library-only tokens and read-only with explicitly approved supervision", async () => {
+  let granted = false;
+  const snapshot = {
+    observedAtMs: 1800000000000,
+    database: {
+      journalMode: "wal" as const,
+      allocatedBytes: 8192,
+      reusableBytes: 0,
+      schemaMigrations: 10,
+    },
+    sources: {
+      enabled: 1,
+      drafts: 0,
+      operational: 0,
+      degraded: 0,
+      unavailable: 0,
+      maintenance: 0,
+      unknown: 1,
+    },
+    scheduler: { enabledRules: 0, suspendedRules: 0, claimedRuns: 0 },
+    activeAlerts: 0,
+    unresolvedCommands: 0,
+    process: {
+      uptimeSeconds: 3,
+      rssBytes: 8192,
+      heapUsedBytes: 1024,
+      heapTotalBytes: 2048,
+      nodeVersion: "24.1.0",
+    },
+    runtime: {
+      scheduler: null,
+      collector: null,
+      mcpAvailable: true,
+      backupStatus: "unknown" as const,
+    },
+  };
+  const readSystemHealth = vi.fn(async () => snapshot);
+  const record = vi
+    .fn<
+      NonNullable<
+        Parameters<
+          typeof createLocalMcpPrivateCatalogueEndpoint
+        >[0]["recordToolObservation"]
+      >
+    >()
+    .mockResolvedValue(true);
+  const endpoint = createLocalMcpPrivateCatalogueEndpoint({
+    resourceOrigin: origin,
+    issuer,
+    verifier: {
+      verifyAccessToken: async (token) => ({
+        token,
+        clientId: "sdk",
+        resource,
+        scopes: granted
+          ? ["library:read", "supervision:read"]
+          : ["library:read"],
+        extra: { accountId: "owner", consentId: "grant" },
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+      }),
+    },
+    readPage: async () => null,
+    readSystemHealth,
+    recordToolObservation: record,
+  });
+  async function post(method: string, params?: unknown) {
+    const res = await endpoint.fetch(
+      new Request(resource, {
+        method: "POST",
+        body: testMessage(method, params),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+          Authorization: "Bearer fixture-token",
+        },
+      }),
+    );
+    if (res.status !== 200) return { status: res.status };
+    if (res.headers.get("content-type")?.startsWith("text/event-stream")) {
+      const line = (await res.text())
+        .split("\n")
+        .find((x) => x.startsWith("data: "));
+      if (!line) throw Error("missing event");
+      return JSON.parse(line.slice(6)) as unknown;
+    }
+    return res.json() as Promise<unknown>;
+  }
+  try {
+    expect(await post("tools/list")).not.toMatchObject({
+      result: {
+        tools: expect.arrayContaining([
+          expect.objectContaining({ name: "get_arrpilot_health" }),
+        ]),
+      },
+    });
+    expect(
+      await post("tools/call", { name: "get_system_health", arguments: {} }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(readSystemHealth).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+    granted = true;
+    expect(await post("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining([
+          expect.objectContaining({
+            name: "get_arrpilot_health",
+            annotations: expect.objectContaining({
+              readOnlyHint: true,
+              destructiveHint: false,
+            }),
+          }),
+        ]),
+      },
+    });
+    expect(
+      await post("tools/call", { name: "get_system_health", arguments: {} }),
+    ).toMatchObject({ result: { structuredContent: snapshot } });
+    expect(record).toHaveBeenCalledWith({
+      tool: "get_system_health",
+      actor: "owner",
+      client: "sdk",
+      outcome: "success",
+      latencyMs: expect.any(Number),
+    });
+    expect(Object.keys(record.mock.calls[0]?.[0] ?? {}).sort()).toEqual([
+      "actor",
+      "client",
+      "latencyMs",
+      "outcome",
+      "tool",
+    ]);
+    expect(
+      await post("tools/call", {
+        name: "get_system_health",
+        arguments: { source: "not-allowed" },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
   } finally {
     await endpoint.close();
   }

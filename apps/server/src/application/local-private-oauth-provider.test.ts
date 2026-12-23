@@ -264,3 +264,53 @@ test("targeted search scope is separate, opt-in and requires both search and dow
   ])
     expect(parsePrivateOAuthScope(partial, true, true, true)).toBeNull();
 });
+
+test("global supervision scope is independent, opt-in and bound to the exact consent flag", async () => {
+  const desired = "library:read supervision:read";
+  expect(parsePrivateOAuthScope(desired)).toBeNull();
+  expect(
+    parsePrivateOAuthScope(
+      "supervision:read library:read",
+      false,
+      false,
+      false,
+      true,
+    ),
+  ).toBe(desired);
+  for (const scope of [
+    "supervision:read",
+    desired + " preferences:read",
+    desired + " downloads:write",
+    desired + " supervision:read",
+  ])
+    expect(parsePrivateOAuthScope(scope, true, true, true, true)).toBeNull();
+  const resource = new URL("http://127.0.0.1:30801/mcp");
+  let supervisionRead: true | undefined = true;
+  const token = "abcdefghijklmnop123";
+  const reader = createLocalPrivateOAuthTokenReader({
+    resource,
+    clientId: "sdk",
+    enableSupervision: true,
+    now: () => 1000,
+    findToken: async () => ({
+      isValid: true,
+      clientId: "sdk",
+      accountId: "owner",
+      aud: resource.href,
+      exp: 200,
+      scope: desired,
+      grantId: "grant",
+    }),
+    readConsent: async () => ({
+      id: "grant",
+      accountId: "owner",
+      clientId: "sdk",
+      ...(supervisionRead ? { supervisionRead } : {}),
+    }),
+  });
+  expect(await reader(token)).toMatchObject({
+    scopes: ["library:read", "supervision:read"],
+  });
+  supervisionRead = undefined;
+  expect(await reader(token)).toBeNull();
+});

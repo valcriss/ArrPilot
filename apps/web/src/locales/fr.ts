@@ -404,6 +404,10 @@ export default {
     "Autoriser aussi la lecture de mes préférences personnelles (priorité, exclusions, dates et raisons).",
   privateTargetedSearchConsent:
     "Autoriser le client MCP à lancer une recherche ciblée ou un lot limité à 25 éléments, explicitement confirmé sur une source autorisée. Arr peut ensuite télécharger.",
+  privateSupervisionNote:
+    "Cette autorisation distincte donne accès aux agrégats de supervision globale ArrPilot (processus, base et compteurs administratifs), sans secrets ni modification.",
+  privateSupervisionConsent:
+    "Autoriser la consultation de la supervision globale ArrPilot en lecture seule",
   privateConsentTargetedSearchNote:
     "Accès aux sources choisies, avec recherche ciblée unitaire ou groupée et téléchargement potentiel. Chaque lancement exige une confirmation distincte.",
   privatePreferenceWriteConsent:

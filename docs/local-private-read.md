@@ -1174,3 +1174,129 @@ La vue Web « Supervision observée » et `get_instance_health` consultent
 les mêmes observations persistées, sans interroger Arr au moment de la
 lecture. Les droits courants sont revérifiés ; aucune donnée brute du
 fournisseur, clé ou URL ne quitte le canal de collecte.
+
+### Agrégats longue durée
+
+La maintenance SQLite finalise au plus 32 heures UTC closes par cycle
+(avec une minute de marge après leur fin). Chaque contribution horaire
+est insérée une seule fois et additionnée atomiquement au jour UTC
+correspondant. Une mesure à cheval sur deux heures est découpée aux
+frontières ; le nombre de contrôles et les latences ne sont comptés
+qu'à son instant réel. Les heures/jours manquants demeurent inconnus.
+Les mesures détaillées de plus de sept jours ne sont supprimées
+qu'après persistance de toutes leurs contributions : en cas de retard
+du traitement on conserve temporairement la preuve au lieu de la perdre.
+Un plafond de protection (10 800 mesures par activation et 200 000 au
+total) suspend la collecte si le traitement des preuves ne peut plus
+suivre ; les nouveaux créneaux restent alors inconnus jusqu’à reprise.
+Les heures sont conservées 90 jours et les jours 24 mois calendaires.
+Aucun agrégat n'est inventé pour le passé antérieur à la collecte.
+
+En plus des 24 h et 7 jours glissants, la vue Web et les outils MCP
+consultent 30 ou 365 jours calendaires UTC (jour courant inclus). Ils
+combinent les jours persistés et la tranche détaillée récente sans
+chevauchement. Moyenne, min/max, effectifs et couverture sont exacts pour
+les preuves retenues. Médiane/p95 longue durée sont explicitement
+approximatives par histogramme de pas 100 ms ; les percentiles ne sont
+jamais moyennés. Les durées d'incident écoulées (y compris les éventuels
+trous d'observation) restent distinctes de la durée d'indisponibilité
+observée. Les outils `get_instance_uptime`, `get_instance_performance`
+et `get_supervision_history` sont des vues de ce même instantané autorisé,
+le dernier proposant les heures/jours par pages de 31, de la plus récente
+à la plus ancienne. Une période inconnue n'est jamais disponible par défaut.
+
+### Alertes internes de supervision
+
+Les incidents de connexion confirmés et les signaux natifs observés
+(avertissement/erreur santé Arr, stockage sous 10 % ou 5 %, latence du
+contrôle de statut supérieure à 2 s) ouvrent des alertes persistées,
+dédoublonnées par code et activation. Une répétition actualise la dernière
+preuve sans créer un nouvel événement. Un changement de sévérité vérifié,
+un rétablissement observé ou l'interruption explicite de l'activation
+clôturent l'alerte avec le motif exact. Maintenance et preuve inconnue ne
+fabriquent pas de rétablissement. Les alertes actives de la source autorisée
+sont visibles dans le Web et `get_active_health_alerts`, avec indication
+de preuve ancienne. Le serveur ne transmet aucun message externe par ce
+parcours ; le journal interne préserve les transitions, pas les messages
+bruts du fournisseur. Les alertes clôturées et leurs événements sont purgés
+après 366 jours.
+
+### État local d'ArrPilot (administration)
+
+La page « Supervision ArrPilot » et `GET /health/details` de la recette
+locale exigent une session administrateur MFA en cours. Elles présentent
+la durée de vie du processus, la mémoire, l’allocation et les pages libres
+SQLite, le mode de journal et les migrations présentes, les compteurs
+agrégés de sources et alertes, et l’état des boucles réellement installées.
+Un cycle terminé signifie que le callback est revenu, pas que toutes les
+instances sont opérationnelles ; l’état des sauvegardes reste inconnu tant
+que leur vérification ne fait pas partie de cette recette. Aucun chemin
+de fichier, identifiant de source, secret, compte ou message fournisseur
+n’est publié. La vue ne contacte pas Arr au moment de la lecture.
+Le contrôle public de vivacité n'expose pas ces données ; aucun nouveau
+scope OAuth global n'est accordé par ce parcours.
+
+### Accès MCP séparé à la supervision globale et statistiques
+
+Dans le parcours OAuth privé actif uniquement, le scope
+`library:read supervision:read` demande une confirmation distincte
+de l'administrateur MFA et reste lié à la session Web d'origine, au client
+OAuth et au jeton exact. Il n'est jamais implicite dans la lecture de
+bibliothèque, incompatible avec les scopes d'écriture. La vérification
+du jeton, du consentement et des droits de la session est refaite avant
+et après la consultation. Les outils `get_system_health`,
+`get_arrpilot_health` et `get_supervision_report` exposent uniquement
+les agrégats globaux déjà disponibles localement. Un scope de bibliothèque
+seul ne voit pas ces outils.
+
+`get_mcp_statistics` et le panneau Web administrateur consultent
+les agrégats UTC quotidiens des callbacks d'outils réellement exécutés :
+nombre d'appels et d'erreurs de callback, min/max/moyenne de latence,
+groupes par outil enregistré, compte et client OAuth vérifiés (sinon
+« unknown »). Aucun contenu de conversation, paramètre, résultat, jeton,
+message d'erreur ou URL n'est conservé. Les refus avant le callback ne
+sont pas comptés, et les absences de données ne sont pas assimilées à
+un succès. Rétention 24 mois, plafonds de protection en lignes et en
+effectifs ; la télémétrie ne change jamais le résultat d'un outil.
+
+### Métriques Prometheus locales (option opérateur)
+
+Le point `GET /metrics` est désactivé par défaut. Il est disponible
+uniquement dans la recette privée locale avec les sources actives et
+l'approbation opérateur existante. Pour l'activer, passer
+`ARRPILOT_METRICS=1` et `ARRPILOT_METRICS_TOKEN_FILE` avec le chemin
+absolu d'un fichier régulier privé (permissions 0600, sans lien symbolique).
+Le fichier doit contenir un secret indépendant au format `mtr1_` suivi de
+32 octets aléatoires encodés en base64url canonique, sans padding. Une fin
+de ligne est admise. Ne jamais placer ce secret dans Git, une URL, une
+configuration Grafana partagée ou les logs. Un fichier invalide empêche
+le démarrage de cette option. Le point exige un seul en-tête
+`Authorization: Bearer …` et refuse les intermédiaires non locaux ; une
+session Web ou un jeton OAuth ne le remplace pas.
+
+Exemple de configuration Prometheus, si le collecteur s'exécute dans le
+même espace réseau local (adapter le port à la recette réelle et monter
+le même secret en lecture seule) :
+
+```yaml
+scrape_configs:
+  - job_name: arrpilot-local
+    metrics_path: /metrics
+    scrape_interval: 60s
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/arrpilot_metrics
+    static_configs:
+      - targets: ["127.0.0.1:8080"]
+```
+
+Ne pas publier le point sur Internet ni ouvrir un port pour cette
+intégration. Grafana peut utiliser cette source Prometheus : exemples de
+requêtes `arrpilot_sources{state="unknown"}`,
+`arrpilot_health_alerts_open` et `arrpilot_mcp_callback_errors_today`.
+Tous les labels sont bornés et fixes, sans identifiant de source, de
+compte ou de client. Les compteurs quotidiens UTC sont des jauges qui
+peuvent revenir à zéro à minuit ; ne pas en calculer un taux de compteur
+monotone. Une durée non observée est omise plutôt que mise à zéro.
+L'heure de fin d'un callback ne vaut pas preuve de disponibilité native.
+Aucun appel à Sonarr/Radarr n'est provoqué par le scrape.
