@@ -621,6 +621,11 @@ export function assertDatabaseSchema(databasePath) {
           .prepare(
             "SELECT 1 FROM pragma_foreign_key_list('arr_account_security_notifications') WHERE \"from\"='user_id' AND \"table\"='user_accounts' AND on_delete='CASCADE'",
           )
+          .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_account_security_mfa_confirmed' AND type='trigger' AND tbl_name='totp_factors'",
+          )
           .get(),
       "DATABASE_SCHEMA_LAYOUT",
     );

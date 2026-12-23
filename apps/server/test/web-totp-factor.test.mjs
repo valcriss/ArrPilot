@@ -399,6 +399,17 @@ test("two confirmations of the same snapshot do not replace each other", async (
   ]);
   assert.equal(writes, 2);
   assert.equal(step(), 2);
+  assert.equal(
+    withDb(
+      (db) =>
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM arr_account_security_notifications WHERE user_id=? AND code='mfa-enrolled'",
+          )
+          .get(admin.id).n,
+    ),
+    1,
+  );
 });
 
 const enrollmentEmail = "fixture.admin@xn--exmple-cua.invalid";

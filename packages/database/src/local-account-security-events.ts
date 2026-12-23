@@ -19,7 +19,7 @@ export type AccountSecurityHistory = Readonly<{
   }>[];
 }>;
 
-/** Fixed SQL for both existing transaction engines. An event records only
+/** Fixed SQL for connection writes. An event records only
  * the committed transition, never a secret, source identifier or peer. */
 export function accountSecurityStatements(
   actor: string,

@@ -8,3 +8,21 @@ CREATE TABLE arr_account_security_notifications (
 );
 CREATE INDEX arr_account_security_owner_idx ON arr_account_security_notifications(user_id,observed_at_ms DESC,id DESC);
 CREATE INDEX arr_account_security_retention_idx ON arr_account_security_notifications(observed_at_ms);
+-- The guarded TOTP update and its owner event commit as one SQLite statement.
+-- An interactive ORM transaction would hold a writer while the competing
+-- synchronous SQLite adapter waits on that writer in the same process.
+CREATE TRIGGER arr_account_security_mfa_confirmed
+AFTER UPDATE OF confirmed_at_ms ON totp_factors
+WHEN OLD.confirmed_at_ms IS NULL AND NEW.confirmed_at_ms IS NOT NULL
+BEGIN
+  DELETE FROM arr_account_security_notifications WHERE observed_at_ms<NEW.confirmed_at_ms-31622400000;
+  DELETE FROM arr_account_security_notifications WHERE id IN (
+    SELECT id FROM arr_account_security_notifications WHERE user_id=NEW.user_id
+    ORDER BY observed_at_ms DESC,id DESC LIMIT -1 OFFSET 255
+  );
+  DELETE FROM arr_account_security_notifications WHERE id IN (
+    SELECT id FROM arr_account_security_notifications ORDER BY observed_at_ms DESC,id DESC LIMIT -1 OFFSET 19999
+  );
+  INSERT INTO arr_account_security_notifications(id,user_id,code,observed_at_ms)
+  VALUES(lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)),2) || '-' || substr('89ab', (random() & 3)+1, 1) || substr(hex(randomblob(2)),2) || '-' || hex(randomblob(6))),NEW.user_id,'mfa-enrolled',NEW.confirmed_at_ms);
+END;
