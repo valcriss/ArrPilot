@@ -263,7 +263,10 @@ class PublicationTests(unittest.TestCase):
         # Explicit fixture command; no real Docker or network access.
         fake.write_text("#!/bin/sh\nexec python3 "+str(ROOT/"tests/docker/fake-candidate-registry.py")+' "$@"\n')
         fake.chmod(0o700)
-        self.env={**os.environ,"PATH":str(bin_dir)+":"+os.environ["PATH"],
+        sleeper=bin_dir/"sleep"
+        sleeper.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$CANDIDATE_FAKE_SLEEP"\n')
+        sleeper.chmod(0o700)
+        self.env={**os.environ,"CANDIDATE_FAKE_SLEEP":str(self.root/"sleep.log"),"PATH":str(bin_dir)+":"+os.environ["PATH"],
                   "GITHUB_RUN_ID":RUN,"GITHUB_RUN_ATTEMPT":"1","CANDIDATE_FAKE_STATE":str(self.state)}
     def run_publish(self,name):
         return self.subprocess.run(["bash","docker/recette/publish-candidate.sh",self.rev,
@@ -301,6 +304,37 @@ class PublicationTests(unittest.TestCase):
         self.state.write_text(json.dumps(state))
         self.assertNotEqual(self.run_publish("out").returncode,0)
         self.assertEqual(json.loads(self.state.read_text())["pushes"],[])
+    def test_retry_only_unknown_blob_and_keep_exact_images(self):
+        state=json.loads(self.state.read_text())
+        ref="ghcr.io/valcriss/arrpilot-candidate:sha-"+self.rev+"-run-"+RUN+"-amd64"
+        init="ghcr.io/valcriss/arrpilot-initializer-candidate:sha-"+self.rev+"-run-"+RUN+"-amd64"
+        state["pushFailures"]={ref:["unknown blob","unknown blob"],init:["committed unknown blob"]}
+        self.state.write_text(json.dumps(state))
+        result=self.run_publish("out")
+        self.assertEqual(result.returncode,0,result.stderr)
+        state=json.loads(self.state.read_text())
+        self.assertEqual(state["pushAttempts"].count(ref),3)
+        self.assertEqual(state["pushAttempts"].count(init),1)
+        self.assertEqual(len(state["pushes"]),4)
+        self.assertEqual(len(state["indexes"]),2)
+        self.assertEqual((self.root/"sleep.log").read_text().splitlines(),["2","4"])
+        self.assertFalse(json.loads((self.root/"out/candidate.json").read_text())["releaseReady"])
+    def test_retry_budget_and_other_errors_fail_closed(self):
+        ref="ghcr.io/valcriss/arrpilot-candidate:sha-"+self.rev+"-run-"+RUN+"-amd64"
+        original=json.loads(self.state.read_text())
+        for errors,count in ((["unknown blob"]*5,4),(["denied"],1),(["unknown blob\nunauthorized"],1)):
+            with self.subTest(errors=errors):
+                state=copy.deepcopy(original)
+                state["pushFailures"]={ref:errors}
+                self.state.write_text(json.dumps(state))
+                name="failed-"+str(count)+"-"+str(len(errors[0]))
+                result=self.run_publish(name)
+                self.assertNotEqual(result.returncode,0)
+                self.assertFalse((self.root/name/"candidate.json").exists())
+                state=json.loads(self.state.read_text())
+                self.assertEqual(state["pushAttempts"],[ref]*count)
+                self.assertEqual(state["pushes"],[])
+                self.assertEqual(state["indexes"],[])
     def test_existing_mismatched_tag_is_not_overwritten(self):
         state=json.loads(self.state.read_text())
         ref="ghcr.io/valcriss/arrpilot-candidate:sha-"+self.rev+"-run-"+RUN+"-amd64"
