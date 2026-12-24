@@ -1,4 +1,8 @@
 import {
+  createPrivateDownloadObservations,
+  privateDownloadObservationsInput,
+} from "./private-download-observations.js";
+import {
   createPrivateHealthHistory,
   privateHealthHistoryInput,
 } from "./private-health-history.js";
@@ -327,6 +331,7 @@ export function createLocalMcpApprovedCataloguePage(
     enableEpisodePages?: boolean;
     enableBoundedRadarrCatalogue?: boolean;
     healthHistory?: ReturnType<typeof createPrivateHealthHistory>;
+    downloadObservations?: ReturnType<typeof createPrivateDownloadObservations>;
     schedulerInventory?: ReturnType<typeof createPrivateSchedulerInventory>;
     commandJournal?: ReturnType<typeof createPrivateCommandJournal>;
     commandObservation?: ReturnType<typeof createPrivateCommandObservation>;
@@ -895,6 +900,29 @@ export function createLocalMcpApprovedCataloguePage(
     );
   }
 
+  async function readDownloadObservations(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateDownloadObservationsInput.safeParse(input),
+      read = options.downloadObservations;
+    if (!query.success || !read) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          return await read(actor, query.data, permission);
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
   async function readHealthHistory(
     auth: AuthInfo,
     input: unknown,
@@ -1261,6 +1289,7 @@ export function createLocalMcpApprovedCataloguePage(
     readCommandJournal,
     readSchedulerInventory,
     readHealthHistory,
+    readDownloadObservations,
     readCommandStatus,
     reconcileCommandReceipt,
     readMediaEvidence,
@@ -1283,6 +1312,7 @@ export function createLocalMcpAdminConsentCatalogue(
   commandConnect?: TargetedBundle["commandConnect"],
   schedulerInventory?: ReturnType<typeof createPrivateSchedulerInventory>,
   healthHistory?: ReturnType<typeof createPrivateHealthHistory>,
+  downloadObservations?: ReturnType<typeof createPrivateDownloadObservations>,
 ) {
   const sources = new Set(draftIds);
   if (
@@ -1358,6 +1388,7 @@ export function createLocalMcpAdminConsentCatalogue(
     ...(commandJournal ? { commandJournal } : {}),
     ...(schedulerInventory ? { schedulerInventory } : {}),
     ...(healthHistory ? { healthHistory } : {}),
+    ...(downloadObservations ? { downloadObservations } : {}),
     ...(commandObservation ? { commandObservation } : {}),
     ...(targetedStore
       ? {

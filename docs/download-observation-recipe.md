@@ -1,0 +1,101 @@
+# Observations indépendantes des téléchargements / independent download observations
+
+P8-01/P8-02 ([#43](https://github.com/valcriss/ArrPilot/issues/43),
+[#44](https://github.com/valcriss/ArrPilot/issues/44)), DWL-001/003/005/006/008/009.
+
+## Français
+
+La recette privée opt-in `ARRPILOT_DOWNLOAD_MONITOR=1` nécessite des
+sources Arr actives en lecture seule et leur fichier d'approbation HTTPS
+épinglé. Elle ne dépend **ni d'un webhook, ni d'une règle de recherche
+planifiée, ni de la collecte santé**. Elle ne démarre pas dans le serveur
+normal. Elle lance, après 60 secondes puis 60 secondes après la fin du
+cycle précédent, les GET natifs statut/version, file non filtrée (page 1)
+et historique non filtré (page 1). Au plus 16 sources, quatre en parallèle,
+une observation en cours par source ; délai borné de 15 s par source,
+arrêt avant libération du bail SQLite. Pas de rattrapage des créneaux
+manqués. Cadence de recette conservatrice, non définitive pour la production.
+
+Le contrôle utilise uniquement le collecteur autorisé (administrateur
+actif avec second facteur confirmé), le binding source/activation/version,
+l'adresse et la clé épinglées ; les identités/droits sont revérifiés entre
+chaque GET et dans l'écriture locale sous bail. Le statut/version natifs
+encadrent les deux lectures de pages ; un changement invalide les deux
+observations. Il ne contacte jamais un
+client de téléchargement et n'écrit rien sur Arr.
+
+### Données conservées
+
+Migration additive `20261224090000_arr_download_observations`.
+Un agrégat local au plus par minute UTC et par activation ; l'agrégat
+est strictement validé, sans titre, chemin, URL, identifiant de média,
+transfert, événement natif ou contenu/message brut. Une fenêtre de
+maintenance couvre seulement un créneau marqué maintenance, sans
+données de file/historique (les GET de lecture peuvent continuer,
+comme la collecte santé). Une réponse invalide, partielle ou indisponible
+ne devient jamais une file vide : chaque page est soit non vérifiée,
+soit observée complète (total ≤ 25), soit partielle (25 lignes d'un total
+natif plus grand). Un créneau sans mesure reste manquant.
+
+La file comptabilise **les lignes observées** en attente/délai, téléchargement,
+pause, import en attente/en cours, import bloqué, échec signalé et autres
+états (y compris achèvement déclaré, avertissement ou état inconnu).
+Les tailles et restants sommés portent uniquement sur les lignes aux
+valeurs connues ; leur somme reste inconnue si non représentable. L'historique
+comptabilise, sur cette même première page indépendante, grabs, imports,
+échecs signalés et autres événements, ainsi que le nombre de dates connues.
+Les observations répétées d'une page ne sont jamais additionnées comme
+autant de nouveaux événements ou transferts. Pas de déduplication globale
+entre Arr, pas de rapprochement à un reçu, ni de preuve de fichier ou disque.
+La disparition d'une entrée n'est pas un succès ou un échec.
+
+Rétention de recette : sept jours d'agrégats de minute, purgés au prochain
+enregistrement ; lecture filtrée même en l'absence de collecte.
+Les anciens créneaux/activations ne sont pas réattribués au redémarrage,
+à la restauration ou après réactivation. Une reprise du même processus
+avec le même binding peut lire les observations persistées. Les agrégats
+long terme (24 mois), observations individuelles historiques, seuils
+configurables, progression estimée sur plusieurs mesures, alertes et SSE
+restent des lots distincts ; rien n'est extrapolé en leur absence.
+
+### Consultation
+
+Dans la liste Web des sources actives : **Historique observé des
+téléchargements**, choix 24 h / 7 j. Le MCP privé actif expose
+`get_download_observations {source, days: 1|7}`. Les deux lisent seulement
+SQLite sous les droits actuels de la source, sans GET natif à ce moment
+et sans pouvoir écrire. Les réponses affichent les créneaux clos
+enregistrés/manquants/maintenance, couverture complète/partielle/non
+vérifiée de la file et de l'historique, maxima du total natif et des
+téléchargements observés sur la première page, dernière mesure et 20
+mesures récentes, dont éventuellement la minute en cours (non comptée
+dans les créneaux clos). L'indicateur de fraîcheur passe à ancien après
+120 s. Ces maxima et compteurs ne sont ni des durées, ni des statistiques
+de réussite, ni des nombres de transferts uniques.
+
+## English
+
+Optional private local recipe: `ARRPILOT_DOWNLOAD_MONITOR=1` with active
+read-only pinned sources. Independent 60-second polling (after the
+previous cycle) of native status/version, first unfiltered queue and
+history pages. At most 16 sources, four concurrent, one read per source,
+15-second per-source deadline. Stop before releasing SQLite. No webhook,
+health loop, scheduled rule, download client access or native write is
+required.
+
+The additive SQLite migration stores one strictly normalized aggregate
+per UTC minute and current activation, without native IDs, titles, paths,
+credentials or payloads. Queue states, known-size sums, first-page event
+counts and date coverage are sampled only, never extrapolated or summed
+as unique transfers. Partial pages, unavailable pages, maintenance and
+missing slots remain distinct. Seven-day trial retention, filtered at read
+and pruned on next write; other activations are not reassigned after
+restore/reactivation. No receipt correlation, disk evidence, inferred
+success/failure from disappearance, long-term rollup, SSE or alerts.
+
+Authorized active-source Web panel and read-only MCP
+`get_download_observations` read the same persisted 1/7-day window.
+Closed-minute coverage and maxima describe observations, with latest
+plus 20 recent samples including the open minute. Stale after 120 seconds.
+The normal server does not start the collector; no real source or deployment
+is enabled by this change.

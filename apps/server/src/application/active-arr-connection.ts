@@ -1,3 +1,4 @@
+import { createPrivateDownloadObservations } from "./private-download-observations.js";
 import type { PublicWebhookSummary } from "./arr-webhook-hints.js";
 import { createPrivateHealthHistory } from "./private-health-history.js";
 import {
@@ -121,6 +122,11 @@ export const activeArrInput = z.discriminatedUnion("action", [
     proof: z.string().regex(/^\d{13}\.[0-9a-f]{64}$/u),
   }),
   z.strictObject({ action: z.literal("read"), draftId }),
+  z.strictObject({
+    action: z.literal("download-observations"),
+    draftId,
+    days: z.union([z.literal(1), z.literal(7)]).default(1),
+  }),
   z.strictObject({
     action: z.literal("health-history"),
     draftId,
@@ -275,6 +281,7 @@ export function createActiveArrConnections(
   const withDraft = createPrivateRead(options);
   const journal = createPrivateCommandJournal(store);
   const healthHistory = createPrivateHealthHistory(store);
+  const downloadObservations = createPrivateDownloadObservations(store);
   const targetedAccess = createActiveTargetedAccess(options);
   const gateReview = createCommandMigrationReview(store);
   const commandStatus = createPrivateCommandObservation(
@@ -508,6 +515,16 @@ export function createActiveArrConnections(
       !(await permission.stillSignedIn())
     )
       return { state: "denied" } as const;
+    if (input.action === "download-observations") {
+      const value = await downloadObservations(
+        actor,
+        { source: input.draftId, days: input.days },
+        permission,
+      );
+      return value
+        ? { state: "download-observations" as const, result: value }
+        : { state: "denied" as const };
+    }
     if (input.action === "health-history") {
       const value = await healthHistory(
         actor,

@@ -422,6 +422,17 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         source: string,
         days: 1 | 7,
       ) => Promise<import("./arr-health-types.js").HealthHistory | null>;
+      readonly recordDownloadObservation: (
+        binding: import("./arr-health-types.js").HealthCollectorBinding,
+        sample: import("./arr-download-types.js").DownloadObservationSample,
+      ) => Promise<import("./arr-health-types.js").HealthRecordResult>;
+      readonly readDownloadObservations: (
+        actor: string,
+        source: string,
+        days: 1 | 7,
+      ) => Promise<
+        import("./arr-download-types.js").DownloadObservationReport | null
+      >;
       readonly readSchedulerInventory: (
         actor: string,
         source: string,

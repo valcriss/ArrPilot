@@ -681,6 +681,31 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     },
     readPage: async () => null,
     readHealthHistory: async () => health,
+    readDownloadObservations: async () => ({
+      source,
+      observedAtMs,
+      days: 1,
+      intervalMs: 60000,
+      fromMs: observedAtMs - 86400000,
+      toMs: observedAtMs,
+      expectedSlots: 1440,
+      recordedSlots: 0,
+      maintenanceSlots: 0,
+      missingSlots: 1440,
+      queue: {
+        complete: 0,
+        partial: 0,
+        unavailable: 0,
+        peakReportedTotal: null,
+        peakDownloadingInPage: null,
+      },
+      history: { complete: 0, partial: 0, unavailable: 0 },
+      latest: null,
+      latestStale: true,
+      recent: [],
+      basis: "sampled-page-counts-not-transfer-totals",
+    }),
+
     readSchedulerInventory,
   });
   async function post(method: string, params?: unknown) {
@@ -773,6 +798,22 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
         source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
       }),
     ).not.toHaveProperty("result.structuredContent");
+    expect(await call("get_download_observations")).toMatchObject({
+      result: {
+        structuredContent: {
+          source,
+          recordedSlots: 0,
+          missingSlots: 1440,
+          latest: null,
+          basis: "sampled-page-counts-not-transfer-totals",
+        },
+      },
+    });
+    expect(
+      await call("get_download_observations", {
+        source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
+      }),
+    ).not.toHaveProperty("result.structuredContent");
     const count = readSchedulerInventory.mock.calls.length;
     expect(
       await call("get_scheduler_status", { source, action: "cancel" }),
@@ -783,6 +824,7 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     expect(readSchedulerInventory).toHaveBeenCalledTimes(count);
     revoked = true;
     expect(await call("get_scheduler_status")).toEqual({ status: 401 });
+    expect(await call("get_download_observations")).toEqual({ status: 401 });
   } finally {
     await endpoint.close();
   }

@@ -6831,6 +6831,38 @@ async function renderActiveSources() {
       }else hint.textContent=healthLabel("Observation webhook indisponible.","Webhook observation unavailable.");
       healthPanel.append(hint);
     }
+    const downloadPanel=document.createElement("section"),downloadTitle=document.createElement("h3"),downloadDays=document.createElement("select"),downloadRead=document.createElement("button"),downloadNote=document.createElement("p"),downloadSamples=document.createElement("ol");
+    downloadTitle.textContent=healthLabel("Historique observé des téléchargements","Observed download history");
+    downloadDays.setAttribute("aria-label",healthLabel("Période de téléchargement","Download observation period"));
+    downloadDays.add(new Option(healthLabel("24 dernières heures","Last 24 hours"),"1"));downloadDays.add(new Option(healthLabel("7 derniers jours","Last 7 days"),"7"));
+    downloadRead.type="button";downloadRead.textContent=healthLabel("Consulter les observations","Read observations");downloadNote.setAttribute("role","status");
+    downloadDays.addEventListener("change",()=>{downloadNote.textContent="";downloadSamples.replaceChildren();});
+    downloadRead.addEventListener("click",async()=>{
+      downloadRead.disabled=downloadDays.disabled=true;downloadSamples.replaceChildren();downloadNote.textContent=healthLabel("Lecture des observations…","Reading observations…");
+      try{
+        const days=Number(downloadDays.value),response=await fetch("${activeArrConnectionsPath}",{method:"POST",headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({action:"download-observations",draftId:item.id,days})});
+        if(!response.ok)throw Error("unavailable");const data=await response.json(),r=data.result;
+        if(!downloadPanel.isConnected)return;
+        if(data.state!=="download-observations"||r.source!==item.id||r.days!==days||r.intervalMs!==60000||r.basis!=="sampled-page-counts-not-transfer-totals"||!Array.isArray(r.recent)||r.recent.length>20)throw Error("unavailable");
+        const valid=n=>Number.isSafeInteger(n)&&n>=0;
+        if(![r.expectedSlots,r.recordedSlots,r.maintenanceSlots,r.missingSlots,r.queue.complete,r.queue.partial,r.queue.unavailable,r.history.complete,r.history.partial,r.history.unavailable].every(valid)||r.expectedSlots!==days*1440||r.recordedSlots+r.missingSlots!==r.expectedSlots||r.queue.complete+r.queue.partial+r.queue.unavailable+r.maintenanceSlots!==r.recordedSlots||r.history.complete+r.history.partial+r.history.unavailable+r.maintenanceSlots!==r.recordedSlots)throw Error("coverage");
+        const pp=v=>v===null?healthLabel("Non vérifiée","Unverified"):v.rows===v.total?healthLabel("Page complète","Complete page"):healthLabel("Page partielle","Partial page");
+        if((r.queue.peakReportedTotal!==null&&!valid(r.queue.peakReportedTotal))||(r.queue.peakDownloadingInPage!==null&&!valid(r.queue.peakDownloadingInPage))||(r.queue.peakReportedTotal===null)!==(r.queue.complete+r.queue.partial===0)||(r.queue.peakDownloadingInPage===null)!==(r.queue.peakReportedTotal===null)||r.queue.peakDownloadingInPage>r.queue.peakReportedTotal)throw Error("peak");
+        const unknown=healthLabel("Inconnu","Unknown"),numberOrUnknown=n=>n===null?unknown:String(n),size=n=>n===null?unknown:(n/1048576).toLocaleString(fixtureLocale(),{maximumFractionDigits:2})+" "+healthLabel("Mio","MiB");
+
+        downloadNote.textContent=healthLabel("Créneaux observés : ","Observed slots: ")+r.recordedSlots+"/"+r.expectedSlots+" · "+healthLabel("Manquants : ","Missing: ")+r.missingSlots+" · "+healthLabel("Maintenance : ","Maintenance: ")+r.maintenanceSlots+" · "+healthLabel("File complète : ","Complete queue: ")+r.queue.complete+" · "+healthLabel("File partielle : ","Partial queue: ")+r.queue.partial+" · "+healthLabel("Historique complet : ","Complete history: ")+r.history.complete+" · "+healthLabel("Historique partiel : ","Partial history: ")+r.history.partial+" · "+healthLabel("Pic du total natif : ","Peak native total: ")+numberOrUnknown(r.queue.peakReportedTotal)+" · "+healthLabel("Pic téléchargements sur la page : ","Peak page downloading: ")+numberOrUnknown(r.queue.peakDownloadingInPage)+(r.latestStale?". "+healthLabel("Aucune mesure récente.","No recent sample."):"")+". "+healthLabel("Instantanés de page, pas de total de transferts ni preuve d’importation.","Page snapshots, not unique transfer totals or proof of import.");
+        for(const s of r.recent){
+          if(!valid(s.observedAtMs)||!Number.isFinite(s.observedAtMs)||!["observed","unavailable","maintenance"].includes(s.state))throw Error("sample");
+          for(const page of [s.queue,s.history])if(page!==null&&(!valid(page.rows)||!valid(page.total)||page.rows!==Math.min(25,page.total)))throw Error("page");
+          if(s.queue!==null&&(![s.queue.waiting,s.queue.downloading,s.queue.paused,s.queue.importing,s.queue.blocked,s.queue.failed,s.queue.other].every(valid)||s.queue.waiting+s.queue.downloading+s.queue.paused+s.queue.importing+s.queue.blocked+s.queue.failed+s.queue.other!==s.queue.rows||!valid(s.queue.sizeKnown)||!valid(s.queue.remainingKnown)||s.queue.sizeKnown>s.queue.rows||s.queue.remainingKnown>s.queue.rows||(s.queue.sizeBytes!==null&&!valid(s.queue.sizeBytes))||(s.queue.remainingBytes!==null&&!valid(s.queue.remainingBytes))||(s.queue.sizeKnown===0&&s.queue.sizeBytes!==null)||(s.queue.remainingKnown===0&&s.queue.remainingBytes!==null)))throw Error("queue");
+          if(s.history!==null&&(![s.history.grabs,s.history.imports,s.history.failures,s.history.other,s.history.dated].every(valid)||s.history.grabs+s.history.imports+s.history.failures+s.history.other!==s.history.rows||s.history.dated>s.history.rows))throw Error("history");
+          const line=document.createElement("li"),when=new Date(s.observedAtMs).toLocaleString(fixtureLocale());
+          line.textContent=when+" · "+(s.state==="maintenance"?healthLabel("Maintenance","Maintenance"):healthLabel("File : ","Queue: ")+pp(s.queue)+(s.queue?" "+s.queue.rows+"/"+s.queue.total+" · "+healthLabel("Téléchargements : ","Downloading: ")+s.queue.downloading+" · "+healthLabel("En attente : ","Waiting: ")+s.queue.waiting+" · "+healthLabel("En pause : ","Paused: ")+s.queue.paused+" · "+healthLabel("Import : ","Import: ")+s.queue.importing+" · "+healthLabel("Bloqués/échecs : ","Blocked/failed: ")+s.queue.blocked+"/"+s.queue.failed+" · "+healthLabel("Autres : ","Other: ")+s.queue.other+" · "+healthLabel("Volume connu : ","Known volume: ")+size(s.queue.sizeBytes)+" ("+s.queue.sizeKnown+"/"+s.queue.rows+") · "+healthLabel("Restant connu : ","Known remaining: ")+size(s.queue.remainingBytes)+" ("+s.queue.remainingKnown+"/"+s.queue.rows+")":"")+" · "+healthLabel("Historique : ","History: ")+pp(s.history)+(s.history?" "+s.history.rows+"/"+s.history.total+" · "+healthLabel("Imports signalés sur la page : ","Reported imports on page: ")+s.history.imports+" · "+healthLabel("Échecs signalés : ","Reported failures: ")+s.history.failures+" · "+healthLabel("Dates connues : ","Known dates: ")+s.history.dated+"/"+s.history.rows:""));
+          downloadSamples.append(line);
+        }
+      }catch{downloadSamples.replaceChildren();downloadNote.textContent=healthLabel("Historique des téléchargements indisponible.","Download observations unavailable.");}finally{downloadRead.disabled=downloadDays.disabled=false;}
+    });
+    downloadPanel.append(downloadTitle,downloadDays,downloadRead,downloadNote,downloadSamples);
     const journal=document.createElement("button"),journalNext=document.createElement("button"),journalRows=document.createElement("ol"),journalStatus=document.createElement("p");
     const journalOperation=document.createElement("select"),journalDays=document.createElement("select"),operationLabel=document.createElement("label"),daysLabel=document.createElement("label"),journalStats=document.createElement("section");
     journalOperation.add(new Option("Toutes les opérations",""));journalOperation.add(new Option("Recherches ciblées","targeted-search"));journalOperation.add(new Option("Sélections de release","release-grab"));
@@ -6967,7 +6999,7 @@ async function renderActiveSources() {
       }catch{accessNote.textContent="Changement non confirmé. Recharge la page.";}finally{accessPrepare.disabled=false;}
     });
     accessPanel.append(accessPrepare,accessConfirm,accessCancel,accessNote);
-    row.append(label,button,disable,output,accessPanel,healthPanel,operationLabel,daysLabel,journal,journalStatus,journalStats,journalRows,journalNext);
+    row.append(label,button,disable,output,accessPanel,healthPanel,downloadPanel,operationLabel,daysLabel,journal,journalStatus,journalStats,journalRows,journalNext);
     const clearReview=attachActiveReviewPanels(row,item);rows.append(row);
   }
   if(result.truncated){const notice=document.createElement("li");notice.textContent="Les 100 premières sources actives sont affichées.";rows.append(notice);}

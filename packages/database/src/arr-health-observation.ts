@@ -70,7 +70,7 @@ function sourceBinding(
     version: row.version,
   };
 }
-function activeMaintenance(db: DatabaseSync, id: string, at: number) {
+export function activeMaintenance(db: DatabaseSync, id: string, at: number) {
   return !!db
     .prepare(
       `SELECT 1 FROM arr_scheduler_maintenance_windows
@@ -107,7 +107,7 @@ export function listHealthCollectorSourcesUnderLease(
       ),
   );
 }
-function currentBinding(db: DatabaseSync, b: HealthCollectorBinding) {
+export function currentBinding(db: DatabaseSync, b: HealthCollectorBinding) {
   const cur = sourceBinding(db, b.sourceId, b.actorId);
   return (
     cur &&
@@ -251,7 +251,7 @@ export function recordHealthObservationUnderLease(
     return "recorded";
   });
 }
-function readVisibleActivation(
+export function readVisibleActivation(
   db: DatabaseSync,
   actor: string,
   source: string,

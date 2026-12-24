@@ -113,6 +113,7 @@ model ArrInstance {
   scheduledSearchRuns ArrScheduledSearchRun[]
   schedulerMaintenanceWindows ArrSchedulerMaintenanceWindow[]
   healthObservations ArrHealthObservation[]
+  downloadObservations ArrDownloadObservation[]
   healthTrackers ArrHealthTracker[]
   healthIncidents ArrHealthIncident[]
 
@@ -486,4 +487,19 @@ model ArrHealthIncident {
   @@index([instanceId,activationId,openedAtMs],map:"arr_health_incident_history_idx")
   @@index([closedAtMs],map:"arr_health_incident_retention_idx")
   @@map("arr_health_incidents")
+}
+
+
+model ArrDownloadObservation {
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  slot BigInt
+  observedAtMs BigInt @map("observed_at_ms")
+  state String
+  queueJson String? @map("queue_json")
+  historyJson String? @map("history_json")
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([instanceId,activationId,slot])
+  @@index([observedAtMs],map:"arr_download_observations_retention_idx")
+  @@map("arr_download_observations")
 }

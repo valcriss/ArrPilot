@@ -2067,6 +2067,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         "get_scheduler_status",
         "get_maintenance_windows",
         "get_instance_health",
+        "get_download_observations",
       ]) {
         const tool = activeTools.tools.find((t) => t.name === name);
         assert.equal(tool?.annotations?.readOnlyHint, true);
@@ -2499,6 +2500,21 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.notEqual(health.isError, true);
         assert.equal(health.structuredContent.statistics.coverageRatio, 0);
         assert.equal(health.structuredContent.latest, null);
+        // The polling collector is deliberately disabled in this fixture.
+        // Querying saved aggregates is still allowed but no zero queue is inferred.
+        const downloadObservations = await activeClient.callTool({
+          name: "get_download_observations",
+          arguments: { source: id, days: 1 },
+        });
+        assert.notEqual(downloadObservations.isError, true);
+        assert.equal(downloadObservations.structuredContent.recordedSlots, 0);
+        assert.equal(downloadObservations.structuredContent.missingSlots, 1440);
+        assert.equal(downloadObservations.structuredContent.latest, null);
+        assert.equal(
+          downloadObservations.structuredContent.basis,
+          "sampled-page-counts-not-transfer-totals",
+        );
+
         assert.equal(sources[kind].hits.length, before);
         const webJournal = await active({ action: "journal", draftId: id });
         assert.equal(webJournal.state, "journal");
@@ -2637,6 +2653,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "get_scheduler_status",
           "get_maintenance_windows",
           "get_instance_health",
+          "get_download_observations",
         ])
           await activeClient.callTool({ name, arguments: { source: id } }).then(
             (result) => assert.equal(result.isError, true),
