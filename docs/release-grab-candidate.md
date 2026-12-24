@@ -215,3 +215,27 @@ seulement de ne pas confondre l'historique d'un épisode voisin avec celui de
 la cible sélectionnée. La fixture Sonarr épinglée vérifie 26 événements sur
 un épisode de la série et zéro sur son voisin du catalogue fictif,
 malgré la limite de 25 lignes par page. Aucun transfert n’est déclenché.
+
+## Contexte consultatif du journal après admission
+
+Un reçu de grab accepté ou dont l'issue reste inconnue ne possède pas
+l'identifiant de commande native d'une recherche ciblée. Le journal privé
+Web et l'outil MCP existant `read_local_arr_command_status` proposent donc
+une observation **distincte de la cible**, jamais un rapprochement causal
+du reçu. Elle n'est accessible que pour le reçu propre à l'acteur, admis,
+encore rattaché à l'activation d'origine et à une source lisible. Le média
+exact est revalidé avant et après le GET d'historique, puis le reçu et les
+droits sont relus. Une autre activation, un reçu non admis ou un historique
+hors cible reste non vérifié.
+
+La vue compte les événements de la première page exacte du film ou de
+l'épisode : grabs, imports, échecs et autres événements dans la fenêtre
+commençant deux minutes avant l'admission (tolérance d'horloge), antérieurs
+et dates non vérifiables. Elle affiche le nombre examiné sur le total et
+signale les pages non vérifiées. Aucun identifiant natif d'événement ni
+référence de release brute n'est retourné. Le résultat explicite
+`receiptCorrelation=not-established`, `transfer=file=not-checked` ne
+transforme jamais un reçu incertain en accepté et n'autorise ni répétition
+ni rapprochement terminal automatique. Même un événement de grab observé
+peut provenir d'un autre client. La preuve d'identité du résultat reste un
+lot séparé, avec empreinte persistante protégée plutôt que GUID brut.

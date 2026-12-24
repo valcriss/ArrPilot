@@ -4894,7 +4894,8 @@ test("actual SDK release grab scope: explicit MFA consent, separate confirmation
     writeEpoch: "epoch1",
   };
   let active = true,
-    submitted = 0;
+    submitted = 0,
+    observations = 0;
   const approvals = createLocalMcpPrivateConsent({
     readBinding: async (actor, id) =>
       actor === f.adminId && id === radarr ? binding : null,
@@ -4990,6 +4991,41 @@ test("actual SDK release grab scope: explicit MFA consent, separate confirmation
       readPage: async () => null,
       readReleases: async () => null,
       readCommandJournal: async () => null,
+      readCommandStatus: async (auth, q, signal) => {
+        if (
+          signal.aborted ||
+          q.source !== radarr ||
+          q.operationId !== operationId ||
+          submitted !== 1 ||
+          !(await approvals.read(auth.extra.consentId))
+        )
+          return null;
+        observations++;
+        return {
+          state: "release-history-context",
+          source: radarr,
+          operationId,
+          receiptState: "accepted",
+          observedAt: time,
+          windowStart: new Date(Date.parse(time) - 120000).toISOString(),
+          timeToleranceSeconds: 120,
+          identity: "current-activation-target-only",
+          receiptCorrelation: "not-established",
+          transfer: "not-checked",
+          file: "not-checked",
+          history: {
+            coverage: "complete-first-page",
+            totalRecords: 1,
+            examined: 1,
+            grabRecordedInWindow: 1,
+            importRecordedInWindow: 0,
+            failureRecordedInWindow: 0,
+            otherEventsInWindow: 0,
+            beforeWindow: 0,
+            timeUnverified: 0,
+          },
+        };
+      },
       enableReleaseGrab: true,
       executeReleaseGrab: async (auth, q, signal) => {
         const d = approvals.releaseGrabDigest(auth, q.source, signal);
@@ -5108,6 +5144,7 @@ test("actual SDK release grab scope: explicit MFA consent, separate confirmation
     const names = (await sdk.listTools()).tools.map((x) => x.name);
     assert.ok(names.includes("grab_local_arr_release"));
     assert.ok(names.includes("search_local_arr_release_page"));
+    assert.ok(names.includes("read_local_arr_command_status"));
     assert.ok(!names.includes("launch_targeted_search"));
     assert.ok(!names.includes("add_movie"));
     assert.ok(!names.includes("set_movie_monitoring"));
@@ -5142,6 +5179,22 @@ test("actual SDK release grab scope: explicit MFA consent, separate confirmation
       state: "already-staged",
       operationId,
     });
+    assert.equal(submitted, 1);
+    const context = await sdk.callTool({
+      name: "read_local_arr_command_status",
+      arguments: { source: radarr, operationId },
+    });
+    assert.equal(context.structuredContent?.state, "release-history-context");
+    assert.equal(
+      context.structuredContent?.receiptCorrelation,
+      "not-established",
+    );
+    assert.equal(context.structuredContent?.history.grabRecordedInWindow, 1);
+    await sdk.callTool({
+      name: "read_local_arr_command_status",
+      arguments: { source: sonarr, operationId },
+    });
+    assert.equal(observations, 1);
     assert.equal(submitted, 1);
     active = false;
     assert.equal(await runtime.revalidate(tokens.access_token), null);

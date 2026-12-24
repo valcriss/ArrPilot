@@ -1064,7 +1064,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "read_local_arr_command_status",
           {
             description:
-              "Observe native state of your own accepted targeted-search receipt on the exact current activation. No caller-supplied command ID, no release/grab/write. Native completion is not proof of transfer or file. Unknown or changed source identity refuses correlation.",
+              "Observe native state of your own accepted targeted-search receipt, or exact target history context for an admitted release-grab receipt (accepted or outcome unknown), on the current activation. Release history context does not correlate events to the receipt; no transfer/file proof, write, retry, or caller-supplied native ID. Unknown or changed source identity refuses observation.",
             inputSchema: privateCommandStatusInput,
             outputSchema: privateCommandStatusOutput,
             annotations: {

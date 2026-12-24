@@ -7839,8 +7839,8 @@ async function renderActiveSources() {
           const reconciledText=r=>phrase("Commande rapprochée sur preuve native terminale : ","Command reconciled using terminal native evidence: ")+r.status+phrase(" · Aucun transfert ni fichier vérifié. Délai de 24 h et nouveau contrôle avant toute recherche."," · Transfer and file not verified. 24-hour cooldown and fresh checks before any new search.");
           if(receipt.reconciliation)observed.textContent=reconciledText(receipt.reconciliation);
           observed.setAttribute("role","status");
-          observeButton.type="button";observeButton.textContent="Vérifier l’état de la commande Arr";
-          const possible=receipt.operation==="targeted-search"&&receipt.state==="accepted"&&receipt.sourceBinding==="current-activation";
+          observeButton.type="button";const grabReceipt=receipt.operation==="release-grab";observeButton.textContent=grabReceipt?phrase("Consulter l’historique de la cible","Observe target history"):"Vérifier l’état de la commande Arr";
+          const possible=receipt.sourceBinding==="current-activation"&&(grabReceipt?(["accepted","outcome-unknown"].includes(receipt.state)&&receipt.dispatchAdmittedAt!==null):receipt.operation==="targeted-search"&&receipt.state==="accepted");
           observeButton.hidden=!possible;
           if(receipt.reconciliation)observeButton.hidden=true;
           if(!possible){observed.textContent=receipt.sourceBinding==="changed"?"Activation de la source modifiée : preuve native non vérifiée.":receipt.sourceBinding!=="current-activation"?"Lien avec l’activation non établi.":"Pas de recherche native acceptée à vérifier.";}
@@ -7849,6 +7849,14 @@ async function renderActiveSources() {
             try{
               const observation=await activeSourceRequest("command-status",item.id,undefined,undefined,receipt.operationId);
               const states={queued:"En attente",started:"Démarrée",completed:"Terminée",failed:"Échec",aborted:"Interrompue",cancelled:"Annulée",orphaned:"Orpheline"};
+              if(observation.state==="release-history-context"&&grabReceipt&&observation.operationId===receipt.operationId&&observation.source===item.id&&observation.receiptCorrelation==="not-established"&&observation.identity==="current-activation-target-only"&&observation.receiptState===receipt.state&&observation.timeToleranceSeconds===120&&observation.transfer==="not-checked"&&observation.file==="not-checked"){
+                const h=observation.history;
+                const counts=[h.totalRecords,h.examined,h.grabRecordedInWindow,h.importRecordedInWindow,h.failureRecordedInWindow,h.otherEventsInWindow,h.beforeWindow,h.timeUnverified];
+                if(counts.some(v=>!Number.isSafeInteger(v)||v<0)||h.examined>25||h.totalRecords<h.examined||h.grabRecordedInWindow+h.importRecordedInWindow+h.failureRecordedInWindow+h.otherEventsInWindow+h.beforeWindow+h.timeUnverified!==h.examined||!Number.isFinite(Date.parse(observation.windowStart))||Date.parse(observation.windowStart)!==Date.parse(receipt.dispatchAdmittedAt)-120000||h.examined!==Math.min(25,h.totalRecords)||h.coverage!==(h.totalRecords>25?"partial-first-page":"complete-first-page"))throw Error("history context invalid");
+                observed.textContent=phrase("Historique de la cible uniquement (aucun lien établi avec ce reçu) : ","Target history only (no link to this receipt established): ")+h.examined+"/"+h.totalRecords+phrase(" lignes, depuis "," rows, from ")+new Date(observation.windowStart).toLocaleString("fr-FR")+" · "+h.grabRecordedInWindow+phrase(" grabs enregistrés, "," grabs recorded, ")+h.importRecordedInWindow+phrase(" imports enregistrés, "," imports recorded, ")+h.failureRecordedInWindow+phrase(" échecs enregistrés, "," failures recorded, ")+h.otherEventsInWindow+phrase(" autres événements, "," other events, ")+h.beforeWindow+phrase(" antérieurs, "," earlier, ")+h.timeUnverified+phrase(" dates non vérifiées."," times unverified.")+(h.coverage==="partial-first-page"?phrase(" Autres pages non vérifiées."," Other pages not checked."):"")+phrase(" Transfert et fichier non vérifiés ; ne relance pas une demande incertaine."," Transfer and file not verified; do not retry an uncertain request.");
+                reconcileButton.hidden=true;
+                return;
+              }
               observed.textContent=observation.state==="observed"?"État Arr : "+states[observation.status]+" · observé le "+new Date(observation.observedAt).toLocaleString("fr-FR")+" · transfert et fichier non vérifiés.":"État natif non vérifié.";
               reconcileButton.hidden=!(item.state==="active-targeted-search"&&!receipt.reconciliation&&observation.state==="observed"&&terminal.includes(observation.status));
               if(!reconcileButton.hidden)observed.append(" ",phrase("Le rapprochement conserve le reçu et ne lance aucune recherche.","Reconciliation preserves the receipt and starts no search."));

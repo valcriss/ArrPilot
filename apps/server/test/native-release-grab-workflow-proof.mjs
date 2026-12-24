@@ -15,6 +15,7 @@ import {
 } from "../dist/application/active-arr-connection.js";
 import { createLocalMcpAdminConsentCatalogue } from "../dist/application/local-mcp-private-arr.js";
 import { createPrivateCommandJournal } from "../dist/application/private-command-journal.js";
+import { createPrivateCommandObservation } from "../dist/application/private-command-observation.js";
 import { projectReleaseGrabAcceptance } from "../dist/application/verified-release-grab-transport.js";
 import { projectReleaseGrabOutput } from "../dist/application/active-release-grab-workflow.js";
 import { parsePrivateArrApproval } from "../dist/infrastructure/private-arr-approval-file.js";
@@ -371,7 +372,7 @@ export async function assertNativeReleaseGrabWorkflow(
       pageSize: 10,
       filter: "compatible",
     };
-    let inspect, execute;
+    let inspect, execute, context;
     if (channel === "web") {
       inspect = async (query) => {
         const r = await call({
@@ -385,6 +386,8 @@ export async function assertNativeReleaseGrabWorkflow(
       };
       execute = (query) =>
         call({ action: "release-grab-execute", draftId: draft.id, query });
+      context = (operationId) =>
+        call({ action: "command-status", draftId: draft.id, operationId });
     } else {
       const auth = {
         token: "synthetic-native-grab-token",
@@ -396,22 +399,23 @@ export async function assertNativeReleaseGrabWorkflow(
         },
         expiresAt: Math.floor(Date.now() / 1000) + 180,
       };
+      const inspectionOptions = {
+        approval,
+        store: activeArrBindingStore({ store: lease, approval }),
+        openEnvelope: envelope.open,
+        connect: createLocalVerifiedArrChannel(ca),
+      };
       const {
         readPage,
         consent: policy,
         readReleaseGrabScope,
       } = createLocalMcpAdminConsentCatalogue(
-        {
-          approval,
-          store: activeArrBindingStore({ store: lease, approval }),
-          openEnvelope: envelope.open,
-          connect: createLocalVerifiedArrChannel(ca),
-        },
+        inspectionOptions,
         [draft.id],
         async () => auth,
         true,
         createPrivateCommandJournal(lease),
-        undefined,
+        createPrivateCommandObservation(inspectionOptions, lease),
         undefined,
         undefined,
         undefined,
@@ -455,6 +459,12 @@ export async function assertNativeReleaseGrabWorkflow(
       );
       inspect = (q) =>
         readPage.readReleases(auth, q, globalThis.AbortSignal.timeout(30000));
+      context = (operationId) =>
+        readPage.readCommandStatus(
+          auth,
+          { source: draft.id, operationId },
+          globalThis.AbortSignal.timeout(30000),
+        );
       execute = async (q) =>
         projectReleaseGrabOutput(
           await readPage.executeReleaseGrab(
@@ -532,6 +542,38 @@ export async function assertNativeReleaseGrabWorkflow(
     assert.equal(journal.receipt?.channel, channel);
     assert.equal(journal.receipt?.transfer, "not-checked");
     assert.equal(journal.receipt?.file, "not-checked");
+    for (let i = 0; i < 20; i++) {
+      if ((await get(historyPath)).totalRecords === 1) break;
+      await delay(250);
+    }
+    assert.equal((await get(historyPath)).totalRecords, 1);
+    const observed = await context(response.operationId);
+    assert.equal(observed?.state, "release-history-context");
+    assert.equal(
+      observed.receiptState,
+      dropReply ? "outcome-unknown" : "accepted",
+    );
+    assert.equal(observed.receiptCorrelation, "not-established");
+    assert.equal(observed.identity, "current-activation-target-only");
+    assert.equal(observed.history.grabRecordedInWindow, 1);
+    assert.equal(observed.history.coverage, "complete-first-page");
+    assert.equal(observed.transfer, "not-checked");
+    assert.equal(observed.file, "not-checked");
+    assert.deepEqual(
+      await lease.runArrCommandLedger(fixture.adminId, "read", {
+        sourceId: draft.id,
+        operationId: response.operationId,
+      }),
+      journal,
+    );
+    assert.equal(posts, 1);
+    process.stdout.write(
+      "Release grab native receipt history context " +
+        kind +
+        " " +
+        channel +
+        ": one target event observed, no receipt correlation or state change.\n",
+    );
     const revoke = await call({
       action: "release-grab-access-prepare",
       draftId: draft.id,

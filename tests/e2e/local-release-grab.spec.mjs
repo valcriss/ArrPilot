@@ -117,6 +117,8 @@ for (const { uncertain, film } of [
           ? { ...lookup, tmdbId: 401 }
           : { ...lookup, episodeId: 91 };
         const sourceName = film ? "Radarr grab fictif" : "Sonarr grab fictif";
+        const receiptTime = "2026-01-01T00:03:00Z";
+        let historyReads = 0;
         let granted = false,
           qualified = true,
           writes = 0,
@@ -196,6 +198,79 @@ for (const { uncertain, film } of [
                 json: {
                   state: "release-grab-access-changed",
                   enabled: granted,
+                },
+              });
+            }
+            if (q.action === "journal") {
+              expect(q.draftId).toBe(id);
+              return route.fulfill({
+                json: {
+                  state: "journal",
+                  next: null,
+                  receipts: [
+                    {
+                      operationId: op,
+                      sourceId: id,
+                      sourceBinding: "current-activation",
+                      operation: "release-grab",
+                      channel: "web",
+                      target: resolved,
+                      state: uncertain ? "outcome-unknown" : "accepted",
+                      reason: uncertain
+                        ? "ambiguous-response"
+                        : "adapter-accepted",
+                      createdAt: receiptTime,
+                      updatedAt: receiptTime,
+                      dispatchAdmittedAt: receiptTime,
+                      nativeCommandId: null,
+                      transfer: "not-checked",
+                      file: "not-checked",
+                      events: [
+                        {
+                          sequence: 1,
+                          state: uncertain ? "outcome-unknown" : "accepted",
+                          reason: uncertain
+                            ? "ambiguous-response"
+                            : "adapter-accepted",
+                          origin: "adapter",
+                          observedAt: receiptTime,
+                        },
+                      ],
+                    },
+                  ],
+                },
+              });
+            }
+            if (q.action === "command-status") {
+              expect(q.draftId).toBe(id);
+              expect(q.operationId).toBe(op);
+              historyReads++;
+              return route.fulfill({
+                json: {
+                  state: "release-history-context",
+                  source: id,
+                  operationId: op,
+                  receiptState: uncertain ? "outcome-unknown" : "accepted",
+                  observedAt: receiptTime,
+                  windowStart: new Date(
+                    Date.parse(receiptTime) - 120000,
+                  ).toISOString(),
+                  timeToleranceSeconds: 120,
+                  identity: "current-activation-target-only",
+                  receiptCorrelation: "not-established",
+                  transfer: "not-checked",
+                  file: "not-checked",
+                  history: {
+                    coverage: "complete-first-page",
+                    totalRecords: 1,
+                    examined: 1,
+                    grabRecordedInWindow: 1,
+                    importRecordedInWindow: 0,
+                    failureRecordedInWindow: 0,
+                    otherEventsInWindow: 0,
+                    beforeWindow: 0,
+                    timeUnverified: 0,
+                  },
                 },
               });
             }
@@ -453,6 +528,28 @@ for (const { uncertain, film } of [
         expect(reviewCalls).toBe(5);
         await expect(submit).toHaveCount(0);
         await expect(panel.getByText(op, { exact: false })).toBeVisible();
+        await page
+          .getByRole("button", { name: "Consulter le journal des commandes" })
+          .click();
+        await page
+          .getByText("Détails et preuves du journal", { exact: true })
+          .click();
+        await page
+          .getByRole("button", { name: "Consulter l’historique de la cible" })
+          .click();
+        await expect(
+          page.getByText(
+            /Historique de la cible uniquement \(aucun lien établi avec ce reçu\)/u,
+          ),
+        ).toBeVisible();
+        await expect(page.getByText(/1 grabs enregistrés/u)).toBeVisible();
+        await expect(
+          page.getByRole("button", {
+            name: "Rapprocher le reçu (preuve terminale)",
+          }),
+        ).toHaveCount(0);
+        expect(historyReads).toBe(1);
+        expect(writes).toBe(1);
       });
     },
   );
