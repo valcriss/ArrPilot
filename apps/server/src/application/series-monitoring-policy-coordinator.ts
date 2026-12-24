@@ -41,7 +41,15 @@ export type SeriesMonitoringPolicyJournalResult =
       claimId: string;
       receipt: SeriesMonitoringPolicyReceipt;
     }
-  | { state: "admitted" | "conflict" | "denied" | "invalid" | "unavailable" };
+  | {
+      state:
+        | "admitted"
+        | "conflict"
+        | "denied"
+        | "invalid"
+        | "unavailable"
+        | "revoked";
+    };
 type Journal = {
   runArrSeriesMonitoringPolicyLedger(
     actor: string,

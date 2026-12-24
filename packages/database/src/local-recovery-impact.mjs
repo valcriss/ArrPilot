@@ -298,6 +298,30 @@ export function resetRestoredAccess(file, now = Date.now) {
       }
       db.exec("DELETE FROM arr_movie_monitoring_grants");
     }
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_series_policy_intents' AND type='table'",
+        )
+        .get()
+    ) {
+      const pending = db
+        .prepare(
+          "SELECT 1 FROM arr_series_policy_intents WHERE state IN ('reserved','dispatching','reported') LIMIT 1",
+        )
+        .get();
+      if (pending) {
+        const t = now();
+        if (!Number.isSafeInteger(t) || t < 1)
+          throw Error("RECOVERY_SERIES_POLICY_CLOCK_INVALID");
+        db.prepare(
+          `UPDATE arr_series_policy_intents SET state=CASE WHEN dispatched_at_ms IS NULL THEN 'refused' ELSE 'outcome-unknown' END,
+          reason=CASE WHEN dispatched_at_ms IS NULL THEN 'interrupted-before-dispatch' ELSE 'restored-uncertain' END,
+          claim_digest=NULL,updated_at_ms=max(updated_at_ms,?) WHERE state IN ('reserved','dispatching','reported')`,
+        ).run(t);
+      }
+      db.exec("DELETE FROM arr_series_policy_grants");
+    }
     quarantineScheduler(db, now);
     quarantineHealth(db, now);
     quarantineNotificationDelivery(db, now);

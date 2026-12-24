@@ -60,7 +60,9 @@ function matchesIdentity(
     i.tvdbId === e.series.tvdbId
   );
 }
-function flags(e: EpisodeMonitoringEvidence) {
+export function summarizeSonarrSeriesMonitoringPolicy(
+  e: EpisodeMonitoringEvidence,
+) {
   const configuredEpisodes = e.episodes.filter((p) => p.monitored).length;
   return {
     seriesMonitored: e.series.monitored,
@@ -86,8 +88,8 @@ export function bindSonarrSeriesMonitoringPolicy(
           ...e,
           series: { ...e.series, monitorNewItems: change.monitorNewItems },
         };
-  const before = flags(e),
-    after = flags(next);
+  const before = summarizeSonarrSeriesMonitoringPolicy(e),
+    after = summarizeSonarrSeriesMonitoringPolicy(next);
   return {
     evidence: e,
     evidenceDigest: hash([

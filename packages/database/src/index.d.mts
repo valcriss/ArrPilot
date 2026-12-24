@@ -10,6 +10,7 @@ export {
   type ActiveArrWriteBinding,
   type EpisodeMonitoringReceipt,
   type MovieMonitoringReceipt,
+  type SeriesMonitoringPolicyReceipt,
   type TargetedSearchAccess,
   type StartupDatabaseCheck,
   type WebSessionSnapshot,
