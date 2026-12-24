@@ -33,6 +33,7 @@ export const sonarrEpisodeMode = z.discriminatedUnion("kind", [
       "none",
       "pilot",
       "latest-season",
+      "current-season",
     ]),
   }),
   z.strictObject({ kind: z.literal("future"), includeUndated: z.boolean() }),
@@ -207,6 +208,23 @@ export function prepareSonarrEpisodeModePlan(
       );
       if (selected.length !== 1) return denied;
       break;
+    case "current-season": {
+      // Current means the highest regular season with a known episode airing
+      // at or before the captured reference. Future-only or undated seasons
+      // cannot be silently assumed to be the current one.
+      const current = eligible
+        .filter(
+          (p) =>
+            p.seasonNumber > 0 &&
+            airDates.get(p.id) !== null &&
+            (airDates.get(p.id) ?? Infinity) <= v.asOfMs,
+        )
+        .map((p) => p.seasonNumber);
+      if (!current.length) return denied;
+      const n = Math.max(...current);
+      selected = eligible.filter((p) => p.seasonNumber === n);
+      break;
+    }
     case "latest-season":
       selected = eligible.filter((p) => p.seasonNumber === seasons.at(-1));
       if (!selected.length) return denied;

@@ -106,12 +106,22 @@ export async function executeReviewedSonarrEpisodeMode(
     const outcomes = steps.map((s) => ({
       operationId: s.operationId,
       operation: s.operation,
-      outcome: "not-attempted" as string,
+      outcome: "not-attempted" as
+        | "not-attempted"
+        | "needs-reconciliation"
+        | "not-submitted"
+        | "change-observed",
     }));
+    let finalObservation:
+      "matched" | "changed-or-unavailable" | "not-complete" = "not-complete";
+    // The full reference just read (or the immediately preceding independent
+    // post-child read) may seed reservation; the coordinator still performs a
+    // new exact read before native admission and another after dispatch.
+    let nextEvidence = initial;
     for (let index = 0; index < steps.length; index++) {
       const current = steps[index]!,
         out = outcomes[index]!;
-      const evidence = index === 0 ? initial : await fresh();
+      const evidence = nextEvidence;
       if (
         !evidence ||
         !(await allowed()) ||
@@ -148,8 +158,10 @@ export async function executeReviewedSonarrEpisodeMode(
         beforeObservationDigest: current.beforeDigest,
         priorOperationId: index === 0 ? null : steps[index - 1]!.operationId,
       };
+      let initialForReservation: typeof evidence | null = evidence;
       const childEvidence = async () => {
-        const observed = await fresh();
+        const observed = initialForReservation ?? (await fresh());
+        initialForReservation = null;
         return observed &&
           (matchesEpisodeModeStepEvidence(current.beforeModeDigest, observed) ||
             matchesEpisodeModeStepEvidence(current.afterModeDigest, observed))
@@ -170,7 +182,15 @@ export async function executeReviewedSonarrEpisodeMode(
         undefined,
         fence,
       )(actor, token, child);
-      if (result.state === "not-submitted") {
+      if (
+        result.state === "not-submitted" ||
+        (result.state === "journal-result" &&
+          (result.result.state === "denied" ||
+            result.result.state === "invalid" ||
+            result.result.state === "conflict" ||
+            (result.result.state === "recorded" &&
+              result.result.receipt.state === "refused")))
+      ) {
         out.outcome = "not-submitted";
         break;
       }
@@ -183,19 +203,26 @@ export async function executeReviewedSonarrEpisodeMode(
       out.outcome = "change-observed";
       // Independent complete UTC-date evidence is necessary even after a
       // confirmed durable receipt. No second command after a changed context.
+      const post = await fresh();
       if (
-        !matchesEpisodeModeStepEvidence(
-          current.afterModeDigest,
-          await fresh(),
-        ) ||
+        !post ||
+        !matchesEpisodeModeStepEvidence(current.afterModeDigest, post) ||
         !(await allowed())
-      )
+      ) {
+        finalObservation = "changed-or-unavailable";
         break;
+      }
+      nextEvidence = post;
+      if (index === steps.length - 1) finalObservation = "matched";
     }
     return {
       state: "mode-execution" as const,
+      source: mode.source,
+      seriesId: mode.seriesId,
+      tvdbId: mode.tvdbId,
       reviewId: mode.operationId,
       planDigest: mode.planDigest,
+      finalObservation,
       atomic: false as const,
       searchRequested: false as const,
       steps: outcomes,
@@ -203,6 +230,7 @@ export async function executeReviewedSonarrEpisodeMode(
   } catch {
     return {
       state: "needs-reconciliation" as const,
+      source: mode.source,
       reviewId: mode.operationId,
       planDigest: mode.planDigest,
     };

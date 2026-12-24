@@ -182,6 +182,7 @@ test("replacement is non-atomic, exact and ordered with distinct durable child I
   expect(result).toMatchObject({
     state: "mode-execution",
     atomic: false,
+    finalObservation: "matched",
     searchRequested: false,
     steps: [
       { operation: "remove-only", outcome: "change-observed" },
@@ -224,7 +225,7 @@ test("lost first response, changed UTC metadata or later fence refusal stop the 
       steps: [
         {},
         {
-          outcome: opt.secondRefused ? "needs-reconciliation" : "not-attempted",
+          outcome: opt.secondRefused ? "not-submitted" : "not-attempted",
         },
       ],
     });

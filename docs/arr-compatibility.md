@@ -823,3 +823,25 @@ not changed) and does not activate a disabled series. S00 is explicit. An empty
 202 acknowledgement does not verify any change. An independent snapshot must
 match all surrounding flags, file state, settings and tags, including potential
 native auto-tagging. No search or file move is requested. The isolated pinned native proof qualifies both a regular season and S00, including globally disabled state and complete baseline restoration. The candidate adds separate MFA source grant, Web/OAuth consent, durable one-shot journal and reciprocal conflicts across the three Sonarr monitoring axes. An expanded native test must qualify lost acknowledgement, reopening SQLite, independent observation and explicit inverse before publication. A whole-season existing-episode change is a distinct effect.
+
+### Sonarr existing-episode selection modes (candidate)
+
+The candidate derives the concrete bounded selection from the same pinned
+native series and episode reads, including UTC airing dates, rather than
+invoking the broad Sonarr `MonitoringOptions` preset. It uses only the qualified
+exact episode `PUT /api/v3/episode/monitor` for explicitly reviewed removals or
+additions. Existing file presence is a selection predicate, not a file
+modification. Future/current selection is based on the captured UTC reference;
+unknown dates are not interpreted as aired. Regular season counts preserve S00
+unless explicitly included; the globally disabled series flag is unchanged.
+
+A replacement has at most two separate native commands. Before the second
+command an independent complete observation must match the reviewed
+intermediate context, and an immutable SQLite decision fence must still match
+across the three source-scoped monitoring ledgers. Every child has its own
+opaque durable operation ID; a reported or uncertain native response stops
+the tail. A later exact read may reconcile a child, not authorize the
+unsubmitted tail. The expanded pinned native proof tests successful
+replacement, a lost first response, SQLite reopen, GET-only reconciliation
+and a separately confirmed repair restoring the exact original context. This
+expanded qualification must pass the pinned native CI before publication.

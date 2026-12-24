@@ -1,3 +1,4 @@
+import { sonarrModeChildId } from "../application/sonarr-episode-mode-execution.js";
 import {
   episodeMonitoringBatchChildId,
   episodeMonitoringBatchDigest,
@@ -1949,6 +1950,75 @@ test("episode monitoring tools are independent from metadata/addition and enforc
   const batchCancel = vi
     .fn<NonNullable<Options["cancelEpisodeMonitoringBatch"]>>()
     .mockResolvedValue({ state: "batch-cancelled", batchRef: bRef } as never);
+  const modeQuery = {
+    ...identity,
+    strategy: "additive",
+    includeSpecials: false,
+    mode: { kind: "all" },
+  };
+  const modeProof = { source, reviewId: proof, planDigest: "f".repeat(64) };
+  const child = sonarrModeChildId(proof, modeProof.planDigest, 0)!;
+  const modeReview = {
+    ...modeQuery,
+    state: "episode-mode-review",
+    asOfMs: 1000,
+    summary: {
+      configured: 0,
+      eligible: 1,
+      selected: 1,
+      additions: 1,
+      removals: 0,
+      untouchedSpecials: 0,
+      eligibleUndated: 0,
+      seriesMonitored: true,
+    },
+    reviewId: proof,
+    planDigest: modeProof.planDigest,
+    expiresInMs: 120000,
+    changes: [
+      {
+        ...position,
+        before: false,
+        after: true,
+        beforeEffective: false,
+        afterEffective: true,
+        hasFile: true,
+      },
+    ],
+    steps: [{ operation: "add-only", operationId: child, count: 1 }],
+    authorization: "confirmation-required",
+    atomic: false,
+    searchRequested: false,
+    seriesActivationRequested: false,
+    seasonFlagsChanged: false,
+    futurePolicyChanged: false,
+    fileMoveRequested: false,
+    downloadCancellation: false,
+  };
+  const modeResult = {
+    ...identity,
+    ...modeProof,
+    state: "mode-execution",
+    atomic: false,
+    searchRequested: false,
+    finalObservation: "matched",
+    steps: [
+      { operation: "add-only", operationId: child, outcome: "change-observed" },
+    ],
+  };
+  const modePrepare = vi
+      .fn<NonNullable<Options["prepareEpisodeMode"]>>()
+      .mockResolvedValue(modeReview as never),
+    modeExecute = vi
+      .fn<NonNullable<Options["executeEpisodeMode"]>>()
+      .mockResolvedValue(modeResult as never),
+    modeCancel = vi
+      .fn<NonNullable<Options["cancelEpisodeMode"]>>()
+      .mockResolvedValue({
+        state: "review-cancelled",
+        source,
+        reviewId: proof,
+      } as never);
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
     resourceOrigin: origin,
     issuer,
@@ -1964,6 +2034,9 @@ test("episode monitoring tools are independent from metadata/addition and enforc
     },
     readPage: async () => null,
     inspectEpisodeMonitoring: inspection,
+    prepareEpisodeMode: modePrepare,
+    executeEpisodeMode: modeExecute,
+    cancelEpisodeMode: modeCancel,
     prepareEpisodeMonitoringBatch: batchPrepare,
     executeEpisodeMonitoringBatch: batchExecute,
     readEpisodeMonitoringBatchReceipts: batchReceipts,
@@ -2035,12 +2108,28 @@ test("episode monitoring tools are independent from metadata/addition and enforc
       expect(await call(2)).not.toHaveProperty("result.structuredContent");
       expect(
         await post("tools/call", {
+          name: "set_episode_monitoring_mode",
+          arguments: { ...modeProof, confirmedByUser: true },
+        }),
+      ).not.toHaveProperty("result.structuredContent");
+
+      expect(
+        await post("tools/call", {
           name: "set_episode_monitoring_batch",
           arguments: { ...bQuery, confirmedByUser: true },
         }),
       ).not.toHaveProperty("result.structuredContent");
     }
-    for (const cb of [inspection, prepare, execute, read, reconcile])
+    for (const cb of [
+      inspection,
+      prepare,
+      execute,
+      read,
+      reconcile,
+      modePrepare,
+      modeExecute,
+      modeCancel,
+    ])
       expect(cb).not.toHaveBeenCalled();
     scopes = ["library:read", "series:monitor"];
     expect(await post("tools/list")).toMatchObject({
@@ -2065,6 +2154,58 @@ test("episode monitoring tools are independent from metadata/addition and enforc
     expect(await call(4)).toMatchObject({
       result: { structuredContent: settled },
     });
+    expect(
+      await post("tools/call", {
+        name: "review_episode_monitoring_mode",
+        arguments: modeQuery,
+      }),
+    ).toMatchObject({ result: { structuredContent: modeReview } });
+    expect(
+      await post("tools/call", {
+        name: "set_episode_monitoring_mode",
+        arguments: modeProof,
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(modeExecute).not.toHaveBeenCalled();
+    expect(
+      await post("tools/call", {
+        name: "set_episode_monitoring_mode",
+        arguments: { ...modeProof, confirmedByUser: true },
+      }),
+    ).toMatchObject({ result: { structuredContent: modeResult } });
+    expect(
+      await post("tools/call", {
+        name: "cancel_episode_monitoring_mode_review",
+        arguments: modeProof,
+      }),
+    ).toMatchObject({
+      result: {
+        structuredContent: {
+          state: "review-cancelled",
+          source,
+          reviewId: proof,
+        },
+      },
+    });
+    modePrepare.mockResolvedValueOnce({ ...modeReview, tvdbId: 999 } as never);
+    modeExecute.mockResolvedValueOnce({
+      ...modeResult,
+      planDigest: "0".repeat(64),
+    } as never);
+    modeCancel.mockResolvedValueOnce({
+      ...modeProof,
+      state: "review-cancelled",
+      reviewId: undoProof,
+    } as never);
+    for (const [name, args] of [
+      ["review_episode_monitoring_mode", modeQuery],
+      ["set_episode_monitoring_mode", { ...modeProof, confirmedByUser: true }],
+      ["cancel_episode_monitoring_mode_review", modeProof],
+    ]) {
+      expect(await post("tools/call", { name, arguments: args })).toMatchObject(
+        { result: { isError: true } },
+      );
+    }
     const hArgs = { source, limit: 10, before: null },
       uArgs = { source, operationId: proof };
     expect(

@@ -318,3 +318,28 @@ test("none is a bounded explicit replacement; disabled global never implicitly a
     state: "not-verifiable",
   });
 });
+
+test("current aired season is distinct from a higher future or undated season", () => {
+  const current = run({ kind: "current-season" });
+  const latest = run({ kind: "latest-season" });
+  expect(current).toMatchObject({
+    state: "ready",
+    selected: [
+      { seasonNumber: 1, episodeNumber: 1 },
+      { seasonNumber: 1, episodeNumber: 2 },
+    ],
+  });
+  expect(latest).toMatchObject({
+    state: "ready",
+    selected: [
+      { seasonNumber: 3, episodeNumber: 1 },
+      { seasonNumber: 3, episodeNumber: 2 },
+    ],
+  });
+  expect(
+    run(
+      { kind: "current-season" },
+      { asOfMs: Date.parse("2025-01-01T00:00:00Z") },
+    ),
+  ).toEqual({ state: "not-verifiable" });
+});
