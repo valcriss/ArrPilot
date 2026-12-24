@@ -1,4 +1,9 @@
 import {
+  privateMonitoringSummaryInput,
+  privateMonitoringSummaryOutput,
+  matchesPrivateMonitoringSummary,
+} from "../application/private-monitoring-summary.js";
+import {
   monitoringRuleCommand,
   monitoringRuleOutput,
   matchesMonitoringRuleOutput,
@@ -291,6 +296,7 @@ export type ReadPage = (
   ...args: Parameters<PrivateCatalogue>
 ) => ReturnType<PrivateCatalogue>;
 type ReadEpisodes = PrivateCatalogue["readEpisodes"];
+type ReadMonitoringSummary = PrivateCatalogue["readMonitoringSummary"];
 type ReadSonarrCalendar = PrivateCatalogue["readSonarrCalendar"];
 type ReadMixedAgenda = PrivateCatalogue["readMixedAgenda"];
 type ReadMixedCatalogue = PrivateCatalogue["readMixedCatalogue"];
@@ -410,6 +416,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   verifier: OAuthTokenVerifier;
   readPage: ReadPage;
   readEpisodes?: ReadEpisodes;
+  readMonitoringSummary?: ReadMonitoringSummary;
   readSonarrCalendar?: ReadSonarrCalendar;
   readMixedAgenda?: ReadMixedAgenda;
   readMixedCatalogue?: ReadMixedCatalogue;
@@ -698,6 +705,51 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           server,
           authInfo,
           options.readEpisodes,
+        );
+      const readMonitoringSummary = options.readMonitoringSummary;
+      if (readMonitoringSummary)
+        server.registerTool(
+          "get_monitoring_summary",
+          {
+            description:
+              "Read one approved Sonarr or Radarr source: complete bounded catalogue-copy counts, optional exact sample of up to five Sonarr series with native and TVDB IDs, configured/effective episode flags, and observed future monitoring policy. Counts of sampled episodes are not a library total. Optional advisory-only bounded candidates require current preferences:read consent; ignored or deferred items are excluded. No search, writes or disk checks.",
+            inputSchema: privateMonitoringSummaryInput,
+            outputSchema: privateMonitoringSummaryOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(30000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: Awaited<ReturnType<ReadMonitoringSummary>> = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await readMonitoringSummary(authInfo, input, signal);
+            } catch {
+              /* Do not expose upstream or authorization errors. */
+            }
+            const out = privateMonitoringSummaryOutput.safeParse(result);
+            if (
+              !out.success ||
+              signal.aborted ||
+              !matchesPrivateMonitoringSummary(out.data, input)
+            )
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "Monitoring summary unavailable." },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
         );
       const readSonarrCalendar = options.readSonarrCalendar;
       if (readSonarrCalendar)

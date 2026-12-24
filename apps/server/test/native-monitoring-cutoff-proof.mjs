@@ -11,7 +11,15 @@ import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 import process from "node:process";
-import { createVerifiedPersistentMonitoringRuleReader } from "../dist/application/verified-arr-status.js";
+import {
+  createVerifiedPersistentMonitoringRuleReader,
+  createVerifiedPrivateWebCatalogue,
+  createVerifiedPrivateSonarrMonitoringSampleReader,
+} from "../dist/application/verified-arr-status.js";
+import {
+  projectPrivateMonitoringSummary,
+  privateMonitoringSummaryOutput,
+} from "../dist/application/private-monitoring-summary.js";
 import { createArrPrivateTargetPolicy } from "../dist/network/arr-private-target.js";
 import { createLocalVerifiedArrChannel } from "../dist/network/local-verified-arr-channel.js";
 import {
@@ -211,7 +219,11 @@ export async function verifyNativeMonitoringCutoff({
 }) {
   const { kind, profileId, cutoffId, files } = seed,
     radarr = kind === "radarr";
-  const paths = new Set(["system/status", "qualityprofile"]);
+  const paths = new Set([
+    "system/status",
+    "qualityprofile",
+    radarr ? "movie" : "series",
+  ]);
   for (const f of files) {
     if (radarr) {
       paths.add("movie?tmdbId=" + f.tmdbId);
@@ -255,14 +267,15 @@ export async function verifyNativeMonitoringCutoff({
   try {
     const source = "arr-11111111-2222-4333-8444-555555555555",
       baseUrl = "https://" + identity + ":" + server.address().port + "/compat";
-    const reader = createVerifiedPersistentMonitoringRuleReader({
+    const options = {
       admit: createArrPrivateTargetPolicy([
         { instanceId: source, baseUrl, addresses: [address] },
       ]),
       connect: createLocalVerifiedArrChannel(ca),
       readKey: async (id, signal) =>
         id === source && !signal.aborted ? Buffer.from(apiKey) : null,
-    });
+    };
+    const reader = createVerifiedPersistentMonitoringRuleReader(options);
     const input = {
       kind: radarr ? "Radarr" : "Sonarr",
       instanceId: source,
@@ -367,6 +380,90 @@ export async function verifyNativeMonitoringCutoff({
       assert.ok(
         seen.includes((radarr ? "moviefile/" : "episodefile/") + f.fileId),
       );
+    // Actual pinned synthetic binary, read-only catalogue and parent sample.
+    // Compare the projection with independent raw native responses, not a
+    // mock catalogue or a claimed physical file check.
+    const permit = {
+      signal: globalThis.AbortSignal.timeout(25000),
+      canContinue: async () => true,
+    };
+    const catalogue = await createVerifiedPrivateWebCatalogue(options)(
+      input,
+      permit,
+    );
+    assert.ok(catalogue && catalogue.kind === kind);
+    const rawCatalogue = await api(radarr ? "movie" : "series");
+    const seriesSamples = radarr
+      ? []
+      : [
+          ...new Map(
+            files.map((f) => [
+              f.seriesId,
+              { seriesId: f.seriesId, tvdbId: f.tvdbId },
+            ]),
+          ).values(),
+        ];
+    const samples = [];
+    let totalObserved = 0,
+      configured = 0,
+      effective = 0,
+      futureAll = 0,
+      futureNone = 0,
+      futureUnknown = 0;
+    for (const s of seriesSamples) {
+      const rawSeries = await api("series/" + s.seriesId),
+        rawEpisodes = await api("episode?seriesId=" + s.seriesId);
+      assert.equal(rawSeries.tvdbId, s.tvdbId);
+      const sample = await createVerifiedPrivateSonarrMonitoringSampleReader(
+        options,
+      )(input, permit, s.seriesId, s.tvdbId);
+      assert.ok(sample);
+      assert.equal(sample.beforeMonitored, rawSeries.monitored);
+      assert.equal(sample.afterMonitored, rawSeries.monitored);
+      assert.equal(sample.episodes.length, rawEpisodes.length);
+      assert.deepEqual(
+        sample.episodes.map((e) => e.episodeId).sort((a, b) => a - b),
+        rawEpisodes.map((e) => e.id).sort((a, b) => a - b),
+      );
+      totalObserved += rawEpisodes.length;
+      configured += rawEpisodes.filter((e) => e.monitored === true).length;
+      effective += rawEpisodes.filter(
+        (e) => e.monitored === true && rawSeries.monitored === true,
+      ).length;
+      if (rawSeries.monitorNewItems === "all") futureAll++;
+      else if (rawSeries.monitorNewItems === "none") futureNone++;
+      else futureUnknown++;
+      samples.push(sample);
+    }
+    const overview = projectPrivateMonitoringSummary(
+      { source, kind, seriesSamples },
+      catalogue,
+      samples,
+      Date.now(),
+    );
+    assert.ok(privateMonitoringSummaryOutput.safeParse(overview).success);
+    assert.equal(overview.state, "observed");
+    assert.deepEqual(overview.copies, {
+      total: rawCatalogue.length,
+      monitored: rawCatalogue.filter((r) => r.monitored === true).length,
+      unmonitored: rawCatalogue.filter((r) => r.monitored === false).length,
+    });
+    if (!radarr) {
+      assert.equal(overview.episodes.verified, seriesSamples.length);
+      assert.equal(overview.episodes.totalObserved, totalObserved);
+      assert.equal(overview.episodes.configured.monitored, configured);
+      assert.equal(overview.episodes.effective.monitored, effective);
+      assert.deepEqual(overview.episodes.futurePolicy, {
+        all: futureAll,
+        none: futureNone,
+        unknown: futureUnknown,
+      });
+    }
+    assert.equal(overview.diskEvidence, "not-checked");
+    assert.ok(seen.includes(radarr ? "movie" : "series"));
+    process.stdout.write(
+      "Monitoring overview native proof: complete verified source copy counts, bounded exact parent/episode/parent sample for Sonarr, observed configured/effective flags, no file check or write.\n",
+    );
     process.stdout.write(
       "Persistent " +
         (radarr ? "Radarr" : "Sonarr") +

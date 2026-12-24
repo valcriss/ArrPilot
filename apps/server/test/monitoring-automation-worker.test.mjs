@@ -202,6 +202,40 @@ async function fixture(t, lost, viaWeb = false, cutoff = false) {
       (await send({ action: "prepare", query }, "invalid")).status,
       403,
     );
+    const overview = () =>
+      globalThis.fetch(origin + "/api/v1/local/active-arr-review", {
+        method: "POST",
+        headers: {
+          origin,
+          cookie,
+          "Content-Type": "application/json",
+          "X-ArrPilot-Csrf": csrf,
+        },
+        body: JSON.stringify({
+          action: "review",
+          draftId: source,
+          review: "monitoring-summary",
+          query: {
+            source,
+            kind: "radarr",
+            seriesSamples: [],
+            recommendations: true,
+          },
+        }),
+      });
+    const monitoredResponse = await overview();
+    assert.equal(monitoredResponse.status, 200);
+    const monitored = await monitoredResponse.json();
+    assert.equal(monitored.state, "observed");
+    assert.deepEqual(monitored.copies, {
+      total: 1,
+      monitored: 1,
+      unmonitored: 0,
+    });
+    assert.equal(monitored.recommendations.state, "observed");
+    assert.deepEqual(monitored.recommendations.candidates, []);
+    assert.equal(native.countMovieMonitoringPuts(), 0);
+
     reviewed = await (await send({ action: "prepare", query })).json();
     assert.equal(reviewed.state, "monitoring-rule-preview");
     const q = {
@@ -233,6 +267,12 @@ async function fixture(t, lost, viaWeb = false, cutoff = false) {
       })
     ).json();
     assert.equal(list.entries.length, 1);
+    assert.deepEqual(list.counts, {
+      scheduled: 1,
+      suspended: 0,
+      completed: 0,
+      cancelled: 0,
+    });
     assert.equal(list.automationAvailable, true);
     assert.equal(list.qualityCutoffAvailable, cutoff);
     if (viaWeb === "revision") {

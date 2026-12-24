@@ -85,6 +85,12 @@ for (const kind of ["radarr", "sonarr"])
                     entries: recorded
                       ? [recorded, ...(predecessor ? [predecessor] : [])]
                       : [],
+                    counts: {
+                      scheduled: recorded?.status === "scheduled" ? 1 : 0,
+                      suspended: recorded?.status === "suspended" ? 1 : 0,
+                      completed: 0,
+                      cancelled: predecessor ? 1 : 0,
+                    },
                     next: null,
                     automationAvailable: true,
                     qualityCutoffAvailable: cutoff,
@@ -193,9 +199,118 @@ for (const kind of ["radarr", "sonarr"])
               return route.fulfill({ json: { state: "not-submitted" } });
             },
           );
+          let overviewCalls = 0,
+            invalidOverview = false;
+          await page.route("**/api/v1/local/active-arr-review", (route) => {
+            const input = route.request().postDataJSON();
+            expect(input.action).toBe("review");
+            expect(input.review).toBe("monitoring-summary");
+            expect(input.draftId).toBe(id);
+            const q = input.query;
+            expect(q.source).toBe(id);
+            expect(q.kind).toBe(kind);
+            expect(q.recommendations).toBe(true);
+            expect(q.seriesSamples).toEqual(
+              kind === "sonarr" ? [{ seriesId: 21, tvdbId: 401 }] : [],
+            );
+            overviewCalls++;
+            return route.fulfill({
+              json: {
+                state: "observed",
+                source: invalidOverview ? "different" : id,
+                kind,
+                observedAt: "2026-12-24T00:00:00Z",
+                copies: { total: 2, monitored: 1, unmonitored: 1 },
+                scope: "verified-source-copies",
+                diskEvidence: "not-checked",
+                ...(kind === "sonarr"
+                  ? {
+                      episodes: {
+                        coverage: "observed",
+                        scope: "selected-series-only",
+                        requested: 1,
+                        verified: 1,
+                        totalObserved: 2,
+                        configured: {
+                          monitored: 1,
+                          unmonitored: 1,
+                          unknown: 0,
+                        },
+                        effective: { monitored: 0, unmonitored: 2, unknown: 0 },
+                        airedMissingUnmonitored: 1,
+                        futurePolicy: { all: 0, none: 1, unknown: 0 },
+                      },
+                    }
+                  : {}),
+                recommendations: {
+                  state: "observed",
+                  coverage: "bounded-candidates-only",
+                  preferences: "checked",
+                  effect: "advisory-only",
+                  truncated: false,
+                  candidates: [
+                    kind === "sonarr"
+                      ? {
+                          target: {
+                            kind: "episode",
+                            seriesId: 21,
+                            episodeId: 123,
+                            seasonNumber: 1,
+                            episodeNumber: 2,
+                          },
+                          reason: "parent-unmonitored",
+                        }
+                      : {
+                          target: { kind: "film", movieId: 21, tmdbId: 401 },
+                          reason: "film-file-missing-unmonitored",
+                        },
+                  ],
+                },
+              },
+            });
+          });
           await page
             .getByRole("link", { name: "Configurer une instance" })
             .click();
+          if (!cutoff) {
+            const summary = page.locator("[data-monitoring-summary=true]");
+            await summary.locator("summary").click();
+            if (kind === "sonarr")
+              await summary.getByLabel(/Séries \(facultatif/).fill("21/401");
+            await summary
+              .getByLabel("Recommandations consultatives selon mes préférences")
+              .check();
+            await summary
+              .getByRole("button", { name: "Actualiser la synthèse" })
+              .click();
+            await expect(
+              summary.getByText("Observation consultative actualisée."),
+            ).toBeVisible();
+            await expect(summary.getByText(/Copies : 2/)).toBeVisible();
+            if (kind === "sonarr") {
+              await expect(
+                summary.getByText(/Effectif : 0 suivis, 2 non suivis/),
+              ).toBeVisible();
+              await expect(
+                summary.getByText(/Futures saisons, politique déclarée/),
+              ).toBeVisible();
+            }
+            await expect(
+              summary.getByText(/À examiner \(conseils seulement\)/),
+            ).toBeVisible();
+            expect(overviewCalls).toBe(1);
+            invalidOverview = true;
+            await summary
+              .getByRole("button", { name: "Actualiser la synthèse" })
+              .click();
+            await expect(
+              summary.getByText("Synthèse non vérifiée."),
+            ).toBeVisible();
+            await expect(summary.getByText(/Copies : 2/)).toHaveCount(0);
+            expect(overviewCalls).toBe(2);
+            await summary.locator("summary").click();
+          }
+
           const panel = page.locator("[data-monitoring-automation=true]");
           await panel.locator("summary").click();
           await expect(panel.getByText("Moteur disponible.")).toBeVisible();

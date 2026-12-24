@@ -717,9 +717,25 @@ export function listMonitoringAutomationRulesUnderLease(
       );
     const entries = rows.slice(0, raw.limit).map((row) => summary(db, row));
     if (entries.some((r) => r.state !== "rule-recorded")) return denied;
+    const counts = { scheduled: 0, suspended: 0, completed: 0, cancelled: 0 };
+    const grouped = db
+      .prepare(
+        "SELECT status, count(*) AS total FROM arr_monitoring_automation_rules WHERE creator_id=? AND instance_id=? AND target_kind=? GROUP BY status",
+      )
+      .all(actor, raw.source, raw.targetKind);
+    for (const row of grouped) {
+      if (
+        !Object.hasOwn(counts, row.status) ||
+        !Number.isSafeInteger(row.total) ||
+        row.total < 0
+      )
+        return denied;
+      counts[row.status] = row.total;
+    }
     const tail = entries.at(-1);
     return {
       state: "rule-list",
+      counts,
       source: raw.source,
       targetKind: raw.targetKind,
       entries,

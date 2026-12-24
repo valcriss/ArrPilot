@@ -1300,6 +1300,12 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         | MonitoringAutomationRuleSummary
         | {
             state: "rule-list";
+            counts?: {
+              scheduled: number;
+              suspended: number;
+              completed: number;
+              cancelled: number;
+            };
             source: string;
             targetKind: "radarr-movie" | "sonarr-series";
             entries: MonitoringAutomationRuleSummary[];

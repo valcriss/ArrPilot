@@ -69,6 +69,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   createProvider: (issuer: string, configuration: Configuration) => Provider;
   readPage: Endpoint["readPage"];
   readEpisodes?: NonNullable<Endpoint["readEpisodes"]>;
+  readMonitoringSummary?: NonNullable<Endpoint["readMonitoringSummary"]>;
   readMixedAgenda?: NonNullable<Endpoint["readMixedAgenda"]>;
   readMixedCatalogue?: NonNullable<Endpoint["readMixedCatalogue"]>;
   readWorkCatalogue?: NonNullable<Endpoint["readWorkCatalogue"]>;
@@ -629,6 +630,9 @@ export async function startLocalPrivateOAuthRuntime(
       issuer: issuerOrigin,
       verifier,
       readPage: options.readPage,
+      ...(options.readMonitoringSummary
+        ? { readMonitoringSummary: options.readMonitoringSummary }
+        : {}),
       ...(options.readEpisodes ? { readEpisodes: options.readEpisodes } : {}),
       ...(options.readMixedCatalogue
         ? { readMixedCatalogue: options.readMixedCatalogue }

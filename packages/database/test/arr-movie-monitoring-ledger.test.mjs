@@ -1047,6 +1047,16 @@ test("owner list is source-bound and pause never restores; maintenance is author
       .length,
     1,
   );
+
+  assert.deepEqual(
+    listMonitoringAutomationRulesUnderLease(f.file, owner, q, token).counts,
+    { scheduled: 1, suspended: 0, completed: 0, cancelled: 0 },
+  );
+  assert.deepEqual(
+    listMonitoringAutomationRulesUnderLease(f.file, other, q, otherToken)
+      .counts,
+    { scheduled: 0, suspended: 0, completed: 0, cancelled: 0 },
+  );
   assert.equal(
     listMonitoringAutomationRulesUnderLease(f.file, other, q, otherToken)
       .entries.length,

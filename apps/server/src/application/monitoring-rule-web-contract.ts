@@ -97,6 +97,14 @@ export const monitoringRuleOutput = z.discriminatedUnion("state", [
     source,
     targetKind: z.enum(["radarr-movie", "sonarr-series"]),
     entries: z.array(monitoringRuleSummary).max(50),
+    counts: z
+      .strictObject({
+        scheduled: z.int().nonnegative(),
+        suspended: z.int().nonnegative(),
+        completed: z.int().nonnegative(),
+        cancelled: z.int().nonnegative(),
+      })
+      .optional(),
     next: z.strictObject({ approvedAtMs: time, ruleId: uuid }).nullable(),
     automationAvailable: z.boolean(),
     qualityCutoffAvailable: z.boolean().optional(),
@@ -173,6 +181,12 @@ export function matchesMonitoringRuleOutput(
       output.source === command.query.source &&
       output.targetKind === command.query.targetKind &&
       output.entries.length <= command.query.limit &&
+      (!output.counts ||
+        ["scheduled", "suspended", "completed", "cancelled"].every(
+          (k) =>
+            output.entries.filter((r) => r.status === k).length <=
+            output.counts![k as keyof typeof output.counts],
+        )) &&
       (!output.qualityCutoffAvailable || output.automationAvailable) &&
       output.entries.every(
         (r) =>

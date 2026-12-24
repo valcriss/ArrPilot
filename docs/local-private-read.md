@@ -2301,3 +2301,37 @@ Le MCP utilise `replacesRuleId` dans prepare et dans la confirmation de la
 nouvelle preuve et du nouvel identifiant. Afficher l'ancienne et la nouvelle
 planification ; une réponse incertaine exige de relire la liste, jamais de
 réessayer. Aucune restauration ou recherche implicite.
+
+### Synthèse consultative de surveillance
+
+La synthèse active (Web et MCP `get_monitoring_summary`) lit une seule
+source autorisée, avec une observation complète et bornée du catalogue :
+les compteurs portent sur les copies de la source, pas sur des œuvres
+dédupliquées. Les lectures trop volumineuses ou non vérifiables ne sont
+jamais assimilées à zéro copie. Le catalogue Radarr paginé utilise la voie
+de lecture en flux existante, sans repli après rejet.
+
+Pour Sonarr, on peut sélectionner au plus cinq séries avec leurs identifiants
+natifs et TVDB exacts. La lecture parent/épisodes/parent, dans la même
+révision autorisée, refuse les identités ou états contradictoires. Les
+compteurs d'épisodes couvrent uniquement l'échantillon vérifié, indiquent
+les états configurés et effectifs (parent désactivé), les inconnus, la
+couverture et la politique native déclarée pour les futures saisons.
+Ils ne décrivent pas une bibliothèque entière ni une présence physique.
+
+Les recommandations sont consultatives et plafonnées à vingt candidats
+délibérés : film déclaré manquant et non suivi, épisode diffusé déclaré
+manquant et dont la surveillance effective est inactive. Elles requièrent
+le droit de lecture des préférences personnelles (consentement
+`preferences:read` en MCP). Les exclusions ignorées et différées sont
+filtrées ; une préférence manquante, inaccessible ou contradictoire ne
+devient pas un conseil. La politique de futures saisons est une observation,
+pas une recommandation pour des épisodes futurs inexistants. Ne pas
+interpréter un résultat borné ou partiel comme une absence de problème.
+
+Le panneau de règles, et son inventaire MCP soumis à l'autorisation
+correspondante, donnent séparément le nombre exact des règles du propriétaire
+pour cette source : planifiées, suspendues, terminées, annulées. Les
+compteurs sont issus d'une même lecture SQLite, distincts de la page
+courante. Aucune activation, recherche, téléchargement, changement de règle
+ou d'état média ne découle de la synthèse.

@@ -1274,6 +1274,9 @@ async function verifyWebConsentAndCatalogue(
           res.end(JSON.stringify({ handle }));
         },
         readPage: catalogue.readPage,
+        ...(monitoringAutomation
+          ? { readMonitoringSummary: catalogue.readPage.readMonitoringSummary }
+          : {}),
         ...(radarrCollections
           ? { readRadarrCollections: catalogue.readPage.readRadarrCollections }
           : {}),
@@ -1780,6 +1783,30 @@ async function verifyWebConsentAndCatalogue(
       ])
         assert.ok(!names.includes(name), name);
       if (monitoringAutomation) {
+        assert.ok(names.includes("get_monitoring_summary"));
+        const overview = async (source) =>
+          sdk.callTool({
+            name: "get_monitoring_summary",
+            arguments: {
+              source,
+              kind: "radarr",
+              seriesSamples: [],
+              recommendations: true,
+            },
+          });
+        const monitored = await overview(radarr);
+        assert.equal(monitored.isError, undefined);
+        assert.equal(monitored.structuredContent.state, "observed");
+        assert.deepEqual(monitored.structuredContent.copies, {
+          total: 1,
+          monitored: 1,
+          unmonitored: 0,
+        });
+        assert.deepEqual(monitored.structuredContent.recommendations, {
+          state: "preferences-not-authorized",
+        });
+        assert.equal((await overview(sonarr)).isError, true);
+        assert.equal(r.countMovieMonitoringPuts(), 0);
         const name = "manage_persistent_monitoring_rule";
         assert.ok(names.includes(name));
         const call = async (command) =>

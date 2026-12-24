@@ -1,3 +1,8 @@
+import {
+  privateMonitoringSummaryInput,
+  privateMonitoringSummaryOutput,
+  matchesPrivateMonitoringSummary,
+} from "./private-monitoring-summary.js";
 import { createActiveMonitoringRuleReview } from "./active-monitoring-rule-review.js";
 import {
   monitoringRuleCommand,
@@ -768,6 +773,39 @@ export function createLocalMcpApprovedCataloguePage(
             );
           return result.state === "unavailable"
             ? { state: "unavailable" as const }
+            : null;
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
+  async function readMonitoringSummary(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateMonitoringSummaryInput.safeParse(input);
+    if (!query.success) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          const out = privateMonitoringSummaryOutput.safeParse(
+            await inspectPaged.inspectMonitoringSummary(actor, query.data, {
+              ...permission,
+              ...(auth.scopes.includes("preferences:read")
+                ? { planPreferences: true as const }
+                : {}),
+            }),
+          );
+          return out.success &&
+            matchesPrivateMonitoringSummary(out.data, query.data)
+            ? out.data
             : null;
         } finally {
           activeScopes.delete(actor);
@@ -2569,6 +2607,7 @@ export function createLocalMcpApprovedCataloguePage(
   }
   return Object.assign(readPage, {
     readEpisodes,
+    readMonitoringSummary,
     readSonarrCalendar,
     readMixedAgenda,
     readMixedCatalogue,
