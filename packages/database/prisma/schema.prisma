@@ -923,6 +923,8 @@ model ArrEpisodeMonitoringIntent {
   events ArrEpisodeMonitoringEvent[]
   reversal ArrEpisodeMonitoringReversal? @relation("EpisodeMonitoringUndoIntent")
   reversals ArrEpisodeMonitoringReversal[] @relation("EpisodeMonitoringOriginalIntent")
+  modeStep ArrEpisodeModeStep? @relation("EpisodeModeStepIntent")
+  subsequentModeSteps ArrEpisodeModeStep[] @relation("EpisodeModeStepPrior")
   @@index([creatorId,instanceId,createdAtMs,id],map:"arr_episode_monitoring_owner_history_idx")
   @@map("arr_episode_monitoring_intents")
 }
@@ -1126,4 +1128,18 @@ model ArrEpisodeMonitoringReversal {
   originalIntent ArrEpisodeMonitoringIntent @relation("EpisodeMonitoringOriginalIntent",fields:[originalIntentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   @@index([originalIntentId],map:"arr_episode_monitoring_reversals_original_idx")
   @@map("arr_episode_monitoring_reversals")
+}
+
+model ArrEpisodeModeStep {
+  intentId String @id @map("intent_id")
+  reviewId String @map("review_id")
+  step Int
+  decisionDigest String @map("decision_digest")
+  beforeObservationDigest String @map("before_observation_digest")
+  priorIntentId String? @map("prior_intent_id")
+  intent ArrEpisodeMonitoringIntent @relation("EpisodeModeStepIntent",fields:[intentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  priorIntent ArrEpisodeMonitoringIntent? @relation("EpisodeModeStepPrior",fields:[priorIntentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@unique([reviewId,step],map:"arr_episode_mode_steps_review_step_idx")
+  @@index([priorIntentId],map:"arr_episode_mode_steps_prior_idx")
+  @@map("arr_episode_mode_steps")
 }

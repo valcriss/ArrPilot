@@ -69,6 +69,7 @@ export async function startArrHttpsDraftFixture(
     episodeMonitoringResponseLost = false,
     episodeMonitoringUndo = false,
     episodeMonitoringBatch = false,
+    episodeMonitoringMode = false,
     movieMonitoring = false,
     movieMonitoringResponseLost = false,
     movieMonitoringUndo = false,
@@ -128,6 +129,10 @@ export async function startArrHttpsDraftFixture(
       episodeFileId: 0,
     },
   ];
+  if (episodeMonitoringMode && kind === "sonarr") {
+    monitoringRows[1].airDateUtc = "2025-01-01T00:00:00Z";
+    monitoringRows[2].airDateUtc = "2027-01-01T00:00:00Z";
+  }
   if (episodeMonitoringBatch && kind === "sonarr")
     for (const id of [22, 23, 24]) {
       monitoringRows.push(
@@ -304,7 +309,11 @@ export async function startArrHttpsDraftFixture(
         monitoringPuts++;
         if (
           monitoringPuts >
-          (episodeMonitoringUndo || episodeMonitoringBatch ? 2 : 1)
+          (episodeMonitoringUndo ||
+          episodeMonitoringBatch ||
+          episodeMonitoringMode
+            ? 2
+            : 1)
         )
           return res.writeHead(409, headers).end();
         const chunks = [];
@@ -317,16 +326,22 @@ export async function startArrHttpsDraftFixture(
         req.on("end", () => {
           try {
             const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-            const target = episodeMonitoringBatch
+            const target = episodeMonitoringMode
               ? monitoringPuts === 1
-                ? 33
-                : 230
-              : 33;
+                ? 34
+                : 35
+              : episodeMonitoringBatch
+                ? monitoringPuts === 1
+                  ? 33
+                  : 230
+                : 33;
             if (
               Object.keys(payload).length !== 2 ||
               JSON.stringify(payload.episodeIds) !== JSON.stringify([target]) ||
               payload.monitored !==
-                (episodeMonitoringBatch || monitoringPuts === 1)
+                (episodeMonitoringMode
+                  ? monitoringPuts === 2
+                  : episodeMonitoringBatch || monitoringPuts === 1)
             )
               return res.writeHead(400, headers).end();
             const changed = monitoringRows.find((e) => e.id === target);

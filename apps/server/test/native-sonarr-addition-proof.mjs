@@ -261,15 +261,18 @@ async function main() {
       const batchDb = join(work, "episode-batch.db");
       const policyDb = join(work, "series-policy.db");
       const seasonDb = join(work, "season-policy.db");
+      const modeDb = join(work, "episode-mode.db");
       await copyFile(databaseFile, batchDb);
       await copyFile(databaseFile, policyDb);
       await copyFile(databaseFile, seasonDb);
+      await copyFile(databaseFile, modeDb);
       await assertNativeSonarrEpisodeMonitoring(
         api,
         seriesId,
         fictionalTvdbId,
         {
           databaseFile,
+          modeDatabaseFile: modeDb,
           apiKey,
           key: await readFile(keyFile),
           cert: await readFile(certFile),

@@ -1247,7 +1247,8 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           | "reconcile"
           | "reconcile-check"
           | "history"
-          | "undo-check",
+          | "undo-check"
+          | "mode-fence",
         value: unknown,
         token: unknown,
       ) => Promise<
@@ -1269,6 +1270,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
             writeHeld: boolean;
           }
         | { state: "granted"; activationId: string; writeEpoch: string }
+        | { state: "mode-fence"; digest: string }
         | {
             state: "reserved" | "replayed" | "recorded" | "observed";
             receipt: EpisodeMonitoringReceipt;

@@ -64,6 +64,17 @@ import {
   episodeMonitoringHistoryOutput,
   matchesEpisodeMonitoringReview,
 } from "./episode-monitoring-web-contract.js";
+import {
+  prepareEpisodeModeWebInput,
+  executeEpisodeModeWebInput,
+  cancelEpisodeModeWebInput,
+  episodeModeReviewOutput,
+  episodeModeExecutionOutput,
+  episodeModeCancelOutput,
+  matchesEpisodeModeReview,
+  matchesEpisodeModeExecution,
+} from "./episode-mode-web-contract.js";
+
 import { createActiveSeriesMonitoringPolicyExecution } from "./active-series-monitoring-policy-execution.js";
 import {
   createActiveSeriesMonitoringPolicyAccess,
@@ -462,6 +473,9 @@ export const activeArrInput = z.discriminatedUnion("action", [
   executeEpisodeMonitoringWebInput,
   readEpisodeMonitoringReceiptWebInput,
   reconcileEpisodeMonitoringReceiptWebInput,
+  prepareEpisodeModeWebInput,
+  executeEpisodeModeWebInput,
+  cancelEpisodeModeWebInput,
   statusSeriesMonitoringPolicyAccessInput,
   prepareSeriesMonitoringPolicyAccessInput,
   confirmSeriesMonitoringPolicyAccessInput,
@@ -1547,6 +1561,55 @@ export function createActiveArrConnections(
       if (result.state === "episode-monitoring-access-changed")
         episodeMonitor.clearSource(input.draftId);
       return result;
+    }
+    if (
+      input.action === "episode-mode-prepare" ||
+      input.action === "episode-mode-confirm" ||
+      input.action === "episode-mode-cancel"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "not-submitted" as const };
+      try {
+        const cap = {
+          actor,
+          scope,
+          channel: "web" as const,
+          sessionDigest: digest,
+          permission,
+        };
+        if (input.action === "episode-mode-prepare") {
+          const r = episodeModeReviewOutput.safeParse(
+            await episodeMonitor.prepareMode(cap, input.query),
+          );
+          return r.success && matchesEpisodeModeReview(r.data, input.query)
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "episode-mode-confirm") {
+          const r = episodeModeExecutionOutput.safeParse(
+            await episodeMonitor.executeMode(cap, input.query),
+          );
+          return r.success && matchesEpisodeModeExecution(r.data, input.query)
+            ? r.data
+            : {
+                state: "needs-reconciliation" as const,
+                source: input.query.source,
+                reviewId: input.query.reviewId,
+                planDigest: input.query.planDigest,
+              };
+        }
+        const r = episodeModeCancelOutput.safeParse(
+          await episodeMonitor.cancelMode(cap, input.query),
+        );
+        return r.success &&
+          (r.data.state === "not-submitted" ||
+            (r.data.source === input.draftId &&
+              r.data.reviewId === input.query.reviewId))
+          ? r.data
+          : { state: "not-submitted" as const };
+      } finally {
+        digest.fill(0);
+      }
     }
     if (
       input.action === "episode-monitoring-history" ||

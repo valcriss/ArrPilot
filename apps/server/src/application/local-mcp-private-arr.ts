@@ -32,7 +32,10 @@ import {
   episodeMonitoringReceiptQuery,
   episodeMonitoringHistoryQuery,
   episodeMonitoringUndoQuery,
+  episodeModeReviewQuery,
+  episodeModeConfirmQuery,
 } from "./active-episode-monitoring-execution.js";
+import { episodeModeCancelQuery } from "./episode-mode-web-contract.js";
 import {
   createActiveSeriesMonitoringPolicyExecution,
   seriesMonitoringPolicyInspectQuery,
@@ -2055,24 +2058,33 @@ export function createLocalMcpApprovedCataloguePage(
       | "reconcileReceipt"
       | "history"
       | "prepareUndo"
-      | "executeUndo",
+      | "executeUndo"
+      | "prepareMode"
+      | "executeMode"
+      | "cancelMode",
     auth: AuthInfo,
     input: unknown,
     signal: AbortSignal,
   ) {
     const bundle = options.episodeMonitoring,
       query = (
-        action === "history"
-          ? episodeMonitoringHistoryQuery
-          : action === "prepareUndo"
-            ? episodeMonitoringUndoQuery
-            : action === "inspect"
-              ? episodeMonitoringInspectQuery
-              : action === "prepare"
-                ? episodeMonitoringPrepareQuery
-                : action === "execute" || action === "executeUndo"
-                  ? episodeMonitoringConfirmQuery
-                  : episodeMonitoringReceiptQuery
+        action === "prepareMode"
+          ? episodeModeReviewQuery
+          : action === "executeMode"
+            ? episodeModeConfirmQuery
+            : action === "cancelMode"
+              ? episodeModeCancelQuery
+              : action === "history"
+                ? episodeMonitoringHistoryQuery
+                : action === "prepareUndo"
+                  ? episodeMonitoringUndoQuery
+                  : action === "inspect"
+                    ? episodeMonitoringInspectQuery
+                    : action === "prepare"
+                      ? episodeMonitoringPrepareQuery
+                      : action === "execute" || action === "executeUndo"
+                        ? episodeMonitoringConfirmQuery
+                        : episodeMonitoringReceiptQuery
       ).safeParse(input);
     if (
       !bundle ||
@@ -2149,6 +2161,21 @@ export function createLocalMcpApprovedCataloguePage(
     input: unknown,
     signal: AbortSignal,
   ) => runEpisodeMonitoring("executeUndo", auth, input, signal);
+  const prepareEpisodeMode = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoring("prepareMode", auth, input, signal);
+  const executeEpisodeMode = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoring("executeMode", auth, input, signal);
+  const cancelEpisodeMode = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoring("cancelMode", auth, input, signal);
   async function runSeriesMonitoringPolicy(
     action:
       | "inspect"
@@ -2516,6 +2543,9 @@ export function createLocalMcpApprovedCataloguePage(
     readSeriesAdditionReceipt,
     reconcileSeriesAdditionReceipt,
     inspectEpisodeMonitoring,
+    prepareEpisodeMode,
+    executeEpisodeMode,
+    cancelEpisodeMode,
     readEpisodeMonitoringHistory,
     prepareEpisodeMonitoringUndo,
     executeEpisodeMonitoringUndo,

@@ -272,6 +272,9 @@ export async function startLocalPrivateMcpTrial(
             reconcileSeasonMonitoringPolicyReceipt:
               catalogue.readPage.reconcileSeasonMonitoringPolicyReceipt,
             inspectMovieMonitoring: catalogue.readPage.inspectMovieMonitoring,
+            prepareEpisodeMode: catalogue.readPage.prepareEpisodeMode,
+            executeEpisodeMode: catalogue.readPage.executeEpisodeMode,
+            cancelEpisodeMode: catalogue.readPage.cancelEpisodeMode,
             prepareEpisodeMonitoringBatch:
               catalogue.readPage.prepareEpisodeMonitoringBatch,
             executeEpisodeMonitoringBatch:

@@ -186,6 +186,9 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
     Endpoint["reconcileSeasonMonitoringPolicyReceipt"]
   >;
   inspectMovieMonitoring?: NonNullable<Endpoint["inspectMovieMonitoring"]>;
+  prepareEpisodeMode?: NonNullable<Endpoint["prepareEpisodeMode"]>;
+  executeEpisodeMode?: NonNullable<Endpoint["executeEpisodeMode"]>;
+  cancelEpisodeMode?: NonNullable<Endpoint["cancelEpisodeMode"]>;
   prepareEpisodeMonitoringBatch?: NonNullable<
     Endpoint["prepareEpisodeMonitoringBatch"]
   >;
@@ -301,6 +304,9 @@ export async function startLocalPrivateOAuthRuntime(
       options.readSeasonMonitoringPolicyReceipt ||
       options.reconcileSeasonMonitoringPolicyReceipt ||
       options.inspectMovieMonitoring ||
+      options.prepareEpisodeMode ||
+      options.executeEpisodeMode ||
+      options.cancelEpisodeMode ||
       options.prepareEpisodeMonitoringBatch ||
       options.executeEpisodeMonitoringBatch ||
       options.readEpisodeMonitoringBatchReceipts ||
@@ -456,6 +462,20 @@ export async function startLocalPrivateOAuthRuntime(
     !enableMovieMonitor
   )
     throw Error("Movie monitoring requires a complete independent capability");
+  const enableEpisodeMode = !!(
+    options.prepareEpisodeMode &&
+    options.executeEpisodeMode &&
+    options.cancelEpisodeMode
+  );
+  if (
+    (options.prepareEpisodeMode ||
+      options.executeEpisodeMode ||
+      options.cancelEpisodeMode) &&
+    (!enableEpisodeMode || !enableSeriesMonitor)
+  )
+    throw Error(
+      "Episode mode requires complete standalone episode monitoring capability",
+    );
   const enableSeriesMonitorBatch = !!(
     options.prepareEpisodeMonitoringBatch &&
     options.executeEpisodeMonitoringBatch &&
@@ -776,6 +796,13 @@ export async function startLocalPrivateOAuthRuntime(
                     options.readMovieMonitoringHistory!,
                   prepareMovieMonitoringUndo:
                     options.prepareMovieMonitoringUndo!,
+                }
+              : {}),
+            ...(enableEpisodeMode
+              ? {
+                  prepareEpisodeMode: options.prepareEpisodeMode!,
+                  executeEpisodeMode: options.executeEpisodeMode!,
+                  cancelEpisodeMode: options.cancelEpisodeMode!,
                 }
               : {}),
             ...(enableSeriesMonitorBatch

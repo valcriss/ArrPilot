@@ -6,6 +6,7 @@ import type { parsePrivateArrApproval } from "../infrastructure/private-arr-appr
 import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
 import {
   createVerifiedSonarrEpisodeMonitoringEvidenceReader,
+  createVerifiedSonarrEpisodeModeEvidenceReader,
   type VerifiedArrConnect,
 } from "./verified-arr-status.js";
 import { createVerifiedSonarrEpisodeMonitoringTransport } from "./verified-sonarr-episode-monitoring.js";
@@ -16,6 +17,15 @@ import {
   type EpisodeMonitoringIntent,
   type EpisodeMonitoringEvidence,
 } from "./sonarr-episode-monitoring-contract.js";
+import {
+  sonarrEpisodeMode,
+  prepareSonarrEpisodeModePlan,
+  sonarrEpisodeModeIntent,
+} from "./sonarr-episode-mode-plan.js";
+import {
+  executeReviewedSonarrEpisodeMode,
+  sonarrModeChildId,
+} from "./sonarr-episode-mode-execution.js";
 import { createEpisodeMonitoringCoordinator } from "./episode-monitoring-coordinator.js";
 const source = z
     .string()
@@ -50,6 +60,17 @@ export const episodeMonitoringPrepareQuery = z
   .refine(
     (v) => v.includeSpecials === v.positions.some((x) => x.seasonNumber === 0),
   );
+export const episodeModeReviewQuery = episodeMonitoringInspectQuery.extend({
+  strategy: z.enum(["additive", "replacement"]),
+  includeSpecials: z.boolean(),
+  mode: sonarrEpisodeMode,
+});
+export const episodeModeConfirmQuery = z.strictObject({
+  source,
+  reviewId: z.uuidv4(),
+  planDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+  confirmedByUser: z.literal(true),
+});
 export const episodeMonitoringConfirmQuery = z.strictObject({
   source,
   proof: z.uuidv4(),
@@ -142,11 +163,25 @@ export function createActiveEpisodeMonitoringExecution(
     string,
     NonNullable<ReturnType<typeof prepared.get>>
   >();
+  const modePrepared = new Map<
+    string,
+    {
+      actor: string;
+      scope: string;
+      channel: "web" | "mcp";
+      sessionStamp: string;
+      intent: z.infer<typeof sonarrEpisodeModeIntent>;
+      childIds: readonly string[];
+      expires: number;
+    }
+  >();
   function sweep() {
     const now = clock();
     for (const [key, p] of prepared) if (now >= p.expires) prepared.delete(key);
     for (const [key, p] of batchPrepared)
       if (now >= p.expires) batchPrepared.delete(key);
+    for (const [key, p] of modePrepared)
+      if (now >= p.expires) modePrepared.delete(key);
   }
   async function withLive<T>(
     cap: EpisodeMonitoringCapability,
@@ -161,7 +196,20 @@ export function createActiveEpisodeMonitoringExecution(
       ) => ReturnType<
         ReturnType<typeof createVerifiedSonarrEpisodeMonitoringEvidenceReader>
       >;
+      readModeEvidence: (
+        binding: unknown,
+      ) => ReturnType<
+        ReturnType<typeof createVerifiedSonarrEpisodeModeEvidenceReader>
+      >;
       send: (
+        intent: EpisodeMonitoringIntent,
+        evidence: unknown,
+      ) => ReturnType<
+        ReturnType<
+          ReturnType<typeof createVerifiedSonarrEpisodeMonitoringTransport>
+        >
+      >;
+      makeModeChildSend: () => (
         intent: EpisodeMonitoringIntent,
         evidence: unknown,
       ) => ReturnType<
@@ -263,12 +311,39 @@ export function createActiveEpisodeMonitoringExecution(
           },
           intent,
         );
-      const send = createVerifiedSonarrEpisodeMonitoringTransport({
+      const modeRead = createVerifiedSonarrEpisodeModeEvidenceReader({
         admit: approval.admit,
+        connect,
         readKey,
-        ...(monitorConnect ? { connect: monitorConnect } : {}),
-      })(native, { signal: cap.permission.signal, canContinue });
-      return await work({ binding, canContinue, readEvidence, send, token });
+      });
+      const readModeEvidence = (exact: unknown) =>
+        modeRead(
+          native,
+          {
+            signal: AbortSignal.any([
+              cap.permission.signal,
+              AbortSignal.timeout(25000),
+            ]),
+            canContinue,
+          },
+          exact,
+        );
+      const makeModeChildSend = () =>
+        createVerifiedSonarrEpisodeMonitoringTransport({
+          admit: approval.admit,
+          readKey,
+          ...(monitorConnect ? { connect: monitorConnect } : {}),
+        })(native, { signal: cap.permission.signal, canContinue });
+      const send = makeModeChildSend();
+      return await work({
+        binding,
+        canContinue,
+        readEvidence,
+        readModeEvidence,
+        send,
+        makeModeChildSend,
+        token,
+      });
     } catch {
       return denied;
     } finally {
@@ -312,6 +387,234 @@ export function createActiveEpisodeMonitoringExecution(
       },
     );
   }
+  // Mode review is owned by a single source, actor, session, and channel.
+  // Native IDs and observation/decision fences stay in process; only the
+  // public plan digest, exact changed positions, and opaque child IDs leave.
+  async function prepareMode(cap: EpisodeMonitoringCapability, raw: unknown) {
+    const q = episodeModeReviewQuery.safeParse(raw);
+    if (!q.success) return denied;
+    sweep();
+    return withLive(
+      cap,
+      q.data.source,
+      async ({ binding, canContinue, readModeEvidence, token }) => {
+        const { source, seriesId, tvdbId, strategy, mode, includeSpecials } =
+          q.data;
+        const exact = {
+          source,
+          seriesId,
+          tvdbId,
+          activationId: binding.activationId,
+          writeEpoch: binding.writeEpoch,
+          revision: binding.revision,
+        };
+        const readFence = () =>
+          store.runArrEpisodeMonitoringLedger(
+            cap.actor,
+            "mode-fence",
+            exact,
+            token,
+          );
+        if (!(await canContinue())) return denied;
+        const before = await readFence();
+        if (before.state !== "mode-fence") return denied;
+        const evidence = await readModeEvidence(exact);
+        const after = await readFence();
+        if (
+          !evidence ||
+          after.state !== "mode-fence" ||
+          after.digest !== before.digest ||
+          !(await canContinue())
+        )
+          return denied;
+        const draft = {
+          ...exact,
+          operationId: randomUUID(),
+          channel: cap.channel,
+          strategy,
+          includeSpecials,
+          mode,
+          asOfMs: Date.now(),
+          decisionFence: before.digest,
+          planDigest: "0".repeat(64),
+        };
+        const plan = prepareSonarrEpisodeModePlan(draft, evidence);
+        if (plan.state === "not-verifiable") return denied;
+        const identity = {
+          ...q.data,
+          asOfMs: draft.asOfMs,
+          summary: plan.summary,
+        };
+        if (
+          plan.state === "series-disabled" ||
+          plan.state === "too-many-changes" ||
+          plan.state === "already-configured"
+        ) {
+          return { ...identity, state: plan.state };
+        }
+        const intent = sonarrEpisodeModeIntent.parse({
+          ...draft,
+          planDigest: plan.planDigest,
+        });
+        if (modePrepared.size >= maxProofs)
+          modePrepared.delete(modePrepared.keys().next().value!);
+        const steps = plan.steps.map((s, index) => ({
+          operation: s.operation,
+          operationId: sonarrModeChildId(
+            intent.operationId,
+            intent.planDigest,
+            index,
+          )!,
+          count: s.targets.length,
+        }));
+        modePrepared.set(intent.operationId, {
+          actor: cap.actor,
+          scope: cap.scope,
+          channel: cap.channel,
+          sessionStamp: stamp(cap.sessionDigest),
+          intent,
+          childIds: steps.map((s) => s.operationId),
+          expires: clock() + ttl,
+        });
+        return {
+          ...identity,
+          state: "episode-mode-review" as const,
+          reviewId: intent.operationId,
+          planDigest: intent.planDigest,
+          expiresInMs: ttl,
+          changes: [...plan.changes],
+          steps,
+          authorization: "confirmation-required" as const,
+          atomic: false as const,
+          searchRequested: false as const,
+          seriesActivationRequested: false as const,
+          seasonFlagsChanged: false as const,
+          futurePolicyChanged: false as const,
+          fileMoveRequested: false as const,
+          downloadCancellation: false as const,
+        };
+      },
+    );
+  }
+  async function executeMode(cap: EpisodeMonitoringCapability, raw: unknown) {
+    const q = episodeModeConfirmQuery.safeParse(raw);
+    if (
+      !q.success ||
+      !(cap.sessionDigest instanceof Uint8Array) ||
+      cap.sessionDigest.byteLength !== 32
+    )
+      return denied;
+    sweep();
+    const p = modePrepared.get(q.data.reviewId);
+    if (
+      !p ||
+      p.actor !== cap.actor ||
+      p.scope !== cap.scope ||
+      p.channel !== cap.channel ||
+      p.sessionStamp !== stamp(cap.sessionDigest) ||
+      p.intent.source !== q.data.source ||
+      p.intent.planDigest !== q.data.planDigest
+    )
+      return denied;
+    // Consume before any await. A restarted process cannot submit the next child.
+    modePrepared.delete(q.data.reviewId);
+    return withLive(
+      cap,
+      q.data.source,
+      async ({
+        binding,
+        canContinue,
+        readModeEvidence,
+        makeModeChildSend,
+        token,
+      }) => {
+        const i = p.intent;
+        const exact = {
+          source: i.source,
+          seriesId: i.seriesId,
+          tvdbId: i.tvdbId,
+          activationId: i.activationId,
+          writeEpoch: i.writeEpoch,
+          revision: i.revision,
+        };
+        if (
+          binding.revision !== i.revision ||
+          binding.activationId !== i.activationId ||
+          binding.writeEpoch !== i.writeEpoch ||
+          clock() >= p.expires
+        )
+          return denied;
+        const allowed = async () =>
+          clock() < p.expires && (await canContinue());
+        const used = new Set<string>();
+        return executeReviewedSonarrEpisodeMode(
+          store,
+          cap.actor,
+          token,
+          i,
+          allowed,
+          () => readModeEvidence(exact),
+          async () => {
+            const f = await store.runArrEpisodeMonitoringLedger(
+              cap.actor,
+              "mode-fence",
+              exact,
+              token,
+            );
+            return f.state === "mode-fence" ? f.digest : null;
+          },
+          async (child, evidence) => {
+            if (
+              !p.childIds.includes(child.operationId) ||
+              used.has(child.operationId) ||
+              !(await allowed())
+            )
+              return { state: "unknown" as const };
+            used.add(child.operationId);
+            // One fresh one-shot TLS transport per reviewed, durably admitted
+            // child, not one reusable sender for the whole replacement.
+            return makeModeChildSend()(child, evidence);
+          },
+        );
+      },
+    );
+  }
+  async function cancelMode(cap: EpisodeMonitoringCapability, raw: unknown) {
+    const q = z
+      .strictObject({
+        source,
+        reviewId: z.uuidv4(),
+        planDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+      })
+      .safeParse(raw);
+    if (
+      !q.success ||
+      !(cap.sessionDigest instanceof Uint8Array) ||
+      cap.sessionDigest.byteLength !== 32
+    )
+      return denied;
+    sweep();
+    const p = modePrepared.get(q.data.reviewId);
+    if (
+      !p ||
+      p.actor !== cap.actor ||
+      p.scope !== cap.scope ||
+      p.channel !== cap.channel ||
+      p.sessionStamp !== stamp(cap.sessionDigest) ||
+      p.intent.source !== q.data.source ||
+      p.intent.planDigest !== q.data.planDigest ||
+      cap.permission.signal.aborted ||
+      !(await cap.permission.stillSignedIn())
+    )
+      return denied;
+    modePrepared.delete(q.data.reviewId);
+    return {
+      state: "review-cancelled" as const,
+      source: q.data.source,
+      reviewId: q.data.reviewId,
+    };
+  }
+
   async function rememberReview(
     cap: EpisodeMonitoringCapability,
     exact: {
@@ -829,6 +1132,9 @@ export function createActiveEpisodeMonitoringExecution(
   }
   return {
     inspect,
+    prepareMode,
+    executeMode,
+    cancelMode,
     prepare: (cap: EpisodeMonitoringCapability, raw: unknown) =>
       prepare(cap, raw),
     prepareBatchChild: (
@@ -881,6 +1187,8 @@ export function createActiveEpisodeMonitoringExecution(
         if (p.intent.source === sourceId) prepared.delete(id);
       for (const [id, p] of batchPrepared)
         if (p.intent.source === sourceId) batchPrepared.delete(id);
+      for (const [id, p] of modePrepared)
+        if (p.intent.source === sourceId) modePrepared.delete(id);
     },
   };
 }

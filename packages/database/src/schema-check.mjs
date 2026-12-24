@@ -743,6 +743,11 @@ export function assertDatabaseSchema(databasePath) {
         "undo_intent_id,original_intent_id",
         1,
       ],
+      [
+        "arr_episode_mode_steps",
+        "intent_id,review_id,step,decision_digest,before_observation_digest,prior_intent_id",
+        1,
+      ],
     ]) {
       requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
       db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
@@ -765,6 +770,14 @@ export function assertDatabaseSchema(databasePath) {
         .get(),
       "DATABASE_SCHEMA_LAYOUT",
     );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('arr_episode_mode_steps') WHERE name='arr_episode_mode_steps_review_step_idx' AND "unique"=1`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     for (const name of [
       "arr_episode_monitoring_identity_guard",
       "arr_episode_monitoring_state_guard",
@@ -780,6 +793,9 @@ export function assertDatabaseSchema(databasePath) {
       "arr_episode_monitoring_reversal_insert_guard",
       "arr_episode_monitoring_reversal_no_update",
       "arr_episode_monitoring_reversal_no_delete",
+      "arr_episode_mode_step_insert_guard",
+      "arr_episode_mode_step_no_update",
+      "arr_episode_mode_step_no_delete",
     ]) {
       requireSchema(
         db

@@ -2217,3 +2217,63 @@ the same source and native or TVDB series identity across actors. A later
 season, global/future or episode decision can prevent inverse execution even
 if the final flags match. Uncertain native outcomes are never submitted again
 after restart or restoration.
+
+### Modes de surveillance des épisodes existants Sonarr
+
+Dans **Appliquer un mode de surveillance Sonarr**, utiliser les identifiants
+Sonarr/TVDB d'une série enregistrée et une source active avec l'autorisation
+de surveillance précise des épisodes. Choisir un mode et une stratégie.
+Les modes concernent seulement les épisodes connus et bornés, pas la politique
+de futures saisons. Tous, fichiers manquants/présents, futurs (date UTC de
+référence et décision explicite pour les épisodes sans date), pilote,
+saison courante (plus haute saison régulière avec une diffusion datée avant
+ou à la référence), dernière saison connue, N saisons récentes, positions
+personnalisées, aucune. Les S00 restent intacts sauf inclusion explicite.
+L'ajout conserve la surveillance existante, le remplacement cible exactement
+les épisodes choisis en retirant d'abord les autres drapeaux éligibles.
+Une série désactivée ne peut pas être activée par ce parcours ; les retraits
+restent possibles. Les changements configurés/effectifs et le nombre total de
+changements sont vérifiés avant confirmation. Au-delà de 100 changements ou
+données non vérifiables, aucune revue exécutable n'est créée.
+
+Le périmètre est celui des épisodes existants. Un remplacement peut nécessiter
+deux commandes natives **non atomiques**. Il n'y a pas de recherche demandée,
+de modification de drapeau global/saison/politique future, ni de suppression
+de fichier ou interruption de téléchargement. Sonarr peut malgré tout
+acquérir ultérieurement un épisode surveillé.
+
+MCP: same independent **`library:read series:monitor`** source-specific consent
+as exact episode monitoring; this mode cannot use a series-policy or
+season-policy grant. No write-capable proxy route. Three additional tools:
+
+- `review_episode_monitoring_mode`: `source`, `seriesId`, `tvdbId`,
+  `strategy` (`additive` or `replacement`), explicit `includeSpecials`,
+  `mode`. For `future` provide `includeUndated`; for `recent-seasons` provide
+  `count` (1–128); for `custom` provide 1–100 unique
+  `{seasonNumber,episodeNumber}` positions. Other modes need only `kind`.
+  Show the full exact changed positions, counts, UTC reference and planned
+  receipt IDs, including the non-atomic nature. No need to confirm an
+  already-configured, blocked or too-large review.
+- `set_episode_monitoring_mode`: unchanged `source`, `reviewId`,
+  `planDigest`, and `confirmedByUser: true`, only after the user explicitly
+  approves those changes. The review is one-use and expires after 120 seconds.
+  The caller must not submit an individual child ID as a confirmation proof.
+  The result distinguishes each step and the final full observation.
+- `cancel_episode_monitoring_mode_review`: unchanged `source`, `reviewId`
+  and `planDigest`, discards only the unconfirmed ephemeral review.
+- Read a child using existing `get_episode_monitoring_receipt` and
+  `reconcile_episode_monitoring_receipt`, with original source and the
+  reviewed `operationId`. An invisible receipt proves neither absence nor
+  failure. If a command is uncertain, reconcile with GET only; never retry a
+  mode or infer permission to execute a stopped second step. After process
+  restart the parent review is gone, while durable child receipts persist.
+
+The journal binds each child to the same decision fence across all three
+Sonarr monitoring ledgers (all actors, native or TVDB identity). Any later
+decision, including a refusal or a change that returned the flags, blocks a
+stale second step. A missing or changed full observation (including airing
+dates), uncertain acknowledgement, expired/revoked access or source change
+stops subsequent commands. This is not a transaction across Sonarr calls.
+Existing per-child history and exact undo remain available under their usual
+conditions; no whole-mode undo is claimed. A new review and explicit
+confirmation may be necessary to restore a partial state.

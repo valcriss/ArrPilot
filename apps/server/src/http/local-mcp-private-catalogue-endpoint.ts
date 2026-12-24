@@ -42,6 +42,18 @@ import {
   episodeMonitoringUndoQuery,
 } from "../application/active-episode-monitoring-execution.js";
 import {
+  episodeModeReviewQuery,
+  episodeModeConfirmQuery,
+} from "../application/active-episode-monitoring-execution.js";
+import {
+  episodeModeReviewOutput,
+  episodeModeExecutionOutput,
+  episodeModeCancelQuery,
+  episodeModeCancelOutput,
+  matchesEpisodeModeReview,
+  matchesEpisodeModeExecution,
+} from "../application/episode-mode-web-contract.js";
+import {
   seriesMonitoringPolicyInspectQuery,
   seriesMonitoringPolicyPrepareQuery,
   seriesMonitoringPolicyConfirmQuery,
@@ -436,6 +448,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readSeriesAdditionReceipt?: PrivateCatalogue["readSeriesAdditionReceipt"];
   reconcileSeriesAdditionReceipt?: PrivateCatalogue["reconcileSeriesAdditionReceipt"];
   inspectEpisodeMonitoring?: PrivateCatalogue["inspectEpisodeMonitoring"];
+  prepareEpisodeMode?: PrivateCatalogue["prepareEpisodeMode"];
+  executeEpisodeMode?: PrivateCatalogue["executeEpisodeMode"];
+  cancelEpisodeMode?: PrivateCatalogue["cancelEpisodeMode"];
   readEpisodeMonitoringHistory?: PrivateCatalogue["readEpisodeMonitoringHistory"];
   prepareEpisodeMonitoringUndo?: PrivateCatalogue["prepareEpisodeMonitoringUndo"];
   executeEpisodeMonitoringUndo?: PrivateCatalogue["executeEpisodeMonitoringUndo"];
@@ -2820,6 +2835,108 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 : unavailable(
                     "Outcome unconfirmed. Read receipt; never retry.",
                   );
+            },
+          );
+        }
+        if (
+          options.prepareEpisodeMode &&
+          options.executeEpisodeMode &&
+          options.cancelEpisodeMode
+        ) {
+          server.registerTool(
+            "review_episode_monitoring_mode",
+            {
+              description:
+                "Review existing Sonarr episodes selected by all, missing-file, existing-file, future (explicit undated choice), pilot, current-season (highest regular season with a known aired episode at the review time), latest-season (highest known season), recent-seasons, custom or none. Choose additive or replacement explicitly, includeSpecials explicitly. At most 100 changed episodes. Show exact before/after changes and child receipt IDs. Replacement is not atomic; removes then adds, stops on uncertainty. Does not change global, season or future policy or trigger search. No write before explicit user confirmation.",
+              inputSchema: episodeModeReviewQuery,
+              outputSchema: episodeModeReviewOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(65000),
+              ]);
+              const r = episodeModeReviewOutput.safeParse(
+                await options.prepareEpisodeMode!(auth, input, signal).catch(
+                  () => null,
+                ),
+              );
+              return r.success &&
+                !signal.aborted &&
+                matchesEpisodeModeReview(r.data, input)
+                ? available(r.data)
+                : unavailable("Mode review unavailable.");
+            },
+          );
+          server.registerTool(
+            "set_episode_monitoring_mode",
+            {
+              description:
+                "ONLY after explicit user confirms the complete reviewed differences, send unchanged source, reviewId and planDigest with confirmedByUser true. The two commands are non-atomic. If uncertain, read each child receipt with get_episode_monitoring_receipt and reconcile if needed. Never retry a group or assume absence of receipt proves failure. Does not search or alter global/season/future flags.",
+              inputSchema: episodeModeConfirmQuery,
+              outputSchema: episodeModeExecutionOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: true,
+                idempotentHint: true,
+                openWorldHint: true,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(120000),
+              ]);
+              const r = episodeModeExecutionOutput.safeParse(
+                await options.executeEpisodeMode!(auth, input, signal).catch(
+                  () => null,
+                ),
+              );
+              return r.success &&
+                !signal.aborted &&
+                matchesEpisodeModeExecution(r.data, input)
+                ? available(r.data)
+                : unavailable(
+                    "Outcome unconfirmed. Read the prior review's child receipts; never retry the group.",
+                  );
+            },
+          );
+          server.registerTool(
+            "cancel_episode_monitoring_mode_review",
+            {
+              description:
+                "Discard an unconfirmed ephemeral mode review. No undo or download cancellation.",
+              inputSchema: episodeModeCancelQuery,
+              outputSchema: episodeModeCancelOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(10000),
+              ]);
+              const r = episodeModeCancelOutput.safeParse(
+                await options.cancelEpisodeMode!(auth, input, signal).catch(
+                  () => null,
+                ),
+              );
+              return r.success &&
+                !signal.aborted &&
+                (r.data.state === "not-submitted" ||
+                  (r.data.source === input.source &&
+                    r.data.reviewId === input.reviewId))
+                ? available(r.data)
+                : unavailable("Review no longer available.");
             },
           );
         }

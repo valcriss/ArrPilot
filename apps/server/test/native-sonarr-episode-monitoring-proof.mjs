@@ -146,6 +146,15 @@ export async function assertNativeSonarrEpisodeMonitoring(
       baseline: removed,
       ...durableFixture,
     });
+    if (durableFixture.modeDatabaseFile)
+      await assertNativeDurableEpisodeMode({
+        api,
+        seriesId,
+        tvdbId,
+        baseline: removed,
+        ...durableFixture,
+        databaseFile: durableFixture.modeDatabaseFile,
+      });
   }
   process.stdout.write(
     "Pinned Sonarr native proof: exact additive and removal episode flags, S00 explicit, unchanged seasons/future/file state.\n",
@@ -164,6 +173,7 @@ async function startNativeEpisodeAdapter({
   apiKey,
   seriesId,
   changedId,
+  sequence,
 }) {
   const writes = [];
   const allowedRead = new Set([
@@ -210,14 +220,22 @@ async function startNativeEpisodeAdapter({
     if (
       !p.success ||
       p.data.episodeIds.length !== 1 ||
-      p.data.episodeIds[0] !== changedId ||
-      writes.length >= 2
+      (sequence
+        ? !sequence[writes.length] ||
+          p.data.episodeIds[0] !== sequence[writes.length].id ||
+          p.data.monitored !== sequence[writes.length].monitored
+        : p.data.episodeIds[0] !== changedId || writes.length >= 2)
     ) {
       res.writeHead(403).end();
       return;
     }
-    writes.push({ id: changedId, monitored: p.data.monitored });
+    const lose = sequence?.[writes.length]?.lost === true;
+    writes.push({ id: p.data.episodeIds[0], monitored: p.data.monitored });
     const result = await api("episode/monitor", "PUT", p.data, 202);
+    if (lose) {
+      res.destroy();
+      return;
+    }
     res
       .writeHead(202, { "Content-Type": "application/json" })
       .end(JSON.stringify(result));
@@ -485,6 +503,279 @@ async function assertNativeDurableEpisodeInverse({
     ]);
     process.stdout.write(
       "Pinned Sonarr durable inverse proof: real TLS exact episode PUT, unchanged selected episode excluded, SQLite reopen, linked audit, explicit inverse, no replay and complete unchanged surrounding evidence.\n",
+    );
+  } finally {
+    token.fill(0);
+    await lease?.release();
+    await adapter.close();
+  }
+}
+async function assertNativeDurableEpisodeMode({
+  api,
+  apiKey,
+  databaseFile,
+  key,
+  cert,
+  ca,
+  seriesId,
+  tvdbId,
+  baseline,
+}) {
+  assert.ok(databaseFile, "Fresh migrated SQLite fixture required");
+  const changed = baseline.episodes.find(
+    (e) => e.seasonNumber === 1 && !e.monitored,
+  );
+  const already = baseline.episodes.find(
+    (e) => e.seasonNumber === 2 && e.monitored,
+  );
+  assert.ok(changed && already);
+  const adapter = await startNativeEpisodeAdapter({
+    api,
+    key,
+    cert,
+    apiKey,
+    seriesId,
+    sequence: [
+      { id: already.id, monitored: false },
+      { id: changed.id, monitored: true },
+      { id: changed.id, monitored: false, lost: true },
+      { id: already.id, monitored: true },
+    ],
+  });
+  const actor = "native-episode-mode-owner",
+    token = randomBytes(32),
+    activationId = randomUUID();
+  const envelope = createSecretEnvelope(
+    "fixture",
+    new Map([["fixture", randomBytes(32)]]),
+  );
+  let lease;
+  try {
+    await enableDatabaseWal(databaseFile);
+    const db = new DatabaseSync(databaseFile);
+    try {
+      db.exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON");
+      db.prepare(
+        "INSERT INTO arr_instances(id,kind,name,is_enabled) VALUES(?,'sonarr','Fixture monitor',1)",
+      ).run(sourceId);
+      db.prepare(
+        "INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)",
+      ).run(
+        sourceId,
+        adapter.baseUrl,
+        envelope.seal(Buffer.from(apiKey), {
+          purpose: "arr-api-key",
+          ownerId: "arrpilot-instance",
+          recordId: sourceId,
+        }),
+        address,
+        "4.0.20.3014",
+        Date.now(),
+        activationId,
+      );
+      db.prepare(
+        "INSERT INTO user_accounts(id,email_normalized,is_active,role_key,created_at) VALUES(?,?,1,'administrator',CURRENT_TIMESTAMP)",
+      ).run(actor, "episode-monitor@example.invalid");
+      db.prepare("INSERT INTO totp_factors VALUES(?,?,?,1,2,0)").run(
+        actor + "-factor",
+        actor,
+        envelope.seal(randomBytes(20), {
+          purpose: "totp",
+          ownerId: actor,
+          recordId: actor + "-factor",
+        }),
+      );
+      const now = Date.now();
+      db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
+        actor + "-session",
+        actor,
+        token,
+        now - 2000,
+        now - 1000,
+        now + 600000,
+      );
+      db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')").run(
+        actor,
+        sourceId,
+      );
+    } finally {
+      db.close();
+    }
+    lease = await acquireStartupDatabase(databaseFile);
+    assert.equal(lease.status, "verified");
+    const access = await lease.runArrEpisodeMonitoringLedger(
+      actor,
+      "access",
+      { source: sourceId },
+      token,
+    );
+    assert.equal(access.state, "access");
+    const grant = await lease.runArrEpisodeMonitoringLedger(
+      actor,
+      "grant",
+      {
+        source: sourceId,
+        activationId: access.activationId,
+        revision: access.revision,
+        expectedEpoch: access.writeEpoch,
+      },
+      token,
+    );
+    assert.equal(grant.state, "granted");
+    const approval = parsePrivateArrApproval({
+      version: 1,
+      sources: [
+        {
+          draftId: sourceId,
+          baseUrl: adapter.baseUrl,
+          address,
+          keySha256: createHash("sha256").update(apiKey).digest("hex"),
+        },
+      ],
+    });
+    const makeExecution = () =>
+      createActiveEpisodeMonitoringExecution({
+        store: lease,
+        approval,
+        openEnvelope: envelope.open,
+        connect: createLocalVerifiedArrChannel(ca),
+        monitorConnect: createLocalVerifiedEpisodeMonitoringChannel(ca),
+        nativeQualified: () => true,
+      });
+    let exec = makeExecution();
+    const cap = {
+      actor,
+      scope: "native-episode-mode-proof",
+      channel: "web",
+      sessionDigest: token,
+      permission: {
+        signal: globalThis.AbortSignal.timeout(240000),
+        stillSignedIn: async () => true,
+      },
+    };
+    const exact = { source: sourceId, seriesId, tvdbId };
+    const position = (e) => ({
+      seasonNumber: e.seasonNumber,
+      episodeNumber: e.episodeNumber,
+    });
+    const query = (e, strategy = "replacement") => ({
+      ...exact,
+      strategy,
+      includeSpecials: false,
+      mode: { kind: "custom", positions: [position(e)] },
+    });
+    const confirm = (r) => ({
+      source: sourceId,
+      reviewId: r.reviewId,
+      planDigest: r.planDigest,
+      confirmedByUser: true,
+    });
+    const first = await exec.prepareMode(cap, query(changed));
+    assert.equal(first.state, "episode-mode-review", JSON.stringify(first));
+    assert.deepEqual(
+      first.changes.map((e) => [e.seasonNumber, e.before, e.after]),
+      [
+        [2, true, false],
+        [1, false, true],
+      ],
+    );
+    assert.equal(first.summary.untouchedSpecials, 1);
+    assert.deepEqual(adapter.writes(), []);
+    assert.deepEqual(
+      await exec.execute(cap, {
+        source: sourceId,
+        proof: first.steps[0].operationId,
+      }),
+      { state: "not-submitted" },
+    );
+    const result = await exec.executeMode(cap, confirm(first));
+    assert.equal(result.finalObservation, "matched", JSON.stringify(result));
+    assert.deepEqual(
+      result.steps.map((e) => e.outcome),
+      ["change-observed", "change-observed"],
+    );
+    assert.equal(adapter.writes().length, 2);
+    const second = await exec.prepareMode(cap, query(already));
+    assert.equal(second.state, "episode-mode-review");
+    const lost = await exec.executeMode(cap, confirm(second));
+    assert.equal(lost.state, "mode-execution");
+    assert.deepEqual(
+      lost.steps.map((e) => e.outcome),
+      ["needs-reconciliation", "not-attempted"],
+    );
+    assert.equal(adapter.writes().length, 3);
+    await lease.release();
+    lease = await acquireStartupDatabase(databaseFile);
+    assert.equal(lease.status, "verified");
+    exec = makeExecution();
+    assert.deepEqual(await exec.executeMode(cap, confirm(second)), {
+      state: "not-submitted",
+    });
+    const q = { source: sourceId, operationId: second.steps[0].operationId };
+    assert.equal(
+      (await exec.readReceipt(cap, q)).receipt.state,
+      "outcome-unknown",
+    );
+    assert.equal(
+      (await exec.reconcileReceipt(cap, q)).receipt.state,
+      "change-observed",
+    );
+    assert.deepEqual(
+      await exec.readReceipt(cap, {
+        source: sourceId,
+        operationId: second.steps[1].operationId,
+      }),
+      { state: "not-submitted" },
+    );
+    assert.equal(
+      adapter.writes().length,
+      3,
+      "No retry or tail after reopening SQLite",
+    );
+    const repair = await exec.prepareMode(cap, query(already, "additive"));
+    assert.equal(repair.state, "episode-mode-review");
+    assert.deepEqual(
+      repair.steps.map((e) => e.operation),
+      ["add-only"],
+    );
+    assert.equal(
+      (await exec.executeMode(cap, confirm(repair))).finalObservation,
+      "matched",
+    );
+    assert.deepEqual(adapter.writes(), [
+      { id: already.id, monitored: false },
+      { id: changed.id, monitored: true },
+      { id: changed.id, monitored: false },
+      { id: already.id, monitored: true },
+    ]);
+    const final = projectEpisodeMonitoringEvidence(
+      binding,
+      await api("series/" + seriesId),
+      await api("episode?seriesId=" + seriesId),
+    );
+    assert.deepEqual(
+      final,
+      baseline,
+      "Mode review preserves every unrelated context field, S00 and future flags",
+    );
+    const auditDb = new DatabaseSync(databaseFile, { readOnly: true });
+    try {
+      const steps = auditDb
+        .prepare(
+          "SELECT review_id,step,prior_intent_id FROM arr_episode_mode_steps ORDER BY rowid",
+        )
+        .all();
+      assert.equal(steps.length, 4);
+      assert.equal(steps[0].review_id, first.reviewId);
+      assert.equal(steps[1].step, 2);
+      assert.equal(steps[1].prior_intent_id, first.steps[0].operationId);
+      assert.equal(steps[2].review_id, second.reviewId);
+      assert.equal(steps[3].review_id, repair.reviewId);
+    } finally {
+      auditDb.close();
+    }
+    process.stdout.write(
+      "Pinned Sonarr durable mode proof: real TLS exact sequential remove/add, independent full UTC observation, lost first response stops tail, SQLite reopen, GET-only reconciliation, fresh confirmed repair restores baseline, S00 preserved; no replay or search.\n",
     );
   } finally {
     token.fill(0);

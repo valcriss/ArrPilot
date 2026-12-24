@@ -58,6 +58,7 @@ async function verifyWebConsentAndCatalogue(
   episodeMonitoringUndo = false,
   movieMonitoringBatch = false,
   episodeMonitoringBatch = false,
+  episodeMonitoringMode = false,
 ) {
   const f = await localPreviewFixture(t);
   const s = await startArrHttpsDraftFixture("sonarr", {
@@ -70,6 +71,7 @@ async function verifyWebConsentAndCatalogue(
     episodeMonitoringResponseLost,
     episodeMonitoringUndo,
     episodeMonitoringBatch,
+    episodeMonitoringMode,
   });
   t.after(s.close);
   const r = await startArrHttpsDraftFixture("radarr", {
@@ -477,7 +479,11 @@ async function verifyWebConsentAndCatalogue(
     async runArrEpisodeMonitoringLedger(owner, action, raw, session) {
       if (owner !== f.adminId || session?.byteLength !== 32)
         return { state: "denied" };
-      if (episodeMonitoringBatch) {
+      if (action === "mode-fence")
+        return episodeMonitoringMode && granted
+          ? { state: "mode-fence", digest: "e".repeat(64) }
+          : { state: "denied" };
+      if (episodeMonitoringBatch || episodeMonitoringMode) {
         const id =
           raw.operationId ??
           raw.intent?.operationId ??
@@ -1214,6 +1220,13 @@ async function verifyWebConsentAndCatalogue(
           ? {
               inspectEpisodeMonitoring:
                 catalogue.readPage.inspectEpisodeMonitoring,
+              ...(episodeMonitoringMode
+                ? {
+                    prepareEpisodeMode: catalogue.readPage.prepareEpisodeMode,
+                    executeEpisodeMode: catalogue.readPage.executeEpisodeMode,
+                    cancelEpisodeMode: catalogue.readPage.cancelEpisodeMode,
+                  }
+                : {}),
               ...(episodeMonitoringBatch
                 ? {
                     prepareEpisodeMonitoringBatch:
@@ -2040,6 +2053,164 @@ async function verifyWebConsentAndCatalogue(
         "review_movie_addition",
       ])
         assert.ok(!names.includes(name), name);
+      if (episodeMonitoringMode) {
+        for (const name of [
+          "review_episode_monitoring_mode",
+          "set_episode_monitoring_mode",
+          "cancel_episode_monitoring_mode_review",
+        ])
+          assert.ok(names.includes(name), name);
+        const query = {
+          source: sonarr,
+          seriesId: 21,
+          tvdbId: 401,
+          strategy: "replacement",
+          includeSpecials: false,
+          mode: { kind: "missing-file" },
+        };
+        const review = (
+          await sdk.callTool({
+            name: "review_episode_monitoring_mode",
+            arguments: query,
+          })
+        ).structuredContent;
+        assert.equal(review.state, "episode-mode-review");
+        assert.deepEqual(
+          review.steps.map((x) => [x.operation, x.count]),
+          [
+            ["remove-only", 1],
+            ["add-only", 1],
+          ],
+        );
+        assert.deepEqual(
+          review.changes.map((x) => [
+            x.seasonNumber,
+            x.episodeNumber,
+            x.before,
+            x.after,
+          ]),
+          [
+            [1, 1, true, false],
+            [1, 2, false, true],
+          ],
+        );
+        assert.equal(
+          review.changes.some((x) => "id" in x),
+          false,
+        );
+        assert.equal("decisionFence" in review, false);
+        const args = {
+          source: sonarr,
+          reviewId: review.reviewId,
+          planDigest: review.planDigest,
+        };
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: "set_episode_monitoring_mode",
+              arguments: args,
+            })
+          ).isError,
+          true,
+        );
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: "set_episode_monitoring",
+              arguments: { source: sonarr, proof: review.steps[0].operationId },
+            })
+          ).structuredContent.state,
+          "not-submitted",
+        );
+        assert.equal(s.countEpisodeMonitoringPuts(), 0);
+        const result = (
+          await sdk.callTool({
+            name: "set_episode_monitoring_mode",
+            arguments: { ...args, confirmedByUser: true },
+          })
+        ).structuredContent;
+        assert.equal(result.state, "mode-execution");
+        assert.equal(
+          result.finalObservation,
+          episodeMonitoringResponseLost ? "not-complete" : "matched",
+        );
+        assert.deepEqual(
+          result.steps.map((x) => x.outcome),
+          episodeMonitoringResponseLost
+            ? ["needs-reconciliation", "not-attempted"]
+            : ["change-observed", "change-observed"],
+        );
+        assert.equal(
+          s.countEpisodeMonitoringPuts(),
+          episodeMonitoringResponseLost ? 1 : 2,
+        );
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: "set_episode_monitoring_mode",
+              arguments: { ...args, confirmedByUser: true },
+            })
+          ).structuredContent.state,
+          "not-submitted",
+        );
+        const receiptQuery = {
+          source: sonarr,
+          operationId: review.steps[0].operationId,
+        };
+        const receipt = (
+          await sdk.callTool({
+            name: "get_episode_monitoring_receipt",
+            arguments: receiptQuery,
+          })
+        ).structuredContent.receipt;
+        assert.equal(
+          receipt.state,
+          episodeMonitoringResponseLost ? "outcome-unknown" : "change-observed",
+        );
+        if (episodeMonitoringResponseLost) {
+          const recovered = (
+            await sdk.callTool({
+              name: "reconcile_episode_monitoring_receipt",
+              arguments: receiptQuery,
+            })
+          ).structuredContent;
+          assert.equal(recovered.receipt.state, "change-observed");
+          assert.equal(
+            (
+              await sdk.callTool({
+                name: "get_episode_monitoring_receipt",
+                arguments: {
+                  source: sonarr,
+                  operationId: review.steps[1].operationId,
+                },
+              })
+            ).isError,
+            true,
+          );
+        }
+        assert.equal(
+          s.countEpisodeMonitoringPuts(),
+          episodeMonitoringResponseLost ? 1 : 2,
+        );
+        assert.deepEqual(
+          s.episodeMonitoringSnapshot().map((x) => [x.id, x.monitored]),
+          [
+            [33, false],
+            [34, false],
+            [35, !episodeMonitoringResponseLost],
+          ],
+        );
+        assert.equal(r.countReads().received, 0);
+        granted = false;
+        await assert.rejects(
+          sdk.callTool({
+            name: "get_episode_monitoring_receipt",
+            arguments: receiptQuery,
+          }),
+          /401|unauthorized|invalid token/iu,
+        );
+        return;
+      }
       if (episodeMonitoringBatch) {
         for (const name of [
           "review_episode_monitoring_batch",
@@ -3783,6 +3954,36 @@ test("actual SDK grouped Radarr movie monitoring stops ambiguous child and recov
     false,
     true,
   ));
+
+for (const lost of [false, true])
+  test(
+    "actual SDK Sonarr mode replacement with " +
+      (lost
+        ? "lost first response, GET-only recovery"
+        : "two exact observed steps"),
+    (t) =>
+      verifyWebConsentAndCatalogue(
+        t,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        lost,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+      ),
+  );
 
 test("actual SDK grouped Sonarr episode monitoring preserves exact scope and recovers stopped tail", (t) =>
   verifyWebConsentAndCatalogue(
