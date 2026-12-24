@@ -354,8 +354,20 @@ function summary(db, row) {
       "SELECT phase,child_id,state,reason,claimed_at_ms,finished_at_ms FROM arr_monitoring_automation_runs WHERE rule_id=? ORDER BY claimed_at_ms DESC,id DESC LIMIT 21",
     )
     .all(rule.ruleId);
+  const predecessor = db
+    .prepare(
+      "SELECT old_rule_id FROM arr_monitoring_automation_revisions WHERE new_rule_id=?",
+    )
+    .get(row.id);
+  const successor = db
+    .prepare(
+      "SELECT new_rule_id FROM arr_monitoring_automation_revisions WHERE old_rule_id=?",
+    )
+    .get(row.id);
   return {
     state: "rule-recorded",
+    ...(predecessor ? { supersedes: predecessor.old_rule_id } : {}),
+    ...(successor ? { supersededBy: successor.new_rule_id } : {}),
     runs: runs.slice(0, 20).map((x) => ({
       phase: x.phase,
       operationId: x.child_id,
@@ -381,6 +393,169 @@ function summary(db, row) {
     updatedAtMs: row.updated_at_ms,
   };
 }
+function insertConfirmedRule(db, actor, rule, now) {
+  const native =
+    rule.target.kind === "radarr-movie"
+      ? rule.target.nativeMovieId
+      : rule.target.seriesId;
+  const external =
+    rule.target.kind === "radarr-movie"
+      ? rule.target.tmdbId
+      : rule.target.tvdbId;
+  db.prepare(
+    `INSERT INTO arr_monitoring_automation_rules
+      (id,creator_id,instance_id,activation_id,write_epoch,revision,target_kind,native_id,external_id,review_digest,rule_json,approved_at_ms,start_at_ms,updated_at_ms,status,reason,next_check_ms)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'scheduled','confirmed',?)`,
+  ).run(
+    rule.ruleId,
+    actor,
+    rule.source,
+    rule.activationId,
+    rule.writeEpoch,
+    rule.revision,
+    rule.target.kind,
+    native,
+    external,
+    rule.reviewDigest,
+    JSON.stringify(rule),
+    now,
+    rule.startAtMs,
+    now,
+    rule.startAtMs,
+  );
+}
+
+const revisionRef = (raw) =>
+  strict(raw, ["ruleId", "updatedAtMs", "status"]) &&
+  valid(raw.ruleId, uuid) &&
+  time(raw.updatedAtMs) &&
+  ["scheduled", "suspended"].includes(raw.status);
+function eligiblePredecessor(db, actor, expected, now) {
+  const row = db
+    .prepare(
+      "SELECT * FROM arr_monitoring_automation_rules WHERE id=? AND creator_id=?",
+    )
+    .get(expected.ruleId, actor);
+  if (
+    !row ||
+    row.status !== expected.status ||
+    row.updated_at_ms !== expected.updatedAtMs ||
+    now < row.updated_at_ms ||
+    (row.status === "scheduled"
+      ? row.start_at_ms <= now
+      : row.reason !== "operator-pause") ||
+    db
+      .prepare(
+        "SELECT 1 FROM arr_monitoring_automation_runs WHERE rule_id=? LIMIT 1",
+      )
+      .get(row.id)
+  )
+    return null;
+  let previous;
+  try {
+    previous = parseReviewed(JSON.parse(row.rule_json));
+  } catch {
+    return null;
+  }
+  if (
+    !previous ||
+    previous.ruleId !== row.id ||
+    previous.creatorId !== actor ||
+    previous.reviewDigest !== row.review_digest ||
+    previous.source !== row.instance_id ||
+    previous.activationId !== row.activation_id ||
+    previous.writeEpoch !== row.write_epoch ||
+    previous.revision !== row.revision ||
+    previous.startAtMs !== row.start_at_ms ||
+    previous.target.kind !== row.target_kind ||
+    (previous.target.kind === "radarr-movie"
+      ? previous.target.nativeMovieId !== row.native_id ||
+        previous.target.tmdbId !== row.external_id
+      : previous.target.seriesId !== row.native_id ||
+        previous.target.tvdbId !== row.external_id)
+  )
+    return null;
+  return { row, previous };
+}
+/** A revision can replace only an untouched schedule. The old rule, new
+ * immutable proposal and durable link commit atomically; any worker attempt
+ * (including a deferred check) blocks replacement. No native command is
+ * admitted by this transaction and no started monitoring is restored. */
+export function replaceConfirmedMonitoringRuleUnderLease(
+  file,
+  actor,
+  raw,
+  token,
+) {
+  if (
+    !currentSession(actor, token) ||
+    !strict(raw, ["rule", "previous", "confirmedByUser"]) ||
+    raw.confirmedByUser !== true ||
+    !revisionRef(raw.previous)
+  )
+    return denied;
+  const rule = parseReviewed(raw.rule);
+  if (!rule || rule.creatorId !== actor || rule.ruleId === raw.previous.ruleId)
+    return denied;
+  const captured = new Uint8Array(token);
+  try {
+    return withArrConnectionWrite(file, (db) => {
+      const now = Date.now();
+      if (
+        now < rule.reviewedAtMs ||
+        now - rule.reviewedAtMs > 120000 ||
+        (rule.finalPolicy.kind === "at" && rule.finalPolicy.atMs <= now) ||
+        !signedInAdministrator(db, actor, captured, now) ||
+        !currentBinding(db, actor, rule) ||
+        decisionFence(db, rule) !== rule.decisionFence
+      )
+        return denied;
+      const predecessor = eligiblePredecessor(db, actor, raw.previous, now);
+      if (!predecessor) return { state: "conflict" };
+      const previous = predecessor.previous;
+      if (
+        previous.source !== rule.source ||
+        previous.activationId !== rule.activationId ||
+        previous.writeEpoch !== rule.writeEpoch ||
+        previous.revision !== rule.revision ||
+        JSON.stringify(previous.target) !== JSON.stringify(rule.target) ||
+        db
+          .prepare("SELECT 1 FROM arr_monitoring_automation_rules WHERE id=?")
+          .get(rule.ruleId)
+      )
+        return { state: "conflict" };
+      const changed = db
+        .prepare(
+          "UPDATE arr_monitoring_automation_rules SET status='cancelled',reason='operator',next_check_ms=NULL,updated_at_ms=? WHERE id=? AND creator_id=? AND status=? AND updated_at_ms=? AND NOT EXISTS(SELECT 1 FROM arr_monitoring_automation_runs WHERE rule_id=?)",
+        )
+        .run(
+          now,
+          previous.ruleId,
+          actor,
+          raw.previous.status,
+          raw.previous.updatedAtMs,
+          previous.ruleId,
+        );
+      if (changed.changes !== 1) return { state: "conflict" };
+      insertConfirmedRule(db, actor, rule, now);
+      db.prepare(
+        "INSERT INTO arr_monitoring_automation_revisions(old_rule_id,new_rule_id,revised_at_ms) VALUES(?,?,?)",
+      ).run(previous.ruleId, rule.ruleId, now);
+      const result = summary(
+        db,
+        db
+          .prepare("SELECT * FROM arr_monitoring_automation_rules WHERE id=?")
+          .get(rule.ruleId),
+      );
+      if (result.state !== "rule-recorded")
+        throw Error("MONITORING_RULE_REVISION_RECEIPT");
+      return result;
+    });
+  } finally {
+    captured.fill(0);
+  }
+}
+
 /** Internal confirmed registration only. No Web/MCP route or scheduler
  * worker calls this seam yet. Durable review is not an execution claim.
  * Current authorization and the ledger-wide fence are rechecked atomically
@@ -428,27 +603,7 @@ export function registerConfirmedMonitoringRuleUnderLease(
           .get(rule.ruleId, rule.source, rule.target.kind, native, external)
       )
         return { state: "conflict" };
-      db.prepare(
-        `INSERT INTO arr_monitoring_automation_rules
-      (id,creator_id,instance_id,activation_id,write_epoch,revision,target_kind,native_id,external_id,review_digest,rule_json,approved_at_ms,start_at_ms,updated_at_ms,status,reason,next_check_ms)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'scheduled','confirmed',?)`,
-      ).run(
-        rule.ruleId,
-        actor,
-        rule.source,
-        rule.activationId,
-        rule.writeEpoch,
-        rule.revision,
-        rule.target.kind,
-        native,
-        external,
-        rule.reviewDigest,
-        JSON.stringify(rule),
-        now,
-        rule.startAtMs,
-        now,
-        rule.startAtMs,
-      );
+      insertConfirmedRule(db, actor, rule, now);
       return summary(
         db,
         db
@@ -614,6 +769,21 @@ export function captureMonitoringAutomationRequest(actor, action, raw, token) {
       return null;
     const r = parseReviewed(raw.rule);
     value = r ? Object.freeze({ rule: r, confirmedByUser: true }) : null;
+  } else if (action === "replace") {
+    if (
+      !strict(raw, ["rule", "previous", "confirmedByUser"]) ||
+      raw.confirmedByUser !== true ||
+      !revisionRef(raw.previous)
+    )
+      return null;
+    const r = parseReviewed(raw.rule);
+    value = r
+      ? Object.freeze({
+          rule: r,
+          previous: Object.freeze({ ...raw.previous }),
+          confirmedByUser: true,
+        })
+      : null;
   } else if (action === "read" || action === "cancel" || action === "pause") {
     value =
       strict(raw, ["ruleId"]) && valid(raw.ruleId, uuid)
@@ -649,6 +819,8 @@ export function runMonitoringAutomationUnderLease(file, request) {
     );
   if (action === "register")
     return registerConfirmedMonitoringRuleUnderLease(file, actor, value, token);
+  if (action === "replace")
+    return replaceConfirmedMonitoringRuleUnderLease(file, actor, value, token);
   if (action === "read")
     return readMonitoringAutomationRuleUnderLease(
       file,

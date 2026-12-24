@@ -35,6 +35,7 @@ export const monitoringRulePrepareQuery = z.strictObject({
   startAtMs: monitoringRuleDraft.shape.startAtMs,
   desiredMonitored: z.boolean(),
   finalPolicy: monitoringRuleDraft.shape.finalPolicy,
+  replacesRuleId: z.uuidv4().optional(),
 });
 const targetKind = z.enum(["radarr-movie", "sonarr-series"]);
 const proofQuery = z.strictObject({
@@ -43,12 +44,14 @@ const proofQuery = z.strictObject({
   confirmedByUser: z.literal(true),
   targetKind: targetKind.optional(),
   ruleId: z.uuidv4().optional(),
+  replacesRuleId: z.uuidv4().optional(),
 });
 const discardQuery = z.strictObject({
   source,
   proof: z.uuidv4(),
   targetKind: targetKind.optional(),
   ruleId: z.uuidv4().optional(),
+  replacesRuleId: z.uuidv4().optional(),
 });
 export const monitoringRuleConfirmQuery = proofQuery.extend({
   targetKind,
@@ -104,6 +107,14 @@ export function createActiveMonitoringRuleReview({
 }) {
   type Cap = MovieMonitoringCapability;
   type Query = z.infer<typeof monitoringRulePrepareQuery>;
+  type Revision = {
+    ruleId: string;
+    updatedAtMs: number;
+    status: "scheduled" | "suspended";
+    startAtMs: number;
+    desiredMonitored: boolean;
+    finalPolicy: Query["finalPolicy"];
+  };
   type Review = {
     actor: string;
     scope: string;
@@ -111,6 +122,7 @@ export function createActiveMonitoringRuleReview({
     stamp: string;
     rule: ReviewedMonitoringRule;
     qualityTarget: RuleCutoffTargetSummary | null;
+    replaces: Revision | null;
     expires: number;
   };
   const prepared = new Map<string, Review>();
@@ -135,6 +147,7 @@ export function createActiveMonitoringRuleReview({
       source: string;
       targetKind?: string | undefined;
       ruleId?: string | undefined;
+      replacesRuleId?: string | undefined;
     },
   ) =>
     r.actor === cap.actor &&
@@ -143,6 +156,7 @@ export function createActiveMonitoringRuleReview({
     r.rule.source === q.source &&
     (!q.targetKind || r.rule.target.kind === q.targetKind) &&
     (!q.ruleId || r.rule.ruleId === q.ruleId) &&
+    r.replaces?.ruleId === q.replacesRuleId &&
     r.stamp === stamp(cap.sessionDigest);
 
   async function observe<T>(
@@ -301,10 +315,57 @@ export function createActiveMonitoringRuleReview({
       keyDigest.fill(0);
     }
   }
+
+  async function revision(
+    cap: Cap,
+    q: Query,
+    oldId: string,
+  ): Promise<Revision | null> {
+    const previous = await existing(
+      cap,
+      {
+        source: q.source,
+        targetKind: q.target.kind,
+        ruleId: oldId,
+      },
+      "read",
+    );
+    if (
+      previous.state !== "rule-recorded" ||
+      previous.supersededBy ||
+      previous.runsTruncated ||
+      previous.runs.length ||
+      JSON.stringify(previous.target) !== JSON.stringify(q.target) ||
+      (previous.status === "scheduled"
+        ? previous.startAtMs <= now()
+        : previous.status !== "suspended" ||
+          previous.reason !== "operator-pause")
+    )
+      return null;
+    if (previous.status !== "scheduled" && previous.status !== "suspended")
+      return null;
+    const finalPolicy = monitoringRuleDraft.shape.finalPolicy.safeParse(
+      previous.finalPolicy,
+    );
+    if (!finalPolicy.success) return null;
+    return {
+      ruleId: previous.ruleId,
+      updatedAtMs: previous.updatedAtMs,
+      status: previous.status,
+      startAtMs: previous.startAtMs,
+      desiredMonitored: previous.desiredMonitored,
+      finalPolicy: finalPolicy.data,
+    };
+  }
+
   async function prepare(cap: Cap, raw: unknown) {
     sweep();
     const q = monitoringRulePrepareQuery.safeParse(raw);
     if (!q.success) return denied;
+    const replaces = q.data.replacesRuleId
+      ? await revision(cap, q.data, q.data.replacesRuleId)
+      : null;
+    if (q.data.replacesRuleId && !replaces) return stale;
     const reviewedAt = now();
     return observe(
       cap,
@@ -328,6 +389,7 @@ export function createActiveMonitoringRuleReview({
           stamp: stamp(cap.sessionDigest),
           rule,
           qualityTarget,
+          replaces,
           expires: monotonic() + ttl,
         });
         return {
@@ -341,6 +403,7 @@ export function createActiveMonitoringRuleReview({
           after: rule.desiredMonitored,
           finalPolicy: rule.finalPolicy,
           ...(qualityTarget ? { qualityTarget } : {}),
+          ...(replaces ? { replaces } : {}),
           expiresInMs: ttl,
           explicitConfirmationRequired: true as const,
           searchRequested: false as const,
@@ -387,6 +450,19 @@ export function createActiveMonitoringRuleReview({
           !(await eligible(cap))
         )
           return stale;
+        if (review.replaces) {
+          const { ruleId, updatedAtMs, status } = review.replaces;
+          return store.runMonitoringAutomation(
+            cap.actor,
+            "replace",
+            {
+              rule: fresh,
+              previous: { ruleId, updatedAtMs, status },
+              confirmedByUser: true,
+            },
+            token,
+          );
+        }
         return store.runMonitoringAutomation(
           cap.actor,
           "register",

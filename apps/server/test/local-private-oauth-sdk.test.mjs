@@ -740,6 +740,7 @@ async function verifyWebConsentAndCatalogue(
   const priorMovieMonitoring = [];
   const groupLedger = new Map();
   let savedRule = null;
+  const replacedRules = [];
   const movieMonitorStore = {
     async runMonitoringAutomation(owner, action, raw, session) {
       if (
@@ -753,11 +754,30 @@ async function verifyWebConsentAndCatalogue(
         return raw.source === radarr && raw.target.kind === "radarr-movie"
           ? { state: "review-authorized", decisionFence: "e".repeat(64) }
           : { state: "not-authorized" };
-      if (action === "register") {
+      if (action === "register" || action === "replace") {
         const r = parseReviewedMonitoringRule(raw.rule);
-        if (!r || raw.confirmedByUser !== true || savedRule)
+        const old = action === "replace" ? savedRule : null;
+        if (
+          !r ||
+          raw.confirmedByUser !== true ||
+          (action === "register"
+            ? savedRule
+            : !old ||
+              raw.previous.ruleId !== old.ruleId ||
+              raw.previous.status !== old.status ||
+              raw.previous.updatedAtMs !== old.updatedAtMs)
+        )
           return { state: "conflict" };
+        if (old)
+          replacedRules.push({
+            ...old,
+            status: "cancelled",
+            reason: "operator",
+            nextCheckMs: null,
+            supersededBy: r.ruleId,
+          });
         savedRule = {
+          ...(old ? { supersedes: old.ruleId } : {}),
           state: "rule-recorded",
           ruleId: r.ruleId,
           source: r.source,
@@ -782,11 +802,15 @@ async function verifyWebConsentAndCatalogue(
           state: "rule-list",
           source: radarr,
           targetKind: "radarr-movie",
-          entries: savedRule ? [savedRule] : [],
+          entries: savedRule ? [savedRule, ...replacedRules] : [],
           next: null,
         };
-      if (action === "read" && savedRule?.ruleId === raw.ruleId)
-        return savedRule;
+      if (action === "read")
+        return (
+          [savedRule, ...replacedRules].find(
+            (r) => r?.ruleId === raw.ruleId,
+          ) ?? { state: "not-authorized" }
+        );
       if (action === "pause" && savedRule?.ruleId === raw.ruleId) {
         savedRule = {
           ...savedRule,
@@ -1828,13 +1852,48 @@ async function verifyWebConsentAndCatalogue(
         ).structuredContent;
         assert.equal(listed.entries.length, 1);
         assert.equal(listed.entries[0].ruleId, recorded.ruleId);
+        const revisedQuery = {
+          ...q,
+          startAtMs: q.startAtMs + 60000,
+          replacesRuleId: recorded.ruleId,
+        };
+        const replacement = (
+          await call({ action: "prepare", query: revisedQuery })
+        ).structuredContent;
+        assert.equal(replacement.state, "monitoring-rule-preview");
+        assert.equal(replacement.replaces.ruleId, recorded.ruleId);
+        assert.equal(savedRule.ruleId, recorded.ruleId);
+        const revisionConfirmation = {
+          ...confirm,
+          ruleId: replacement.ruleId,
+          proof: replacement.proof,
+          replacesRuleId: recorded.ruleId,
+        };
+        const missing = (
+          await call({
+            action: "confirm",
+            query: {
+              ...confirm,
+              ruleId: replacement.ruleId,
+              proof: replacement.proof,
+            },
+          })
+        ).structuredContent;
+        assert.equal(missing.state, "stale-review");
+        const revised = (
+          await call({ action: "confirm", query: revisionConfirmation })
+        ).structuredContent;
+        assert.equal(revised.state, "rule-recorded");
+        assert.equal(revised.supersedes, recorded.ruleId);
+        assert.equal(replacedRules[0].supersededBy, revised.ruleId);
+        assert.equal(r.countMovieMonitoringPuts(), 0);
         const paused = (
           await call({
             action: "pause",
             query: {
               source: radarr,
               targetKind: "radarr-movie",
-              ruleId: recorded.ruleId,
+              ruleId: revised.ruleId,
               confirmedByUser: true,
             },
           })

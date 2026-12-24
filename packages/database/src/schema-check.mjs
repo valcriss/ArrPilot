@@ -314,7 +314,8 @@ export function assertDatabaseSchema(databasePath) {
     requireSchema(
       table.get("arr_monitoring_automation_rules") &&
         table.get("arr_monitoring_automation_events") &&
-        table.get("arr_monitoring_automation_runs"),
+        table.get("arr_monitoring_automation_runs") &&
+        table.get("arr_monitoring_automation_revisions"),
       "DATABASE_SCHEMA_LAYOUT",
     );
     db.prepare(
@@ -326,7 +327,13 @@ export function assertDatabaseSchema(databasePath) {
     db.prepare(
       "SELECT id,rule_id,phase,claim_digest,claimed_at_ms,expires_at_ms,finished_at_ms,state,reason,child_id FROM arr_monitoring_automation_runs LIMIT 0",
     );
+    db.prepare(
+      "SELECT old_rule_id,new_rule_id,revised_at_ms FROM arr_monitoring_automation_revisions LIMIT 0",
+    );
     for (const name of [
+      "arr_monitoring_automation_revision_insert_guard",
+      "arr_monitoring_automation_revision_no_update",
+      "arr_monitoring_automation_revision_no_delete",
       "arr_monitoring_automation_run_insert_guard",
       "arr_monitoring_automation_run_immutable_guard",
       "arr_monitoring_automation_run_child_guard",

@@ -33,10 +33,13 @@ for (const kind of ["radarr", "sonarr"])
           const id = "arr-00000000-0000-0000-0000-000000000001",
             ruleId = "11111111-2222-4333-8444-555555555555",
             proof = "66666666-7777-4888-8999-aaaaaaaaaaaa",
+            revisedId = "22222222-3333-4444-8555-666666666666",
+            revisedProof = "77777777-8888-4999-aaaa-bbbbbbbbbbbb",
             targetKind = kind === "radarr" ? "radarr-movie" : "sonarr-series";
           let recorded = null,
             prepared = null,
-            confirmed = 0;
+            confirmed = 0,
+            predecessor = null;
           await page.route("**/api/v1/demo/instance-drafts", async (route) => {
             const response = await route.fetch(),
               body = await response.json();
@@ -79,7 +82,9 @@ for (const kind of ["radarr", "sonarr"])
                     state: "rule-list",
                     source: id,
                     targetKind,
-                    entries: recorded ? [recorded] : [],
+                    entries: recorded
+                      ? [recorded, ...(predecessor ? [predecessor] : [])]
+                      : [],
                     next: null,
                     automationAvailable: true,
                     qualityCutoffAvailable: cutoff,
@@ -88,11 +93,25 @@ for (const kind of ["radarr", "sonarr"])
               if (c.action === "prepare") {
                 expect(q.target.kind).toBe(targetKind);
                 prepared = q;
+                if (q.replacesRuleId)
+                  expect(q.replacesRuleId).toBe(recorded.ruleId);
                 return route.fulfill({
                   json: {
                     state: "monitoring-rule-preview",
-                    proof,
-                    ruleId,
+                    proof: q.replacesRuleId ? revisedProof : proof,
+                    ruleId: q.replacesRuleId ? revisedId : ruleId,
+                    ...(q.replacesRuleId
+                      ? {
+                          replaces: {
+                            ruleId: recorded.ruleId,
+                            updatedAtMs: recorded.updatedAtMs,
+                            status: recorded.status,
+                            startAtMs: recorded.startAtMs,
+                            desiredMonitored: recorded.desiredMonitored,
+                            finalPolicy: recorded.finalPolicy,
+                          },
+                        }
+                      : {}),
                     target: q.target,
                     source: id,
                     startAtMs: q.startAtMs,
@@ -124,14 +143,26 @@ for (const kind of ["radarr", "sonarr"])
                 expect(q).toEqual({
                   source: id,
                   targetKind,
-                  ruleId,
-                  proof,
+                  ruleId: prepared.replacesRuleId ? revisedId : ruleId,
+                  proof: prepared.replacesRuleId ? revisedProof : proof,
                   confirmedByUser: true,
+                  ...(prepared.replacesRuleId
+                    ? { replacesRuleId: ruleId }
+                    : {}),
                 });
                 confirmed++;
+                if (prepared.replacesRuleId)
+                  predecessor = {
+                    ...recorded,
+                    status: "cancelled",
+                    reason: "operator",
+                    nextCheckMs: null,
+                    supersededBy: revisedId,
+                  };
                 recorded = {
                   state: "rule-recorded",
-                  ruleId,
+                  ruleId: prepared.replacesRuleId ? revisedId : ruleId,
+                  ...(prepared.replacesRuleId ? { supersedes: ruleId } : {}),
                   source: id,
                   target: prepared.target,
                   channel: "web",
@@ -244,6 +275,44 @@ for (const kind of ["radarr", "sonarr"])
                 }
               : { kind: "duration", durationMs: 2700000 },
           );
+          await panel
+            .getByRole("button", { name: "Modifier la règle" })
+            .click();
+          await expect(
+            panel.getByText(/l’ancienne règle reste active/),
+          ).toBeVisible();
+          await expect(
+            panel.getByLabel(
+              kind === "radarr" ? "Identifiant Radarr" : "Identifiant Sonarr",
+            ),
+          ).toBeDisabled();
+          if (cutoff)
+            await panel
+              .getByLabel("Intervalle de condition (minutes)")
+              .fill("60");
+          else
+            await panel
+              .getByLabel("Minutes après démarrage observé")
+              .fill("90");
+          await panel
+            .getByRole("button", { name: "Préparer la règle" })
+            .click();
+          await expect(panel.getByText(/Ancienne règle :/)).toBeVisible();
+          expect(confirmed).toBe(1);
+          await panel
+            .getByRole("button", { name: "Confirmer la règle automatique" })
+            .click();
+          await expect(
+            panel.getByText(/Règle confirmée et enregistrée/),
+          ).toBeVisible();
+          expect(confirmed).toBe(2);
+          expect(recorded.supersedes).toBe(ruleId);
+          await panel
+            .getByRole("button", { name: "Actualiser les règles" })
+            .click();
+          await expect(
+            panel.getByText(new RegExp("Remplacée par : " + revisedId)),
+          ).toBeVisible();
           await panel
             .getByRole("button", { name: "Mettre en pause sans restaurer" })
             .click();
