@@ -643,7 +643,7 @@ test("live binding, native evidence, and receipt guards fail closed on changed i
     { ...normal, baseUrl: "https://other.invalid" },
     null,
   ]) {
-    binding.mockResolvedValueOnce(bad);
+    binding.mockResolvedValueOnce(bad as never);
     expect(await f.service.inspect(f.cap, q)).toEqual(denial);
   }
   binding.mockRejectedValueOnce(Error("store"));
