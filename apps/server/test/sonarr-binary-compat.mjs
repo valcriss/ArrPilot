@@ -1,3 +1,9 @@
+import {
+  createPrivateReleasePages,
+  privateReleaseSearchInput,
+  projectPrivateReleaseObservation,
+} from "../dist/application/private-arr-release-search.js";
+import { createNativeReleaseCollisionRegistry } from "../dist/application/private-release-cache-collision.js";
 import { assertNativeReleaseGrabWorkflow } from "./native-release-grab-workflow-proof.mjs";
 import { Buffer } from "node:buffer";
 import { readExactSonarrRegistration } from "../dist/application/private-sonarr-series-preparation.js";
@@ -1537,18 +1543,33 @@ async function checkNativeCacheIdentityCollision(kind, binary, version) {
       kind === "sonarr"
         ? (await json("/api/v3/episode?seriesId=" + catalogue.series[0].id))
             .sort((a, b) => a.episodeNumber - b.episodeNumber)
-            .map((x) => x.id)
-        : catalogue.movies.map((x) => x.id);
+            .map((x) => ({
+              kind: "episode",
+              episodeId: x.id,
+              seriesId: x.seriesId,
+              seasonNumber: x.seasonNumber,
+              episodeNumber: x.episodeNumber,
+            }))
+        : catalogue.movies.map((x, i) => ({
+            kind: "film",
+            movieId: x.id,
+            tmdbId: i === 0 ? 2000000003 : 2000000005,
+          }));
+    const pathFor = (target) =>
+      "/api/v3/release?" +
+      (target.kind === "episode"
+        ? "episodeId=" + target.episodeId
+        : "movieId=" + target.movieId);
     assert.equal(targets.length, 2);
-    assert.notEqual(targets[0], targets[1]);
+    assert.notDeepEqual(targets[0], targets[1]);
+    const registry = createNativeReleaseCollisionRegistry(),
+      web = createPrivateReleasePages(undefined, registry),
+      mcp = createPrivateReleasePages(undefined, registry),
+      source = "arr-11111111-2222-4333-8444-555555555555";
     const candidates = [];
-    for (const id of targets) {
-      const result = await json(
-        "/api/v3/release?" +
-          (kind === "sonarr" ? "episodeId" : "movieId") +
-          "=" +
-          id,
-      );
+    let confirm;
+    for (const [index, target] of targets.entries()) {
+      const result = await json(pathFor(target));
       const rows = result.filter(
         (r) =>
           r.approved === true &&
@@ -1561,6 +1582,78 @@ async function checkNativeCacheIdentityCollision(kind, binary, version) {
       assert.ok(typeof guid === "string" && guid.length > 0);
       assert.ok(Number.isSafeInteger(indexerId) && indexerId > 0);
       candidates.push({ guid, indexerId, title });
+      const query = privateReleaseSearchInput.parse({ source, target });
+      const projected = projectPrivateReleaseObservation(target, result);
+      assert.ok(projected);
+      if (index === 0) {
+        const page = web.save(
+          query,
+          "fixture-owner",
+          "web",
+          "same-revision",
+          target,
+          projected,
+        );
+        assert.equal(page.status, "observed");
+        const prepare = privateReleaseSearchInput.parse({
+          ...query,
+          sessionId: page.sessionId,
+          prepareRank: result.indexOf(rows[0]) + 1,
+        });
+        const prior = web.readPreparation(
+          prepare,
+          "fixture-owner",
+          "web",
+          "same-revision",
+        );
+        assert.equal(prior?.status, "ready");
+        const fresh = projectPrivateReleaseObservation(
+          target,
+          await json(pathFor(target)),
+        );
+        assert.ok(fresh);
+        const reviewed = web.completePreparation(
+          prepare,
+          "fixture-owner",
+          "web",
+          "same-revision",
+          prior.candidate,
+          fresh,
+        );
+        assert.equal(reviewed.preparation?.status, "revalidated");
+        confirm = privateReleaseSearchInput.parse({
+          ...query,
+          sessionId: page.sessionId,
+          confirmPreparationRef: reviewed.preparation.preparationRef,
+        });
+        assert.equal(
+          web.permitsGrabSelection(
+            confirm,
+            "fixture-owner",
+            "web",
+            "same-revision",
+          ),
+          true,
+        );
+      } else {
+        mcp.save(
+          query,
+          "fixture-other",
+          "mcp",
+          "same-revision",
+          target,
+          projected,
+        );
+        assert.equal(
+          web.permitsGrabSelection(
+            confirm,
+            "fixture-owner",
+            "web",
+            "same-revision",
+          ),
+          false,
+        );
+      }
     }
     assert.notEqual(candidates[0].title, candidates[1].title);
     assert.deepEqual(
@@ -1571,7 +1664,7 @@ async function checkNativeCacheIdentityCollision(kind, binary, version) {
     process.stdout.write(
       "Pinned " +
         kind +
-        " returned one identical native GUID/indexer pair for two distinct approved synthetic targets. GET only; no descriptor or command.\n",
+        " returned one identical native GUID/indexer pair for two distinct approved synthetic targets. ArrPilot refused the previously prepared pair across Web/MCP page instances. GET only; no descriptor or command.\n",
     );
   });
 }

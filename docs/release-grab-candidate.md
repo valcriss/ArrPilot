@@ -157,8 +157,9 @@ fictif. Une recette supplémentaire du workflow réel sur les binaires
 loopback privé : TLS vérifié, SQLite réel, Web Radarr et MCP Sonarr, réponse
 perdue et reprise du journal après réouverture ; le seul descripteur est
 l'artificiel Blackhole. Aucun article ou média n'est récupéré. Cette preuve
-reste à vérifier dans la CI à ce commit ; ne pas activer les sources
-réelles avant résolution des limites de concurrence native.
+a été validée par la matrice mixte de compatibilité au commit `c945c31b` ;
+ne pas activer les sources réelles avant résolution des limites de
+concurrence native.
 
 ## Vérification de l'ambiguïté interclients
 
@@ -171,8 +172,29 @@ Aucun POST, aucun descripteur récupéré, aucune modification de surveillance ;
 les contrôles de fin de fixture vérifient l'absence de transfert. Le test
 prouve que ce couple ne constitue pas un identifiant unique du média dans
 une même instance ; il ne prétend pas avoir observé un mauvais grab. Le
+code source épinglé confirme que `MapDecision` réécrit le cache pour ce
+couple pendant 30 minutes, et que `DownloadRelease` relit ce couple sans
+test de concordance avec une cible attendue. Les paramètres natifs
+`ShouldOverride` modifieraient le mapping plutôt que vérifier la cible ; ils
+restent interdits. Le
 verrou interne d'ArrPilot ne protège pas des recherches concurrentes d'un
 autre client. La qualification opt-in reste donc limitée à une recette
 isolée ; une source réelle ne doit pas être déclarée qualifiée sur cette
-seule base. La détection d'une réutilisation déjà observée par ArrPilot est
-une défense supplémentaire à étudier, pas une preuve d'exclusivité.
+seule base.
+
+La défense négative locale recensant les collisions déjà observées est
+partagée entre les instances de consultation Web et MCP. Elle ne conserve
+que des HMAC distincts de la clé native, de la liaison source/révision et
+de la cible exacte, en mémoire, pendant 30 minutes (durée du cache des deux contrôleurs natifs
+épinglés, indépendamment de la session de consultation de 15 minutes). Une collision reste
+bloquante pour les deux cibles malgré une nouvelle réponse cohérente ; le
+contrôle est relu avant accès d'écriture et au dernier contrôle d'admission.
+Le registre est borné à 16 liaisons et 4 096 couples chacune, sans éviction
+prématurée d'une preuve récente. Si un plafond est atteint, la liaison
+concernée reste non qualifiée pendant l'horizon de rattrapage ; une nouvelle
+liaison non suivie reste également bloquée. Un autre client natif peut
+encore changer son cache, et une expiration ou un redémarrage ne prouve
+pas l'absence de conflit : ce registre est une défense supplémentaire, pas
+une preuve d'exclusivité. Les tests natifs locaux vérifient le refus du
+couple déjà préparé après la recherche du second média dans l'autre canal,
+sans POST ni descripteur.

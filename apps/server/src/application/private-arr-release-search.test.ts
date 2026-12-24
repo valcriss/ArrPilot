@@ -1,5 +1,6 @@
 import type { DuplicateEvidence } from "./private-arr-release-duplicate.js";
 import { expect, test } from "vitest";
+import { createNativeReleaseCollisionRegistry } from "./private-release-cache-collision.js";
 import {
   acquirePrivateReleaseSearch,
   compareCurrentFile,
@@ -922,7 +923,10 @@ test("dormant native grab qualification is distinct from read-only receipt, fres
   const { consumeTransientNativeReleaseGrab } =
     await import("./private-release-grab-material.js");
   let monotonic = 0;
-  const pages = createPrivateReleasePages(() => monotonic);
+  const pages = createPrivateReleasePages(
+    () => monotonic,
+    createNativeReleaseCollisionRegistry(),
+  );
   const raw = { ...release, indexerId: 7 };
   const initial = pages.save(
     input,
@@ -1133,4 +1137,142 @@ test("dormant native grab qualification is distinct from read-only receipt, fres
   const after = acquirePrivateReleaseSearch("other", source);
   expect(after).toBeTypeOf("function");
   after?.();
+});
+
+test("a cache pair observed against another exact target across Web and MCP pages blocks native admission without exposing that target", async () => {
+  const { acquirePrivateReleaseGrab } =
+    await import("./private-arr-release-search.js");
+  const registry = createNativeReleaseCollisionRegistry();
+  const web = createPrivateReleasePages(undefined, registry),
+    mcp = createPrivateReleasePages(undefined, registry);
+  const raw = { ...release, indexerId: 9 };
+  const view = web.save(
+    input,
+    "owner",
+    "web",
+    "rev",
+    film,
+    projectPrivateReleaseObservation(film, [raw])!,
+  );
+  if (view.status !== "observed") throw Error("view");
+  const prepare = privateReleaseSearchInput.parse({
+    ...input,
+    sessionId: view.sessionId,
+    prepareRank: 1,
+  });
+  const candidate = web.readPreparation(prepare, "owner", "web", "rev");
+  if (candidate?.status !== "ready") throw Error("candidate");
+  const prepared = web.completePreparation(
+    prepare,
+    "owner",
+    "web",
+    "rev",
+    candidate.candidate,
+    projectPrivateReleaseObservation(film, [raw])!,
+  );
+  if (
+    prepared.status !== "observed" ||
+    prepared.preparation?.status !== "revalidated"
+  )
+    throw Error("prepare");
+  const confirm = privateReleaseSearchInput.parse({
+    ...input,
+    sessionId: view.sessionId,
+    confirmPreparationRef: prepared.preparation.preparationRef,
+  });
+  const selected = web.readConfirmation(confirm, "owner", "web", "rev")!;
+  const time = Date.now();
+  const page = {
+    state: "observed" as const,
+    observedAt: new Date(time).toISOString(),
+    examined: 0,
+    totalRecords: 0,
+    more: false,
+    matches: [],
+  };
+  const duplicate: DuplicateEvidence = {
+    scope: "first-queue-and-history-pages",
+    nativeFilter: "movie",
+    queue: page,
+    history: page,
+    result: "not-proven",
+  };
+  selected.prepared.running = true;
+  web.completeConfirmation(
+    confirm,
+    "owner",
+    "web",
+    "rev",
+    selected.prepared,
+    duplicate,
+  );
+  selected.prepared.running = false;
+  expect(web.permitsGrabSelection(confirm, "owner", "web", "rev")).toBe(true);
+  expect(web.permitsGrabSelection(confirm, "other", "web", "rev")).toBe(false);
+  expect(
+    web.permitsGrabSelection(
+      {
+        ...confirm,
+        confirmPreparationRef: "00000000-0000-4000-8000-000000000000",
+      },
+      "owner",
+      "web",
+      "rev",
+    ),
+  ).toBe(false);
+  const other = { kind: "film" as const, movieId: 45, tmdbId: 46 };
+  const otherRaw = {
+    ...raw,
+    mappedMovieId: 45,
+    tmdbId: 46,
+    title: "Other.Fixture.1080p",
+  };
+  const otherInput = privateReleaseSearchInput.parse({ source, target: other });
+  const otherObs = projectPrivateReleaseObservation(other, [otherRaw])!;
+  mcp.save(
+    otherInput,
+    "actor2",
+    "oauth",
+    "different-revision",
+    other,
+    otherObs,
+  );
+  expect(web.permitsGrabSelection(confirm, "owner", "web", "rev")).toBe(true);
+  mcp.save(otherInput, "actor2", "oauth", "rev", other, otherObs);
+  expect(web.permitsGrabSelection(confirm, "owner", "web", "rev")).toBe(false);
+  expect(
+    web.readConfirmation(confirm, "owner", "web", "rev")?.prepared.receipt
+      ?.status,
+  ).toBe("selection-recorded");
+  const lock = acquirePrivateReleaseGrab("owner", source)!;
+  try {
+    let called = 0;
+    const fresh = Date.now();
+    const result = await web.withFreshNativeGrab(
+      confirm,
+      "owner",
+      "web",
+      "rev",
+      {
+        confirmedByUser: true,
+        lease: lock.lease,
+        freshRaw: [raw],
+        freshObservedAt: fresh,
+        duplicate: {
+          ...duplicate,
+          queue: { ...page, observedAt: new Date(fresh).toISOString() },
+          history: { ...page, observedAt: new Date(fresh).toISOString() },
+        },
+      },
+      async () => {
+        called++;
+        return "unexpected";
+      },
+    );
+    expect(result).toEqual({ state: "not-qualified" });
+    expect(called).toBe(0);
+    expect(JSON.stringify(result)).not.toContain("Other.Fixture");
+  } finally {
+    lock.release();
+  }
 });

@@ -5,6 +5,10 @@ import {
   nativeReleaseGrabPayload,
 } from "./private-release-grab-material.js";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import {
+  nativeReleaseCollisionRegistry,
+  type NativeReleaseCollisionRegistry,
+} from "./private-release-cache-collision.js";
 import { z } from "zod";
 import {
   duplicateEvidence,
@@ -365,6 +369,7 @@ const exactEpisodeMapping = z.object({
 });
 type Identities = {
   keys: Map<number, string>;
+  cachePairs: Map<number, string>;
   exact: Set<number>;
   duplicateKeys: Map<number, DuplicateKeys>;
   complete: boolean;
@@ -379,6 +384,7 @@ function collectIdentities(
   observation: PrivateReleaseObservation,
 ) {
   const keys = new Map<number, string>(),
+    cachePairs = new Map<number, string>(),
     exact = new Set<number>(),
     duplicateKeys = new Map<number, DuplicateKeys>();
   for (const [i, value] of raw.slice(0, 120).entries()) {
@@ -391,6 +397,18 @@ function collectIdentities(
           JSON.stringify([
             "arrpilot-release-identity-v1",
             target,
+            parsed.data.indexerId,
+            parsed.data.guid,
+          ]),
+        )
+        .digest("hex"),
+    );
+    cachePairs.set(
+      i + 1,
+      createHmac("sha256", identitySecret)
+        .update(
+          JSON.stringify([
+            "arrpilot-release-cache-pair-v1",
             parsed.data.indexerId,
             parsed.data.guid,
           ]),
@@ -416,6 +434,7 @@ function collectIdentities(
   }
   observationIdentities.set(observation, {
     keys,
+    cachePairs,
     exact,
     duplicateKeys,
     complete: !observation.truncated && keys.size === raw.length,
@@ -941,8 +960,26 @@ export function acquirePrivateReleaseSearch(actor: string, source: string) {
 /** Redacted, revocable viewing sessions and selection-only receipts. No execution capability. */
 export function createPrivateReleasePages(
   clock: () => number = () => performance.now(),
+  collisions: NativeReleaseCollisionRegistry = nativeReleaseCollisionRegistry,
 ) {
   const entries = new Map<string, Entry>();
+  function noteNativeObservation(
+    source: string,
+    revision: string,
+    target: IsolatedReleaseTarget,
+    observation: PrivateReleaseObservation,
+  ) {
+    const pairs = observationIdentities.get(observation)?.cachePairs;
+    if (pairs) collisions.observe(source, revision, target, pairs.values());
+  }
+  function allowsRecordedPair(entry: Entry, rank: number) {
+    return collisions.permitsKnownPair(
+      entry.source,
+      entry.revision,
+      entry.target,
+      observationIdentities.get(entry.observation)?.cachePairs.get(rank),
+    );
+  }
   const sweep = () => {
     const now = clock();
     for (const [id, entry] of entries)
@@ -1004,6 +1041,20 @@ export function createPrivateReleasePages(
       : null;
   }
   return {
+    noteNativeObservation,
+    permitsGrabSelection(
+      input: PrivateReleaseSearchInput,
+      actor: string,
+      scope: string,
+      revision: string,
+    ) {
+      const e = find(input, actor, scope, revision);
+      if (!e) return false;
+      const prepared = [...e.preparations.values()].find(
+        (p) => p.ref === input.confirmPreparationRef,
+      );
+      return prepared !== undefined && allowsRecordedPair(e, prepared.rank);
+    },
     read(
       input: PrivateReleaseSearchInput,
       actor: string,
@@ -1085,6 +1136,7 @@ export function createPrivateReleasePages(
         e.observation.rows.find((r) => r.rank === rank) !== candidate
       )
         return unavailable;
+      noteNativeObservation(e.source, revision, e.target, fresh);
       const page = view(input.sessionId, e, input),
         original = identityFor(e.observation, rank);
       // A new explicit preparation supersedes any previous reference for this rank, including a failed fresh search.
@@ -1235,6 +1287,7 @@ export function createPrivateReleasePages(
       if (
         original.status !== "ready" ||
         original.key !== prepared.identity ||
+        !allowsRecordedPair(e, currentRank) ||
         e.observation.rows.find((r) => r.rank === currentRank) !==
           prepared.candidate ||
         !completeEmptyNativeDuplicateEvidence(
@@ -1251,8 +1304,10 @@ export function createPrivateReleasePages(
         e.target,
         evidence.freshRaw,
       );
+      if (fresh) noteNativeObservation(e.source, revision, e.target, fresh);
       const ids = fresh ? observationIdentities.get(fresh) : undefined;
-      if (!fresh || !ids?.complete) return { state: "not-qualified" };
+      if (!fresh || !ids?.complete || !allowsRecordedPair(e, currentRank))
+        return { state: "not-qualified" };
       const matches = [...ids.keys].filter(
         ([, key]) => key === prepared.identity,
       );
@@ -1289,6 +1344,7 @@ export function createPrivateReleasePages(
         find(input, actor, scope, revision) === e &&
         e.preparations.get(currentRank) === prepared &&
         prepared.grabOperationId === operationId &&
+        allowsRecordedPair(e, currentRank) &&
         activeGrabSources.get(e.source) === evidence.lease &&
         Date.now() - evidence.freshObservedAt >= 0 &&
         Date.now() - evidence.freshObservedAt <= 30000;
@@ -1362,6 +1418,7 @@ export function createPrivateReleasePages(
       result: PrivateReleaseObservation,
     ): PrivateReleasePageOutput {
       sweep();
+      noteNativeObservation(input.source, revision, target, result);
       const owned = [...entries].filter(([, e]) => e.actor === actor);
       if (owned.length >= 6 && owned[0]) entries.delete(owned[0][0]);
       if (entries.size >= 64) {

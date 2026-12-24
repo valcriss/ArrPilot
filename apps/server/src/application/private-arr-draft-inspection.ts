@@ -1053,6 +1053,13 @@ export function createPrivateArrDraftInspection(
               permit,
               target,
             );
+            if (observation)
+              releasePages.noteNativeObservation(
+                input.source,
+                revision,
+                target,
+                observation,
+              );
             if (observation === null || !(await permit.canContinue()))
               return null;
             const stillSelected = releasePages.readPreparation(
@@ -1181,6 +1188,13 @@ export function createPrivateArrDraftInspection(
             permit,
             target,
           );
+          if (observation)
+            releasePages.noteNativeObservation(
+              input.source,
+              revision,
+              target,
+              observation,
+            );
           if (observation === null || !(await permit.canContinue()))
             return null;
           return releasePages.save(
@@ -1264,6 +1278,8 @@ export function createPrivateArrDraftInspection(
             state: "already-staged" as const,
             operationId: prepared.grabOperationId,
           };
+        if (!releasePages.permitsGrabSelection(input, actor, scope, revision))
+          return denied;
         const lock = acquirePrivateReleaseGrab(actor, input.source);
         if (!lock) return denied;
         let freshRaw: unknown,
@@ -1305,6 +1321,13 @@ export function createPrivateArrDraftInspection(
               freshObservedAt = observedAt;
             },
           );
+          if (reobserved)
+            releasePages.noteNativeObservation(
+              input.source,
+              revision,
+              target,
+              reobserved,
+            );
           if (!reobserved || !freshObservedAt || !(await canContinue()))
             return denied;
           const duplicate = createPreparedDuplicateReader(
