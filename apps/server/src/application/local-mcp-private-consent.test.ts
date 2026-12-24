@@ -776,3 +776,106 @@ test("season policy consent is independent, MFA-bound, and drops stale source ep
   expect(await policy.read(grant.id)).toBeNull();
   expect(policy.seasonMonitoringPolicyDigest(auth, series, signal)).toBeNull();
 });
+
+test("release grab consent is separate, bound to originating MFA session and exact source epoch, and cannot revive", async () => {
+  let epoch = "grab-1",
+    signedIn = true;
+  const issued: Uint8Array[] = [];
+  const digest = () => {
+    const d = new Uint8Array(32).fill(7);
+    issued.push(d);
+    return d;
+  };
+  const readBinding = vi.fn(async (_actor: string, id: string) => ({
+    id,
+    revision: "v1",
+  }));
+  const readReleaseGrabBinding = vi.fn(
+    async (actor: string, id: string, token: Uint8Array) =>
+      actor === grant.accountId && id === series && token[0] === 7
+        ? { id, revision: "v1", activationId: "a1", writeEpoch: epoch }
+        : null,
+  );
+  const policy = createLocalMcpPrivateConsent({
+    readBinding,
+    readReleaseGrabBinding,
+    clock: () => 1000,
+  });
+  const activation = {
+    ...grant,
+    sources: [series],
+    sessionDigest: digest,
+    stillSignedIn: async () => signedIn,
+    releaseGrab: true as const,
+  };
+  for (const other of [
+    { mediaSearch: true },
+    { movieMonitor: true },
+    { seriesMonitor: true },
+    { seriesPolicy: true },
+    { seasonPolicy: true },
+    { mediaAdd: true },
+    { seriesAdd: true },
+    { targetedSearch: true },
+    { preferencesRead: true },
+    { preferencesWrite: true },
+    { supervisionRead: true },
+  ] as const)
+    expect(await policy.activate({ ...activation, ...other })).toBe(false);
+  expect(readBinding).not.toHaveBeenCalled();
+  expect(await policy.activate({ ...activation, sources: [movies] })).toBe(
+    false,
+  );
+  const { sessionDigest, ...without } = activation;
+  expect(sessionDigest).toBe(digest);
+  expect(await policy.activate(without)).toBe(false);
+  expect(
+    await createLocalMcpPrivateConsent({ readBinding }).activate(activation),
+  ).toBe(false);
+  expect(await policy.activate(activation)).toBe(true);
+  expect(await policy.read(grant.id)).toEqual({
+    ...grant,
+    sources: [series],
+    releaseGrab: true,
+  });
+  expect(issued.every((d) => d.every((b) => b === 0))).toBe(true);
+  const auth = {
+    token: "opaque",
+    clientId: grant.clientId,
+    scopes: ["library:read", "release:grab"],
+    expiresAt: 200,
+    extra: { consentId: grant.id, accountId: grant.accountId },
+  };
+  const signal = new AbortController().signal;
+  const grantDigest = policy.releaseGrabDigest(auth, series, signal);
+  expect(grantDigest).toEqual(new Uint8Array(32).fill(7));
+  grantDigest?.fill(0);
+  expect(policy.releaseGrabDigest(auth, movies, signal)).toBeNull();
+  expect(
+    policy.releaseGrabDigest({ ...auth, clientId: "other" }, series, signal),
+  ).toBeNull();
+  for (const scopes of [
+    ["library:read"],
+    ["library:read", "releases:search", "downloads:write"],
+    ["library:read", "release:grab", "downloads:write"],
+    ["library:read", "movie:monitor"],
+  ])
+    expect(
+      policy.releaseGrabDigest({ ...auth, scopes }, series, signal),
+    ).toBeNull();
+  expect(
+    policy.movieMonitoringDigest(
+      { ...auth, scopes: ["library:read", "movie:monitor"] },
+      series,
+      signal,
+    ),
+  ).toBeNull();
+  signedIn = false;
+  expect(await policy.read(grant.id)).toBeNull();
+  signedIn = true;
+  epoch = "grab-2";
+  expect(await policy.read(grant.id)).toBeNull();
+  epoch = "grab-1";
+  expect(await policy.read(grant.id)).toBeNull();
+  expect(policy.releaseGrabDigest(auth, series, signal)).toBeNull();
+});

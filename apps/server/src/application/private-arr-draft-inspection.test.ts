@@ -6492,3 +6492,84 @@ test("dormant workflow composes explicit source-bound consent, fresh GET, one du
   grant.enabled = false;
   expect(await flow(cap, request)).toEqual({ state: "not-qualified" });
 });
+
+test("MCP grab workflow has no capability by default and an opt-in still needs exact live source consent plus an existing consultative receipt", async () => {
+  const { createLocalMcpApprovedCataloguePage } =
+    await import("./local-mcp-private-arr.js");
+  const f = fixture("radarr");
+  const auth = {
+    token: "fixture-token",
+    clientId: "sdk",
+    scopes: ["library:read", "release:grab"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    extra: { accountId: "admin", consentId: "grab-consent" },
+  };
+  let active = true;
+  const oauth = {
+    revalidate: async () => auth,
+    readConsent: async () =>
+      active
+        ? {
+            id: "grab-consent",
+            accountId: "admin",
+            clientId: "sdk",
+            releaseGrab: true as const,
+            sources: [draftId],
+          }
+        : null,
+  };
+  const signal = f.permission.signal,
+    query = {
+      source: draftId,
+      target: { kind: "film" as const, movieId: 8, tmdbId: 401 },
+      sessionId: "11111111-2222-4333-8444-555555555555",
+      preparationRef: "22222222-3333-4444-8555-666666666666",
+      confirmed: true,
+    };
+  const disabled = createLocalMcpApprovedCataloguePage({ ...f.options, oauth });
+  expect(await disabled.executeReleaseGrab(auth, query, signal)).toBeNull();
+  const digest = vi.fn(() => new Uint8Array(32).fill(7));
+  const store = {
+    readReleaseGrabAccess: vi.fn(async () => ({
+      enabled: true,
+      writeHeld: false,
+      id: draftId,
+      revision: "a".repeat(64),
+      activationId: "33333333-4444-4555-8666-777777777777",
+      writeEpoch: "44444444-5555-4666-8777-888888888888",
+    })),
+    readActiveReleaseGrabKey: vi.fn(async () => Buffer.from(key)),
+    runArrCommandLedger: vi.fn(async () => ({ state: "unavailable" as const })),
+    listActiveArrSources: vi.fn(async () => []),
+  };
+  const enabled = createLocalMcpApprovedCataloguePage({
+    ...f.options,
+    oauth,
+    releaseGrab: { store, digest, available: () => true },
+  });
+  expect(
+    await enabled.executeReleaseGrab(
+      { ...auth, scopes: ["library:read"] },
+      query,
+      signal,
+    ),
+  ).toBeNull();
+  expect(
+    await enabled.executeReleaseGrab(
+      auth,
+      { ...query, confirmed: false },
+      signal,
+    ),
+  ).toBeNull();
+  active = false;
+  expect(await enabled.executeReleaseGrab(auth, query, signal)).toBeNull();
+  expect(digest).not.toHaveBeenCalled();
+  active = true;
+  expect(await enabled.executeReleaseGrab(auth, query, signal)).toEqual({
+    state: "not-qualified",
+  });
+  expect(digest).toHaveBeenCalledTimes(1);
+  expect(store.readActiveReleaseGrabKey).not.toHaveBeenCalled();
+  expect(store.runArrCommandLedger).not.toHaveBeenCalled();
+  expect(f.paths).toHaveLength(0);
+});

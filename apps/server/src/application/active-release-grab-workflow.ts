@@ -1,3 +1,4 @@
+import { privateCommandReceipt } from "./private-command-journal.js";
 import { z } from "zod";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { acquireStartupDatabase } from "@arrpilot/database";
@@ -164,5 +165,124 @@ export function createActiveReleaseGrabWorkflow({
     } finally {
       token.fill(0);
     }
+  };
+}
+
+/** Public projection deliberately excludes raw ledger/transport details.
+ * Only a validated receipt for this exact source/target/channel/op may
+ * report an accepted acknowledgment. No result claims a transfer or file. */
+export const releaseGrabOutput = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("not-qualified") }),
+  z.strictObject({
+    state: z.literal("already-staged"),
+    operationId: z.uuidv4(),
+  }),
+  z.strictObject({
+    state: z.literal("staged"),
+    operationId: z.uuidv4(),
+    acknowledgment: z.enum([
+      "accepted",
+      "not-submitted",
+      "cancelled-before-dispatch",
+      "rejected",
+      "needs-reconciliation",
+    ]),
+    transfer: z.literal("not-checked"),
+    file: z.literal("not-checked"),
+  }),
+]);
+
+export function projectReleaseGrabOutput(
+  raw: unknown,
+  request: z.infer<typeof releaseGrabConfirmInput>,
+  channel: "mcp" | "web",
+): z.infer<typeof releaseGrabOutput> | null {
+  const shape = z
+    .discriminatedUnion("state", [
+      z.strictObject({ state: z.literal("not-qualified") }),
+      z.strictObject({
+        state: z.literal("already-staged"),
+        operationId: z.uuidv4(),
+      }),
+      z.strictObject({
+        state: z.literal("staged"),
+        operationId: z.uuidv4(),
+        outcome: z.unknown(),
+      }),
+    ])
+    .safeParse(raw);
+  if (!shape.success) return null;
+  if (shape.data.state !== "staged") return shape.data;
+  const { operationId, outcome } = shape.data;
+  const checked = z
+    .object({ state: z.string(), result: z.unknown().optional() })
+    .safeParse(outcome);
+  type Ack = Extract<
+    z.infer<typeof releaseGrabOutput>,
+    { state: "staged" }
+  >["acknowledgment"];
+  let acknowledgment: Ack = "needs-reconciliation";
+  if (checked.success && checked.data.state === "not-submitted")
+    acknowledgment = "not-submitted";
+  else if (checked.success && checked.data.state === "journal-result") {
+    const ledger = z
+      .object({
+        state: z.enum(["recorded", "replayed"]),
+        receipt: privateCommandReceipt,
+      })
+      .safeParse(checked.data.result);
+    if (ledger.success) {
+      const r = ledger.data.receipt,
+        t = request.target;
+      const match =
+        r.target.kind === "film"
+          ? t.kind === "film" &&
+            t.movieId === r.target.movieId &&
+            (t.tmdbId === undefined || t.tmdbId === r.target.tmdbId)
+          : t.kind === "episode" &&
+            t.seriesId === r.target.seriesId &&
+            t.seasonNumber === r.target.seasonNumber &&
+            t.episodeNumber === r.target.episodeNumber &&
+            (t.episodeId === undefined || t.episodeId === r.target.episodeId);
+      if (
+        r.operationId !== operationId ||
+        r.sourceId !== request.source ||
+        r.channel !== channel ||
+        r.operation !== "release-grab" ||
+        r.nativeCommandId !== null ||
+        !match
+      )
+        return null;
+      const latest = r.events.at(-1);
+      const finalEvent =
+        latest?.state === r.state && latest.reason === r.reason;
+      if (
+        r.state === "accepted" &&
+        r.reason === "adapter-accepted" &&
+        r.dispatchAdmittedAt !== null &&
+        finalEvent
+      )
+        acknowledgment = "accepted";
+      else if (
+        r.state === "rejected" &&
+        r.reason === "adapter-rejected" &&
+        r.dispatchAdmittedAt !== null &&
+        finalEvent
+      )
+        acknowledgment = "rejected";
+      else if (
+        r.state === "cancelled-before-dispatch" &&
+        r.dispatchAdmittedAt === null &&
+        finalEvent
+      )
+        acknowledgment = "cancelled-before-dispatch";
+    }
+  }
+  return {
+    state: "staged",
+    operationId,
+    acknowledgment,
+    transfer: "not-checked",
+    file: "not-checked",
   };
 }

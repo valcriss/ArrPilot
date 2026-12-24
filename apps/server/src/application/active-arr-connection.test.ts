@@ -3571,3 +3571,121 @@ test("active Web batch review is source-bound and its deterministic child proof 
   ).toEqual({ state: "not-submitted" });
   expect(f.store.runArrMovieAdditionLedger).not.toHaveBeenCalled();
 });
+
+test("release grab Web handler remains disabled by default; explicit fixture opt-in only uses source-grant review and denies an unprepared execution", async () => {
+  const f = fixture();
+  const status = { action: "release-grab-access-status", draftId } as const;
+  const query = {
+    source: draftId,
+    target: {
+      kind: "episode" as const,
+      seriesId: 8,
+      seasonNumber: 1,
+      episodeNumber: 1,
+    },
+    sessionId: "11111111-2222-4333-8444-555555555555",
+    preparationRef: "22222222-3333-4444-8555-666666666666",
+    confirmed: true as const,
+  };
+  expect(await f.run(status)).toEqual({ state: "denied" });
+  expect(
+    await f.run({ action: "release-grab-execute", draftId, query }),
+  ).toEqual({ state: "not-qualified" });
+  expect(
+    activeArrInput.safeParse({
+      action: "release-grab-execute",
+      draftId: otherId,
+      query,
+    }).success,
+  ).toBe(false);
+  expect(
+    activeArrInput.safeParse({
+      action: "release-grab-execute",
+      draftId,
+      query: { ...query, guid: "private" },
+    }).success,
+  ).toBe(false);
+  expect(f.paths).toHaveLength(0);
+  const binding = {
+    id: draftId,
+    kind: "sonarr" as const,
+    baseUrl,
+    revision: "a".repeat(64),
+  };
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  let enabled = false,
+    qualified = true;
+  const store = {
+    ...f.store,
+    readReleaseGrabAccess: vi.fn(async () => ({
+      id: draftId,
+      revision: binding.revision,
+      activationId: "33333333-4444-4555-8666-777777777777",
+      writeEpoch: enabled ? "44444444-5555-4666-8777-888888888888" : null,
+      enabled,
+      writeHeld: false,
+    })),
+    changeReleaseGrabAccess: vi.fn(async (_actor: string, value: unknown) => {
+      enabled = (value as { enable: boolean }).enable;
+      return true;
+    }),
+    readActiveReleaseGrabKey: vi.fn(async () => Buffer.from(key)),
+  };
+  const handler = createActiveArrConnections({
+    approval,
+    store: store as unknown as Options["store"],
+    openEnvelope: () => null,
+    connect: f.connect,
+    releaseGrabQualified: () => qualified,
+  });
+  const call = (input: unknown) =>
+    handler(
+      "admin",
+      f.token.token,
+      "browser-a",
+      activeArrInput.parse(input),
+      f.permission,
+    );
+  expect(await call(status)).toMatchObject({
+    state: "release-grab-access-status",
+    enabled: false,
+    qualified: true,
+  });
+  const review = await call({
+    action: "release-grab-access-prepare",
+    draftId,
+    enable: true,
+  });
+  if (review.state !== "release-grab-access-preview")
+    throw Error("approval preview");
+  expect(
+    await call({
+      action: "release-grab-access-confirm",
+      draftId,
+      enable: true,
+      proof: review.proof,
+    }),
+  ).toEqual({ state: "release-grab-access-changed", enabled: true });
+  expect(
+    await call({ action: "release-grab-execute", draftId, query }),
+  ).toEqual({ state: "not-qualified" });
+  expect(store.runArrCommandLedger).not.toHaveBeenCalled();
+  expect(store.readActiveReleaseGrabKey).not.toHaveBeenCalled();
+  expect(f.paths).toHaveLength(0);
+  qualified = false;
+  const revoke = await call({
+    action: "release-grab-access-prepare",
+    draftId,
+    enable: false,
+  });
+  if (revoke.state !== "release-grab-access-preview")
+    throw Error("revoke preview");
+  expect(
+    await call({
+      action: "release-grab-access-confirm",
+      draftId,
+      enable: false,
+      proof: revoke.proof,
+    }),
+  ).toEqual({ state: "release-grab-access-changed", enabled: false });
+});

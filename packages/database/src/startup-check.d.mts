@@ -258,6 +258,7 @@ export type ActiveArrSource = Readonly<{
   movieMonitoringEnabled?: true;
   seriesMonitoringPolicyEnabled?: true;
   seasonMonitoringPolicyEnabled?: true;
+  releaseGrabEnabled?: true;
 }>;
 export type PrivateArrDraftBinding = Readonly<{
   id: string;

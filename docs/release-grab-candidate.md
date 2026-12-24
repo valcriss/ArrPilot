@@ -114,3 +114,21 @@ ne prouve pas l'absence de concurrence d'autres clients natifs, ni un
 transfert, une importation ou une execution réelle. Le chemin Web/MCP
 demeure désactivé tant que ces limites d'autorité et la recette de bout en
 bout ne sont pas explicitement traitées.
+
+## Autorisation de canal en qualification
+
+Le chemin local opt-in dispose à présent d'une portée OAuth indépendante
+`library:read release:grab`, incompatible avec les autres portées
+d'écriture/recherche, nécessitant confirmation explicite, identité de
+session MFA d'origine, source exacte, epoch et activation vérifiés. Une
+source révoquée ou modifiée est retirée définitivement du consentement.
+Aucune portée n'est proposée par défaut ni sur le proxy public. L'outil
+MCP opt-in `grab_local_arr_release` nécessite le reçu consultatif exact et
+un second acte explicite de confirmation ; il ne rend qu'un résultat
+borné, un identifiant opaque et un accusé validé par le reçu durable. Le
+Web authentifié/CSRF comprend la revue du droit et l'action séparée, avec
+le même service et la même projection. En l'absence de qualification
+explicite du runtime, ces actions sont refusées avant tout accès natif.
+Les tests de ces points sont des fixtures ; l'interface utilisateur,
+l'assemblage CLI/runtime et la recette durable native de bout en bout
+restent à terminer. Ne pas activer la fonction pour les sources réelles.

@@ -1127,6 +1127,10 @@ test("release grab grant is distinct from general/targeted access; exact epoch, 
   assert.equal(change(grant), true);
   const approved = read();
   assert.equal(approved.enabled, true);
+  assert.equal(
+    (await lease.listActiveArrSources("admin"))[0].releaseGrabEnabled,
+    true,
+  );
   assert.ok(approved.writeEpoch);
   assert.deepEqual(
     await lease.readReleaseGrabAccess("admin", draft.id, digest),
@@ -1159,6 +1163,10 @@ test("release grab grant is distinct from general/targeted access; exact epoch, 
       .run(),
   );
   assert.equal(await readKey(), null);
+  assert.equal(
+    (await lease.listActiveArrSources("admin"))[0].releaseGrabEnabled,
+    undefined,
+  );
   sql((db) =>
     db
       .prepare(
@@ -1260,6 +1268,10 @@ test("release grab grant is distinct from general/targeted access; exact epoch, 
   assert.equal(change({ ...revoke, expectedEpoch: randomUUID() }), false);
   assert.equal(change(revoke), true);
   assert.equal(read().enabled, false);
+  assert.equal(
+    (await lease.listActiveArrSources("admin"))[0].releaseGrabEnabled,
+    undefined,
+  );
   assert.equal(await readKey(), null);
   assert.equal(
     (await ledger("read", key(claimed))).receipt.state,

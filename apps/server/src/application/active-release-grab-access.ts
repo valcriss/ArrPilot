@@ -10,7 +10,7 @@ import type { parsePrivateArrApproval } from "../infrastructure/private-arr-appr
 const draftId = z
   .string()
   .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u);
-const inputSchema = z.discriminatedUnion("action", [
+export const releaseGrabAccessInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("release-grab-access-status"), draftId }),
   z.strictObject({
     action: z.literal("release-grab-access-prepare"),
@@ -78,7 +78,7 @@ export function createActiveReleaseGrabAccess(
   ) => {
     const denied = { state: "denied" } as const,
       stale = { state: "stale" } as const;
-    const parsed = inputSchema.safeParse(request);
+    const parsed = releaseGrabAccessInput.safeParse(request);
     if (
       !parsed.success ||
       !scope ||

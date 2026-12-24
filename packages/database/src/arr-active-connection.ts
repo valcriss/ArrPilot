@@ -1246,7 +1246,7 @@ export function listActiveArrSourcesUnderLease(
     db
       .prepare(
         `
-      SELECT i.id,i.kind,i.name,c.version,g.level,r.key AS role,t.write_epoch AS writeEpoch,a.write_epoch AS movieAdditionEpoch,sa.write_epoch AS seriesAdditionEpoch,em.write_epoch AS episodeMonitoringEpoch,mm.write_epoch AS movieMonitoringEpoch,sp.write_epoch AS seriesMonitoringPolicyEpoch,sep.write_epoch AS seasonMonitoringPolicyEpoch FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id
+      SELECT i.id,i.kind,i.name,c.version,g.level,r.key AS role,t.write_epoch AS writeEpoch,a.write_epoch AS movieAdditionEpoch,sa.write_epoch AS seriesAdditionEpoch,em.write_epoch AS episodeMonitoringEpoch,mm.write_epoch AS movieMonitoringEpoch,sp.write_epoch AS seriesMonitoringPolicyEpoch,sep.write_epoch AS seasonMonitoringPolicyEpoch,rg.write_epoch AS releaseGrabEpoch FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id
       JOIN arr_instance_grants g ON g.instance_id=i.id JOIN user_accounts u ON u.id=g.user_id JOIN roles r ON r.key=u.role_key
       LEFT JOIN arr_targeted_search_grants t ON t.instance_id=i.id AND t.user_id=u.id AND t.activation_id=c.activation_id
       LEFT JOIN arr_movie_addition_grants a ON a.instance_id=i.id AND a.user_id=u.id AND a.activation_id=c.activation_id
@@ -1255,6 +1255,8 @@ export function listActiveArrSourcesUnderLease(
       LEFT JOIN arr_movie_monitoring_grants mm ON mm.instance_id=i.id AND mm.user_id=u.id AND mm.activation_id=c.activation_id
       LEFT JOIN arr_series_policy_grants sp ON sp.instance_id=i.id AND sp.user_id=u.id AND sp.activation_id=c.activation_id
       LEFT JOIN arr_season_policy_grants sep ON sep.instance_id=i.id AND sep.user_id=u.id AND sep.activation_id=c.activation_id
+      LEFT JOIN arr_release_grab_grants rg ON rg.instance_id=i.id AND rg.user_id=u.id AND rg.activation_id=c.activation_id
+      AND EXISTS(SELECT 1 FROM arr_command_ledger_state gate WHERE gate.id=1 AND gate.write_hold=0)
       WHERE i.is_enabled=1 AND u.id=? AND u.is_active=1 AND r.is_builtin=1
       AND r.key IN ('administrator','user','observer') AND g.level IN ('read','write')
       AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id)
@@ -1307,6 +1309,13 @@ export function listActiveArrSourcesUnderLease(
                 typeof r.seasonMonitoringPolicyEpoch === "string" &&
                 epochPattern.test(r.seasonMonitoringPolicyEpoch)
                   ? { seasonMonitoringPolicyEnabled: true as const }
+                  : {}),
+                ...(r.role === "administrator" &&
+                ((r.kind === "sonarr" && r.version === "4.0.20.3014") ||
+                  (r.kind === "radarr" && r.version === "7.0.3.10918")) &&
+                typeof r.releaseGrabEpoch === "string" &&
+                epochPattern.test(r.releaseGrabEpoch)
+                  ? { releaseGrabEnabled: true as const }
                   : {}),
                 state:
                   r.level === "write" &&

@@ -157,3 +157,74 @@ test("originating Web denial and a failed provider completion do not leave a gra
 function assertHandle(value: unknown): asserts value is string {
   if (typeof value !== "string") throw new Error("Missing consent handle");
 }
+
+test("release grab provider interaction needs independent bound decision and grant", async () => {
+  const f = fixture();
+  f.details.params.scope = "library:read release:grab";
+  await f.handle(req, f.res);
+  expect(f.writeHead).toHaveBeenLastCalledWith(403, expect.anything());
+  expect(f.save).not.toHaveBeenCalled();
+  const pending = createLocalPrivateWebConsentRequests({
+    readScope: async () => new Set([source]),
+    readReleaseGrabScope: async () => new Set([source]),
+    enableReleaseGrab: true,
+  });
+  const approvals = createLocalMcpPrivateConsent({
+    readBinding: async (_account, id) => ({ id, revision: "v1" }),
+    readReleaseGrabBinding: async (_account, id, d) =>
+      d[0] === 7
+        ? { id, revision: "v1", activationId: "a1", writeEpoch: "grant1" }
+        : null,
+  });
+  const handle = createLocalPrivateOAuthInteraction({
+    provider: f.provider,
+    pending,
+    approvals,
+    onPending: f.onPending,
+    accountId,
+    clientId,
+    redirectUri,
+    resource,
+    sourceIds: [source],
+    enableReleaseGrab: true,
+  });
+  await handle(req, f.res);
+  const h = f.onPending.mock.calls.at(-1)?.[0];
+  expect(typeof h).toBe("string");
+  expect(await pending.preview(accountId, h)).toMatchObject({
+    scope: "library:read release:grab",
+  });
+  const guard = async () => true,
+    digest = () => new Uint8Array(32).fill(7);
+  expect(
+    await pending.decideBound(
+      accountId,
+      h,
+      { kind: "approve", sources: [source] },
+      guard,
+      guard,
+      digest,
+    ),
+  ).toBe(false);
+  expect(
+    await pending.decideBound(
+      accountId,
+      h,
+      { kind: "approve", sources: [source], releaseGrab: true },
+      guard,
+      guard,
+      digest,
+    ),
+  ).toBe(true);
+  await handle(req, f.res);
+  expect(f.addResourceScope).toHaveBeenCalledExactlyOnceWith(
+    resource.href,
+    "library:read release:grab",
+  );
+  expect(await approvals.read("grant-v1")).toMatchObject({
+    accountId,
+    clientId,
+    releaseGrab: true,
+    sources: [source],
+  });
+});

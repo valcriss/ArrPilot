@@ -1,4 +1,8 @@
 import {
+  createActiveReleaseGrabWorkflow,
+  releaseGrabConfirmInput,
+} from "./active-release-grab-workflow.js";
+import {
   privateMonitoringSummaryInput,
   privateMonitoringSummaryOutput,
   matchesPrivateMonitoringSummary,
@@ -555,6 +559,47 @@ const hasMovieMonitoringScope = (auth: AuthInfo) =>
   auth.scopes.length === 2 &&
   auth.scopes.includes("library:read") &&
   auth.scopes.includes("movie:monitor");
+type ReleaseGrabStore = Parameters<
+  typeof createActiveReleaseGrabWorkflow
+>[0]["store"] &
+  Pick<
+    Extract<
+      Awaited<ReturnType<typeof acquireStartupDatabase>>,
+      { status: "verified" }
+    >,
+    "listActiveArrSources"
+  >;
+type ReleaseGrabOptions = {
+  store: ReleaseGrabStore;
+  available: () => boolean;
+  connect?: NonNullable<
+    Parameters<typeof createActiveReleaseGrabWorkflow>[0]["connect"]
+  >;
+};
+const hasReleaseGrabScope = (auth: AuthInfo) =>
+  auth.scopes.length === 2 &&
+  auth.scopes.includes("library:read") &&
+  auth.scopes.includes("release:grab");
+type ReleaseGrabBundle = ReleaseGrabOptions & {
+  digest: (
+    auth: AuthInfo,
+    source: string,
+    signal: AbortSignal,
+  ) => Uint8Array | null;
+};
+function releaseScopeFor(auth: AuthInfo) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        "mcp-private-release-search-v1",
+        auth.clientId,
+        auth.resource?.href,
+        auth.extra?.["accountId"],
+        auth.extra?.["consentId"],
+      ]),
+    )
+    .digest("base64url");
+}
 const hasTargetedScope = (auth: AuthInfo) =>
   auth.scopes.includes("releases:search") &&
   auth.scopes.includes("downloads:write") &&
@@ -576,11 +621,26 @@ export function createLocalMcpApprovedCataloguePage(
     seriesMonitoringPolicy?: SeriesMonitoringPolicyBundle;
     seasonMonitoringPolicy?: SeasonMonitoringPolicyBundle;
     movieMonitoring?: MovieMonitoringBundle;
+    releaseGrab?: ReleaseGrabBundle;
     monitoringAutomation?: ReturnType<typeof createActiveMonitoringRuleReview>;
   },
 ) {
   const authorize = withPrivateConsent(options.oauth);
-  const inspect = createPrivateArrDraftInspection(options, "private-web");
+  const inspect = createPrivateArrDraftInspection(options, "private-web", {
+    releaseGrabStaging: options.releaseGrab !== undefined,
+  });
+  const grab = options.releaseGrab
+    ? createActiveReleaseGrabWorkflow({
+        store: options.releaseGrab.store,
+        inspection: inspect,
+        approval: options.approval,
+        openEnvelope: options.openEnvelope,
+        nativeQualified: options.releaseGrab.available,
+        ...(options.releaseGrab.connect
+          ? { connect: options.releaseGrab.connect }
+          : {}),
+      })
+    : undefined;
   const movieBatch = options.movieAddition
     ? createActiveMovieAdditionBatch(options.movieAddition.execution)
     : undefined;
@@ -1482,17 +1542,7 @@ export function createLocalMcpApprovedCataloguePage(
       query.data.source,
       signal,
       async (actor, permission) => {
-        const scope = createHash("sha256")
-          .update(
-            JSON.stringify([
-              "mcp-private-release-search-v1",
-              auth.clientId,
-              auth.resource?.href,
-              auth.extra?.["accountId"],
-              auth.extra?.["consentId"],
-            ]),
-          )
-          .digest("base64url");
+        const scope = releaseScopeFor(auth);
         const result = await inspect.inspectReleases(actor, query.data, {
           ...permission,
           selectionScope: scope,
@@ -1502,6 +1552,59 @@ export function createLocalMcpApprovedCataloguePage(
           matchesPrivateReleasePage(output.data, query.data)
           ? output.data
           : null;
+      },
+    );
+  }
+
+  /** Opt-in internal handler. Runtime tool registration is a separate step. */
+  async function executeReleaseGrab(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const bundle = options.releaseGrab,
+      query = releaseGrabConfirmInput.safeParse(input);
+    if (
+      !bundle ||
+      !grab ||
+      !query.success ||
+      !hasReleaseGrabScope(auth) ||
+      signal.aborted ||
+      !bundle.available()
+    )
+      return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        let digest: Uint8Array | null = null;
+        try {
+          digest = bundle.digest(auth, query.data.source, signal);
+          if (!digest || !(await permission.stillSignedIn())) return null;
+          return await grab(
+            {
+              actor,
+              scope: releaseScopeFor(auth),
+              channel: "mcp",
+              sessionDigest: digest,
+              signal,
+              stillSignedIn: permission.stillSignedIn,
+              stillChannelAuthorized: async (source) =>
+                source === query.data.source &&
+                hasReleaseGrabScope(auth) &&
+                bundle.available() &&
+                !signal.aborted &&
+                (await permission.stillSignedIn()),
+            },
+            query.data,
+          );
+        } finally {
+          digest?.fill(0);
+          activeScopes.delete(actor);
+        }
       },
     );
   }
@@ -2626,6 +2729,7 @@ export function createLocalMcpApprovedCataloguePage(
     reconcileCommandReceipt,
     readMediaEvidence,
     readReleases,
+    executeReleaseGrab,
     readRadarrLookup,
     readRadarrCollections,
     readSonarrLookup,
@@ -2733,6 +2837,7 @@ export function createLocalMcpAdminConsentCatalogue(
     available: () => boolean;
     qualityCutoffAvailable?: () => boolean;
   },
+  releaseGrab?: ReleaseGrabOptions,
 ) {
   const sources = new Set(draftIds);
   if (
@@ -3070,6 +3175,57 @@ export function createLocalMcpAdminConsentCatalogue(
     }
     return allowed;
   }
+  async function readReleaseGrabBinding(
+    actor: string,
+    source: string,
+    digest: Uint8Array,
+  ) {
+    if (
+      !releaseGrab?.available() ||
+      !sources.has(source) ||
+      !mediaSearchAuthorized ||
+      !(await mediaSearchAuthorized(actor))
+    )
+      return null;
+    const binding = await readBinding(actor, source);
+    if (!binding) return null;
+    const access = await releaseGrab.store.readReleaseGrabAccess(
+      actor,
+      source,
+      digest,
+    );
+    return access?.enabled &&
+      !access.writeHeld &&
+      access.id === source &&
+      access.revision === binding.revision &&
+      access.writeEpoch
+      ? {
+          id: source,
+          revision: access.revision,
+          activationId: access.activationId,
+          writeEpoch: access.writeEpoch,
+        }
+      : null;
+  }
+  async function readReleaseGrabScope(actor: string) {
+    const allowed = new Set<string>();
+    if (
+      !releaseGrab?.available() ||
+      !mediaSearchAuthorized ||
+      !(await mediaSearchAuthorized(actor))
+    )
+      return allowed;
+    const current = await releaseGrab.store.listActiveArrSources(actor);
+    for (const row of current ?? []) {
+      if (
+        row.releaseGrabEnabled === true &&
+        sources.has(row.id) &&
+        (await readBinding(actor, row.id))?.id === row.id
+      )
+        allowed.add(row.id);
+    }
+    return allowed;
+  }
   const consent = createLocalMcpPrivateConsent({
     readBinding,
     ...(movieAdditionStore ? { readMovieAdditionBinding } : {}),
@@ -3082,6 +3238,7 @@ export function createLocalMcpAdminConsentCatalogue(
       ? { readSeasonMonitoringPolicyBinding }
       : {}),
     ...(movieMonitoringStore ? { readMovieMonitoringBinding } : {}),
+    ...(releaseGrab ? { readReleaseGrabBinding } : {}),
     ...(targetedStore ? { readTargetedBinding } : {}),
   });
   const readPage = createLocalMcpApprovedCataloguePage({
@@ -3200,6 +3357,9 @@ export function createLocalMcpAdminConsentCatalogue(
           },
         }
       : {}),
+    ...(releaseGrab
+      ? { releaseGrab: { ...releaseGrab, digest: consent.releaseGrabDigest } }
+      : {}),
     ...(targetedStore
       ? {
           targeted: {
@@ -3222,6 +3382,7 @@ export function createLocalMcpAdminConsentCatalogue(
     readSeriesMonitoringPolicyScope,
     readSeasonMonitoringPolicyScope,
     readMovieMonitoringScope,
+    readReleaseGrabScope,
   };
 }
 
