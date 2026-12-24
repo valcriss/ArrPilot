@@ -45,9 +45,19 @@ export async function startNativeBatchAdapter({
   existing,
   bindAddress = address,
   monitoringTarget = null,
+  monitoringTargets = [],
+  monitoringUnknownId = null,
 }) {
   const filmIds = fictionalBatchMovies.map((f) => f.tmdbId);
-  const knownIds = [existing, ...filmIds];
+  const knownIds = [
+    existing,
+    ...filmIds,
+    ...monitoringTargets.map((t) => t.tmdbId),
+  ];
+  const allowedMonitorIds = new Set([
+    ...(monitoringTarget ? [monitoringTarget.nativeMovieId] : []),
+    ...monitoringTargets.map((t) => t.nativeMovieId),
+  ]);
   const posts = [];
   const monitorWrites = [];
   const observations = [];
@@ -106,7 +116,7 @@ export async function startNativeBatchAdapter({
     if (
       req.method === "PUT" &&
       route === "movie/editor" &&
-      monitoringTarget !== null
+      allowedMonitorIds.size > 0
     ) {
       const parts = [];
       let size = 0;
@@ -123,7 +133,7 @@ export async function startNativeBatchAdapter({
       );
       if (
         !payload.success ||
-        payload.data.movieIds[0] !== monitoringTarget.nativeMovieId
+        !allowedMonitorIds.has(payload.data.movieIds[0])
       ) {
         res.writeHead(403).end();
         return;
@@ -133,6 +143,10 @@ export async function startNativeBatchAdapter({
         monitored: payload.data.monitored,
       });
       const result = await api("movie/editor", "PUT", payload.data, 200);
+      if (payload.data.movieIds[0] === monitoringUnknownId) {
+        res.destroy();
+        return;
+      }
       res
         .writeHead(200, { "Content-Type": "application/json" })
         .end(JSON.stringify(result));

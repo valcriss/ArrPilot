@@ -71,6 +71,7 @@ export async function startArrHttpsDraftFixture(
     movieMonitoring = false,
     movieMonitoringResponseLost = false,
     movieMonitoringUndo = false,
+    movieMonitoringBatch = false,
   } = {},
 ) {
   const vendor = vendors.get(kind);
@@ -153,6 +154,17 @@ export async function startArrHttpsDraftFixture(
           },
         ]
       : [];
+  if (movieMonitoringBatch && kind === "radarr")
+    for (const [id, tmdbId] of [
+      [23, 403],
+      [24, 404],
+    ])
+      monitoredMovies.push({
+        ...monitoredMovies[0],
+        id,
+        tmdbId,
+        path: "/fixture/private-" + id,
+      });
   const server = createServer(
     { key, cert, minVersion: "TLSv1.2" },
     (req, res) => {
@@ -316,7 +328,10 @@ export async function startArrHttpsDraftFixture(
         req.url === basePath + "/api/v3/movie/editor"
       ) {
         movieMonitoringPuts++;
-        if (movieMonitoringPuts > (movieMonitoringUndo ? 2 : 1))
+        if (
+          movieMonitoringPuts >
+          (movieMonitoringUndo || movieMonitoringBatch ? 2 : 1)
+        )
           return res.writeHead(409, headers).end();
         const chunks = [];
         let size = 0;
@@ -330,19 +345,30 @@ export async function startArrHttpsDraftFixture(
             const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
             if (
               Object.keys(payload).length !== 3 ||
-              JSON.stringify(payload.movieIds) !== "[21]" ||
-              payload.monitored !== (movieMonitoringPuts === 1) ||
+              JSON.stringify(payload.movieIds) !==
+                JSON.stringify([
+                  movieMonitoringBatch && movieMonitoringPuts === 2 ? 23 : 21,
+                ]) ||
+              payload.monitored !==
+                (movieMonitoringBatch || movieMonitoringPuts === 1) ||
               payload.moveFiles !== false
             )
               return res.writeHead(400, headers).end();
-            monitoredMovies[0].monitored = payload.monitored;
-            if (movieMonitoringResponseLost) return res.destroy();
+            const row = monitoredMovies.find(
+              (m) => m.id === payload.movieIds[0],
+            );
+            row.monitored = payload.monitored;
+            if (
+              movieMonitoringResponseLost ||
+              (movieMonitoringBatch && movieMonitoringPuts === 2)
+            )
+              return res.destroy();
             res
               .writeHead(200, {
                 ...headers,
                 "Content-Type": "application/json",
               })
-              .end(JSON.stringify([monitoredMovies[0]]));
+              .end(JSON.stringify([row]));
           } catch {
             res.writeHead(400, headers).end();
           }
@@ -397,6 +423,8 @@ export async function startArrHttpsDraftFixture(
         case basePath + "/api/v3/movie?tmdbId=420":
         case basePath + "/api/v3/movie?tmdbId=401":
         case basePath + "/api/v3/movie?tmdbId=402":
+        case basePath + "/api/v3/movie?tmdbId=403":
+        case basePath + "/api/v3/movie?tmdbId=404":
           if (movieMonitoring && kind === "radarr") {
             movieMonitoringGets++;
             payload = monitoredMovies.filter(

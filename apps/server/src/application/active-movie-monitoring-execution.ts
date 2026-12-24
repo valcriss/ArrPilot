@@ -62,13 +62,14 @@ type Permission = Readonly<{
 type Connect = NonNullable<
   Parameters<typeof createVerifiedRadarrMovieMonitoringTransport>[0]["connect"]
 >;
-type Capability = Readonly<{
+export type MovieMonitoringCapability = Readonly<{
   actor: string;
   scope: string;
   channel: "web" | "mcp";
   sessionDigest: Uint8Array;
   permission: Permission;
 }>;
+type Capability = MovieMonitoringCapability;
 const ttl = 120000,
   maxProofs = 128;
 const denied = { state: "not-submitted" } as const;
@@ -109,9 +110,15 @@ export function createActiveMovieMonitoringExecution(
       expires: number;
     }
   >();
+  // Child reviews must never be directly executable through the singleton route.
+  const batchPrepared = new Map<
+    string,
+    NonNullable<ReturnType<typeof prepared.get>>
+  >();
   function sweep() {
     const now = clock();
-    for (const [key, p] of prepared) if (now >= p.expires) prepared.delete(key);
+    for (const map of [prepared, batchPrepared])
+      for (const [key, p] of map) if (now >= p.expires) map.delete(key);
   }
   async function withLive<T>(
     cap: Capability,
@@ -280,6 +287,7 @@ export function createActiveMovieMonitoringExecution(
     binding: { activationId: string; writeEpoch: string; revision: string },
     canContinue: () => Promise<boolean>,
     undo?: UndoBinding,
+    childId?: string,
   ) {
     const { source, tmdbId, nativeMovieId } = evidence;
     const exact = { source, tmdbId, nativeMovieId };
@@ -292,7 +300,7 @@ export function createActiveMovieMonitoringExecution(
       activationId: binding.activationId,
       writeEpoch: binding.writeEpoch,
       revision: binding.revision,
-      operationId: randomUUID(),
+      operationId: childId ?? randomUUID(),
       channel: cap.channel,
       monitored,
       evidenceDigest: "0".repeat(64),
@@ -303,9 +311,12 @@ export function createActiveMovieMonitoringExecution(
       ...draft,
       evidenceDigest: bound.hash,
     });
-    if (prepared.size >= maxProofs)
-      prepared.delete(prepared.keys().next().value!);
-    prepared.set(intent.operationId, {
+    const map = childId === undefined ? prepared : batchPrepared;
+    if (childId !== undefined && (undo || map.has(childId) || map.size >= 200))
+      return denied;
+    if (childId === undefined && map.size >= maxProofs)
+      map.delete(map.keys().next().value!);
+    map.set(intent.operationId, {
       actor: cap.actor,
       scope: cap.scope,
       channel: cap.channel,
@@ -331,10 +342,19 @@ export function createActiveMovieMonitoringExecution(
       authorization: "confirmation-required" as const,
     };
   }
-  async function prepare(cap: Capability, raw: unknown) {
+  async function prepareInternal(
+    cap: Capability,
+    raw: unknown,
+    childId?: string,
+  ) {
     const q = movieMonitoringPrepareQuery.safeParse(raw);
-    if (!q.success) return denied;
+    if (
+      !q.success ||
+      (childId !== undefined && !z.uuidv4().safeParse(childId).success)
+    )
+      return denied;
     sweep();
+    if (childId !== undefined && batchPrepared.has(childId)) return denied;
     return withLive(
       cap,
       q.data.source,
@@ -347,6 +367,8 @@ export function createActiveMovieMonitoringExecution(
           q.data.monitored,
           binding,
           canContinue,
+          undefined,
+          childId,
         );
       },
     );
@@ -473,11 +495,12 @@ export function createActiveMovieMonitoringExecution(
       digest.fill(0);
     }
   }
-  async function execute(cap: Capability, raw: unknown) {
+  async function executeInternal(cap: Capability, raw: unknown, batch = false) {
     const q = movieMonitoringConfirmQuery.safeParse(raw);
     if (!q.success) return denied;
     sweep();
-    const proof = prepared.get(q.data.proof);
+    const map = batch ? batchPrepared : prepared;
+    const proof = map.get(q.data.proof);
     if (
       !proof ||
       proof.actor !== cap.actor ||
@@ -488,7 +511,7 @@ export function createActiveMovieMonitoringExecution(
       proof.sessionStamp !== stamp(cap.sessionDigest)
     )
       return denied;
-    prepared.delete(q.data.proof);
+    map.delete(q.data.proof);
     return withLive(
       cap,
       q.data.source,
@@ -713,15 +736,33 @@ export function createActiveMovieMonitoringExecution(
   }
   return {
     inspect,
-    prepare,
+    prepare: (cap: Capability, raw: unknown) => prepareInternal(cap, raw),
+    prepareBatchChild: (cap: Capability, raw: unknown, childId: string) =>
+      prepareInternal(cap, raw, childId),
     prepareUndo,
     history,
-    execute,
+    execute: (cap: Capability, raw: unknown) => executeInternal(cap, raw),
+    executeBatchChild: (cap: Capability, raw: unknown) =>
+      executeInternal(cap, raw, true),
+    discardBatchChildren(ids: readonly string[]) {
+      for (const id of ids) batchPrepared.delete(id);
+    },
+    async observeBatchConfigured(cap: Capability, raw: unknown) {
+      const q = movieMonitoringPrepareQuery.safeParse(raw);
+      if (!q.success) return false;
+      const { monitored, ...identity } = q.data;
+      const result = await inspect(cap, identity);
+      return (
+        result.state === "movie-monitoring-inspection" &&
+        result.monitored === monitored
+      );
+    },
     readReceipt,
     reconcileReceipt,
     clearSource(sourceId: string) {
-      for (const [id, p] of prepared)
-        if (p.intent.source === sourceId) prepared.delete(id);
+      for (const map of [prepared, batchPrepared])
+        for (const [id, p] of map)
+          if (p.intent.source === sourceId) map.delete(id);
     },
   };
 }

@@ -3239,6 +3239,46 @@ test("movie monitoring Web routes require exact source, separate grant, one conf
     result: { receipt: { state: "change-observed", monitored: false } },
   });
   expect(dispatch).toHaveBeenCalledTimes(2);
+  const batchPlan = {
+    items: [
+      query,
+      { source: otherId, nativeMovieId: 81, tmdbId: 420, monitored: true },
+    ],
+  };
+  const b = await f.run({
+    action: "movie-monitoring-batch-prepare",
+    query: batchPlan,
+  });
+  if (b.state !== "batch-review") throw Error("group review");
+  expect(b.entries.map((e) => e.outcome)).toEqual(["ready", "refused"]);
+  expect(dispatch).toHaveBeenCalledTimes(2);
+  expect(
+    await f.run({
+      action: "movie-monitoring-batch-confirm",
+      query: { batchRef: b.batchRef, planDigest: "0".repeat(64) },
+    }),
+  ).toEqual({ state: "not-submitted" });
+  expect(
+    await f.run({
+      action: "movie-monitoring-batch-cancel",
+      query: { batchRef: b.batchRef, planDigest: b.planDigest },
+    }),
+  ).toEqual({ state: "batch-cancelled", batchRef: b.batchRef });
+  expect(
+    await f.run({
+      action: "movie-monitoring-batch-confirm",
+      query: { batchRef: b.batchRef, planDigest: b.planDigest },
+    }),
+  ).toEqual({ state: "not-submitted" });
+  const recovered = await f.run({
+    action: "movie-monitoring-batch-receipts",
+    query: { batchRef: b.batchRef, plan: batchPlan },
+  });
+  expect(recovered).toMatchObject({
+    state: "batch-receipts",
+    entries: [{ state: "not-visible" }, { state: "not-visible" }],
+  });
+  expect(dispatch).toHaveBeenCalledTimes(2);
 });
 
 test("active known Radarr collection review keeps the source and TMDB identity exact without metadata or writes", async () => {

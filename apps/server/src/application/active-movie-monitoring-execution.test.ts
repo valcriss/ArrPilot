@@ -506,3 +506,25 @@ test("an external configuration change after undo review prevents reservation an
   expect(f.dispatch).toHaveBeenCalledOnce();
   expect(f.run.mock.calls.filter((x) => x[1] === "reserve")).toHaveLength(1);
 });
+
+test("batch child review is isolated from singleton and inverse confirmation paths", async () => {
+  const f = fixture();
+  f.qualify();
+  f.enable();
+  const child = "88888888-8888-4888-8888-888888888888";
+  const r = await f.service.prepareBatchChild(f.cap, query, child);
+  expect(r).toMatchObject({ state: "movie-monitoring-review", proof: child });
+  expect(await f.service.execute(f.cap, { source, proof: child })).toEqual({
+    state: "not-submitted",
+  });
+  expect(f.dispatch).not.toHaveBeenCalled();
+  expect(
+    await f.service.executeBatchChild(f.cap, { source, proof: child }),
+  ).toMatchObject({
+    result: { receipt: { operationId: child, state: "change-observed" } },
+  });
+  expect(
+    await f.service.executeBatchChild(f.cap, { source, proof: child }),
+  ).toEqual({ state: "not-submitted" });
+  expect(f.dispatch).toHaveBeenCalledOnce();
+});
