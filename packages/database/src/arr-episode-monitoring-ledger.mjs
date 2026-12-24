@@ -104,6 +104,22 @@ function parseUndo(v) {
     ? Object.freeze({ ...v })
     : null;
 }
+function parseModeStep(v) {
+  return strict(v, [
+    "reviewId",
+    "step",
+    "decisionDigest",
+    "beforeObservationDigest",
+    "priorOperationId",
+  ]) &&
+    uuid(v.reviewId) &&
+    correctDigest(v.decisionDigest) &&
+    correctDigest(v.beforeObservationDigest) &&
+    ((v.step === 1 && v.priorOperationId === null) ||
+      (v.step === 2 && uuid(v.priorOperationId)))
+    ? Object.freeze({ ...v })
+    : null;
+}
 function parsePlan(v) {
   const ordinary = strict(v, [
     "intent",
@@ -116,8 +132,14 @@ function parsePlan(v) {
     "changedIds",
     "undo",
   ]);
+  const mode = strict(v, [
+    "intent",
+    "expectedObservationDigest",
+    "changedIds",
+    "modeStep",
+  ]);
   if (
-    (!ordinary && !reversal) ||
+    (!ordinary && !reversal && !mode) ||
     !correctDigest(v.expectedObservationDigest) ||
     !Array.isArray(v.changedIds) ||
     v.changedIds.length < 1 ||
@@ -128,9 +150,15 @@ function parsePlan(v) {
     return null;
   const intent = parseIntent(v.intent);
   const undo = reversal ? parseUndo(v.undo) : null;
+  const modeStep = mode ? parseModeStep(v.modeStep) : null;
   if (
     !intent ||
     (reversal && (!undo || undo.originalOperationId === intent.operationId)) ||
+    (mode &&
+      (!modeStep ||
+        modeStep.reviewId === intent.operationId ||
+        modeStep.priorOperationId === intent.operationId ||
+        (modeStep.step === 2 && intent.operation !== "add-only"))) ||
     v.changedIds.some((id) => !intent.targets.some((t) => t.id === id))
   )
     return null;
@@ -139,6 +167,7 @@ function parsePlan(v) {
     expectedObservationDigest: v.expectedObservationDigest,
     changedIds: Object.freeze([...v.changedIds].sort((a, b) => a - b)),
     ...(undo ? { undo } : {}),
+    ...(modeStep ? { modeStep } : {}),
   });
 }
 // A mode intentionally changes one series in at most two separate native
@@ -357,6 +386,54 @@ const reversalOf = (db, id) =>
       "SELECT original_intent_id FROM arr_episode_monitoring_reversals WHERE undo_intent_id=?",
     )
     .get(id)?.original_intent_id ?? null;
+const modeStepOf = (db, id) =>
+  db.prepare("SELECT * FROM arr_episode_mode_steps WHERE intent_id=?").get(id);
+function sameModeStep(db, id, expected) {
+  const row = modeStepOf(db, id);
+  if (!expected) return !row;
+  return (
+    !!row &&
+    row.review_id === expected.reviewId &&
+    row.step === expected.step &&
+    row.decision_digest === expected.decisionDigest &&
+    row.before_observation_digest === expected.beforeObservationDigest &&
+    row.prior_intent_id === expected.priorOperationId
+  );
+}
+function validModeStep(db, actor, p, excludeCurrent = false) {
+  const m = p.modeStep,
+    i = p.intent;
+  if (!m) return true;
+  if (m.step === 2) {
+    const prior = select(db, m.priorOperationId),
+      step = modeStepOf(db, m.priorOperationId);
+    if (
+      !prior ||
+      !step ||
+      step.step !== 1 ||
+      step.review_id !== m.reviewId ||
+      step.decision_digest !== m.decisionDigest ||
+      prior.state !== "change-observed" ||
+      prior.operation !== "remove-only" ||
+      prior.creator_id !== actor ||
+      prior.instance_id !== i.source ||
+      prior.activation_id !== i.activationId ||
+      prior.write_epoch !== i.writeEpoch ||
+      prior.revision !== i.revision ||
+      prior.channel !== i.channel ||
+      prior.series_id !== i.seriesId ||
+      prior.tvdb_id !== i.tvdbId ||
+      prior.expected_observation_digest !== m.beforeObservationDigest
+    )
+      return false;
+  }
+  return (
+    modeDecisionFence(db, i, {
+      priorOperationId: m.priorOperationId,
+      currentOperationId: excludeCurrent ? i.operationId : null,
+    }) === m.decisionDigest
+  );
+}
 const owned = (db, r, actor, p) => {
   const i = p.intent;
   return (
@@ -376,6 +453,7 @@ const owned = (db, r, actor, p) => {
     r.expected_observation_digest === p.expectedObservationDigest &&
     r.changed_ids_json === JSON.stringify(p.changedIds) &&
     reversalOf(db, r.id) === (p.undo?.originalOperationId ?? null) &&
+    sameModeStep(db, r.id, p.modeStep) &&
     (!p.undo ||
       select(db, p.undo.originalOperationId)?.expected_observation_digest ===
         p.undo.currentObservationDigest)
@@ -613,7 +691,17 @@ export function reserveEpisodeMonitoringUnderLease(file, actor, token, value) {
       return owned(db, previous, actor, p)
         ? { state: "replayed", receipt: receipt(previous) }
         : denied;
-    if (!validUndo(db, actor, token, p, now)) return denied;
+    if (!validUndo(db, actor, token, p, now) || !validModeStep(db, actor, p))
+      return denied;
+    if (
+      p.modeStep &&
+      db
+        .prepare(
+          "SELECT 1 FROM arr_episode_mode_steps WHERE review_id=? AND step=?",
+        )
+        .get(p.modeStep.reviewId, p.modeStep.step)
+    )
+      return denied;
     if (
       db
         .prepare(
@@ -658,6 +746,17 @@ export function reserveEpisodeMonitoringUnderLease(file, actor, token, value) {
       db.prepare(
         "INSERT INTO arr_episode_monitoring_reversals VALUES (?,?)",
       ).run(i.operationId, p.undo.originalOperationId);
+    if (p.modeStep) {
+      const m = p.modeStep;
+      db.prepare("INSERT INTO arr_episode_mode_steps VALUES(?,?,?,?,?,?)").run(
+        i.operationId,
+        m.reviewId,
+        m.step,
+        m.decisionDigest,
+        m.beforeObservationDigest,
+        m.priorOperationId,
+      );
+    }
     return { state: "reserved", receipt: receipt(select(db, i.operationId)) };
   });
 }
@@ -671,7 +770,8 @@ export function claimEpisodeMonitoringUnderLease(file, actor, token, value) {
     if (
       !owned(db, r, actor, p) ||
       r.state !== "reserved" ||
-      !current(db, actor, token, i, now)
+      !current(db, actor, token, i, now) ||
+      !validModeStep(db, actor, p, true)
     )
       return denied;
     const claimId = randomUUID();
@@ -708,7 +808,8 @@ export function admitEpisodeMonitoringUnderLease(
       r.claim_digest !== hash(claim) ||
       r.dispatched_at_ms !== null ||
       !current(db, actor, token, i, now) ||
-      !validUndo(db, actor, token, p, now)
+      !validUndo(db, actor, token, p, now) ||
+      !validModeStep(db, actor, p, true)
     )
       return denied;
     const at = Math.max(now, r.updated_at_ms);

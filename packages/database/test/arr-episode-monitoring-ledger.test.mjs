@@ -795,3 +795,135 @@ test("mode read fence is exact, owner-authorized and invalidated by later refuse
   );
   assert.equal(get().state, "denied");
 });
+
+test("durable mode steps neither lose their fence at admission nor run after a later refused decision", async (t) => {
+  const f = await fixture(t),
+    g = f.grant(),
+    otherG = f.grant(other, otherToken);
+  const query = {
+    source,
+    activationId: g.activationId,
+    writeEpoch: g.writeEpoch,
+    revision: g.revision,
+    seriesId: 420,
+    tvdbId: 420,
+  };
+  const get = () => f.call("mode-fence", query);
+  const original = get();
+  assert.equal(original.state, "mode-fence");
+  const first = plan(g, 501);
+  first.intent.operation = "remove-only";
+  first.modeStep = {
+    reviewId: id(500),
+    step: 1,
+    decisionDigest: original.digest,
+    beforeObservationDigest: "d".repeat(64),
+    priorOperationId: null,
+  };
+  // Durable exact binding; the ordinary path cannot claim this child.
+  assert.equal(f.call("reserve", first).state, "reserved");
+  const { modeStep: _, ...ordinary } = first;
+  void _;
+  assert.equal(f.call("claim", ordinary).state, "denied");
+  const bad = {
+    ...first,
+    modeStep: { ...first.modeStep, beforeObservationDigest: "e".repeat(64) },
+  };
+  assert.equal(f.call("claim", bad).state, "denied");
+  const c = f.call("claim", first);
+  assert.equal(c.state, "claimed");
+  assert.equal(
+    f.call("admit", { plan: ordinary, claimId: c.claimId }).state,
+    "denied",
+  );
+  assert.equal(
+    f.call("admit", { plan: first, claimId: c.claimId }).state,
+    "admitted",
+  );
+  assert.equal(
+    f.call("settle", { plan: first, claimId: c.claimId, outcome: "reported" })
+      .state,
+    "recorded",
+  );
+  assert.equal(observe(f, first).receipt.state, "change-observed");
+  const second = plan(g, 502);
+  second.modeStep = {
+    ...first.modeStep,
+    step: 2,
+    priorOperationId: first.intent.operationId,
+    beforeObservationDigest: first.expectedObservationDigest,
+  };
+  assert.equal(
+    f.call("reserve", {
+      ...second,
+      modeStep: { ...second.modeStep, priorOperationId: id(999) },
+    }).state,
+    "denied",
+  );
+  assert.equal(
+    f.call("reserve", {
+      ...second,
+      modeStep: { ...second.modeStep, beforeObservationDigest: "f".repeat(64) },
+    }).state,
+    "denied",
+  );
+  const later = plan(otherG, 503);
+  assert.equal(f.call("reserve", later, other, otherToken).state, "reserved");
+  const laterClaim = f.call("claim", later, other, otherToken);
+  assert.equal(
+    f.call(
+      "settle",
+      { plan: later, claimId: laterClaim.claimId, outcome: "refused" },
+      other,
+      otherToken,
+    ).receipt.state,
+    "refused",
+  );
+  assert.equal(f.call("reserve", second).state, "denied");
+  // A brand new review of the exact series can proceed after its own confirmation.
+  const newer = get();
+  const first2 = plan(g, 505);
+  first2.intent.operation = "remove-only";
+  first2.modeStep = {
+    ...first.modeStep,
+    reviewId: id(504),
+    decisionDigest: newer.digest,
+  };
+  const c2 = begin(f, first2);
+  assert.equal(
+    f.call("settle", { plan: first2, claimId: c2, outcome: "reported" }).state,
+    "recorded",
+  );
+  assert.equal(observe(f, first2).receipt.state, "change-observed");
+  const second2 = plan(g, 506);
+  second2.modeStep = {
+    ...first2.modeStep,
+    step: 2,
+    priorOperationId: first2.intent.operationId,
+    beforeObservationDigest: first2.expectedObservationDigest,
+  };
+  const c3 = begin(f, second2);
+  assert.equal(
+    f.call("settle", { plan: second2, claimId: c3, outcome: "reported" }).state,
+    "recorded",
+  );
+  assert.equal(observe(f, second2).receipt.state, "change-observed");
+  assert.throws(
+    () =>
+      f.sql((db) =>
+        db
+          .prepare("UPDATE arr_episode_mode_steps SET step=2 WHERE intent_id=?")
+          .run(first2.intent.operationId),
+      ),
+    /IMMUTABLE_EPISODE_MODE_STEP/u,
+  );
+  assert.throws(
+    () =>
+      f.sql((db) =>
+        db
+          .prepare("DELETE FROM arr_episode_mode_steps WHERE intent_id=?")
+          .run(first2.intent.operationId),
+      ),
+    /IMMUTABLE_EPISODE_MODE_STEP/u,
+  );
+});
