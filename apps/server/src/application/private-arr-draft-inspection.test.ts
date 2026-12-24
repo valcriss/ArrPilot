@@ -6573,3 +6573,194 @@ test("MCP grab workflow has no capability by default and an opt-in still needs e
   expect(store.runArrCommandLedger).not.toHaveBeenCalled();
   expect(f.paths).toHaveLength(0);
 });
+
+test("qualified Sonarr grab reads exact episode history, refuses an ignored filter or any matching history and never relaxes the series queue", async () => {
+  const f = fixture("sonarr"),
+    inspect = createPrivateArrDraftInspection(f.options, "private-web", {
+      releaseGrabStaging: true,
+    });
+  const permission = {
+    ...f.permission,
+    selectionScope: "episode-grab-history-test",
+  };
+  const target = {
+    kind: "episode",
+    seriesId: 8,
+    seasonNumber: 1,
+    episodeNumber: 1,
+    episodeId: 91,
+  };
+  const query = { source: draftId, target };
+  const raw = {
+    approved: true,
+    rejected: false,
+    temporarilyRejected: false,
+    downloadAllowed: true,
+    rejections: [],
+    mappedSeriesId: 8,
+    mappedSeasonNumber: 1,
+    mappedEpisodeNumbers: [1],
+    mappedEpisodeInfo: [{ id: 91, seasonNumber: 1, episodeNumber: 1 }],
+    fullSeason: false,
+    indexerId: 19,
+    indexer: "Fixture",
+    guid: "synthetic-episode-history-unique",
+    protocol: "torrent",
+    infoHash: "7f".repeat(20),
+    size: 125,
+  };
+  f.releases.rows = [raw];
+  f.episodeOverride.value = [
+    {
+      id: 91,
+      seriesId: 8,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      hasFile: false,
+      episodeFileId: 0,
+    },
+    {
+      id: 92,
+      seriesId: 8,
+      seasonNumber: 1,
+      episodeNumber: 2,
+      hasFile: false,
+      episodeFileId: 0,
+    },
+  ];
+  const historyPath =
+    "/private/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true&seriesIds=8&episodeId=91";
+  const queuePath = "/private/api/v3/queue?page=1&pageSize=25&seriesIds=8";
+  const previous = {
+    id: 1,
+    seriesId: 8,
+    episodeId: 92,
+    eventType: "grabbed",
+    date: "2026-12-01T10:00:00Z",
+    downloadId: "7f".repeat(20),
+    data: { protocol: "2", guid: raw.guid, indexer: raw.indexer },
+  };
+  async function prepare() {
+    const page = await inspect.inspectReleases("admin", query, permission);
+    if (page.status !== "observed") throw Error("page");
+    const prep = await inspect.inspectReleases(
+      "admin",
+      { ...query, sessionId: page.sessionId, prepareRank: 1 },
+      permission,
+    );
+    if (
+      prep.status !== "observed" ||
+      prep.preparation?.status !== "revalidated"
+    )
+      throw Error("prep");
+    return {
+      ...query,
+      sessionId: page.sessionId,
+      confirmPreparationRef: prep.preparation.preparationRef,
+    };
+  }
+  // Simulate an upstream ignoring its explicit episode filter. The foreign
+  // row cannot be treated as an empty episode-filtered history.
+  const blockedRequest = await prepare();
+  f.history.totalRecords = 1;
+  f.history.records = [previous];
+  const unverified = await inspect.inspectReleases(
+    "admin",
+    blockedRequest,
+    permission,
+  );
+  expect(unverified).toMatchObject({
+    confirmation: {
+      status: "selection-recorded",
+      duplicateEvidence: {
+        nativeFilter: "series",
+        historyFilter: "episode",
+        history: { state: "unavailable" },
+      },
+    },
+  });
+  const authority = { confirmedByUser: true, authorize: async () => true };
+  const execute = vi.fn(async () => ({ state: "fixture-only" }));
+  expect(
+    await inspect.stageReleaseGrab(
+      "admin",
+      blockedRequest,
+      permission,
+      authority,
+      execute,
+    ),
+  ).toEqual({ state: "not-qualified" });
+  expect(execute).not.toHaveBeenCalled();
+  // Native exact-target filtering now returns an empty page (other episode's
+  // prior history was not returned). The series queue remains unfiltered by episode.
+  f.history.totalRecords = 0;
+  f.history.records = [];
+  const request = await prepare();
+  const receipt = await inspect.inspectReleases("admin", request, permission);
+  expect(receipt).toMatchObject({
+    confirmation: {
+      status: "selection-recorded",
+      duplicateEvidence: {
+        nativeFilter: "series",
+        historyFilter: "episode",
+        queue: { state: "observed", totalRecords: 0 },
+        history: { state: "observed", totalRecords: 0 },
+      },
+    },
+  });
+  expect(f.paths).toContain(historyPath);
+  expect(f.paths).toContain(queuePath);
+  f.history.totalRecords = 1;
+  f.history.records = [{ ...previous, episodeId: 91 }];
+  expect(
+    await inspect.stageReleaseGrab(
+      "admin",
+      request,
+      permission,
+      authority,
+      execute,
+    ),
+  ).toEqual({ state: "not-qualified" });
+  expect(execute).not.toHaveBeenCalled();
+  f.history.totalRecords = 0;
+  f.history.records = [];
+  f.queue.totalRecords = 1;
+  f.queue.records = [
+    {
+      id: 3,
+      seriesId: 8,
+      episodeId: 92,
+      protocol: "torrent",
+      downloadId: "00".repeat(20),
+    },
+  ];
+  expect(
+    await inspect.stageReleaseGrab(
+      "admin",
+      request,
+      permission,
+      authority,
+      execute,
+    ),
+  ).toEqual({ state: "not-qualified" });
+  expect(execute).not.toHaveBeenCalled();
+  f.queue.totalRecords = 0;
+  f.queue.records = [];
+  const staged = await inspect.stageReleaseGrab(
+    "admin",
+    request,
+    permission,
+    authority,
+    execute,
+  );
+  expect(staged).toMatchObject({
+    state: "staged",
+    outcome: { state: "fixture-only" },
+  });
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(
+    f.paths
+      .filter((path) => path.includes("/history?"))
+      .every((path) => path === historyPath),
+  ).toBe(true);
+});

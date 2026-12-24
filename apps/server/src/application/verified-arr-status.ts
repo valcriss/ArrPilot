@@ -274,7 +274,7 @@ function validKey(bytes: Buffer): boolean {
 type QueueReadPath =
   `/api/v3/queue?page=${number}&pageSize=25${"" | `&seriesIds=${number}` | `&movieIds=${number}`}${"" | `&status=${NonNullable<PrivateQueueFilters["nativeStatus"]>}`}${"" | `&protocol=${NonNullable<PrivateQueueFilters["protocol"]>}`}`;
 type HistoryReadPath =
-  `/api/v3/history?page=${number}&pageSize=25&sortKey=date&sortDirection=descending&${`includeSeries=true&includeEpisode=true${"" | `&seriesIds=${number}`}` | `includeMovie=true${"" | `&movieIds=${number}`}`}${"" | `&eventType=${number}`}`;
+  `/api/v3/history?page=${number}&pageSize=25&sortKey=date&sortDirection=descending&${`includeSeries=true&includeEpisode=true${"" | `&seriesIds=${number}${"" | `&episodeId=${number}`}`}` | `includeMovie=true${"" | `&movieIds=${number}`}`}${"" | `&eventType=${number}`}`;
 type ArrReadPath =
   | "/api/v3/system/status"
   | "/api/v3/update"
@@ -712,12 +712,17 @@ export function createVerifiedPrivateHistoryReader(options: Options) {
       raw: unknown,
       value: z.infer<typeof privateHistoryOutput>,
     ) => void,
+    exactEpisodeId?: number,
   ) => {
     if (
       !permit ||
       !Number.isSafeInteger(page) ||
       page < 1 ||
       page > privateHistoryMaxPage ||
+      (exactEpisodeId !== undefined &&
+        (input.kind !== "Sonarr" ||
+          nativeId === undefined ||
+          !privateMediaNativeId.safeParse(exactEpisodeId).success)) ||
       (nativeId !== undefined &&
         !privateMediaNativeId.safeParse(nativeId).success)
     )
@@ -732,7 +737,9 @@ export function createVerifiedPrivateHistoryReader(options: Options) {
       input.kind === "Sonarr"
         ? nativeId === undefined
           ? ("includeSeries=true&includeEpisode=true" as const)
-          : (`includeSeries=true&includeEpisode=true&seriesIds=${nativeId}` as const)
+          : exactEpisodeId === undefined
+            ? (`includeSeries=true&includeEpisode=true&seriesIds=${nativeId}` as const)
+            : (`includeSeries=true&includeEpisode=true&seriesIds=${nativeId}&episodeId=${exactEpisodeId}` as const)
         : nativeId === undefined
           ? ("includeMovie=true" as const)
           : (`includeMovie=true&movieIds=${nativeId}` as const);
@@ -754,6 +761,19 @@ export function createVerifiedPrivateHistoryReader(options: Options) {
           nativeId,
           chosen,
         );
+        // A server which ignores the episode constraint must not accidentally
+        // make an unrelated history page look like a proof about this episode.
+        if (
+          exactEpisodeId !== undefined &&
+          value.state === "observed" &&
+          value.rows.some(
+            (row) =>
+              row.media.kind !== "episode" ||
+              row.media.seriesId !== nativeId ||
+              row.media.episodeId !== exactEpisodeId,
+          )
+        )
+          return { state: "unavailable" as const };
         if (value.state === "observed") observe?.(raw, value);
         return value;
       },

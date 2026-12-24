@@ -26,6 +26,7 @@ import {
   createVerifiedPrivateSonarrCalendarReader,
   createVerifiedNativeCalendarObservationReader,
   createVerifiedPrivateSonarrEpisodeReader,
+  createVerifiedPrivateHistoryReader,
 } from "./verified-arr-status.js";
 
 const address = "10.8.4.2";
@@ -1845,5 +1846,103 @@ test("incompatible Radarr does not read a collection and revoked permission remo
       expect(result).toEqual({ state: "incompatible", source });
       expect(f.exchange).toHaveBeenCalledTimes(1);
     }
+  }
+});
+
+test("exact episode history is an admitted fixed GET and rejects missing or foreign scope before exposing evidence", async () => {
+  const permission = {
+    signal: new AbortController().signal,
+    canContinue: async () => true,
+  };
+  const invalid = fixture(),
+    readInvalid = createVerifiedPrivateHistoryReader(invalid);
+  expect(
+    await readInvalid(
+      { ...input, kind: "Radarr" },
+      permission,
+      1,
+      7,
+      undefined,
+      undefined,
+      91,
+    ),
+  ).toEqual({ state: "unavailable" });
+  expect(
+    await readInvalid(
+      input,
+      permission,
+      1,
+      undefined,
+      undefined,
+      undefined,
+      91,
+    ),
+  ).toEqual({ state: "unavailable" });
+  expect(
+    await readInvalid(input, permission, 1, 7, undefined, undefined, 0),
+  ).toEqual({ state: "unavailable" });
+  expect(invalid.connect).not.toHaveBeenCalled();
+  const row = {
+    id: 1,
+    seriesId: 7,
+    episodeId: 91,
+    eventType: "grabbed",
+    date: "2026-12-01T10:00:00Z",
+  };
+  const page = (records: unknown[]) => ({
+    page: 1,
+    pageSize: 25,
+    totalRecords: records.length,
+    records,
+  });
+  for (const records of [
+    [{ ...row, episodeId: 92 }],
+    [{ ...row, seriesId: 8 }],
+    [{ ...row, episodeId: undefined }],
+  ]) {
+    const f = fixture(),
+      observer = vi.fn();
+    f.reply.body = Buffer.from(JSON.stringify(page(records)));
+    expect(
+      await createVerifiedPrivateHistoryReader(f)(
+        input,
+        permission,
+        1,
+        7,
+        undefined,
+        observer,
+        91,
+      ),
+    ).toEqual({ state: "unavailable" });
+    expect(observer).not.toHaveBeenCalled();
+  }
+  for (const records of [[], [row]]) {
+    const f = fixture(),
+      observer = vi.fn();
+    const raw = page(records);
+    f.reply.body = Buffer.from(JSON.stringify(raw));
+    const result = await createVerifiedPrivateHistoryReader(f)(
+      input,
+      permission,
+      1,
+      7,
+      undefined,
+      observer,
+      91,
+    );
+    expect(result).toMatchObject({
+      state: "observed",
+      totalRecords: records.length,
+    });
+    expect(observer).toHaveBeenCalledOnce();
+    expect(observer).toHaveBeenCalledWith(raw, result);
+    expect(f.exchange).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        method: "GET",
+        path: "/arr/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true&seriesIds=7&episodeId=91",
+      }),
+      expect.any(Number),
+      expect.any(AbortSignal),
+    );
   }
 });

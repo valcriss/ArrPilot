@@ -198,3 +198,20 @@ pas l'absence de conflit : ce registre est une défense supplémentaire, pas
 une preuve d'exclusivité. Les tests natifs locaux vérifient le refus du
 couple déjà préparé après la recherche du second média dans l'autre canal,
 sans POST ni descripteur.
+
+## Historique ciblé sur un épisode exact en qualification
+
+Le [contrôleur `HistoryController` de Sonarr épinglé](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/History/HistoryController.cs) accepte `seriesIds` et
+`episodeId` et applique ces deux filtres avant pagination. Pour le parcours
+local explicitement qualifié de demande de release, le contrôle d'historique
+lit donc la première page filtrée sur l'épisode natif exact. La confirmation
+consultative le signale séparément (`historyFilter=episode`), tandis que la
+file reste filtrée sur la série entière. Une réponse contenant un épisode
+étranger, un identifiant manquant, une erreur ou une page incomplète reste
+indisponible/non prouvée. Un historique exact non vide, même sans indice
+positif, ou une file série non vide bloque toujours l'envoi. Le film garde
+son filtre natif exact existant. Ce chemin ne modifie aucun état : il permet
+seulement de ne pas confondre l'historique d'un épisode voisin avec celui de
+la cible sélectionnée. La fixture Sonarr épinglée vérifie 26 événements sur
+un épisode de la série et zéro sur son voisin du catalogue fictif,
+malgré la limite de 25 lignes par page. Aucun transfert n’est déclenché.

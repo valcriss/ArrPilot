@@ -959,9 +959,13 @@ export function createPrivateArrDraftInspection(
               !alive()
             )
               return null;
+            const exactEpisodeHistory =
+              optionsForPagedCatalogue.releaseGrabStaging === true &&
+              target.kind === "episode";
             const duplicate = createPreparedDuplicateReader(
               target,
               prepared.duplicateKeys,
+              exactEpisodeHistory,
             );
             const nativeId =
               target.kind === "film" ? target.movieId : target.seriesId;
@@ -981,6 +985,9 @@ export function createPrivateArrDraftInspection(
               nativeId,
               undefined,
               duplicate.history,
+              exactEpisodeHistory && target.kind === "episode"
+                ? target.episodeId
+                : undefined,
             );
             if (!(await permit.canContinue()) || !alive()) return null;
             if (
@@ -1330,9 +1337,11 @@ export function createPrivateArrDraftInspection(
             );
           if (!reobserved || !freshObservedAt || !(await canContinue()))
             return denied;
+          const exactEpisodeHistory = target.kind === "episode";
           const duplicate = createPreparedDuplicateReader(
             target,
             prepared.duplicateKeys,
+            exactEpisodeHistory,
           );
           const nativeId =
             target.kind === "film" ? target.movieId : target.seriesId;
@@ -1352,6 +1361,7 @@ export function createPrivateArrDraftInspection(
             nativeId,
             undefined,
             duplicate.history,
+            exactEpisodeHistory ? target.episodeId : undefined,
           );
           if (
             !(await canContinue()) ||

@@ -880,7 +880,7 @@ async function checkPinnedHistory(kind, binary, version) {
     version,
     async ({ port, key, populate, populateNativeHistory }) => {
       const options = { port, key, basePath: "/compat" };
-      const catalogue = await populate();
+      const catalogue = await populate(undefined, { batch: kind === "sonarr" });
       let target, foreign;
       if (kind === "sonarr") {
         const [series] = catalogue.series;
@@ -889,13 +889,14 @@ async function checkPinnedHistory(kind, binary, version) {
           (raw) => projectDemoSonarrEpisodes(series.id, raw),
           options,
         )();
-        assert.equal(rows.length, 1);
+        assert.equal(rows.length, 2);
         target = {
           kind: "episode",
           seriesId: series.id,
           episodeId: rows[0].nativeId,
         };
-        foreign = { ...target, episodeId: target.episodeId + 1_000_000 };
+        foreign = { ...target, episodeId: rows[1].nativeId };
+        assert.notEqual(foreign.episodeId, target.episodeId);
       } else {
         target = { kind: "film", movieId: catalogue.movies[0].id };
         foreign = { ...target, movieId: target.movieId + 1_000_000 };
@@ -960,7 +961,7 @@ async function checkPinnedHistory(kind, binary, version) {
       // Verify the exact pinned wanted API independently from the TLS relay.
       // No media file, client, feed or write exists in this isolated catalogue.
       for (const [mode, monitored, total] of [
-        ["missing", true, 1],
+        ["missing", true, kind === "sonarr" ? 2 : 1],
         ["missing", false, 0],
         ["cutoff", true, 0],
       ]) {
@@ -1081,6 +1082,40 @@ async function checkPinnedHistory(kind, binary, version) {
         "unverified",
       );
       await populateNativeHistory(target, 26);
+      if (kind === "sonarr") {
+        const historyBase =
+          "http://127.0.0.1:" +
+          port +
+          "/compat/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true&seriesIds=" +
+          target.seriesId;
+        const query = async (suffix) => {
+          const response = await globalThis.fetch(historyBase + suffix, {
+            headers: { "X-Api-Key": key },
+            redirect: "error",
+            signal: globalThis.AbortSignal.timeout(6000),
+          });
+          assert.equal(response.status, 200);
+          return response.json();
+        };
+        const seriesHistory = await query("");
+        const firstEpisode = await query("&episodeId=" + target.episodeId);
+        const secondEpisode = await query("&episodeId=" + foreign.episodeId);
+        assert.equal(seriesHistory.totalRecords, 26);
+        assert.equal(firstEpisode.totalRecords, 26);
+        assert.ok(
+          firstEpisode.records.every(
+            (row) =>
+              row.seriesId === target.seriesId &&
+              row.episodeId === target.episodeId,
+          ),
+        );
+        assert.equal(secondEpisode.totalRecords, 0);
+        assert.deepEqual(secondEpisode.records, []);
+        process.stdout.write(
+          "Pinned Sonarr episode history filter runs before pagination: 26 events for one valid episode, zero for its neighbour. No native action.\n",
+        );
+      }
+
       assert.deepEqual(await history(), {
         status: "unverified",
         evidence: [],

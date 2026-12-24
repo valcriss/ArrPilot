@@ -61,7 +61,7 @@ export async function assertNativeReleaseGrabWorkflow(
   const get = async (path) => {
     assert.match(
       path,
-      /^\/api\/v3\/(?:episode\?seriesId=[1-9]\d*|history\?page=1&pageSize=25&sortKey=date&sortDirection=descending&(?:includeMovie=true&movieIds=[1-9]\d*|includeSeries=true&includeEpisode=true&seriesIds=[1-9]\d*))$/u,
+      /^\/api\/v3\/(?:episode\?seriesId=[1-9]\d*|history\?page=1&pageSize=25&sortKey=date&sortDirection=descending&(?:includeMovie=true&movieIds=[1-9]\d*|includeSeries=true&includeEpisode=true&seriesIds=[1-9]\d*&episodeId=[1-9]\d*))$/u,
     );
     const r = await globalThis.fetch(
       "http://127.0.0.1:" + native.port + "/compat" + path,
@@ -90,7 +90,9 @@ export async function assertNativeReleaseGrabWorkflow(
     releasePath = "/api/v3/release?episodeId=" + target.episodeId;
     historyPath =
       "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true&seriesIds=" +
-      nativeId;
+      nativeId +
+      "&episodeId=" +
+      target.episodeId;
   } else {
     nativeId = catalogue.movies[0].id;
     assert.equal(catalogue.movies[0].hasFile, false);
@@ -483,6 +485,11 @@ export async function assertNativeReleaseGrabWorkflow(
     });
     assert.equal(receipt?.confirmation?.status, "selection-recorded");
     assert.equal(receipt.confirmation.duplicateEvidence.queue.totalRecords, 0);
+    if (kind === "sonarr")
+      assert.equal(
+        receipt.confirmation.duplicateEvidence.historyFilter,
+        "episode",
+      );
     assert.equal(
       receipt.confirmation.duplicateEvidence.history.totalRecords,
       0,

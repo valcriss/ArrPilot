@@ -5767,7 +5767,7 @@ function makePrivateReleaseSearchPanel(row,item,group, fetchRead=fetch, activeSo
       const shown=data.rows.find(r=>r.rank===cfm.rank);if(shown&&JSON.stringify(shown)!==JSON.stringify(cfm.candidate))return false;
       const ev=cfm.duplicateEvidence;
       const validEvidence=(p,queue)=>p?.state==="unavailable"||(p?.state==="observed"&&Number.isFinite(Date.parse(p.observedAt))&&Number.isSafeInteger(p.examined)&&p.examined>=0&&p.examined<=25&&Number.isSafeInteger(p.totalRecords)&&p.totalRecords>=p.examined&&p.more===(p.totalRecords>25)&&Array.isArray(p.matches)&&p.matches.length<=p.examined&&new Set(p.matches.map(m=>m.rowId)).size===p.matches.length&&p.matches.every(m=>Number.isSafeInteger(m.rowId)&&m.rowId>0&&(m.basis==="torrent-hash"||(!queue&&m.basis==="reported-reference"))));
-      if(!ev||ev.scope!=="first-queue-and-history-pages"||ev.nativeFilter!==(film?"movie":"series")||!validEvidence(ev.queue,true)||!validEvidence(ev.history,false))return false;
+      if(!ev||ev.scope!=="first-queue-and-history-pages"||ev.nativeFilter!==(film?"movie":"series")||(ev.historyFilter!==undefined&&(film||ev.historyFilter!=="episode"))||!validEvidence(ev.queue,true)||!validEvidence(ev.history,false))return false;
       const count=(ev.queue.matches?.length??0)+(ev.history.matches?.length??0);
       if(ev.result!==(count?"matching-evidence":"not-proven")||cfm.status!==(count?"blocked-matching-evidence":"selection-recorded"))return false;
     }else if(cfm!==undefined)return false;
@@ -5883,7 +5883,7 @@ function makePrivateReleaseSearchPanel(row,item,group, fetchRead=fetch, activeSo
       function detail(p){if(p.state==="unavailable")return label("indisponible","unavailable");return p.examined+"/"+p.totalRecords+label(" lignes, correspondances : "," rows, matches: ")+p.matches.length+(p.more?label(" · autres pages non vérifiées"," · other pages not checked"):"");}
       queue.textContent=label("File (première page) : ","Queue (first page): ")+detail(ev.queue);
       history.textContent=label("Historique (première page) : ","History (first page): ")+detail(ev.history);
-      scopeText.textContent=ev.nativeFilter==="series"?label("Pages de la série ; seules les correspondances de cet épisode sont comptées.","Series pages; only matches for this episode are counted."):label("Pages du film sélectionné.","Pages for the selected movie.");
+      scopeText.textContent=ev.historyFilter==="episode"?label("File de la série ; historique filtré sur cet épisode exact.","Series queue; history filtered to this exact episode."):ev.nativeFilter==="series"?label("Pages de la série ; seules les correspondances de cet épisode sont comptées.","Series pages; only matches for this episode are counted."):label("Pages du film sélectionné.","Pages for the selected movie.");
       const observedMatches=[...(ev.queue.matches??[]),...(ev.history.matches??[])];
       if(observedMatches.length)basis.textContent=label("Indices : ","Evidence: ")+[...new Set(observedMatches.map(m=>m.basis==="torrent-hash"?label("empreinte torrent","torrent hash"):label("référence déclarée dans l’historique","reported history reference")))].join(", ");
       warning.textContent=label("La compatibilité est celle de la préparation précédente. L’absence de correspondance ne prouve pas l’absence de doublon. Aucune commande envoyée, aucun téléchargement autorisé.","Compatibility is from the earlier preparation. No match does not prove no duplicate. No command sent or download authorized.");

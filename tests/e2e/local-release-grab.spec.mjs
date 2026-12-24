@@ -88,10 +88,18 @@ test("release grab OAuth consent needs an explicit permission checkbox and exact
   });
 });
 
-for (const uncertain of [false, true])
+for (const { uncertain, film } of [
+  { uncertain: false, film: true },
+  { uncertain: true, film: true },
+  { uncertain: false, film: false },
+])
   test(
     "active release grab Web requires distinct grant and selection and one explicit request " +
-      (uncertain ? "with uncertainty" : "with acknowledgment"),
+      (film
+        ? uncertain
+          ? "with uncertainty"
+          : "with acknowledgment"
+        : "with exact episode history"),
     async ({ page }) => {
       test.setTimeout(60_000);
       await withFixture("source-setup", async (demo) => {
@@ -102,6 +110,13 @@ for (const uncertain of [false, true])
           receiptId = "a1b2c3d4-e5f6-4a12-8b34-c5d6e7f8a9b1",
           grantProof = "11111111-2222-4333-8444-555555555555",
           op = "22222222-3333-4444-8555-666666666666";
+        const lookup = film
+          ? { kind: "film", movieId: 8 }
+          : { kind: "episode", seriesId: 8, seasonNumber: 1, episodeNumber: 1 };
+        const resolved = film
+          ? { ...lookup, tmdbId: 401 }
+          : { ...lookup, episodeId: 91 };
+        const sourceName = film ? "Radarr grab fictif" : "Sonarr grab fictif";
         let granted = false,
           qualified = true,
           writes = 0,
@@ -131,10 +146,10 @@ for (const uncertain of [false, true])
                   items: [
                     {
                       id,
-                      kind: "radarr",
-                      name: "Radarr grab fictif",
+                      kind: film ? "radarr" : "sonarr",
+                      name: sourceName,
                       state: "active-read-only",
-                      version: "7.0.3.10918",
+                      version: film ? "7.0.3.10918" : "4.0.20.3014",
                       ...(granted ? { releaseGrabEnabled: true } : {}),
                     },
                   ],
@@ -191,7 +206,7 @@ for (const uncertain of [false, true])
                 draftId: id,
                 query: {
                   source: id,
-                  target: { kind: "film", movieId: 8, tmdbId: 401 },
+                  target: resolved,
                   sessionId,
                   preparationRef,
                   confirmed: true,
@@ -214,7 +229,7 @@ for (const uncertain of [false, true])
         );
         const row = {
           rank: 1,
-          scope: "film",
+          scope: film ? "film" : "episode",
           decision: "approved",
           title: "Synthetic exact candidate",
           indexer: "Fixture",
@@ -227,8 +242,8 @@ for (const uncertain of [false, true])
           sizeBytes: 1024,
           customFormatScore: 4,
           rejectionCount: 0,
-          mappedEpisodeNumbers: null,
-          fullSeason: null,
+          mappedEpisodeNumbers: film ? null : [1],
+          fullSeason: film ? null : false,
         };
         const empty = {
           state: "observed",
@@ -245,12 +260,12 @@ for (const uncertain of [false, true])
           reviewCalls++;
           const input = q.query;
           expect(q.draftId).toBe(id);
-          expect(input.target).toEqual({ kind: "film", movieId: 8 });
+          expect(input.target).toEqual(lookup);
           return route.fulfill({
             json: {
               status: "observed",
               source: id,
-              target: { kind: "film", movieId: 8, tmdbId: 401 },
+              target: resolved,
               sessionId,
               observedAt: "2026-01-01T00:00:00Z",
               feedHealth: "unverified",
@@ -300,7 +315,8 @@ for (const uncertain of [false, true])
                       command: "not-sent",
                       duplicateEvidence: {
                         scope: "first-queue-and-history-pages",
-                        nativeFilter: "movie",
+                        nativeFilter: film ? "movie" : "series",
+                        ...(film ? {} : { historyFilter: "episode" }),
                         result: blocked ? "matching-evidence" : "not-proven",
                         queue: blocked
                           ? {
@@ -321,9 +337,7 @@ for (const uncertain of [false, true])
         await page
           .getByRole("link", { name: "Configurer une instance" })
           .click();
-        const source = page
-          .getByText("Radarr grab fictif", { exact: false })
-          .first();
+        const source = page.getByText(sourceName, { exact: false }).first();
         await expect(source).toBeVisible();
         const panel = page.locator("details").filter({
           has: page.getByText("Recherche interactive de releases", {
@@ -366,7 +380,17 @@ for (const uncertain of [false, true])
         await expect(
           panel.getByText("Droit source autorisé.", { exact: true }),
         ).toBeVisible();
-        await panel.getByLabel("Identifiant natif du film").fill("8");
+        await panel
+          .getByLabel(
+            film
+              ? "Identifiant natif du film"
+              : "Identifiant natif de la série",
+          )
+          .fill("8");
+        if (!film) {
+          await panel.getByLabel("Saison", { exact: true }).fill("1");
+          await panel.getByLabel("Épisode", { exact: true }).fill("1");
+        }
         // Selecting the target resets access UI; status is checked explicitly again.
         await read.click();
         await panel
@@ -402,6 +426,13 @@ for (const uncertain of [false, true])
             exact: true,
           }),
         ).toBeVisible();
+        if (!film)
+          await expect(
+            panel.getByText(
+              "File de la série ; historique filtré sur cet épisode exact.",
+              { exact: true },
+            ),
+          ).toBeVisible();
         await expect(submit).toBeDisabled();
         await panel
           .getByRole("checkbox", {
