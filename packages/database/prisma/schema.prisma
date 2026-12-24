@@ -1167,6 +1167,7 @@ model ArrMonitoringAutomationRule {
   creator UserAccount? @relation(fields:[creatorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
   instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
   events ArrMonitoringAutomationEvent[]
+  runs ArrMonitoringAutomationRun[]
   @@index([status,nextCheckMs,id],map:"arr_monitoring_automation_rules_due_idx")
   @@index([creatorId,instanceId,approvedAtMs,id],map:"arr_monitoring_automation_rules_owner_idx")
   @@map("arr_monitoring_automation_rules")
@@ -1181,4 +1182,21 @@ model ArrMonitoringAutomationEvent {
   rule ArrMonitoringAutomationRule @relation(fields:[ruleId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   @@index([ruleId,id],map:"arr_monitoring_automation_events_rule_idx")
   @@map("arr_monitoring_automation_events")
+}
+
+model ArrMonitoringAutomationRun {
+  id String @id
+  ruleId String @map("rule_id")
+  phase String
+  claimDigest String @map("claim_digest")
+  claimedAtMs BigInt @map("claimed_at_ms")
+  expiresAtMs BigInt @map("expires_at_ms")
+  finishedAtMs BigInt? @map("finished_at_ms")
+  state String
+  reason String
+  childId String? @map("child_id")
+  rule ArrMonitoringAutomationRule @relation(fields:[ruleId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([state,expiresAtMs,id],map:"arr_monitoring_automation_run_due_idx")
+  @@index([ruleId,claimedAtMs,id],map:"arr_monitoring_automation_run_history_idx")
+  @@map("arr_monitoring_automation_runs")
 }

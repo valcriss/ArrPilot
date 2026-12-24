@@ -313,7 +313,8 @@ export function assertDatabaseSchema(databasePath) {
     );
     requireSchema(
       table.get("arr_monitoring_automation_rules") &&
-        table.get("arr_monitoring_automation_events"),
+        table.get("arr_monitoring_automation_events") &&
+        table.get("arr_monitoring_automation_runs"),
       "DATABASE_SCHEMA_LAYOUT",
     );
     db.prepare(
@@ -322,7 +323,14 @@ export function assertDatabaseSchema(databasePath) {
     db.prepare(
       "SELECT id,rule_id,observed_at_ms,status,reason,origin FROM arr_monitoring_automation_events LIMIT 0",
     );
+    db.prepare(
+      "SELECT id,rule_id,phase,claim_digest,claimed_at_ms,expires_at_ms,finished_at_ms,state,reason,child_id FROM arr_monitoring_automation_runs LIMIT 0",
+    );
     for (const name of [
+      "arr_monitoring_automation_run_insert_guard",
+      "arr_monitoring_automation_run_immutable_guard",
+      "arr_monitoring_automation_run_child_guard",
+      "arr_monitoring_automation_run_no_delete",
       "arr_monitoring_automation_insert_guard",
       "arr_monitoring_automation_identity_guard",
       "arr_monitoring_automation_transition_guard",
@@ -348,6 +356,19 @@ export function assertDatabaseSchema(databasePath) {
         db
           .prepare(
             `SELECT 1 FROM pragma_index_list('arr_monitoring_automation_rules') WHERE name=? AND "unique"=1 AND partial=1`,
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    for (const name of [
+      "arr_monitoring_automation_run_active_idx",
+      "arr_monitoring_automation_run_child_idx",
+      "arr_monitoring_automation_run_phase_idx",
+    ])
+      requireSchema(
+        db
+          .prepare(
+            `SELECT 1 FROM pragma_index_list('arr_monitoring_automation_runs') WHERE name=? AND "unique"=1 AND partial=1`,
           )
           .get(name),
         "DATABASE_SCHEMA_LAYOUT",

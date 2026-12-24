@@ -1233,6 +1233,55 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           }
         | { state: "claimed"; claimId: string; receipt: SeriesAdditionReceipt }
       >;
+      readonly runMonitoringAutomationWorker: (
+        action:
+          | "claim-due"
+          | "preflight"
+          | "reserve"
+          | "admit"
+          | "settle"
+          | "observe"
+          | "defer"
+          | "suspend",
+        value: unknown,
+      ) => Promise<
+        | {
+            state:
+              | "invalid"
+              | "unavailable"
+              | "not-authorized"
+              | "idle"
+              | "authorized"
+              | "maintenance"
+              | "revoked"
+              | "conflict"
+              | "admitted"
+              | "reported";
+          }
+        | {
+            state: "claimed";
+            runId: string;
+            claimId: string;
+            rule: unknown;
+            phase: unknown;
+          }
+        | { state: "reserved"; operationId: string }
+        | {
+            state:
+              "observed" | "unknown" | "refused" | "deferred" | "suspended";
+            reason: string;
+          }
+      >;
+      readonly readMonitoringAutomationWorkerKey: (
+        raw: unknown,
+        baseUrl: string,
+        address: string,
+        keyDigest: Uint8Array,
+        openEnvelope: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<Buffer | null>;
       readonly runMonitoringAutomation: (
         actor: unknown,
         action: "review-authority" | "register" | "read" | "cancel",
@@ -1247,7 +1296,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
             source: string;
             target: unknown;
             channel: "web" | "mcp";
-            status: "scheduled" | "suspended" | "cancelled";
+            status: "scheduled" | "suspended" | "cancelled" | "completed";
             reason: string;
             initialMonitored: boolean;
             desiredMonitored: boolean;

@@ -50,7 +50,7 @@ function parse(raw) {
     ? Object.freeze({ ...raw, target: Object.freeze({ ...t }) })
     : null;
 }
-function gate(db) {
+export function gate(db) {
   const g = db
     .prepare(
       "SELECT write_hold,hold_reason FROM arr_command_ledger_state WHERE id=1",
@@ -62,7 +62,7 @@ function gate(db) {
  * active MFA owner and independently authorized source grant are read in
  * the same SQLite snapshot as the decision fence. Before worker admission,
  * a later phase must also check an immutable persisted rule and its claim. */
-function currentBinding(db, actor, q) {
+export function currentBinding(db, actor, q) {
   const movie = q.target.kind === "radarr-movie";
   const table = movie
     ? "arr_movie_monitoring_grants"
@@ -96,7 +96,7 @@ function currentBinding(db, actor, q) {
     ? r
     : null;
 }
-function decisionFence(db, q) {
+export function decisionFence(db, q, excluded = []) {
   const movie = q.target.kind === "radarr-movie",
     external = movie ? q.target.tmdbId : q.target.tvdbId,
     native = movie ? q.target.nativeMovieId : q.target.seriesId;
@@ -136,8 +136,15 @@ function decisionFence(db, q) {
         );
   let count = 0;
   for (const row of rows) {
+    if (++count > 10000) return null;
     if (
-      ++count > 10000 ||
+      excluded.some(
+        (x) =>
+          x.ledger === row.ledger && x.id === row.id && x.state === row.state,
+      )
+    )
+      continue;
+    if (
       ["reserved", "dispatching", "reported", "outcome-unknown"].includes(
         row.state,
       )
@@ -240,7 +247,7 @@ function parsePolicy(raw, target) {
 /** Independently validate the immutable approved payload; never persist a
  * client-provided arbitrary script, URL, native body or unrecognized scope.
  * Canonical ordering matches the pure server review contract. */
-function parseReviewed(raw) {
+export function parseReviewed(raw) {
   if (
     !strict(raw, [
       "ruleId",
@@ -479,9 +486,9 @@ export function cancelMonitoringAutomationRuleUnderLease(
         return denied;
       const updated = db
         .prepare(
-          "UPDATE arr_monitoring_automation_rules SET status='cancelled',reason='operator',next_check_ms=NULL,updated_at_ms=? WHERE id=? AND creator_id=? AND status IN ('scheduled','suspended')",
+          "UPDATE arr_monitoring_automation_rules SET status='cancelled',reason='operator',next_check_ms=NULL,updated_at_ms=? WHERE id=? AND creator_id=? AND status IN ('scheduled','suspended') AND NOT EXISTS(SELECT 1 FROM arr_monitoring_automation_runs WHERE rule_id=? AND state='claimed')",
         )
-        .run(now, ruleId, actor);
+        .run(now, ruleId, actor, ruleId);
       return updated.changes === 1
         ? summary(
             db

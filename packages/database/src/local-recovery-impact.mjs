@@ -120,13 +120,35 @@ function quarantineMonitoringAutomations(db, now) {
       "SELECT count(*) AS n FROM arr_monitoring_automation_rules WHERE status='scheduled'",
     )
     .get().n;
-  if (!count) return;
+  if (
+    !count &&
+    !db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE name='arr_monitoring_automation_runs' AND type='table'",
+      )
+      .get()
+  )
+    return;
   const t = now();
   if (!Number.isSafeInteger(t) || t < 1 || t > 8640000000000000)
     throw Error("RECOVERY_MONITORING_AUTOMATION_CLOCK_INVALID");
   db.prepare(
     "UPDATE arr_monitoring_automation_rules SET status='suspended',reason='restored',next_check_ms=NULL,updated_at_ms=max(updated_at_ms,?) WHERE status='scheduled'",
   ).run(t);
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE name='arr_monitoring_automation_runs' AND type='table'",
+      )
+      .get()
+  ) {
+    // Native ledgers were quarantined before this point. No claimed child
+    // survives restore; no-child claims also require a new explicit review.
+    db.prepare(
+      `UPDATE arr_monitoring_automation_runs SET state=CASE WHEN child_id IS NULL THEN 'suspended' ELSE 'unknown' END,
+      reason='restored',finished_at_ms=max(claimed_at_ms,?) WHERE state='claimed'`,
+    ).run(t);
+  }
 }
 
 function hasHealth(db) {

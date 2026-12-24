@@ -983,3 +983,209 @@ test("confirmed persistent movie rule is durable, duplicate/conflicting review d
     },
   ]);
 });
+
+test("monitoring worker: no session, exact single native child and duration restore, immutable claims", async (t) => {
+  const {
+    captureMonitoringAutomationWorkerRequest,
+    runMonitoringAutomationWorkerUnderLease,
+    readMonitoringAutomationWorkerKeyUnderLease,
+  } = await import("../dist/monitoring-automation-worker.mjs");
+  const f = await fixture(t),
+    g = f.grant();
+  const target = { kind: "radarr-movie", nativeMovieId: 81, tmdbId: 420 };
+  const binding = {
+    source,
+    activationId: g.activationId,
+    writeEpoch: g.writeEpoch,
+    revision: g.revision,
+    target,
+  };
+  const authority = readMonitoringRuleReviewAuthorityUnderLease(
+    f.file,
+    owner,
+    binding,
+    token,
+  );
+  assert.equal(authority.state, "review-authorized");
+  const now = Date.now();
+  const base = {
+    ruleId: id(1000),
+    creatorId: owner,
+    channel: "web",
+    ...binding,
+    reviewedAtMs: now,
+    startAtMs: now,
+    desiredMonitored: false,
+    finalPolicy: { kind: "duration", durationMs: 60000 },
+    initialMonitored: true,
+    contextDigest: "c".repeat(64),
+    decisionFence: authority.decisionFence,
+  };
+  const rule = {
+    ...base,
+    reviewDigest: createHash("sha256")
+      .update(JSON.stringify(["monitoring-rule-v1", base]))
+      .digest("hex"),
+  };
+  assert.equal(
+    registerConfirmedMonitoringRuleUnderLease(
+      f.file,
+      owner,
+      { rule, confirmedByUser: true },
+      token,
+    ).status,
+    "scheduled",
+  );
+  // No session exists during scheduler execution; only durable approval and current MFA account/grant.
+  f.sql((db) => db.exec("DELETE FROM web_sessions"));
+  const call = (action, value = {}) => {
+    const req = captureMonitoringAutomationWorkerRequest(action, value);
+    return req
+      ? runMonitoringAutomationWorkerUnderLease(f.file, req)
+      : { state: "invalid" };
+  };
+  const prepare = (claim, monitored) => ({
+    runId: claim.runId,
+    claimId: claim.claimId,
+    observation: {
+      ...binding,
+      monitored,
+      contextDigest: rule.contextDigest,
+      decisionFence: rule.decisionFence,
+      condition: "not-applicable",
+    },
+    evidenceDigest: "d".repeat(64),
+    expectedObservationDigest: "e".repeat(64),
+  });
+  const start = call("claim-due");
+  assert.equal(start.state, "claimed");
+  assert.equal(start.phase.phase, "start");
+  assert.equal(call("claim-due").state, "idle");
+  const p = prepare(start, true),
+    c = { runId: start.runId, claimId: start.claimId };
+  assert.equal(
+    call("preflight", { ...c, claimId: id(77) }).state,
+    "not-authorized",
+  );
+  assert.equal(call("preflight", c).state, "authorized");
+  const env = createSecretEnvelope(
+    "fixture",
+    new Map([["fixture", Buffer.alloc(32, 12)]]),
+  );
+  const digest = createHash("sha256").update("fictional-key").digest();
+  const open = (str, context) => env.open(str, context);
+  assert.equal(
+    readMonitoringAutomationWorkerKeyUnderLease(
+      f.file,
+      c,
+      "https://wrong.invalid",
+      "127.0.0.1",
+      digest,
+      open,
+    ),
+    null,
+  );
+  const key = readMonitoringAutomationWorkerKeyUnderLease(
+    f.file,
+    c,
+    "https://fixture.invalid",
+    "127.0.0.1",
+    digest,
+    open,
+  );
+  assert.equal(key?.toString("ascii"), "fictional-key");
+  key?.fill(0);
+  assert.equal(
+    call("reserve", {
+      ...p,
+      observation: { ...p.observation, monitored: false },
+    }).state,
+    "not-authorized",
+  );
+  const reserved = call("reserve", p);
+  assert.equal(reserved.state, "reserved");
+  assert.equal(call("reserve", p).state, "not-authorized");
+  assert.equal(call("admit", p).state, "admitted");
+  assert.equal(call("admit", p).state, "not-authorized");
+  assert.equal(call("settle", { ...c, outcome: "reported" }).state, "reported");
+  assert.equal(
+    call("observe", {
+      ...c,
+      observationDigest: p.expectedObservationDigest,
+      observedAtMs: Date.now(),
+    }).state,
+    "observed",
+  );
+  assert.equal(call("claim-due").state, "idle");
+  // Advance wall clock for the duration measured from observed start.
+  const real = Date.now;
+  const observed = f.sql(
+    (db) =>
+      db
+        .prepare(
+          "SELECT finished_at_ms AS t FROM arr_monitoring_automation_runs WHERE id=?",
+        )
+        .get(start.runId).t,
+  );
+  Date.now = () => observed + 60001;
+  try {
+    const restore = call("claim-due");
+    assert.equal(restore.state, "claimed");
+    assert.equal(restore.phase.phase, "restore");
+    assert.equal(restore.phase.priorOperationId, reserved.operationId);
+    const p2 = prepare(restore, false),
+      c2 = { runId: restore.runId, claimId: restore.claimId };
+    const child = call("reserve", p2);
+    assert.equal(child.state, "reserved");
+    assert.notEqual(child.operationId, reserved.operationId);
+    assert.equal(call("admit", p2).state, "admitted");
+    assert.equal(
+      call("settle", { ...c2, outcome: "reported" }).state,
+      "reported",
+    );
+    assert.equal(
+      call("observe", {
+        ...c2,
+        observationDigest: p2.expectedObservationDigest,
+        observedAtMs: Date.now(),
+      }).state,
+      "observed",
+    );
+    assert.equal(call("claim-due").state, "idle");
+    assert.equal(
+      f.sql(
+        (db) =>
+          db
+            .prepare(
+              "SELECT status FROM arr_monitoring_automation_rules WHERE id=?",
+            )
+            .get(rule.ruleId).status,
+      ),
+      "completed",
+    );
+    assert.equal(
+      f.sql(
+        (db) =>
+          db
+            .prepare(
+              "SELECT count(*) AS n FROM arr_movie_monitoring_intents WHERE state='change-observed'",
+            )
+            .get().n,
+      ),
+      2,
+    );
+    assert.throws(
+      () =>
+        f.sql((db) =>
+          db
+            .prepare(
+              "UPDATE arr_monitoring_automation_runs SET reason='fabricated' WHERE id=?",
+            )
+            .run(start.runId),
+        ),
+      /IMMUTABLE_MONITORING_AUTOMATION_RUN/u,
+    );
+  } finally {
+    Date.now = real;
+  }
+});
