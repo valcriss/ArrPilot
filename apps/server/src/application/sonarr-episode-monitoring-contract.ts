@@ -141,6 +141,11 @@ function canonical(v: z.infer<typeof snapshot>) {
     episodes: [...v.episodes].sort((a, b) => a.id - b.id),
   };
 }
+/** Strict canonical full-series observation shared by independent monitoring capabilities. */
+export function parseEpisodeMonitoringEvidence(raw: unknown) {
+  const parsed = snapshot.safeParse(raw);
+  return parsed.success ? canonical(parsed.data) : null;
+}
 export function projectEpisodeMonitoringEvidence(
   rawBinding: unknown,
   rawSeries: unknown,

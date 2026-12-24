@@ -1,3 +1,4 @@
+import { assertNativeSonarrSeriesMonitoringPolicy } from "./native-sonarr-series-policy-proof.mjs";
 import assert from "node:assert/strict";
 import {
   assertNativeSonarrEpisodeMonitoring,
@@ -319,6 +320,18 @@ async function main() {
         ],
       });
     }
+    if (process.env.ARRPILOT_NATIVE_EPISODE_MONITORING_PROOF === "1")
+      await assertNativeSonarrSeriesMonitoringPolicy(
+        api,
+        seriesId,
+        fictionalTvdbId,
+        {
+          apiKey,
+          key: await readFile(keyFile),
+          cert: await readFile(certFile),
+          ca: await readFile(caFile, "utf8"),
+        },
+      );
     const commands = await api("command");
     assert.ok(
       !commands.some((c) => /search/i.test(c.name ?? c.commandName ?? "")),

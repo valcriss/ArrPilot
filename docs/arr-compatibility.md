@@ -783,3 +783,28 @@ authorization and current source write-approval lifecycle are still
 trusted caller requirements; no existing route grants write access. The
 local fixture exercises loss of the current grant and an exact admitted
 receipt without retry.
+
+### Sonarr global series and future-season policy (qualification in progress)
+
+The pinned [SeriesEditorController](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Series/SeriesEditorController.cs)
+accepts optional global monitoring and new-season policy fields separately.
+The internal candidate allows one exact native series/TVDB identity and one
+field per reviewed write, to the dedicated `series/editor` path with file
+moves explicitly disabled. No episode/season flag, profile, tag, folder or
+search is implied. A full bounded canonical snapshot of configured flags
+and file state binds the review; global disable changes effective monitoring,
+not the configured episode flags. Future seasons can be configured without
+reactivating the series. A 202 is only a report; independent reads must match
+the entire expected snapshot before calling the result observed.
+
+This is not yet a user-facing capability. The isolated native test explicitly
+reviews disable, future-policy enable/restore while globally disabled, and
+re-enable, then checks the exact original surrounding context. Native CI
+qualification is pending. Before exposing this capability, implement an
+independent MFA/consent-bound grant and durable one-shot ledger with receipts,
+recovery and audited inverse. A pending policy operation must conflict with
+pending exact-episode writes on the same instance and series (both native and
+TVDB identities), in both directions. Undo must refuse if a later policy or
+episode decision exists, including a different actor or a change restored to
+the original flag; recovery must never retry an uncertain native request.
+Keep the season-level editor separate until its native effects are qualified.
