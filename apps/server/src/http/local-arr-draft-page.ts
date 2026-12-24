@@ -6822,6 +6822,15 @@ async function renderActiveSources() {
       }catch{healthNote.textContent=healthLabel("Supervision indisponible ou autorisation retirée.","Health unavailable or authorization withdrawn.");}finally{healthRead.disabled=healthDays.disabled=false;}
     });
     healthPanel.append(healthTitle,healthDays,healthRead,healthNote,healthIncidents);
+    if(item.webhook?.state==="waiting"||item.webhook?.state==="observed"){
+      const hint=document.createElement("p");const w=item.webhook;
+      if(w.state==="waiting")hint.textContent=healthLabel("Webhook entrant activé : aucune observation réconciliée.","Incoming webhook enabled: no reconciled observation.");
+      else if(w.causal==="not-established"&&["transfer","catalogue","health"].includes(w.category)&&["reachable","unverified"].includes(w.api)&&Number.isFinite(Date.parse(w.observedAt))&&["complete-first-page","partial-first-page","unverified","not-checked"].includes(w.queue)&&["complete-first-page","partial-first-page","unverified","not-checked"].includes(w.history)&&["reported","none","unverified","not-checked"].includes(w.targetFile)){
+        const labels={transfer:healthLabel("Transfert","Transfer"),catalogue:healthLabel("Catalogue","Catalogue"),health:healthLabel("Santé","Health"),"complete-first-page":healthLabel("Première page complète","Complete first page"),"partial-first-page":healthLabel("Page partielle","Partial page"),unverified:healthLabel("Non vérifié","Unverified"),"not-checked":healthLabel("Non contrôlé","Not checked"),reported:healthLabel("Fichier déclaré","File declared"),none:healthLabel("Aucun fichier déclaré","No file declared")};
+        hint.textContent=healthLabel("Dernière vérification API déclenchée par webhook : ","Last API observation triggered by webhook: ")+labels[w.category]+" · "+new Date(w.observedAt).toLocaleString(fixtureLocale())+" · "+(w.api==="reachable"?healthLabel("API accessible","API reachable"):labels.unverified)+" · "+healthLabel("File : ","Queue: ")+labels[w.queue]+" · "+healthLabel("Historique : ","History: ")+labels[w.history]+" · "+labels[w.targetFile]+". "+healthLabel("Aucun lien causal ni présence sur disque établis.","No causal link or disk presence established.");
+      }else hint.textContent=healthLabel("Observation webhook indisponible.","Webhook observation unavailable.");
+      healthPanel.append(hint);
+    }
     const journal=document.createElement("button"),journalNext=document.createElement("button"),journalRows=document.createElement("ol"),journalStatus=document.createElement("p");
     const journalOperation=document.createElement("select"),journalDays=document.createElement("select"),operationLabel=document.createElement("label"),daysLabel=document.createElement("label"),journalStats=document.createElement("section");
     journalOperation.add(new Option("Toutes les opérations",""));journalOperation.add(new Option("Recherches ciblées","targeted-search"));journalOperation.add(new Option("Sélections de release","release-grab"));

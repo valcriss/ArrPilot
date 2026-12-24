@@ -175,3 +175,37 @@ test("closes the approval file if it changes size or a read fails", async () => 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("incoming webhook digest is per-source, activation-bound, distinct from all Arr API credentials", () => {
+  const webhook = {
+    activationId: "11111111-2222-4333-8444-555555555555",
+    secretSha256: "cd".repeat(32),
+  };
+  const approved = parsePrivateArrApproval({
+    version: 1,
+    sources: [{ ...entry, webhook }],
+  });
+  expect(approved.find(draftId)?.webhook).toEqual(webhook);
+  expect(Object.isFrozen(approved.find(draftId)?.webhook)).toBe(true);
+  const second = {
+    ...entry,
+    draftId: "arr-22222222-2222-4333-8444-555555555555",
+    baseUrl: "https://radarr.fixture.invalid/",
+    address: "192.168.10.12",
+    keySha256: "ef".repeat(32),
+  };
+  for (const sources of [
+    [{ ...entry, webhook: { ...webhook, secretSha256: entry.keySha256 } }],
+    [
+      { ...entry, webhook: { ...webhook, secretSha256: second.keySha256 } },
+      second,
+    ],
+    [
+      { ...entry, webhook },
+      { ...second, webhook },
+    ],
+    [{ ...entry, webhook: { ...webhook, activationId: "not-an-activation" } }],
+    [{ ...entry, webhook: { ...webhook, secret: "raw-not-allowed" } }],
+  ])
+    expect(() => parsePrivateArrApproval({ version: 1, sources })).toThrow();
+});

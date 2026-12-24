@@ -1174,3 +1174,12 @@ La vue Web « Supervision observée » et `get_instance_health` consultent
 les mêmes observations persistées, sans interroger Arr au moment de la
 lecture. Les droits courants sont revérifiés ; aucune donnée brute du
 fournisseur, clé ou URL ne quitte le canal de collecte.
+
+### Webhooks entrants facultatifs (recette locale)
+
+Voir [la recette privée FR/EN](arr-inbound-webhook-recipe.md).
+Un secret par source et activation autorise uniquement des signaux
+de rafraîchissement, jamais une écriture Arr. La vérification native
+reste distincte du signal et la collecte indépendante continue sans
+webhook. La route est désactivée par défaut et non exposée par le
+démarrage normal.

@@ -1,3 +1,10 @@
+import { createArrWebhookHints } from "../dist/application/arr-webhook-hints.js";
+import { createActiveArrWebhookReconciler } from "../dist/application/active-arr-webhook-reconcile.js";
+import { createArrWebhookBus } from "../dist/application/arr-webhook-bus.js";
+import {
+  createLocalArrWebhookRoute,
+  arrWebhookPrefix,
+} from "../dist/http/local-arr-webhook-route.js";
 import { createActiveArrHealthCollector } from "../dist/application/active-arr-health-collector.js";
 import { createPrivateHealthHistory } from "../dist/application/private-health-history.js";
 import assert from "node:assert/strict";
@@ -6,8 +13,8 @@ import { Buffer } from "node:buffer";
 import { once } from "node:events";
 import { URL } from "node:url";
 import { createServer } from "node:https";
-import { request } from "node:http";
-import { createHash } from "node:crypto";
+import { request, createServer as createHttpServer } from "node:http";
+import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { readFile } from "node:fs/promises";
 import { createLocalVerifiedTargetedSearchChannel } from "../dist/network/local-verified-arr-command-channel.js";
@@ -630,6 +637,127 @@ export async function assertTargetedSearchNativeContract(
               connect: createLocalVerifiedArrChannel(ca),
             });
             await healthCollector(globalThis.AbortSignal.timeout(20000));
+            // An authenticated synthetic webhook is only a refresh hint.
+            // Reconcile current real native API through the same leased SQLite
+            // activation and pinned TLS, without a new Arr command.
+            const webhookBinding = await lease.readHealthCollectorBinding(
+              draft.id,
+            );
+            assert.ok(webhookBinding);
+            const webhookSecret = randomBytes(32).toString("hex");
+            const webhookPin = {
+              activationId: webhookBinding.activationId,
+              secretSha256: createHash("sha256")
+                .update(webhookSecret)
+                .digest("hex"),
+            };
+            const webhookApproval = parsePrivateArrApproval({
+              version: 1,
+              sources: [{ ...approval.find(draft.id), webhook: webhookPin }],
+            });
+            const webhookBus = createArrWebhookBus();
+            const webhookHints = createArrWebhookHints({
+              find: (id) => webhookApproval.find(id)?.webhook ?? null,
+              readBinding: lease.readHealthCollectorBinding,
+              reconcile: createActiveArrWebhookReconciler({
+                approval: webhookApproval,
+                store: lease,
+                openEnvelope: envelope.open,
+                connect: createLocalVerifiedArrChannel(ca),
+                healthCollector,
+              }),
+              publish: webhookBus.publish,
+            });
+            const mediaId =
+              kind === "sonarr" ? targets[0].seriesId : targets[0].movieId;
+            const scope =
+              kind === "sonarr"
+                ? "seriesIds=" + mediaId
+                : "movieIds=" + mediaId;
+            allowedReads.add("/api/v3/queue?page=1&pageSize=25&" + scope);
+            allowedReads.add(
+              "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&" +
+                (kind === "sonarr"
+                  ? "includeSeries=true&includeEpisode=true"
+                  : "includeMovie=true") +
+                "&" +
+                scope,
+            );
+            let webhookRoute;
+            const webhookServer = createHttpServer(
+              (q, s) => void webhookRoute(q, s),
+            );
+            webhookServer.listen(0, "127.0.0.1");
+            await once(webhookServer, "listening");
+            try {
+              const endpoint = webhookServer.address();
+              assert.ok(endpoint && typeof endpoint !== "string");
+              webhookRoute = createLocalArrWebhookRoute(
+                endpoint.port,
+                webhookHints,
+              );
+              const payload = {
+                eventType: "Download",
+                [kind === "sonarr" ? "series" : "movie"]: {
+                  id: mediaId,
+                  path: "/SYNTHETIC-PRIVATE",
+                },
+                downloadId: "PRIVATE-TRANSFER",
+              };
+              const body = JSON.stringify(payload);
+              const trigger = () =>
+                globalThis.fetch(
+                  "http://127.0.0.1:" +
+                    endpoint.port +
+                    arrWebhookPrefix +
+                    draft.id,
+                  {
+                    method: "POST",
+                    headers: {
+                      "Content-Type": "application/json",
+                      "X-ArrPilot-Webhook-Secret": webhookSecret,
+                    },
+                    body,
+                    signal: globalThis.AbortSignal.timeout(6000),
+                  },
+                );
+              const writesBefore = seen.length;
+              assert.equal((await trigger()).status, 202);
+              assert.equal((await trigger()).status, 204);
+              for (
+                let i = 0;
+                i < 80 &&
+                !webhookBus.read(draft.id, webhookBinding.activationId);
+                i++
+              )
+                await delay(200);
+              const observedWebhook = webhookBus.read(
+                draft.id,
+                webhookBinding.activationId,
+              );
+              assert.ok(observedWebhook);
+              assert.equal(observedWebhook.api, "reachable");
+              assert.equal(observedWebhook.category, "transfer");
+              assert.equal(observedWebhook.queue, "complete-first-page");
+              assert.equal(observedWebhook.history, "complete-first-page");
+              assert.equal(observedWebhook.causal, "not-established");
+              assert.doesNotMatch(
+                JSON.stringify(observedWebhook),
+                /SYNTHETIC-PRIVATE|PRIVATE-TRANSFER/u,
+              );
+              assert.equal(seen.length, writesBefore);
+              process.stdout.write(
+                "Pinned " +
+                  kind +
+                  " authenticated webhook hint reconciled exact native source through SQLite/TLS, duplicate coalesced, no native write or receipt correlation.\n",
+              );
+            } finally {
+              webhookServer.close();
+              webhookServer.closeAllConnections();
+              await webhookHints.close();
+              webhookBus.clear();
+            }
+
             const webHealth = await call({
               action: "health-history",
               draftId: draft.id,
