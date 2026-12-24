@@ -407,6 +407,10 @@ export default {
     "Explicit permission to change monitoring for identified Radarr movies, separate from movie addition. No explicit search or global changes. Radarr may acquire movies later.",
   privateMovieMonitorConsent:
     "I authorize monitoring changes for selected movies, with separate confirmation of each action.",
+  privateSeriesPolicyNote:
+    "This grant permits reviewed changes to one series global monitoring flag or its future-season policy, not episode flags, searches, or file moves.",
+  privateSeriesPolicyConsent:
+    "Allow explicit series monitoring policy changes only.",
   privateSeriesMonitorNote:
     "Explicit exact Sonarr episode monitoring, separate from series addition. No explicit search or global monitoring changes. Sonarr may acquire episodes later.",
   privateSeriesMonitorConsent:

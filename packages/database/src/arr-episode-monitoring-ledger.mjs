@@ -336,7 +336,12 @@ function undoCandidate(db, actor, token, q, now, exclude = null) {
         r.id,
         exclude,
         exclude,
+      ) ||
+    db
+      .prepare(
+        "SELECT 1 FROM arr_series_policy_intents WHERE instance_id=? AND (tvdb_id=? OR series_id=?) AND created_at_ms>=? LIMIT 1",
       )
+      .get(q.source, r.tvdb_id, r.series_id, r.created_at_ms)
   )
     return null;
   return r;
@@ -515,6 +520,11 @@ export function reserveEpisodeMonitoringUnderLease(file, actor, token, value) {
       db
         .prepare(
           "SELECT 1 FROM arr_episode_monitoring_intents WHERE instance_id=? AND (tvdb_id=? OR series_id=?) AND state IN ('reserved','dispatching','reported','outcome-unknown')",
+        )
+        .get(i.source, i.tvdbId, i.seriesId) ||
+      db
+        .prepare(
+          "SELECT 1 FROM arr_series_policy_intents WHERE instance_id=? AND (tvdb_id=? OR series_id=?) AND state IN ('reserved','dispatching','reported','outcome-unknown')",
         )
         .get(i.source, i.tvdbId, i.seriesId)
     )

@@ -2109,3 +2109,56 @@ MCP scope: `library:read series:monitor` uniquement / only. Tools:
 Le droit par source et le consentement courant sont revérifiés. Une preuve
 enfant ne fonctionne pas avec les commandes de surveillance singleton ou
 annulation inverse. Neither film nor whole-series monitoring is included.
+
+### Politique de suivi global et des futures saisons Sonarr / series policy
+
+La politique est indépendante de la surveillance précise des épisodes. Sur
+une source Sonarr active et compatible, ouvrir **Vérifier l’autorisation de
+politique de suivi**, puis confirmer le droit séparé. Ce droit ne modifie
+aucune série. Dans **Politique de suivi de la série**, renseigner l'identifiant
+Sonarr natif et l'identifiant TVDB, lire l'état, choisir une seule modification :
+
+- suivi global actif/inactif (`{kind: "series", monitored: true/false}`) ;
+- suivi des futures saisons (`{kind: "future-seasons", monitorNewItems:
+"all"/"none"}`).
+
+La revue affiche les drapeaux et les nombres d'épisodes configurés et effectifs
+avant/après. Désactiver le suivi global n'efface pas les drapeaux individuels.
+Modifier la politique des futures saisons ne réactive pas la série. Aucun
+drapeau de saison existante, épisode, fichier, profil, dossier ou tag n'est
+changé par l'opération et aucune recherche explicite n'est déclenchée ; la
+surveillance peut permettre à Sonarr de télécharger ultérieurement du contenu.
+
+MCP scope: **`library:read series:policy`** only, never combined with
+`series:monitor`, `movie:monitor`, search, registration or other write scopes.
+The local consent explicitly selects the approved source and its current
+MFA-bound grant. The tool set is all-or-nothing and is not exposed through
+an external proxy:
+
+- `inspect_series_monitoring_policy`: `source`, `seriesId`, `tvdbId`.
+- `review_series_monitoring_policy`: same identity and one exact `change`.
+  Display the before/after flags and observed counts; an already-configured
+  result needs no write.
+- `set_series_monitoring_policy`: unchanged `source` and review `proof`, with
+  `confirmedByUser: true` only after the user explicitly confirms.
+- `get_series_monitoring_policy_receipt` and
+  `reconcile_series_monitoring_policy_receipt`: `source`, `operationId`.
+  A reported or uncertain native result is not a verified change. Reconcile
+  using only read operations; never replay the write. After grant revocation,
+  receipt/history and read-only reconciliation remain available to the owner
+  through Web when the original active source is still verified.
+- `get_series_monitoring_policy_history`: `source`, `limit` (1–50), and `before`
+  (null or the returned page cursor).
+- `prepare_series_monitoring_policy_undo`: `source`, `operationId`; available
+  for an observed original operation within 30 days and exact unchanged
+  surrounding source context. `undo_series_monitoring_policy`: new unchanged
+  `source` and inverse `proof`, with `confirmedByUser: true` after displaying
+  and confirming the inverse. The audit retains both decisions; it does not
+  cancel downloads. A later policy or episode decision can block the inverse.
+
+Pending global/future policy and episode monitoring writes on the same series
+conflict in both directions, independently of the actor. Source revision,
+activation, write epoch, original login and authorization are checked again.
+One reviewed write can issue at most one native request; restart or restore
+must not turn uncertainty into a new submission. Season-level editing is a
+separate future capability.

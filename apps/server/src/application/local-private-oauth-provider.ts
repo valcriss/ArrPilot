@@ -16,6 +16,7 @@ export const localPrivateMediaAddScope = "library:read media:add media:search";
 export const localPrivateSeriesAddScope =
   "library:read media:search series:add";
 export const localPrivateSeriesMonitorScope = "library:read series:monitor";
+export const localPrivateSeriesPolicyScope = "library:read series:policy";
 export const localPrivateMovieMonitorScope = "library:read movie:monitor";
 export const localPrivateTargetedSearchScope =
   "downloads:write library:read preferences:read releases:search";
@@ -30,6 +31,7 @@ export function parsePrivateOAuthScope(
   enableSeriesAdd = false,
   enableSeriesMonitor = false,
   enableMovieMonitor = false,
+  enableSeriesPolicy = false,
 ) {
   if (value === localPrivateOAuthScope) return localPrivateOAuthScope;
   if (typeof value !== "string") return null;
@@ -50,6 +52,8 @@ export function parsePrivateOAuthScope(
     return localPrivateSeriesAddScope;
   if (enableSeriesMonitor && canonical === localPrivateSeriesMonitorScope)
     return localPrivateSeriesMonitorScope;
+  if (enableSeriesPolicy && canonical === localPrivateSeriesPolicyScope)
+    return localPrivateSeriesPolicyScope;
   if (enableMovieMonitor && canonical === localPrivateMovieMonitorScope)
     return localPrivateMovieMonitorScope;
   if (enableMediaSearch && canonical === localPrivateMediaSearchScope)
@@ -101,6 +105,7 @@ export function createLocalPrivateOAuthProviderConfig(
     enableSeriesAdd = false,
     enableSeriesMonitor = false,
     enableMovieMonitor = false,
+    enableSeriesPolicy = false,
   }: {
     issuer: string;
     resource: URL;
@@ -117,6 +122,7 @@ export function createLocalPrivateOAuthProviderConfig(
     enableSeriesAdd?: boolean;
     enableSeriesMonitor?: boolean;
     enableMovieMonitor?: boolean;
+    enableSeriesPolicy?: boolean;
   },
   resourceProtocol: "http:" | "https:" = "http:",
 ) {
@@ -208,6 +214,7 @@ export function createLocalPrivateOAuthProviderConfig(
               ...(enableMediaSearch && enableMediaAdd ? ["media:add"] : []),
               ...(enableMediaSearch && enableSeriesAdd ? ["series:add"] : []),
               ...(enableSeriesMonitor ? ["series:monitor"] : []),
+              ...(enableSeriesPolicy ? ["series:policy"] : []),
               ...(enableMovieMonitor ? ["movie:monitor"] : []),
               ...(enablePreferences ? [localPrivatePreferencesScope] : []),
               ...(enablePreferences && enablePreferenceWrite
@@ -277,6 +284,7 @@ export function createLocalPrivateOAuthTokenReader({
   enableSeriesAdd = false,
   enableSeriesMonitor = false,
   enableMovieMonitor = false,
+  enableSeriesPolicy = false,
 }: {
   resource: URL;
   clientId: string;
@@ -293,6 +301,7 @@ export function createLocalPrivateOAuthTokenReader({
     mediaAdd?: true;
     seriesAdd?: true;
     seriesMonitor?: true;
+    seriesPolicy?: true;
     movieMonitor?: true;
   } | null>;
   now?: () => number;
@@ -305,6 +314,7 @@ export function createLocalPrivateOAuthTokenReader({
   enableSeriesAdd?: boolean;
   enableSeriesMonitor?: boolean;
   enableMovieMonitor?: boolean;
+  enableSeriesPolicy?: boolean;
 }) {
   const audience = resource.href;
   return async (token: string): Promise<AuthInfo | null> => {
@@ -322,6 +332,7 @@ export function createLocalPrivateOAuthTokenReader({
         enableSeriesAdd,
         enableSeriesMonitor,
         enableMovieMonitor,
+        enableSeriesPolicy,
       );
       if (
         !record?.isValid ||
@@ -346,6 +357,7 @@ export function createLocalPrivateOAuthTokenReader({
             scope !== localPrivateMediaAddScope &&
             scope !== localPrivateSeriesAddScope &&
             scope !== localPrivateSeriesMonitorScope &&
+            scope !== localPrivateSeriesPolicyScope &&
             scope !== localPrivateMovieMonitorScope) ||
         (consent.preferencesWrite === true) !==
           (scope === localPrivatePreferenceWriteScope) ||
@@ -362,6 +374,8 @@ export function createLocalPrivateOAuthTokenReader({
           (scope === localPrivateSeriesAddScope) ||
         (consent.seriesMonitor === true) !==
           (scope === localPrivateSeriesMonitorScope) ||
+        (consent.seriesPolicy === true) !==
+          (scope === localPrivateSeriesPolicyScope) ||
         (consent.movieMonitor === true) !==
           (scope === localPrivateMovieMonitorScope) ||
         !Number.isSafeInteger(time) ||

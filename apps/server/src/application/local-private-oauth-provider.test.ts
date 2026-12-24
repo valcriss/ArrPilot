@@ -759,3 +759,68 @@ test("exact movie monitoring scope is independent of metadata search/addition an
     provider.close();
   }
 });
+
+test("series policy scope is independent of every other capability and must match consent exactly", async () => {
+  const scope = "library:read series:policy";
+  expect(parsePrivateOAuthScope(scope)).toBeNull();
+  const parse = (value: string) =>
+    parsePrivateOAuthScope(
+      value,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+    );
+  expect(parse(scope)).toEqual(scope);
+  for (const other of [
+    "series:monitor",
+    "movie:monitor",
+    "series:add",
+    "media:search",
+    "preferences:read",
+    "downloads:write",
+    "series:policy",
+  ])
+    expect(parse(scope + " " + other)).toBeNull();
+  let flag = true,
+    episode = false,
+    tokenScope = scope;
+  const read = createLocalPrivateOAuthTokenReader({
+    resource,
+    clientId,
+    enableSeriesPolicy: true,
+    enableSeriesMonitor: true,
+    now: () => 1000,
+    findToken: async () => ({
+      isValid: true,
+      clientId,
+      accountId,
+      aud: resource.href,
+      exp: 200,
+      scope: tokenScope,
+      grantId,
+    }),
+    readConsent: async () => ({
+      id: grantId,
+      accountId,
+      clientId,
+      ...(flag ? { seriesPolicy: true as const } : {}),
+      ...(episode ? { seriesMonitor: true as const } : {}),
+    }),
+  });
+  expect(await read(token)).toMatchObject({ scopes: scope.split(" ") });
+  episode = true;
+  expect(await read(token)).toBeNull();
+  episode = false;
+  flag = false;
+  expect(await read(token)).toBeNull();
+  flag = true;
+  tokenScope = "library:read series:monitor";
+  expect(await read(token)).toBeNull();
+});
