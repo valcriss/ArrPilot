@@ -1,6 +1,9 @@
 import {
   readMonitoringRuleReviewAuthorityUnderLease,
   registerConfirmedMonitoringRuleUnderLease,
+  replaceConfirmedMonitoringRuleUnderLease,
+  captureMonitoringAutomationRequest,
+  runMonitoringAutomationUnderLease,
   readMonitoringAutomationRuleUnderLease,
   cancelMonitoringAutomationRuleUnderLease,
 } from "../dist/monitoring-automation-authority.mjs";
@@ -1088,6 +1091,35 @@ test("owner list is source-bound and pause never restores; maintenance is author
   assert.equal(paused.status, "suspended");
   assert.equal(paused.reason, "operator-pause");
   assert.equal(paused.runs[0].reason, "maintenance");
+  const future = {
+    ...base,
+    ruleId: id(1011),
+    reviewedAtMs: Date.now(),
+    startAtMs: Date.now() + 60000,
+  };
+  const proposed = {
+    ...future,
+    reviewDigest: createHash("sha256")
+      .update(JSON.stringify(["monitoring-rule-v1", future]))
+      .digest("hex"),
+  };
+  assert.equal(
+    replaceConfirmedMonitoringRuleUnderLease(
+      f.file,
+      owner,
+      {
+        rule: proposed,
+        previous: {
+          ruleId: paused.ruleId,
+          status: paused.status,
+          updatedAtMs: paused.updatedAtMs,
+        },
+        confirmedByUser: true,
+      },
+      token,
+    ).state,
+    "conflict",
+  );
   assert.equal(
     f.sql(
       (db) =>
@@ -1302,4 +1334,170 @@ test("monitoring worker: no session, exact single native child and duration rest
   } finally {
     Date.now = real;
   }
+});
+
+test("confirmed revision atomically replaces an untouched schedule, preserves linked receipts and refuses conflicts", async (t) => {
+  const f = await fixture(t),
+    g = f.grant();
+  const q = {
+    source,
+    activationId: g.activationId,
+    writeEpoch: g.writeEpoch,
+    revision: g.revision,
+    target: { kind: "radarr-movie", nativeMovieId: 520, tmdbId: 420 },
+  };
+  const read = (ruleId, actor = owner, credential = token) =>
+    readMonitoringAutomationRuleUnderLease(f.file, actor, ruleId, credential);
+  const sign = (num, overrides = {}) => {
+    const now = Date.now();
+    const base = {
+      ruleId: id(num),
+      creatorId: owner,
+      channel: "web",
+      ...q,
+      reviewedAtMs: now,
+      startAtMs: now + 60000,
+      desiredMonitored: false,
+      finalPolicy: { kind: "duration", durationMs: 120000 },
+      initialMonitored: true,
+      contextDigest: "c".repeat(64),
+      decisionFence: readMonitoringRuleReviewAuthorityUnderLease(
+        f.file,
+        owner,
+        q,
+        token,
+      ).decisionFence,
+      ...overrides,
+    };
+    return {
+      ...base,
+      reviewDigest: createHash("sha256")
+        .update(JSON.stringify(["monitoring-rule-v1", base]))
+        .digest("hex"),
+    };
+  };
+  const old = sign(810),
+    first = registerConfirmedMonitoringRuleUnderLease(
+      f.file,
+      owner,
+      { rule: old, confirmedByUser: true },
+      token,
+    );
+  assert.equal(first.status, "scheduled");
+  const next = sign(811, {
+    startAtMs: old.startAtMs + 60000,
+    finalPolicy: { kind: "duration", durationMs: 180000 },
+  });
+  const ref = {
+    ruleId: old.ruleId,
+    status: first.status,
+    updatedAtMs: first.updatedAtMs,
+  };
+  const proposed = { rule: next, previous: ref, confirmedByUser: true };
+  const replace = (raw = proposed, actor = owner, credential = token) =>
+    replaceConfirmedMonitoringRuleUnderLease(f.file, actor, raw, credential);
+  assert.equal(
+    replace({ ...proposed, confirmedByUser: false }).state,
+    "not-authorized",
+  );
+  assert.equal(replace(proposed, other, otherToken).state, "not-authorized");
+  assert.equal(
+    replace({
+      ...proposed,
+      previous: { ...ref, updatedAtMs: ref.updatedAtMs - 1 },
+    }).state,
+    "conflict",
+  );
+  assert.deepEqual(read(old.ruleId), first);
+  assert.equal(read(next.ruleId).state, "not-authorized");
+  // A failure after cancellation but before the link is inserted must roll back both rows.
+  f.sql((db) =>
+    db.exec(
+      "CREATE TRIGGER revision_fixture_abort BEFORE INSERT ON arr_monitoring_automation_revisions BEGIN SELECT RAISE(ABORT,'REVISION_TEST_ABORT'); END;",
+    ),
+  );
+  assert.throws(() => replace(), /REVISION_TEST_ABORT/u);
+  f.sql((db) => db.exec("DROP TRIGGER revision_fixture_abort"));
+  assert.deepEqual(read(old.ruleId), first);
+  assert.equal(read(next.ruleId).state, "not-authorized");
+  const captured = captureMonitoringAutomationRequest(
+    owner,
+    "replace",
+    proposed,
+    token,
+  );
+  assert.ok(captured);
+  const replacement = runMonitoringAutomationUnderLease(f.file, captured);
+  assert.equal(replacement.status, "scheduled");
+  assert.equal(replacement.supersedes, old.ruleId);
+  assert.equal(replacement.finalPolicy.durationMs, 180000);
+  const superseded = read(old.ruleId);
+  assert.equal(superseded.status, "cancelled");
+  assert.equal(superseded.supersededBy, next.ruleId);
+  assert.equal(superseded.finalPolicy.durationMs, 120000);
+  assert.equal(read(next.ruleId, other, otherToken).state, "not-authorized");
+  assert.equal(replace().state, "conflict");
+  assert.throws(
+    () =>
+      f.sql((db) =>
+        db
+          .prepare(
+            "DELETE FROM arr_monitoring_automation_revisions WHERE old_rule_id=?",
+          )
+          .run(old.ruleId),
+      ),
+    /IMMUTABLE_MONITORING_AUTOMATION_REVISION/u,
+  );
+  assert.equal(
+    f.sql(
+      (db) =>
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM arr_monitoring_automation_rules WHERE status='scheduled'",
+          )
+          .get().n,
+    ),
+    1,
+  );
+  assert.equal(
+    f.sql(
+      (db) =>
+        db
+          .prepare("SELECT count(*) AS n FROM arr_monitoring_automation_runs")
+          .get().n,
+    ),
+    0,
+  );
+  assert.equal(
+    f.sql(
+      (db) =>
+        db
+          .prepare("SELECT count(*) AS n FROM arr_movie_monitoring_intents")
+          .get().n,
+    ),
+    0,
+  );
+  const { pauseMonitoringAutomationRuleUnderLease } =
+    await import("../dist/monitoring-automation-authority.mjs");
+  const paused = pauseMonitoringAutomationRuleUnderLease(
+    f.file,
+    owner,
+    next.ruleId,
+    token,
+  );
+  assert.equal(paused.status, "suspended");
+  const third = sign(812);
+  const updated = replace({
+    rule: third,
+    previous: {
+      ruleId: next.ruleId,
+      status: "suspended",
+      updatedAtMs: paused.updatedAtMs,
+    },
+    confirmedByUser: true,
+  });
+  assert.equal(updated.status, "scheduled");
+  assert.equal(updated.supersedes, next.ruleId);
+  assert.equal(read(next.ruleId).supersedes, old.ruleId);
+  assert.equal(read(next.ruleId).supersededBy, third.ruleId);
 });

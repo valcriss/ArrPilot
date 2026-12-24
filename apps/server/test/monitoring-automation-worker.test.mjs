@@ -134,7 +134,7 @@ async function fixture(t, lost, viaWeb = false, cutoff = false) {
   const query = {
     source,
     target: { kind: "radarr-movie", nativeMovieId: 21, tmdbId: 401 },
-    startAtMs: Date.now() + 1000,
+    startAtMs: Date.now() + (viaWeb === "revision" ? 60000 : 1000),
     desiredMonitored: true,
     finalPolicy: lost
       ? { kind: "none" }
@@ -235,38 +235,126 @@ async function fixture(t, lost, viaWeb = false, cutoff = false) {
     assert.equal(list.entries.length, 1);
     assert.equal(list.automationAvailable, true);
     assert.equal(list.qualityCutoffAvailable, cutoff);
-    assert.equal(
-      (
+    if (viaWeb === "revision") {
+      const revise = {
+        ...query,
+        startAtMs: query.startAtMs + 60000,
+        finalPolicy: { kind: "duration", durationMs: 120000 },
+        replacesRuleId: confirmed.ruleId,
+      };
+      const replacement = await (
+        await send({ action: "prepare", query: revise })
+      ).json();
+      assert.equal(replacement.state, "monitoring-rule-preview");
+      assert.deepEqual(replacement.replaces, {
+        ruleId: confirmed.ruleId,
+        updatedAtMs: confirmed.updatedAtMs,
+        status: "scheduled",
+        startAtMs: query.startAtMs,
+        desiredMonitored: true,
+        finalPolicy: query.finalPolicy,
+      });
+      const confirmRevision = {
+        source,
+        targetKind: "radarr-movie",
+        ruleId: replacement.ruleId,
+        proof: replacement.proof,
+        confirmedByUser: true,
+        replacesRuleId: confirmed.ruleId,
+      };
+      const readOld = async () =>
         await (
           await send({
-            action: "pause",
+            action: "read",
             query: {
               source,
               targetKind: "radarr-movie",
               ruleId: confirmed.ruleId,
-              confirmedByUser: true,
             },
           })
-        ).json()
-      ).status,
-      "suspended",
-    );
-    assert.equal(
-      (
-        await (
-          await send({
-            action: "cancel",
-            query: {
-              source,
-              targetKind: "radarr-movie",
-              ruleId: confirmed.ruleId,
-              confirmedByUser: true,
-            },
-          })
-        ).json()
-      ).status,
-      "cancelled",
-    );
+        ).json();
+      assert.equal((await readOld()).status, "scheduled");
+      assert.equal(
+        (
+          await (
+            await send({
+              action: "confirm",
+              query: { ...confirmRevision, replacesRuleId: randomUUID() },
+            })
+          ).json()
+        ).state,
+        "stale-review",
+      );
+      assert.equal((await readOld()).status, "scheduled");
+      const revised = await (
+        await send({ action: "confirm", query: confirmRevision })
+      ).json();
+      assert.equal(revised.state, "rule-recorded");
+      assert.equal(revised.supersedes, confirmed.ruleId);
+      assert.equal(revised.finalPolicy.durationMs, 120000);
+      const old = await readOld();
+      assert.equal(old.status, "cancelled");
+      assert.equal(old.supersededBy, revised.ruleId);
+      assert.equal(old.finalPolicy.durationMs, 60000);
+      assert.equal(
+        (
+          await (
+            await send({ action: "confirm", query: confirmRevision })
+          ).json()
+        ).state,
+        "stale-review",
+      );
+      const history = await (
+        await send({
+          action: "list",
+          query: {
+            source,
+            targetKind: "radarr-movie",
+            limit: 10,
+            before: null,
+          },
+        })
+      ).json();
+      assert.equal(history.entries.length, 2);
+      assert.equal(
+        history.entries.filter((e) => e.status === "scheduled").length,
+        1,
+      );
+      assert.equal(native.countMovieMonitoringPuts(), 0);
+    } else {
+      assert.equal(
+        (
+          await (
+            await send({
+              action: "pause",
+              query: {
+                source,
+                targetKind: "radarr-movie",
+                ruleId: confirmed.ruleId,
+                confirmedByUser: true,
+              },
+            })
+          ).json()
+        ).status,
+        "suspended",
+      );
+      assert.equal(
+        (
+          await (
+            await send({
+              action: "cancel",
+              query: {
+                source,
+                targetKind: "radarr-movie",
+                ruleId: confirmed.ruleId,
+                confirmedByUser: true,
+              },
+            })
+          ).json()
+        ).status,
+        "cancelled",
+      );
+    }
   } else {
     reviewed = await review.prepare(cap, query);
     assert.equal(reviewed.state, "monitoring-rule-preview");
@@ -437,6 +525,44 @@ test("quality rule suspends on a profile revision change even if the native qual
     });
     assert.equal(f.native.countMovieMonitoringPuts(), 1);
     assert.equal(f.readRule().status, "suspended");
+    assert.equal((await f.worker().cycle()).state, "idle");
+  } finally {
+    Date.now = real;
+  }
+});
+
+test("authenticated Web revision is read-only until exact confirmation and preserves both linked receipts", async (t) => {
+  const f = await fixture(t, false, "revision");
+  assert.equal(f.readRule().status, "cancelled");
+  assert.equal(f.native.countMovieMonitoringPuts(), 0);
+  await f.reopen();
+  assert.equal(f.readRule().status, "cancelled");
+  const rows = () =>
+    f.f.withDb((db) =>
+      db
+        .prepare(
+          "SELECT id,status,start_at_ms,next_check_ms FROM arr_monitoring_automation_rules ORDER BY start_at_ms",
+        )
+        .all(),
+    );
+  const [old, replacement] = rows();
+  assert.equal(old.status, "cancelled");
+  assert.equal(replacement.status, "scheduled");
+  const real = Date.now;
+  let time = old.start_at_ms;
+  Date.now = () => time;
+  try {
+    assert.equal((await f.worker().cycle()).state, "idle");
+    assert.equal(f.native.countMovieMonitoringPuts(), 0);
+    time = replacement.start_at_ms;
+    assert.equal((await f.worker().cycle()).state, "observed");
+    assert.equal(f.native.countMovieMonitoringPuts(), 1);
+    time = rows()[1].next_check_ms;
+    assert.equal(time, replacement.start_at_ms + 120000);
+    assert.equal((await f.worker().cycle()).state, "observed");
+    assert.equal(f.native.countMovieMonitoringPuts(), 2);
+    assert.equal(rows()[1].status, "completed");
+    assert.equal(rows()[0].status, "cancelled");
     assert.equal((await f.worker().cycle()).state, "idle");
   } finally {
     Date.now = real;

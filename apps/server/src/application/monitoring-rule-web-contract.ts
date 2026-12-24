@@ -47,6 +47,8 @@ export const monitoringRuleSummary = z.strictObject({
   updatedAtMs: time,
   runs: z.array(run).max(20),
   runsTruncated: z.boolean(),
+  supersedes: uuid.optional(),
+  supersededBy: uuid.optional(),
 });
 export const monitoringRuleOutput = z.discriminatedUnion("state", [
   z.strictObject({
@@ -73,6 +75,16 @@ export const monitoringRuleOutput = z.discriminatedUnion("state", [
     after: z.boolean(),
     finalPolicy,
     qualityTarget: ruleCutoffTargetSummary.optional(),
+    replaces: z
+      .strictObject({
+        ruleId: uuid,
+        updatedAtMs: time,
+        status: z.enum(["scheduled", "suspended"]),
+        startAtMs: time,
+        desiredMonitored: z.boolean(),
+        finalPolicy,
+      })
+      .optional(),
     expiresInMs: z.literal(120000),
     explicitConfirmationRequired: z.literal(true),
     searchRequested: z.literal(false),
@@ -134,6 +146,7 @@ export function matchesMonitoringRuleOutput(
       output.startAtMs === q.startAtMs &&
       output.after === q.desiredMonitored &&
       output.before !== output.after &&
+      output.replaces?.ruleId === q.replacesRuleId &&
       JSON.stringify(output.finalPolicy) === JSON.stringify(q.finalPolicy) &&
       Boolean(output.qualityTarget) ===
         (q.finalPolicy.kind === "condition" &&
@@ -149,7 +162,9 @@ export function matchesMonitoringRuleOutput(
     return (
       output.source === command.query.source &&
       output.target.kind === command.query.targetKind &&
-      output.ruleId === command.query.ruleId
+      output.ruleId === command.query.ruleId &&
+      (command.action !== "confirm" ||
+        output.supersedes === command.query.replacesRuleId)
     );
   }
   if (output.state === "rule-list") {

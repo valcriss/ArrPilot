@@ -1168,6 +1168,8 @@ model ArrMonitoringAutomationRule {
   instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
   events ArrMonitoringAutomationEvent[]
   runs ArrMonitoringAutomationRun[]
+  predecessor ArrMonitoringAutomationRevision? @relation("MonitoringRevisionNew")
+  successor ArrMonitoringAutomationRevision? @relation("MonitoringRevisionOld")
   @@index([status,nextCheckMs,id],map:"arr_monitoring_automation_rules_due_idx")
   @@index([creatorId,instanceId,approvedAtMs,id],map:"arr_monitoring_automation_rules_owner_idx")
   @@map("arr_monitoring_automation_rules")
@@ -1199,4 +1201,13 @@ model ArrMonitoringAutomationRun {
   @@index([state,expiresAtMs,id],map:"arr_monitoring_automation_run_due_idx")
   @@index([ruleId,claimedAtMs,id],map:"arr_monitoring_automation_run_history_idx")
   @@map("arr_monitoring_automation_runs")
+}
+
+model ArrMonitoringAutomationRevision {
+  oldRuleId String @id @map("old_rule_id")
+  newRuleId String @unique @map("new_rule_id")
+  revisedAtMs BigInt @map("revised_at_ms")
+  oldRule ArrMonitoringAutomationRule @relation("MonitoringRevisionOld",fields:[oldRuleId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  newRule ArrMonitoringAutomationRule @relation("MonitoringRevisionNew",fields:[newRuleId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@map("arr_monitoring_automation_revisions")
 }

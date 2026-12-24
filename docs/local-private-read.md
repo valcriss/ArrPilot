@@ -2292,3 +2292,12 @@ départ/restauration observés, résultat inconnu et suspension. Une pause ou
 annulation ne restaure rien. En cas de perte de réponse, consulter le reçu
 natif et refaire une revue si nécessaire, sans réémettre aveuglément. Voir
 [contrat de sécurité](monitoring-automation-candidate.md).
+
+Une règle à venir (ou mise en pause par son propriétaire avant tout contrôle
+du moteur) peut être modifiée par une nouvelle revue. Elle reste inchangée
+jusqu'à confirmation du remplacement atomique ; les deux reçus immuables
+restent liés. Une tentative du moteur, même reportée, bloque la modification.
+Le MCP utilise `replacesRuleId` dans prepare et dans la confirmation de la
+nouvelle preuve et du nouvel identifiant. Afficher l'ancienne et la nouvelle
+planification ; une réponse incertaine exige de relire la liste, jamais de
+réessayer. Aucune restauration ou recherche implicite.

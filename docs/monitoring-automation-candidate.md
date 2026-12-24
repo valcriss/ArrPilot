@@ -109,15 +109,25 @@ IDs, a UTC-converted local date, the desired flag and restoration policy.
 Review the original and desired flag, time and condition before confirming.
 A confirmed record is not a native execution receipt. The list shows
 scheduler-origin runs and any native receipt IDs; pause/cancel prevent future
-work without implicitly restoring the flag. Cancel a suspended rule and make a
-new explicit review to authorize a different schedule. Existing rules remain
-readable when the worker is off.
+work without implicitly restoring the flag. A future rule, or a rule paused
+by its owner before any scheduler attempt, can be revised with a new review.
+The old record stays active (or paused) until exact confirmation; the
+transaction cancels it, registers the new immutable rule and links the two
+receipts. A worker claim, even a deferred check, a changed source binding,
+an expired start or a conflicting change blocks replacement. Started rules
+cannot be revised or automatically restored: a new decision requires the
+existing cancellation and exact review flow. Existing rules remain readable
+when the worker is off.
 
 MCP tool `manage_persistent_monitoring_rule` requires exactly
 `library:read movie:monitor` or `library:read series:policy`, depending on the
 target, and the same exact source-bound consent. The confirm operation must
 include the original proof and rule ID and `confirmedByUser: true` only after
-the user approves unattended execution. It does not store or reuse an OAuth
+the user approves unattended execution. For a revision, include
+`replacesRuleId` in prepare, show the prior schedule and proposed schedule, and
+send that same prior ID with the new proof and new rule ID at confirmation.
+The old receipt exposes `supersededBy`, and the new receipt `supersedes`.
+No change is made by reviewing or discarding a revision. It does not store or reuse an OAuth
 token. The configured profile quality cutoff is distinct from the effective quality floor and custom-format targets. Other axes remain outside this rule condition. Shared or ambiguous file pointers are unknown; a missing file is not qualified. The selected profile revision is bound to the reviewed context; later profile edits suspend rather than reinterpret the rule. This does not claim all MON-004/005 variants are complete.
 
 Qualification: real local TLS + real SQLite start/restore and lost-response

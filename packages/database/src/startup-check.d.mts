@@ -1287,6 +1287,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         action:
           | "review-authority"
           | "register"
+          | "replace"
           | "read"
           | "cancel"
           | "list"
@@ -1701,4 +1702,6 @@ export type MonitoringAutomationRuleSummary = {
     origin: "scheduler";
   }[];
   runsTruncated: boolean;
+  supersedes?: string;
+  supersededBy?: string;
 };
