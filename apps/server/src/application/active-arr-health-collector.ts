@@ -35,14 +35,27 @@ export function createActiveArrHealthCollector({
   openEnvelope: ReturnType<typeof createSecretEnvelope>["open"];
   connect?: VerifiedArrConnect;
 }) {
-  async function observe(source: string, outer: AbortSignal) {
+  const inFlight = new Set<string>();
+  async function observe(
+    source: string,
+    outer: AbortSignal,
+    expectedActivation?: string,
+  ) {
     const pin = approval.find(source);
-    if (!pin || outer.aborted) return;
+    if (!pin || outer.aborted || inFlight.has(source)) return;
+    inFlight.add(source);
     const signal = AbortSignal.any([outer, AbortSignal.timeout(12000)]);
     const digest = Buffer.from(pin.keySha256, "hex");
     try {
       const first = await store.readHealthCollectorBinding(source);
-      if (!first || first.sourceId !== source || signal.aborted) return;
+      if (
+        !first ||
+        first.sourceId !== source ||
+        (expectedActivation !== undefined &&
+          first.activationId !== expectedActivation) ||
+        signal.aborted
+      )
+        return;
       const bind = () =>
         store.readActiveArrBinding(
           first.actorId,
@@ -127,18 +140,20 @@ export function createActiveArrHealthCollector({
         state = "unavailable";
       else state = "unknown";
       if (!(await guard())) return;
-      await store.recordHealthObservation(first, {
+      const recorded = await store.recordHealthObservation(first, {
         observedAtMs: Date.now(),
         state,
         latencyMs: Math.min(60000, Math.max(0, latencyMs)),
       });
+      if (recorded === "recorded" || recorded === "duplicate") return state;
     } catch {
       /* a failed collector operation implies missing coverage */
     } finally {
       digest.fill(0);
+      inFlight.delete(source);
     }
   }
-  return async (signal: AbortSignal) => {
+  const collect = async (signal: AbortSignal) => {
     if (signal.aborted) return;
     const ids = (await store.listHealthCollectorSources())
       .filter((id) => approval.find(id) !== null)
@@ -151,4 +166,11 @@ export function createActiveArrHealthCollector({
       }),
     );
   };
+  return Object.assign(collect, {
+    observePinnedSource: (
+      source: string,
+      activationId: string,
+      signal: AbortSignal,
+    ) => observe(source, signal, activationId),
+  });
 }

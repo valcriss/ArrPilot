@@ -22,7 +22,10 @@ const approval = parsePrivateArrApproval({
 });
 type Options = Parameters<typeof createActiveArrConnections>[0];
 type Channel = Awaited<ReturnType<NonNullable<Options["connect"]>>>;
-function fixture(commandConnect?: Options["commandConnect"]) {
+function fixture(
+  commandConnect?: Options["commandConnect"],
+  readWebhookSummary?: Options["readWebhookSummary"],
+) {
   const store = {
     readPrivateArrDraftBinding: vi.fn(async () => ({
       id: draftId,
@@ -108,6 +111,7 @@ function fixture(commandConnect?: Options["commandConnect"]) {
     openEnvelope: () => null,
     connect,
     ...(commandConnect ? { commandConnect } : {}),
+    ...(readWebhookSummary ? { readWebhookSummary } : {}),
   };
   const activation = createActiveArrConnections(options),
     token = createWebSessionToken();
@@ -1287,4 +1291,34 @@ test("explicit launch uses only prior confirmed review from same write epoch, at
     await call({ action: "targeted-search-execute", draftId, query: second }),
   ).toEqual({ state: "not-submitted" });
   expect(commandDispatch).toHaveBeenCalledTimes(1);
+});
+
+test("only currently visible active source gets a read-only webhook summary", async () => {
+  const summary = vi.fn<NonNullable<Options["readWebhookSummary"]>>(
+    async () => ({ state: "waiting" }),
+  );
+  const f = fixture(undefined, summary);
+  f.store.listActiveArrSources.mockResolvedValue([
+    {
+      id: draftId,
+      kind: "sonarr",
+      name: "Fixture",
+      version: "4.0.20.3014",
+      state: "active-read-only",
+    },
+  ]);
+  expect(await f.run({ action: "list" })).toMatchObject({
+    state: "listed",
+    items: [{ id: draftId, webhook: { state: "waiting" } }],
+  });
+  expect(summary).toHaveBeenCalledWith("admin", draftId);
+  expect(summary).not.toHaveBeenCalledWith("admin", otherId);
+  summary.mockResolvedValue(null);
+  expect(await f.run({ action: "list" })).toMatchObject({
+    state: "listed",
+    items: [{ id: draftId }],
+  });
+  expect(JSON.stringify(await f.run({ action: "list" }))).not.toContain(
+    "webhook",
+  );
 });

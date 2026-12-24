@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { createWebSessionToken } from "@arrpilot/security";
 import { beforeEach, expect, test, vi } from "vitest";
 import { createWebLoginChallengeToken } from "../application/web-login-challenge-token.js";
@@ -172,4 +176,107 @@ test("a failed terminal write closes the listener and releases the lease", async
   expect(io.stderr.mock.calls.flat().join("")).not.toContain(
     "fixture terminal failure",
   );
+});
+
+test("incoming webhook opt-in is rejected without pinned active sources and independent polling", async () => {
+  const output = capture();
+  expect(
+    await runLocalPreviewServe(
+      "/tmp/fixture.db",
+      { ARRPILOT_ARR_WEBHOOKS: "1" },
+      output,
+    ),
+  ).toBe(2);
+  expect(output.stderr).toHaveBeenCalledWith(
+    expect.stringContaining("independent health polling"),
+  );
+  expect(service.acquire).not.toHaveBeenCalled();
+});
+
+test("opt-in local source listener admits vendor Test only with the current source activation, no session or external read", async () => {
+  const folder = await mkdtemp(
+    join(tmpdir(), "arrpilot-private-webhook-test-"),
+  );
+  const file = join(folder, "pins.json"),
+    sourceId = "arr-11111111-2222-4333-8444-555555555555",
+    activationId = "11111111-2222-4333-8444-555555555555",
+    secret = "ab".repeat(32);
+  const read = vi.fn(async () => ({
+    sourceId,
+    activationId,
+    actorId: "fixture-admin",
+    kind: "radarr",
+    version: "7.0.3.10918",
+  }));
+  service.acquire.mockResolvedValue({
+    status: "verified",
+    release: service.release,
+    readWebSession: vi.fn(),
+    readHealthCollectorBinding: read,
+    listHealthCollectorSources: vi.fn(async () => []),
+  });
+  await writeFile(
+    file,
+    JSON.stringify({
+      version: 1,
+      sources: [
+        {
+          draftId: sourceId,
+          baseUrl: "https://fixture.invalid/",
+          address: "192.168.10.2",
+          keySha256: "cd".repeat(32),
+          webhook: {
+            activationId,
+            secretSha256: createHash("sha256").update(secret).digest("hex"),
+          },
+        },
+      ],
+    }),
+    { mode: 0o600 },
+  );
+  const control = new AbortController(),
+    io = capture();
+  const task = runLocalPreviewServe(
+    "/tmp/fixture.db",
+    {
+      ARRPILOT_ACTIVE_LOCAL_SOURCES: "1",
+      ARRPILOT_HEALTH_MONITOR: "1",
+      ARRPILOT_ARR_WEBHOOKS: "1",
+      ARRPILOT_PRIVATE_ARR_APPROVAL_FILE: file,
+    },
+    io,
+    control.signal,
+    "source-setup",
+  );
+  try {
+    const origin = await Promise.race([
+      io.started,
+      task.then(() => {
+        throw Error("listener did not start");
+      }),
+    ]);
+    const send = (token: string) =>
+      fetch(origin + "/arrpilot/webhook/arr/" + sourceId, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-ArrPilot-Webhook-Secret": token,
+        },
+        body: JSON.stringify({ eventType: "Test", movie: { id: 1 } }),
+      });
+    expect((await send(secret)).status).toBe(204);
+    expect((await send("00".repeat(32))).status).toBe(401);
+    read.mockResolvedValue({
+      ...(await read()),
+      activationId: "22222222-2222-4222-8222-222222222222",
+    });
+    expect((await send(secret)).status).toBe(401);
+    expect(service.resolve).not.toHaveBeenCalled();
+    expect(io.stdout.mock.calls.flat().join("")).not.toContain(secret);
+  } finally {
+    control.abort();
+    await task;
+    await rm(folder, { recursive: true, force: true });
+  }
+  expect(service.release).toHaveBeenCalledOnce();
 });

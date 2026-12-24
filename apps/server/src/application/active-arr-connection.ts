@@ -1,3 +1,4 @@
+import type { PublicWebhookSummary } from "./arr-webhook-hints.js";
 import { createPrivateHealthHistory } from "./private-health-history.js";
 import {
   privateWantedInput,
@@ -258,6 +259,13 @@ export function createActiveArrConnections(
   options: Omit<Options, "store"> & {
     store: Store;
     schedulerAvailable?: () => boolean;
+    readWebhookSummary?: (
+      actor: string,
+      source: string,
+    ) => Promise<
+      | ({ state: "waiting" } | ({ state: "observed" } & PublicWebhookSummary))
+      | null
+    >;
     commandConnect?: NonNullable<
       Parameters<typeof createTargetedSearchExecution>[0]["commandConnect"]
     >;
@@ -611,13 +619,26 @@ export function createActiveArrConnections(
       const items = await store.listActiveArrSources(actor);
       if (!(await permission.stillSignedIn()) || permission.signal.aborted)
         return { state: "denied" } as const;
-      return items === null
-        ? ({ state: "unavailable" } as const)
-        : ({
-            state: "listed",
-            items: items.slice(0, 100),
-            truncated: items.length > 100,
-          } as const);
+      if (items === null) return { state: "unavailable" } as const;
+      const rows = items.slice(0, 100);
+      const visible = options.readWebhookSummary
+        ? await Promise.all(
+            rows.map(async (item) => {
+              const summary = await options.readWebhookSummary!(
+                actor,
+                item.id,
+              ).catch(() => null);
+              return summary ? { ...item, webhook: summary } : item;
+            }),
+          )
+        : rows;
+      if (!(await permission.stillSignedIn()) || permission.signal.aborted)
+        return { state: "denied" } as const;
+      return {
+        state: "listed",
+        items: visible,
+        truncated: items.length > 100,
+      } as const;
     }
     const id = input.draftId;
     if (input.action === "read") return activeReader(actor, id, permission);

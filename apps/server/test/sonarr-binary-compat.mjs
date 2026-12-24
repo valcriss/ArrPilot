@@ -1,3 +1,9 @@
+import { createServer as createHttpServer } from "node:http";
+import { createArrWebhookHints } from "../dist/application/arr-webhook-hints.js";
+import {
+  createLocalArrWebhookRoute,
+  arrWebhookPrefix,
+} from "../dist/http/local-arr-webhook-route.js";
 import { projectPrivateQualityProfiles } from "../dist/application/private-arr-quality-profile.js";
 import { projectPrivateWanted } from "../dist/application/private-arr-wanted.js";
 import {
@@ -11,7 +17,7 @@ import {
 } from "../dist/infrastructure/local-arr-read-fixture.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, createHash } from "node:crypto";
 import { once } from "node:events";
 import {
   lstat,
@@ -729,6 +735,105 @@ async function withVendor(kind, binary, version, run) {
       await rm(data, { recursive: true, force: true });
     }
   }
+}
+/** Real pinned sender, one test message only, no provider creation.
+ * Local isolated native config and receiver; no download client or user data. */
+async function checkPinnedWebhookAuth(kind, binary, version) {
+  await withVendor(kind, binary, version, async ({ port, key }) => {
+    const sourceId = "arr-11111111-2222-4333-8444-555555555555",
+      activationId = "11111111-2222-4333-8444-555555555555";
+    const secret = randomBytes(32).toString("hex"),
+      secretSha256 = createHash("sha256").update(secret).digest("hex");
+    let received = 0,
+      reconciled = 0,
+      route;
+    const hints = createArrWebhookHints({
+      find: (id) => (id === sourceId ? { activationId, secretSha256 } : null),
+      readBinding: async () => ({ sourceId, activationId, kind, version }),
+      reconcile: async () => {
+        reconciled++;
+        return null;
+      },
+      publish: () => {
+        throw Error("unexpected publication");
+      },
+    });
+    const receiver = createHttpServer((q, s) => {
+      received++;
+      void route(q, s);
+    });
+    receiver.listen(0, "127.0.0.1");
+    await once(receiver, "listening");
+    const addr = receiver.address();
+    assert.ok(addr && typeof addr !== "string");
+    route = createLocalArrWebhookRoute(addr.port, hints);
+    const origin = "http://127.0.0.1:" + port + "/compat/api/v3/notification";
+    const call = (suffix, body) =>
+      globalThis.fetch(origin + suffix, {
+        method: body ? "POST" : "GET",
+        headers: { "X-Api-Key": key, "Content-Type": "application/json" },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+        redirect: "error",
+        signal: globalThis.AbortSignal.timeout(10000),
+      });
+    try {
+      const before = await call("");
+      assert.equal(before.status, 200);
+      const beforeRows = await before.json();
+      const schema = await call("/schema");
+      assert.equal(schema.status, 200);
+      const provider = (await schema.json()).find(
+        (v) => v.implementation === "Webhook",
+      );
+      assert.ok(provider);
+      const config = (token) => ({
+        ...provider,
+        name: "ArrPilot isolated fixture",
+        fields: provider.fields.map((f) =>
+          f.name === "url"
+            ? {
+                ...f,
+                value:
+                  "http://127.0.0.1:" + addr.port + arrWebhookPrefix + sourceId,
+              }
+            : f.name === "headers"
+              ? {
+                  ...f,
+                  value: [{ key: "X-ArrPilot-Webhook-Secret", value: token }],
+                }
+              : f,
+        ),
+      });
+      assert.ok(provider.fields.some((f) => f.name === "headers"));
+      const wrong = await call(
+        "/test",
+        config(randomBytes(32).toString("hex")),
+      );
+      assert.equal(wrong.status, 400);
+      await wrong.body?.cancel();
+      const valid = await call("/test", config(secret));
+      assert.ok(
+        valid.ok,
+        "Native webhook test with custom header must succeed, HTTP " +
+          valid.status,
+      );
+      await valid.body?.cancel();
+      assert.equal(received, 2);
+      assert.equal(reconciled, 0);
+      const after = await call("");
+      assert.equal(after.status, 200);
+      assert.deepEqual(await after.json(), beforeRows);
+      process.stdout.write(
+        "Pinned " +
+          kind +
+          " native webhook Test proves custom header authentication, wrong secret refused, no persisted provider or reconciliation.\n",
+      );
+    } finally {
+      receiver.close();
+      receiver.closeAllConnections();
+      await hints.close();
+    }
+  });
 }
 async function checkPinnedHistory(kind, binary, version) {
   await withVendor(
@@ -1458,6 +1563,9 @@ if (kind === "mixed") {
   assert.equal(version, pinned[kind]);
   assert.equal(peerBinary, undefined);
   assert.equal(peerVersion, undefined);
-  await runSingle(kind, binary, version);
-  await checkPinnedHistory(kind, binary, version);
+  if (process.env.ARRPILOT_CHECK_WEBHOOK_ONLY !== "1") {
+    await runSingle(kind, binary, version);
+    await checkPinnedHistory(kind, binary, version);
+  }
+  await checkPinnedWebhookAuth(kind, binary, version);
 }

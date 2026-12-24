@@ -5740,6 +5740,17 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                         kind: "sonarr",
                         name: "Source active de recette",
                         version: "4.0.0.1",
+                        webhook: {
+                          state: "observed",
+                          category: "transfer",
+                          observedAt: "2026-12-24T05:30:00.000Z",
+                          api: "reachable",
+                          queue: "partial-first-page",
+                          history: "complete-first-page",
+                          targetFile: "reported",
+                          causal: "not-established",
+                        },
+
                         state: writeEnabled
                           ? "active-targeted-search"
                           : "active-read-only",
@@ -6190,6 +6201,11 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       page.getByText("Active (lecture seule)", { exact: false }),
     ).toBeVisible();
     await expect(testButton).toBeHidden();
+    await expect(
+      page.getByText(
+        /Dernière vérification API déclenchée par webhook : Transfert.*File : Page partielle.*Aucun lien causal ni présence sur disque établis/u,
+      ),
+    ).toBeVisible();
     await page.getByRole("button", { name: "Lire le catalogue actif" }).click();
     await expect(
       page.getByText("Lecture vérifiée : 1 médias. Série de recette"),
