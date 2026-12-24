@@ -91,3 +91,26 @@ la réapparition d'un fichier, l'absence d'envoi en cas de doublon incertain,
 la redaction des GUID et la répétition sûre. Il reste à qualifier le contrat
 sur les deux binaires natifs isolés et à relier le droit de canal réel,
 l'interface Web et le MCP sous leurs autorisations existantes.
+
+## Qualification native minimale sur binaires épinglés
+
+Test distinct, exécuté avec les binaires officiels Sonarr 4.0.20.3014 et
+Radarr 7.0.3.10918 (SHA256 du workflow vérifiés), processus non root et
+réseau limité à `lo`, sans route par défaut et sans proxy transmis au
+processus. Le Newznab fictif sert les métadonnées synthétiques déjà utilisées
+pour les tests de recherche. Le client natif Blackhole Usenet écrit au plus
+un fichier NZB XML artificiel (aucune connexion Usenet, aucun article ou
+média, aucun client externe) dans un dossier temporaire ; son dossier de
+veille demeure vide. Les autres fixtures de lecture refusent toujours toute
+récupération de descripteur.
+
+Les deux binaires ont refusé un GUID différent et un indexer différent
+(HTTP 404, aucune récupération de descripteur ni historique), accepté le
+couple exact frais via POST minimal et renvoyé son écho. Après arrêt, un
+unique événement natif `grabbed` et un unique descripteur fictif sont
+observés, aucune entrée de fichier importé, surveillance inchangée. Cette
+preuve qualifie le contrat positif et le cache dans la fixture isolée ; elle
+ne prouve pas l'absence de concurrence d'autres clients natifs, ni un
+transfert, une importation ou une execution réelle. Le chemin Web/MCP
+demeure désactivé tant que ces limites d'autorité et la recette de bout en
+bout ne sont pas explicitement traitées.

@@ -22,6 +22,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -51,7 +52,11 @@ import {
   createPrivateCatalogueSelection,
   projectPrivateCatalogueRows,
 } from "../dist/application/private-arr-catalogue-selection.js";
-import { startNativeReleaseFeedFixture } from "./native-release-feed-fixture.mjs";
+import {
+  startNativeReleaseFeedFixture,
+  syntheticGrabNzb,
+} from "./native-release-feed-fixture.mjs";
+import { projectReleaseGrabAcceptance } from "../dist/application/verified-release-grab-transport.js";
 import { checkArrReadParity } from "./sonarr-read-parity.mjs";
 import {
   seedSyntheticSeries,
@@ -547,6 +552,104 @@ async function checkNativeReleaseRead(kind, catalogue, options, feed) {
   );
 }
 
+/** No real download client, credentials or Usenet connection. The native
+ * blackhole writes just one tiny artificial NZB descriptor to a fresh temp
+ * directory; its separate watch directory remains empty. Only loopback. */
+async function configureSyntheticGrabBlackhole(data, port, key) {
+  await requireIsolation();
+  const folders = {
+    nzbFolder: join(data, "fixture-nzb"),
+    watchFolder: join(data, "fixture-watch"),
+  };
+  for (const folder of Object.values(folders))
+    await mkdir(folder, { mode: 0o700 });
+  const origin = "http://127.0.0.1:" + port + "/compat";
+  const json = async (path, method, body, expected) => {
+    assert.ok(
+      path === "/api/v3/downloadclient/schema" ||
+        path === "/api/v3/downloadclient",
+    );
+    const result = await globalThis.fetch(origin + path, {
+      method,
+      headers: { "X-Api-Key": key, "Content-Type": "application/json" },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      redirect: "error",
+      signal: globalThis.AbortSignal.timeout(6000),
+    });
+    assert.ok(
+      expected.includes(result.status),
+      "Synthetic blackhole setup HTTP " + result.status,
+    );
+    return result.json();
+  };
+  const existing = await json("/api/v3/downloadclient", "GET", null, [200]);
+  assert.deepEqual(existing, []);
+  const schemas = await json(
+    "/api/v3/downloadclient/schema",
+    "GET",
+    null,
+    [200],
+  );
+  const matching = schemas.filter(
+    (s) => s.implementation === "UsenetBlackhole" && s.protocol === "usenet",
+  );
+  assert.equal(matching.length, 1);
+  const schema = matching[0];
+  const fields = schema.fields.map((field) =>
+    Object.hasOwn(folders, field.name)
+      ? { ...field, value: folders[field.name] }
+      : field,
+  );
+  for (const name of Object.keys(folders))
+    assert.equal(fields.filter((f) => f.name === name).length, 1);
+  const client = await json(
+    "/api/v3/downloadclient",
+    "POST",
+    {
+      ...schema,
+      name: "Synthetic descriptor blackhole",
+      enable: true,
+      priority: 1,
+      removeCompletedDownloads: false,
+      removeFailedDownloads: false,
+      tags: [],
+      fields,
+    },
+    [200, 201],
+  );
+  assert.ok(Number.isSafeInteger(client.id) && client.id > 0);
+  assert.equal(client.implementation, "UsenetBlackhole");
+  return folders;
+}
+
+async function assertSyntheticGrabState(database, kind, folders) {
+  assert.equal(
+    database.prepare("SELECT COUNT(*) AS count FROM DownloadClients").get()
+      .count,
+    1,
+  );
+  // Only a native grabbed event may have been recorded; no import or media file.
+  const history = database.prepare("SELECT EventType FROM History").all();
+  assert.equal(history.length, 1);
+  assert.equal(history[0].EventType, 1);
+  const fileTable = kind === "sonarr" ? "EpisodeFiles" : "MovieFiles";
+  assert.equal(
+    database.prepare(`SELECT COUNT(*) AS count FROM "${fileTable}"`).get()
+      .count,
+    0,
+  );
+  const descriptors = await readdir(folders.nzbFolder);
+  assert.equal(descriptors.length, 1);
+  assert.match(descriptors[0], /\.nzb$/u);
+  const metadata = await lstat(join(folders.nzbFolder, descriptors[0]));
+  assert.ok(metadata.isFile() && metadata.nlink === 1 && metadata.size <= 1024);
+  assert.equal(
+    await readFile(join(folders.nzbFolder, descriptors[0]), "utf8"),
+    syntheticGrabNzb,
+  );
+  assert.deepEqual(await readdir(folders.watchFolder), []);
+}
+
 async function withVendor(kind, binary, version, run) {
   assert.equal(
     version,
@@ -627,6 +730,7 @@ async function withVendor(kind, binary, version, run) {
       );
     }
     let releaseFeed;
+    let releaseGrabFolders;
     let releaseMonitoring;
     let historyRecords;
     await run({
@@ -646,8 +750,15 @@ async function withVendor(kind, binary, version, run) {
       stop: () => stopChild(child),
       populate: async (
         feed,
-        { destination = false, batch = false, collection = false } = {},
+        {
+          destination = false,
+          batch = false,
+          collection = false,
+          grabFixture = false,
+        } = {},
       ) => {
+        assert.equal(grabFixture, feed?.syntheticGrab === true);
+        assert.ok(!grabFixture || (destination && !batch && !collection));
         await stopForSeeding();
         const expected = await (kind === "sonarr"
           ? seedSyntheticSeries(data, { batch })
@@ -690,6 +801,12 @@ async function withVendor(kind, binary, version, run) {
         }
         await startChild();
         await waitForStatus(child, probe, version);
+        if (grabFixture)
+          releaseGrabFolders = await configureSyntheticGrabBlackhole(
+            data,
+            port,
+            key,
+          );
         return expected;
       },
       addCurrentFileMetadata: async (target) => {
@@ -724,13 +841,15 @@ async function withVendor(kind, binary, version, run) {
       using database = new DatabaseSync(join(data, kind + ".db"), {
         readOnly: true,
       });
-      assertNoTransferState(database);
+      if (releaseGrabFolders)
+        await assertSyntheticGrabState(database, kind, releaseGrabFolders);
+      else assertNoTransferState(database);
       assert.deepEqual(
         readReleaseMonitoring(database, kind),
         releaseMonitoring,
-        "Interactive release proof changed native monitoring, registration or profile selection",
+        "Release proof changed native monitoring, registration or profile selection",
       );
-      assert.equal(releaseFeed.stats().downloads, 0);
+      assert.equal(releaseFeed.stats().downloads, releaseGrabFolders ? 1 : 0);
     }
     if (historyRecords !== undefined) {
       await stopForSeeding();
@@ -1271,6 +1390,120 @@ async function checkNativeCatalogueIdentity(kind, catalogue, options) {
   );
 }
 
+/** Qualify only the exact pinned native minimal POST and its response,
+ * with a synthetic descriptor blackhole, never a download server or media.
+ * The actual application workflow remains dormant and separately tested. */
+async function checkPinnedSyntheticGrab(kind, binary, version) {
+  await requireIsolation();
+  await using feed = await startNativeReleaseFeedFixture(kind, {
+    detailed: true,
+    syntheticGrab: true,
+  });
+  await withVendor(kind, binary, version, async ({ populate, port, key }) => {
+    const catalogue = await populate(feed, {
+      destination: true,
+      grabFixture: true,
+    });
+    const origin = "http://127.0.0.1:" + port + "/compat";
+    const json = async (path, method = "GET", body, expectedStatus = 200) => {
+      assert.match(
+        path,
+        /^\/api\/v3\/(?:episode\?seriesId=[1-9]\d*|release(?:\?(?:movieId|episodeId)=[1-9]\d*)?|history\?page=1&pageSize=25&sortKey=date&sortDirection=descending&(?:includeMovie=true&movieIds=[1-9]\d*|includeSeries=true&includeEpisode=true&seriesIds=[1-9]\d*))$/u,
+      );
+      const response = await globalThis.fetch(origin + path, {
+        method,
+        headers: { "X-Api-Key": key, "Content-Type": "application/json" },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+        redirect: "error",
+        signal: globalThis.AbortSignal.timeout(12000),
+      });
+      assert.equal(
+        response.status,
+        expectedStatus,
+        "Synthetic native grab HTTP " + response.status,
+      );
+      return response.json();
+    };
+    let path, historyPath;
+    if (kind === "sonarr") {
+      const episodes = await json(
+        "/api/v3/episode?seriesId=" + catalogue.series[0].id,
+      );
+      assert.equal(episodes.length, 1);
+      assert.equal(episodes[0].hasFile, false);
+      path = "/api/v3/release?episodeId=" + episodes[0].id;
+      historyPath =
+        "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true&seriesIds=" +
+        catalogue.series[0].id;
+    } else {
+      assert.equal(catalogue.movies.length, 1);
+      assert.equal(catalogue.movies[0].hasFile, false);
+      path = "/api/v3/release?movieId=" + catalogue.movies[0].id;
+      historyPath =
+        "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true&movieIds=" +
+        catalogue.movies[0].id;
+    }
+    assert.equal((await json(historyPath)).totalRecords, 0);
+    const rows = await json(path);
+    const matches = rows.filter(
+      (r) =>
+        r.title ===
+          (kind === "sonarr"
+            ? "Le.Phare.en.carton.S01E01.1080p.WEB-DL.H264-FIXTURE"
+            : "L.Ile.en.papier.2024.1080p.WEB-DL.H264-FIXTURE") &&
+        r.approved === true &&
+        r.rejected === false &&
+        r.downloadAllowed === true,
+    );
+    assert.equal(
+      matches.length,
+      1,
+      "Expected exactly one approved fictional release",
+    );
+    const native = { guid: matches[0].guid, indexerId: matches[0].indexerId };
+    assert.deepEqual(await projectReleaseGrabAcceptance(native, native), {
+      status: "accepted",
+    });
+    assert.equal(feed.stats().downloads, 0);
+    // The pinned cache requires both opaque fields. A deliberately different
+    // fixture GUID or indexer must be rejected before any descriptor request.
+    await json(
+      "/api/v3/release",
+      "POST",
+      { ...native, guid: "arrpilot-nonexistent-fixture-reference" },
+      404,
+    );
+    await json(
+      "/api/v3/release",
+      "POST",
+      { ...native, indexerId: native.indexerId + 1000000 },
+      404,
+    );
+    assert.equal(feed.stats().downloads, 0);
+    assert.equal((await json(historyPath)).totalRecords, 0);
+    const acknowledgment = await json("/api/v3/release", "POST", native);
+    assert.deepEqual(projectReleaseGrabAcceptance(native, acknowledgment), {
+      status: "accepted",
+    });
+    assert.equal(feed.stats().downloads, 1);
+    let history;
+    for (let attempt = 0; attempt < 20; attempt++) {
+      history = await json(historyPath);
+      if (history.totalRecords > 0) break;
+      await delay(250);
+    }
+    assert.equal(history.totalRecords, 1);
+    assert.equal(history.records[0].eventType, "grabbed");
+    // Blackhole descriptor and exact history are asserted by withVendor
+    // after stop; no repeat POST here, only one deliberate fixture operation.
+  });
+  process.stdout.write(
+    "Pinned " +
+      kind +
+      " native synthetic release grab: exact GUID/indexer echo, one artificial NZB descriptor, one grabbed event, no media import, monitoring unchanged.\n",
+  );
+}
+
 async function runSingle(kind, binary, version) {
   await requireIsolation();
   await using feed = await startNativeReleaseFeedFixture(kind);
@@ -1684,7 +1917,10 @@ if (kind === "mixed") {
   assert.equal(version, pinned[kind]);
   assert.equal(peerBinary, undefined);
   assert.equal(peerVersion, undefined);
-  await runSingle(kind, binary, version);
-  if (kind === "radarr") await checkNativeRadarrCollections(binary, version);
-  await checkPinnedHistory(kind, binary, version);
+  if (process.env.ARRPILOT_CHECK_SYNTHETIC_GRAB_ONLY !== "1") {
+    await runSingle(kind, binary, version);
+    if (kind === "radarr") await checkNativeRadarrCollections(binary, version);
+    await checkPinnedHistory(kind, binary, version);
+  }
+  await checkPinnedSyntheticGrab(kind, binary, version);
 }

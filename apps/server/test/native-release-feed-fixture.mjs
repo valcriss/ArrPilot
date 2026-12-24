@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { URL } from "node:url";
 
 const namespace = "http://www.newznab.com/DTD/2010/feeds/attributes/";
+// Deliberately fake descriptor: no Usenet server, articles or actual media.
+// Only the disposable blackhole fixture may receive these bytes.
+export const syntheticGrabNzb =
+  '<?xml version="1.0" encoding="UTF-8"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file poster="fixture@example.invalid" date="1700000000" subject="synthetic fixture only"><groups><group>alt.fixture.invalid</group></groups><segments><segment bytes="1" number="1">synthetic-fixture-only@example.invalid</segment></segments></file></nzb>';
 // Public synthetic catalogue identities already seeded by the binary harness.
 const cases = {
   sonarr: {
@@ -71,9 +76,10 @@ function feed(item, origin, show, detailed, date) {
 /** Fixture only. No links have content and no user configuration is accepted. */
 export async function startNativeReleaseFeedFixture(
   kind,
-  { detailed = false, batch = false } = {},
+  { detailed = false, batch = false, syntheticGrab = false } = {},
 ) {
   assert.ok(kind === "sonarr" || kind === "radarr");
+  assert.ok(!syntheticGrab || (detailed && !batch));
   const item = cases[kind];
   const date = new Date(Date.now() - 3_600_000).toUTCString();
   let origin;
@@ -83,7 +89,24 @@ export async function startNativeReleaseFeedFixture(
     const url = new URL(request.url, origin);
     if (url.pathname === "/no-download") {
       stats.downloads++;
-      response.writeHead(410).end();
+      // The old read-only fixtures still reject every retrieval. The new
+      // fixture has no external content and serves exactly one candidate
+      // descriptor, once, to a loopback-only blackhole client.
+      if (
+        syntheticGrab &&
+        stats.downloads === 1 &&
+        request.method === "GET" &&
+        url.origin === origin &&
+        url.search === "?candidate=0"
+      ) {
+        response
+          .writeHead(200, {
+            "Content-Type": "application/x-nzb",
+            "Content-Length": Buffer.byteLength(syntheticGrabNzb),
+            Connection: "close",
+          })
+          .end(syntheticGrabNzb);
+      } else response.writeHead(410).end();
       return;
     }
     const query = url.searchParams;
@@ -146,6 +169,7 @@ export async function startNativeReleaseFeedFixture(
   return {
     origin,
     category: item.category,
+    syntheticGrab,
     stats: () => ({ ...stats }),
     change(next) {
       assert.ok(next === "empty" || next === "observed" || next === "outage");
