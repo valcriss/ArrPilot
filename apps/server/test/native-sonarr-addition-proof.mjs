@@ -258,7 +258,9 @@ async function main() {
     assert.ok(fixture.requestKinds().includes("new-season"));
     if (process.env.ARRPILOT_NATIVE_EPISODE_MONITORING_PROOF === "1") {
       const batchDb = join(work, "episode-batch.db");
+      const policyDb = join(work, "series-policy.db");
       await copyFile(databaseFile, batchDb);
+      await copyFile(databaseFile, policyDb);
       await assertNativeSonarrEpisodeMonitoring(
         api,
         seriesId,
@@ -326,6 +328,7 @@ async function main() {
         seriesId,
         fictionalTvdbId,
         {
+          databaseFile: join(work, "series-policy.db"),
           apiKey,
           key: await readFile(keyFile),
           cert: await readFile(certFile),

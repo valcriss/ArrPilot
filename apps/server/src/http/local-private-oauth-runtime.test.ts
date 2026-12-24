@@ -700,3 +700,52 @@ test("episode monitoring group capabilities are all required and cannot be mount
     config.approvals.close();
   }
 });
+
+test("series policy capability must be complete and cannot be mounted on a proxy", async () => {
+  const keys = [
+    "inspectSeriesMonitoringPolicy",
+    "prepareSeriesMonitoringPolicy",
+    "executeSeriesMonitoringPolicy",
+    "readSeriesMonitoringPolicyReceipt",
+    "reconcileSeriesMonitoringPolicyReceipt",
+    "readSeriesMonitoringPolicyHistory",
+    "prepareSeriesMonitoringPolicyUndo",
+    "executeSeriesMonitoringPolicyUndo",
+  ] as const;
+  for (const key of keys) {
+    const config = options(),
+      createProvider = vi.fn(config.createProvider);
+    try {
+      await expect(
+        startLocalPrivateOAuthRuntime({
+          ...config,
+          createProvider,
+          [key]: vi.fn(async () => null),
+        }),
+      ).rejects.toThrow(
+        "Series policy requires a complete independent capability",
+      );
+      expect(createProvider).not.toHaveBeenCalled();
+    } finally {
+      config.approvals.close();
+    }
+  }
+  const config = options(),
+    createProvider = vi.fn(config.createProvider),
+    start = vi.fn(async () => ({ close: async () => {} }));
+  try {
+    await expect(
+      startLocalPrivateOAuthRuntime(
+        {
+          ...config,
+          createProvider,
+          ...Object.fromEntries(keys.map((k) => [k, vi.fn(async () => null)])),
+        },
+        { origin: "https://127.0.0.1:48901", start },
+      ),
+    ).rejects.toThrow("scope is local only");
+    expect(start).not.toHaveBeenCalled();
+  } finally {
+    config.approvals.close();
+  }
+});

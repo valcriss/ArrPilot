@@ -137,6 +137,30 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   reconcileEpisodeMonitoringReceipt?: NonNullable<
     Endpoint["reconcileEpisodeMonitoringReceipt"]
   >;
+  inspectSeriesMonitoringPolicy?: NonNullable<
+    Endpoint["inspectSeriesMonitoringPolicy"]
+  >;
+  readSeriesMonitoringPolicyHistory?: NonNullable<
+    Endpoint["readSeriesMonitoringPolicyHistory"]
+  >;
+  prepareSeriesMonitoringPolicyUndo?: NonNullable<
+    Endpoint["prepareSeriesMonitoringPolicyUndo"]
+  >;
+  executeSeriesMonitoringPolicyUndo?: NonNullable<
+    Endpoint["executeSeriesMonitoringPolicyUndo"]
+  >;
+  prepareSeriesMonitoringPolicy?: NonNullable<
+    Endpoint["prepareSeriesMonitoringPolicy"]
+  >;
+  executeSeriesMonitoringPolicy?: NonNullable<
+    Endpoint["executeSeriesMonitoringPolicy"]
+  >;
+  readSeriesMonitoringPolicyReceipt?: NonNullable<
+    Endpoint["readSeriesMonitoringPolicyReceipt"]
+  >;
+  reconcileSeriesMonitoringPolicyReceipt?: NonNullable<
+    Endpoint["reconcileSeriesMonitoringPolicyReceipt"]
+  >;
   inspectMovieMonitoring?: NonNullable<Endpoint["inspectMovieMonitoring"]>;
   prepareEpisodeMonitoringBatch?: NonNullable<
     Endpoint["prepareEpisodeMonitoringBatch"]
@@ -236,6 +260,14 @@ export async function startLocalPrivateOAuthRuntime(
       options.executeEpisodeMonitoring ||
       options.readEpisodeMonitoringReceipt ||
       options.reconcileEpisodeMonitoringReceipt ||
+      options.inspectSeriesMonitoringPolicy ||
+      options.readSeriesMonitoringPolicyHistory ||
+      options.prepareSeriesMonitoringPolicyUndo ||
+      options.executeSeriesMonitoringPolicyUndo ||
+      options.prepareSeriesMonitoringPolicy ||
+      options.executeSeriesMonitoringPolicy ||
+      options.readSeriesMonitoringPolicyReceipt ||
+      options.reconcileSeriesMonitoringPolicyReceipt ||
       options.inspectMovieMonitoring ||
       options.prepareEpisodeMonitoringBatch ||
       options.executeEpisodeMonitoringBatch ||
@@ -350,6 +382,19 @@ export async function startLocalPrivateOAuthRuntime(
     throw Error(
       "Episode history and undo require the complete independent monitoring capability",
     );
+  const seriesPolicyCapabilities = [
+    options.inspectSeriesMonitoringPolicy,
+    options.prepareSeriesMonitoringPolicy,
+    options.executeSeriesMonitoringPolicy,
+    options.readSeriesMonitoringPolicyReceipt,
+    options.reconcileSeriesMonitoringPolicyReceipt,
+    options.readSeriesMonitoringPolicyHistory,
+    options.prepareSeriesMonitoringPolicyUndo,
+    options.executeSeriesMonitoringPolicyUndo,
+  ];
+  const enableSeriesPolicy = seriesPolicyCapabilities.every(Boolean);
+  if (seriesPolicyCapabilities.some(Boolean) && !enableSeriesPolicy)
+    throw Error("Series policy requires a complete independent capability");
   const enableMovieMonitor = !!(
     options.inspectMovieMonitoring &&
     options.prepareMovieMonitoring &&
@@ -632,6 +677,30 @@ export async function startLocalPrivateOAuthRuntime(
                     options.reconcileEpisodeMonitoringReceipt!,
                 }
               : {}),
+            ...(enableSeriesPolicy
+              ? {
+                  readSeriesMonitoringPolicyHistory:
+                    options.readSeriesMonitoringPolicyHistory!,
+                  prepareSeriesMonitoringPolicyUndo:
+                    options.prepareSeriesMonitoringPolicyUndo!,
+                  executeSeriesMonitoringPolicyUndo:
+                    options.executeSeriesMonitoringPolicyUndo!,
+                }
+              : {}),
+            ...(enableSeriesPolicy
+              ? {
+                  inspectSeriesMonitoringPolicy:
+                    options.inspectSeriesMonitoringPolicy!,
+                  prepareSeriesMonitoringPolicy:
+                    options.prepareSeriesMonitoringPolicy!,
+                  executeSeriesMonitoringPolicy:
+                    options.executeSeriesMonitoringPolicy!,
+                  readSeriesMonitoringPolicyReceipt:
+                    options.readSeriesMonitoringPolicyReceipt!,
+                  reconcileSeriesMonitoringPolicyReceipt:
+                    options.reconcileSeriesMonitoringPolicyReceipt!,
+                }
+              : {}),
             ...(enableMovieHistory
               ? {
                   readMovieMonitoringHistory:
@@ -718,6 +787,7 @@ export async function startLocalPrivateOAuthRuntime(
         enableMediaAdd,
         enableSeriesAdd,
         enableSeriesMonitor,
+        enableSeriesPolicy,
         enableMovieMonitor,
       },
       proxy ? "https:" : "http:",
@@ -736,6 +806,7 @@ export async function startLocalPrivateOAuthRuntime(
       enableMediaAdd,
       enableSeriesAdd,
       enableSeriesMonitor,
+      enableSeriesPolicy,
       enableMovieMonitor,
     });
     readToken = createLocalPrivateOAuthTokenReader({
@@ -751,6 +822,7 @@ export async function startLocalPrivateOAuthRuntime(
       enableMediaAdd,
       enableSeriesAdd,
       enableSeriesMonitor,
+      enableSeriesPolicy,
       enableMovieMonitor,
     });
     return Object.freeze({

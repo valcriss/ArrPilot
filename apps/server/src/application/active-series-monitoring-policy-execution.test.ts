@@ -1,3 +1,9 @@
+import { createLocalMcpAdminConsentCatalogue } from "./local-mcp-private-arr.js";
+import type { AuthInfo } from "@modelcontextprotocol/server";
+import {
+  activeArrInput,
+  createActiveArrConnections,
+} from "./active-arr-connection.js";
 import { expect, test, vi } from "vitest";
 import { createWebSessionToken } from "@arrpilot/security";
 import { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
@@ -109,7 +115,14 @@ function fixture() {
         : plan!.intent.change.monitorNewItems === "all",
     channel: plan!.intent.channel,
     state,
-    reason: "fixture",
+    reason:
+      state === "change-observed"
+        ? "change-observed"
+        : state === "reported"
+          ? "native-reported"
+          : state === "outcome-unknown"
+            ? "transport-unknown"
+            : "confirmed",
     createdAtMs: 1000,
     updatedAtMs: 1001,
     searchRequested: false,
@@ -156,7 +169,9 @@ function fixture() {
                   actor: "owner",
                   receipt: receipt(),
                   undoOf: null,
-                  events: [{ observedAtMs: 1001, state, reason: "fixture" }],
+                  events: [
+                    { observedAtMs: 1001, state, reason: receipt().reason },
+                  ],
                 },
               ]
             : [],
@@ -274,7 +289,26 @@ function fixture() {
     connect: async () => ({ peer, exchange, close: () => {} }),
     monitorConnect: async () => ({ peer, dispatch, close: () => {} }),
   };
+  const route = createActiveArrConnections({
+    approval,
+    openEnvelope: options.openEnvelope,
+    store: store as unknown as Parameters<
+      typeof createActiveArrConnections
+    >[0]["store"],
+    connect: options.connect!,
+    seriesPolicyConnect: options.monitorConnect!,
+  });
+  const web = (input: unknown, session = token.token) =>
+    route(
+      cap.actor,
+      session,
+      cap.scope,
+      activeArrInput.parse(input),
+      cap.permission,
+    );
   return {
+    options,
+    web,
     run,
     store,
     cap,
@@ -469,4 +503,545 @@ test("source policy grant has independent review, bound to session and revision,
   });
   expect(f.exchange).not.toHaveBeenCalled();
   expect(f.dispatch).not.toHaveBeenCalled();
+});
+
+test("policy inspect, receipt and history reject malformed inputs, invalid capabilities, foreign source and missing approval", async () => {
+  const f = fixture();
+  f.qualify();
+  f.enable();
+  const exact = { source, seriesId: 81, tvdbId: 420 },
+    ref = "11111111-2222-4333-8444-555555555555",
+    rq = { source, operationId: ref },
+    hq = { source, limit: 10, before: null },
+    denied = { state: "not-submitted" };
+  expect(await f.service.inspect(f.cap, exact)).toMatchObject({
+    state: "series-policy-inspection",
+    flags: { seriesMonitored: true },
+  });
+  const methods = [
+    [f.service.inspect, exact],
+    [f.service.prepare, query],
+    [f.service.readReceipt, rq],
+    [f.service.reconcileReceipt, rq],
+    [f.service.history, hq],
+    [f.service.prepareUndo, rq],
+    [f.service.execute, { source, proof: ref }],
+  ] as const;
+  const aborted = new AbortController();
+  aborted.abort();
+  for (const [method, input] of methods) {
+    expect(await method(f.cap, {})).toEqual(denied);
+    for (const cap of [
+      { ...f.cap, actor: "" },
+      { ...f.cap, scope: "" },
+      { ...f.cap, sessionDigest: new Uint8Array(31) },
+      { ...f.cap, sessionDigest: undefined as never },
+      { ...f.cap, permission: { ...f.cap.permission, signal: aborted.signal } },
+      {
+        ...f.cap,
+        permission: { ...f.cap.permission, stillSignedIn: async () => false },
+      },
+    ])
+      expect(await method(cap, input)).toEqual(denied);
+  }
+  const foreign = "arr-22222222-2222-4333-8444-555555555555";
+  for (const [method, input] of methods)
+    expect(await method(f.cap, { ...input, source: foreign })).toEqual(denied);
+  expect(await f.service.history(f.cap, hq)).toMatchObject({
+    state: "series-policy-history",
+    entries: [],
+  });
+  expect(await f.service.prepareUndo(f.cap, rq)).toEqual(denied);
+  expect(f.dispatch).not.toHaveBeenCalled();
+});
+test("global policy inverse has its own confirmation, stale context cannot undo", async () => {
+  const f = fixture();
+  f.qualify();
+  f.enable();
+  const r = await f.service.prepare(f.cap, query);
+  if (r.state !== "series-policy-review") throw Error("review");
+  expect(
+    await f.service.executeUndo(f.cap, { source, proof: r.proof }),
+  ).toEqual({ state: "not-submitted" });
+  expect(
+    await f.service.execute(f.cap, { source, proof: r.proof }),
+  ).toMatchObject({ result: { receipt: { state: "change-observed" } } });
+  const q = { source, operationId: r.proof };
+  f.episodes[0]!.monitored = true;
+  expect(await f.service.prepareUndo(f.cap, q)).toEqual({
+    state: "not-submitted",
+  });
+  f.episodes[0]!.monitored = false;
+  const u = await f.service.prepareUndo(f.cap, q);
+  expect(u).toMatchObject({
+    state: "series-policy-undo-review",
+    undoOf: r.proof,
+    change: { kind: "series", monitored: true },
+    downloadCancellation: false,
+  });
+  if (u.state !== "series-policy-undo-review") throw Error("inverse");
+  expect(await f.service.execute(f.cap, { source, proof: u.proof })).toEqual({
+    state: "not-submitted",
+  });
+  expect(
+    await f.service.executeUndo(f.cap, { source, proof: u.proof }),
+  ).toMatchObject({
+    result: { receipt: { state: "change-observed", enabled: true } },
+  });
+  expect(f.dispatch).toHaveBeenCalledTimes(2);
+});
+test("future policy inverse preserves global and individual flags, proof is invalidated on source reset", async () => {
+  const f = fixture();
+  f.qualify();
+  f.enable();
+  f.series.monitorNewItems = "all";
+  const q = {
+    ...query,
+    change: { kind: "future-seasons", monitorNewItems: "none" },
+  };
+  const first = await f.service.prepare(f.cap, q);
+  if (first.state !== "series-policy-review") throw Error("review");
+  f.service.clearSource(source);
+  expect(
+    await f.service.execute(f.cap, { source, proof: first.proof }),
+  ).toEqual({ state: "not-submitted" });
+  const r = await f.service.prepare(f.cap, q);
+  if (r.state !== "series-policy-review") throw Error("review");
+  expect(
+    await f.service.execute(f.cap, { source, proof: r.proof }),
+  ).toMatchObject({ result: { receipt: { state: "change-observed" } } });
+  const u = await f.service.prepareUndo(f.cap, {
+    source,
+    operationId: r.proof,
+  });
+  if (u.state !== "series-policy-undo-review") throw Error("inverse");
+  expect(u.change).toEqual({ kind: "future-seasons", monitorNewItems: "all" });
+  expect(
+    await f.service.executeUndo(f.cap, { source, proof: u.proof }),
+  ).toMatchObject({ result: { receipt: { state: "change-observed" } } });
+  expect(f.series.monitored).toBe(true);
+  expect(f.episodes.every((p) => !p.monitored)).toBe(true);
+});
+test("live binding, native evidence, and receipt guards fail closed on changed identities and store errors", async () => {
+  const f = fixture();
+  f.qualify();
+  f.enable();
+  const denial = { state: "not-submitted" };
+  const q = { source, seriesId: 81, tvdbId: 420 };
+  const normal = {
+    id: source,
+    kind: "sonarr" as const,
+    baseUrl,
+    revision,
+    activationId,
+    writeEpoch,
+  };
+  const binding = vi.mocked(f.store.readActiveSeriesMonitoringPolicyBinding);
+  for (const bad of [
+    { ...normal, kind: "radarr" as const },
+    { ...normal, id: "other" },
+    { ...normal, baseUrl: "https://other.invalid" },
+    null,
+  ]) {
+    binding.mockResolvedValueOnce(bad);
+    expect(await f.service.inspect(f.cap, q)).toEqual(denial);
+  }
+  binding.mockRejectedValueOnce(Error("store"));
+  expect(await f.service.inspect(f.cap, q)).toEqual(denial);
+  for (const bad of [
+    { ...normal, revision: "b".repeat(64) },
+    { ...normal, activationId: "other" },
+    { ...normal, writeEpoch: "other" },
+    null,
+  ]) {
+    binding.mockResolvedValueOnce(normal).mockResolvedValueOnce(bad);
+    expect(await f.service.inspect(f.cap, q)).toEqual(denial);
+  }
+  const r = await f.service.prepare(f.cap, query);
+  if (r.state !== "series-policy-review") throw Error("review");
+  f.setRevision("b".repeat(64));
+  expect(await f.service.execute(f.cap, { source, proof: r.proof })).toEqual(
+    denial,
+  );
+  f.setRevision(revision);
+  const r2 = await f.service.prepare(f.cap, query);
+  if (r2.state !== "series-policy-review") throw Error("review");
+  expect(
+    await f.service.execute(f.cap, { source, proof: r2.proof }),
+  ).toMatchObject({ result: { receipt: { state: "change-observed" } } });
+  const rq = { source, operationId: r2.proof },
+    hq = { source, limit: 10, before: null };
+  const observed = await f.store.runArrSeriesMonitoringPolicyLedger(
+    "owner",
+    "read",
+    rq,
+    f.cap.sessionDigest,
+  );
+  if (observed.state !== "observed") throw Error("receipt");
+  f.run.mockResolvedValueOnce({
+    ...observed,
+    receipt: { ...observed.receipt, source: "foreign" },
+  });
+  expect(await f.service.readReceipt(f.cap, rq)).toEqual(denial);
+  f.run.mockRejectedValueOnce(Error("store"));
+  expect(await f.service.readReceipt(f.cap, rq)).toEqual(denial);
+  const rb = vi.mocked(f.store.readActiveArrBinding);
+  for (const bad of [
+    null,
+    { ...normal, id: "foreign" },
+    { ...normal, kind: "radarr" as const },
+    { ...normal, baseUrl: "https://other.invalid" },
+  ]) {
+    rb.mockResolvedValueOnce(bad);
+    expect(await f.service.history(f.cap, hq)).toEqual(denial);
+  }
+  rb.mockRejectedValueOnce(Error("store"));
+  expect(await f.service.history(f.cap, hq)).toEqual(denial);
+  f.run.mockResolvedValueOnce({
+    state: "history",
+    source,
+    entries: [
+      {
+        actor: "foreign",
+        receipt: observed.receipt,
+        undoOf: null,
+        events: [
+          {
+            observedAtMs: 1001,
+            state: "change-observed",
+            reason: "change-observed",
+          },
+        ],
+      },
+    ],
+    next: null,
+  });
+  expect(await f.service.history(f.cap, hq)).toEqual(denial);
+  f.run.mockResolvedValueOnce({
+    state: "history",
+    source: "foreign",
+    entries: [],
+    next: null,
+  });
+  expect(await f.service.history(f.cap, hq)).toEqual(denial);
+  expect(f.dispatch).toHaveBeenCalledOnce();
+});
+test("source access review refuses missing session, unmatched source, changed epoch and expired proofs", async () => {
+  const f = fixture();
+  f.qualify();
+  const denied = { state: "denied" },
+    stale = { state: "stale" };
+  const status = {
+      action: "series-policy-access-status" as const,
+      draftId: source,
+    },
+    prepare = {
+      action: "series-policy-access-prepare" as const,
+      draftId: source,
+      enable: true,
+    };
+  const call = (
+    i: Parameters<typeof f.access>[3],
+    scope = f.cap.scope,
+    token = f.token.token,
+    permission = f.cap.permission,
+  ) => f.access("owner", token, scope, i, permission);
+  expect(await call(status, "", f.token.token)).toEqual(denied);
+  expect(await call(status, f.cap.scope, "bad")).toEqual(denied);
+  const aborted = new AbortController();
+  aborted.abort();
+  expect(
+    await call(status, f.cap.scope, f.token.token, {
+      ...f.cap.permission,
+      signal: aborted.signal,
+    }),
+  ).toEqual(denied);
+  expect(
+    await call({
+      ...status,
+      draftId: "arr-22222222-2222-4333-8444-555555555555",
+    }),
+  ).toEqual(denied);
+  f.run.mockRejectedValueOnce(Error("store"));
+  expect(await call(status)).toEqual(denied);
+  f.run.mockResolvedValueOnce({ state: "denied" });
+  expect(await call(status)).toEqual(denied);
+  const p = await call(prepare);
+  if (p.state !== "series-policy-access-preview") throw Error("review");
+  const c = {
+    action: "series-policy-access-confirm" as const,
+    draftId: source,
+    enable: true,
+    proof: p.proof,
+  };
+  expect(await call({ ...c, enable: false })).toEqual(stale);
+  f.setRevision("b".repeat(64));
+  expect(await call(c)).toEqual(stale);
+  f.setRevision(revision);
+  const p2 = await call(prepare);
+  if (p2.state !== "series-policy-access-preview") throw Error("review");
+  f.advance(120001);
+  expect(await call({ ...c, proof: p2.proof })).toEqual(stale);
+  expect(f.exchange).not.toHaveBeenCalled();
+});
+
+test("Web route dispatch applies strict independent series policy contracts, all exact operation paths and invalid projections", async () => {
+  const f = fixture();
+  f.qualify();
+  const exact = { source, seriesId: 81, tvdbId: 420 };
+  const web = (action: string, query: unknown) =>
+    f.web({ action, draftId: source, query });
+  const denied = { state: "not-submitted" };
+  const ref = "11111111-2222-4333-8444-555555555555";
+  const h = { source, limit: 10, before: null },
+    rq = { source, operationId: ref };
+  for (const [action, q] of [
+    ["series-policy-inspect", exact],
+    ["series-policy-prepare", query],
+    ["series-policy-history", h],
+    ["series-policy-undo-prepare", rq],
+    ["series-policy-confirm", { source, proof: ref }],
+    ["series-policy-undo-confirm", { source, proof: ref }],
+    ["series-policy-receipt", rq],
+    ["series-policy-reconcile", rq],
+  ] as const) {
+    expect(
+      activeArrInput.safeParse({
+        action,
+        draftId: "arr-22222222-2222-4333-8444-555555555555",
+        query: q,
+      }).success,
+    ).toBe(false);
+    expect(await f.web({ action, draftId: source, query: q }, "bad")).toEqual(
+      denied,
+    );
+  }
+  expect(await web("series-policy-inspect", exact)).toEqual(denied);
+  expect(
+    await f.web({ action: "series-policy-access-status", draftId: source }),
+  ).toMatchObject({ state: "series-policy-access-status", enabled: false });
+  const p = await f.web({
+    action: "series-policy-access-prepare",
+    draftId: source,
+    enable: true,
+  });
+  if (p.state !== "series-policy-access-preview") throw Error("access");
+  expect(
+    await f.web({
+      action: "series-policy-access-confirm",
+      draftId: source,
+      enable: true,
+      proof: p.proof,
+    }),
+  ).toMatchObject({ state: "series-policy-access-changed", enabled: true });
+  expect(await web("series-policy-inspect", exact)).toMatchObject({
+    state: "series-policy-inspection",
+    flags: { seriesMonitored: true },
+  });
+  const r = await web("series-policy-prepare", query);
+  if (r.state !== "series-policy-review") throw Error("review");
+  expect(
+    await web("series-policy-confirm", { source, proof: r.proof }),
+  ).toMatchObject({
+    state: "journal-result",
+    result: { receipt: { state: "change-observed" } },
+  });
+  const actual = { source, operationId: r.proof };
+  expect(await web("series-policy-receipt", actual)).toMatchObject({
+    state: "series-policy-receipt",
+  });
+  expect(await web("series-policy-history", h)).toMatchObject({
+    state: "series-policy-history",
+    entries: [{ receipt: { state: "change-observed" } }],
+  });
+  const u = await web("series-policy-undo-prepare", actual);
+  if (u.state !== "series-policy-undo-review") throw Error("undo");
+  expect(
+    await web("series-policy-undo-confirm", { source, proof: u.proof }),
+  ).toMatchObject({
+    state: "journal-result",
+    result: { receipt: { state: "change-observed" } },
+  });
+  expect(
+    await web("series-policy-confirm", { source, proof: u.proof }),
+  ).toEqual(denied);
+  expect(await web("series-policy-reconcile", actual)).toEqual(denied);
+  const rec = await f.store.runArrSeriesMonitoringPolicyLedger(
+    "owner",
+    "read",
+    actual,
+    f.cap.sessionDigest,
+  );
+  if (rec.state !== "observed") throw Error("receipt");
+  f.run.mockResolvedValueOnce({
+    ...rec,
+    receipt: { ...rec.receipt, reason: "unexpected" },
+  });
+  expect(
+    await web("series-policy-receipt", { source, operationId: u.proof }),
+  ).toEqual(denied);
+});
+
+test("MCP catalogue binds series policy to exact source, OAuth consent, session and source grant; no episode scope substitution", async () => {
+  const f = fixture();
+  f.qualify();
+  f.enable();
+  const store = {
+    ...f.store,
+    readPrivateArrDraftBinding: vi.fn(async () => ({
+      id: source,
+      kind: "sonarr",
+      baseUrl,
+      revision,
+    })),
+    listActiveArrSources: vi.fn(async () => [
+      { id: source, kind: "sonarr", seriesMonitoringPolicyEnabled: true },
+    ]),
+  };
+  type CatArgs = Parameters<typeof createLocalMcpAdminConsentCatalogue>;
+  const auth: AuthInfo = {
+    token: "fixture",
+    clientId: "local",
+    scopes: ["library:read", "series:policy"],
+    expiresAt: Math.floor(Date.now() / 1000) + 600,
+    extra: { accountId: "owner", consentId: "grant" },
+  };
+  const cat = createLocalMcpAdminConsentCatalogue(
+    {
+      approval,
+      openEnvelope: f.options.openEnvelope,
+      connect: f.options.connect!,
+      store: store as unknown as CatArgs[0]["store"],
+    },
+    [source],
+    async (a) => a,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    async (actor) => actor === "owner",
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    store as unknown as CatArgs[19],
+    f.options.monitorConnect,
+  );
+  const sig = new AbortController().signal,
+    exact = { source, seriesId: 81, tvdbId: 420 };
+  try {
+    expect(await cat.readSeriesMonitoringPolicyScope("foreign")).toEqual(
+      new Set(),
+    );
+    expect(await cat.readSeriesMonitoringPolicyScope("owner")).toEqual(
+      new Set([source]),
+    );
+    store.listActiveArrSources.mockResolvedValueOnce([
+      { id: source, kind: "radarr", seriesMonitoringPolicyEnabled: true },
+    ]);
+    expect(await cat.readSeriesMonitoringPolicyScope("owner")).toEqual(
+      new Set(),
+    );
+    store.listActiveArrSources.mockResolvedValueOnce([
+      { id: source, kind: "sonarr", seriesMonitoringPolicyEnabled: false },
+    ]);
+    expect(await cat.readSeriesMonitoringPolicyScope("owner")).toEqual(
+      new Set(),
+    );
+    expect(
+      await cat.readPage.inspectSeriesMonitoringPolicy(auth, exact, sig),
+    ).toBeNull();
+    expect(
+      await cat.consent.activate({
+        id: "grant",
+        accountId: "owner",
+        clientId: "local",
+        sources: [source],
+        seriesPolicy: true,
+        sessionDigest: () => new Uint8Array(f.cap.sessionDigest),
+        stillSignedIn: async () => true,
+      }),
+    ).toBe(true);
+    const badSig = new AbortController();
+    badSig.abort();
+    expect(
+      await cat.readPage.inspectSeriesMonitoringPolicy(
+        auth,
+        exact,
+        badSig.signal,
+      ),
+    ).toBeNull();
+    expect(
+      await cat.readPage.inspectSeriesMonitoringPolicy(
+        { ...auth, scopes: ["library:read", "series:monitor"] },
+        exact,
+        sig,
+      ),
+    ).toBeNull();
+    expect(
+      await cat.readPage.inspectSeriesMonitoringPolicy(auth, { source }, sig),
+    ).toBeNull();
+    expect(
+      await cat.readPage.inspectSeriesMonitoringPolicy(auth, exact, sig),
+    ).toMatchObject({ state: "series-policy-inspection" });
+    const r = await cat.readPage.prepareSeriesMonitoringPolicy(
+      auth,
+      query,
+      sig,
+    );
+    if (r?.state !== "series-policy-review") throw Error("review");
+    expect(
+      await cat.readPage.executeSeriesMonitoringPolicy(
+        auth,
+        { source, proof: r.proof },
+        sig,
+      ),
+    ).toMatchObject({
+      result: { receipt: { state: "change-observed", channel: "mcp" } },
+    });
+    const rq = { source, operationId: r.proof };
+    expect(
+      await cat.readPage.readSeriesMonitoringPolicyReceipt(auth, rq, sig),
+    ).toMatchObject({ state: "series-policy-receipt" });
+    expect(
+      await cat.readPage.readSeriesMonitoringPolicyHistory(
+        auth,
+        { source, limit: 10, before: null },
+        sig,
+      ),
+    ).toMatchObject({ state: "series-policy-history" });
+    expect(
+      await cat.readPage.reconcileSeriesMonitoringPolicyReceipt(auth, rq, sig),
+    ).toEqual({ state: "not-submitted" });
+    const inverse = await cat.readPage.prepareSeriesMonitoringPolicyUndo(
+      auth,
+      rq,
+      sig,
+    );
+    if (inverse?.state !== "series-policy-undo-review") throw Error("inverse");
+    expect(
+      await cat.readPage.executeSeriesMonitoringPolicyUndo(
+        auth,
+        { source, proof: inverse.proof },
+        sig,
+      ),
+    ).toMatchObject({ result: { receipt: { state: "change-observed" } } });
+    f.revoke();
+    expect(
+      await cat.readPage.inspectSeriesMonitoringPolicy(auth, exact, sig),
+    ).toBeNull();
+    f.enable();
+    expect(
+      await cat.readPage.inspectSeriesMonitoringPolicy(auth, exact, sig),
+    ).toBeNull();
+  } finally {
+    cat.consent.close();
+  }
 });

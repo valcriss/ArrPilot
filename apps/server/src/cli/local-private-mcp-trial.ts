@@ -102,6 +102,8 @@ export async function startLocalPrivateMcpTrial(
     activeSources ? inspection.store : undefined,
     undefined,
     activeSources ? inspection.store : undefined,
+    undefined,
+    activeSources ? inspection.store : undefined,
   );
   try {
     const readScope = async (id: string) =>
@@ -138,6 +140,7 @@ export async function startLocalPrivateMcpTrial(
       enableMediaAdd: activeSources,
       enableSeriesAdd: activeSources,
       enableSeriesMonitor: activeSources,
+      enableSeriesPolicy: activeSources,
       enableMovieMonitor: activeSources,
       readMovieMonitoringScope: async (id) =>
         (await isKnownAccount(id))
@@ -146,6 +149,10 @@ export async function startLocalPrivateMcpTrial(
       readEpisodeMonitoringScope: async (id) =>
         (await isKnownAccount(id))
           ? catalogue.readEpisodeMonitoringScope(id)
+          : null,
+      readSeriesMonitoringPolicyScope: async (id) =>
+        (await isKnownAccount(id))
+          ? catalogue.readSeriesMonitoringPolicyScope(id)
           : null,
       readSeriesAdditionScope: async (id) =>
         (await isKnownAccount(id))
@@ -225,6 +232,22 @@ export async function startLocalPrivateMcpTrial(
               catalogue.readPage.readEpisodeMonitoringReceipt,
             reconcileEpisodeMonitoringReceipt:
               catalogue.readPage.reconcileEpisodeMonitoringReceipt,
+            inspectSeriesMonitoringPolicy:
+              catalogue.readPage.inspectSeriesMonitoringPolicy,
+            readSeriesMonitoringPolicyHistory:
+              catalogue.readPage.readSeriesMonitoringPolicyHistory,
+            prepareSeriesMonitoringPolicyUndo:
+              catalogue.readPage.prepareSeriesMonitoringPolicyUndo,
+            executeSeriesMonitoringPolicyUndo:
+              catalogue.readPage.executeSeriesMonitoringPolicyUndo,
+            prepareSeriesMonitoringPolicy:
+              catalogue.readPage.prepareSeriesMonitoringPolicy,
+            executeSeriesMonitoringPolicy:
+              catalogue.readPage.executeSeriesMonitoringPolicy,
+            readSeriesMonitoringPolicyReceipt:
+              catalogue.readPage.readSeriesMonitoringPolicyReceipt,
+            reconcileSeriesMonitoringPolicyReceipt:
+              catalogue.readPage.reconcileSeriesMonitoringPolicyReceipt,
             inspectMovieMonitoring: catalogue.readPage.inspectMovieMonitoring,
             prepareEpisodeMonitoringBatch:
               catalogue.readPage.prepareEpisodeMonitoringBatch,
