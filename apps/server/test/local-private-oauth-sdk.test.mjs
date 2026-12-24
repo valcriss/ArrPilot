@@ -5021,6 +5021,30 @@ test("actual SDK release grab scope: explicit MFA consent, separate confirmation
             unverifiable: 0,
             nonmatching: 0,
           },
+          lifecycle: {
+            state: "observed",
+            basis: "reported-transfer-and-target-not-receipt",
+            queue: {
+              state: "observed",
+              observedAt: time,
+              reportedState: "downloading",
+              progress: 25,
+            },
+            history: {
+              state: "observed",
+              coverage: "complete-first-page",
+              observedAt: time,
+              examined: 1,
+              totalRecords: 1,
+              grabs: 1,
+              imports: 0,
+              failures: 0,
+              other: 0,
+              datesUnverified: 0,
+            },
+            targetFile: "none-declared",
+            diskFileVerified: false,
+          },
           transfer: "not-checked",
           file: "not-checked",
           history: {
@@ -5204,6 +5228,11 @@ test("actual SDK release grab scope: explicit MFA consent, separate confirmation
       context.structuredContent?.releaseEvidence.referenceMatches,
       1,
     );
+    assert.equal(
+      context.structuredContent?.lifecycle?.queue?.reportedState,
+      "downloading",
+    );
+    assert.equal(context.structuredContent?.lifecycle?.diskFileVerified, false);
     await sdk.callTool({
       name: "read_local_arr_command_status",
       arguments: { source: sonarr, operationId },

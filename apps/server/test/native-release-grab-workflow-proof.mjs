@@ -590,7 +590,11 @@ export async function assertNativeReleaseGrabWorkflow(
       if ((await get(historyPath)).totalRecords === 1) break;
       await delay(250);
     }
-    assert.equal((await get(historyPath)).totalRecords, 1);
+    const nativeHistory = await get(historyPath);
+    assert.equal(nativeHistory.totalRecords, 1);
+    // The pinned native blackhole records the release reference, but not a
+    // usable transfer ID. Do not invent one, query a transfer, or infer a file.
+    assert.equal(nativeHistory.records[0].downloadId, undefined);
     const observed = await context(response.operationId);
     assert.equal(observed?.state, "release-history-context");
     assert.equal(
@@ -603,6 +607,7 @@ export async function assertNativeReleaseGrabWorkflow(
     assert.equal(observed.history.coverage, "complete-first-page");
     assert.equal(observed.releaseEvidence?.state, "observed");
     assert.equal(observed.releaseEvidence?.referenceMatches, 1);
+    assert.equal(observed.lifecycle?.state, "unverified");
     assert.equal(observed.transfer, "not-checked");
     assert.equal(observed.file, "not-checked");
     assert.deepEqual(
@@ -618,7 +623,7 @@ export async function assertNativeReleaseGrabWorkflow(
         kind +
         " " +
         channel +
-        ": one target event observed, no receipt correlation or state change.\n",
+        ": one target event and reported reference observed, no transfer ID, receipt correlation, media file or state change.\n",
     );
     const revoke = await call({
       action: "release-grab-access-prepare",

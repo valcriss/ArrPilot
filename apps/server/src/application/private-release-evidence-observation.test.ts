@@ -116,3 +116,53 @@ test("foreign target, malformed raw page, duplicate identities or changed key/sc
     projectReleaseEvidenceObservation(evidence([row(1, { episodeId: 92 })])),
   ).toEqual({ state: "unavailable" });
 });
+
+test("only a unique exact positive grab on a complete unambiguous page yields ephemeral transfer identity", () => {
+  const transfers: unknown[] = [];
+  const onUniqueTransfer = (t: unknown) => transfers.push(t);
+  const known = row(1);
+  const input = evidence([known]);
+  const result = projectReleaseEvidenceObservation({
+    ...input,
+    onUniqueTransfer,
+  });
+  expect(result).toMatchObject({ state: "observed", torrentMatches: 1 });
+  expect(transfers).toEqual([
+    {
+      eventId: 1,
+      occurredAt: now.toISOString().replace("05:35", "05:30"),
+      identity: {
+        downloadId: "ab".repeat(20),
+        media: { kind: "episode", seriesId: 8, episodeId: 91 },
+      },
+    },
+  ]);
+  expect(JSON.stringify(result)).not.toContain("ab".repeat(20));
+  transfers.length = 0;
+  for (const [rows, total] of [
+    [[known, row(2)], 2],
+    [[known, row(2, { date: "2026-12-24T05:10:00Z" })], 2],
+    [[known, row(2, { date: undefined, downloadId: "other" })], 2],
+    [[known, row(2, { data: {} })], 2],
+    [[known, row(2, { downloadId: "cd".repeat(20) })], 2],
+    [
+      [
+        known,
+        ...Array.from({ length: 24 }, (_, i) =>
+          row(i + 2, {
+            eventType: "downloadFolderImported",
+            downloadId: "other",
+          }),
+        ),
+      ],
+      26,
+    ],
+    [[row(1, { downloadId: undefined })], 1],
+    [[row(1, { downloadId: "/not-a-native-id" })], 1],
+  ] as [unknown[], number][])
+    projectReleaseEvidenceObservation({
+      ...evidence(rows, total),
+      onUniqueTransfer,
+    });
+  expect(transfers).toEqual([]);
+});

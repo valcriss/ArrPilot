@@ -1,3 +1,4 @@
+import { projectReleaseLifecycleHistory } from "../dist/application/private-release-lifecycle.js";
 import { createReleaseEvidenceFingerprints } from "../dist/application/private-release-evidence-fingerprint.js";
 import { projectReleaseEvidenceObservation } from "../dist/application/private-release-evidence-observation.js";
 import {
@@ -436,8 +437,8 @@ async function seedNativeHistory(data, target, total) {
       : [target.seriesId, target.episodeId];
     const insert = database.prepare(
       film
-        ? "INSERT INTO History (MovieId, SourceTitle, Date, Quality, Data, EventType, DownloadId, Languages) VALUES (?, ?, ?, ?, '{}', ?, ?, '[]')"
-        : "INSERT INTO History (SeriesId, EpisodeId, SourceTitle, Date, Quality, Data, EventType, DownloadId, Languages) VALUES (?, ?, ?, ?, ?, '{}', ?, ?, '[]')",
+        ? "INSERT INTO History (MovieId, SourceTitle, Date, Quality, Data, EventType, DownloadId, Languages) VALUES (?, ?, ?, ?, ?, ?, ?, '[]')"
+        : "INSERT INTO History (SeriesId, EpisodeId, SourceTitle, Date, Quality, Data, EventType, DownloadId, Languages) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]')",
     );
     const first = total === 3 ? 0 : 3;
     for (let i = first; i < total; i++)
@@ -447,6 +448,13 @@ async function seedNativeHistory(data, target, total) {
           "ArrPilot fictional native history",
           "2024-01-03T00:00:" + String(i).padStart(2, "0") + "Z",
           JSON.stringify({ quality: 7, revision: { version: 1, real: 0 } }),
+          i === 0
+            ? JSON.stringify({
+                Protocol: "1",
+                Guid: "arrpilot-fiction-reference",
+                Indexer: "Synthetic fixture",
+              })
+            : "{}",
           [1, 3, 4][i % 3],
           i === 1
             ? "arrpilot-fixture-attempt-b"
@@ -884,7 +892,7 @@ async function checkPinnedHistory(kind, binary, version) {
     async ({ port, key, populate, populateNativeHistory }) => {
       const options = { port, key, basePath: "/compat" };
       const catalogue = await populate(undefined, { batch: kind === "sonarr" });
-      let target, foreign;
+      let target, foreign, cycleTarget;
       if (kind === "sonarr") {
         const [series] = catalogue.series;
         const rows = await createLocalSonarrEpisodeFixture(
@@ -898,10 +906,16 @@ async function checkPinnedHistory(kind, binary, version) {
           seriesId: series.id,
           episodeId: rows[0].nativeId,
         };
+        cycleTarget = {
+          ...target,
+          seasonNumber: rows[0].season,
+          episodeNumber: rows[0].episode,
+        };
         foreign = { ...target, episodeId: rows[1].nativeId };
         assert.notEqual(foreign.episodeId, target.episodeId);
       } else {
         target = { kind: "film", movieId: catalogue.movies[0].id };
+        cycleTarget = { ...target, tmdbId: 2000000003 };
         foreign = { ...target, movieId: target.movieId + 1_000_000 };
       }
       // Direct native profile metadata uses the exact same projection as the
@@ -1083,6 +1097,102 @@ async function checkPinnedHistory(kind, binary, version) {
       assert.equal(
         (await proof("arrpilot-fixture-attempt-a", "other-source")).status,
         "unverified",
+      );
+      // Pinned read-only native fixture of a reported grab with a native ID.
+      // Unlike the actual blackhole grab, this deliberately seeded history
+      // contains an exact reference and transfer ID.
+      const nativeKindForCycle = kind === "sonarr" ? "Sonarr" : "Radarr";
+      const cycleBase =
+        `http://127.0.0.1:${port}/compat/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&` +
+        (kind === "sonarr"
+          ? `includeSeries=true&includeEpisode=true&seriesIds=${target.seriesId}&episodeId=${target.episodeId}`
+          : `includeMovie=true&movieIds=${target.movieId}`);
+      const cycleRead = async (suffix = "") => {
+        const response = await globalThis.fetch(cycleBase + suffix, {
+          headers: { "X-Api-Key": key },
+          redirect: "error",
+          signal: globalThis.AbortSignal.timeout(6000),
+        });
+        assert.equal(response.status, 200);
+        return response.json();
+      };
+      const fingerprints = createReleaseEvidenceFingerprints(
+        Buffer.alloc(32, 7),
+      );
+      const context = {
+        actor: "fixture",
+        source: "arr-11111111-2222-4333-8444-555555555555",
+        activationId: "22222222-3333-4444-8555-666666666666",
+        operationId: "33333333-4444-4555-8666-777777777777",
+        target: cycleTarget,
+      };
+      const stored = fingerprints.fingerprint(context, {
+        guid: "arrpilot-fiction-reference",
+        indexer: "Synthetic fixture",
+        protocol: "usenet",
+      });
+      assert.ok(stored);
+      const rawCycle = await cycleRead();
+      const observedCycle = projectPrivateHistory(
+        nativeKindForCycle,
+        1,
+        rawCycle,
+        new Date(),
+        kind === "sonarr" ? target.seriesId : target.movieId,
+      );
+      const evidenceOptions = {
+        fingerprints,
+        stored,
+        context,
+        windowStart: "2024-01-03T00:00:00Z",
+      };
+      let transfer;
+      const evidence = projectReleaseEvidenceObservation({
+        ...evidenceOptions,
+        history: observedCycle,
+        raw: rawCycle,
+        onUniqueTransfer: (value) => {
+          transfer = value;
+        },
+      });
+      assert.equal(evidence.referenceMatches, 1);
+      assert.ok(transfer);
+      const rawRelated = await cycleRead(
+        "&downloadId=" + encodeURIComponent(transfer.identity.downloadId),
+      );
+      const relatedCycle = projectRelatedTransferHistory(
+        nativeKindForCycle,
+        1,
+        { page: 1, eventId: transfer.eventId },
+        transfer.identity,
+        rawRelated,
+      );
+      let repeated;
+      projectReleaseEvidenceObservation({
+        ...evidenceOptions,
+        history: relatedCycle,
+        raw: rawRelated,
+        onUniqueTransfer: (value) => {
+          repeated = value;
+        },
+      });
+      const cycle = projectReleaseLifecycleHistory(
+        transfer,
+        repeated ?? null,
+        relatedCycle,
+      );
+      assert.equal(cycle.state, "observed");
+      assert.equal(cycle.grabs, 1);
+      assert.equal(cycle.failures, 1);
+      assert.equal(cycle.imports, 0);
+      assert.equal(
+        JSON.stringify(cycle).includes(transfer.identity.downloadId),
+        false,
+      );
+      process.stdout.write(
+        "Pinned " +
+          kind +
+          " seeded lifecycle: exact fingerprint, related transfer failure, unrelated import excluded; no receipt or disk proof.\n",
       );
       await populateNativeHistory(target, 26);
       if (kind === "sonarr") {
@@ -1578,6 +1688,7 @@ async function checkPinnedSyntheticGrab(kind, binary, version) {
       new Date(),
       kind === "sonarr" ? target.seriesId : target.movieId,
     );
+    let transfer;
     const evidence = projectReleaseEvidenceObservation({
       fingerprints,
       stored,
@@ -1585,6 +1696,9 @@ async function checkPinnedSyntheticGrab(kind, binary, version) {
       history: observed,
       raw: history,
       windowStart,
+      onUniqueTransfer: (value) => {
+        transfer = value;
+      },
     });
     assert.equal(evidence.state, "observed");
     assert.equal(evidence.referenceMatches, 1);
@@ -1593,6 +1707,14 @@ async function checkPinnedSyntheticGrab(kind, binary, version) {
       "Pinned " +
         kind +
         " synthetic grab history matched the scoped keyed reported reference, not receipt causality, no raw identity projected.\n",
+    );
+
+    assert.equal(history.records[0].downloadId, undefined);
+    assert.equal(transfer, undefined);
+    process.stdout.write(
+      "Pinned " +
+        kind +
+        " actual synthetic blackhole grab: no native transfer ID; lifecycle unverified.\n",
     );
 
     // Blackhole descriptor and exact history are asserted by withVendor
@@ -2200,7 +2322,9 @@ if (kind === "mixed") {
   assert.equal(version, pinned[kind]);
   assert.equal(peerBinary, undefined);
   assert.equal(peerVersion, undefined);
-  if (process.env.ARRPILOT_CHECK_SYNTHETIC_CACHE_ONLY === "1") {
+  if (process.env.ARRPILOT_CHECK_SYNTHETIC_HISTORY_ONLY === "1") {
+    await checkPinnedHistory(kind, binary, version);
+  } else if (process.env.ARRPILOT_CHECK_SYNTHETIC_CACHE_ONLY === "1") {
     await checkNativeCacheIdentityCollision(kind, binary, version);
   } else {
     if (process.env.ARRPILOT_CHECK_SYNTHETIC_GRAB_ONLY !== "1") {

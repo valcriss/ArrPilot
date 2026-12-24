@@ -1,3 +1,4 @@
+import type { ObservedReleaseTransfer } from "./private-release-evidence-observation.js";
 import {
   bindRuleCutoffProfile,
   classifyRuleCutoff,
@@ -861,6 +862,54 @@ export function createVerifiedRelatedHistoryReader(options: Options) {
           target,
           JSON.parse(Buffer.from(body).toString("utf8")),
         ),
+      maxPrivateHistoryBytes,
+    )(input, permit);
+    return result.state === "observed" ? result : unavailable;
+  };
+}
+
+/** Internal receipt observation: identity was selected from a fingerprint-
+ * matched native event in this read, never from a caller parameter. */
+export function createVerifiedReleaseTransferHistoryReader(options: Options) {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    transfer: ObservedReleaseTransfer,
+    observe: (
+      raw: unknown,
+      value: z.infer<typeof privateHistoryOutput>,
+    ) => void,
+  ) => {
+    const unavailable = { state: "unavailable" } as const;
+    const { media, downloadId } = transfer.identity;
+    if (
+      !permit ||
+      (input.kind === "Radarr") !== (media.kind === "movie") ||
+      !/^[A-Za-z0-9_-]{1,128}$/u.test(downloadId) ||
+      !(await permit.canContinue())
+    )
+      return unavailable;
+    const scope =
+      media.kind === "movie"
+        ? (`includeMovie=true&movieIds=${media.movieId}` as const)
+        : (`includeSeries=true&includeEpisode=true&seriesIds=${media.seriesId}&episodeId=${media.episodeId}` as const);
+    const path =
+      `/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&${scope}&downloadId=${encodeURIComponent(downloadId)}` as const;
+    const result = await createVerifiedRead(
+      options,
+      path,
+      (kind, body) => {
+        const raw: unknown = JSON.parse(Buffer.from(body).toString("utf8"));
+        const value = projectRelatedTransferHistory(
+          kind,
+          1,
+          { page: 1, eventId: transfer.eventId },
+          transfer.identity,
+          raw,
+        );
+        if (value.state === "observed") observe(raw, value);
+        return value;
+      },
       maxPrivateHistoryBytes,
     )(input, permit);
     return result.state === "observed" ? result : unavailable;

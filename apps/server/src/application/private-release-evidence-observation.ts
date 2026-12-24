@@ -1,5 +1,8 @@
 import { z } from "zod";
-import type { privateHistoryOutput } from "./private-arr-history.js";
+import {
+  resolveHistoryTransferAnchor,
+  type privateHistoryOutput,
+} from "./private-arr-history.js";
 import type {
   ReleaseEvidenceContext,
   ReleaseEvidenceFingerprint,
@@ -33,6 +36,12 @@ export type PrivateReleaseEvidenceObservation = z.infer<
   typeof privateReleaseEvidenceObservation
 >;
 const unavailable = { state: "unavailable" as const };
+/** Request-local native identity. Never serialize or persist it. */
+export type ObservedReleaseTransfer = {
+  eventId: number;
+  occurredAt: string;
+  identity: NonNullable<ReturnType<typeof resolveHistoryTransferAnchor>>;
+};
 const id = z.int().min(1).max(2147483647);
 const rawPage = z.object({
   page: z.literal(1),
@@ -66,6 +75,7 @@ export function projectReleaseEvidenceObservation({
   history,
   raw,
   windowStart,
+  onUniqueTransfer,
 }: {
   fingerprints: ReleaseEvidenceFingerprints;
   stored: ReleaseEvidenceFingerprint;
@@ -73,6 +83,7 @@ export function projectReleaseEvidenceObservation({
   history: z.infer<typeof privateHistoryOutput>;
   raw: unknown;
   windowStart: string;
+  onUniqueTransfer?: (transfer: ObservedReleaseTransfer) => void;
 }): PrivateReleaseEvidenceObservation {
   if (
     history.state !== "observed" ||
@@ -110,6 +121,8 @@ export function projectReleaseEvidenceObservation({
     unverifiable: 0,
     nonmatching: 0,
   };
+  let candidate: ObservedReleaseTransfer | null = null;
+  let uncertainTime = false;
   for (const row of history.rows) {
     const r = entries.get(row.eventId);
     if (
@@ -134,6 +147,8 @@ export function projectReleaseEvidenceObservation({
           : Number.isFinite(Date.parse(r.date ?? ""))))
     )
       return unavailable;
+    if (!Number.isFinite(time) || time > observed + 120000)
+      uncertainTime = true;
     if (
       row.event !== "grab-recorded" ||
       !Number.isFinite(time) ||
@@ -170,10 +185,41 @@ export function projectReleaseEvidenceObservation({
     if (comparison.state === "match") {
       if (comparison.basis === "torrent-hash") result.torrentMatches++;
       else result.referenceMatches++;
+      if (row.occurredAt !== null && onUniqueTransfer) {
+        const identity = resolveHistoryTransferAnchor(
+          target.kind === "film" ? "Radarr" : "Sonarr",
+          { page: 1, eventId: row.eventId },
+          raw,
+        );
+        if (identity)
+          candidate = {
+            eventId: row.eventId,
+            occurredAt: row.occurredAt,
+            identity,
+          };
+      }
     } else if (comparison.state === "conflicting") result.conflicting++;
     else if (comparison.state === "no-match") result.nonmatching++;
     else result.unverifiable++;
   }
   const checked = privateReleaseEvidenceObservation.safeParse(result);
+  if (
+    checked.success &&
+    candidate &&
+    !uncertainTime &&
+    page.data.totalRecords === page.data.records.length &&
+    result.torrentMatches + result.referenceMatches === 1 &&
+    result.conflicting === 0 &&
+    result.unverifiable === 0 &&
+    // The same native transfer must not identify a second grab, including
+    // an older event outside this window.
+    Array.from(entries.values()).filter(
+      (r) =>
+        r.eventType === "grabbed" &&
+        r.downloadId?.toLowerCase() ===
+          candidate!.identity.downloadId.toLowerCase(),
+    ).length === 1
+  )
+    onUniqueTransfer?.(candidate);
   return checked.success ? checked.data : unavailable;
 }

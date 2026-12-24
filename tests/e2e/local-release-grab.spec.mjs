@@ -268,6 +268,30 @@ for (const { uncertain, film } of [
                     unverifiable: 0,
                     nonmatching: 0,
                   },
+                  lifecycle: {
+                    state: "observed",
+                    basis: "reported-transfer-and-target-not-receipt",
+                    queue: {
+                      state: "observed",
+                      observedAt: receiptTime,
+                      reportedState: "downloading",
+                      progress: 25,
+                    },
+                    history: {
+                      state: "observed",
+                      coverage: "complete-first-page",
+                      observedAt: receiptTime,
+                      examined: 1,
+                      totalRecords: 1,
+                      grabs: 1,
+                      imports: 0,
+                      failures: 0,
+                      other: 0,
+                      datesUnverified: 0,
+                    },
+                    targetFile: "none-declared",
+                    diskFileVerified: false,
+                  },
                   transfer: "not-checked",
                   file: "not-checked",
                   history: {
@@ -555,6 +579,10 @@ for (const { uncertain, film } of [
         await expect(page.getByText(/1 grabs enregistrés/u)).toBeVisible();
         await expect(
           page.getByText(/0 empreintes torrent, 1 références/u),
+        ).toBeVisible();
+        await expect(page.getByText(/Téléchargement · 25 %/u)).toBeVisible();
+        await expect(
+          page.getByText(/Présence sur disque non vérifiée/u),
         ).toBeVisible();
         await expect(
           page.getByRole("button", {

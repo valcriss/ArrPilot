@@ -270,3 +270,38 @@ causale du reçu, pas d'état de transfert/fichier, pas de relance. Les
 condensats, la génération et les identifiants natifs ne sont jamais
 retournés au Web/MCP. Le risque du cache natif interclients reste une
 limite de qualification distincte, non levée par ce rapprochement.
+
+## Cycle de vie consultatif d'un transfert signalé
+
+L'empreinte positive n'identifie un transfert natif qu'en présence d'un
+événement `grabbed` unique sur une page cible complète, de dates vérifiables,
+sans identité contradictoire ni événement incomparable, et d'un identifiant
+de téléchargement natif opaque valide. Un identifiant partagé par deux grabs
+est ambigu. L'identifiant n'existe dans ArrPilot que pendant cette lecture ;
+il n'est ni demandé au client, ni enregistré, ni retourné.
+
+Après ce contrôle, le serveur relit la file sur le film/la série, puis
+l'historique filtré sur le même téléchargement et le média exact. L'ancre
+doit toujours correspondre à la même date, référence/empreinte et identité ;
+les droits et le reçu sont revérifiés entre les lectures. Une file partielle,
+un identifiant absent, partagé entre épisodes, ou contradictoire reste
+explicite. Un transfert absent d'une file complète n'est ni un succès ni un
+échec. Les événements associés restent des observations horodatées, et les
+événements antérieurs à l'ancre ne sont pas comptés comme import ou échec
+de ce transfert.
+
+Le contrôle natif du fichier est séparé : il vérifie un enregistrement
+du fichier de la **cible** et la stabilité de son pointeur lorsqu'il
+existe, pas son contenu, sa présence sur disque ni son origine. La
+réponse Web/MCP ajoute `lifecycle` sans modifier le reçu :
+`receiptCorrelation=not-established`, `transfer=file=not-checked` et
+`diskFileVerified=false`. Aucun retry, aucune transition de journal,
+aucun accès à un client de téléchargement ou au système de fichiers.
+
+Les binaires réels épinglés Sonarr/Radarr démontrent deux situations
+distinctes dans une recette sans réseau externe : l'historique natif fictif
+préchargé avec identifiant permet l'observation exacte d'un échec et exclut
+un import d'un autre transfert ; le véritable envoi du descripteur artificiel
+au client blackhole ne fournit **aucun identifiant de téléchargement**, donc
+son cycle demeure non vérifié même si l'empreinte de référence correspond.
+Ce dernier cas ne doit jamais être complété par un identifiant inventé.

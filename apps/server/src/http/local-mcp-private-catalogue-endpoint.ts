@@ -1064,7 +1064,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "read_local_arr_command_status",
           {
             description:
-              "Observe native state of your own accepted targeted-search receipt, or exact target history context for an admitted release-grab receipt (accepted or outcome unknown), on the current activation. Release history context does not correlate events to the receipt; no transfer/file proof, write, retry, or caller-supplied native ID. Unknown or changed source identity refuses observation.",
+              "Observe native state of your own accepted targeted-search receipt, or exact target history context for an admitted release-grab receipt (accepted or outcome unknown), on the current activation. Release history context may include a uniquely reverified reported transfer, queue, bounded history, and native target file record. None establishes receipt causality, disk availability, a completed request, write, retry, or caller-supplied native ID. Unknown or changed source identity refuses observation.",
             inputSchema: privateCommandStatusInput,
             outputSchema: privateCommandStatusOutput,
             annotations: {

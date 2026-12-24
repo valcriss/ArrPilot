@@ -1,11 +1,21 @@
 import type { ReleaseEvidenceFingerprints } from "./private-release-evidence-fingerprint.js";
-import { projectReleaseEvidenceObservation } from "./private-release-evidence-observation.js";
+import {
+  projectReleaseLifecycleHistory,
+  projectReleaseLifecycleQueue,
+} from "./private-release-lifecycle.js";
+import {
+  projectReleaseEvidenceObservation,
+  type ObservedReleaseTransfer,
+} from "./private-release-evidence-observation.js";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import { createPrivateRead } from "./private-arr-draft-inspection.js";
 import {
   createVerifiedPrivateCommandStatusReader,
   createVerifiedPrivateHistoryReader,
   createVerifiedPrivateReleaseTargetReader,
+  createVerifiedPrivateQueueReader,
+  createVerifiedPrivateCurrentFileReader,
+  createVerifiedReleaseTransferHistoryReader,
 } from "./verified-arr-status.js";
 import { privateCommandReceipt } from "./private-command-journal.js";
 import {
@@ -120,24 +130,133 @@ export function createPrivateCommandObservation(
                 "read-release-evidence",
                 { sourceId: query.source, operationId: query.operationId },
               );
-              const releaseEvidence =
-                evidence.state === "release-evidence"
-                  ? projectReleaseEvidenceObservation({
-                      fingerprints,
-                      stored: evidence.fingerprint,
-                      context: {
-                        actor,
-                        source: query.source,
-                        activationId: evidence.activationId,
-                        operationId: query.operationId,
-                        target: exact,
+              if (evidence.state === "release-evidence") {
+                const context = {
+                  actor,
+                  source: query.source,
+                  activationId: evidence.activationId,
+                  operationId: query.operationId,
+                  target: exact,
+                };
+                const evidenceOptions = {
+                  fingerprints,
+                  stored: evidence.fingerprint,
+                  context,
+                  windowStart: value.windowStart,
+                };
+                let selected: ObservedReleaseTransfer | null = null;
+                const releaseEvidence = projectReleaseEvidenceObservation({
+                  ...evidenceOptions,
+                  history,
+                  raw: rawHistory,
+                  onUniqueTransfer: (transfer) => {
+                    selected = transfer;
+                  },
+                });
+                value = {
+                  ...value,
+                  releaseEvidence,
+                  lifecycle: { state: "unverified" },
+                };
+                const transfer = selected as ObservedReleaseTransfer | null;
+                if (transfer) {
+                  if (
+                    !(await stillOwnReceipt()) ||
+                    !(await permit.canContinue())
+                  )
+                    return null;
+                  let rawQueue: unknown;
+                  const queue = await createVerifiedPrivateQueueReader(options)(
+                    target,
+                    permit,
+                    1,
+                    nativeId,
+                    undefined,
+                    (raw) => {
+                      rawQueue = raw;
+                    },
+                  );
+                  if (
+                    !(await stillOwnReceipt()) ||
+                    !(await permit.canContinue())
+                  )
+                    return null;
+                  let repeated: ObservedReleaseTransfer | null = null;
+                  const related =
+                    await createVerifiedReleaseTransferHistoryReader(options)(
+                      target,
+                      permit,
+                      transfer,
+                      (raw, history) => {
+                        projectReleaseEvidenceObservation({
+                          ...evidenceOptions,
+                          raw,
+                          history,
+                          onUniqueTransfer: (identity) => {
+                            repeated = identity;
+                          },
+                        });
                       },
-                      history,
-                      raw: rawHistory,
-                      windowStart: value.windowStart,
-                    })
-                  : { state: "unavailable" as const };
-              value = { ...value, releaseEvidence };
+                    );
+                  if (
+                    !(await stillOwnReceipt()) ||
+                    !(await permit.canContinue())
+                  )
+                    return null;
+                  const relatedContext = projectReleaseLifecycleHistory(
+                    transfer,
+                    repeated,
+                    related,
+                  );
+                  // The transfer might have changed while reading queue. No
+                  // lifecycle claim when the exact anchor fails re-verification.
+                  if (relatedContext.state === "observed") {
+                    const file = await createVerifiedPrivateCurrentFileReader(
+                      options,
+                    )(target, permit, exact);
+                    if (
+                      !(await stillOwnReceipt()) ||
+                      !(await permit.canContinue())
+                    )
+                      return null;
+                    if (
+                      !(await readTarget(target, permit, exact)) ||
+                      !(await permit.canContinue())
+                    )
+                      return commandStatusUnknown(
+                        query,
+                        "native-history-unverified",
+                      );
+                    value = {
+                      ...value,
+                      lifecycle: {
+                        state: "observed",
+                        basis: "reported-transfer-and-target-not-receipt",
+                        queue: projectReleaseLifecycleQueue(
+                          transfer,
+                          rawQueue,
+                          queue,
+                        ),
+                        history: relatedContext,
+                        targetFile:
+                          file.state === "observed"
+                            ? "native-record-verified"
+                            : file.state === "none"
+                              ? "none-declared"
+                              : file.state === "shared"
+                                ? "shared"
+                                : "unverified",
+                        diskFileVerified: false,
+                      },
+                    };
+                  }
+                }
+              } else
+                value = {
+                  ...value,
+                  releaseEvidence: { state: "unavailable" },
+                  lifecycle: { state: "unverified" },
+                };
             }
           } else {
             const reason = commandEvidenceEligibility(item);
