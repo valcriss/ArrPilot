@@ -1,10 +1,20 @@
 import assert from "node:assert/strict";
-import { assertNativeSonarrEpisodeMonitoring } from "./native-sonarr-episode-monitoring-proof.mjs";
+import {
+  assertNativeSonarrEpisodeMonitoring,
+  assertNativeEpisodeMonitoringBatch,
+} from "./native-sonarr-episode-monitoring-proof.mjs";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -13,6 +23,7 @@ import process from "node:process";
 import { projectNativeSeriesAdditionAcceptance } from "../dist/application/sonarr-addition-contract.js";
 import {
   fictionalTvdbId,
+  batchFictionalTvdbIds,
   fictionalSeriesTitle,
   metadataHost,
   startSyntheticSonarrMetadata,
@@ -87,6 +98,8 @@ async function main() {
     fixture = await startSyntheticSonarrMetadata({
       key: await readFile(keyFile),
       cert: await readFile(certFile),
+      includeBatchSeries:
+        process.env.ARRPILOT_NATIVE_EPISODE_MONITORING_PROOF === "1",
     });
     const port = await unusedPort(),
       root = join(work, "fixture-library");
@@ -242,7 +255,9 @@ async function main() {
     );
     assert.ok(refreshed.seasons.every((s) => s.monitored === false));
     assert.ok(fixture.requestKinds().includes("new-season"));
-    if (process.env.ARRPILOT_NATIVE_EPISODE_MONITORING_PROOF === "1")
+    if (process.env.ARRPILOT_NATIVE_EPISODE_MONITORING_PROOF === "1") {
+      const batchDb = join(work, "episode-batch.db");
+      await copyFile(databaseFile, batchDb);
       await assertNativeSonarrEpisodeMonitoring(
         api,
         seriesId,
@@ -255,6 +270,55 @@ async function main() {
           ca: await readFile(caFile, "utf8"),
         },
       );
+      const additional = [];
+      for (const tvdbId of batchFictionalTvdbIds) {
+        const found = await api("series/lookup?term=tvdb:" + tvdbId);
+        assert.equal(found.length, 1);
+        assert.equal(found[0].tvdbId, tvdbId);
+        const request = { ...payload, tvdbId, title: found[0].title };
+        const accepted = await api("series", "POST", request, 201);
+        const receipt = projectNativeSeriesAdditionAcceptance(
+          request,
+          201,
+          accepted,
+        );
+        assert.equal(receipt.state, "accepted");
+        const id = receipt.nativeSeriesId;
+        await eventually(async () => {
+          const episodes = await api("episode?seriesId=" + id);
+          return (
+            episodes.length === 3 &&
+            episodes.every((e) => !e.monitored && !e.hasFile)
+          );
+        }, "synthetic group series initial episodes");
+        const before = await api("series/" + id);
+        assert.equal(before.monitored, false);
+        await api(
+          "series/" + id + "?moveFiles=false",
+          "PUT",
+          { ...before, monitored: true },
+          202,
+        );
+        const check = await api("series/" + id);
+        assert.equal(check.monitored, true);
+        assert.ok(check.seasons.every((s) => !s.monitored));
+        additional.push({ seriesId: id, tvdbId });
+      }
+      await assertNativeEpisodeMonitoringBatch({
+        api,
+        apiKey,
+        databaseFile: batchDb,
+        key: await readFile(keyFile),
+        cert: await readFile(certFile),
+        ca: await readFile(caFile, "utf8"),
+        series: [
+          additional[0],
+          { seriesId, tvdbId: fictionalTvdbId },
+          additional[1],
+          additional[2],
+        ],
+      });
+    }
     const commands = await api("command");
     assert.ok(
       !commands.some((c) => /search/i.test(c.name ?? c.commandName ?? "")),

@@ -5,16 +5,31 @@ import { once } from "node:events";
 // SeasonResource, EpisodeResource and SkyHookProxy.MapSeries/MapEpisode.
 // No fixture values are taken from a real catalogue.
 export const fictionalTvdbId = 2000000911;
+export const batchFictionalTvdbIds = Object.freeze([
+  2000001011, 2000001111, 2000001211,
+]);
 export const fictionalSeriesTitle = "The Paper Observatory";
 export const metadataHost = "skyhook.sonarr.tv";
 export const metadataPath = "/v1/tvdb/shows/en/" + fictionalTvdbId;
 
-export function makeSyntheticSonarrMetadata({ newSeason = false } = {}) {
+export function makeSyntheticSonarrMetadata({
+  newSeason = false,
+  tvdbId = fictionalTvdbId,
+} = {}) {
+  if (tvdbId !== fictionalTvdbId && !batchFictionalTvdbIds.includes(tvdbId))
+    throw Error("Unknown fictional series");
+  if (tvdbId !== fictionalTvdbId) newSeason = false;
   const numbers = newSeason ? [0, 1, 2, 3] : [0, 1, 2];
   return {
-    tvdbId: fictionalTvdbId,
-    title: fictionalSeriesTitle,
-    slug: "the-paper-observatory-fixture",
+    tvdbId,
+    title:
+      tvdbId === fictionalTvdbId
+        ? fictionalSeriesTitle
+        : "Fixture series " + tvdbId,
+    slug:
+      tvdbId === fictionalTvdbId
+        ? "the-paper-observatory-fixture"
+        : "fictional-monitoring-" + tvdbId,
     overview: "An entirely fictional compatibility test show.",
     firstAired: "2020-01-03",
     status: "continuing",
@@ -31,7 +46,7 @@ export function makeSyntheticSonarrMetadata({ newSeason = false } = {}) {
       images: [],
     })),
     episodes: numbers.map((seasonNumber) => ({
-      tvdbId: fictionalTvdbId + 10 + seasonNumber,
+      tvdbId: tvdbId + 10 + seasonNumber,
       seasonNumber,
       episodeNumber: 1,
       title: "Synthetic episode " + seasonNumber,
@@ -44,7 +59,12 @@ export function makeSyntheticSonarrMetadata({ newSeason = false } = {}) {
 }
 
 /** HTTPS only, exact phantom TVDB request, no upstream or forwarding. */
-export async function startSyntheticSonarrMetadata({ key, cert, port = 443 }) {
+export async function startSyntheticSonarrMetadata({
+  key,
+  cert,
+  port = 443,
+  includeBatchSeries = false,
+}) {
   let phase = false;
   const journal = [];
   const server = createServer(
@@ -53,11 +73,27 @@ export async function startSyntheticSonarrMetadata({ key, cert, port = 443 }) {
       const boundPort = server.address().port;
       const expectedHost =
         boundPort === 443 ? metadataHost : metadataHost + ":" + boundPort;
+      const seriesId =
+        req.url === metadataPath
+          ? fictionalTvdbId
+          : includeBatchSeries
+            ? batchFictionalTvdbIds.find(
+                (id) => req.url === "/v1/tvdb/shows/en/" + id,
+              )
+            : undefined;
       const valid =
         req.method === "GET" &&
         req.headers.host === expectedHost &&
-        req.url === metadataPath;
-      journal.push(valid ? (phase ? "new-season" : "initial") : "refused");
+        seriesId !== undefined;
+      journal.push(
+        valid
+          ? seriesId === fictionalTvdbId
+            ? phase
+              ? "new-season"
+              : "initial"
+            : "batch-series"
+          : "refused",
+      );
       if (!valid) {
         res.writeHead(404, { "Content-Type": "application/json" });
         res.end("{}");
@@ -68,7 +104,9 @@ export async function startSyntheticSonarrMetadata({ key, cert, port = 443 }) {
         "Cache-Control": "no-store",
       });
       res.end(
-        JSON.stringify(makeSyntheticSonarrMetadata({ newSeason: phase })),
+        JSON.stringify(
+          makeSyntheticSonarrMetadata({ newSeason: phase, tvdbId: seriesId }),
+        ),
       );
     },
   );

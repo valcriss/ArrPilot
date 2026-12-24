@@ -1,4 +1,8 @@
 import {
+  episodeMonitoringBatchChildId,
+  episodeMonitoringBatchDigest,
+} from "../application/sonarr-episode-monitoring-batch-contract.js";
+import {
   movieMonitoringBatchDigest,
   movieMonitoringBatchChildId,
 } from "../application/radarr-movie-monitoring-batch-contract.js";
@@ -1883,6 +1887,68 @@ test("episode monitoring tools are independent from metadata/addition and enforc
       state: "journal-result",
       result: { state: "recorded", receipt: undoReceipt },
     } as never);
+  const batchPlan = {
+    items: [
+      choose,
+      { ...choose, tvdbId: 402, seriesId: 22, operation: "remove-only" },
+    ],
+  };
+  const bRef = "33333333-3333-4333-8333-333333333333",
+    bDigest = episodeMonitoringBatchDigest(batchPlan)!;
+  const bQuery = { batchRef: bRef, planDigest: bDigest };
+  const bReview = {
+    state: "batch-review",
+    ...bQuery,
+    expiresInMs: 120000,
+    confirmable: true,
+    authorization: "confirmation-required",
+    searchRequested: false,
+    entries: batchPlan.items.map((e) => ({
+      ...e,
+      outcome: "ready",
+      seriesMonitored: true,
+      episodes: e.positions.map((p) => ({
+        ...p,
+        before: e.operation !== "add-only",
+        after: e.operation === "add-only",
+        hasFile: false,
+      })),
+    })),
+  };
+  const bResult = {
+    state: "batch-result",
+    ...bQuery,
+    transfer: "not-verified",
+    entries: batchPlan.items.map((e, i) => ({
+      ...e,
+      operationId: episodeMonitoringBatchChildId(bRef, batchPlan, i)!,
+      outcome: "change-observed",
+      searchRequested: false,
+      download: "not-verified",
+    })),
+  };
+  const bReceipts = {
+    state: "batch-receipts",
+    ...bQuery,
+    absence: "not-established",
+    entries: batchPlan.items.map((e, i) => ({
+      ...e,
+      operationId: episodeMonitoringBatchChildId(bRef, batchPlan, i)!,
+      state: "not-visible",
+    })),
+  };
+  const batchPrepare = vi
+    .fn<NonNullable<Options["prepareEpisodeMonitoringBatch"]>>()
+    .mockResolvedValue(bReview as never);
+  const batchExecute = vi
+    .fn<NonNullable<Options["executeEpisodeMonitoringBatch"]>>()
+    .mockResolvedValue(bResult as never);
+  const batchReceipts = vi
+    .fn<NonNullable<Options["readEpisodeMonitoringBatchReceipts"]>>()
+    .mockResolvedValue(bReceipts as never);
+  const batchCancel = vi
+    .fn<NonNullable<Options["cancelEpisodeMonitoringBatch"]>>()
+    .mockResolvedValue({ state: "batch-cancelled", batchRef: bRef } as never);
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
     resourceOrigin: origin,
     issuer,
@@ -1898,6 +1964,10 @@ test("episode monitoring tools are independent from metadata/addition and enforc
     },
     readPage: async () => null,
     inspectEpisodeMonitoring: inspection,
+    prepareEpisodeMonitoringBatch: batchPrepare,
+    executeEpisodeMonitoringBatch: batchExecute,
+    readEpisodeMonitoringBatchReceipts: batchReceipts,
+    cancelEpisodeMonitoringBatch: batchCancel,
     readEpisodeMonitoringHistory: history,
     prepareEpisodeMonitoringUndo: undo,
     executeEpisodeMonitoringUndo: undoExecute,
@@ -1963,6 +2033,12 @@ test("episode monitoring tools are independent from metadata/addition and enforc
         },
       });
       expect(await call(2)).not.toHaveProperty("result.structuredContent");
+      expect(
+        await post("tools/call", {
+          name: "set_episode_monitoring_batch",
+          arguments: { ...bQuery, confirmedByUser: true },
+        }),
+      ).not.toHaveProperty("result.structuredContent");
     }
     for (const cb of [inspection, prepare, execute, read, reconcile])
       expect(cb).not.toHaveBeenCalled();
@@ -2028,6 +2104,72 @@ test("episode monitoring tools are independent from metadata/addition and enforc
         arguments: hArgs,
       }),
     ).toMatchObject({ result: { isError: true } });
+    expect(
+      await post("tools/call", {
+        name: "review_episode_monitoring_batch",
+        arguments: batchPlan,
+      }),
+    ).toMatchObject({ result: { structuredContent: bReview } });
+    expect(
+      await post("tools/call", {
+        name: "set_episode_monitoring_batch",
+        arguments: bQuery,
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(batchExecute).not.toHaveBeenCalled();
+    expect(
+      await post("tools/call", {
+        name: "set_episode_monitoring_batch",
+        arguments: { ...bQuery, confirmedByUser: true },
+      }),
+    ).toMatchObject({ result: { structuredContent: bResult } });
+    expect(
+      await post("tools/call", {
+        name: "get_episode_monitoring_batch_receipts",
+        arguments: { batchRef: bRef, plan: batchPlan },
+      }),
+    ).toMatchObject({ result: { structuredContent: bReceipts } });
+    expect(
+      await post("tools/call", {
+        name: "cancel_episode_monitoring_batch_review",
+        arguments: bQuery,
+      }),
+    ).toMatchObject({
+      result: {
+        structuredContent: { state: "batch-cancelled", batchRef: bRef },
+      },
+    });
+    batchPrepare.mockResolvedValueOnce({
+      ...bReview,
+      planDigest: "0".repeat(64),
+    } as never);
+    batchExecute.mockResolvedValueOnce({
+      ...bResult,
+      batchRef: proof,
+    } as never);
+    batchReceipts.mockResolvedValueOnce({
+      ...bReceipts,
+      entries: [
+        { ...bReceipts.entries[0], operationId: proof },
+        bReceipts.entries[1],
+      ],
+    } as never);
+    batchCancel.mockResolvedValueOnce({
+      state: "batch-cancelled",
+      batchRef: proof,
+    } as never);
+    for (const [name, args] of [
+      ["review_episode_monitoring_batch", batchPlan],
+      ["set_episode_monitoring_batch", { ...bQuery, confirmedByUser: true }],
+      [
+        "get_episode_monitoring_batch_receipts",
+        { batchRef: bRef, plan: batchPlan },
+      ],
+      ["cancel_episode_monitoring_batch_review", bQuery],
+    ] as const)
+      expect(await post("tools/call", { name, arguments: args })).toMatchObject(
+        { result: { isError: true } },
+      );
     inspection.mockResolvedValueOnce({ ...inspect, tvdbId: 999 } as never);
     prepare.mockResolvedValueOnce({
       ...review,

@@ -652,3 +652,51 @@ test("movie monitoring group capabilities are all required and cannot be mounted
     config.approvals.close();
   }
 });
+
+test("episode monitoring group capabilities are all required and cannot be mounted on a proxy", async () => {
+  for (const key of [
+    "prepareEpisodeMonitoringBatch",
+    "executeEpisodeMonitoringBatch",
+    "readEpisodeMonitoringBatchReceipts",
+    "cancelEpisodeMonitoringBatch",
+  ] as const) {
+    const config = options(),
+      createProvider = vi.fn(config.createProvider);
+    try {
+      await expect(
+        startLocalPrivateOAuthRuntime({
+          ...config,
+          createProvider,
+          [key]: vi.fn(async () => null),
+        }),
+      ).rejects.toThrow(
+        "Episode monitoring batch requires complete standalone monitoring capability",
+      );
+      expect(createProvider).not.toHaveBeenCalled();
+    } finally {
+      config.approvals.close();
+    }
+  }
+  const config = options(),
+    createProvider = vi.fn(config.createProvider),
+    callback = vi.fn(async () => null);
+  const start = vi.fn(async () => ({ close: async () => {} }));
+  try {
+    await expect(
+      startLocalPrivateOAuthRuntime(
+        {
+          ...config,
+          createProvider,
+          prepareEpisodeMonitoringBatch: callback,
+          executeEpisodeMonitoringBatch: callback,
+          readEpisodeMonitoringBatchReceipts: callback,
+          cancelEpisodeMonitoringBatch: callback,
+        },
+        { origin: "https://127.0.0.1:48901", start },
+      ),
+    ).rejects.toThrow("scope is local only");
+    expect(start).not.toHaveBeenCalled();
+  } finally {
+    config.approvals.close();
+  }
+});

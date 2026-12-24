@@ -1,4 +1,11 @@
 import {
+  createActiveEpisodeMonitoringBatch,
+  episodeMonitoringBatchConfirmInput,
+  episodeMonitoringBatchReceiptInput,
+  type EpisodeMonitoringBatchAccess,
+} from "./active-episode-monitoring-batch.js";
+import { episodeMonitoringBatchInput } from "./sonarr-episode-monitoring-batch-contract.js";
+import {
   createActiveMovieMonitoringBatch,
   movieMonitoringBatchConfirmInput,
   movieMonitoringBatchReceiptInput,
@@ -497,6 +504,9 @@ export function createLocalMcpApprovedCataloguePage(
   const inspect = createPrivateArrDraftInspection(options, "private-web");
   const movieBatch = options.movieAddition
     ? createActiveMovieAdditionBatch(options.movieAddition.execution)
+    : undefined;
+  const episodeMonitorBatch = options.episodeMonitoring
+    ? createActiveEpisodeMonitoringBatch(options.episodeMonitoring.execution)
     : undefined;
   const movieMonitorBatch = options.movieMonitoring
     ? createActiveMovieMonitoringBatch(options.movieMonitoring.execution)
@@ -1680,6 +1690,83 @@ export function createLocalMcpApprovedCataloguePage(
     input: unknown,
     signal: AbortSignal,
   ) => runMovieAdditionBatch("readReceipts", auth, input, signal);
+  async function runEpisodeMonitoringBatch(
+    action: "prepare" | "execute" | "readReceipts" | "cancel",
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const bundle = options.episodeMonitoring;
+    const query = (
+      action === "prepare"
+        ? episodeMonitoringBatchInput
+        : action === "execute" || action === "cancel"
+          ? episodeMonitoringBatchConfirmInput
+          : episodeMonitoringBatchReceiptInput
+    ).safeParse(input);
+    const actor = auth.extra?.["accountId"];
+    if (
+      !bundle ||
+      !episodeMonitorBatch ||
+      !query.success ||
+      !hasEpisodeMonitoringScope(auth) ||
+      signal.aborted ||
+      typeof actor !== "string" ||
+      !actor ||
+      activeScopes.size >= 2 ||
+      activeScopes.has(actor)
+    )
+      return null;
+    activeScopes.add(actor);
+    try {
+      const principal = {
+        actor,
+        scope: scopeFor(auth),
+        channel: "mcp" as const,
+      };
+      const access: EpisodeMonitoringBatchAccess = (source, work) =>
+        authorize(auth, source, signal, async (currentActor, permission) => {
+          if (currentActor !== actor || !(await permission.stillSignedIn()))
+            return null;
+          const digest = bundle.digest(auth, source, signal);
+          if (!digest) return null;
+          try {
+            return await work({
+              ...principal,
+              sessionDigest: digest,
+              permission,
+            });
+          } finally {
+            digest.fill(0);
+          }
+        });
+      if (action === "cancel")
+        return episodeMonitorBatch.cancel(principal, query.data);
+      return await episodeMonitorBatch[action](principal, query.data, access);
+    } finally {
+      activeScopes.delete(actor);
+    }
+  }
+  const prepareEpisodeMonitoringBatch = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoringBatch("prepare", auth, input, signal);
+  const executeEpisodeMonitoringBatch = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoringBatch("execute", auth, input, signal);
+  const readEpisodeMonitoringBatchReceipts = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoringBatch("readReceipts", auth, input, signal);
+  const cancelEpisodeMonitoringBatch = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoringBatch("cancel", auth, input, signal);
   async function runMovieMonitoringBatch(
     action: "prepare" | "execute" | "readReceipts" | "cancel",
     auth: AuthInfo,
@@ -2167,6 +2254,10 @@ export function createLocalMcpApprovedCataloguePage(
     readEpisodeMonitoringReceipt,
     reconcileEpisodeMonitoringReceipt,
     inspectMovieMonitoring,
+    prepareEpisodeMonitoringBatch,
+    executeEpisodeMonitoringBatch,
+    readEpisodeMonitoringBatchReceipts,
+    cancelEpisodeMonitoringBatch,
     prepareMovieMonitoringBatch,
     executeMovieMonitoringBatch,
     readMovieMonitoringBatchReceipts,

@@ -11,6 +11,18 @@ import {
 } from "./active-movie-addition-batch.js";
 import { movieAdditionBatchInput } from "./radarr-movie-addition-batch-contract.js";
 import {
+  createActiveEpisodeMonitoringBatch,
+  episodeMonitoringBatchConfirmInput,
+  episodeMonitoringBatchReceiptInput,
+  episodeMonitoringBatchReviewOutput,
+  episodeMonitoringBatchExecutionOutput,
+  episodeMonitoringBatchReceiptOutput,
+  matchesEpisodeMonitoringBatchReview,
+  matchesEpisodeMonitoringBatchReceipts,
+  type EpisodeMonitoringBatchAccess,
+} from "./active-episode-monitoring-batch.js";
+import { episodeMonitoringBatchInput } from "./sonarr-episode-monitoring-batch-contract.js";
+import {
   createActiveMovieMonitoringBatch,
   movieMonitoringBatchConfirmInput,
   movieMonitoringBatchReceiptInput,
@@ -353,6 +365,22 @@ export const activeArrInput = z.discriminatedUnion("action", [
     query: movieAdditionBatchReceiptInput,
   }),
   z.strictObject({
+    action: z.literal("episode-monitoring-batch-prepare"),
+    query: episodeMonitoringBatchInput,
+  }),
+  z.strictObject({
+    action: z.literal("episode-monitoring-batch-confirm"),
+    query: episodeMonitoringBatchConfirmInput,
+  }),
+  z.strictObject({
+    action: z.literal("episode-monitoring-batch-cancel"),
+    query: episodeMonitoringBatchConfirmInput,
+  }),
+  z.strictObject({
+    action: z.literal("episode-monitoring-batch-receipts"),
+    query: episodeMonitoringBatchReceiptInput,
+  }),
+  z.strictObject({
     action: z.literal("movie-monitoring-batch-prepare"),
     query: movieMonitoringBatchInput,
   }),
@@ -594,6 +622,8 @@ export function createActiveArrConnections(
     createActiveMovieMonitoringAccess(movieMonitorOptions);
   const movieMonitor =
     createActiveMovieMonitoringExecution(movieMonitorOptions);
+  const episodeMonitoringBatch =
+    createActiveEpisodeMonitoringBatch(episodeMonitor);
   const movieMonitoringBatch = createActiveMovieMonitoringBatch(movieMonitor);
   const gateReview = createCommandMigrationReview(store);
   const commandStatus = createPrivateCommandObservation(
@@ -616,6 +646,7 @@ export function createActiveArrConnections(
     seriesAddition.clearSource(id);
     episodeMonitor.clearSource(id);
     movieMonitor.clearSource(id);
+    episodeMonitoringBatch.clearSource(id);
     movieMonitoringBatch.clearSource(id);
     for (const [token, value] of proofs)
       if (value.id === id) proofs.delete(token);
@@ -1153,6 +1184,66 @@ export function createActiveArrConnections(
       }
     }
     if (
+      input.action === "episode-monitoring-batch-prepare" ||
+      input.action === "episode-monitoring-batch-confirm" ||
+      input.action === "episode-monitoring-batch-cancel" ||
+      input.action === "episode-monitoring-batch-receipts"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      const denied = { state: "not-submitted" as const };
+      if (!digest) return denied;
+      const principal = { actor, scope, channel: "web" as const };
+      const access: EpisodeMonitoringBatchAccess = async (_source, work) =>
+        permission.signal.aborted || !(await permission.stillSignedIn())
+          ? null
+          : work({ ...principal, sessionDigest: digest, permission });
+      try {
+        if (input.action === "episode-monitoring-batch-prepare") {
+          const result = episodeMonitoringBatchReviewOutput.safeParse(
+            await episodeMonitoringBatch.prepare(
+              principal,
+              input.query,
+              access,
+            ),
+          );
+          return result.success &&
+            matchesEpisodeMonitoringBatchReview(result.data, input.query)
+            ? result.data
+            : denied;
+        }
+        if (input.action === "episode-monitoring-batch-cancel")
+          return episodeMonitoringBatch.cancel(principal, input.query);
+        if (input.action === "episode-monitoring-batch-confirm") {
+          const result = episodeMonitoringBatchExecutionOutput.safeParse(
+            await episodeMonitoringBatch.execute(
+              principal,
+              input.query,
+              access,
+            ),
+          );
+          return result.success &&
+            (result.data.state === "not-submitted" ||
+              (result.data.batchRef === input.query.batchRef &&
+                result.data.planDigest === input.query.planDigest))
+            ? result.data
+            : { state: "needs-reconciliation" as const, ...input.query };
+        }
+        const result = episodeMonitoringBatchReceiptOutput.safeParse(
+          await episodeMonitoringBatch.readReceipts(
+            principal,
+            input.query,
+            access,
+          ),
+        );
+        return result.success &&
+          matchesEpisodeMonitoringBatchReceipts(result.data, input.query)
+          ? result.data
+          : denied;
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (
       input.action === "movie-monitoring-batch-prepare" ||
       input.action === "movie-monitoring-batch-confirm" ||
       input.action === "movie-monitoring-batch-cancel" ||
@@ -1454,6 +1545,7 @@ export function createActiveArrConnections(
       );
       if (result.state === "movie-monitoring-access-changed") {
         movieMonitor.clearSource(input.draftId);
+        episodeMonitoringBatch.clearSource(input.draftId);
         movieMonitoringBatch.clearSource(input.draftId);
       }
       return result;

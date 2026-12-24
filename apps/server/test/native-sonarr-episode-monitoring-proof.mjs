@@ -1,3 +1,5 @@
+import { createActiveEpisodeMonitoringBatch } from "../dist/application/active-episode-monitoring-batch.js";
+import { episodeMonitoringBatchChildId } from "../dist/application/sonarr-episode-monitoring-batch-contract.js";
 import assert from "node:assert/strict";
 import process from "node:process";
 import { Buffer } from "node:buffer";
@@ -483,6 +485,367 @@ async function assertNativeDurableEpisodeInverse({
     ]);
     process.stdout.write(
       "Pinned Sonarr durable inverse proof: real TLS exact episode PUT, unchanged selected episode excluded, SQLite reopen, linked audit, explicit inverse, no replay and complete unchanged surrounding evidence.\n",
+    );
+  } finally {
+    token.fill(0);
+    await lease?.release();
+    await adapter.close();
+  }
+}
+async function startNativeEpisodeBatchAdapter({
+  api,
+  key,
+  cert,
+  apiKey,
+  series,
+  expectedIds,
+}) {
+  const writes = [];
+  const allowedRead = new Set([
+    "system/status",
+    ...series.flatMap(({ seriesId }) => [
+      "series/" + seriesId,
+      "episode?seriesId=" + seriesId,
+    ]),
+  ]);
+  let server;
+  async function handle(req, res) {
+    const authority = metadataHost + ":" + server.address().port;
+    if (
+      req.headers.host !== authority ||
+      req.headers["x-api-key"] !== apiKey ||
+      !req.url?.startsWith("/compat/api/v3/")
+    ) {
+      res.writeHead(403).end();
+      return;
+    }
+    const route = req.url.slice("/compat/api/v3/".length);
+    if (req.method === "GET" && allowedRead.has(route)) {
+      const result = await api(route);
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify(result));
+      return;
+    }
+    if (req.method !== "PUT" || route !== "episode/monitor") {
+      res.writeHead(404).end();
+      return;
+    }
+    const parts = [];
+    let bytes = 0;
+    for await (const part of req) {
+      bytes += part.length;
+      if (bytes > 256) {
+        res.writeHead(413).end();
+        return;
+      }
+      parts.push(part);
+    }
+    const p = nativeEpisodeMonitoringPayload.safeParse(
+      JSON.parse(Buffer.concat(parts).toString("utf8")),
+    );
+    if (
+      !p.success ||
+      p.data.episodeIds.length !== 1 ||
+      p.data.episodeIds[0] !== expectedIds[writes.length] ||
+      p.data.monitored !== true ||
+      writes.length >= 2
+    ) {
+      res.writeHead(403).end();
+      return;
+    }
+    writes.push({ id: p.data.episodeIds[0], monitored: p.data.monitored });
+    const result = await api("episode/monitor", "PUT", p.data, 202);
+    if (writes.length === 2) {
+      res.destroy();
+      return;
+    }
+    res
+      .writeHead(202, { "Content-Type": "application/json" })
+      .end(JSON.stringify(result));
+  }
+  server = createServer({ key, cert }, (req, res) => {
+    void handle(req, res).catch(() => {
+      if (!res.headersSent && !res.destroyed) res.writeHead(502).end();
+      else res.destroy();
+    });
+  });
+  const ready = once(server, "listening");
+  server.listen(0, address);
+  await ready;
+  return {
+    baseUrl:
+      "https://" + metadataHost + ":" + server.address().port + "/compat",
+    writes: () => [...writes],
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+export async function assertNativeEpisodeMonitoringBatch({
+  api,
+  apiKey,
+  databaseFile,
+  key,
+  cert,
+  ca,
+  series,
+}) {
+  assert.equal(series.length, 4);
+  async function observe(seriesId) {
+    const evidence = projectEpisodeMonitoringEvidence(
+      binding,
+      await api("series/" + seriesId),
+      await api("episode?seriesId=" + seriesId),
+    );
+    assert.ok(evidence);
+    return evidence;
+  }
+  const before = await Promise.all(series.map((e) => observe(e.seriesId)));
+  assert.ok(
+    before.every(
+      (e) => e.series.monitored === true && e.episodes.every((p) => !p.hasFile),
+    ),
+  );
+  const selected = [
+    before[0].episodes.find((e) => e.seasonNumber === 1 && !e.monitored),
+    before[1].episodes.find((e) => e.seasonNumber === 1 && !e.monitored),
+    before[2].episodes.find((e) => e.seasonNumber === 0 && !e.monitored),
+    before[3].episodes.find((e) => e.seasonNumber === 0 && !e.monitored),
+  ];
+  const already = before[1].episodes.find(
+    (e) => e.seasonNumber === 2 && e.monitored,
+  );
+  assert.ok(selected.every(Boolean) && already);
+  const expectedIds = [selected[1].id, selected[2].id];
+  const adapter = await startNativeEpisodeBatchAdapter({
+    api,
+    key,
+    cert,
+    apiKey,
+    series,
+    expectedIds,
+  });
+  const actor = "native-episode-batch-owner",
+    token = randomBytes(32),
+    activationId = randomUUID();
+  const envelope = createSecretEnvelope(
+    "fixture",
+    new Map([["fixture", randomBytes(32)]]),
+  );
+  let lease;
+  try {
+    await enableDatabaseWal(databaseFile);
+    const db = new DatabaseSync(databaseFile);
+    try {
+      db.exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON");
+      db.prepare(
+        "INSERT INTO arr_instances(id,kind,name,is_enabled) VALUES(?,'sonarr','Fixture monitor',1)",
+      ).run(sourceId);
+      db.prepare(
+        "INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)",
+      ).run(
+        sourceId,
+        adapter.baseUrl,
+        envelope.seal(Buffer.from(apiKey), {
+          purpose: "arr-api-key",
+          ownerId: "arrpilot-instance",
+          recordId: sourceId,
+        }),
+        address,
+        "4.0.20.3014",
+        Date.now(),
+        activationId,
+      );
+      db.prepare(
+        "INSERT INTO user_accounts(id,email_normalized,is_active,role_key,created_at) VALUES(?,?,1,'administrator',CURRENT_TIMESTAMP)",
+      ).run(actor, "episode-batch@example.invalid");
+      db.prepare("INSERT INTO totp_factors VALUES(?,?,?,1,2,0)").run(
+        actor + "-factor",
+        actor,
+        envelope.seal(randomBytes(20), {
+          purpose: "totp",
+          ownerId: actor,
+          recordId: actor + "-factor",
+        }),
+      );
+      const now = Date.now();
+      db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
+        actor + "-session",
+        actor,
+        token,
+        now - 2000,
+        now - 1000,
+        now + 600000,
+      );
+      db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')").run(
+        actor,
+        sourceId,
+      );
+    } finally {
+      db.close();
+    }
+    lease = await acquireStartupDatabase(databaseFile);
+    assert.equal(lease.status, "verified");
+    const access = await lease.runArrEpisodeMonitoringLedger(
+      actor,
+      "access",
+      { source: sourceId },
+      token,
+    );
+    assert.equal(access.state, "access");
+    const grant = await lease.runArrEpisodeMonitoringLedger(
+      actor,
+      "grant",
+      {
+        source: sourceId,
+        activationId: access.activationId,
+        revision: access.revision,
+        expectedEpoch: access.writeEpoch,
+      },
+      token,
+    );
+    assert.equal(grant.state, "granted");
+    const approval = parsePrivateArrApproval({
+      version: 1,
+      sources: [
+        {
+          draftId: sourceId,
+          baseUrl: adapter.baseUrl,
+          address,
+          keySha256: createHash("sha256").update(apiKey).digest("hex"),
+        },
+      ],
+    });
+    const makeExecution = () =>
+      createActiveEpisodeMonitoringExecution({
+        store: lease,
+        approval,
+        openEnvelope: envelope.open,
+        connect: createLocalVerifiedArrChannel(ca),
+        monitorConnect: createLocalVerifiedEpisodeMonitoringChannel(ca),
+        nativeQualified: () => true,
+      });
+
+    let exec = makeExecution(),
+      batch = createActiveEpisodeMonitoringBatch(exec);
+    const cap = {
+      actor,
+      scope: "native-episode-group",
+      channel: "web",
+      sessionDigest: token,
+      permission: {
+        signal: globalThis.AbortSignal.timeout(240000),
+        stillSignedIn: async () => true,
+      },
+    };
+    const principal = { actor, scope: cap.scope, channel: cap.channel };
+    const withCap = async (source, work) =>
+      source === sourceId ? work(cap) : null;
+    const plan = {
+      items: series.map((e, i) => ({
+        source: sourceId,
+        ...e,
+        operation: i === 0 ? "remove-only" : "add-only",
+        includeSpecials: i >= 2,
+        positions: (i === 1 ? [selected[i], already] : [selected[i]]).map(
+          ({ seasonNumber, episodeNumber }) => ({
+            seasonNumber,
+            episodeNumber,
+          }),
+        ),
+      })),
+    };
+    const review = await batch.prepare(principal, plan, withCap);
+    assert.equal(review.state, "batch-review");
+    assert.deepEqual(
+      review.entries.map((e) => e.outcome),
+      ["already-configured", "ready", "ready", "ready"],
+    );
+    assert.deepEqual(adapter.writes(), []);
+    const child = episodeMonitoringBatchChildId(review.batchRef, plan, 1);
+    assert.deepEqual(
+      await exec.execute(cap, { source: sourceId, proof: child }),
+      { state: "not-submitted" },
+    );
+    const confirmation = {
+      batchRef: review.batchRef,
+      planDigest: review.planDigest,
+    };
+    const result = await batch.execute(principal, confirmation, withCap);
+    assert.equal(result.state, "batch-result");
+    assert.deepEqual(
+      result.entries.map((e) => e.outcome),
+      [
+        "already-configured",
+        "change-observed",
+        "outcome-unknown",
+        "not-attempted",
+      ],
+    );
+    assert.deepEqual(
+      adapter.writes(),
+      expectedIds.map((id) => ({ id, monitored: true })),
+    );
+    await lease.release();
+    lease = await acquireStartupDatabase(databaseFile);
+    assert.equal(lease.status, "verified");
+    exec = makeExecution();
+    batch = createActiveEpisodeMonitoringBatch(exec);
+    assert.deepEqual(await batch.execute(principal, confirmation, withCap), {
+      state: "not-submitted",
+    });
+    const recovered = await batch.readReceipts(
+      principal,
+      { batchRef: review.batchRef, plan },
+      withCap,
+    );
+    assert.equal(recovered.state, "batch-receipts");
+    assert.deepEqual(
+      recovered.entries.map((e) => e.state),
+      ["not-visible", "visible", "visible", "not-visible"],
+    );
+    assert.deepEqual(recovered.entries[1].receipt.changedIds, [expectedIds[0]]);
+    assert.equal(recovered.entries[2].receipt.state, "outcome-unknown");
+    const reconciled = await exec.reconcileReceipt(cap, {
+      source: sourceId,
+      operationId: recovered.entries[2].operationId,
+    });
+    assert.equal(reconciled.receipt.state, "change-observed");
+    const history = await exec.history(cap, {
+      source: sourceId,
+      limit: 10,
+      before: null,
+    });
+    assert.equal(history.state, "episode-monitoring-history");
+    assert.equal(history.entries.length, 2);
+    assert.ok(
+      history.entries.every(
+        (e) => e.actor === actor && e.receipt.state === "change-observed",
+      ),
+    );
+    const after = await Promise.all(series.map((e) => observe(e.seriesId)));
+    const expected = before.map((e, i) => ({
+      ...e,
+      episodes: e.episodes.map((p) =>
+        i === 1 || i === 2
+          ? { ...p, monitored: p.id === selected[i].id ? true : p.monitored }
+          : p,
+      ),
+    }));
+    assert.deepEqual(
+      after,
+      expected,
+      "Only exact selected episode flags may change, all series/season/future/file context unchanged",
+    );
+    assert.deepEqual(
+      adapter.writes(),
+      expectedIds.map((id) => ({ id, monitored: true })),
+    );
+    process.stdout.write(
+      "Pinned Sonarr native monitoring group proof: real TLS exact episode PUT, unchanged selected episode excluded, lost native 202, untouched tail, durable receipts and GET-only recovery after reopening. No search or transfer.\n",
     );
   } finally {
     token.fill(0);
