@@ -5675,7 +5675,7 @@ function makePrivateMediaEvidencePanel(row, item, group, fetchRead=fetch) {
   return {panel,reset,selectMedia};
 }
 
-function makePrivateReleaseSearchPanel(row,item,group, fetchRead=fetch){
+function makePrivateReleaseSearchPanel(row,item,group, fetchRead=fetch, activeSource=false){
   const panel=document.createElement("details"),french=fixtureLocale()==="fr",label=(fr,en)=>french?fr:en,film=item.kind==="radarr";
   const summary=document.createElement("summary");summary.textContent=label("Recherche interactive de releases","Interactive release search");
   const hint=document.createElement("p");hint.textContent=label("Recherche explicite via Arr, qui peut interroger ses indexeurs configurés. Aucun ajout, surveillance modifiée ni téléchargement. Les résultats restent une observation de recherche, pas une autorisation de télécharger.","Explicit search via Arr, which may query configured indexers. No addition, monitoring change or download. Results are search observations, not permission to download.");
@@ -5697,8 +5697,21 @@ function makePrivateReleaseSearchPanel(row,item,group, fetchRead=fetch){
   prepHint.textContent=label("Une nouvelle recherche peut interroger les indexeurs. Aucun téléchargement : les droits d’écriture, la confirmation et les doublons restent à vérifier.","A fresh search may query indexers. No download: write permission, confirmation and duplicates still require verification.");
   prepResult.setAttribute("aria-live","polite");confirmResult.setAttribute("aria-live","polite");confirmButton.type="button";confirmButton.textContent=label("Confirmer cette sélection (sans télécharger)","Confirm this selection (no download)");
   preparation.append(prepTitle,prepHint,prepRank.field," ",prepButton,prepResult,confirmButton,confirmResult);
-  let prepSelection,prepExpiry;
-  function clearPrepared(){clearTimeout(prepExpiry);prepSelection=undefined;confirmResult.replaceChildren();prepResult.replaceChildren();}
+  const grabSection=document.createElement("section"),grabTitle=document.createElement("h4"),grabHint=document.createElement("p"),grantRead=document.createElement("button"),grantReview=document.createElement("button"),grantConfirm=document.createElement("button"),grantCancel=document.createElement("button"),grantStatus=document.createElement("p"),grabChoice=document.createElement("label"),grabCheck=document.createElement("input"),grabButton=document.createElement("button"),grabResult=document.createElement("p");
+  grabTitle.textContent=label("Demande de téléchargement explicite","Explicit release grab");grabHint.textContent=label("Droit séparé et confirmation distincte de chaque demande. Arr doit revalider la release exacte, l’absence de fichier et de doublon. Une réponse acceptée ne prouve pas le transfert ni l’importation. Ne relance jamais une demande incertaine.","Separate source permission and confirmation for each request. Arr must revalidate the exact release, absence of an existing file and duplicate evidence. Acceptance proves neither transfer nor import. Never retry an uncertain request.");
+  function button(b,fr,en){b.type="button";b.textContent=label(fr,en);}
+  button(grantRead,"Vérifier le droit de téléchargement","Check release grab access");button(grantReview,"Préparer le changement de droit","Review permission change");button(grantConfirm,"Confirmer le changement de droit","Confirm permission change");button(grantCancel,"Annuler la revue du droit","Cancel permission review");button(grabButton,"Demander ce téléchargement","Request this grab");
+  grantStatus.setAttribute("role","status");grabResult.setAttribute("role","status");grabCheck.type="checkbox";grabChoice.append(grabCheck," ",label("Je confirme la demande de téléchargement de la release exacte sélectionnée.","I confirm the grab of the exact selected release."));
+  grabSection.append(grabTitle,grabHint,grantRead,grantReview,grantConfirm,grantCancel,grantStatus,grabChoice,grabButton,grabResult);
+  let prepSelection,prepExpiry,grabSelection,grabAccess,grantProof,grantExpiry;
+  function clearGrantProof(){clearTimeout(grantExpiry);grantProof=undefined;}
+  function clearGrabSelection(){grabSelection=undefined;grabCheck.checked=false;}
+  function clearPrepared(){clearTimeout(prepExpiry);prepSelection=undefined;clearGrabSelection();confirmResult.replaceChildren();prepResult.replaceChildren();}
+  function grantCanReview(){return !!grabAccess&&(grabAccess.enabled||grabAccess.qualified&&!grabAccess.writeHeld);}
+  function grabCanSubmit(){return !!grabAccess?.enabled&&grabAccess.qualified&&!grabAccess.writeHeld&&!!grabSelection&&!!prepSelection&&session===grabSelection.sessionId&&prepSelection.ref===grabSelection.preparationRef&&performance.now()<prepSelection.deadline;}
+  function syncGrab(blocked){if(!activeSource)return;grantRead.disabled=blocked;grantReview.hidden=!grantCanReview();grantReview.disabled=blocked||!!grantProof;grantReview.textContent=grabAccess?.enabled?label("Préparer le retrait du droit","Review revocation"):label("Préparer l’autorisation","Review permission");grantConfirm.hidden=grantCancel.hidden=!grantProof;grantConfirm.disabled=blocked||!grantProof;grantCancel.disabled=blocked;grabChoice.hidden=grabButton.hidden=!grabCanSubmit();grabCheck.disabled=blocked||!grabCanSubmit();grabButton.disabled=blocked||!grabCanSubmit()||!grabCheck.checked;}
+  function resetGrab(){clearGrantProof();clearGrabSelection();grabAccess=undefined;grantStatus.textContent=grabResult.textContent="";}
+
 
   function wantedPrepRank(){const value=number(prepRank.input,1);return value!==null&&value<=120?value:null;}
   function wantedFileRank(){const value=number(fileRank.input,1);return value!==null&&value<=120?value:null;}
@@ -5706,8 +5719,8 @@ function makePrivateReleaseSearchPanel(row,item,group, fetchRead=fetch){
   let active,session,sessionObservedAt,expiresAt,page=1,nextPage=null,expiry;
   const number=(input,min)=>input.value!==""&&Number.isSafeInteger(Number(input.value))&&Number(input.value)>=min&&Number(input.value)<=2147483647?Number(input.value):null;
   function target(){const id=number(media.input,1);if(id===null)return null;if(film)return {kind:"film",movieId:id};const s=number(season.input,0),e=number(episode.input,1);return s===null||e===null?null:{kind:"episode",seriesId:id,seasonNumber:s,episodeNumber:e};}
-  function sync(){const blocked=group?.blocked()??false;search.disabled=blocked||!!active||target()===null;prev.disabled=blocked||!!active||!session||page<=1;next.disabled=blocked||!!active||!session||nextPage===null;rankA.input.disabled=rankB.input.disabled=blocked||!!active||!session;compare.disabled=blocked||!!active||!session||!wantedRanks();fileRank.input.disabled=blocked||!!active||!session;fileButton.disabled=blocked||!!active||!session||wantedFileRank()===null;prepRank.input.disabled=blocked||!!active||!session;prepButton.disabled=blocked||!!active||!session||wantedPrepRank()===null;confirmButton.disabled=blocked||!!active||!session||!prepSelection||performance.now()>=prepSelection.deadline;}
-  function reset(){active?.abort();active=undefined;session=undefined;sessionObservedAt=undefined;expiresAt=undefined;clearTimeout(expiry);page=1;nextPage=null;status.textContent=counts.textContent="";list.replaceChildren();comparisonResult.replaceChildren();fileResult.replaceChildren();clearPrepared();rankA.input.value=rankB.input.value=fileRank.input.value=prepRank.input.value="";sync();}
+  function sync(){const blocked=group?.blocked()??false;search.disabled=blocked||!!active||target()===null;prev.disabled=blocked||!!active||!session||page<=1;next.disabled=blocked||!!active||!session||nextPage===null;rankA.input.disabled=rankB.input.disabled=blocked||!!active||!session;compare.disabled=blocked||!!active||!session||!wantedRanks();fileRank.input.disabled=blocked||!!active||!session;fileButton.disabled=blocked||!!active||!session||wantedFileRank()===null;prepRank.input.disabled=blocked||!!active||!session;prepButton.disabled=blocked||!!active||!session||wantedPrepRank()===null;confirmButton.disabled=blocked||!!active||!session||!prepSelection||performance.now()>=prepSelection.deadline;syncGrab(blocked||!!active);}
+  function reset(){active?.abort();active=undefined;session=undefined;sessionObservedAt=undefined;expiresAt=undefined;clearTimeout(expiry);page=1;nextPage=null;status.textContent=counts.textContent="";list.replaceChildren();comparisonResult.replaceChildren();fileResult.replaceChildren();clearPrepared();resetGrab();rankA.input.value=rankB.input.value=fileRank.input.value=prepRank.input.value="";sync();}
   function matchesTarget(data,wanted){return data?.kind===wanted.kind&&(film?data.movieId===wanted.movieId&&Number.isSafeInteger(data.tmdbId)&&data.tmdbId>0:data.seriesId===wanted.seriesId&&data.seasonNumber===wanted.seasonNumber&&data.episodeNumber===wanted.episodeNumber&&Number.isSafeInteger(data.episodeId)&&data.episodeId>0);}
   const uuid=value=>typeof value==="string"&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
   function validPage(data,wanted,requestedPage,requestedFilter,previousSession,ranks,wantedFile,wantedPrep,confirmRef){
@@ -5875,13 +5888,19 @@ function makePrivateReleaseSearchPanel(row,item,group, fetchRead=fetch){
       if(observedMatches.length)basis.textContent=label("Indices : ","Evidence: ")+[...new Set(observedMatches.map(m=>m.basis==="torrent-hash"?label("empreinte torrent","torrent hash"):label("référence déclarée dans l’historique","reported history reference")))].join(", ");
       warning.textContent=label("La compatibilité est celle de la préparation précédente. L’absence de correspondance ne prouve pas l’absence de doublon. Aucune commande envoyée, aucun téléchargement autorisé.","Compatibility is from the earlier preparation. No match does not prove no duplicate. No command sent or download authorized.");
       const selectedItems=document.createElement("ul");selectedItems.append(renderRow(confirmed.candidate));prepResult.replaceChildren();confirmResult.replaceChildren(title,receipt,selectedItems,scopeText,queue,history,basis,warning);
+      clearGrabSelection();
+      if(activeSource&&confirmed.status==="selection-recorded"&&[ev.queue,ev.history].every(p=>p.state==="observed"&&p.totalRecords===0&&p.examined===0&&p.more===false&&p.matches.length===0)){
+        const t=data.target,exact=film?{kind:"film",movieId:t.movieId,tmdbId:t.tmdbId}:{kind:"episode",seriesId:t.seriesId,seasonNumber:t.seasonNumber,episodeNumber:t.episodeNumber,episodeId:t.episodeId};
+        grabSelection={source:item.id,target:exact,sessionId:data.sessionId,preparationRef:confirmed.preparationRef,confirmed:true};
+      }
+
 
     }
   }
   async function load(requestedPage,again,ranks,wantedFile,wantedPrep,confirmRef){
     const wanted=target();if(!csrf||!row.isConnected||!panel.open||group?.blocked()||!wanted||(!again&&!session))return;
     if(!again&&(!Number.isFinite(expiresAt)||performance.now()>=expiresAt)){reset();return;}
-    const previousSession=again?undefined:session,requestedFilter=filter.value;active?.abort();clearTimeout(expiry);list.replaceChildren();comparisonResult.replaceChildren();fileResult.replaceChildren();if(confirmRef===undefined)clearPrepared();else confirmResult.replaceChildren();counts.textContent="";if(again){rankA.input.value=rankB.input.value=fileRank.input.value=prepRank.input.value="";session=undefined;sessionObservedAt=undefined;expiresAt=undefined;page=1;nextPage=null;}
+    const previousSession=again?undefined:session,requestedFilter=filter.value;active?.abort();clearTimeout(expiry);list.replaceChildren();comparisonResult.replaceChildren();fileResult.replaceChildren();if(confirmRef===undefined)clearPrepared();else{clearGrabSelection();confirmResult.replaceChildren();}grabResult.textContent="";counts.textContent="";if(again){rankA.input.value=rankB.input.value=fileRank.input.value=prepRank.input.value="";session=undefined;sessionObservedAt=undefined;expiresAt=undefined;page=1;nextPage=null;}
     const controller=new AbortController();active=controller;sync();status.textContent=again||wantedPrep!==undefined?label("Recherche interactive en cours…","Interactive search in progress…"):label("Chargement de l’observation…","Loading observation…");
     const current=()=>active===controller&&row.isConnected&&panel.open&&!group?.blocked()&&JSON.stringify(target())===JSON.stringify(wanted)&&filter.value===requestedFilter&&!controller.signal.aborted;
     const unavailable=()=>{if(current()){session=undefined;nextPage=null;clearPrepared();status.textContent=label("Observation indisponible. Relance explicitement une recherche si nécessaire.","Observation unavailable. Explicitly search again if needed.");}};
@@ -5896,6 +5915,25 @@ function makePrivateReleaseSearchPanel(row,item,group, fetchRead=fetch){
       render(data);expiry=setTimeout(reset,Math.max(0,expiresAt-performance.now()));
     }catch{unavailable();}finally{if(active===controller){active=undefined;sync();}}
   }
+  async function grabRequest(action,extra,controller){
+    const response=await fetch("${activeArrConnectionsPath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({action,draftId:item.id,...extra})});
+    if(response.status===401||response.status===403){group?.sessionUnavailable();throw Error("unavailable");}
+    if(!response.ok)throw Error("unavailable");return response.json();
+  }
+  function grabStart(){if(!activeSource||active||!csrf||!row.isConnected||!panel.open||group?.blocked())return null;const c=new AbortController();active=c;sync();return c;}
+  function grabAlive(c){return active===c&&!c.signal.aborted&&row.isConnected&&panel.open&&!group?.blocked();}
+  function grabFinish(c){if(active===c){active=undefined;sync();}}
+  function showAccess(r){
+    if(r?.state!=="release-grab-access-status"||typeof r.enabled!=="boolean"||typeof r.writeHeld!=="boolean"||typeof r.qualified!=="boolean")throw Error("unavailable");
+    grabAccess={enabled:r.enabled,writeHeld:r.writeHeld,qualified:r.qualified};
+    grantStatus.textContent=(r.enabled?label("Droit source autorisé.","Source permission enabled."):label("Droit source non autorisé.","Source permission not enabled."))+(r.qualified?"":" · "+label("Fonction non qualifiée.","Capability not qualified."))+(r.writeHeld?" · "+label("Écritures suspendues.","Writes held."):"");
+  }
+  grantRead.addEventListener("click",async()=>{clearGrantProof();grabAccess=undefined;const c=grabStart();if(!c)return;try{const r=await grabRequest("release-grab-access-status",{},c);if(grabAlive(c))showAccess(r);}catch{if(grabAlive(c))grantStatus.textContent=label("Droit de téléchargement indisponible.","Release grab permission unavailable.");}finally{grabFinish(c);}});
+  grantReview.addEventListener("click",async()=>{if(!grantCanReview()||grantProof)return;const enable=!grabAccess.enabled,c=grabStart();if(!c)return;try{const r=await grabRequest("release-grab-access-prepare",{enable},c);if(!grabAlive(c))return;if(r?.state!=="release-grab-access-preview"||r.enable!==enable||!uuid(r.proof)||r.expiresInMs!==120000||r.effect!==(enable?"allow-explicit-release-grab-only":"revoke-release-grab-no-transfer-cancellation"))throw Error("unavailable");grantProof={ref:r.proof,enable,deadline:performance.now()+r.expiresInMs};grantStatus.textContent=enable?label("Autoriser uniquement les demandes exactes et confirmées. Aucun téléchargement maintenant.","Authorize exact, confirmed requests only. No grab now."):label("Retirer le droit ne stoppe aucun transfert déjà lancé.","Revoking does not cancel an already started transfer.");grantExpiry=setTimeout(()=>{clearGrantProof();grantStatus.textContent=label("Revue du droit expirée.","Permission review expired.");sync();},r.expiresInMs);}catch{if(grabAlive(c)){grabAccess=undefined;grantStatus.textContent=label("Revue du droit indisponible.","Permission review unavailable.");}}finally{grabFinish(c);}});
+  grantCancel.addEventListener("click",()=>{clearGrantProof();grantStatus.textContent=label("Revue annulée, aucun changement.","Review cancelled, no change.");sync();});
+  grantConfirm.addEventListener("click",async()=>{const p=grantProof;if(!p||performance.now()>=p.deadline||!grantCanReview()||p.enable===grabAccess.enabled){clearGrantProof();sync();return;}clearGrantProof();clearPrepared();grabAccess=undefined;const c=grabStart();if(!c)return;try{const r=await grabRequest("release-grab-access-confirm",{enable:p.enable,proof:p.ref},c);if(!grabAlive(c))return;if(r?.state!=="release-grab-access-changed"||r.enabled!==p.enable)throw Error("unavailable");grantStatus.textContent=label("Droit modifié. Vérifie le droit de nouveau et refais la sélection.","Permission changed. Check access again and select afresh.");}catch{if(grabAlive(c))grantStatus.textContent=label("Changement non confirmé. Vérifie le droit de nouveau.","Change unconfirmed. Check access again.");}finally{grabFinish(c);}});
+  grabCheck.addEventListener("change",sync);
+  grabButton.addEventListener("click",async()=>{if(!grabCanSubmit()||!grabCheck.checked)return;const q=grabSelection;clearPrepared();const c=grabStart();if(!c)return;grabResult.textContent=label("Demande en cours. Ne relance pas.","Request in progress. Do not retry.");try{const r=await grabRequest("release-grab-execute",{query:q},c);if(!grabAlive(c))return;if(r?.state==="not-qualified"){grabResult.textContent=label("Demande non qualifiée. Aucun accusé vérifié. Consulte le journal avant toute nouvelle sélection.","Request not qualified. No acknowledgment verified. Check the journal before any new selection.");return;}if(!uuid(r?.operationId))throw Error("unavailable");if(r.state==="already-staged"){grabResult.textContent=label("Demande déjà enregistrée. Consulte le journal, ne relance pas : ","Request already recorded. Check the journal; do not retry: ")+r.operationId;return;}if(r.state!=="staged"||r.transfer!=="not-checked"||r.file!=="not-checked"||!["accepted","not-submitted","cancelled-before-dispatch","rejected","needs-reconciliation"].includes(r.acknowledgment))throw Error("unavailable");const messages={accepted:label("Demande acceptée par Arr. Aucun transfert ni fichier vérifié.","Request accepted by Arr. No transfer or file verified."),"not-submitted":label("Demande non soumise.","Request not submitted."),"cancelled-before-dispatch":label("Demande annulée avant envoi.","Request cancelled before dispatch."),rejected:label("Demande refusée.","Request rejected."),"needs-reconciliation":label("Résultat incertain. Consulte le journal, ne relance pas.","Outcome uncertain. Check the journal; do not retry.")};grabResult.textContent=messages[r.acknowledgment]+" · "+label("Opération : ","Operation: ")+r.operationId;}catch{if(grabAlive(c))grabResult.textContent=label("Résultat indisponible. Consulte le journal des commandes avant toute nouvelle sélection ; ne relance pas.","Result unavailable. Check the command journal before any new selection; do not retry.");}finally{grabFinish(c);}});
   for(const field of [media,season,episode])field.input.addEventListener("input",reset);
   filter.addEventListener("change",()=>{if(session)void load(1,false);else reset();});
   for(const field of [rankA,rankB])field.input.addEventListener("input",()=>{comparisonResult.replaceChildren();sync();});
@@ -5906,7 +5944,7 @@ function makePrivateReleaseSearchPanel(row,item,group, fetchRead=fetch){
   prepButton.addEventListener("click",()=>{const rank=wantedPrepRank();if(rank!==null)void load(page,false,undefined,undefined,rank);});
   confirmButton.addEventListener("click",()=>{if(prepSelection&&performance.now()<prepSelection.deadline)void load(page,false,undefined,undefined,undefined,prepSelection.ref);});
   search.addEventListener("click",()=>void load(1,true));prev.addEventListener("click",()=>{if(page>1)void load(page-1,false);});next.addEventListener("click",()=>{if(nextPage!==null)void load(nextPage,false);});panel.addEventListener("toggle",()=>{if(!panel.open)reset();});
-  panel.append(summary,hint,media.field,...(film?[]:[season.field,episode.field])," ",filterLabel," ",search,status,counts,list,prev," ",next,comparison,fileComparison,preparation);reset();
+  panel.append(summary,hint,media.field,...(film?[]:[season.field,episode.field])," ",filterLabel," ",search,status,counts,list,prev," ",next,comparison,fileComparison,preparation,...(activeSource?[grabSection]:[]));reset();
   return {panel,reset,selectMedia(id){if(!Number.isSafeInteger(id)||id<1||id>2147483647)return;media.input.value=String(id);season.input.value=episode.input.value="";reset();}};
 }
 
@@ -7456,7 +7494,7 @@ function attachActiveReviewPanels(row,item) {
   const history=makePrivateHistoryPanel(row,item,group,fetchRead);
   const queue=makePrivateQueuePanel(row,item,group,history.showFromQueue,fetchRead);
   const evidence=makePrivateMediaEvidencePanel(row,item,group,fetchRead);
-  const release=makePrivateReleaseSearchPanel(row,item,group,fetchRead);
+  const release=makePrivateReleaseSearchPanel(row,item,group,fetchRead,true);
   const automation=makeActiveMonitoringRulePanel(row,item,group);
   const monitoringSummary=makeActiveMonitoringSummaryPanel(row,item,group,fetchRead);
   if(item.kind==="radarr"){

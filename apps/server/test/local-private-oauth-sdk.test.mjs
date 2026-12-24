@@ -4881,3 +4881,277 @@ test("actual SDK persistent monitoring rule: configured cutoff, exact OAuth cons
     false,
     true,
   ));
+
+test("actual SDK release grab scope: explicit MFA consent, separate confirmation and no replay after revocation", async (t) => {
+  const { createLocalMcpPrivateConsent } =
+    await import("../dist/application/local-mcp-private-consent.js");
+  const f = await localPreviewFixture(t),
+    grabScope = "library:read release:grab";
+  const binding = {
+    id: radarr,
+    revision: "a".repeat(64),
+    activationId: "activation1",
+    writeEpoch: "epoch1",
+  };
+  let active = true,
+    submitted = 0;
+  const approvals = createLocalMcpPrivateConsent({
+    readBinding: async (actor, id) =>
+      actor === f.adminId && id === radarr ? binding : null,
+    readReleaseGrabBinding: async (actor, id, digest) =>
+      active && actor === f.adminId && id === radarr && digest.length === 32
+        ? binding
+        : null,
+  });
+  const pending = createLocalPrivateWebConsentRequests({
+    readScope: async (actor) =>
+      actor === f.adminId ? new Set([radarr]) : null,
+    readReleaseGrabScope: async (actor) =>
+      active && actor === f.adminId ? new Set([radarr]) : null,
+    enableReleaseGrab: true,
+  });
+  const protocol = createLocalOAuthFixtureProtocol({
+    accounts: new Map(),
+    redirectUri,
+    scope: grabScope,
+  });
+  const stopping = new AbortController(),
+    address = Promise.withResolvers();
+  const previewTask = runLocalPreviewServe(
+    f.file,
+    f.env,
+    { stdout: (out) => address.resolve(out.trim()), stderr: () => undefined },
+    stopping.signal,
+    "source-setup",
+    pending,
+  );
+  let runtime, sdk;
+  try {
+    const webOrigin = await Promise.race([
+      address.promise,
+      previewTask.then(() => {
+        throw Error("missing web route");
+      }),
+    ]);
+    const query = {
+      source: radarr,
+      target: { kind: "film", movieId: 8, tmdbId: 401 },
+      sessionId: "11111111-2222-4333-8444-555555555555",
+      preparationRef: "22222222-3333-4444-8555-666666666666",
+      confirmed: true,
+    };
+    const operationId = "33333333-4444-4555-8666-777777777777",
+      time = new Date().toISOString();
+    const receipt = {
+      operationId,
+      sourceId: radarr,
+      target: query.target,
+      channel: "mcp",
+      operation: "release-grab",
+      state: "accepted",
+      reason: "adapter-accepted",
+      createdAt: time,
+      updatedAt: time,
+      dispatchAdmittedAt: time,
+      nativeCommandId: null,
+      transfer: "not-checked",
+      file: "not-checked",
+      events: [
+        {
+          sequence: 3,
+          state: "accepted",
+          reason: "adapter-accepted",
+          origin: "adapter",
+          observedAt: time,
+        },
+      ],
+    };
+    runtime = await startLocalPrivateOAuthRuntime({
+      createProvider: (authority, configuration) =>
+        new Provider(authority, configuration),
+      clientId,
+      redirectUri,
+      accountId: f.adminId,
+      sourceIds: [radarr],
+      pending,
+      approvals,
+      isKnownAccount: async (actor) => actor === f.adminId,
+      invalidResource: () =>
+        new errors.InvalidTarget("Unknown private resource"),
+      invalidToken: () =>
+        new OAuthError(OAuthErrorCode.InvalidToken, "Invalid access token"),
+      onPending(handle, res) {
+        res.writeHead(202, {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+        });
+        res.end(JSON.stringify({ handle }));
+      },
+      readPage: async () => null,
+      readReleases: async () => null,
+      readCommandJournal: async () => null,
+      enableReleaseGrab: true,
+      executeReleaseGrab: async (auth, q, signal) => {
+        const d = approvals.releaseGrabDigest(auth, q.source, signal);
+        try {
+          if (
+            !d ||
+            !(await approvals.read(auth.extra.consentId)) ||
+            JSON.stringify(q) !== JSON.stringify(query)
+          )
+            return { state: "not-qualified" };
+          if (submitted) return { state: "already-staged", operationId };
+          submitted++;
+          return {
+            state: "staged",
+            operationId,
+            outcome: {
+              state: "journal-result",
+              result: { state: "recorded", receipt },
+            },
+          };
+        } finally {
+          d?.fill(0);
+        }
+      },
+    });
+    const { issuer, resource } = runtime;
+    const web = (path, cookie, body, csrf) =>
+      fetch(webOrigin + path, {
+        method: body === undefined ? "GET" : "POST",
+        headers: {
+          ...(cookie ? { Cookie: cookie } : {}),
+          ...(body === undefined
+            ? {}
+            : { Origin: webOrigin, "Content-Type": "application/json" }),
+          ...(csrf ? { "X-ArrPilot-Csrf": csrf } : {}),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(6000),
+      });
+    const cookie = (r, name) =>
+      r.headers
+        .getSetCookie()
+        .find((e) => e.startsWith(name + "="))
+        ?.split(";")[0];
+    const pw = await web("/api/v1/demo/login/password", undefined, {
+      email: f.email,
+      password: f.password,
+    });
+    const pendingCookie = cookie(pw, "arrpilot-dev-challenge");
+    assert.ok(pendingCookie);
+    const login = await web("/api/v1/demo/login/totp", pendingCookie, {
+      code: localPreviewFixtureCode(),
+    });
+    const session = cookie(login, "arrpilot-dev-session");
+    assert.ok(session);
+    const approve = await protocol.callIssuerForCode(
+      new URL("/auth", issuer),
+      issuer,
+      resource,
+      clientId,
+      async (handle) => {
+        const path = "/api/v1/local-mcp/consent/" + handle,
+          res = await web(path, session);
+        assert.equal(res.status, 200);
+        const data = await res.json();
+        assert.equal(data.scope, grabScope);
+        assert.deepEqual(data.sources, [radarr]);
+        assert.equal(
+          (
+            await web(
+              path,
+              session,
+              { kind: "approve", sources: [radarr], movieMonitor: true },
+              data.csrf,
+            )
+          ).status,
+          404,
+        );
+        const fresh = await (await web(path, session)).json();
+        assert.equal(
+          (
+            await web(
+              path,
+              session,
+              { kind: "approve", sources: [radarr], releaseGrab: true },
+              fresh.csrf,
+            )
+          ).status,
+          204,
+        );
+      },
+      protocol.cookieJar(),
+    );
+    assert.ok(approve.code);
+    const issued = await fetch(issuer + "/token", {
+      method: "POST",
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: clientId,
+        code: approve.code,
+        code_verifier: approve.verifier,
+        redirect_uri: redirectUri,
+        resource: resource.href,
+      }),
+    });
+    assert.equal(issued.status, 200);
+    const tokens = await issued.json();
+    assert.equal(tokens.scope, grabScope);
+    assert.equal(tokens.refresh_token, undefined);
+    sdk = new Client({ name: clientId, version: "1.0.0" });
+    await sdk.connect(
+      new StreamableHTTPClientTransport(resource, {
+        authProvider: { token: async () => tokens.access_token },
+      }),
+    );
+    const names = (await sdk.listTools()).tools.map((x) => x.name);
+    assert.ok(names.includes("grab_local_arr_release"));
+    assert.ok(names.includes("search_local_arr_release_page"));
+    assert.ok(!names.includes("launch_targeted_search"));
+    assert.ok(!names.includes("add_movie"));
+    assert.ok(!names.includes("set_movie_monitoring"));
+    const { confirmed, ...unconfirmed } = query;
+    assert.equal(confirmed, true);
+    await sdk.callTool({
+      name: "grab_local_arr_release",
+      arguments: unconfirmed,
+    });
+    await sdk.callTool({
+      name: "grab_local_arr_release",
+      arguments: { ...query, source: sonarr },
+    });
+    assert.equal(submitted, 0);
+    const sent = await sdk.callTool({
+      name: "grab_local_arr_release",
+      arguments: query,
+    });
+    assert.deepEqual(sent.structuredContent, {
+      state: "staged",
+      operationId,
+      acknowledgment: "accepted",
+      transfer: "not-checked",
+      file: "not-checked",
+    });
+    assert.equal(submitted, 1);
+    const repeat = await sdk.callTool({
+      name: "grab_local_arr_release",
+      arguments: query,
+    });
+    assert.deepEqual(repeat.structuredContent, {
+      state: "already-staged",
+      operationId,
+    });
+    assert.equal(submitted, 1);
+    active = false;
+    assert.equal(await runtime.revalidate(tokens.access_token), null);
+    active = true;
+    assert.equal(await runtime.revalidate(tokens.access_token), null);
+  } finally {
+    await sdk?.close();
+    await runtime?.close();
+    approvals.close();
+    stopping.abort();
+    assert.equal(await previewTask, 0);
+  }
+});

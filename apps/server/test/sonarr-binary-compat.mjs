@@ -1,3 +1,4 @@
+import { assertNativeReleaseGrabWorkflow } from "./native-release-grab-workflow-proof.mjs";
 import { Buffer } from "node:buffer";
 import { readExactSonarrRegistration } from "../dist/application/private-sonarr-series-preparation.js";
 import { projectPrivateSonarrLookup } from "../dist/application/private-sonarr-title-lookup.js";
@@ -1910,6 +1911,25 @@ if (kind === "mixed") {
         radarrLostReplyFeed,
         { batch: true, dropFirstResponse: true },
       ),
+    );
+    await using radarrGrab = await startNativeReleaseFeedFixture("radarr", {
+      detailed: true,
+      syntheticGrab: true,
+    });
+    await withVendor("radarr", peerBinary, peerVersion, (native) =>
+      assertNativeReleaseGrabWorkflow("radarr", native, radarrGrab, {
+        channel: "web",
+      }),
+    );
+    await using sonarrGrab = await startNativeReleaseFeedFixture("sonarr", {
+      detailed: true,
+      syntheticGrab: true,
+    });
+    await withVendor("sonarr", binary, version, (native) =>
+      assertNativeReleaseGrabWorkflow("sonarr", native, sonarrGrab, {
+        channel: "mcp",
+        dropReply: true,
+      }),
     );
   }
 } else {

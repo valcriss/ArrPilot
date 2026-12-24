@@ -132,3 +132,30 @@ explicite du runtime, ces actions sont refusées avant tout accès natif.
 Les tests de ces points sont des fixtures ; l'interface utilisateur,
 l'assemblage CLI/runtime et la recette durable native de bout en bout
 restent à terminer. Ne pas activer la fonction pour les sources réelles.
+
+## Interface et qualification locale du parcours complet
+
+Le panneau Web d'une source active distingue la revue du droit propriétaire
+(activation ou révocation, deux actions distinctes) de la confirmation de
+sélection consultative, puis exige une nouvelle case de confirmation et
+une demande explicite pour la release exacte. Une preuve partielle de
+doublon ne présente pas le bouton. Après soumission, le reçu opaque permet
+de relire le journal ; un résultat incertain ne présente aucun bouton de
+relance. Une nouvelle revue et une vérification sont nécessaires. Le
+consentement OAuth FR/EN exige aussi sa propre case, indépendante de la
+sélection de la source. Les parcours Chromium bureau/mobile ont été
+exercés sur des réponses fictives, dont le cas de doublon et de réponse
+incertaine.
+
+Le lanceur de recette locale peut recevoir une qualification **interne au
+processus** ; il n'existe toujours aucun paramètre d'environnement/CLI
+permettant de s'auto-qualifier avec une source personnelle. La portée OAuth
+n'est activée qu'avec le droit local indépendant, la recherche consultative
+et le journal, jamais sur le proxy. Les tests SDK OAuth utilisent un reçu
+fictif. Une recette supplémentaire du workflow réel sur les binaires
+épinglés est exécutée par la matrice native mixte en namespace réseau
+loopback privé : TLS vérifié, SQLite réel, Web Radarr et MCP Sonarr, réponse
+perdue et reprise du journal après réouverture ; le seul descripteur est
+l'artificiel Blackhole. Aucun article ou média n'est récupéré. Cette preuve
+reste à vérifier dans la CI à ce commit ; ne pas activer les sources
+réelles avant résolution des limites de concurrence native.

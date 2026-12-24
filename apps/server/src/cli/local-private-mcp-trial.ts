@@ -1,3 +1,5 @@
+import type { createActiveReleaseGrabWorkflow } from "../application/active-release-grab-workflow.js";
+import type { VerifiedArrConnect } from "../application/verified-arr-status.js";
 import { createPrivateMcpStatistics } from "../application/private-mcp-statistics.js";
 import {
   createLocalMcpSupervisionReader,
@@ -57,6 +59,16 @@ export function privateMcpTrialConfig(
 type Catalogue = Parameters<typeof createLocalMcpAdminConsentCatalogue>[0];
 type Trial = NonNullable<ReturnType<typeof privateMcpTrialConfig>>;
 
+/** Trusted in-process qualification only. There is deliberately no
+ * environment/CLI switch that would self-qualify a personal source. */
+export type LocalReleaseGrabQualification = {
+  available: () => boolean;
+  readConnect?: VerifiedArrConnect;
+  writeConnect?: NonNullable<
+    Parameters<typeof createActiveReleaseGrabWorkflow>[0]["connect"]
+  >;
+};
+
 /** Workshop only: selected drafts with a matching owner, address and key
  * are read by the existing verified channel. No configuration is persisted. */
 export async function startLocalPrivateMcpTrial(
@@ -66,6 +78,7 @@ export async function startLocalPrivateMcpTrial(
   activeSources = false,
   systemRuntime?: Parameters<typeof createPrivateSystemHealth>[1],
   monitoringAutomationAvailable?: () => boolean,
+  releaseGrabQualification?: LocalReleaseGrabQualification,
 ) {
   async function isKnownAccount(id: string) {
     if (id !== trial.accountId) return false;
@@ -78,6 +91,8 @@ export async function startLocalPrivateMcpTrial(
   }
   if (!(await isKnownAccount(trial.accountId)))
     throw new Error("The trial requires a configured local administrator");
+  const releaseGrabEnabled =
+    activeSources && releaseGrabQualification?.available() === true;
   let runtime:
     Awaited<ReturnType<typeof startLocalPrivateOAuthRuntime>> | undefined;
   const catalogue = createLocalMcpAdminConsentCatalogue(
@@ -113,6 +128,15 @@ export async function startLocalPrivateMcpTrial(
           store: inspection.store,
           available: monitoringAutomationAvailable,
           qualityCutoffAvailable: monitoringAutomationAvailable,
+        }
+      : undefined,
+    releaseGrabEnabled && releaseGrabQualification
+      ? {
+          store: inspection.store,
+          available: releaseGrabQualification.available,
+          ...(releaseGrabQualification.writeConnect
+            ? { connect: releaseGrabQualification.writeConnect }
+            : {}),
         }
       : undefined,
   );
@@ -154,6 +178,9 @@ export async function startLocalPrivateMcpTrial(
       enableSeriesPolicy: activeSources,
       enableSeasonPolicy: activeSources,
       enableMovieMonitor: activeSources,
+      enableReleaseGrab: releaseGrabEnabled,
+      readReleaseGrabScope: async (id) =>
+        (await isKnownAccount(id)) ? catalogue.readReleaseGrabScope(id) : null,
       readMovieMonitoringScope: async (id) =>
         (await isKnownAccount(id))
           ? catalogue.readMovieMonitoringScope(id)
@@ -343,6 +370,12 @@ export async function startLocalPrivateMcpTrial(
         : {}),
       readMediaEvidence: catalogue.readPage.readMediaEvidence,
       readReleases: catalogue.readPage.readReleases,
+      ...(releaseGrabEnabled
+        ? {
+            enableReleaseGrab: true,
+            executeReleaseGrab: catalogue.readPage.executeReleaseGrab,
+          }
+        : {}),
       readQueuePair: catalogue.readPage.readQueuePair,
       ...(readSystemHealth ? { readSystemHealth } : {}),
       ...(supervisionAccess
