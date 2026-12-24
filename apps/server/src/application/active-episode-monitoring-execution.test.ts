@@ -3,7 +3,10 @@ import { createWebSessionToken } from "@arrpilot/security";
 import { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
 import { createActiveEpisodeMonitoringAccess } from "./active-episode-monitoring-access.js";
 import { createActiveEpisodeMonitoringExecution } from "./active-episode-monitoring-execution.js";
-import type { EpisodeMonitoringIntent } from "./sonarr-episode-monitoring-contract.js";
+import {
+  nativeEpisodeMonitoringPayload,
+  type EpisodeMonitoringIntent,
+} from "./sonarr-episode-monitoring-contract.js";
 import type { VerifiedArrConnect } from "./verified-arr-status.js";
 import type { EpisodeMonitoringReceipt } from "@arrpilot/database";
 const source = "arr-11111111-2222-4333-8444-555555555555",
@@ -249,11 +252,12 @@ function fixture() {
   });
   const dispatch = vi.fn<WriteChannel["dispatch"]>(async (q) => {
     expect(q.path).toBe("/arr/api/v3/episode/monitor");
-    expect(q.command.episodeIds).toHaveLength(1);
-    const target = episodes.find((e) => e.id === q.command.episodeIds[0]);
+    const command = nativeEpisodeMonitoringPayload.parse(q.command);
+    expect(command.episodeIds).toHaveLength(1);
+    const target = episodes.find((e) => e.id === command.episodeIds[0]);
     if (!target) throw Error("unexpected target");
-    expect(q.command.monitored).toBe(!target.monitored);
-    target.monitored = q.command.monitored;
+    expect(command.monitored).toBe(!target.monitored);
+    target.monitored = command.monitored;
     if (lost) throw Error("Lost response after write");
     return response([target], 202);
   });
