@@ -91,7 +91,7 @@ type Connect = NonNullable<
     typeof createVerifiedSonarrEpisodeMonitoringTransport
   >[0]["connect"]
 >;
-type Capability = Readonly<{
+export type EpisodeMonitoringCapability = Readonly<{
   actor: string;
   scope: string;
   channel: "web" | "mcp";
@@ -138,12 +138,18 @@ export function createActiveEpisodeMonitoringExecution(
       expires: number;
     }
   >();
+  const batchPrepared = new Map<
+    string,
+    NonNullable<ReturnType<typeof prepared.get>>
+  >();
   function sweep() {
     const now = clock();
     for (const [key, p] of prepared) if (now >= p.expires) prepared.delete(key);
+    for (const [key, p] of batchPrepared)
+      if (now >= p.expires) batchPrepared.delete(key);
   }
   async function withLive<T>(
-    cap: Capability,
+    cap: EpisodeMonitoringCapability,
     sourceId: string,
     work: (ctx: {
       binding: NonNullable<
@@ -271,7 +277,7 @@ export function createActiveEpisodeMonitoringExecution(
     }
   }
 
-  async function inspect(cap: Capability, raw: unknown) {
+  async function inspect(cap: EpisodeMonitoringCapability, raw: unknown) {
     const q = episodeMonitoringInspectQuery.safeParse(raw);
     if (!q.success) return denied;
     return withLive(
@@ -307,7 +313,7 @@ export function createActiveEpisodeMonitoringExecution(
     );
   }
   async function rememberReview(
-    cap: Capability,
+    cap: EpisodeMonitoringCapability,
     exact: {
       source: string;
       activationId: string;
@@ -321,6 +327,7 @@ export function createActiveEpisodeMonitoringExecution(
     selected: EpisodeMonitoringEvidence["episodes"],
     canContinue: () => Promise<boolean>,
     undo?: UndoBinding,
+    batchChildId?: string,
   ) {
     const { source, seriesId, tvdbId } = exact;
     const targets = selected.map((e) => ({
@@ -332,7 +339,7 @@ export function createActiveEpisodeMonitoringExecution(
     const includeSpecials = targets.some((t) => t.seasonNumber === 0);
     const draft = {
       ...exact,
-      operationId: randomUUID(),
+      operationId: batchChildId ?? randomUUID(),
       channel: cap.channel,
       operation,
       includeSpecials,
@@ -357,10 +364,19 @@ export function createActiveEpisodeMonitoringExecution(
         seriesId,
         tvdbId,
         operation,
+        ...(batchChildId ? { seriesMonitored: evidence.series.monitored } : {}),
       };
-    if (prepared.size >= maxProofs)
-      prepared.delete(prepared.keys().next().value!);
-    prepared.set(intent.operationId, {
+    const target = batchChildId ? batchPrepared : prepared;
+    if (
+      batchChildId &&
+      (prepared.has(batchChildId) ||
+        target.has(batchChildId) ||
+        target.size >= 200)
+    )
+      return denied;
+    if (!batchChildId && target.size >= maxProofs)
+      target.delete(target.keys().next().value!);
+    target.set(intent.operationId, {
       actor: cap.actor,
       scope: cap.scope,
       channel: cap.channel,
@@ -391,9 +407,14 @@ export function createActiveEpisodeMonitoringExecution(
       futurePolicyChanged: false as const,
       searchRequested: false as const,
       authorization: "confirmation-required" as const,
+      ...(batchChildId ? { seriesMonitored: evidence.series.monitored } : {}),
     };
   }
-  async function prepare(cap: Capability, raw: unknown) {
+  async function prepare(
+    cap: EpisodeMonitoringCapability,
+    raw: unknown,
+    batchChildId?: string,
+  ) {
     const q = episodeMonitoringPrepareQuery.safeParse(raw);
     if (!q.success) return denied;
     sweep();
@@ -427,11 +448,13 @@ export function createActiveEpisodeMonitoringExecution(
           operation,
           selected,
           canContinue,
+          undefined,
+          batchChildId,
         );
       },
     );
   }
-  async function prepareUndo(cap: Capability, raw: unknown) {
+  async function prepareUndo(cap: EpisodeMonitoringCapability, raw: unknown) {
     const q = episodeMonitoringUndoQuery.safeParse(raw);
     if (!q.success) return denied;
     sweep();
@@ -517,7 +540,7 @@ export function createActiveEpisodeMonitoringExecution(
       },
     );
   }
-  async function history(cap: Capability, raw: unknown) {
+  async function history(cap: EpisodeMonitoringCapability, raw: unknown) {
     const q = episodeMonitoringHistoryQuery.safeParse(raw);
     if (
       !q.success ||
@@ -577,11 +600,17 @@ export function createActiveEpisodeMonitoringExecution(
       digest.fill(0);
     }
   }
-  async function execute(cap: Capability, raw: unknown, undoConfirmed = false) {
+  async function execute(
+    cap: EpisodeMonitoringCapability,
+    raw: unknown,
+    undoConfirmed = false,
+    batchChild = false,
+  ) {
     const q = episodeMonitoringConfirmQuery.safeParse(raw);
     if (!q.success) return denied;
     sweep();
-    const proof = prepared.get(q.data.proof);
+    const target = batchChild ? batchPrepared : prepared;
+    const proof = target.get(q.data.proof);
     if (
       !proof ||
       !!proof.undo !== undoConfirmed ||
@@ -593,7 +622,7 @@ export function createActiveEpisodeMonitoringExecution(
       proof.sessionStamp !== stamp(cap.sessionDigest)
     )
       return denied;
-    prepared.delete(q.data.proof);
+    target.delete(q.data.proof);
     return withLive(
       cap,
       q.data.source,
@@ -624,7 +653,7 @@ export function createActiveEpisodeMonitoringExecution(
       },
     );
   }
-  async function readReceipt(cap: Capability, raw: unknown) {
+  async function readReceipt(cap: EpisodeMonitoringCapability, raw: unknown) {
     const q = episodeMonitoringReceiptQuery.safeParse(raw);
     if (
       !q.success ||
@@ -658,7 +687,10 @@ export function createActiveEpisodeMonitoringExecution(
       token.fill(0);
     }
   }
-  async function reconcileReceipt(cap: Capability, raw: unknown) {
+  async function reconcileReceipt(
+    cap: EpisodeMonitoringCapability,
+    raw: unknown,
+  ) {
     const q = episodeMonitoringReceiptQuery.safeParse(raw);
     if (
       !q.success ||
@@ -797,16 +829,58 @@ export function createActiveEpisodeMonitoringExecution(
   }
   return {
     inspect,
-    prepare,
+    prepare: (cap: EpisodeMonitoringCapability, raw: unknown) =>
+      prepare(cap, raw),
+    prepareBatchChild: (
+      cap: EpisodeMonitoringCapability,
+      raw: unknown,
+      childId: string,
+    ) =>
+      z.uuidv4().safeParse(childId).success
+        ? prepare(cap, raw, childId)
+        : Promise.resolve(denied),
+    executeBatchChild: (cap: EpisodeMonitoringCapability, raw: unknown) =>
+      execute(cap, raw, false, true),
+    async observeBatchConfigured(
+      cap: EpisodeMonitoringCapability,
+      raw: unknown,
+    ) {
+      const q = episodeMonitoringPrepareQuery.safeParse(raw);
+      if (!q.success) return false;
+      const r = await inspect(cap, {
+        source: q.data.source,
+        seriesId: q.data.seriesId,
+        tvdbId: q.data.tvdbId,
+      });
+      return (
+        r.state === "episode-monitoring-inspection" &&
+        (q.data.operation !== "add-only" || r.seriesMonitored) &&
+        q.data.positions.every((p) =>
+          r.episodes.some(
+            (e) =>
+              e.seasonNumber === p.seasonNumber &&
+              e.episodeNumber === p.episodeNumber &&
+              e.monitored === (q.data.operation === "add-only"),
+          ),
+        )
+      );
+    },
+    discardBatchChildren(ids: readonly string[]) {
+      for (const id of ids) batchPrepared.delete(id);
+    },
     prepareUndo,
     history,
-    execute: (cap: Capability, raw: unknown) => execute(cap, raw),
-    executeUndo: (cap: Capability, raw: unknown) => execute(cap, raw, true),
+    execute: (cap: EpisodeMonitoringCapability, raw: unknown) =>
+      execute(cap, raw),
+    executeUndo: (cap: EpisodeMonitoringCapability, raw: unknown) =>
+      execute(cap, raw, true),
     readReceipt,
     reconcileReceipt,
     clearSource(sourceId: string) {
       for (const [id, p] of prepared)
         if (p.intent.source === sourceId) prepared.delete(id);
+      for (const [id, p] of batchPrepared)
+        if (p.intent.source === sourceId) batchPrepared.delete(id);
     },
   };
 }

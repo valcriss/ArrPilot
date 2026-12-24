@@ -1,4 +1,14 @@
 import {
+  episodeMonitoringBatchConfirmInput,
+  episodeMonitoringBatchReceiptInput,
+  episodeMonitoringBatchReviewOutput,
+  episodeMonitoringBatchExecutionOutput,
+  episodeMonitoringBatchReceiptOutput,
+  matchesEpisodeMonitoringBatchReview,
+  matchesEpisodeMonitoringBatchReceipts,
+} from "../application/active-episode-monitoring-batch.js";
+import { episodeMonitoringBatchInput } from "../application/sonarr-episode-monitoring-batch-contract.js";
+import {
   movieMonitoringBatchConfirmInput,
   movieMonitoringBatchReceiptInput,
   movieMonitoringBatchReviewOutput,
@@ -400,6 +410,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readEpisodeMonitoringReceipt?: PrivateCatalogue["readEpisodeMonitoringReceipt"];
   reconcileEpisodeMonitoringReceipt?: PrivateCatalogue["reconcileEpisodeMonitoringReceipt"];
   inspectMovieMonitoring?: PrivateCatalogue["inspectMovieMonitoring"];
+  prepareEpisodeMonitoringBatch?: PrivateCatalogue["prepareEpisodeMonitoringBatch"];
+  executeEpisodeMonitoringBatch?: PrivateCatalogue["executeEpisodeMonitoringBatch"];
+  readEpisodeMonitoringBatchReceipts?: PrivateCatalogue["readEpisodeMonitoringBatchReceipts"];
+  cancelEpisodeMonitoringBatch?: PrivateCatalogue["cancelEpisodeMonitoringBatch"];
+
   prepareMovieMonitoringBatch?: PrivateCatalogue["prepareMovieMonitoringBatch"];
   executeMovieMonitoringBatch?: PrivateCatalogue["executeMovieMonitoringBatch"];
   readMovieMonitoringBatchReceipts?: PrivateCatalogue["readMovieMonitoringBatchReceipts"];
@@ -2755,6 +2770,148 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 : unavailable(
                     "Outcome unconfirmed. Read receipt; never retry.",
                   );
+            },
+          );
+        }
+        if (
+          options.prepareEpisodeMonitoringBatch &&
+          options.executeEpisodeMonitoringBatch &&
+          options.readEpisodeMonitoringBatchReceipts &&
+          options.cancelEpisodeMonitoringBatch
+        ) {
+          server.registerTool(
+            "review_episode_monitoring_batch",
+            {
+              description:
+                "Review up to 100 exact episode positions grouped by distinct existing Sonarr series across authorized sources, native series and TVDB IDs and add-only/remove-only intent, before/after, exclusions and independent outcomes. No write or search. Show complete review and obtain explicit confirmation before set_episode_monitoring_batch. Keep the exact plan and batchRef for receipt recovery.",
+              inputSchema: episodeMonitoringBatchInput,
+              outputSchema: episodeMonitoringBatchReviewOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(65000),
+              ]);
+              const r = episodeMonitoringBatchReviewOutput.safeParse(
+                await options.prepareEpisodeMonitoringBatch!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "batch-review" &&
+                matchesEpisodeMonitoringBatchReview(r.data, input)
+                ? available(r.data)
+                : unavailable("Batch review unavailable.");
+            },
+          );
+          server.registerTool(
+            "set_episode_monitoring_batch",
+            {
+              description:
+                "ONLY after explicit user confirmation submit the unchanged batchRef and planDigest plus confirmedByUser true. Each ready series uses its own durable exact monitoring operation; already configured is rechecked, refused entries independent, reported or unknown outcome stops the tail. Never retry ambiguous outcomes. No series activation, season or future flag changes, search, deletion, or download guarantee.",
+              inputSchema: episodeMonitoringBatchConfirmInput.extend({
+                confirmedByUser: z.literal(true),
+              }),
+              outputSchema: episodeMonitoringBatchExecutionOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: true,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(65000),
+              ]);
+              const r = episodeMonitoringBatchExecutionOutput.safeParse(
+                await options.executeEpisodeMonitoringBatch!(
+                  auth,
+                  { batchRef: input.batchRef, planDigest: input.planDigest },
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                (r.data.state === "not-submitted" ||
+                  (r.data.batchRef === input.batchRef &&
+                    r.data.planDigest === input.planDigest))
+                ? available(r.data)
+                : unavailable(
+                    "Batch outcome unconfirmed. Read receipts; never retry the group.",
+                  );
+            },
+          );
+          server.registerTool(
+            "get_episode_monitoring_batch_receipts",
+            {
+              description:
+                "Read durable owner-only child receipts by the prior exact batchRef and unchanged original plan. No write or new native request. Not visible establishes neither absence nor failure; reconcile individual receipts if needed.",
+              inputSchema: episodeMonitoringBatchReceiptInput,
+              outputSchema: episodeMonitoringBatchReceiptOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(65000),
+              ]);
+              const r = episodeMonitoringBatchReceiptOutput.safeParse(
+                await options.readEpisodeMonitoringBatchReceipts!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "batch-receipts" &&
+                matchesEpisodeMonitoringBatchReceipts(r.data, input)
+                ? available(r.data)
+                : unavailable("Batch receipts unavailable.");
+            },
+          );
+          server.registerTool(
+            "cancel_episode_monitoring_batch_review",
+            {
+              description:
+                "Discard an unconfirmed ephemeral group review. Does not undo any confirmed operation or cancel a download.",
+              inputSchema: episodeMonitoringBatchConfirmInput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(10000),
+              ]);
+              const r = await options.cancelEpisodeMonitoringBatch!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null);
+              return r?.state === "batch-cancelled" &&
+                r.batchRef === input.batchRef &&
+                !signal.aborted
+                ? available(r)
+                : unavailable("Review no longer available.");
             },
           );
         }

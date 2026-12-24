@@ -2912,6 +2912,46 @@ test("episode monitoring Web routes require exact source, separate grant, one co
     receipt: { state: "change-observed" },
   });
   expect(dispatch).toHaveBeenCalledOnce();
+  const batchPlan = {
+    items: [
+      { ...query, operation: "remove-only" },
+      { ...query, source: otherId, operation: "remove-only" },
+    ],
+  };
+  const review = await f.run({
+    action: "episode-monitoring-batch-prepare",
+    query: batchPlan,
+  });
+  if (review.state !== "batch-review") throw Error("expected group review");
+  expect(review.entries.map((e) => e.outcome)).toEqual(["ready", "refused"]);
+  expect(
+    await f.run({
+      action: "episode-monitoring-batch-confirm",
+      query: { batchRef: review.batchRef, planDigest: "0".repeat(64) },
+    }),
+  ).toEqual({ state: "not-submitted" });
+  expect(
+    await f.run({
+      action: "episode-monitoring-batch-cancel",
+      query: { batchRef: review.batchRef, planDigest: review.planDigest },
+    }),
+  ).toEqual({ state: "batch-cancelled", batchRef: review.batchRef });
+  expect(
+    await f.run({
+      action: "episode-monitoring-batch-confirm",
+      query: { batchRef: review.batchRef, planDigest: review.planDigest },
+    }),
+  ).toEqual({ state: "not-submitted" });
+  expect(
+    await f.run({
+      action: "episode-monitoring-batch-receipts",
+      query: { batchRef: review.batchRef, plan: batchPlan },
+    }),
+  ).toMatchObject({
+    state: "batch-receipts",
+    entries: [{ state: "not-visible" }, { state: "not-visible" }],
+  });
+  expect(dispatch).toHaveBeenCalledOnce();
 });
 
 test("movie monitoring Web routes require exact source, separate grant, one confirmation and observed receipt", async () => {

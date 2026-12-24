@@ -605,3 +605,53 @@ test("a new episode or file state after inverse review invalidates it without wr
   });
   expect(f.dispatch).toHaveBeenCalledOnce();
 });
+
+test("deterministic group child cannot be executed as singleton or inverse and rechecks configured state", async () => {
+  const f = fixture();
+  f.qualify();
+  f.enable();
+  const id = "33333333-3333-4333-8333-333333333333";
+  expect(await f.service.prepareBatchChild(f.cap, query, "invalid")).toEqual({
+    state: "not-submitted",
+  });
+  expect(await f.service.observeBatchConfigured(f.cap, query)).toBe(false);
+  expect(await f.service.observeBatchConfigured(f.cap, {})).toBe(false);
+  const r = await f.service.prepareBatchChild(f.cap, query, id);
+  expect(r).toMatchObject({ state: "episode-monitoring-review", proof: id });
+  expect(await f.service.prepareBatchChild(f.cap, query, id)).toEqual({
+    state: "not-submitted",
+  });
+  const q = { source, proof: id };
+  expect(await f.service.execute(f.cap, q)).toEqual({ state: "not-submitted" });
+  expect(await f.service.executeUndo(f.cap, q)).toEqual({
+    state: "not-submitted",
+  });
+  expect(f.dispatch).not.toHaveBeenCalled();
+  expect(await f.service.executeBatchChild(f.cap, q)).toMatchObject({
+    state: "journal-result",
+    result: { receipt: { state: "change-observed", operationId: id } },
+  });
+  expect(await f.service.observeBatchConfigured(f.cap, query)).toBe(true);
+  f.series.monitored = false;
+  expect(await f.service.observeBatchConfigured(f.cap, query)).toBe(false);
+  f.series.monitored = true;
+  expect(await f.service.executeBatchChild(f.cap, q)).toEqual({
+    state: "not-submitted",
+  });
+  const q2 = { ...query, operation: "remove-only" };
+  expect(await f.service.prepareBatchChild(f.cap, q2, id)).toMatchObject({
+    state: "episode-monitoring-review",
+  });
+  f.service.discardBatchChildren([id]);
+  expect(await f.service.executeBatchChild(f.cap, q)).toEqual({
+    state: "not-submitted",
+  });
+  expect(await f.service.prepareBatchChild(f.cap, q2, id)).toMatchObject({
+    state: "episode-monitoring-review",
+  });
+  f.service.clearSource(source);
+  expect(await f.service.executeBatchChild(f.cap, q)).toEqual({
+    state: "not-submitted",
+  });
+  expect(f.dispatch).toHaveBeenCalledOnce();
+});

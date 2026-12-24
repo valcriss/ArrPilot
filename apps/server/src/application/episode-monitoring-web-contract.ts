@@ -83,7 +83,7 @@ export const episodeMonitoringReviewOutput = z.discriminatedUnion("state", [
         r.episodes.some((e) => e.before !== e.after),
     ),
 ]);
-const receipt = z
+export const episodeMonitoringReceipt = z
   .strictObject({
     operationId: z.uuidv4(),
     source: source.nullable(),
@@ -140,7 +140,10 @@ export const episodeMonitoringExecutionOutput = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("journal-result"),
     result: z.union([
-      z.strictObject({ state: z.enum(["recorded", "replayed"]), receipt }),
+      z.strictObject({
+        state: z.enum(["recorded", "replayed"]),
+        receipt: episodeMonitoringReceipt,
+      }),
       z.strictObject({
         state: z.enum(["conflict", "denied", "invalid", "unavailable"]),
       }),
@@ -149,7 +152,10 @@ export const episodeMonitoringExecutionOutput = z.discriminatedUnion("state", [
 ]);
 export const episodeMonitoringReceiptOutput = z.discriminatedUnion("state", [
   denied,
-  z.strictObject({ state: z.literal("episode-monitoring-receipt"), receipt }),
+  z.strictObject({
+    state: z.literal("episode-monitoring-receipt"),
+    receipt: episodeMonitoringReceipt,
+  }),
 ]);
 export const episodeMonitoringUndoReviewOutput = z.discriminatedUnion("state", [
   denied,
@@ -201,14 +207,14 @@ export const episodeMonitoringHistoryOutput = z.discriminatedUnion("state", [
           z.strictObject({
             actor: z.string().min(1).max(128),
             channel: z.enum(["web", "mcp"]),
-            receipt,
+            receipt: episodeMonitoringReceipt,
             undoOf: z.uuidv4().nullable(),
             events: z
               .array(
                 z.strictObject({
                   observedAtMs: z.int().positive(),
-                  state: receipt.shape.state,
-                  reason: receipt.shape.reason,
+                  state: episodeMonitoringReceipt.shape.state,
+                  reason: episodeMonitoringReceipt.shape.reason,
                 }),
               )
               .min(1)

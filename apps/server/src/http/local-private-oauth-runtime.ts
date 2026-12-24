@@ -138,6 +138,18 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
     Endpoint["reconcileEpisodeMonitoringReceipt"]
   >;
   inspectMovieMonitoring?: NonNullable<Endpoint["inspectMovieMonitoring"]>;
+  prepareEpisodeMonitoringBatch?: NonNullable<
+    Endpoint["prepareEpisodeMonitoringBatch"]
+  >;
+  executeEpisodeMonitoringBatch?: NonNullable<
+    Endpoint["executeEpisodeMonitoringBatch"]
+  >;
+  readEpisodeMonitoringBatchReceipts?: NonNullable<
+    Endpoint["readEpisodeMonitoringBatchReceipts"]
+  >;
+  cancelEpisodeMonitoringBatch?: NonNullable<
+    Endpoint["cancelEpisodeMonitoringBatch"]
+  >;
   prepareMovieMonitoringBatch?: NonNullable<
     Endpoint["prepareMovieMonitoringBatch"]
   >;
@@ -225,6 +237,10 @@ export async function startLocalPrivateOAuthRuntime(
       options.readEpisodeMonitoringReceipt ||
       options.reconcileEpisodeMonitoringReceipt ||
       options.inspectMovieMonitoring ||
+      options.prepareEpisodeMonitoringBatch ||
+      options.executeEpisodeMonitoringBatch ||
+      options.readEpisodeMonitoringBatchReceipts ||
+      options.cancelEpisodeMonitoringBatch ||
       options.prepareMovieMonitoringBatch ||
       options.executeMovieMonitoringBatch ||
       options.readMovieMonitoringBatchReceipts ||
@@ -350,6 +366,22 @@ export async function startLocalPrivateOAuthRuntime(
     !enableMovieMonitor
   )
     throw Error("Movie monitoring requires a complete independent capability");
+  const enableSeriesMonitorBatch = !!(
+    options.prepareEpisodeMonitoringBatch &&
+    options.executeEpisodeMonitoringBatch &&
+    options.readEpisodeMonitoringBatchReceipts &&
+    options.cancelEpisodeMonitoringBatch
+  );
+  if (
+    (options.prepareEpisodeMonitoringBatch ||
+      options.executeEpisodeMonitoringBatch ||
+      options.readEpisodeMonitoringBatchReceipts ||
+      options.cancelEpisodeMonitoringBatch) &&
+    (!enableSeriesMonitorBatch || !enableSeriesMonitor)
+  )
+    throw Error(
+      "Episode monitoring batch requires complete standalone monitoring capability",
+    );
   const enableMovieMonitorBatch = !!(
     options.prepareMovieMonitoringBatch &&
     options.executeMovieMonitoringBatch &&
@@ -606,6 +638,18 @@ export async function startLocalPrivateOAuthRuntime(
                     options.readMovieMonitoringHistory!,
                   prepareMovieMonitoringUndo:
                     options.prepareMovieMonitoringUndo!,
+                }
+              : {}),
+            ...(enableSeriesMonitorBatch
+              ? {
+                  prepareEpisodeMonitoringBatch:
+                    options.prepareEpisodeMonitoringBatch!,
+                  executeEpisodeMonitoringBatch:
+                    options.executeEpisodeMonitoringBatch!,
+                  readEpisodeMonitoringBatchReceipts:
+                    options.readEpisodeMonitoringBatchReceipts!,
+                  cancelEpisodeMonitoringBatch:
+                    options.cancelEpisodeMonitoringBatch!,
                 }
               : {}),
             ...(enableMovieMonitorBatch

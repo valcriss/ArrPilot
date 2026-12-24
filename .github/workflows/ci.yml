@@ -16,7 +16,8 @@ jobs:
   quality:
     name: Foundation quality
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Full pinned TLS SDK suites have grown; keep every gate and enough time to run them.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -68,6 +68,7 @@ export async function startArrHttpsDraftFixture(
     episodeMonitoring = false,
     episodeMonitoringResponseLost = false,
     episodeMonitoringUndo = false,
+    episodeMonitoringBatch = false,
     movieMonitoring = false,
     movieMonitoringResponseLost = false,
     movieMonitoringUndo = false,
@@ -127,6 +128,18 @@ export async function startArrHttpsDraftFixture(
       episodeFileId: 0,
     },
   ];
+  if (episodeMonitoringBatch && kind === "sonarr")
+    for (const id of [22, 23, 24]) {
+      monitoringRows.push(
+        ...monitoringRows.slice(0, 3).map((e, i) => ({
+          ...e,
+          id: id * 10 + i,
+          seriesId: id,
+          tvdbId: id * 100 + i,
+          monitored: id === 22 ? true : e.monitored,
+        })),
+      );
+    }
   let movieMonitoringPuts = 0;
   let movieMonitoringGets = 0;
   const monitoredMovies =
@@ -289,7 +302,10 @@ export async function startArrHttpsDraftFixture(
         req.url === basePath + "/api/v3/episode/monitor"
       ) {
         monitoringPuts++;
-        if (monitoringPuts > (episodeMonitoringUndo ? 2 : 1))
+        if (
+          monitoringPuts >
+          (episodeMonitoringUndo || episodeMonitoringBatch ? 2 : 1)
+        )
           return res.writeHead(409, headers).end();
         const chunks = [];
         let size = 0;
@@ -301,20 +317,31 @@ export async function startArrHttpsDraftFixture(
         req.on("end", () => {
           try {
             const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            const target = episodeMonitoringBatch
+              ? monitoringPuts === 1
+                ? 33
+                : 230
+              : 33;
             if (
               Object.keys(payload).length !== 2 ||
-              JSON.stringify(payload.episodeIds) !== "[33]" ||
-              payload.monitored !== (monitoringPuts === 1)
+              JSON.stringify(payload.episodeIds) !== JSON.stringify([target]) ||
+              payload.monitored !==
+                (episodeMonitoringBatch || monitoringPuts === 1)
             )
               return res.writeHead(400, headers).end();
-            monitoringRows[0].monitored = payload.monitored;
-            if (episodeMonitoringResponseLost) return res.destroy();
+            const changed = monitoringRows.find((e) => e.id === target);
+            changed.monitored = payload.monitored;
+            if (
+              episodeMonitoringResponseLost ||
+              (episodeMonitoringBatch && monitoringPuts === 2)
+            )
+              return res.destroy();
             res
               .writeHead(202, {
                 ...headers,
                 "Content-Type": "application/json",
               })
-              .end(JSON.stringify([monitoringRows[0]]));
+              .end(JSON.stringify([changed]));
           } catch {
             res.writeHead(400, headers).end();
           }
@@ -525,12 +552,25 @@ export async function startArrHttpsDraftFixture(
           }
           break;
         case basePath + "/api/v3/series/21":
-          if (!episodeMonitoring || kind !== "sonarr")
+        case basePath + "/api/v3/series/22":
+        case basePath + "/api/v3/series/23":
+        case basePath + "/api/v3/series/24": {
+          const seriesId = Number(req.url.split("/").at(-1));
+          if (
+            !episodeMonitoring ||
+            kind !== "sonarr" ||
+            (seriesId !== 21 && !episodeMonitoringBatch)
+          )
             return res.writeHead(404, headers).end();
           payload = {
             ...rows[0],
+            id: seriesId,
+            tvdbId: seriesId + 380,
             qualityProfileId: 11,
-            path: "/fixture/private-series",
+            path:
+              seriesId === 21
+                ? "/fixture/private-series"
+                : "/fixture/private-series-" + seriesId,
             seasonFolder: true,
             seriesType: "standard",
             monitorNewItems: "none",
@@ -541,10 +581,17 @@ export async function startArrHttpsDraftFixture(
             tags: [12],
           };
           break;
+        }
+        case basePath + "/api/v3/episode?seriesId=22":
+        case basePath + "/api/v3/episode?seriesId=23":
+        case basePath + "/api/v3/episode?seriesId=24":
         case basePath + "/api/v3/episode?seriesId=21":
           if (kind !== "sonarr") return res.writeHead(404, headers).end();
           if (episodeMonitoring) {
-            payload = monitoringRows;
+            const seriesId = Number(req.url.split("=").at(-1));
+            if (seriesId !== 21 && !episodeMonitoringBatch)
+              return res.writeHead(404, headers).end();
+            payload = monitoringRows.filter((e) => e.seriesId === seriesId);
             break;
           }
           payload = [

@@ -2068,3 +2068,44 @@ planDigest et `confirmedByUser: true` après validation),
 `cancel_movie_monitoring_batch_review` (batchRef et planDigest d'une
 revue non confirmée). Les preuves enfants ne sont pas exécutables par
 la commande singleton ; chaque autorisation de source est revérifiée.
+
+### Surveillance groupée d'épisodes Sonarr / Sonarr episode monitoring batch
+
+Depuis le panneau **Modifier la surveillance des épisodes Sonarr**, lire une
+série existante, choisir le mode additif ou retrait et les positions exactes,
+puis **Ajouter les épisodes à la sélection groupée**. Une seule entrée par
+série/identité native et TVDB dans chaque source ; jusqu'à 100 épisodes au
+total, sur plusieurs séries et sources autorisées. Les épisodes S00 exigent
+l'autorisation explicite. Le récapitulatif compte les épisodes par source et
+montre les drapeaux configurés avant/après, les fichiers déclarés, les séries
+non surveillées globalement (suivi effectif inactif), et les exclusions. La
+revue n'effectue aucune écriture. Une seule confirmation couvre le plan
+ordonné exact, non modifié, avant son expiration.
+
+Each selected series has its own durable exact episode operation. An
+already-configured series is rechecked; a denied series is independent.
+Reported-but-unobserved or unknown outcomes stop the rest of the batch;
+a bounded deadline may leave later items unattempted. No series activation,
+season or future-policy changes, explicit search or download cancellation.
+Configured monitoring can permit a later automatic acquisition. Only changed
+positions are written (not every selected episode). The ephemeral group
+cannot be retried after restart. Keep the original plan and `batchRef` for
+receipt recovery. Not visible establishes neither absence nor failure.
+Reconcile each ambiguous receipt by independent observation without a retry.
+
+MCP scope: `library:read series:monitor` uniquement / only. Tools:
+
+- `review_episode_monitoring_batch`: `items` entries with `source`, `seriesId`,
+  `tvdbId`, `operation` (`add-only` or `remove-only`), `includeSpecials`, and
+  `positions` (`seasonNumber`, `episodeNumber`).
+- `set_episode_monitoring_batch`: `batchRef`, `planDigest`, and
+  `confirmedByUser: true` after displaying the full review and receiving
+  confirmation.
+- `get_episode_monitoring_batch_receipts`: `batchRef` and unchanged original
+  `plan`; use `reconcile_episode_monitoring_receipt` for an ambiguous child.
+- `cancel_episode_monitoring_batch_review`: `batchRef`, `planDigest` of the
+  unconfirmed review, never an undo of a durable write.
+
+Le droit par source et le consentement courant sont revérifiés. Une preuve
+enfant ne fonctionne pas avec les commandes de surveillance singleton ou
+annulation inverse. Neither film nor whole-series monitoring is included.
