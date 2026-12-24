@@ -41,6 +41,28 @@ export type SeriesMonitoringPolicyReceipt = {
   searchRequested: false;
   download: "not-verified";
 };
+export type SeasonMonitoringPolicyReceipt = {
+  operationId: string;
+  source: string | null;
+  seriesId: number;
+  tvdbId: number;
+  channel: "web" | "mcp";
+  seasonNumber: number;
+  beforeEnabled: boolean;
+  enabled: boolean;
+  state:
+    | "reserved"
+    | "dispatching"
+    | "reported"
+    | "outcome-unknown"
+    | "change-observed"
+    | "refused";
+  reason: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+  searchRequested: false;
+  download: "not-verified";
+};
 export type EpisodeMonitoringReceipt = {
   operationId: string;
   source: string | null;
@@ -118,6 +140,14 @@ export type ActiveMovieMonitoringBinding = Readonly<{
   writeEpoch: string;
 }>;
 export type ActiveSeriesMonitoringPolicyBinding = Readonly<{
+  id: string;
+  kind: "sonarr";
+  baseUrl: string;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+}>;
+export type ActiveSeasonMonitoringPolicyBinding = Readonly<{
   id: string;
   kind: "sonarr";
   baseUrl: string;
@@ -227,6 +257,7 @@ export type ActiveArrSource = Readonly<{
   episodeMonitoringEnabled?: true;
   movieMonitoringEnabled?: true;
   seriesMonitoringPolicyEnabled?: true;
+  seasonMonitoringPolicyEnabled?: true;
 }>;
 export type PrivateArrDraftBinding = Readonly<{
   id: string;
@@ -683,6 +714,33 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         ) => Buffer | null,
       ) => Promise<ActiveSeriesMonitoringPolicyBinding | null>;
       readonly readActiveSeriesMonitoringPolicyKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
+      readonly readActiveSeasonMonitoringPolicyBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveSeasonMonitoringPolicyBinding | null>;
+      readonly readActiveSeasonMonitoringPolicyKey: (
         actor: unknown,
         id: unknown,
         url: unknown,
@@ -1381,6 +1439,77 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         | {
             state: "undo-ready";
             receipt: SeriesMonitoringPolicyReceipt;
+            expectedObservationDigest: string;
+          }
+        | {
+            state: "observation-ready";
+            intent: unknown;
+            expectedObservationDigest: string;
+          }
+      >;
+      readonly runArrSeasonMonitoringPolicyLedger: (
+        actor: unknown,
+        action:
+          | "access"
+          | "grant"
+          | "revoke"
+          | "reserve"
+          | "claim"
+          | "admit"
+          | "settle"
+          | "read"
+          | "reconcile"
+          | "reconcile-check"
+          | "history"
+          | "undo-check",
+        value: unknown,
+        token: unknown,
+      ) => Promise<
+        | {
+            state:
+              | "invalid"
+              | "unavailable"
+              | "denied"
+              | "conflict"
+              | "revoked"
+              | "admitted";
+          }
+        | {
+            state: "access";
+            enabled: boolean;
+            activationId: string;
+            revision: string;
+            writeEpoch: string | null;
+            writeHeld: boolean;
+          }
+        | { state: "granted"; activationId: string; writeEpoch: string }
+        | {
+            state: "reserved" | "replayed" | "recorded" | "observed";
+            receipt: SeasonMonitoringPolicyReceipt;
+          }
+        | {
+            state: "claimed";
+            claimId: string;
+            receipt: SeasonMonitoringPolicyReceipt;
+          }
+        | {
+            state: "history";
+            source: string;
+            entries: {
+              actor: string;
+              receipt: SeasonMonitoringPolicyReceipt;
+              undoOf: string | null;
+              events: {
+                observedAtMs: number;
+                state: SeasonMonitoringPolicyReceipt["state"];
+                reason: string;
+              }[];
+            }[];
+            next: { createdAtMs: number; operationId: string } | null;
+          }
+        | {
+            state: "undo-ready";
+            receipt: SeasonMonitoringPolicyReceipt;
             expectedObservationDigest: string;
           }
         | {

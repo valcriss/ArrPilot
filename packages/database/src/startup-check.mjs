@@ -14,6 +14,11 @@ import {
   runSeriesMonitoringPolicyLedgerUnderLease,
 } from "./arr-series-policy-ledger.mjs";
 import {
+  quarantineSeasonMonitoringPolicyUnderLease,
+  captureSeasonMonitoringPolicyRequest,
+  runSeasonMonitoringPolicyLedgerUnderLease,
+} from "./arr-season-policy-ledger.mjs";
+import {
   quarantineSeriesAdditionsUnderLease,
   captureSeriesAdditionRequest,
   runSeriesAdditionLedgerUnderLease,
@@ -78,6 +83,7 @@ export async function acquireStartupDatabase(databasePath) {
       quarantineEpisodeMonitoringUnderLease(lease.database);
       quarantineMovieMonitoringUnderLease(lease.database);
       quarantineSeriesMonitoringPolicyUnderLease(lease.database);
+      quarantineSeasonMonitoringPolicyUnderLease(lease.database);
       const { recoverNotificationDeliveriesUnderLease } =
         await import("./local-notification-delivery.js");
       recoverNotificationDeliveriesUnderLease(lease.database);
@@ -870,6 +876,103 @@ export async function acquireStartupDatabase(databasePath) {
             const { readActiveSeriesMonitoringPolicyMaterialUnderLease } =
               await import("./arr-active-connection.js");
             return readActiveSeriesMonitoringPolicyMaterialUnderLease(
+              lease.database,
+              actor,
+              id,
+              url,
+              address,
+              key,
+              session,
+              open,
+              revision,
+              activationId,
+              writeEpoch,
+            );
+          })
+          .catch(() => null)
+          .finally(() => {
+            key.fill(0);
+            session.fill(0);
+          });
+      },
+      readActiveSeasonMonitoringPolicyBinding: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        sessionDigest,
+        open,
+      ) => {
+        if (
+          typeof actor !== "string" ||
+          typeof id !== "string" ||
+          typeof url !== "string" ||
+          typeof address !== "string" ||
+          !(keyDigest instanceof Uint8Array) ||
+          keyDigest.byteLength !== 32 ||
+          !(sessionDigest instanceof Uint8Array) ||
+          sessionDigest.byteLength !== 32 ||
+          typeof open !== "function"
+        )
+          return Promise.resolve(null);
+        const key = new Uint8Array(keyDigest),
+          session = new Uint8Array(sessionDigest);
+        return scope
+          .run(async () => {
+            const { readActiveSeasonMonitoringPolicyMaterialUnderLease } =
+              await import("./arr-active-connection.js");
+            return readActiveSeasonMonitoringPolicyMaterialUnderLease(
+              lease.database,
+              actor,
+              id,
+              url,
+              address,
+              key,
+              session,
+              open,
+            );
+          })
+          .catch(() => null)
+          .finally(() => {
+            key.fill(0);
+            session.fill(0);
+          });
+      },
+      readActiveSeasonMonitoringPolicyKey: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        sessionDigest,
+        open,
+        revision,
+        activationId,
+        writeEpoch,
+      ) => {
+        if (
+          typeof actor !== "string" ||
+          typeof id !== "string" ||
+          typeof url !== "string" ||
+          typeof address !== "string" ||
+          !(keyDigest instanceof Uint8Array) ||
+          keyDigest.byteLength !== 32 ||
+          !(sessionDigest instanceof Uint8Array) ||
+          sessionDigest.byteLength !== 32 ||
+          typeof open !== "function" ||
+          typeof revision !== "string" ||
+          typeof activationId !== "string" ||
+          typeof writeEpoch !== "string"
+        )
+          return Promise.resolve(null);
+        const key = new Uint8Array(keyDigest),
+          session = new Uint8Array(sessionDigest);
+        return scope
+          .run(async () => {
+            const { readActiveSeasonMonitoringPolicyMaterialUnderLease } =
+              await import("./arr-active-connection.js");
+            return readActiveSeasonMonitoringPolicyMaterialUnderLease(
               lease.database,
               actor,
               id,
@@ -1705,6 +1808,21 @@ export async function acquireStartupDatabase(databasePath) {
         return scope
           .run(() =>
             runSeriesMonitoringPolicyLedgerUnderLease(lease.database, request),
+          )
+          .catch(() => ({ state: "unavailable" }))
+          .finally(() => request.token.fill(0));
+      },
+      runArrSeasonMonitoringPolicyLedger: (actor, action, value, token) => {
+        const request = captureSeasonMonitoringPolicyRequest(
+          actor,
+          action,
+          value,
+          token,
+        );
+        if (!request) return Promise.resolve({ state: "invalid" });
+        return scope
+          .run(() =>
+            runSeasonMonitoringPolicyLedgerUnderLease(lease.database, request),
           )
           .catch(() => ({ state: "unavailable" }))
           .finally(() => request.token.fill(0));

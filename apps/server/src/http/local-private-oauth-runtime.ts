@@ -161,6 +161,30 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   reconcileSeriesMonitoringPolicyReceipt?: NonNullable<
     Endpoint["reconcileSeriesMonitoringPolicyReceipt"]
   >;
+  inspectSeasonMonitoringPolicy?: NonNullable<
+    Endpoint["inspectSeasonMonitoringPolicy"]
+  >;
+  readSeasonMonitoringPolicyHistory?: NonNullable<
+    Endpoint["readSeasonMonitoringPolicyHistory"]
+  >;
+  prepareSeasonMonitoringPolicyUndo?: NonNullable<
+    Endpoint["prepareSeasonMonitoringPolicyUndo"]
+  >;
+  executeSeasonMonitoringPolicyUndo?: NonNullable<
+    Endpoint["executeSeasonMonitoringPolicyUndo"]
+  >;
+  prepareSeasonMonitoringPolicy?: NonNullable<
+    Endpoint["prepareSeasonMonitoringPolicy"]
+  >;
+  executeSeasonMonitoringPolicy?: NonNullable<
+    Endpoint["executeSeasonMonitoringPolicy"]
+  >;
+  readSeasonMonitoringPolicyReceipt?: NonNullable<
+    Endpoint["readSeasonMonitoringPolicyReceipt"]
+  >;
+  reconcileSeasonMonitoringPolicyReceipt?: NonNullable<
+    Endpoint["reconcileSeasonMonitoringPolicyReceipt"]
+  >;
   inspectMovieMonitoring?: NonNullable<Endpoint["inspectMovieMonitoring"]>;
   prepareEpisodeMonitoringBatch?: NonNullable<
     Endpoint["prepareEpisodeMonitoringBatch"]
@@ -268,6 +292,14 @@ export async function startLocalPrivateOAuthRuntime(
       options.executeSeriesMonitoringPolicy ||
       options.readSeriesMonitoringPolicyReceipt ||
       options.reconcileSeriesMonitoringPolicyReceipt ||
+      options.inspectSeasonMonitoringPolicy ||
+      options.readSeasonMonitoringPolicyHistory ||
+      options.prepareSeasonMonitoringPolicyUndo ||
+      options.executeSeasonMonitoringPolicyUndo ||
+      options.prepareSeasonMonitoringPolicy ||
+      options.executeSeasonMonitoringPolicy ||
+      options.readSeasonMonitoringPolicyReceipt ||
+      options.reconcileSeasonMonitoringPolicyReceipt ||
       options.inspectMovieMonitoring ||
       options.prepareEpisodeMonitoringBatch ||
       options.executeEpisodeMonitoringBatch ||
@@ -395,6 +427,19 @@ export async function startLocalPrivateOAuthRuntime(
   const enableSeriesPolicy = seriesPolicyCapabilities.every(Boolean);
   if (seriesPolicyCapabilities.some(Boolean) && !enableSeriesPolicy)
     throw Error("Series policy requires a complete independent capability");
+  const seasonPolicyCapabilities = [
+    options.inspectSeasonMonitoringPolicy,
+    options.prepareSeasonMonitoringPolicy,
+    options.executeSeasonMonitoringPolicy,
+    options.readSeasonMonitoringPolicyReceipt,
+    options.reconcileSeasonMonitoringPolicyReceipt,
+    options.readSeasonMonitoringPolicyHistory,
+    options.prepareSeasonMonitoringPolicyUndo,
+    options.executeSeasonMonitoringPolicyUndo,
+  ];
+  const enableSeasonPolicy = seasonPolicyCapabilities.every(Boolean);
+  if (seasonPolicyCapabilities.some(Boolean) && !enableSeasonPolicy)
+    throw Error("Season policy requires a complete independent capability");
   const enableMovieMonitor = !!(
     options.inspectMovieMonitoring &&
     options.prepareMovieMonitoring &&
@@ -701,6 +746,30 @@ export async function startLocalPrivateOAuthRuntime(
                     options.reconcileSeriesMonitoringPolicyReceipt!,
                 }
               : {}),
+            ...(enableSeasonPolicy
+              ? {
+                  readSeasonMonitoringPolicyHistory:
+                    options.readSeasonMonitoringPolicyHistory!,
+                  prepareSeasonMonitoringPolicyUndo:
+                    options.prepareSeasonMonitoringPolicyUndo!,
+                  executeSeasonMonitoringPolicyUndo:
+                    options.executeSeasonMonitoringPolicyUndo!,
+                }
+              : {}),
+            ...(enableSeasonPolicy
+              ? {
+                  inspectSeasonMonitoringPolicy:
+                    options.inspectSeasonMonitoringPolicy!,
+                  prepareSeasonMonitoringPolicy:
+                    options.prepareSeasonMonitoringPolicy!,
+                  executeSeasonMonitoringPolicy:
+                    options.executeSeasonMonitoringPolicy!,
+                  readSeasonMonitoringPolicyReceipt:
+                    options.readSeasonMonitoringPolicyReceipt!,
+                  reconcileSeasonMonitoringPolicyReceipt:
+                    options.reconcileSeasonMonitoringPolicyReceipt!,
+                }
+              : {}),
             ...(enableMovieHistory
               ? {
                   readMovieMonitoringHistory:
@@ -788,6 +857,7 @@ export async function startLocalPrivateOAuthRuntime(
         enableSeriesAdd,
         enableSeriesMonitor,
         enableSeriesPolicy,
+        enableSeasonPolicy,
         enableMovieMonitor,
       },
       proxy ? "https:" : "http:",
@@ -807,6 +877,7 @@ export async function startLocalPrivateOAuthRuntime(
       enableSeriesAdd,
       enableSeriesMonitor,
       enableSeriesPolicy,
+      enableSeasonPolicy,
       enableMovieMonitor,
     });
     readToken = createLocalPrivateOAuthTokenReader({
@@ -823,6 +894,7 @@ export async function startLocalPrivateOAuthRuntime(
       enableSeriesAdd,
       enableSeriesMonitor,
       enableSeriesPolicy,
+      enableSeasonPolicy,
       enableMovieMonitor,
     });
     return Object.freeze({

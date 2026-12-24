@@ -942,6 +942,86 @@ export function assertDatabaseSchema(databasePath) {
         "DATABASE_SCHEMA_LAYOUT",
       );
     }
+    for (const [name, columns, pk] of [
+      [
+        "arr_season_policy_grants",
+        "user_id,instance_id,activation_id,write_epoch,approved_at_ms",
+        2,
+      ],
+      [
+        "arr_season_policy_intents",
+        "id,creator_id,instance_id,activation_id,write_epoch,revision,channel,series_id,tvdb_id,season_number,before_enabled,enabled,evidence_digest,expected_observation_digest,state,reason,created_at_ms,updated_at_ms,claim_digest,dispatched_at_ms",
+        1,
+      ],
+      [
+        "arr_season_policy_events",
+        "id,intent_id,observed_at_ms,state,reason",
+        1,
+      ],
+      ["arr_season_policy_reversals", "undo_intent_id,original_intent_id", 1],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('arr_season_policy_intents') WHERE name='arr_season_policy_pending_guard' AND "unique"=1 AND partial=1`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('arr_season_policy_intents') WHERE name='arr_season_policy_native_pending_guard' AND "unique"=1 AND partial=1`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const name of [
+      "arr_season_policy_identity_guard",
+      "arr_season_policy_state_guard",
+      "arr_season_policy_insert_guard",
+      "arr_season_policy_intent_no_delete",
+      "arr_season_policy_event_no_update",
+      "arr_season_policy_event_no_delete",
+      "arr_season_policy_audit_insert",
+      "arr_season_policy_audit_update",
+      "arr_season_policy_grant_activation_guard",
+      "arr_season_policy_grant_revoke",
+      "arr_season_policy_grant_no_update",
+      "arr_season_policy_reversal_insert_guard",
+      "arr_season_policy_reversal_no_update",
+      "arr_season_policy_reversal_no_delete",
+      "arr_season_policy_episode_pending_guard",
+      "arr_episode_monitoring_season_policy_pending_guard",
+      "arr_season_policy_episode_later_undo_guard",
+      "arr_episode_monitoring_season_policy_later_undo_guard",
+      "arr_season_policy_series_pending_guard",
+      "arr_series_policy_season_policy_pending_guard",
+      "arr_season_policy_series_later_undo_guard",
+      "arr_series_policy_season_policy_later_undo_guard",
+    ]) {
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger'",
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
     requireSchema(
       db
         .prepare(

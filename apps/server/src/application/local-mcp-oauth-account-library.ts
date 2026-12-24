@@ -16,6 +16,7 @@ export type LocalFixtureReadConsent = Readonly<{
   seriesAdd?: true;
   seriesMonitor?: true;
   seriesPolicy?: true;
+  seasonPolicy?: true;
   movieMonitor?: true;
   sources: readonly string[];
 }>;
@@ -29,6 +30,7 @@ function verifiedBinding(auth: AuthInfo) {
   const seriesAdd = auth.scopes.includes("series:add");
   const seriesMonitor = auth.scopes.includes("series:monitor");
   const seriesPolicy = auth.scopes.includes("series:policy");
+  const seasonPolicy = auth.scopes.includes("season:policy");
   const movieMonitor = auth.scopes.includes("movie:monitor");
   const targeted =
     auth.scopes.includes("releases:search") &&
@@ -45,7 +47,7 @@ function verifiedBinding(auth: AuthInfo) {
       auth.scopes.includes("downloads:write") ||
     ((mediaAdd || seriesAdd) && !mediaSearch) ||
     (mediaAdd && seriesAdd) ||
-    ((seriesMonitor || movieMonitor || seriesPolicy) &&
+    ((seriesMonitor || movieMonitor || seriesPolicy || seasonPolicy) &&
       auth.scopes.length !== 2) ||
     (mediaSearch &&
       (supervision ||
@@ -73,6 +75,7 @@ function verifiedBinding(auth: AuthInfo) {
         Number(seriesAdd) +
         Number(seriesMonitor) +
         Number(seriesPolicy) +
+        Number(seasonPolicy) +
         Number(movieMonitor)
   )
     return null;
@@ -89,6 +92,7 @@ function verifiedBinding(auth: AuthInfo) {
     seriesAdd,
     seriesMonitor,
     seriesPolicy,
+    seasonPolicy,
     movieMonitor,
   };
 }
@@ -129,6 +133,7 @@ export function createLocalMcpOAuthReadBinding({
           current.seriesAdd !== binding.seriesAdd ||
           current.seriesMonitor !== binding.seriesMonitor ||
           current.seriesPolicy !== binding.seriesPolicy ||
+          current.seasonPolicy !== binding.seasonPolicy ||
           current.movieMonitor !== binding.movieMonitor ||
           fresh?.token !== auth.token ||
           fresh.expiresAt !== auth.expiresAt ||
@@ -149,6 +154,7 @@ export function createLocalMcpOAuthReadBinding({
           (consent.seriesAdd === true) !== binding.seriesAdd ||
           (consent.seriesMonitor === true) !== binding.seriesMonitor ||
           (consent.seriesPolicy === true) !== binding.seriesPolicy ||
+          (consent.seasonPolicy === true) !== binding.seasonPolicy ||
           (consent.movieMonitor === true) !== binding.movieMonitor ||
           consent.sources.length > 32 ||
           !consent.sources.every((id) => demoSourceIdPattern.test(id))

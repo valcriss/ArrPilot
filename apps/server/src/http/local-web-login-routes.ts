@@ -426,6 +426,7 @@ const oauthConsentDecision = z.discriminatedUnion("kind", [
     seriesAdd: z.literal(true).optional(),
     seriesMonitor: z.literal(true).optional(),
     seriesPolicy: z.literal(true).optional(),
+    seasonPolicy: z.literal(true).optional(),
     movieMonitor: z.literal(true).optional(),
     sources: z
       .array(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/u))

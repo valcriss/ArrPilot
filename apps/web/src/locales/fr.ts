@@ -416,6 +416,10 @@ export default {
     "Autorisation explicite de modifier la surveillance de films Radarr identifiés, distincte de l’ajout de films. Aucune recherche explicite et aucune modification globale. Radarr peut récupérer des films ultérieurement.",
   privateMovieMonitorConsent:
     "J’autorise la modification de la surveillance des films sélectionnés, sur confirmation distincte de chaque action.",
+  privateSeasonPolicyNote:
+    "Cette autorisation permet de modifier après validation le drapeau d’une saison existante, sans changer le suivi global, les épisodes existants, les recherches ni les fichiers.",
+  privateSeasonPolicyConsent:
+    "Autoriser uniquement les modifications explicites des drapeaux de saison.",
   privateSeriesPolicyNote:
     "Cette autorisation permet de modifier après validation le suivi global d’une série ou sa politique de suivi des futures saisons, sans changer les épisodes, lancer de recherche ni déplacer de fichiers.",
   privateSeriesPolicyConsent:

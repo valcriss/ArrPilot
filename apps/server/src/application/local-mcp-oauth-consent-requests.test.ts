@@ -720,3 +720,80 @@ test("series policy web consent is an exact separate choice, rechecks source eli
   eligible = new Set();
   expect(await mgr.take(next.providerRequest)).toEqual({ kind: "deny" });
 });
+
+test("season policy web consent is an exact separate choice, rechecks source eligibility at consume time", async () => {
+  let eligible = new Set(["sonarr-demo"]);
+  const mgr = createLocalPrivateWebConsentRequests({
+    readScope: async () => new Set(input.sources),
+    enableSeasonPolicy: true,
+    readSeasonMonitoringPolicyScope: async () => eligible,
+  });
+  expect(
+    mgr.open({ ...input, seasonPolicy: true, mediaSearch: true }),
+  ).toBeNull();
+  expect(
+    mgr.open({ ...input, seasonPolicy: true, seriesMonitor: true }),
+  ).toBeNull();
+  expect(
+    mgr.open({ ...input, seasonPolicy: true, movieMonitor: true }),
+  ).toBeNull();
+  expect(
+    mgr.open({ ...input, seasonPolicy: true, seriesPolicy: true }),
+  ).toBeNull();
+  const h = mgr.open({ ...input, seasonPolicy: true })!;
+  expect(await mgr.preview("owner", h)).toMatchObject({
+    scope: "library:read season:policy",
+    sources: ["sonarr-demo"],
+  });
+  const guard = async () => true,
+    digest = () => new Uint8Array(32).fill(7);
+  const decision = { kind: "approve" as const, sources: ["sonarr-demo"] };
+  expect(
+    await mgr.decideBound("owner", h, decision, guard, guard, digest),
+  ).toBe(false);
+  expect(
+    await mgr.decideBound(
+      "owner",
+      h,
+      { ...decision, seasonPolicy: true },
+      guard,
+      guard,
+    ),
+  ).toBe(false);
+  expect(
+    await mgr.decideBound(
+      "owner",
+      h,
+      { ...decision, seasonPolicy: true },
+      guard,
+      guard,
+      digest,
+    ),
+  ).toBe(true);
+  const consumed = await mgr.take(input.providerRequest);
+  expect(consumed).toMatchObject({
+    ...decision,
+    seasonPolicy: true,
+    sessionDigest: digest,
+    stillSignedIn: guard,
+  });
+  expect(consumed).not.toHaveProperty("mediaSearch");
+  const next = {
+      ...input,
+      providerRequest: "monitor-next",
+      seasonPolicy: true as const,
+    },
+    nextHandle = mgr.open(next)!;
+  expect(
+    await mgr.decideBound(
+      "owner",
+      nextHandle,
+      { ...decision, seasonPolicy: true },
+      guard,
+      guard,
+      digest,
+    ),
+  ).toBe(true);
+  eligible = new Set();
+  expect(await mgr.take(next.providerRequest)).toEqual({ kind: "deny" });
+});

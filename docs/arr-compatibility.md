@@ -822,6 +822,4 @@ configured/effective season flags from existing episode flags (the latter are
 not changed) and does not activate a disabled series. S00 is explicit. An empty
 202 acknowledgement does not verify any change. An independent snapshot must
 match all surrounding flags, file state, settings and tags, including potential
-native auto-tagging. No search or file move is requested. The isolated pinned
-native proof must qualify this effect before the durable grant/journal and Web/MCP
-path are exposed. A whole-season existing-episode change is a distinct effect.
+native auto-tagging. No search or file move is requested. The isolated pinned native proof qualifies both a regular season and S00, including globally disabled state and complete baseline restoration. The candidate adds separate MFA source grant, Web/OAuth consent, durable one-shot journal and reciprocal conflicts across the three Sonarr monitoring axes. An expanded native test must qualify lost acknowledgement, reopening SQLite, independent observation and explicit inverse before publication. A whole-season existing-episode change is a distinct effect.

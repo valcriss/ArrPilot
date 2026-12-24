@@ -11,6 +11,7 @@ export {
   type EpisodeMonitoringReceipt,
   type MovieMonitoringReceipt,
   type SeriesMonitoringPolicyReceipt,
+  type SeasonMonitoringPolicyReceipt,
   type TargetedSearchAccess,
   type StartupDatabaseCheck,
   type WebSessionSnapshot,

@@ -24,6 +24,7 @@ type Preview = {
   seriesAdd: boolean;
   seriesMonitor: boolean;
   seriesPolicy: boolean;
+  seasonPolicy: boolean;
   movieMonitor: boolean;
 };
 
@@ -48,6 +49,7 @@ function readPreview(input: unknown): Preview {
       input.scope !== "library:read media:search series:add" &&
       input.scope !== "library:read series:monitor" &&
       input.scope !== "library:read series:policy" &&
+      input.scope !== "library:read season:policy" &&
       input.scope !== "library:read movie:monitor" &&
       input.scope !== "library:read preferences:read" &&
       input.scope !== "library:read preferences:read preferences:write" &&
@@ -77,6 +79,7 @@ function readPreview(input: unknown): Preview {
       input.scope !== "library:read media:search series:add" &&
       input.scope !== "library:read series:monitor" &&
       input.scope !== "library:read series:policy" &&
+      input.scope !== "library:read season:policy" &&
       input.scope !== "library:read movie:monitor",
     supervisionRead: input.scope === "library:read supervision:read",
     mediaSearch:
@@ -87,6 +90,7 @@ function readPreview(input: unknown): Preview {
     seriesAdd: input.scope === "library:read media:search series:add",
     seriesMonitor: input.scope === "library:read series:monitor",
     seriesPolicy: input.scope === "library:read series:policy",
+    seasonPolicy: input.scope === "library:read season:policy",
     movieMonitor: input.scope === "library:read movie:monitor",
     preferencesWrite:
       input.scope === "library:read preferences:read preferences:write",
@@ -119,6 +123,7 @@ export function DemoOAuthConsentPanel({
   const [seriesAdd, setSeriesAdd] = useState(false);
   const [seriesMonitor, setSeriesMonitor] = useState(false);
   const [seriesPolicy, setSeriesPolicy] = useState(false);
+  const [seasonPolicy, setSeasonPolicy] = useState(false);
   const [movieMonitor, setMovieMonitor] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [state, setState] = useState<
@@ -140,6 +145,7 @@ export function DemoOAuthConsentPanel({
               data.mediaSearch ||
               data.seriesMonitor ||
               data.seriesPolicy ||
+              data.seasonPolicy ||
               data.movieMonitor) &&
             !privateCatalogue
           )
@@ -160,6 +166,7 @@ export function DemoOAuthConsentPanel({
           setSeriesAdd(false);
           setSeriesMonitor(false);
           setSeriesPolicy(false);
+          setSeasonPolicy(false);
           setMovieMonitor(false);
           setPreview(data);
           setState("ready");
@@ -193,6 +200,7 @@ export function DemoOAuthConsentPanel({
           (preview.seriesAdd && !seriesAdd) ||
           (preview.seriesMonitor && !seriesMonitor) ||
           (preview.seriesPolicy && !seriesPolicy) ||
+          (preview.seasonPolicy && !seasonPolicy) ||
           (preview.movieMonitor && !movieMonitor)))
     )
       return;
@@ -227,6 +235,9 @@ export function DemoOAuthConsentPanel({
                 : {}),
               ...(preview.seriesPolicy && seriesPolicy
                 ? { seriesPolicy: true }
+                : {}),
+              ...(preview.seasonPolicy && seasonPolicy
+                ? { seasonPolicy: true }
                 : {}),
               ...(preview.movieMonitor && movieMonitor
                 ? { movieMonitor: true }
@@ -275,23 +286,25 @@ export function DemoOAuthConsentPanel({
               privateCatalogue
                 ? preview?.movieMonitor
                   ? "privateMovieMonitorNote"
-                  : preview?.seriesPolicy
-                    ? "privateSeriesPolicyNote"
-                    : preview?.seriesMonitor
-                      ? "privateSeriesMonitorNote"
-                      : preview?.seriesAdd
-                        ? "privateSeriesAddNote"
-                        : preview?.mediaAdd
-                          ? "privateMediaAddNote"
-                          : preview?.mediaSearch
-                            ? "privateMediaSearchNote"
-                            : preview?.supervisionRead
-                              ? "privateSupervisionNote"
-                              : preview?.targetedSearch
-                                ? "privateConsentTargetedSearchNote"
-                                : preview?.preferencesWrite
-                                  ? "privateConsentWriteNote"
-                                  : "privateConsentNote"
+                  : preview?.seasonPolicy
+                    ? "privateSeasonPolicyNote"
+                    : preview?.seriesPolicy
+                      ? "privateSeriesPolicyNote"
+                      : preview?.seriesMonitor
+                        ? "privateSeriesMonitorNote"
+                        : preview?.seriesAdd
+                          ? "privateSeriesAddNote"
+                          : preview?.mediaAdd
+                            ? "privateMediaAddNote"
+                            : preview?.mediaSearch
+                              ? "privateMediaSearchNote"
+                              : preview?.supervisionRead
+                                ? "privateSupervisionNote"
+                                : preview?.targetedSearch
+                                  ? "privateConsentTargetedSearchNote"
+                                  : preview?.preferencesWrite
+                                    ? "privateConsentWriteNote"
+                                    : "privateConsentNote"
                 : "demoConsentNote",
             )}
           </p>
@@ -442,6 +455,18 @@ export function DemoOAuthConsentPanel({
               </label>
             </p>
           )}
+          {preview.seasonPolicy && (
+            <p>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={seasonPolicy}
+                  onChange={(event) => setSeasonPolicy(event.target.checked)}
+                />{" "}
+                {t("privateSeasonPolicyConsent")}
+              </label>
+            </p>
+          )}
           {preview.movieMonitor && (
             <p>
               <label>
@@ -492,6 +517,7 @@ export function DemoOAuthConsentPanel({
                 (preview.seriesAdd && !seriesAdd) ||
                 (preview.seriesMonitor && !seriesMonitor) ||
                 (preview.seriesPolicy && !seriesPolicy) ||
+                (preview.seasonPolicy && !seasonPolicy) ||
                 (preview.movieMonitor && !movieMonitor)
               }
               onClick={() => decide("approve")}
