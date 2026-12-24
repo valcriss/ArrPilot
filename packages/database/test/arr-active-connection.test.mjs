@@ -1085,6 +1085,7 @@ test("release grab grant is distinct from general/targeted access; exact epoch, 
     readReleaseGrabAccessUnderLease(file, "admin", draft.id, digest);
   const original = read();
   assert.equal(original.enabled, false);
+  assert.equal(original.writeHeld, false);
   const change = (input, who = "admin", token = digest) =>
     changeReleaseGrabAccessUnderLease(file, who, input, token);
   const grant = {
@@ -1107,6 +1108,22 @@ test("release grab grant is distinct from general/targeted access; exact epoch, 
   assert.equal(change(grant, "other"), false);
   assert.equal(change(grant, "admin", Buffer.alloc(32)), false);
   assert.equal(change({ ...grant, revision: "a".repeat(64) }), false);
+  sql((db) =>
+    db
+      .prepare(
+        "UPDATE arr_command_ledger_state SET write_hold=1,hold_reason='restored' WHERE id=1",
+      )
+      .run(),
+  );
+  assert.equal(read().writeHeld, true);
+  assert.equal(change(grant), false);
+  sql((db) =>
+    db
+      .prepare(
+        "UPDATE arr_command_ledger_state SET write_hold=0,hold_reason='fresh' WHERE id=1",
+      )
+      .run(),
+  );
   assert.equal(change(grant), true);
   const approved = read();
   assert.equal(approved.enabled, true);
@@ -1134,6 +1151,21 @@ test("release grab grant is distinct from general/targeted access; exact epoch, 
       epoch,
       session,
     );
+  sql((db) =>
+    db
+      .prepare(
+        "UPDATE arr_command_ledger_state SET write_hold=1,hold_reason='restored' WHERE id=1",
+      )
+      .run(),
+  );
+  assert.equal(await readKey(), null);
+  sql((db) =>
+    db
+      .prepare(
+        "UPDATE arr_command_ledger_state SET write_hold=0,hold_reason='fresh' WHERE id=1",
+      )
+      .run(),
+  );
   const nativeKey = await readKey();
   assert.equal(nativeKey?.toString("ascii"), apiKey);
   nativeKey.fill(0);

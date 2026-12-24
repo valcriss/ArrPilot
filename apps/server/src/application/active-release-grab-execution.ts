@@ -86,6 +86,7 @@ export function createActiveReleaseGrabExecution({
       );
       return (
         !!grant?.enabled &&
+        grant.writeHeld === false &&
         grant.id === selection.sourceId &&
         grant.revision === cap.revision &&
         grant.activationId === cap.activationId &&

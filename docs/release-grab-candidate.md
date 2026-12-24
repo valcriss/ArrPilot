@@ -63,3 +63,31 @@ native vaut faux par défaut. Il reste à relier la toute dernière recherche
 vérifiée au callback transitoire, à construire le droit de canal et les
 revues Web/MCP explicites, et à prouver la vraie demande native en recette
 isolée, sans récupération de média réel.
+
+## Tranche suivante du socle (toujours non exposée)
+
+Le pont interne `stageReleaseGrab` utilise le même reçu consultatif et le
+même lecteur vérifié que la recherche initiale. Il est désactivé par défaut.
+Il exige un nouvel acte de confirmation, l'autorisation dédiée actuelle et
+la révision source exacte, puis verrouille la recherche ArrPilot de la source.
+Il vérifie le média et l'absence de fichier déclaré avant et après la
+recherche/lecture ciblée de la file et de l'historique ; une page non vide
+ou non prouvée, un fichier présent/indéterminé ou un retrait d'autorité bloque
+cette tranche. Cette limite conservatrice exclut les upgrades pour l'instant.
+
+La composition interne `createActiveReleaseGrabWorkflow` lie explicitement
+la source, la session de recherche, le reçu, le canal et le droit d'écriture ;
+le seul effet natif passe par la réservation/claim/admission durable, puis
+l'usage unique des données natives éphémères. Un replay ne relance ni GET ni
+POST. Le service de revue du droit propriétaire est indépendant, avec
+preuve courte et à usage unique liée au navigateur/session, à l'activation,
+à la révision et à l'epoch. Une suspension du registre interdit l'activation
+et la lecture de clé ; la révocation reste possible. L'autorisation native
+est toujours désactivée par défaut, sans inventer d'URL ou de client externe.
+
+Les tests de cette composition n'utilisent que les fixtures synthétiques ;
+ils prouvent la chronologie des lectures, la disparition d'une autorisation,
+la réapparition d'un fichier, l'absence d'envoi en cas de doublon incertain,
+la redaction des GUID et la répétition sûre. Il reste à qualifier le contrat
+sur les deux binaires natifs isolés et à relier le droit de canal réel,
+l'interface Web et le MCP sous leurs autorisations existantes.

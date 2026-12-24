@@ -1054,6 +1054,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         activationId: string;
         writeEpoch: string | null;
         enabled: boolean;
+        writeHeld: boolean;
       } | null>;
       readonly changeReleaseGrabAccess: (
         actor: string,

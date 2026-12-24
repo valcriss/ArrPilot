@@ -57,6 +57,7 @@ function fixture() {
     activationId,
     writeEpoch,
     enabled: true,
+    writeHeld: false,
   };
   const accepted = {
     ...receipt,

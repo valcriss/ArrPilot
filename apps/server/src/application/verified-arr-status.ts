@@ -1408,6 +1408,9 @@ export function createVerifiedPrivateReleaseReader(options: Options) {
     input: Input,
     permit: ReadAdmission,
     target: IsolatedReleaseTarget,
+    // Optional internal observer. Never pass request-provided callbacks here.
+    // The projected observation remains the sole result of this reader.
+    observeFresh?: (raw: unknown, observedAt: number) => void,
   ) => {
     if (
       !permit ||
@@ -1422,16 +1425,28 @@ export function createVerifiedPrivateReleaseReader(options: Options) {
     const result = await createVerifiedRead(
       { ...options, timeoutMs: privateReleaseSearchTimeoutMs },
       path,
-      (_kind, body) => ({
-        state: "release-observed" as const,
-        observation: projectPrivateReleaseObservation(
-          target,
-          JSON.parse(Buffer.from(body).toString("utf8")),
-        ),
-      }),
+      (_kind, body) => {
+        const raw: unknown = JSON.parse(
+          new TextDecoder("utf-8", { fatal: true }).decode(body),
+        );
+        const observation = projectPrivateReleaseObservation(target, raw);
+        return {
+          state: "release-observed" as const,
+          observation,
+          ...(observeFresh && observation
+            ? { fresh: { raw, observedAt: Date.now() } }
+            : {}),
+        };
+      },
       maxPrivateReleaseBytes,
     )(input, permit);
-    return result.state === "release-observed" ? result.observation : null;
+    if (result.state !== "release-observed") return null;
+    if (observeFresh && result.fresh) {
+      if (permit.signal.aborted || !(await permit.canContinue())) return null;
+      if (permit.signal.aborted) return null;
+      observeFresh(result.fresh.raw, result.fresh.observedAt);
+    }
+    return result.observation;
   };
 }
 

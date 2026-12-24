@@ -1005,6 +1005,7 @@ type ReleaseGrabAccess = Readonly<{
   activationId: string;
   writeEpoch: string | null;
   enabled: boolean;
+  writeHeld: boolean;
 }>;
 /** Dedicated, administrator/MFA scoped approval. No generic write level
  * elevation, no targeted-search epoch reuse and no route exposing it yet. */
@@ -1059,6 +1060,10 @@ function releaseGrabAccessInSnapshot(
     activationId: row.activationId,
     writeEpoch: row.epoch,
     enabled: row.epoch !== null,
+    writeHeld:
+      db
+        .prepare("SELECT write_hold FROM arr_command_ledger_state WHERE id=1")
+        .get()?.write_hold !== 0,
   };
 }
 export function readReleaseGrabAccessUnderLease(
@@ -1120,6 +1125,7 @@ export function readActiveReleaseGrabKeyUnderLease(
       );
       if (
         !access?.enabled ||
+        access.writeHeld ||
         access.revision !== revision ||
         access.activationId !== activationId ||
         access.writeEpoch !== writeEpoch
@@ -1190,7 +1196,8 @@ export function changeReleaseGrabAccessUnderLease(
     if (
       !access ||
       access.revision !== revision ||
-      access.writeEpoch !== expectedEpoch
+      access.writeEpoch !== expectedEpoch ||
+      (enable && access.writeHeld)
     )
       return false;
     if (enable) {

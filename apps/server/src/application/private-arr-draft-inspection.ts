@@ -27,9 +27,11 @@ import {
   wantedTargetKey,
   type SearchPersonalExclusion,
 } from "./private-targeted-search-plan.js";
+import type { NativeReleaseGrabIdentity } from "./private-release-grab-material.js";
 import { createPreparedDuplicateReader } from "./private-arr-release-duplicate.js";
 import {
   acquirePrivateReleaseSearch,
+  acquirePrivateReleaseGrab,
   createPrivateReleasePages,
   privateReleaseSearchInput,
   privateReleasePageOutput,
@@ -259,6 +261,8 @@ export function createPrivateArrDraftInspection(
   optionsForPagedCatalogue: {
     streamRadarr?: boolean;
     queueComparisonClock?: () => number;
+    /** Internal opt-in, not provided by a Web or MCP request. */
+    releaseGrabStaging?: boolean;
   } = {},
 ) {
   const withDraft = createPrivateRead(options);
@@ -1202,6 +1206,166 @@ export function createPrivateArrDraftInspection(
       : ({ status: "unavailable" } as const);
   }
 
+  /** Internal bridge only. The runtime has not enabled this capability.
+   * The caller must independently verify a new explicit grab confirmation,
+   * the dedicated grant and channel consent. The normal consultative reader
+   * never invokes this method. No raw release identity leaves this closure. */
+  async function stageReleaseGrab<T>(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+    authority: {
+      confirmedByUser: boolean;
+      authorize: (revision: string) => Promise<boolean>;
+    },
+    execute: (
+      cap: Readonly<NativeReleaseGrabIdentity>,
+      stillCurrent: () => boolean,
+      revision: string,
+    ) => Promise<T>,
+  ) {
+    const denied = { state: "not-qualified" } as const;
+    const query = privateReleaseSearchInput.safeParse(request),
+      scope = permission.selectionScope;
+    if (
+      contract !== "private-web" ||
+      optionsForPagedCatalogue.releaseGrabStaging !== true ||
+      authority.confirmedByUser !== true ||
+      !scope ||
+      !query.success ||
+      !query.data.sessionId ||
+      !query.data.confirmPreparationRef
+    )
+      return denied;
+    const input = query.data;
+    const result = await withDraft(
+      actor,
+      input.source,
+      permission,
+      async (read, approved, permit, revision) => {
+        const selected = releasePages.readConfirmation(
+          input,
+          actor,
+          scope,
+          revision,
+        );
+        if (
+          !selected ||
+          selected.prepared.receipt?.status !== "selection-recorded" ||
+          selected.prepared.running ||
+          (approved.kind === "Radarr") !== (input.target.kind === "film") ||
+          !(await authority.authorize(revision)) ||
+          !(await permit.canContinue())
+        )
+          return denied;
+        const { target, prepared } = selected;
+        if (prepared.grabOperationId)
+          return {
+            state: "already-staged" as const,
+            operationId: prepared.grabOperationId,
+          };
+        const lock = acquirePrivateReleaseGrab(actor, input.source);
+        if (!lock) return denied;
+        let freshRaw: unknown,
+          freshObservedAt = 0;
+        const alive = () =>
+          releasePages.readConfirmation(input, actor, scope, revision)
+            ?.prepared === prepared;
+        const canContinue = async () =>
+          alive() &&
+          !permit.signal.aborted &&
+          (await authority.authorize(revision)) &&
+          (await permit.canContinue()) &&
+          alive();
+        // These checks protect every subsequent native GET, not just the
+        // final callback. They are additional to the exact binding checks.
+        const scopedPermit = { ...permit, canContinue };
+        try {
+          const status = await createVerifiedArrStatus(read)(
+            approved,
+            scopedPermit,
+          );
+          if (status.state !== "reachable" || !(await canContinue()))
+            return denied;
+          const readTarget = createVerifiedPrivateReleaseTargetReader(read);
+          const readFile = createVerifiedPrivateCurrentFileReader(read);
+          if (
+            !(await readTarget(approved, scopedPermit, target)) ||
+            !(await canContinue()) ||
+            (await readFile(approved, scopedPermit, target)).state !== "none" ||
+            !(await canContinue())
+          )
+            return denied;
+          const reobserved = await createVerifiedPrivateReleaseReader(read)(
+            approved,
+            scopedPermit,
+            target,
+            (raw, observedAt) => {
+              freshRaw = raw;
+              freshObservedAt = observedAt;
+            },
+          );
+          if (!reobserved || !freshObservedAt || !(await canContinue()))
+            return denied;
+          const duplicate = createPreparedDuplicateReader(
+            target,
+            prepared.duplicateKeys,
+          );
+          const nativeId =
+            target.kind === "film" ? target.movieId : target.seriesId;
+          const queue = await createVerifiedPrivateQueueReader(read)(
+            approved,
+            scopedPermit,
+            1,
+            nativeId,
+            undefined,
+            duplicate.queue,
+          );
+          if (!(await canContinue())) return denied;
+          const history = await createVerifiedPrivateHistoryReader(read)(
+            approved,
+            scopedPermit,
+            1,
+            nativeId,
+            undefined,
+            duplicate.history,
+          );
+          if (
+            !(await canContinue()) ||
+            !(await readTarget(approved, scopedPermit, target)) ||
+            !(await canContinue()) ||
+            (await readFile(approved, scopedPermit, target)).state !== "none" ||
+            !(await canContinue())
+          )
+            return denied;
+          return await releasePages.withFreshNativeGrab(
+            input,
+            actor,
+            scope,
+            revision,
+            {
+              confirmedByUser: true,
+              freshRaw,
+              freshObservedAt,
+              lease: lock.lease,
+              duplicate: duplicate.finish(queue, history),
+            },
+            (cap, stillCurrent) =>
+              execute(
+                cap,
+                () => !permit.signal.aborted && stillCurrent(),
+                revision,
+              ),
+          );
+        } finally {
+          lock.release();
+        }
+      },
+      "interactive-release",
+    );
+    return result.state === "available" ? result.value : denied;
+  }
+
   async function inspectMediaEvidence(
     actor: string,
     request: unknown,
@@ -1835,6 +1999,7 @@ export function createPrivateArrDraftInspection(
     inspectQualityProfiles,
     inspectMediaEvidence,
     inspectReleases,
+    stageReleaseGrab,
     inspectQueuePair,
     checkApproval,
     reviewObservations,

@@ -5983,3 +5983,512 @@ test("MCP monitoring summary independently revalidates source and preference con
     catalogue.consent.close();
   }
 });
+
+test("dormant grab staging uses a fresh verified exact selection, no file and complete duplicate evidence, keeps GUID transient and never resends", async () => {
+  const f = fixture("radarr");
+  const inspect = createPrivateArrDraftInspection(f.options, "private-web", {
+    releaseGrabStaging: true,
+  });
+  const permission = { ...f.permission, selectionScope: "grab-stage-test" };
+  const query = {
+    source: draftId,
+    target: { kind: "film", movieId: 8, tmdbId: 401 },
+  };
+  const raw = {
+    approved: true,
+    rejected: false,
+    temporarilyRejected: false,
+    downloadAllowed: true,
+    rejections: [],
+    mappedMovieId: 8,
+    tmdbId: 401,
+    indexerId: 5,
+    indexer: "Fixture",
+    guid: "https://private.invalid/release?token=fiction",
+    protocol: "torrent",
+    infoHash: "ab".repeat(20),
+    size: 125,
+  };
+  f.releases.rows = [raw];
+  f.selectedMedia.value.hasFile = false;
+  f.selectedMedia.value.movieFileId = 0;
+  const initial = await inspect.inspectReleases("admin", query, permission);
+  if (initial.status !== "observed") throw Error("initial");
+  const prepared = await inspect.inspectReleases(
+    "admin",
+    {
+      ...query,
+      sessionId: initial.sessionId,
+      prepareRank: 1,
+    },
+    permission,
+  );
+  if (
+    prepared.status !== "observed" ||
+    prepared.preparation?.status !== "revalidated"
+  )
+    throw Error("preparation");
+  const request = {
+    ...query,
+    sessionId: initial.sessionId,
+    confirmPreparationRef: prepared.preparation.preparationRef,
+  };
+  const authority = {
+    confirmedByUser: true,
+    authorize: vi.fn(async () => true),
+  };
+  const execute = vi.fn(
+    async (cap: unknown, current: () => boolean, revision: string) => {
+      expect(current()).toBe(true);
+      expect(revision).toBe("a".repeat(64));
+      const { consumeTransientNativeReleaseGrab } =
+        await import("./private-release-grab-material.js");
+      const i = cap as Parameters<typeof consumeTransientNativeReleaseGrab>[0];
+      expect(i.sourceId).toBe(draftId);
+      expect(JSON.stringify(i)).not.toMatch(
+        /private\.invalid|fiction|guid|indexerId|[a-f0-9]{64}/iu,
+      );
+      expect(consumeTransientNativeReleaseGrab(i, i)).toEqual({
+        guid: raw.guid,
+        indexerId: 5,
+      });
+      expect(consumeTransientNativeReleaseGrab(i, i)).toBeNull();
+      return { state: "fixture-ack" };
+    },
+  );
+  let before = f.paths.length;
+  expect(
+    await inspect.stageReleaseGrab(
+      "admin",
+      request,
+      permission,
+      authority,
+      execute,
+    ),
+  ).toEqual({ state: "not-qualified" });
+  expect(f.paths).toHaveLength(before);
+  const c = await inspect.inspectReleases("admin", request, permission);
+  expect(c).toMatchObject({ confirmation: { status: "selection-recorded" } });
+  before = f.paths.length;
+  expect(
+    await inspect.stageReleaseGrab(
+      "admin",
+      request,
+      permission,
+      { ...authority, confirmedByUser: false },
+      execute,
+    ),
+  ).toEqual({ state: "not-qualified" });
+  expect(
+    await inspect.stageReleaseGrab(
+      "admin",
+      request,
+      { ...permission, selectionScope: "other" },
+      authority,
+      execute,
+    ),
+  ).toEqual({ state: "not-qualified" });
+  expect(
+    await inspect.stageReleaseGrab(
+      "admin",
+      request,
+      permission,
+      { ...authority, authorize: async () => false },
+      execute,
+    ),
+  ).toEqual({ state: "not-qualified" });
+  expect(f.paths).toHaveLength(before);
+  expect(execute).not.toHaveBeenCalled();
+
+  // An unrelated nonempty native page is insufficient to disprove duplicates.
+  f.queue.totalRecords = 1;
+  f.queue.records = [
+    { id: 2, movieId: 8, protocol: "torrent", downloadId: "cd".repeat(20) },
+  ];
+  expect(
+    await inspect.stageReleaseGrab(
+      "admin",
+      request,
+      permission,
+      authority,
+      execute,
+    ),
+  ).toEqual({ state: "not-qualified" });
+  expect(execute).not.toHaveBeenCalled();
+  f.queue.totalRecords = 0;
+  f.queue.records = [];
+
+  // A fresh raw result with a different native identity cannot replace the selection.
+  f.releases.rows = [{ ...raw, guid: "different" }];
+  expect(
+    await inspect.stageReleaseGrab(
+      "admin",
+      request,
+      permission,
+      authority,
+      execute,
+    ),
+  ).toEqual({ state: "not-qualified" });
+  expect(execute).not.toHaveBeenCalled();
+  f.releases.rows = [raw];
+
+  // If a file appeared during the final checks, do not stage.
+  f.onRead.callback = () => {
+    if (f.paths.at(-1)?.includes("/history?")) {
+      f.selectedMedia.value.hasFile = true;
+      f.selectedMedia.value.movieFileId = 71;
+    }
+  };
+  expect(
+    await inspect.stageReleaseGrab(
+      "admin",
+      request,
+      permission,
+      authority,
+      execute,
+    ),
+  ).toEqual({ state: "not-qualified" });
+  expect(execute).not.toHaveBeenCalled();
+  f.onRead.callback = () => undefined;
+  f.selectedMedia.value.hasFile = false;
+  f.selectedMedia.value.movieFileId = 0;
+  before = f.paths.length;
+  const staged = await inspect.stageReleaseGrab(
+    "admin",
+    request,
+    permission,
+    authority,
+    execute,
+  );
+  expect(staged).toMatchObject({
+    state: "staged",
+    outcome: { state: "fixture-ack" },
+  });
+  if (staged.state !== "staged") throw Error("staging");
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(f.paths.slice(before)).toEqual([
+    "/private/api/v3/system/status",
+    "/private/api/v3/movie/8",
+    "/private/api/v3/movie/8",
+    "/private/api/v3/release?movieId=8",
+    "/private/api/v3/queue?page=1&pageSize=25&movieIds=8",
+    "/private/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true&movieIds=8",
+    "/private/api/v3/movie/8",
+    "/private/api/v3/movie/8",
+  ]);
+  expect(JSON.stringify(staged)).not.toMatch(
+    /private\.invalid|fiction|guid|indexerId/iu,
+  );
+  before = f.paths.length;
+  expect(
+    await inspect.stageReleaseGrab(
+      "admin",
+      request,
+      permission,
+      authority,
+      execute,
+    ),
+  ).toEqual({ state: "already-staged", operationId: staged.operationId });
+  expect(f.paths).toHaveLength(before);
+  expect(execute).toHaveBeenCalledTimes(1);
+});
+
+test("dormant grab bridge refuses default configuration and stops subsequent native reads after authority is withdrawn", async () => {
+  const f = fixture("radarr");
+  const query = {
+    source: draftId,
+    target: { kind: "film", movieId: 8, tmdbId: 401 },
+  };
+  const permission = { ...f.permission, selectionScope: "withdraw-stage-test" };
+  let authorized = true;
+  const authority = {
+    confirmedByUser: true,
+    authorize: async () => authorized,
+  };
+  const execute = vi.fn(async () => null);
+  const disabled = createPrivateArrDraftInspection(f.options, "private-web");
+  expect(
+    await disabled.stageReleaseGrab(
+      "admin",
+      query,
+      permission,
+      authority,
+      execute,
+    ),
+  ).toEqual({ state: "not-qualified" });
+  expect(f.paths).toHaveLength(0);
+  const inspect = createPrivateArrDraftInspection(f.options, "private-web", {
+    releaseGrabStaging: true,
+  });
+  f.releases.rows = [
+    {
+      approved: true,
+      rejected: false,
+      temporarilyRejected: false,
+      downloadAllowed: true,
+      rejections: [],
+      mappedMovieId: 8,
+      tmdbId: 401,
+      indexerId: 5,
+      indexer: "Fixture",
+      guid: "private",
+      protocol: "torrent",
+      infoHash: "ab".repeat(20),
+      size: 125,
+    },
+  ];
+  f.selectedMedia.value.hasFile = false;
+  f.selectedMedia.value.movieFileId = 0;
+  const initial = await inspect.inspectReleases("admin", query, permission);
+  if (initial.status !== "observed") throw Error("initial");
+  const prepared = await inspect.inspectReleases(
+    "admin",
+    { ...query, sessionId: initial.sessionId, prepareRank: 1 },
+    permission,
+  );
+  if (
+    prepared.status !== "observed" ||
+    prepared.preparation?.status !== "revalidated"
+  )
+    throw Error("prepare");
+  const request = {
+    ...query,
+    sessionId: initial.sessionId,
+    confirmPreparationRef: prepared.preparation.preparationRef,
+  };
+  await inspect.inspectReleases("admin", request, permission);
+  const before = f.paths.length;
+  f.onRead.callback = () => {
+    if (f.paths.at(-1)?.includes("/release?")) authorized = false;
+  };
+  expect(
+    await inspect.stageReleaseGrab(
+      "admin",
+      request,
+      permission,
+      authority,
+      execute,
+    ),
+  ).toEqual({ state: "not-qualified" });
+  expect(f.paths.slice(before)).toEqual([
+    "/private/api/v3/system/status",
+    "/private/api/v3/movie/8",
+    "/private/api/v3/movie/8",
+    "/private/api/v3/release?movieId=8",
+  ]);
+  expect(execute).not.toHaveBeenCalled();
+});
+
+test("dormant workflow composes explicit source-bound consent, fresh GET, one durable admission and one isolated synthetic POST", async () => {
+  const { createActiveReleaseGrabWorkflow } =
+    await import("./active-release-grab-workflow.js");
+  const f = fixture("radarr");
+  const inspection = createPrivateArrDraftInspection(f.options, "private-web", {
+    releaseGrabStaging: true,
+  });
+  const permission = { ...f.permission, selectionScope: "mcp-fixture-scope" };
+  const target = { kind: "film" as const, movieId: 8, tmdbId: 401 },
+    query = { source: draftId, target };
+  const native = { guid: "private-fixture-guid", indexerId: 5 };
+  f.releases.rows = [
+    {
+      ...native,
+      approved: true,
+      rejected: false,
+      temporarilyRejected: false,
+      downloadAllowed: true,
+      rejections: [],
+      mappedMovieId: 8,
+      tmdbId: 401,
+      indexer: "Fixture",
+      protocol: "torrent",
+      infoHash: "ab".repeat(20),
+      size: 125,
+    },
+  ];
+  f.selectedMedia.value.hasFile = false;
+  f.selectedMedia.value.movieFileId = 0;
+  const initial = await inspection.inspectReleases("admin", query, permission);
+  if (initial.status !== "observed") throw Error("initial");
+  const prepared = await inspection.inspectReleases(
+    "admin",
+    { ...query, sessionId: initial.sessionId, prepareRank: 1 },
+    permission,
+  );
+  if (
+    prepared.status !== "observed" ||
+    prepared.preparation?.status !== "revalidated"
+  )
+    throw Error("prepare");
+  await inspection.inspectReleases(
+    "admin",
+    {
+      ...query,
+      sessionId: initial.sessionId,
+      confirmPreparationRef: prepared.preparation.preparationRef,
+    },
+    permission,
+  );
+  const grant = {
+    id: draftId,
+    revision: "a".repeat(64),
+    activationId: "22222222-3333-4444-8555-666666666666",
+    writeEpoch: "33333333-4444-4555-8666-777777777777",
+    enabled: true,
+    writeHeld: false,
+  };
+  type Receipt = import("@arrpilot/database").CommandReceipt;
+  let receipt: Receipt | null = null;
+  let admitted = false;
+  const ledger = vi.fn(
+    async (
+      _actor: string,
+      action: string,
+      value: unknown,
+    ): Promise<import("@arrpilot/database").CommandLedgerResult> => {
+      if (action === "reserve") {
+        const now = new Date().toISOString();
+        const request = value as Pick<
+          Receipt,
+          "operationId" | "sourceId" | "target" | "operation" | "channel"
+        >;
+        receipt = {
+          ...request,
+          state: "reserved",
+          reason: "confirmed-intent",
+          createdAt: now,
+          updatedAt: now,
+          dispatchAdmittedAt: null,
+          nativeCommandId: null,
+          transfer: "not-checked",
+          file: "not-checked",
+          events: [],
+        };
+        return { state: "recorded", receipt };
+      }
+      if (!receipt) return { state: "unavailable" };
+      if (action === "claim") {
+        receipt = { ...receipt, state: "dispatching" };
+        return { state: "claimed", receipt, claimId: "fixture-claim" };
+      }
+      if (action === "admit-dispatch") {
+        admitted = true;
+        return { state: "admitted" };
+      }
+      if (action === "settle") {
+        expect(value).toMatchObject({ outcome: "accepted" });
+        receipt = { ...receipt, state: "accepted", reason: "adapter-accepted" };
+        return { state: "recorded", receipt };
+      }
+      return { state: "unavailable" };
+    },
+  );
+  const dispatch = vi.fn(async (request: unknown) => {
+    expect(admitted).toBe(true);
+    expect(request).toMatchObject({
+      authority: identity,
+      path: "/private/api/v3/release",
+      release: native,
+    });
+    return {
+      status: 200,
+      contentType: "application/json",
+      body: Buffer.from(JSON.stringify(native)),
+    };
+  });
+  const store = {
+    readReleaseGrabAccess: vi.fn(async () => ({ ...grant })),
+    readActiveReleaseGrabKey: vi.fn(async () => Buffer.from(key)),
+    runArrCommandLedger: ledger,
+  };
+  const options = {
+    store,
+    inspection,
+    approval,
+    openEnvelope: () => null,
+    connect: async () => ({
+      peer: () => ({
+        address,
+        port: 443,
+        tls: {
+          approved: true,
+          authorized: true,
+          identity,
+          protocol: "TLSv1.3",
+        },
+      }),
+      dispatch,
+      close: () => undefined,
+    }),
+  };
+  const disabled = createActiveReleaseGrabWorkflow(options);
+  const flow = createActiveReleaseGrabWorkflow({
+    ...options,
+    nativeQualified: () => true,
+  });
+  const cap = {
+    actor: "admin",
+    scope: permission.selectionScope,
+    channel: "mcp" as const,
+    sessionDigest: Buffer.alloc(32, 7),
+    signal: permission.signal,
+    stillSignedIn: permission.stillSignedIn,
+    stillChannelAuthorized: vi.fn(async (source: string) => source === draftId),
+  };
+  const request = {
+    ...query,
+    sessionId: initial.sessionId,
+    preparationRef: prepared.preparation.preparationRef,
+    confirmed: true,
+  };
+  const before = f.paths.length;
+  expect(await disabled(cap, request)).toEqual({ state: "not-qualified" });
+  expect(await flow(cap, { ...request, confirmed: false })).toEqual({
+    state: "not-qualified",
+  });
+  expect(await flow(cap, { ...request, guid: native.guid })).toEqual({
+    state: "not-qualified",
+  });
+  expect(
+    await flow({ ...cap, stillChannelAuthorized: async () => false }, request),
+  ).toEqual({ state: "not-qualified" });
+  expect(f.paths).toHaveLength(before);
+  expect(ledger).not.toHaveBeenCalled();
+  expect(dispatch).not.toHaveBeenCalled();
+  const result = await flow(cap, request);
+  expect(result).toMatchObject({
+    state: "staged",
+    outcome: {
+      state: "journal-result",
+      result: {
+        state: "recorded",
+        receipt: {
+          operation: "release-grab",
+          state: "accepted",
+          channel: "mcp",
+          file: "not-checked",
+          transfer: "not-checked",
+        },
+      },
+    },
+  });
+  expect(ledger.mock.calls.map((c) => c[1])).toEqual([
+    "reserve",
+    "claim",
+    "admit-dispatch",
+    "settle",
+  ]);
+  expect(JSON.stringify(ledger.mock.calls)).not.toContain(native.guid);
+  expect(JSON.stringify(result)).not.toContain(native.guid);
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  if (result.state !== "staged") throw Error("staging");
+  const afterwards = f.paths.length;
+  expect(await flow(cap, request)).toEqual({
+    state: "already-staged",
+    operationId: result.operationId,
+  });
+  expect(f.paths).toHaveLength(afterwards);
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  grant.enabled = false;
+  expect(await flow(cap, request)).toEqual({ state: "not-qualified" });
+});
