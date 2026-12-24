@@ -2277,3 +2277,19 @@ stops subsequent commands. This is not a transaction across Sonarr calls.
 Existing per-child history and exact undo remain available under their usual
 conditions; no whole-mode undo is claimed. A new review and explicit
 confirmation may be necessary to restore a partial state.
+
+### Règles persistantes de surveillance (candidat, opt-in)
+
+`ARRPILOT_MONITORING_AUTOMATION=1` installe le moteur de règles distinct des
+recherches planifiées, uniquement avec les sources actives et le fichier
+d’approbation TLS exact. Désactivé par défaut. Le panneau privé de la source
+permet la revue d’un film Radarr ou d’une série Sonarr globale, une date de début,
+une restauration à date/durée après observation ou condition de présence de
+fichiers (positions explicites Sonarr, S00 explicite). Le cutoff qualité reste
+indisponible. Le MCP expose `manage_persistent_monitoring_rule` sous le droit
+indépendant correspondant ; il faut présenter la revue et obtenir un accord
+explicite pour une exécution différée. Le journal distingue enregistrement,
+départ/restauration observés, résultat inconnu et suspension. Une pause ou
+annulation ne restaure rien. En cas de perte de réponse, consulter le reçu
+natif et refaire une revue si nécessaire, sans réémettre aveuglément. Voir
+[contrat de sécurité](monitoring-automation-candidate.md).

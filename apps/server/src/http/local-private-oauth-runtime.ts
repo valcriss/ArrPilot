@@ -186,6 +186,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
     Endpoint["reconcileSeasonMonitoringPolicyReceipt"]
   >;
   inspectMovieMonitoring?: NonNullable<Endpoint["inspectMovieMonitoring"]>;
+  monitoringRule?: NonNullable<Endpoint["monitoringRule"]>;
   prepareEpisodeMode?: NonNullable<Endpoint["prepareEpisodeMode"]>;
   executeEpisodeMode?: NonNullable<Endpoint["executeEpisodeMode"]>;
   cancelEpisodeMode?: NonNullable<Endpoint["cancelEpisodeMode"]>;
@@ -304,6 +305,7 @@ export async function startLocalPrivateOAuthRuntime(
       options.readSeasonMonitoringPolicyReceipt ||
       options.reconcileSeasonMonitoringPolicyReceipt ||
       options.inspectMovieMonitoring ||
+      options.monitoringRule ||
       options.prepareEpisodeMode ||
       options.executeEpisodeMode ||
       options.cancelEpisodeMode ||
@@ -462,6 +464,10 @@ export async function startLocalPrivateOAuthRuntime(
     !enableMovieMonitor
   )
     throw Error("Movie monitoring requires a complete independent capability");
+  if (options.monitoringRule && !enableMovieMonitor && !enableSeriesPolicy)
+    throw Error(
+      "Monitoring automation requires independent movie and series policy capabilities",
+    );
   const enableEpisodeMode = !!(
     options.prepareEpisodeMode &&
     options.executeEpisodeMode &&
@@ -797,6 +803,9 @@ export async function startLocalPrivateOAuthRuntime(
                   prepareMovieMonitoringUndo:
                     options.prepareMovieMonitoringUndo!,
                 }
+              : {}),
+            ...(options.monitoringRule
+              ? { monitoringRule: options.monitoringRule }
               : {}),
             ...(enableEpisodeMode
               ? {

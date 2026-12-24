@@ -1,3 +1,9 @@
+import {
+  readMonitoringRuleReviewAuthorityUnderLease,
+  registerConfirmedMonitoringRuleUnderLease,
+  readMonitoringAutomationRuleUnderLease,
+  cancelMonitoringAutomationRuleUnderLease,
+} from "../dist/monitoring-automation-authority.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
@@ -19,7 +25,10 @@ import {
   runMovieMonitoringLedgerUnderLease,
   quarantineMovieMonitoringUnderLease,
 } from "../dist/arr-movie-monitoring-ledger.mjs";
-import { resetRestoredAccess } from "../src/local-recovery-impact.mjs";
+import {
+  resetRestoredAccess,
+  previewRestoreImpact,
+} from "../src/local-recovery-impact.mjs";
 const source = "arr-11111111-2222-4333-8444-555555555555",
   activationId = "11111111-2222-4333-8444-555555555555";
 const owner = "owner",
@@ -732,6 +741,563 @@ test("undo admission fails after the 30 day window, and does not reinterpret an 
       f.call("settle", { plan: u, claimId: claim.claimId, outcome: "refused" })
         .receipt.state,
       "refused",
+    );
+  } finally {
+    Date.now = real;
+  }
+});
+
+test("persistent movie rule review authority requires live MFA and exact grant, fences decisions from every actor", async (t) => {
+  const f = await fixture(t),
+    g = f.grant(),
+    otherG = f.grant(other, otherToken);
+  const q = {
+    source,
+    activationId: g.activationId,
+    writeEpoch: g.writeEpoch,
+    revision: g.revision,
+    target: { kind: "radarr-movie", nativeMovieId: 520, tmdbId: 420 },
+  };
+  const read = (query = q, a = owner, d = token) =>
+    readMonitoringRuleReviewAuthorityUnderLease(f.file, a, query, d);
+  const initial = read();
+  assert.equal(initial.state, "review-authorized");
+  assert.match(initial.decisionFence, /^[0-9a-f]{64}$/u);
+  assert.deepEqual(read(), initial);
+  assert.equal(read(q, other, otherToken).state, "not-authorized");
+  assert.equal(
+    read({ ...q, revision: "f".repeat(64) }).state,
+    "not-authorized",
+  );
+  const p = plan(otherG, 601);
+  p.intent.nativeMovieId = 521; // TMDB catches native identity changes
+  assert.equal(f.call("reserve", p, other, otherToken).state, "reserved");
+  assert.equal(read().state, "not-authorized");
+  const claim = f.call("claim", p, other, otherToken);
+  assert.equal(
+    f.call(
+      "settle",
+      { plan: p, claimId: claim.claimId, outcome: "refused" },
+      other,
+      otherToken,
+    ).receipt.state,
+    "refused",
+  );
+  const after = read();
+  assert.equal(after.state, "review-authorized");
+  assert.notEqual(after.decisionFence, initial.decisionFence);
+  assert.equal(
+    f.call("revoke", {
+      source,
+      activationId: g.activationId,
+      revision: g.revision,
+      expectedEpoch: g.writeEpoch,
+    }).state,
+    "revoked",
+  );
+  assert.equal(read().state, "not-authorized");
+});
+
+test("confirmed persistent movie rule is durable, duplicate/conflicting review denied, cancellation is local and restoration suspends", async (t) => {
+  const f = await fixture(t),
+    g = f.grant(),
+    otherG = f.grant(other, otherToken);
+  const q = {
+    source,
+    activationId: g.activationId,
+    writeEpoch: g.writeEpoch,
+    revision: g.revision,
+    target: { kind: "radarr-movie", nativeMovieId: 520, tmdbId: 420 },
+  };
+  const authority = () =>
+    readMonitoringRuleReviewAuthorityUnderLease(f.file, owner, q, token);
+  const sign = (overrides = {}) => {
+    const now = Date.now();
+    const base = {
+      ruleId: id(701),
+      creatorId: owner,
+      channel: "web",
+      ...q,
+      reviewedAtMs: now,
+      startAtMs: now + 60000,
+      desiredMonitored: false,
+      finalPolicy: { kind: "duration", durationMs: 120000 },
+      initialMonitored: true,
+      contextDigest: "c".repeat(64),
+      decisionFence: authority().decisionFence,
+      ...overrides,
+    };
+    return {
+      ...base,
+      reviewDigest: createHash("sha256")
+        .update(JSON.stringify(["monitoring-rule-v1", base]))
+        .digest("hex"),
+    };
+  };
+  const register = (r, confirmedByUser = true, a = owner, d = token) =>
+    registerConfirmedMonitoringRuleUnderLease(
+      f.file,
+      a,
+      { rule: r, confirmedByUser },
+      d,
+    );
+  const initial = sign();
+  assert.equal(register(initial, false).state, "not-authorized");
+  assert.equal(
+    register({ ...initial, desiredMonitored: true }).state,
+    "not-authorized",
+  );
+  assert.equal(
+    register(initial, true, other, otherToken).state,
+    "not-authorized",
+  );
+  const stale = sign({
+    ruleId: id(702),
+    reviewedAtMs: Date.now() - 121000,
+    startAtMs: Date.now() + 60000,
+  });
+  assert.equal(register(stale).state, "not-authorized");
+  const p = plan(otherG, 703);
+  assert.equal(f.call("reserve", p, other, otherToken).state, "reserved");
+  assert.equal(register(initial).state, "not-authorized");
+  const claim = f.call("claim", p, other, otherToken);
+  assert.equal(
+    f.call(
+      "settle",
+      { plan: p, claimId: claim.claimId, outcome: "refused" },
+      other,
+      otherToken,
+    ).receipt.state,
+    "refused",
+  );
+  assert.equal(register(initial).state, "not-authorized");
+  const fresh = sign();
+  const saved = register(fresh);
+  assert.equal(saved.state, "rule-recorded");
+  assert.equal(saved.status, "scheduled");
+  assert.equal(saved.finalPolicy.kind, "duration");
+  assert.equal(register(fresh).state, "conflict");
+  assert.equal(register(sign({ ruleId: id(704) })).state, "conflict");
+  assert.equal(
+    readMonitoringAutomationRuleUnderLease(
+      f.file,
+      other,
+      fresh.ruleId,
+      otherToken,
+    ).state,
+    "not-authorized",
+  );
+  assert.deepEqual(
+    readMonitoringAutomationRuleUnderLease(f.file, owner, fresh.ruleId, token),
+    saved,
+  );
+  assert.throws(
+    () =>
+      f.sql((db) =>
+        db
+          .prepare(
+            "UPDATE arr_monitoring_automation_rules SET rule_json='{}' WHERE id=?",
+          )
+          .run(fresh.ruleId),
+      ),
+    /IMMUTABLE_MONITORING_AUTOMATION_RULE/u,
+  );
+  assert.equal(
+    cancelMonitoringAutomationRuleUnderLease(
+      f.file,
+      other,
+      fresh.ruleId,
+      otherToken,
+    ).state,
+    "not-authorized",
+  );
+  assert.equal(
+    cancelMonitoringAutomationRuleUnderLease(f.file, owner, fresh.ruleId, token)
+      .status,
+    "cancelled",
+  );
+  const second = sign({ ruleId: id(705) });
+  assert.equal(register(second).status, "scheduled");
+  assert.equal(
+    previewRestoreImpact(f.file, "fixture", "plain", "fixture").reset
+      .monitoringRulesSuspended,
+    1,
+  );
+  resetRestoredAccess(f.file);
+  const rows = f
+    .sql((db) =>
+      db
+        .prepare(
+          "SELECT id,status,reason,next_check_ms FROM arr_monitoring_automation_rules ORDER BY id",
+        )
+        .all(),
+    )
+    .map((x) => ({ ...x }));
+  assert.deepEqual(rows, [
+    {
+      id: fresh.ruleId,
+      status: "cancelled",
+      reason: "operator",
+      next_check_ms: null,
+    },
+    {
+      id: second.ruleId,
+      status: "suspended",
+      reason: "restored",
+      next_check_ms: null,
+    },
+  ]);
+  const events = f
+    .sql((db) =>
+      db
+        .prepare(
+          "SELECT rule_id,status,reason,origin FROM arr_monitoring_automation_events ORDER BY id",
+        )
+        .all(),
+    )
+    .map((x) => ({ ...x }));
+  assert.deepEqual(events, [
+    {
+      rule_id: fresh.ruleId,
+      status: "scheduled",
+      reason: "confirmed",
+      origin: "actor",
+    },
+    {
+      rule_id: fresh.ruleId,
+      status: "cancelled",
+      reason: "operator",
+      origin: "actor",
+    },
+    {
+      rule_id: second.ruleId,
+      status: "scheduled",
+      reason: "confirmed",
+      origin: "actor",
+    },
+    {
+      rule_id: second.ruleId,
+      status: "suspended",
+      reason: "restored",
+      origin: "system",
+    },
+  ]);
+});
+
+test("owner list is source-bound and pause never restores; maintenance is authoritative before admission", async (t) => {
+  const {
+    listMonitoringAutomationRulesUnderLease,
+    pauseMonitoringAutomationRuleUnderLease,
+  } = await import("../dist/monitoring-automation-authority.mjs");
+  const {
+    captureMonitoringAutomationWorkerRequest,
+    runMonitoringAutomationWorkerUnderLease,
+  } = await import("../dist/monitoring-automation-worker.mjs");
+  const f = await fixture(t),
+    g = f.grant(),
+    now = Date.now(),
+    target = { kind: "radarr-movie", nativeMovieId: 81, tmdbId: 420 };
+  const binding = {
+    source,
+    activationId: g.activationId,
+    writeEpoch: g.writeEpoch,
+    revision: g.revision,
+    target,
+  };
+  const auth = readMonitoringRuleReviewAuthorityUnderLease(
+    f.file,
+    owner,
+    binding,
+    token,
+  );
+  const base = {
+    ruleId: id(1005),
+    creatorId: owner,
+    channel: "web",
+    ...binding,
+    reviewedAtMs: now,
+    startAtMs: now,
+    desiredMonitored: false,
+    finalPolicy: { kind: "none" },
+    initialMonitored: true,
+    contextDigest: "c".repeat(64),
+    decisionFence: auth.decisionFence,
+  };
+  const rule = {
+    ...base,
+    reviewDigest: createHash("sha256")
+      .update(JSON.stringify(["monitoring-rule-v1", base]))
+      .digest("hex"),
+  };
+  assert.equal(
+    registerConfirmedMonitoringRuleUnderLease(
+      f.file,
+      owner,
+      { rule, confirmedByUser: true },
+      token,
+    ).status,
+    "scheduled",
+  );
+  const q = { source, targetKind: "radarr-movie", limit: 10, before: null };
+  assert.equal(
+    listMonitoringAutomationRulesUnderLease(f.file, owner, q, token).entries
+      .length,
+    1,
+  );
+  assert.equal(
+    listMonitoringAutomationRulesUnderLease(f.file, other, q, otherToken)
+      .entries.length,
+    0,
+  );
+  assert.equal(
+    listMonitoringAutomationRulesUnderLease(
+      f.file,
+      owner,
+      { ...q, targetKind: "sonarr-series" },
+      token,
+    ).entries.length,
+    0,
+  );
+  f.sql((db) =>
+    db
+      .prepare(
+        "INSERT INTO arr_scheduler_maintenance_windows(id,instance_id,creator_id,created_at_ms,starts_at_ms,duration_ms,repeat_ms,ends_at_ms) VALUES(?,?,?,?,?,60000,0,?)",
+      )
+      .run(id(1010), source, owner, now - 1000, now, now + 60000),
+  );
+  const result = runMonitoringAutomationWorkerUnderLease(
+    f.file,
+    captureMonitoringAutomationWorkerRequest("claim-due", {}),
+  );
+  assert.deepEqual(result, { state: "deferred", reason: "maintenance" });
+  assert.equal(
+    pauseMonitoringAutomationRuleUnderLease(
+      f.file,
+      other,
+      rule.ruleId,
+      otherToken,
+    ).state,
+    "not-authorized",
+  );
+  const paused = pauseMonitoringAutomationRuleUnderLease(
+    f.file,
+    owner,
+    rule.ruleId,
+    token,
+  );
+  assert.equal(paused.status, "suspended");
+  assert.equal(paused.reason, "operator-pause");
+  assert.equal(paused.runs[0].reason, "maintenance");
+  assert.equal(
+    f.sql(
+      (db) =>
+        db
+          .prepare("SELECT count(*) AS n FROM arr_movie_monitoring_intents")
+          .get().n,
+    ),
+    0,
+  );
+});
+test("monitoring worker: no session, exact single native child and duration restore, immutable claims", async (t) => {
+  const {
+    captureMonitoringAutomationWorkerRequest,
+    runMonitoringAutomationWorkerUnderLease,
+    readMonitoringAutomationWorkerKeyUnderLease,
+  } = await import("../dist/monitoring-automation-worker.mjs");
+  const f = await fixture(t),
+    g = f.grant();
+  const target = { kind: "radarr-movie", nativeMovieId: 81, tmdbId: 420 };
+  const binding = {
+    source,
+    activationId: g.activationId,
+    writeEpoch: g.writeEpoch,
+    revision: g.revision,
+    target,
+  };
+  const authority = readMonitoringRuleReviewAuthorityUnderLease(
+    f.file,
+    owner,
+    binding,
+    token,
+  );
+  assert.equal(authority.state, "review-authorized");
+  const now = Date.now();
+  const base = {
+    ruleId: id(1000),
+    creatorId: owner,
+    channel: "web",
+    ...binding,
+    reviewedAtMs: now,
+    startAtMs: now,
+    desiredMonitored: false,
+    finalPolicy: { kind: "duration", durationMs: 60000 },
+    initialMonitored: true,
+    contextDigest: "c".repeat(64),
+    decisionFence: authority.decisionFence,
+  };
+  const rule = {
+    ...base,
+    reviewDigest: createHash("sha256")
+      .update(JSON.stringify(["monitoring-rule-v1", base]))
+      .digest("hex"),
+  };
+  assert.equal(
+    registerConfirmedMonitoringRuleUnderLease(
+      f.file,
+      owner,
+      { rule, confirmedByUser: true },
+      token,
+    ).status,
+    "scheduled",
+  );
+  // No session exists during scheduler execution; only durable approval and current MFA account/grant.
+  f.sql((db) => db.exec("DELETE FROM web_sessions"));
+  const call = (action, value = {}) => {
+    const req = captureMonitoringAutomationWorkerRequest(action, value);
+    return req
+      ? runMonitoringAutomationWorkerUnderLease(f.file, req)
+      : { state: "invalid" };
+  };
+  const prepare = (claim, monitored) => ({
+    runId: claim.runId,
+    claimId: claim.claimId,
+    observation: {
+      ...binding,
+      monitored,
+      contextDigest: rule.contextDigest,
+      decisionFence: rule.decisionFence,
+      condition: "not-applicable",
+    },
+    evidenceDigest: "d".repeat(64),
+    expectedObservationDigest: "e".repeat(64),
+  });
+  const start = call("claim-due");
+  assert.equal(start.state, "claimed");
+  assert.equal(start.phase.phase, "start");
+  assert.equal(call("claim-due").state, "idle");
+  const p = prepare(start, true),
+    c = { runId: start.runId, claimId: start.claimId };
+  assert.equal(
+    call("preflight", { ...c, claimId: id(77) }).state,
+    "not-authorized",
+  );
+  assert.equal(call("preflight", c).state, "authorized");
+  const env = createSecretEnvelope(
+    "fixture",
+    new Map([["fixture", Buffer.alloc(32, 12)]]),
+  );
+  const digest = createHash("sha256").update("fictional-key").digest();
+  const open = (str, context) => env.open(str, context);
+  assert.equal(
+    readMonitoringAutomationWorkerKeyUnderLease(
+      f.file,
+      c,
+      "https://wrong.invalid",
+      "127.0.0.1",
+      digest,
+      open,
+    ),
+    null,
+  );
+  const key = readMonitoringAutomationWorkerKeyUnderLease(
+    f.file,
+    c,
+    "https://fixture.invalid",
+    "127.0.0.1",
+    digest,
+    open,
+  );
+  assert.equal(key?.toString("ascii"), "fictional-key");
+  key?.fill(0);
+  assert.equal(
+    call("reserve", {
+      ...p,
+      observation: { ...p.observation, monitored: false },
+    }).state,
+    "not-authorized",
+  );
+  const reserved = call("reserve", p);
+  assert.equal(reserved.state, "reserved");
+  assert.equal(call("reserve", p).state, "not-authorized");
+  assert.equal(call("admit", p).state, "admitted");
+  assert.equal(call("admit", p).state, "not-authorized");
+  assert.equal(call("settle", { ...c, outcome: "reported" }).state, "reported");
+  assert.equal(
+    call("observe", {
+      ...c,
+      observationDigest: p.expectedObservationDigest,
+      observedAtMs: Date.now(),
+    }).state,
+    "observed",
+  );
+  assert.equal(call("claim-due").state, "idle");
+  // Advance wall clock for the duration measured from observed start.
+  const real = Date.now;
+  const observed = f.sql(
+    (db) =>
+      db
+        .prepare(
+          "SELECT finished_at_ms AS t FROM arr_monitoring_automation_runs WHERE id=?",
+        )
+        .get(start.runId).t,
+  );
+  Date.now = () => observed + 60001;
+  try {
+    const restore = call("claim-due");
+    assert.equal(restore.state, "claimed");
+    assert.equal(restore.phase.phase, "restore");
+    assert.equal(restore.phase.priorOperationId, reserved.operationId);
+    const p2 = prepare(restore, false),
+      c2 = { runId: restore.runId, claimId: restore.claimId };
+    const child = call("reserve", p2);
+    assert.equal(child.state, "reserved");
+    assert.notEqual(child.operationId, reserved.operationId);
+    assert.equal(call("admit", p2).state, "admitted");
+    assert.equal(
+      call("settle", { ...c2, outcome: "reported" }).state,
+      "reported",
+    );
+    assert.equal(
+      call("observe", {
+        ...c2,
+        observationDigest: p2.expectedObservationDigest,
+        observedAtMs: Date.now(),
+      }).state,
+      "observed",
+    );
+    assert.equal(call("claim-due").state, "idle");
+    assert.equal(
+      f.sql(
+        (db) =>
+          db
+            .prepare(
+              "SELECT status FROM arr_monitoring_automation_rules WHERE id=?",
+            )
+            .get(rule.ruleId).status,
+      ),
+      "completed",
+    );
+    assert.equal(
+      f.sql(
+        (db) =>
+          db
+            .prepare(
+              "SELECT count(*) AS n FROM arr_movie_monitoring_intents WHERE state='change-observed'",
+            )
+            .get().n,
+      ),
+      2,
+    );
+    assert.throws(
+      () =>
+        f.sql((db) =>
+          db
+            .prepare(
+              "UPDATE arr_monitoring_automation_runs SET reason='fabricated' WHERE id=?",
+            )
+            .run(start.runId),
+        ),
+      /IMMUTABLE_MONITORING_AUTOMATION_RUN/u,
     );
   } finally {
     Date.now = real;

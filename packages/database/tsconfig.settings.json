@@ -16,6 +16,7 @@
     "src/web-session-reader.ts",
     "src/arr-read-scope.ts",
     "src/web-password-factor.ts",
-    "src/web-totp-factor.ts"
+    "src/web-totp-factor.ts",
+    "src/monitoring-automation-authority.mjs"
   ]
 }

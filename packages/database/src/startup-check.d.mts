@@ -1233,6 +1233,78 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           }
         | { state: "claimed"; claimId: string; receipt: SeriesAdditionReceipt }
       >;
+      readonly runMonitoringAutomationWorker: (
+        action:
+          | "claim-due"
+          | "preflight"
+          | "reserve"
+          | "admit"
+          | "settle"
+          | "observe"
+          | "defer"
+          | "suspend",
+        value: unknown,
+      ) => Promise<
+        | {
+            state:
+              | "invalid"
+              | "unavailable"
+              | "not-authorized"
+              | "idle"
+              | "authorized"
+              | "maintenance"
+              | "revoked"
+              | "conflict"
+              | "admitted"
+              | "reported";
+          }
+        | {
+            state: "claimed";
+            runId: string;
+            claimId: string;
+            rule: unknown;
+            phase: unknown;
+          }
+        | { state: "reserved"; operationId: string }
+        | {
+            state:
+              "observed" | "unknown" | "refused" | "deferred" | "suspended";
+            reason: string;
+          }
+      >;
+      readonly readMonitoringAutomationWorkerKey: (
+        raw: unknown,
+        baseUrl: string,
+        address: string,
+        keyDigest: Uint8Array,
+        openEnvelope: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<Buffer | null>;
+      readonly runMonitoringAutomation: (
+        actor: unknown,
+        action:
+          | "review-authority"
+          | "register"
+          | "read"
+          | "cancel"
+          | "list"
+          | "pause",
+        value: unknown,
+        token: unknown,
+      ) => Promise<
+        | { state: "invalid" | "unavailable" | "not-authorized" | "conflict" }
+        | { state: "review-authorized"; decisionFence: string }
+        | MonitoringAutomationRuleSummary
+        | {
+            state: "rule-list";
+            source: string;
+            targetKind: "radarr-movie" | "sonarr-series";
+            entries: MonitoringAutomationRuleSummary[];
+            next: { approvedAtMs: number; ruleId: string } | null;
+          }
+      >;
       readonly runArrEpisodeMonitoringLedger: (
         actor: unknown,
         action:
@@ -1603,3 +1675,30 @@ export function acquireStartupDatabase(databasePath: string): Promise<
     })
   | BlockedDatabase
 >;
+
+export type MonitoringAutomationRuleSummary = {
+  state: "rule-recorded";
+  ruleId: string;
+  source: string;
+  target: unknown;
+  channel: "web" | "mcp";
+  status: "scheduled" | "suspended" | "cancelled" | "completed";
+  reason: string;
+  initialMonitored: boolean;
+  desiredMonitored: boolean;
+  startAtMs: number;
+  finalPolicy: unknown;
+  nextCheckMs: number | null;
+  approvedAtMs: number;
+  updatedAtMs: number;
+  runs: {
+    phase: "start" | "restore";
+    operationId: string | null;
+    state: string;
+    reason: string;
+    claimedAtMs: number;
+    finishedAtMs: number | null;
+    origin: "scheduler";
+  }[];
+  runsTruncated: boolean;
+};

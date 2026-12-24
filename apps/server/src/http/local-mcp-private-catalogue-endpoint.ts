@@ -1,4 +1,9 @@
 import {
+  monitoringRuleCommand,
+  monitoringRuleOutput,
+  matchesMonitoringRuleOutput,
+} from "../application/monitoring-rule-web-contract.js";
+import {
   episodeMonitoringBatchConfirmInput,
   episodeMonitoringBatchReceiptInput,
   episodeMonitoringBatchReviewOutput,
@@ -448,6 +453,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readSeriesAdditionReceipt?: PrivateCatalogue["readSeriesAdditionReceipt"];
   reconcileSeriesAdditionReceipt?: PrivateCatalogue["reconcileSeriesAdditionReceipt"];
   inspectEpisodeMonitoring?: PrivateCatalogue["inspectEpisodeMonitoring"];
+  monitoringRule?: PrivateCatalogue["monitoringRule"];
   prepareEpisodeMode?: PrivateCatalogue["prepareEpisodeMode"];
   executeEpisodeMode?: PrivateCatalogue["executeEpisodeMode"];
   cancelEpisodeMode?: PrivateCatalogue["cancelEpisodeMode"];
@@ -513,6 +519,60 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           options.recordToolObservation,
         );
       registerLocalPrivateCataloguePageTool(server, authInfo, options.readPage);
+      if (
+        options.monitoringRule &&
+        authInfo?.scopes.length === 2 &&
+        authInfo.scopes.includes("library:read") &&
+        (authInfo.scopes.includes("movie:monitor") ||
+          authInfo.scopes.includes("series:policy"))
+      ) {
+        server.registerTool(
+          "manage_persistent_monitoring_rule",
+          {
+            description:
+              "Review, explicitly confirm, list, inspect, pause or cancel your own persistent monitoring rule for one already registered exact movie or series. UTC integer milliseconds; start only, restore at explicit time, duration after observed start, or explicit file presence condition. No profile cutoff until separately qualified. Review is read-only and expires; show the exact target, previous/desired flag and restoration policy and obtain explicit user's confirmation before confirm. Pause/cancel require explicit user confirmation, stop future execution without restoring any flag. No automatic replay, search or download cancellation. Read list or receipts after an uncertain confirmation; never retry.",
+            inputSchema: z.strictObject({ command: monitoringRuleCommand }),
+            outputSchema: monitoringRuleOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: true,
+              idempotentHint: false,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(65000),
+            ]);
+            const result = monitoringRuleOutput.safeParse(
+              await options.monitoringRule!(
+                authInfo,
+                input.command,
+                signal,
+              ).catch(() => null),
+            );
+            if (
+              !result.success ||
+              signal.aborted ||
+              !matchesMonitoringRuleOutput(result.data, input.command)
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Rule outcome unavailable. Read the rule list; do not retry an uncertain confirmation.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(result.data) }],
+              structuredContent: result.data,
+            };
+          },
+        );
+      }
       const readPersonalPreference = options.readPersonalPreference;
       if (
         readPersonalPreference &&

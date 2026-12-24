@@ -1,4 +1,14 @@
 import {
+  captureMonitoringAutomationWorkerRequest,
+  runMonitoringAutomationWorkerUnderLease,
+  readMonitoringAutomationWorkerKeyUnderLease,
+  recoverMonitoringAutomationRunsUnderLease,
+} from "./monitoring-automation-worker.mjs";
+import {
+  captureMonitoringAutomationRequest,
+  runMonitoringAutomationUnderLease,
+} from "./monitoring-automation-authority.mjs";
+import {
   quarantineEpisodeMonitoringUnderLease,
   captureEpisodeMonitoringRequest,
   runEpisodeMonitoringLedgerUnderLease,
@@ -84,6 +94,7 @@ export async function acquireStartupDatabase(databasePath) {
       quarantineMovieMonitoringUnderLease(lease.database);
       quarantineSeriesMonitoringPolicyUnderLease(lease.database);
       quarantineSeasonMonitoringPolicyUnderLease(lease.database);
+      recoverMonitoringAutomationRunsUnderLease(lease.database);
       const { recoverNotificationDeliveriesUnderLease } =
         await import("./local-notification-delivery.js");
       recoverNotificationDeliveriesUnderLease(lease.database);
@@ -1764,6 +1775,63 @@ export async function acquireStartupDatabase(databasePath) {
         if (!request) return Promise.resolve({ state: "invalid" });
         return scope
           .run(() => runSeriesAdditionLedgerUnderLease(lease.database, request))
+          .catch(() => ({ state: "unavailable" }))
+          .finally(() => request.token.fill(0));
+      },
+      runMonitoringAutomationWorker: (action, value) => {
+        const request = captureMonitoringAutomationWorkerRequest(action, value);
+        if (!request) return Promise.resolve({ state: "invalid" });
+        return scope
+          .run(() =>
+            runMonitoringAutomationWorkerUnderLease(lease.database, request),
+          )
+          .catch(() => ({ state: "unavailable" }));
+      },
+      readMonitoringAutomationWorkerKey: (
+        raw,
+        baseUrl,
+        address,
+        keyDigest,
+        openEnvelope,
+      ) => {
+        const request = captureMonitoringAutomationWorkerRequest(
+          "preflight",
+          raw,
+        );
+        if (
+          !request ||
+          !(keyDigest instanceof Uint8Array) ||
+          keyDigest.length !== 32 ||
+          typeof baseUrl !== "string" ||
+          typeof address !== "string" ||
+          typeof openEnvelope !== "function"
+        )
+          return Promise.resolve(null);
+        const digest = new Uint8Array(keyDigest);
+        return scope
+          .run(() =>
+            readMonitoringAutomationWorkerKeyUnderLease(
+              lease.database,
+              request.value,
+              baseUrl,
+              address,
+              digest,
+              openEnvelope,
+            ),
+          )
+          .catch(() => null)
+          .finally(() => digest.fill(0));
+      },
+      runMonitoringAutomation: (actor, action, value, token) => {
+        const request = captureMonitoringAutomationRequest(
+          actor,
+          action,
+          value,
+          token,
+        );
+        if (!request) return Promise.resolve({ state: "invalid" });
+        return scope
+          .run(() => runMonitoringAutomationUnderLease(lease.database, request))
           .catch(() => ({ state: "unavailable" }))
           .finally(() => request.token.fill(0));
       },

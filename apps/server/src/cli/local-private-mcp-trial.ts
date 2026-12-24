@@ -65,6 +65,7 @@ export async function startLocalPrivateMcpTrial(
   webOrigin: string,
   activeSources = false,
   systemRuntime?: Parameters<typeof createPrivateSystemHealth>[1],
+  monitoringAutomationAvailable?: () => boolean,
 ) {
   async function isKnownAccount(id: string) {
     if (id !== trial.accountId) return false;
@@ -106,6 +107,10 @@ export async function startLocalPrivateMcpTrial(
     activeSources ? inspection.store : undefined,
     undefined,
     activeSources ? inspection.store : undefined,
+    undefined,
+    monitoringAutomationAvailable && activeSources
+      ? { store: inspection.store, available: monitoringAutomationAvailable }
+      : undefined,
   );
   try {
     const readScope = async (id: string) =>
@@ -272,6 +277,9 @@ export async function startLocalPrivateMcpTrial(
             reconcileSeasonMonitoringPolicyReceipt:
               catalogue.readPage.reconcileSeasonMonitoringPolicyReceipt,
             inspectMovieMonitoring: catalogue.readPage.inspectMovieMonitoring,
+            ...(monitoringAutomationAvailable
+              ? { monitoringRule: catalogue.readPage.monitoringRule }
+              : {}),
             prepareEpisodeMode: catalogue.readPage.prepareEpisodeMode,
             executeEpisodeMode: catalogue.readPage.executeEpisodeMode,
             cancelEpisodeMode: catalogue.readPage.cancelEpisodeMode,
