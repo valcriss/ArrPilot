@@ -11,6 +11,7 @@ import {
   episodeMonitoringReadBinding,
   projectEpisodeMonitoringEvidence,
 } from "./sonarr-episode-monitoring-contract.js";
+import { projectSonarrEpisodeModeEvidence } from "./sonarr-episode-mode-plan.js";
 import {
   seriesAdditionIntent,
   bindSeriesAdditionEvidence,
@@ -2412,6 +2413,31 @@ export function createVerifiedSonarrSeriesRegistrationObservation(
 export function createVerifiedSonarrEpisodeMonitoringEvidenceReader(
   options: Options,
 ) {
+  return createVerifiedSonarrCompleteEvidenceReader(
+    options,
+    projectEpisodeMonitoringEvidence,
+    (value) => value.series,
+  );
+}
+
+/** Read-only mode review evidence including the original airing dates.
+ * Reuses the same exact pinned request path and admission checks.
+ */
+export function createVerifiedSonarrEpisodeModeEvidenceReader(
+  options: Options,
+) {
+  return createVerifiedSonarrCompleteEvidenceReader(
+    options,
+    projectSonarrEpisodeModeEvidence,
+    (value) => value.snapshot.series,
+  );
+}
+
+function createVerifiedSonarrCompleteEvidenceReader<T>(
+  options: Options,
+  project: (binding: unknown, series: unknown, episodes: unknown) => T | null,
+  identify: (value: T) => { id: number; tvdbId: number },
+) {
   return async (input: Input, permit: ReadAdmission, raw: unknown) => {
     const parsed = z
       .union([episodeMonitoringIntent, episodeMonitoringReadBinding])
@@ -2475,21 +2501,13 @@ export function createVerifiedSonarrEpisodeMonitoringEvidenceReader(
         !(await permit.canContinue())
       )
         return null;
-      const a = projectEpisodeMonitoringEvidence(
-          binding,
-          first.value,
-          episodes.value,
-        ),
-        b = projectEpisodeMonitoringEvidence(
-          binding,
-          last.value,
-          episodes.value,
-        );
+      const a = project(binding, first.value, episodes.value),
+        b = project(binding, last.value, episodes.value);
       if (
         !a ||
         !b ||
-        a.series.id !== intent.seriesId ||
-        a.series.tvdbId !== intent.tvdbId ||
+        identify(a).id !== intent.seriesId ||
+        identify(a).tvdbId !== intent.tvdbId ||
         JSON.stringify(a) !== JSON.stringify(b)
       )
         return null;
