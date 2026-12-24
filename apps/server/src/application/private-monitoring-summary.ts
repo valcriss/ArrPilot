@@ -8,6 +8,10 @@ import {
   type projectPrivateSonarrEpisodes,
 } from "./private-sonarr-episodes.js";
 import { classifyPrivateEpisodeAvailability } from "./private-sonarr-season-coverage.js";
+import {
+  isolatedReleaseTarget,
+  type IsolatedReleaseTarget,
+} from "./isolated-arr-release-projection.js";
 import type { projectPrivateCataloguePage } from "./local-mcp-private-catalogue-page.js";
 
 const source = z
@@ -26,6 +30,7 @@ export const privateMonitoringSummaryInput = z
     source,
     kind: z.enum(["sonarr", "radarr"]),
     seriesSamples: z.array(sampleIdentity).max(maxSeriesSamples).default([]),
+    recommendations: z.boolean().default(false),
   })
   .refine((q) =>
     q.kind === "radarr"
@@ -56,6 +61,7 @@ const episodeCoverage = z
     configured: flags,
     effective: flags,
     airedMissingUnmonitored: episodeCount,
+    futurePolicy: z.strictObject({ all: count, none: count, unknown: count }),
     scope: z.literal("selected-series-only"),
   })
   .refine(
@@ -69,6 +75,8 @@ const episodeCoverage = z
               ? "partial"
               : "observed") &&
       v.verified <= v.requested &&
+      v.futurePolicy.all + v.futurePolicy.none + v.futurePolicy.unknown ===
+        v.verified &&
       v.totalObserved ===
         v.configured.monitored +
           v.configured.unmonitored +
@@ -79,6 +87,46 @@ const episodeCoverage = z
       v.airedMissingUnmonitored <= v.effective.unmonitored,
   );
 
+const maxRecommendations = 20;
+const recommendation = z
+  .strictObject({
+    target: isolatedReleaseTarget,
+    reason: z.enum([
+      "film-file-missing-unmonitored",
+      "episode-aired-missing-unmonitored",
+      "parent-unmonitored",
+    ]),
+  })
+  .refine((r) =>
+    r.target.kind === "film"
+      ? r.reason === "film-file-missing-unmonitored"
+      : r.reason !== "film-file-missing-unmonitored",
+  );
+type Recommendation = z.infer<typeof recommendation>;
+const recommendationsOutput = z.union([
+  z.strictObject({
+    state: z.enum([
+      "not-requested",
+      "preferences-not-authorized",
+      "unavailable",
+    ]),
+  }),
+  z.strictObject({
+    state: z.literal("observed"),
+    candidates: z.array(recommendation).max(maxRecommendations),
+    coverage: z.literal("bounded-candidates-only"),
+    preferences: z.literal("checked"),
+    effect: z.literal("advisory-only"),
+    truncated: z.boolean(),
+  }),
+]);
+export type PrivateMonitoringRecommendations = z.infer<
+  typeof recommendationsOutput
+>;
+type RecommendationSelection = {
+  candidates: Recommendation[];
+  truncated: boolean;
+};
 export const privateMonitoringSummaryOutput = z.union([
   z.strictObject({
     state: z.literal("unavailable"),
@@ -94,6 +142,7 @@ export const privateMonitoringSummaryOutput = z.union([
     copies: observationCounts,
     scope: z.literal("verified-source-copies"),
     diskEvidence: z.literal("not-checked"),
+    recommendations: recommendationsOutput,
   }),
   z.strictObject({
     state: z.literal("observed"),
@@ -104,6 +153,7 @@ export const privateMonitoringSummaryOutput = z.union([
     scope: z.literal("verified-source-copies"),
     episodes: episodeCoverage,
     diskEvidence: z.literal("not-checked"),
+    recommendations: recommendationsOutput,
   }),
 ]);
 
@@ -116,6 +166,7 @@ export type PrivateMonitoringEpisodeSample = {
   tvdbId: number;
   beforeMonitored: boolean;
   afterMonitored: boolean;
+  monitorNewItems?: "all" | "none" | null;
   episodes: readonly Episode[];
 };
 
@@ -203,6 +254,9 @@ export function projectPrivateMonitoringSummary(
       unmonitored: rows.length - monitored,
     },
     scope: "verified-source-copies" as const,
+    recommendations: {
+      state: q.recommendations ? "unavailable" : "not-requested",
+    } as PrivateMonitoringRecommendations,
     diskEvidence: "not-checked" as const,
   };
   if (catalogue.kind === "radarr") return { ...base, kind: "radarr" };
@@ -213,6 +267,7 @@ export function projectPrivateMonitoringSummary(
     configured: { monitored: 0, unmonitored: 0, unknown: 0 },
     effective: { monitored: 0, unmonitored: 0, unknown: 0 },
     airedMissingUnmonitored: 0,
+    futurePolicy: { all: 0, none: 0, unknown: 0 },
     scope: "selected-series-only" as const,
   };
   for (const selected of q.seriesSamples) {
@@ -233,6 +288,7 @@ export function projectPrivateMonitoringSummary(
     )
       continue;
     episodes.verified++;
+    episodes.futurePolicy[sample.monitorNewItems ?? "unknown"]++;
     for (const ep of sample.episodes) {
       episodes.totalObserved++;
       const configured = flagsFor(ep.monitored);
@@ -265,4 +321,176 @@ export function projectPrivateMonitoringSummary(
               : "observed",
     },
   };
+}
+
+/** Candidate selection is bounded and deterministic; unidentified media and
+ * unverified samples cannot become recommendations. No title, path, search
+ * result or write intent is emitted. */
+export function collectPrivateMonitoringCandidates(
+  raw: unknown,
+  catalogue: Catalogue,
+  samples: readonly PrivateMonitoringEpisodeSample[],
+  observedAtMs: number,
+): RecommendationSelection | null {
+  const q = privateMonitoringSummaryInput.safeParse(raw);
+  const summary = projectPrivateMonitoringSummary(
+    raw,
+    catalogue,
+    samples,
+    observedAtMs,
+  );
+  if (
+    !q.success ||
+    !q.data.recommendations ||
+    summary?.state !== "observed" ||
+    (summary.kind === "sonarr" && summary.episodes.verified === 0)
+  )
+    return null;
+  const candidates: Recommendation[] = [];
+  let truncated = false;
+  const add = (target: unknown, reason: Recommendation["reason"]) => {
+    const checked = recommendation.safeParse({ target, reason });
+    if (!checked.success) return;
+    if (candidates.length >= maxRecommendations) {
+      truncated = true;
+      return;
+    }
+    candidates.push(checked.data);
+  };
+  if (catalogue.kind === "radarr") {
+    for (const row of [...catalogue.library.movies].sort(
+      (a, b) => a.id - b.id,
+    )) {
+      if (row.monitored === false && row.hasFile === false)
+        add(
+          { kind: "film", movieId: row.id, tmdbId: row.canonicalId },
+          "film-file-missing-unmonitored",
+        );
+    }
+  } else {
+    for (const selected of [...q.data.seriesSamples].sort(
+      (a, b) => a.seriesId - b.seriesId,
+    )) {
+      const row = catalogue.library.series.find(
+        (r) => r.id === selected.seriesId && r.canonicalId === selected.tvdbId,
+      );
+      const matches = samples.filter(
+        (r) => r.seriesId === selected.seriesId && r.tvdbId === selected.tvdbId,
+      );
+      const sample = matches[0];
+      if (
+        !row ||
+        matches.length !== 1 ||
+        !sample ||
+        sample.beforeMonitored !== row.monitored ||
+        sample.afterMonitored !== row.monitored ||
+        !validEpisodeSample(sample)
+      )
+        continue;
+      for (const ep of sample.episodes) {
+        if (
+          (row.monitored === false || ep.monitored === false) &&
+          classifyPrivateEpisodeAvailability(ep, observedAtMs) === "noFileAired"
+        )
+          add(
+            {
+              kind: "episode",
+              seriesId: row.id,
+              episodeId: ep.episodeId,
+              seasonNumber: ep.seasonNumber,
+              episodeNumber: ep.episodeNumber,
+            },
+            row.monitored === false
+              ? "parent-unmonitored"
+              : "episode-aired-missing-unmonitored",
+          );
+      }
+    }
+  }
+  // An ID appearing for multiple different episode positions is unsafe even
+  // if provided by a faulty internal caller.
+  const key = (t: IsolatedReleaseTarget) =>
+    t.kind === "film" ? "film:" + t.movieId : "episode:" + t.episodeId;
+  if (new Set(candidates.map((r) => key(r.target))).size !== candidates.length)
+    return null;
+  return { candidates, truncated };
+}
+
+/** The local preference store must return every exact candidate in order.
+ * Unknown, deferred and ignored candidates never appear as an advisory. */
+export function applyPrivateMonitoringPreferences(
+  selection: RecommendationSelection,
+  raw: unknown,
+): PrivateMonitoringRecommendations {
+  const prefs = z
+    .strictObject({
+      state: z.literal("page"),
+      entries: z
+        .array(
+          z.object({
+            target: isolatedReleaseTarget,
+            effectiveExclusion: z.enum(["none", "ignored", "deferred"]),
+          }),
+        )
+        .max(maxRecommendations),
+    })
+    .passthrough()
+    .safeParse(raw);
+  if (
+    !prefs.success ||
+    prefs.data.entries.length !== selection.candidates.length
+  )
+    return { state: "unavailable" };
+  for (const [i, p] of prefs.data.entries.entries()) {
+    if (
+      JSON.stringify(p.target) !==
+      JSON.stringify(selection.candidates[i]?.target)
+    )
+      return { state: "unavailable" };
+  }
+  return {
+    state: "observed",
+    candidates: selection.candidates.filter(
+      (_, i) => prefs.data.entries[i]?.effectiveExclusion === "none",
+    ),
+    coverage: "bounded-candidates-only",
+    preferences: "checked",
+    effect: "advisory-only",
+    truncated: selection.truncated,
+  };
+}
+
+export function matchesPrivateMonitoringSummary(
+  output: z.infer<typeof privateMonitoringSummaryOutput>,
+  raw: unknown,
+) {
+  const q = privateMonitoringSummaryInput.safeParse(raw);
+  if (
+    !q.success ||
+    output.source !== q.data.source ||
+    output.kind !== q.data.kind
+  )
+    return false;
+  if (output.state === "unavailable") return true;
+  if (
+    output.kind === "sonarr" &&
+    output.episodes.requested !== q.data.seriesSamples.length
+  )
+    return false;
+  if (!q.data.recommendations)
+    return output.recommendations.state === "not-requested";
+  if (output.recommendations.state === "not-requested") return false;
+  return (
+    output.recommendations.state !== "observed" ||
+    output.recommendations.candidates.every((r) =>
+      output.kind === "radarr"
+        ? r.target.kind === "film"
+        : r.target.kind === "episode" &&
+          q.data.seriesSamples.some(
+            (s) =>
+              s.seriesId ===
+              (r.target.kind === "episode" ? r.target.seriesId : 0),
+          ),
+    )
+  );
 }

@@ -1565,6 +1565,97 @@ export function createVerifiedPrivateSonarrEpisodeReader(options: Options) {
   };
 }
 
+/** Deliberate read-only exact sample. The parent resource is checked before
+ * and after the complete bounded episode list. No monitoring write grant is
+ * required; every GET uses the existing live read admission and source key. */
+export function createVerifiedPrivateSonarrMonitoringSampleReader(
+  options: Options,
+) {
+  const parent = z.object({
+    id: z.int().positive().max(2147483647),
+    tvdbId: z.int().positive().max(2147483647),
+    monitored: z.boolean(),
+    monitorNewItems: z.enum(["all", "none"]).nullable().catch(null),
+  });
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    seriesId: number,
+    tvdbId: number,
+  ) => {
+    if (
+      !permit ||
+      input.kind !== "Sonarr" ||
+      !isPrivateSonarrSeriesId(seriesId) ||
+      !isPrivateSonarrSeriesId(tvdbId)
+    )
+      return null;
+    const readParent = createVerifiedRead(
+      options,
+      `/api/v3/series/${seriesId}`,
+      (_kind, bytes) => {
+        const row = parent.safeParse(
+          JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+        );
+        return {
+          state: "parent" as const,
+          value:
+            row.success &&
+            row.data.id === seriesId &&
+            row.data.tvdbId === tvdbId
+              ? row.data
+              : null,
+        };
+      },
+      maxArrStatusBytes,
+    );
+    const first = await readParent(input, permit);
+    if (
+      first.state !== "parent" ||
+      !first.value ||
+      !(await permit.canContinue())
+    )
+      return null;
+    const episodeRead = createVerifiedRead(
+      options,
+      `/api/v3/episode?seriesId=${seriesId}`,
+      (_kind, bytes) => ({
+        state: "summary-episodes" as const,
+        value: projectPrivateSonarrEpisodes(
+          seriesId,
+          JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+          false,
+          true,
+        ),
+      }),
+      maxPrivateSonarrEpisodeBytes,
+    );
+    const episodes = await episodeRead(input, permit);
+    if (
+      episodes.state !== "summary-episodes" ||
+      !episodes.value ||
+      !(await permit.canContinue())
+    )
+      return null;
+    const last = await readParent(input, permit);
+    if (
+      last.state !== "parent" ||
+      !last.value ||
+      JSON.stringify(first.value) !== JSON.stringify(last.value) ||
+      !(await permit.canContinue())
+    )
+      return null;
+    return {
+      seriesId,
+      tvdbId,
+      beforeMonitored: first.value.monitored,
+      afterMonitored: last.value.monitored,
+      monitorNewItems: first.value.monitorNewItems,
+      episodes: episodes.value,
+    };
+  };
+}
+
 /** One bounded calendar read, not one episode lookup per catalogue entry. */
 export function createVerifiedPrivateSonarrCalendarReader(options: Options) {
   return async (input: Input, permit: ReadAdmission, requested: unknown) => {

@@ -1,3 +1,8 @@
+import {
+  privateMonitoringSummaryInput,
+  privateMonitoringSummaryOutput,
+  matchesPrivateMonitoringSummary,
+} from "./private-monitoring-summary.js";
 import { createActiveMonitoringRuleReview } from "./active-monitoring-rule-review.js";
 import {
   monitoringRuleWebInput,
@@ -606,6 +611,12 @@ export const activeArrReviewInput = z
     z.strictObject({
       action: z.literal("review"),
       draftId,
+      review: z.literal("monitoring-summary"),
+      query: privateMonitoringSummaryInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
       review: z.literal("radarr-page"),
       query: privateWebRadarrPageInput,
     }),
@@ -1031,6 +1042,19 @@ export function createActiveArrConnections(
         return out.success &&
           out.data.source === input.draftId &&
           out.data.tmdbId === input.query.tmdbId
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "monitoring-summary": {
+        const out = privateMonitoringSummaryOutput.safeParse(
+          await activeReader.inspectMonitoringSummary(
+            actor,
+            input.query,
+            scoped,
+          ),
+        );
+        return out.success &&
+          matchesPrivateMonitoringSummary(out.data, input.query)
           ? { state: "review" as const, result: out.data }
           : denied;
       }

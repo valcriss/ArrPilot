@@ -173,3 +173,156 @@ describe("private monitoring summary, exact source and bounded observed episode 
     ).toBeNull();
   });
 });
+
+it("filters bounded exact advisory candidates with all ordered preference rows, not partial or crossed replies", async () => {
+  const {
+    collectPrivateMonitoringCandidates,
+    applyPrivateMonitoringPreferences,
+    matchesPrivateMonitoringSummary,
+  } = await import("./private-monitoring-summary.js");
+  const input = { source, kind: "radarr", recommendations: true };
+  const rows = Array.from({ length: 22 }, (_, i) => ({
+    id: i + 1,
+    canonicalId: 100 + i,
+    title: "Fixture",
+    year: 2025,
+    monitored: false,
+    hasFile: false,
+  }));
+  const catalogue = { kind: "radarr" as const, library: { movies: rows } };
+  const selected = collectPrivateMonitoringCandidates(
+    input,
+    catalogue,
+    [],
+    now,
+  )!;
+  expect(selected.candidates).toHaveLength(20);
+  expect(selected.truncated).toBe(true);
+  const prefs = selected.candidates.map((c, i) => ({
+    target: c.target,
+    effectiveExclusion: i === 0 ? "ignored" : i === 1 ? "deferred" : "none",
+  }));
+  expect(
+    applyPrivateMonitoringPreferences(selected, {
+      state: "page",
+      entries: prefs.slice(1),
+    }),
+  ).toEqual({ state: "unavailable" });
+  expect(
+    applyPrivateMonitoringPreferences(selected, {
+      state: "page",
+      entries: [...prefs].reverse(),
+    }),
+  ).toEqual({ state: "unavailable" });
+  const result = applyPrivateMonitoringPreferences(selected, {
+    state: "page",
+    entries: prefs,
+  });
+  expect(result).toMatchObject({
+    state: "observed",
+    candidates: selected.candidates.slice(2),
+    truncated: true,
+    effect: "advisory-only",
+  });
+  const output = {
+    ...projectPrivateMonitoringSummary(input, catalogue, [], now),
+    recommendations: result,
+  };
+  const parsed = privateMonitoringSummaryOutput.safeParse(output);
+  expect(parsed.success).toBe(true);
+  if (parsed.success) {
+    expect(matchesPrivateMonitoringSummary(parsed.data, input)).toBe(true);
+    expect(
+      matchesPrivateMonitoringSummary(parsed.data, {
+        ...input,
+        recommendations: false,
+      }),
+    ).toBe(false);
+  }
+});
+
+it("never suggests undated, future, monitored, duplicate or unidentifiable episode candidates", async () => {
+  const { collectPrivateMonitoringCandidates } =
+    await import("./private-monitoring-summary.js");
+  const input = {
+    source,
+    kind: "sonarr",
+    recommendations: true,
+    seriesSamples: [{ seriesId: 1, tvdbId: 20 }],
+  };
+  const catalogue = {
+    kind: "sonarr" as const,
+    library: {
+      series: [
+        { id: 1, title: "A", year: 2026, monitored: true, canonicalId: 20 },
+      ],
+    },
+  };
+  const ep = {
+    episodeId: 10,
+    seasonNumber: 1,
+    episodeNumber: 1,
+    title: null,
+    monitored: false,
+    hasFile: false,
+    airDateUtc: "2026-12-01T00:00:00Z",
+    airDate: null,
+  };
+  const sample = {
+    seriesId: 1,
+    tvdbId: 20,
+    beforeMonitored: true,
+    afterMonitored: true,
+    monitorNewItems: "none" as const,
+    episodes: [
+      ep,
+      { ...ep, episodeId: 11, episodeNumber: 2, airDateUtc: null },
+      {
+        ...ep,
+        episodeId: 12,
+        episodeNumber: 3,
+        airDateUtc: "2027-01-01T00:00:00Z",
+      },
+      { ...ep, episodeId: 13, episodeNumber: 4, monitored: true },
+      {
+        seasonNumber: 1,
+        episodeNumber: 5,
+        title: null,
+        monitored: false,
+        hasFile: false,
+        airDateUtc: ep.airDateUtc,
+        airDate: null,
+      },
+    ],
+  };
+  expect(
+    projectPrivateMonitoringSummary(input, catalogue, [sample], now),
+  ).toMatchObject({
+    episodes: { futurePolicy: { none: 1, all: 0, unknown: 0 } },
+  });
+  expect(
+    collectPrivateMonitoringCandidates(input, catalogue, [sample], now),
+  ).toEqual({
+    candidates: [
+      {
+        target: {
+          kind: "episode",
+          seriesId: 1,
+          episodeId: 10,
+          seasonNumber: 1,
+          episodeNumber: 1,
+        },
+        reason: "episode-aired-missing-unmonitored",
+      },
+    ],
+    truncated: false,
+  });
+  expect(
+    collectPrivateMonitoringCandidates(
+      input,
+      catalogue,
+      [{ ...sample, episodes: [ep, { ...ep, episodeNumber: 2 }] }],
+      now,
+    ),
+  ).toBeNull();
+});
