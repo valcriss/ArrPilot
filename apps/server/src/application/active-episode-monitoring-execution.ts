@@ -6,6 +6,7 @@ import type { parsePrivateArrApproval } from "../infrastructure/private-arr-appr
 import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
 import {
   createVerifiedSonarrEpisodeMonitoringEvidenceReader,
+  createVerifiedSonarrEpisodeModeEvidenceReader,
   type VerifiedArrConnect,
 } from "./verified-arr-status.js";
 import { createVerifiedSonarrEpisodeMonitoringTransport } from "./verified-sonarr-episode-monitoring.js";
@@ -16,6 +17,10 @@ import {
   type EpisodeMonitoringIntent,
   type EpisodeMonitoringEvidence,
 } from "./sonarr-episode-monitoring-contract.js";
+import {
+  sonarrEpisodeMode,
+  prepareSonarrEpisodeModePlan,
+} from "./sonarr-episode-mode-plan.js";
 import { createEpisodeMonitoringCoordinator } from "./episode-monitoring-coordinator.js";
 const source = z
     .string()
@@ -50,6 +55,11 @@ export const episodeMonitoringPrepareQuery = z
   .refine(
     (v) => v.includeSpecials === v.positions.some((x) => x.seasonNumber === 0),
   );
+const episodeModeReviewQuery = episodeMonitoringInspectQuery.extend({
+  strategy: z.enum(["additive", "replacement"]),
+  includeSpecials: z.boolean(),
+  mode: sonarrEpisodeMode,
+});
 export const episodeMonitoringConfirmQuery = z.strictObject({
   source,
   proof: z.uuidv4(),
@@ -161,6 +171,11 @@ export function createActiveEpisodeMonitoringExecution(
       ) => ReturnType<
         ReturnType<typeof createVerifiedSonarrEpisodeMonitoringEvidenceReader>
       >;
+      readModeEvidence: (
+        binding: unknown,
+      ) => ReturnType<
+        ReturnType<typeof createVerifiedSonarrEpisodeModeEvidenceReader>
+      >;
       send: (
         intent: EpisodeMonitoringIntent,
         evidence: unknown,
@@ -263,12 +278,36 @@ export function createActiveEpisodeMonitoringExecution(
           },
           intent,
         );
+      const modeRead = createVerifiedSonarrEpisodeModeEvidenceReader({
+        admit: approval.admit,
+        connect,
+        readKey,
+      });
+      const readModeEvidence = (exact: unknown) =>
+        modeRead(
+          native,
+          {
+            signal: AbortSignal.any([
+              cap.permission.signal,
+              AbortSignal.timeout(25000),
+            ]),
+            canContinue,
+          },
+          exact,
+        );
       const send = createVerifiedSonarrEpisodeMonitoringTransport({
         admit: approval.admit,
         readKey,
         ...(monitorConnect ? { connect: monitorConnect } : {}),
       })(native, { signal: cap.permission.signal, canContinue });
-      return await work({ binding, canContinue, readEvidence, send, token });
+      return await work({
+        binding,
+        canContinue,
+        readEvidence,
+        readModeEvidence,
+        send,
+        token,
+      });
     } catch {
       return denied;
     } finally {
@@ -312,6 +351,80 @@ export function createActiveEpisodeMonitoringExecution(
       },
     );
   }
+  // Internal review-only foundation. No route or tool exposes this method yet.
+  // The execution half must use a durable decision fence during every
+  // reservation/admission. A reviewed snapshot alone is not write authority.
+  async function reviewModeInternal(
+    cap: EpisodeMonitoringCapability,
+    raw: unknown,
+  ) {
+    const q = episodeModeReviewQuery.safeParse(raw);
+    if (!q.success) return denied;
+    return withLive(
+      cap,
+      q.data.source,
+      async ({ binding, canContinue, readModeEvidence, token }) => {
+        const { source, seriesId, tvdbId, strategy, mode, includeSpecials } =
+          q.data;
+        const exact = {
+          source,
+          seriesId,
+          tvdbId,
+          activationId: binding.activationId,
+          writeEpoch: binding.writeEpoch,
+          revision: binding.revision,
+        };
+        const readFence = () =>
+          store.runArrEpisodeMonitoringLedger(
+            cap.actor,
+            "mode-fence",
+            exact,
+            token,
+          );
+        if (!(await canContinue())) return denied;
+        const before = await readFence();
+        if (before.state !== "mode-fence") return denied;
+        const evidence = await readModeEvidence(exact);
+        const after = await readFence();
+        if (
+          !evidence ||
+          after.state !== "mode-fence" ||
+          after.digest !== before.digest ||
+          !(await canContinue())
+        )
+          return denied;
+        const draft = {
+          ...exact,
+          operationId: randomUUID(),
+          channel: cap.channel,
+          strategy,
+          includeSpecials,
+          mode,
+          asOfMs: Date.now(),
+          decisionFence: before.digest,
+          planDigest: "0".repeat(64),
+        };
+        const plan = prepareSonarrEpisodeModePlan(draft, evidence);
+        // Do not return native identifiers, exact hashes or a dispatch proof to
+        // any external caller; only internal orchestration may retain these.
+        if (plan.state !== "ready" && plan.state !== "already-configured") {
+          return plan.state === "series-disabled" ||
+            plan.state === "too-many-changes"
+            ? { state: plan.state, summary: plan.summary }
+            : denied;
+        }
+        return {
+          state: "internal-mode-preview" as const,
+          exactIntent: { ...draft, planDigest: plan.planDigest },
+          exactEvidence: evidence,
+          plan,
+          // Explicitly non-submittable until durable guards have been wired.
+          dispatchAllowed: false as const,
+        };
+      },
+    );
+  }
+
   async function rememberReview(
     cap: EpisodeMonitoringCapability,
     exact: {
@@ -829,6 +942,7 @@ export function createActiveEpisodeMonitoringExecution(
   }
   return {
     inspect,
+    reviewModeInternal,
     prepare: (cap: EpisodeMonitoringCapability, raw: unknown) =>
       prepare(cap, raw),
     prepareBatchChild: (

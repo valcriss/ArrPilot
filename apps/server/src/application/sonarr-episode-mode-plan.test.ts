@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
   confirmSonarrEpisodeModePlan,
+  matchesEpisodeModeStepEvidence,
   parseSonarrEpisodeModeEvidence,
   prepareSonarrEpisodeModePlan,
   projectSonarrEpisodeModeEvidence,
@@ -96,6 +97,7 @@ const intent = {
   includeSpecials: false,
   asOfMs: Date.parse("2026-12-24T00:00:00Z"),
   mode: { kind: "existing-file" },
+  decisionFence: "e".repeat(64),
   planDigest: "0".repeat(64),
 };
 const run = (
@@ -130,6 +132,18 @@ test("explicit replacement produces ordered exact removal then addition, never i
   });
   if (r.state !== "ready") throw Error("review");
   expect(r.steps[0]!.afterDigest).toBe(r.steps[1]!.beforeDigest);
+  expect(r.steps[0]!.afterModeDigest).toBe(r.steps[1]!.beforeModeDigest);
+  expect(
+    matchesEpisodeModeStepEvidence(r.steps[0]!.beforeModeDigest, evidence),
+  ).toBe(true);
+  expect(
+    matchesEpisodeModeStepEvidence(r.steps[0]!.beforeModeDigest, {
+      ...evidence,
+      airDates: evidence.airDates.map((d, i) =>
+        i === 1 ? { ...d, airDateMs: d.airDateMs! + 1 } : d,
+      ),
+    }),
+  ).toBe(false);
   expect(r.steps[0]!.beforeDigest).toBe(r.initialObservationDigest);
   expect(r.steps[1]!.afterDigest).toBe(r.expectedFinalDigest);
   expect(JSON.stringify(r)).not.toContain("/fixture/private");
@@ -140,6 +154,12 @@ test("explicit replacement produces ordered exact removal then addition, never i
     ),
   ).toEqual(r);
   expect(confirmSonarrEpisodeModePlan(intent, evidence)).toBeNull();
+  expect(
+    confirmSonarrEpisodeModePlan(
+      { ...intent, planDigest: r.planDigest, decisionFence: "f".repeat(64) },
+      evidence,
+    ),
+  ).toBeNull();
   const additive = run({ kind: "existing-file" }, { strategy: "additive" });
   expect(additive).toMatchObject({
     state: "ready",

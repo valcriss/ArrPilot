@@ -39,7 +39,8 @@ function fixture() {
     rev = revision,
     now = 1000,
     state: EpisodeMonitoringReceipt["state"] = "reserved",
-    lost = false;
+    lost = false,
+    fence = "e".repeat(64);
   let plan:
     | {
         intent: EpisodeMonitoringIntent;
@@ -113,6 +114,10 @@ function fixture() {
   });
   const run = vi.fn<Store["runArrEpisodeMonitoringLedger"]>(
     async (_actor, action, value) => {
+      if (action === "mode-fence")
+        return enabled
+          ? { state: "mode-fence", digest: fence }
+          : { state: "denied" };
       if (action === "access")
         return {
           state: "access",
@@ -276,6 +281,9 @@ function fixture() {
     },
     qualify: () => {
       qualified = true;
+    },
+    setFence: (v: string) => {
+      fence = v;
     },
     setRevision: (r: string) => {
       rev = r;
@@ -654,4 +662,55 @@ test("deterministic group child cannot be executed as singleton or inverse and r
     state: "not-submitted",
   });
   expect(f.dispatch).toHaveBeenCalledOnce();
+});
+
+test("internal mode review requires live exact grant, fences same-native observation, and may not dispatch", async () => {
+  const f = fixture();
+  const q = {
+    source,
+    seriesId: 81,
+    tvdbId: 420,
+    strategy: "replacement",
+    includeSpecials: false,
+    mode: { kind: "all" },
+  };
+  expect(await f.service.reviewModeInternal(f.cap, q)).toEqual({
+    state: "not-submitted",
+  });
+  f.qualify();
+  expect(await f.service.reviewModeInternal(f.cap, q)).toEqual({
+    state: "not-submitted",
+  });
+  f.enable();
+  const result = await f.service.reviewModeInternal(f.cap, q);
+  expect(result).toMatchObject({
+    state: "internal-mode-preview",
+    dispatchAllowed: false,
+    plan: {
+      state: "ready",
+      summary: { additions: 1, removals: 0, untouchedSpecials: 1 },
+    },
+  });
+  if (result.state !== "internal-mode-preview") throw Error("expected preview");
+  expect(
+    await f.service.execute(f.cap, {
+      source,
+      proof: result.exactIntent.operationId,
+    }),
+  ).toEqual({ state: "not-submitted" });
+  const calls = f.run.mock.calls.filter(([, a]) => a === "mode-fence");
+  expect(calls).toHaveLength(2);
+  f.run
+    .mockImplementationOnce(async () => ({
+      state: "mode-fence",
+      digest: "e".repeat(64),
+    }))
+    .mockImplementationOnce(async () => ({
+      state: "mode-fence",
+      digest: "c".repeat(64),
+    }));
+  expect(await f.service.reviewModeInternal(f.cap, q)).toEqual({
+    state: "not-submitted",
+  });
+  expect(f.dispatch).not.toHaveBeenCalled();
 });

@@ -49,6 +49,7 @@ export const sonarrEpisodeModeIntent = episodeMonitoringReadBinding.extend({
   includeSpecials: z.boolean(),
   asOfMs: z.int().positive(),
   mode: sonarrEpisodeMode,
+  decisionFence: digest,
   planDigest: digest,
 });
 const airDate = z.strictObject({
@@ -278,6 +279,11 @@ export function prepareSonarrEpisodeModePlan(
               targets: removals.map(target),
               beforeDigest: hash(s),
               afterDigest: hash(intermediate),
+              beforeModeDigest: hash(e),
+              afterModeDigest: hash({
+                snapshot: intermediate,
+                airDates: e.airDates,
+              }),
             },
           ]
         : []),
@@ -288,6 +294,11 @@ export function prepareSonarrEpisodeModePlan(
               targets: additions.map(target),
               beforeDigest: hash(intermediate),
               afterDigest: hash(after),
+              beforeModeDigest: hash({
+                snapshot: intermediate,
+                airDates: e.airDates,
+              }),
+              afterModeDigest: hash({ snapshot: after, airDates: e.airDates }),
             },
           ]
         : []),
@@ -313,4 +324,16 @@ export function confirmSonarrEpisodeModePlan(
   if (!i.success) return null;
   const p = prepareSonarrEpisodeModePlan(i.data, rawEvidence);
   return p.state === "ready" && p.planDigest === i.data.planDigest ? p : null;
+}
+
+/** Require exact dates, full identities, file and monitoring flags before
+ * and after every child. A matching native receipt alone is not enough to
+ * permit the next child; its evidence includes no airing-date fields. */
+export function matchesEpisodeModeStepEvidence(
+  expectedModeDigest: unknown,
+  raw: unknown,
+) {
+  const d = digest.safeParse(expectedModeDigest),
+    e = parseSonarrEpisodeModeEvidence(raw);
+  return d.success && e !== null && d.data === hash(e);
 }

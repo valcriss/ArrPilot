@@ -859,3 +859,33 @@ test("S00 season policy is independently captured, and cross-capability reservat
   );
   assert.equal(f.call("reserve", inverse(g, p)).state, "denied");
 });
+
+test("mode read fence rejects unresolved policy from another actor and detects a refused policy decision with unchanged flags", async (t) => {
+  const f = await fixture(t),
+    g = f.grant(),
+    e = episodeGrant(f);
+  const p = plan(g, 401);
+  const query = {
+    source,
+    activationId: e.activationId,
+    writeEpoch: e.writeEpoch,
+    revision: e.revision,
+    seriesId: p.intent.seriesId,
+    tvdbId: p.intent.tvdbId,
+  };
+  const get = () => episode(f, "mode-fence", query, other, otherToken);
+  const initial = get();
+  assert.equal(initial.state, "mode-fence");
+  assert.equal(f.call("reserve", p).state, "reserved");
+  assert.equal(get().state, "denied");
+  const c = f.call("claim", p);
+  assert.equal(c.state, "claimed");
+  assert.equal(
+    f.call("settle", { plan: p, claimId: c.claimId, outcome: "refused" })
+      .receipt.state,
+    "refused",
+  );
+  const next = get();
+  assert.equal(next.state, "mode-fence");
+  assert.notEqual(next.digest, initial.digest);
+});

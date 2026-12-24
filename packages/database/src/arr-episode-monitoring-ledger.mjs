@@ -141,6 +141,99 @@ function parsePlan(v) {
     ...(undo ? { undo } : {}),
   });
 }
+// A mode intentionally changes one series in at most two separate native
+// commands. A later *decision*, even if refused without changing flags,
+// invalidates a reviewed plan. Include all actors and all three monitoring
+// ledgers; no timestamp ordering assumption and no actor IDs leave this seam.
+function parseModeFenceQuery(v) {
+  return strict(v, [
+    "source",
+    "activationId",
+    "writeEpoch",
+    "revision",
+    "seriesId",
+    "tvdbId",
+  ]) &&
+    source(v.source) &&
+    uuid(v.activationId) &&
+    uuid(v.writeEpoch) &&
+    correctDigest(v.revision) &&
+    number(v.seriesId) &&
+    number(v.tvdbId)
+    ? Object.freeze({ ...v })
+    : null;
+}
+function modeDecisionFence(
+  db,
+  i,
+  { priorOperationId = null, currentOperationId = null } = {},
+) {
+  const digest = createHash("sha256").update(
+    JSON.stringify([
+      "sonarr-mode-decision-fence-v1",
+      i.source,
+      i.seriesId,
+      i.tvdbId,
+    ]),
+  );
+  const rows = db
+    .prepare(
+      `
+    SELECT 'episode' AS ledger,id,state FROM arr_episode_monitoring_intents
+      WHERE instance_id=? AND (tvdb_id=? OR series_id=?) AND (? IS NULL OR id<>?) AND (? IS NULL OR id<>?)
+    UNION ALL
+    SELECT 'series',id,state FROM arr_series_policy_intents
+      WHERE instance_id=? AND (tvdb_id=? OR series_id=?)
+    UNION ALL
+    SELECT 'season',id,state FROM arr_season_policy_intents
+      WHERE instance_id=? AND (tvdb_id=? OR series_id=?)
+    ORDER BY ledger,id
+    LIMIT 10001`,
+    )
+    .iterate(
+      i.source,
+      i.tvdbId,
+      i.seriesId,
+      priorOperationId,
+      priorOperationId,
+      currentOperationId,
+      currentOperationId,
+      i.source,
+      i.tvdbId,
+      i.seriesId,
+      i.source,
+      i.tvdbId,
+      i.seriesId,
+    );
+  let count = 0;
+  for (const row of rows) {
+    // Refuse to prepare on unresolved state, or an oversized audit history;
+    // a truncated digest would make a later decision invisible.
+    if (
+      ++count > 10000 ||
+      ["reserved", "dispatching", "reported", "outcome-unknown"].includes(
+        row.state,
+      )
+    )
+      return null;
+    digest.update(JSON.stringify([row.ledger, row.id, row.state]));
+  }
+  return digest.digest("hex");
+}
+export function readEpisodeModeDecisionFenceUnderLease(
+  file,
+  actor,
+  token,
+  raw,
+) {
+  const i = parseModeFenceQuery(raw);
+  if (!i || !actorId(actor) || !session(token)) return denied;
+  return read(file, (db) => {
+    if (!current(db, actor, token, i, Date.now())) return denied;
+    const digest = modeDecisionFence(db, i);
+    return digest === null ? denied : { state: "mode-fence", digest };
+  });
+}
 function parseHistory(v) {
   if (
     !strict(v, ["source", "limit", "before"]) ||
@@ -959,6 +1052,10 @@ export function captureEpisodeMonitoringRequest(actor, action, raw, token) {
       };
       break;
     }
+    case "mode-fence":
+      value = parseModeFenceQuery(raw);
+      if (!value) return null;
+      break;
     case "history":
       value = parseHistory(raw);
       if (!value) return null;
@@ -1003,6 +1100,8 @@ export function runEpisodeMonitoringLedgerUnderLease(
   switch (action) {
     case "access":
       return readEpisodeMonitoringAccessUnderLease(file, actor, token, value);
+    case "mode-fence":
+      return readEpisodeModeDecisionFenceUnderLease(file, actor, token, value);
     case "grant":
       return approveEpisodeMonitoringGrantUnderLease(
         file,

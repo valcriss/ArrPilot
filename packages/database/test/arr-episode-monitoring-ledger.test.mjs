@@ -734,3 +734,64 @@ test("undo admission fails after the 30 day window, and does not reinterpret an 
     Date.now = real;
   }
 });
+
+test("mode read fence is exact, owner-authorized and invalidated by later refused decisions across actors and identities", async (t) => {
+  const f = await fixture(t),
+    g = f.grant(),
+    otherG = f.grant(other, otherToken);
+  const base = {
+    source,
+    activationId: g.activationId,
+    writeEpoch: g.writeEpoch,
+    revision: g.revision,
+    seriesId: 420,
+    tvdbId: 420,
+  };
+  const get = () => f.call("mode-fence", base);
+  const initial = get();
+  assert.equal(initial.state, "mode-fence");
+  assert.match(initial.digest, /^[0-9a-f]{64}$/u);
+  assert.deepEqual(get(), initial);
+  assert.equal(
+    f.call("mode-fence", { ...base, writeEpoch: otherG.writeEpoch }).state,
+    "denied",
+  );
+  assert.equal(f.call("mode-fence", { ...base, seriesId: 0 }).state, "invalid");
+  const unrelated = plan(otherG, 302, 500);
+  assert.equal(
+    f.call("reserve", unrelated, other, otherToken).state,
+    "reserved",
+  );
+  assert.deepEqual(get(), initial);
+  const otherDecision = plan(otherG, 303, 420);
+  otherDecision.intent.seriesId = 421; // TVDB identity catches native ID drift.
+  assert.equal(
+    f.call("reserve", otherDecision, other, otherToken).state,
+    "reserved",
+  );
+  assert.equal(get().state, "denied");
+  const claim = f.call("claim", otherDecision, other, otherToken);
+  assert.equal(claim.state, "claimed");
+  assert.equal(
+    f.call(
+      "settle",
+      { plan: otherDecision, claimId: claim.claimId, outcome: "refused" },
+      other,
+      otherToken,
+    ).state,
+    "recorded",
+  );
+  const changed = get();
+  assert.equal(changed.state, "mode-fence");
+  assert.notEqual(changed.digest, initial.digest);
+  assert.equal(
+    f.call("revoke", {
+      source,
+      activationId: g.activationId,
+      revision: g.revision,
+      expectedEpoch: g.writeEpoch,
+    }).state,
+    "revoked",
+  );
+  assert.equal(get().state, "denied");
+});
