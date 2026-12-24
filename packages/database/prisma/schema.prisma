@@ -160,6 +160,7 @@ model ArrInstanceGrant {
   instance   ArrInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
   targetedSearchGrant ArrTargetedSearchGrant?
+  releaseGrabGrant ArrReleaseGrabGrant?
   movieAdditionGrant ArrMovieAdditionGrant?
   seriesAdditionGrant ArrSeriesAdditionGrant?
   episodeMonitoringGrant ArrEpisodeMonitoringGrant?
@@ -194,6 +195,7 @@ model ArrInstanceConnection {
   instance       ArrInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
   targetedSearchGrants ArrTargetedSearchGrant[]
+  releaseGrabGrants ArrReleaseGrabGrant[]
   movieAdditionGrants ArrMovieAdditionGrant[]
   seriesAdditionGrants ArrSeriesAdditionGrant[]
   episodeMonitoringGrants ArrEpisodeMonitoringGrant[]
@@ -216,6 +218,20 @@ model ArrTargetedSearchGrant {
   @@id([userId,instanceId])
   @@index([instanceId])
   @@map("arr_targeted_search_grants")
+}
+
+model ArrReleaseGrabGrant {
+  userId String @map("user_id")
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  approvedAtMs BigInt @map("approved_at_ms")
+  grant ArrInstanceGrant @relation(fields:[userId,instanceId],references:[userId,instanceId],onDelete:Cascade,onUpdate:Restrict)
+  connection ArrInstanceConnection @relation(fields:[instanceId],references:[instanceId],onDelete:Cascade,onUpdate:Restrict)
+
+  @@id([userId,instanceId])
+  @@index([instanceId])
+  @@map("arr_release_grab_grants")
 }
 
 model ArrPersonalMediaPreference {
@@ -331,6 +347,7 @@ model ArrCommandIntent {
   nativeCommandId      Int?              @map("native_command_id")
   sourceActivationId   String?           @map("source_activation_id")
   targetedWriteEpoch   String?           @map("targeted_write_epoch")
+  releaseGrabWriteEpoch String? @map("release_grab_write_epoch")
   reconciledStatus     String?           @map("reconciled_status")
   reconciledQueuedAtMs BigInt?           @map("reconciled_queued_at_ms")
   reconciledObservedAtMs BigInt?         @map("reconciled_observed_at_ms")

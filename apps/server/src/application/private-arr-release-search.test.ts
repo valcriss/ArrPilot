@@ -914,3 +914,222 @@ test("preparation reference never outlives the original observation and a restar
   now = 15 * 60_000;
   expect(pages.readConfirmation(confirm, "a", "scope", "r")).toBeNull();
 });
+
+test("dormant native grab qualification is distinct from read-only receipt, fresh exact and one-shot under exclusive source gate", async () => {
+  const { acquirePrivateReleaseGrab } =
+    await import("./private-arr-release-search.js");
+  const { consumeTransientNativeReleaseGrab } =
+    await import("./private-release-grab-material.js");
+  let monotonic = 0;
+  const pages = createPrivateReleasePages(() => monotonic);
+  const raw = { ...release, indexerId: 7 };
+  const initial = pages.save(
+    input,
+    "owner",
+    "grant",
+    "revision",
+    film,
+    projectPrivateReleaseObservation(film, [raw])!,
+  );
+  if (initial.status !== "observed") throw Error("initial");
+  const prepare = privateReleaseSearchInput.parse({
+    ...input,
+    sessionId: initial.sessionId,
+    prepareRank: 1,
+  });
+  const prior = pages.readPreparation(prepare, "owner", "grant", "revision");
+  if (prior?.status !== "ready") throw Error("prior");
+  const reviewed = pages.completePreparation(
+    prepare,
+    "owner",
+    "grant",
+    "revision",
+    prior.candidate,
+    projectPrivateReleaseObservation(film, [raw])!,
+  );
+  if (
+    reviewed.status !== "observed" ||
+    reviewed.preparation?.status !== "revalidated"
+  )
+    throw Error("review");
+  const confirm = privateReleaseSearchInput.parse({
+    ...input,
+    sessionId: initial.sessionId,
+    confirmPreparationRef: reviewed.preparation.preparationRef,
+  });
+  const selected = pages.readConfirmation(
+    confirm,
+    "owner",
+    "grant",
+    "revision",
+  )!;
+  const emptyDuplicate = (time: number) => ({
+    scope: "first-queue-and-history-pages",
+    nativeFilter: "movie",
+    queue: {
+      state: "observed",
+      observedAt: new Date(time).toISOString(),
+      examined: 0,
+      totalRecords: 0,
+      more: false,
+      matches: [],
+    },
+    history: {
+      state: "observed",
+      observedAt: new Date(time).toISOString(),
+      examined: 0,
+      totalRecords: 0,
+      more: false,
+      matches: [],
+    },
+    result: "not-proven",
+  });
+  selected.prepared.running = true;
+  const receipt = pages.completeConfirmation(
+    confirm,
+    "owner",
+    "grant",
+    "revision",
+    selected.prepared,
+    emptyDuplicate(Date.now()),
+  );
+  selected.prepared.running = false;
+  expect(receipt).toMatchObject({
+    confirmation: {
+      execution: "not-authorized",
+      command: "not-sent",
+      status: "selection-recorded",
+    },
+  });
+  const search = acquirePrivateReleaseSearch("other", source)!;
+  expect(acquirePrivateReleaseGrab("owner", source)).toBeNull();
+  search();
+  const lock = acquirePrivateReleaseGrab("owner", source)!;
+  try {
+    expect(acquirePrivateReleaseSearch("other", source)).toBeNull();
+    expect(acquirePrivateReleaseGrab("other", source)).toBeNull();
+    const freshAt = Date.now();
+    const material = {
+      confirmedByUser: true,
+      lease: lock.lease,
+      freshRaw: [raw],
+      freshObservedAt: freshAt,
+      duplicate: emptyDuplicate(freshAt),
+    };
+    let calls = 0;
+    const execute = async () => {
+      calls++;
+      return "accepted";
+    };
+    for (const invalid of [
+      { ...material, confirmedByUser: false },
+      { ...material, lease: { ...lock.lease } },
+      { ...material, freshRaw: [{ ...raw, guid: "changed" }] },
+      { ...material, freshRaw: [{ ...raw, rejected: true }] },
+      { ...material, freshRaw: [raw, raw] },
+      { ...material, freshRaw: [{ ...raw, size: 2048 }] },
+      { ...material, freshObservedAt: freshAt - 31000 },
+      {
+        ...material,
+        duplicate: {
+          ...emptyDuplicate(freshAt),
+          queue: { state: "unavailable" },
+        },
+      },
+      {
+        ...material,
+        duplicate: {
+          ...emptyDuplicate(freshAt),
+          history: {
+            ...emptyDuplicate(freshAt).history,
+            examined: 1,
+            totalRecords: 1,
+          },
+        },
+      },
+    ])
+      expect(
+        await pages.withFreshNativeGrab(
+          confirm,
+          "owner",
+          "grant",
+          "revision",
+          invalid,
+          execute,
+        ),
+      ).toEqual({ state: "not-qualified" });
+    expect(
+      await pages.withFreshNativeGrab(
+        confirm,
+        "other",
+        "grant",
+        "revision",
+        material,
+        execute,
+      ),
+    ).toEqual({ state: "not-qualified" });
+    expect(
+      await pages.withFreshNativeGrab(
+        confirm,
+        "owner",
+        "other",
+        "revision",
+        material,
+        execute,
+      ),
+    ).toEqual({ state: "not-qualified" });
+    expect(calls).toBe(0);
+    let retained:
+      Parameters<typeof consumeTransientNativeReleaseGrab>[0] | undefined;
+    const staged = await pages.withFreshNativeGrab(
+      confirm,
+      "owner",
+      "grant",
+      "revision",
+      { ...material, freshRaw: [{ ...raw, guid: "other-release" }, raw] },
+      async (cap, current) => {
+        calls++;
+        retained = cap;
+        expect(current()).toBe(true);
+        expect(JSON.stringify(cap)).not.toContain("hidden");
+        expect(consumeTransientNativeReleaseGrab({ ...cap }, cap)).toBeNull();
+        expect(consumeTransientNativeReleaseGrab(cap, cap)).toEqual({
+          guid: "hidden",
+          indexerId: 7,
+        });
+        expect(consumeTransientNativeReleaseGrab(cap, cap)).toBeNull();
+        return "accepted";
+      },
+    );
+    expect(staged).toMatchObject({ state: "staged", outcome: "accepted" });
+    if (staged.state !== "staged" || !retained) throw Error("staged");
+    expect(consumeTransientNativeReleaseGrab(retained, retained)).toBeNull();
+    expect(
+      await pages.withFreshNativeGrab(
+        confirm,
+        "owner",
+        "grant",
+        "revision",
+        material,
+        execute,
+      ),
+    ).toEqual({ state: "already-staged", operationId: staged.operationId });
+    expect(calls).toBe(1);
+    monotonic = 300001;
+    expect(
+      await pages.withFreshNativeGrab(
+        confirm,
+        "owner",
+        "grant",
+        "revision",
+        material,
+        execute,
+      ),
+    ).toEqual({ state: "not-qualified" });
+  } finally {
+    lock.release();
+  }
+  const after = acquirePrivateReleaseSearch("other", source);
+  expect(after).toBeTypeOf("function");
+  after?.();
+});

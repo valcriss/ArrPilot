@@ -999,6 +999,238 @@ export function changeTargetedSearchAccessUnderLease(
     return true;
   });
 }
+type ReleaseGrabAccess = Readonly<{
+  id: string;
+  revision: string;
+  activationId: string;
+  writeEpoch: string | null;
+  enabled: boolean;
+}>;
+/** Dedicated, administrator/MFA scoped approval. No generic write level
+ * elevation, no targeted-search epoch reuse and no route exposing it yet. */
+function releaseGrabAccessInSnapshot(
+  db: DatabaseSync,
+  actor: string,
+  id: string,
+  digest: Uint8Array,
+  now: number,
+): ReleaseGrabAccess | null {
+  if (!signedInAdministrator(db, actor, digest, now)) return null;
+  const row = db
+    .prepare(
+      `SELECT c.base_url AS url,c.api_key_envelope AS envelope,c.address,c.version,
+    c.activated_at_ms AS activated,c.activation_id AS activationId,i.kind,rg.write_epoch AS epoch
+    FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id
+    JOIN arr_instance_grants g ON g.instance_id=i.id
+    LEFT JOIN arr_release_grab_grants rg ON rg.user_id=g.user_id AND rg.instance_id=i.id AND rg.activation_id=c.activation_id
+    WHERE i.id=? AND g.user_id=? AND i.is_enabled=1 AND g.level IN ('read','write')
+    AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id)`,
+    )
+    .get(id, actor);
+  if (
+    !row ||
+    !(
+      (row.kind === "sonarr" && row.version === "4.0.20.3014") ||
+      (row.kind === "radarr" && row.version === "7.0.3.10918")
+    ) ||
+    typeof row.url !== "string" ||
+    !row.url.startsWith("https://") ||
+    typeof row.envelope !== "string" ||
+    typeof row.activationId !== "string" ||
+    !epochPattern.test(row.activationId) ||
+    !(
+      row.epoch === null ||
+      (typeof row.epoch === "string" && epochPattern.test(row.epoch))
+    )
+  )
+    return null;
+  return {
+    id,
+    revision: hash([
+      id,
+      row.kind,
+      row.url,
+      row.envelope,
+      row.address,
+      String(row.activated),
+      row.version,
+      row.activationId,
+    ]),
+    activationId: row.activationId,
+    writeEpoch: row.epoch,
+    enabled: row.epoch !== null,
+  };
+}
+export function readReleaseGrabAccessUnderLease(
+  canonical: string,
+  actor: string,
+  id: string,
+  digest: Uint8Array,
+): ReleaseGrabAccess | null {
+  if (
+    typeof id !== "string" ||
+    !idPattern.test(id) ||
+    !(digest instanceof Uint8Array) ||
+    digest.length !== 32
+  )
+    return null;
+  return read(canonical, (db) =>
+    releaseGrabAccessInSnapshot(db, actor, id, digest, Date.now()),
+  );
+}
+/** Key material belongs to the exact approved actor/activation/epoch and
+ * server pin. The raw key is never opened for a revoked or unverified grant. */
+export function readActiveReleaseGrabKeyUnderLease(
+  canonical: string,
+  actor: string,
+  id: string,
+  url: string,
+  address: string,
+  keyDigest: Uint8Array,
+  open: Open,
+  revision: string,
+  activationId: string,
+  writeEpoch: string,
+  sessionDigest: Uint8Array,
+): Buffer | null {
+  if (
+    typeof id !== "string" ||
+    !idPattern.test(id) ||
+    typeof url !== "string" ||
+    typeof address !== "string" ||
+    typeof open !== "function" ||
+    !revisionPattern.test(revision) ||
+    !epochPattern.test(activationId) ||
+    !epochPattern.test(writeEpoch) ||
+    !(keyDigest instanceof Uint8Array) ||
+    keyDigest.length !== 32 ||
+    !(sessionDigest instanceof Uint8Array) ||
+    sessionDigest.length !== 32
+  )
+    return null;
+  let handed: Buffer | null = null;
+  try {
+    return read(canonical, (db) => {
+      const access = releaseGrabAccessInSnapshot(
+        db,
+        actor,
+        id,
+        sessionDigest,
+        Date.now(),
+      );
+      if (
+        !access?.enabled ||
+        access.revision !== revision ||
+        access.activationId !== activationId ||
+        access.writeEpoch !== writeEpoch
+      )
+        return null;
+      const row = db
+        .prepare(
+          "SELECT api_key_envelope AS envelope FROM arr_instance_connections WHERE instance_id=? AND base_url=? AND address=? AND activation_id=?",
+        )
+        .get(id, url, address, activationId);
+      if (!row || typeof row.envelope !== "string") return null;
+      const key = open(row.envelope, {
+        purpose: "arr-api-key",
+        ownerId: "arrpilot-instance",
+        recordId: id,
+      });
+      if (!key) return null;
+      try {
+        if (
+          key.length < 1 ||
+          key.length > 256 ||
+          !key.every((b) => b >= 33 && b <= 126) ||
+          !timingSafeEqual(createHash("sha256").update(key).digest(), keyDigest)
+        )
+          return null;
+        handed = key;
+        return key;
+      } finally {
+        if (!handed) key.fill(0);
+      }
+    });
+  } catch (error) {
+    (handed as Buffer | null)?.fill(0);
+    throw error;
+  }
+}
+export function changeReleaseGrabAccessUnderLease(
+  canonical: string,
+  actor: string,
+  input: unknown,
+  digest: Uint8Array,
+): boolean {
+  if (
+    typeof input !== "object" ||
+    input === null ||
+    !(digest instanceof Uint8Array) ||
+    digest.length !== 32
+  )
+    return false;
+  const value = input as Record<string, unknown>,
+    { id, revision, expectedEpoch, enable } = value;
+  if (
+    Object.keys(value).length !== 4 ||
+    typeof id !== "string" ||
+    !idPattern.test(id) ||
+    typeof revision !== "string" ||
+    !revisionPattern.test(revision) ||
+    typeof enable !== "boolean" ||
+    (expectedEpoch !== null &&
+      (typeof expectedEpoch !== "string" ||
+        !epochPattern.test(expectedEpoch))) ||
+    (expectedEpoch === null) !== enable
+  )
+    return false;
+  return write(canonical, (db) => {
+    const now = Date.now(),
+      access = releaseGrabAccessInSnapshot(db, actor, id, digest, now);
+    if (
+      !access ||
+      access.revision !== revision ||
+      access.writeEpoch !== expectedEpoch
+    )
+      return false;
+    if (enable) {
+      db.prepare(
+        "INSERT INTO arr_release_grab_grants(user_id,instance_id,activation_id,write_epoch,approved_at_ms) VALUES(?,?,?,?,?)",
+      ).run(actor, id, access.activationId, randomUUID(), now);
+      recordAccountSecurityNotification(
+        db,
+        actor,
+        "arr-write-grant-activated",
+        now,
+      );
+    } else {
+      db.prepare(
+        `INSERT INTO arr_command_events(command_id,observed_at_ms,state,reason,origin)
+       SELECT id,?,'cancelled-before-dispatch','actor-cancelled','actor' FROM arr_command_intents WHERE creator_id=? AND instance_id=? AND operation='release-grab' AND release_grab_write_epoch=? AND state='reserved'`,
+      ).run(now, actor, id, expectedEpoch as string);
+      db.prepare(
+        `UPDATE arr_command_intents SET state='cancelled-before-dispatch',reason='actor-cancelled',updated_at_ms=? WHERE creator_id=? AND instance_id=? AND operation='release-grab' AND release_grab_write_epoch=? AND state='reserved'`,
+      ).run(now, actor, id, expectedEpoch as string);
+      db.prepare(
+        `INSERT INTO arr_command_events(command_id,observed_at_ms,state,reason,origin)
+       SELECT id,?,'outcome-unknown','authorization-changed','system' FROM arr_command_intents WHERE creator_id=? AND instance_id=? AND operation='release-grab' AND release_grab_write_epoch=? AND state='dispatching'`,
+      ).run(now, actor, id, expectedEpoch as string);
+      db.prepare(
+        `UPDATE arr_command_intents SET state='outcome-unknown',reason='authorization-changed',updated_at_ms=? WHERE creator_id=? AND instance_id=? AND operation='release-grab' AND release_grab_write_epoch=? AND state='dispatching'`,
+      ).run(now, actor, id, expectedEpoch as string);
+      db.prepare(
+        "DELETE FROM arr_release_grab_grants WHERE user_id=? AND instance_id=? AND write_epoch=?",
+      ).run(actor, id, expectedEpoch as string);
+      recordAccountSecurityNotification(
+        db,
+        actor,
+        "arr-write-grant-revoked",
+        now,
+      );
+    }
+    return true;
+  });
+}
 export function listActiveArrSourcesUnderLease(
   canonical: string,
   actor: string,

@@ -310,13 +310,14 @@ function dbRead(file, work) {
 function allowed(db, actor, sourceId, write) {
   const row = db
     .prepare(
-      `SELECT source.kind, grant_row.level, role.key AS role, connection.activation_id AS activationId, t.write_epoch AS targetedEpoch
+      `SELECT source.kind, grant_row.level, role.key AS role, connection.activation_id AS activationId, t.write_epoch AS targetedEpoch, rg.write_epoch AS releaseGrabEpoch
       FROM user_accounts account
       JOIN roles role ON role.key=account.role_key AND role.is_builtin=1
       JOIN arr_instance_grants grant_row ON grant_row.user_id=account.id
       JOIN arr_instances source ON source.id=grant_row.instance_id
       LEFT JOIN arr_instance_connections connection ON connection.instance_id=source.id
       LEFT JOIN arr_targeted_search_grants t ON t.instance_id=source.id AND t.user_id=account.id AND t.activation_id=connection.activation_id
+      LEFT JOIN arr_release_grab_grants rg ON rg.instance_id=source.id AND rg.user_id=account.id AND rg.activation_id=connection.activation_id AND ((source.kind='sonarr' AND connection.version='4.0.20.3014') OR (source.kind='radarr' AND connection.version='7.0.3.10918'))
       WHERE account.id=? AND source.id=? AND account.is_active=1
       AND source.is_enabled=1 AND source.kind IN ('radarr','sonarr')
       AND role.key IN ('administrator','user','observer')
@@ -525,7 +526,11 @@ function reserve(db, q, permission) {
   if (
     (q.batch && !uuid(permission.activationId)) ||
     (permission.activationId !== null &&
-      (q.operation !== "targeted-search" || !uuid(permission.targetedEpoch)))
+      (q.operation === "targeted-search"
+        ? !uuid(permission.targetedEpoch)
+        : q.operation !== "release-grab" ||
+          permission.role !== "administrator" ||
+          !uuid(permission.releaseGrabEpoch)))
   )
     return hidden;
   if (permission.kind !== (q.target.kind === "film" ? "radarr" : "sonarr"))
@@ -585,8 +590,8 @@ function reserve(db, q, permission) {
     return { state: "target-unresolved" };
   const at = clock();
   db.prepare(
-    `INSERT INTO arr_command_intents (id,creator_id,instance_id,operation,channel,target_kind,media_id,item_id,tmdb_id,season_number,episode_number,state,reason,created_at_ms,updated_at_ms,source_activation_id,targeted_write_epoch,batch_ref,batch_position,batch_size,scheduler_run_id)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,'reserved','confirmed-intent',?,?,?,?,?,?,?,?)`,
+    `INSERT INTO arr_command_intents (id,creator_id,instance_id,operation,channel,target_kind,media_id,item_id,tmdb_id,season_number,episode_number,state,reason,created_at_ms,updated_at_ms,source_activation_id,targeted_write_epoch,release_grab_write_epoch,batch_ref,batch_position,batch_size,scheduler_run_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,'reserved','confirmed-intent',?,?,?,?,?,?,?,?,?)`,
   ).run(
     q.operationId,
     q.actor,
@@ -602,7 +607,12 @@ function reserve(db, q, permission) {
     at,
     at,
     permission.activationId ?? null,
-    permission.targetedEpoch ?? null,
+    q.operation === "targeted-search"
+      ? (permission.targetedEpoch ?? null)
+      : null,
+    q.operation === "release-grab"
+      ? (permission.releaseGrabEpoch ?? null)
+      : null,
     q.batch?.reference ?? null,
     q.batch?.position ?? null,
     q.batch?.size ?? null,
@@ -817,7 +827,24 @@ function reconcileTargeted(db, q, row, permission) {
   return recorded(db, get(db, row.id));
 }
 function mutate(db, q, scheduler) {
-  const current = allowed(db, q.actor, q.sourceId, true);
+  const write = allowed(db, q.actor, q.sourceId, true);
+  // A dedicated release approval can be used without broadening the base
+  // source grant. Legacy fixture rows still require the existing write access.
+  const rowForOperation =
+    q.action === "reserve" ? null : get(db, q.operationId);
+  const release =
+    q.action === "reserve"
+      ? q.operation === "release-grab"
+      : rowForOperation?.operation === "release-grab";
+  const read =
+    release && !scheduler ? allowed(db, q.actor, q.sourceId, false) : null;
+  const current =
+    read &&
+    read.activationId !== null &&
+    read.role === "administrator" &&
+    uuid(read.releaseGrabEpoch)
+      ? read
+      : write;
   const permission =
     scheduler === undefined
       ? current
@@ -866,9 +893,13 @@ function mutate(db, q, scheduler) {
     // Legacy/fixture rows without an activation are not upgraded retroactively.
     row.source_activation_id !== (permission?.activationId ?? null) ||
     (row.source_activation_id !== null &&
-      (row.operation !== "targeted-search" ||
-        !uuid(permission?.targetedEpoch) ||
-        row.targeted_write_epoch !== permission?.targetedEpoch)) ||
+      (row.operation === "targeted-search"
+        ? !uuid(permission?.targetedEpoch) ||
+          row.targeted_write_epoch !== permission?.targetedEpoch
+        : row.operation !== "release-grab" ||
+          permission?.role !== "administrator" ||
+          !uuid(permission?.releaseGrabEpoch) ||
+          row.release_grab_write_epoch !== permission?.releaseGrabEpoch)) ||
     (["settle", "admit-dispatch"].includes(q.action) &&
       gate(db).write_hold !== 0)
   ) {

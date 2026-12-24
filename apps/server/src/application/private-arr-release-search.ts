@@ -1,3 +1,9 @@
+import {
+  completeEmptyNativeDuplicateEvidence,
+  withTransientNativeReleaseGrab,
+  type NativeReleaseGrabIdentity,
+  nativeReleaseGrabPayload,
+} from "./private-release-grab-material.js";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -337,9 +343,10 @@ export type PrivateReleaseConfirmation = z.infer<typeof confirmation>;
 
 // The pinned release resources expose Guid and IndexerId; Sonarr additionally
 // exposes the exact mapped episode IDs and coordinates in MappedEpisodeInfo.
-// Never store a GUID (it can itself contain a URL or credentials), even in
-// memory after projection. A private per-process HMAC is used solely to
-// compare rows within the still-authorized viewing session.
+// Never store a GUID (it can itself contain a URL or credentials) in a
+// projected observation or viewing session. A private per-process HMAC
+// compares rows within that session. A submitted grab would need its own
+// fresh read and a one-use transient callback after separate authorization.
 const identitySecret = randomBytes(32);
 const nativeIdentity = z.object({
   guid: z.string().min(1).max(8192),
@@ -872,14 +879,49 @@ type Prepared = {
   expiresAt: string;
   running: boolean;
   receipt?: PrivateReleaseConfirmation;
+  grabOperationId?: string;
 };
 const activeActors = new Map<string, number>(),
   activeSources = new Map<string, number>();
+const activeGrabSources = new Map<
+  string,
+  Readonly<{ actor: string; source: string }>
+>();
+/** Serializes the final fresh release search, duplicate check and admitted POST
+ * against other ArrPilot interactive searches for the same source. External
+ * clients are not under this lock; the native cache remains authoritative.
+ * Only caller-held exact lease identity is accepted by dormant staging. */
+export function acquirePrivateReleaseGrab(actor: string, source: string) {
+  const a = activeActors.get(actor) ?? 0;
+  if (
+    a >= 2 ||
+    activeGrabSources.has(source) ||
+    (activeSources.get(source) ?? 0) > 0
+  )
+    return null;
+  const lease = Object.freeze({ actor, source });
+  activeGrabSources.set(source, lease);
+  activeActors.set(actor, a + 1);
+  let released = false;
+  return {
+    lease,
+    release: () => {
+      if (released) return;
+      released = true;
+      if (activeGrabSources.get(source) === lease)
+        activeGrabSources.delete(source);
+      const n = (activeActors.get(actor) ?? 1) - 1;
+      if (n === 0) activeActors.delete(actor);
+      else activeActors.set(actor, n);
+    },
+  };
+}
+
 /** Runtime-local quota. An already returned page is not a new search. */
 export function acquirePrivateReleaseSearch(actor: string, source: string) {
   const a = activeActors.get(actor) ?? 0,
     s = activeSources.get(source) ?? 0;
-  if (a >= 2 || s >= 3) return null;
+  if (a >= 2 || s >= 3 || activeGrabSources.has(source)) return null;
   activeActors.set(actor, a + 1);
   activeSources.set(source, s + 1);
   let done = false;
@@ -1137,6 +1179,131 @@ export function createPrivateReleasePages(
         target: e.target,
         prepared,
       };
+    },
+    /** Internal, unexposed execution staging. Requires a separate explicit
+     * grab confirmation (the previous selection receipt is read-only), fresh
+     * native response over the exact authorized binding, and clear duplicate
+     * evidence after that search. No native payload is stored in this session;
+     * the trusted callback must reserve/admit the durable grab-specific grant. */
+    async withFreshNativeGrab<T>(
+      input: PrivateReleaseSearchInput,
+      actor: string,
+      scope: string,
+      revision: string,
+      evidence: {
+        confirmedByUser: boolean;
+        freshRaw: unknown;
+        lease: Readonly<{ actor: string; source: string }>;
+        freshObservedAt: number;
+        duplicate: unknown;
+      },
+      execute: (
+        cap: Readonly<NativeReleaseGrabIdentity>,
+        stillCurrent: () => boolean,
+      ) => Promise<T>,
+    ): Promise<
+      | { state: "not-qualified" }
+      | { state: "already-staged"; operationId: string }
+      | { state: "staged"; operationId: string; outcome: T | null }
+    > {
+      const e = find(input, actor, scope, revision),
+        ref = input.confirmPreparationRef;
+      if (
+        !e ||
+        !input.sessionId ||
+        !ref ||
+        evidence.confirmedByUser !== true ||
+        evidence.lease?.actor !== actor ||
+        evidence.lease?.source !== e.source ||
+        activeGrabSources.get(e.source) !== evidence.lease
+      )
+        return { state: "not-qualified" };
+      const prepared = [...e.preparations.values()].find((p) => p.ref === ref);
+      if (
+        !prepared ||
+        prepared.running ||
+        prepared.receipt?.status !== "selection-recorded"
+      )
+        return { state: "not-qualified" };
+      if (prepared.grabOperationId)
+        return {
+          state: "already-staged",
+          operationId: prepared.grabOperationId,
+        };
+      const currentRank = prepared.rank;
+      const original = identityFor(e.observation, currentRank);
+      if (
+        original.status !== "ready" ||
+        original.key !== prepared.identity ||
+        e.observation.rows.find((r) => r.rank === currentRank) !==
+          prepared.candidate ||
+        !completeEmptyNativeDuplicateEvidence(
+          evidence.duplicate,
+          e.target,
+          evidence.freshObservedAt,
+          Date.now(),
+        ) ||
+        evidence.freshObservedAt < Date.parse(prepared.receipt.confirmedAt) ||
+        !Array.isArray(evidence.freshRaw)
+      )
+        return { state: "not-qualified" };
+      const fresh = projectPrivateReleaseObservation(
+        e.target,
+        evidence.freshRaw,
+      );
+      const ids = fresh ? observationIdentities.get(fresh) : undefined;
+      if (!fresh || !ids?.complete) return { state: "not-qualified" };
+      const matches = [...ids.keys].filter(
+        ([, key]) => key === prepared.identity,
+      );
+      const freshRank = matches[0]?.[0];
+      if (
+        matches.length !== 1 ||
+        freshRank === undefined ||
+        !ids.exact.has(freshRank)
+      )
+        return { state: "not-qualified" };
+      const chosen = fresh.rows.find((r) => r.rank === freshRank);
+      const keys = ids.duplicateKeys.get(freshRank) ?? {};
+      if (
+        !chosen ||
+        !selectionEligible(chosen) ||
+        stableEvidence(chosen) !== stableEvidence(prepared.candidate) ||
+        JSON.stringify(keys) !== JSON.stringify(prepared.duplicateKeys) ||
+        (!keys.reference && !keys.torrent)
+      )
+        return { state: "not-qualified" };
+      const row = nativeIdentity.safeParse(evidence.freshRaw[freshRank - 1]);
+      const payload = row.success
+        ? nativeReleaseGrabPayload.safeParse({
+            guid: row.data.guid,
+            indexerId: row.data.indexerId,
+          })
+        : null;
+      if (!payload?.success) return { state: "not-qualified" };
+      const operationId = randomUUID();
+      prepared.grabOperationId = operationId;
+      // Do not retain native material on the prepared entry. No retry through
+      // this reference even if the durable submission later becomes unknown.
+      const stillCurrent = () =>
+        find(input, actor, scope, revision) === e &&
+        e.preparations.get(currentRank) === prepared &&
+        prepared.grabOperationId === operationId &&
+        activeGrabSources.get(e.source) === evidence.lease &&
+        Date.now() - evidence.freshObservedAt >= 0 &&
+        Date.now() - evidence.freshObservedAt <= 30000;
+      let outcome: T | null = null;
+      try {
+        outcome = await withTransientNativeReleaseGrab(
+          { sourceId: e.source, operationId, target: e.target },
+          payload.data,
+          (cap) => execute(cap, stillCurrent),
+        );
+      } catch {
+        // Never leak native GUID or an untrusted adapter exception; the
+        // caller must reconcile its own operation receipt, not retry.
+      }
+      return { state: "staged", operationId, outcome };
     },
     completeConfirmation(
       input: PrivateReleaseSearchInput,

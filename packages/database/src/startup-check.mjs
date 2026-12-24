@@ -1625,6 +1625,96 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => false),
+      readReleaseGrabAccess: (actor, id, sessionDigest) => {
+        if (
+          !(sessionDigest instanceof Uint8Array) ||
+          sessionDigest.length !== 32
+        )
+          return Promise.resolve(null);
+        const token = new Uint8Array(sessionDigest);
+        return scope
+          .run(async () => {
+            const { readReleaseGrabAccessUnderLease } =
+              await import("./arr-active-connection.js");
+            return readReleaseGrabAccessUnderLease(
+              lease.database,
+              actor,
+              id,
+              token,
+            );
+          })
+          .catch(() => null)
+          .finally(() => token.fill(0));
+      },
+      changeReleaseGrabAccess: (actor, input, sessionDigest) => {
+        if (
+          !(sessionDigest instanceof Uint8Array) ||
+          sessionDigest.length !== 32 ||
+          typeof input !== "object" ||
+          input === null
+        )
+          return Promise.resolve(false);
+        const token = new Uint8Array(sessionDigest),
+          value = Object.freeze({ ...input });
+        return scope
+          .run(async () => {
+            const { changeReleaseGrabAccessUnderLease } =
+              await import("./arr-active-connection.js");
+            return changeReleaseGrabAccessUnderLease(
+              lease.database,
+              actor,
+              value,
+              token,
+            );
+          })
+          .catch(() => false)
+          .finally(() => token.fill(0));
+      },
+      readActiveReleaseGrabKey: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        open,
+        revision,
+        activationId,
+        writeEpoch,
+        sessionDigest,
+      ) => {
+        if (
+          !(sessionDigest instanceof Uint8Array) ||
+          sessionDigest.length !== 32 ||
+          !(keyDigest instanceof Uint8Array) ||
+          keyDigest.length !== 32
+        )
+          return Promise.resolve(null);
+        const token = new Uint8Array(sessionDigest),
+          pin = new Uint8Array(keyDigest);
+        return scope
+          .run(async () => {
+            const { readActiveReleaseGrabKeyUnderLease } =
+              await import("./arr-active-connection.js");
+            return readActiveReleaseGrabKeyUnderLease(
+              lease.database,
+              actor,
+              id,
+              url,
+              address,
+              pin,
+              open,
+              revision,
+              activationId,
+              writeEpoch,
+              token,
+            );
+          })
+          .catch(() => null)
+          .finally(() => {
+            token.fill(0);
+            pin.fill(0);
+          });
+      },
       readTargetedSearchAccess: (actor, id) =>
         scope
           .run(async () => {

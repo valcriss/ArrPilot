@@ -1005,3 +1005,264 @@ test("only an explicit fresh administrator review of a genuinely empty migration
     }
   }
 });
+
+test("release grab grant is distinct from general/targeted access; exact epoch, revocation and restoration fence durable claims", async (t) => {
+  const { readReleaseGrabAccessUnderLease, changeReleaseGrabAccessUnderLease } =
+    await import("../dist/arr-active-connection.js");
+  const dir = await mkdtemp(join(tmpdir(), "arrpilot-grab-access-")),
+    file = join(dir, "active.db");
+  const cleanup = [() => rm(dir, { recursive: true, force: true })];
+  t.after(async () => {
+    for (const work of cleanup.reverse()) await work();
+  });
+  applyMigrations(file);
+  await enableDatabaseWal(file);
+  const sql = (work) => {
+    const db = new DatabaseSync(file);
+    try {
+      return work(db);
+    } finally {
+      db.close();
+    }
+  };
+  const envelope = createSecretEnvelope(
+    "fixture",
+    new Map([["fixture", Buffer.alloc(32, 32)]]),
+  );
+  const digest = Buffer.alloc(32, 10),
+    now = Date.now();
+  sql((db) => {
+    const insert = db.prepare(
+      "INSERT INTO user_accounts (id,email_normalized,is_active,role_key,created_at) VALUES (?,?,1,?,CURRENT_TIMESTAMP)",
+    );
+    insert.run("admin", "admin@example.invalid", "administrator");
+    insert.run("other", "other@example.invalid", "user");
+    db.prepare(
+      "INSERT INTO totp_factors VALUES ('factor','admin',?,1,2,0)",
+    ).run(
+      envelope.seal(Buffer.alloc(20, 12), {
+        purpose: "totp",
+        ownerId: "admin",
+        recordId: "factor",
+      }),
+    );
+    db.prepare(
+      "INSERT INTO web_sessions VALUES ('session','admin',?,?,?, ?,NULL)",
+    ).run(digest, now - 1000, now - 500, now + 60000);
+  });
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  cleanup.push(() => lease.release());
+  const baseUrl = "https://radarr.example.invalid/",
+    apiKey = "fake-key";
+  const draft = await lease.createArrDraft(
+    "admin",
+    { kind: "radarr", name: "Synthetic", baseUrl, apiKey },
+    envelope,
+  );
+  const draftBinding = await lease.readPrivateArrDraftBinding(
+    "admin",
+    draft.id,
+    baseUrl,
+    createHash("sha256").update(apiKey).digest(),
+    envelope.open,
+  );
+  assert.equal(
+    await lease.activateArrConnection(
+      "admin",
+      {
+        id: draft.id,
+        revision: draftBinding.revision,
+        address: "192.168.10.2",
+        version: "7.0.3.10918",
+        testedAt: now,
+      },
+      digest,
+    ),
+    true,
+  );
+  const read = () =>
+    readReleaseGrabAccessUnderLease(file, "admin", draft.id, digest);
+  const original = read();
+  assert.equal(original.enabled, false);
+  const change = (input, who = "admin", token = digest) =>
+    changeReleaseGrabAccessUnderLease(file, who, input, token);
+  const grant = {
+    id: draft.id,
+    revision: original.revision,
+    expectedEpoch: null,
+    enable: true,
+  };
+  const command = (movieId, operation = "release-grab") => ({
+    sourceId: draft.id,
+    operationId: randomUUID(),
+    operation,
+    channel: "web",
+    target: { kind: "film", movieId, tmdbId: 400 + movieId },
+  });
+  const ledger = (action, value) =>
+    lease.runArrCommandLedger("admin", action, value);
+  const key = (x) => ({ sourceId: x.sourceId, operationId: x.operationId });
+  assert.equal((await ledger("reserve", command(8))).state, "not-visible");
+  assert.equal(change(grant, "other"), false);
+  assert.equal(change(grant, "admin", Buffer.alloc(32)), false);
+  assert.equal(change({ ...grant, revision: "a".repeat(64) }), false);
+  assert.equal(change(grant), true);
+  const approved = read();
+  assert.equal(approved.enabled, true);
+  assert.ok(approved.writeEpoch);
+  assert.deepEqual(
+    await lease.readReleaseGrabAccess("admin", draft.id, digest),
+    approved,
+  );
+  const nativeKeyDigest = createHash("sha256").update(apiKey).digest();
+  const readKey = (
+    epoch = approved.writeEpoch,
+    rev = approved.revision,
+    pin = nativeKeyDigest,
+    session = digest,
+  ) =>
+    lease.readActiveReleaseGrabKey(
+      "admin",
+      draft.id,
+      baseUrl,
+      "192.168.10.2",
+      pin,
+      envelope.open,
+      rev,
+      approved.activationId,
+      epoch,
+      session,
+    );
+  const nativeKey = await readKey();
+  assert.equal(nativeKey?.toString("ascii"), apiKey);
+  nativeKey.fill(0);
+  assert.equal(await readKey(randomUUID()), null);
+  assert.equal(await readKey(approved.writeEpoch, "a".repeat(64)), null);
+  assert.equal(
+    await readKey(approved.writeEpoch, approved.revision, Buffer.alloc(32)),
+    null,
+  );
+  assert.equal(
+    await readKey(
+      approved.writeEpoch,
+      approved.revision,
+      nativeKeyDigest,
+      Buffer.alloc(32),
+    ),
+    null,
+  );
+
+  assert.equal(change(grant), false);
+  assert.equal(
+    sql(
+      (db) =>
+        db
+          .prepare(
+            "SELECT level FROM arr_instance_grants WHERE user_id='admin' AND instance_id=?",
+          )
+          .get(draft.id).level,
+    ),
+    "read",
+  );
+  assert.equal(
+    (await ledger("reserve", command(9, "targeted-search"))).state,
+    "not-visible",
+  );
+  const done = command(8),
+    claimed = command(9),
+    reserved = command(10);
+  assert.equal((await ledger("reserve", done)).state, "recorded");
+  const proof = await ledger("claim", key(done));
+  assert.equal(proof.state, "claimed");
+  assert.equal(
+    (await ledger("admit-dispatch", { ...key(done), claimId: proof.claimId }))
+      .state,
+    "admitted",
+  );
+  const accepted = await ledger("settle", {
+    ...key(done),
+    claimId: proof.claimId,
+    outcome: "accepted",
+  });
+  assert.equal(accepted.receipt.state, "accepted");
+  assert.equal(accepted.receipt.nativeCommandId, null);
+  const stored = sql((db) =>
+    db
+      .prepare(
+        "SELECT release_grab_write_epoch,targeted_write_epoch FROM arr_command_intents WHERE id=?",
+      )
+      .get(done.operationId),
+  );
+  assert.equal(stored.release_grab_write_epoch, approved.writeEpoch);
+  assert.equal(stored.targeted_write_epoch, null);
+  assert.throws(
+    () =>
+      sql((db) =>
+        db
+          .prepare(
+            "UPDATE arr_command_intents SET release_grab_write_epoch=? WHERE id=?",
+          )
+          .run(randomUUID(), done.operationId),
+      ),
+    /immutable release grab provenance/,
+  );
+  assert.equal((await ledger("reserve", claimed)).state, "recorded");
+  const inFlight = await ledger("claim", key(claimed));
+  assert.equal(inFlight.state, "claimed");
+  assert.equal(
+    (
+      await ledger("admit-dispatch", {
+        ...key(claimed),
+        claimId: inFlight.claimId,
+      })
+    ).state,
+    "admitted",
+  );
+  assert.equal((await ledger("reserve", reserved)).state, "recorded");
+  const revoke = {
+    ...grant,
+    enable: false,
+    expectedEpoch: approved.writeEpoch,
+  };
+  assert.equal(change({ ...revoke, expectedEpoch: randomUUID() }), false);
+  assert.equal(change(revoke), true);
+  assert.equal(read().enabled, false);
+  assert.equal(await readKey(), null);
+  assert.equal(
+    (await ledger("read", key(claimed))).receipt.state,
+    "outcome-unknown",
+  );
+  assert.equal(
+    (await ledger("read", key(reserved))).receipt.state,
+    "cancelled-before-dispatch",
+  );
+  assert.equal(
+    (
+      await ledger("settle", {
+        ...key(claimed),
+        claimId: inFlight.claimId,
+        outcome: "accepted",
+      })
+    ).state,
+    "not-visible",
+  );
+  assert.equal(change(grant), true);
+  assert.notEqual(read().writeEpoch, approved.writeEpoch);
+  assert.equal(
+    (await ledger("reserve", command(9))).state,
+    "target-unresolved",
+  );
+  assert.equal((await ledger("claim", key(reserved))).state, "not-visible");
+  await lease.release();
+  cleanup.pop();
+  resetRestoredAccess(file);
+  assert.equal(
+    sql(
+      (db) =>
+        db.prepare("SELECT count(*) AS n FROM arr_release_grab_grants").get().n,
+    ),
+    0,
+  );
+  assert.equal(read(), null);
+});

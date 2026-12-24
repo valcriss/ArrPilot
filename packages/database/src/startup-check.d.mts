@@ -1044,6 +1044,37 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         actor: string,
         sessionDigest: Uint8Array,
       ) => Promise<boolean>;
+      readonly readReleaseGrabAccess: (
+        actor: string,
+        id: string,
+        sessionDigest: Uint8Array,
+      ) => Promise<{
+        id: string;
+        revision: string;
+        activationId: string;
+        writeEpoch: string | null;
+        enabled: boolean;
+      } | null>;
+      readonly changeReleaseGrabAccess: (
+        actor: string,
+        input: unknown,
+        sessionDigest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly readActiveReleaseGrabKey: (
+        actor: string,
+        id: string,
+        url: string,
+        address: string,
+        keyDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: import("@arrpilot/security").SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: string,
+        activationId: string,
+        writeEpoch: string,
+        sessionDigest: Uint8Array,
+      ) => Promise<Buffer | null>;
       readonly readTargetedSearchAccess: (
         actor: string,
         id: string,
