@@ -14,6 +14,7 @@ const episodeMonitoringFixture =
 const seasonPolicyFixture = process.argv[2] === "private-season-policy-consent";
 const movieMonitoringFixture =
   process.argv[2] === "private-movie-monitoring-consent";
+const releaseGrabFixture = process.argv[2] === "private-release-grab-consent";
 const writeFixture = process.argv[2] === "private-preference-write-consent";
 const preferenceFixture =
   process.argv[2] === "private-preference-consent" || writeFixture;
@@ -24,7 +25,8 @@ const consentFixture =
   seriesAdditionFixture ||
   episodeMonitoringFixture ||
   seasonPolicyFixture ||
-  movieMonitoringFixture;
+  movieMonitoringFixture ||
+  releaseGrabFixture;
 const mode =
   consentFixture || process.argv[2] === "source-setup"
     ? "source-setup"
@@ -54,6 +56,13 @@ try {
           ? {
               readSeasonMonitoringPolicyScope: async (accountId) =>
                 accountId === fixture.adminId ? new Set([sources[1]]) : null,
+            }
+          : {}),
+        enableReleaseGrab: releaseGrabFixture,
+        ...(releaseGrabFixture
+          ? {
+              readReleaseGrabScope: async (accountId) =>
+                accountId === fixture.adminId ? new Set([sources[0]]) : null,
             }
           : {}),
         enableMovieMonitor: movieMonitoringFixture,
@@ -93,6 +102,7 @@ try {
     ...(episodeMonitoringFixture ? { seriesMonitor: true } : {}),
     ...(seasonPolicyFixture ? { seasonPolicy: true } : {}),
     ...(movieMonitoringFixture ? { movieMonitor: true } : {}),
+    ...(releaseGrabFixture ? { releaseGrab: true } : {}),
   });
   process.exitCode = await runLocalPreviewServe(
     fixture.file,

@@ -1,4 +1,9 @@
 import {
+  releaseGrabConfirmInput,
+  releaseGrabOutput,
+  projectReleaseGrabOutput,
+} from "../application/active-release-grab-workflow.js";
+import {
   privateMonitoringSummaryInput,
   privateMonitoringSummaryOutput,
   matchesPrivateMonitoringSummary,
@@ -442,6 +447,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   reconcileCommandReceipt?: ReconcileCommandReceipt;
   readMediaEvidence?: ReadMediaEvidence;
   readReleases?: ReadReleases;
+  executeReleaseGrab?: PrivateCatalogue["executeReleaseGrab"];
   readRadarrLookup?: PrivateCatalogue["readRadarrLookup"];
   readRadarrCollections?: PrivateCatalogue["readRadarrCollections"];
   readSonarrLookup?: PrivateCatalogue["readSonarrLookup"];
@@ -1058,7 +1064,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "read_local_arr_command_status",
           {
             description:
-              "Observe native state of your own accepted targeted-search receipt on the exact current activation. No caller-supplied command ID, no release/grab/write. Native completion is not proof of transfer or file. Unknown or changed source identity refuses correlation.",
+              "Observe native state of your own accepted targeted-search receipt, or exact target history context for an admitted release-grab receipt (accepted or outcome unknown), on the current activation. Release history context may include a uniquely reverified reported transfer, queue, bounded history, and native target file record. None establishes receipt causality, disk availability, a completed request, write, retry, or caller-supplied native ID. Unknown or changed source identity refuses observation.",
             inputSchema: privateCommandStatusInput,
             outputSchema: privateCommandStatusOutput,
             annotations: {
@@ -4668,6 +4674,56 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+      const executeReleaseGrab = options.executeReleaseGrab;
+      if (
+        readReleases &&
+        executeReleaseGrab &&
+        authInfo?.scopes.length === 2 &&
+        authInfo.scopes.includes("library:read") &&
+        authInfo.scopes.includes("release:grab")
+      )
+        server.registerTool(
+          "grab_local_arr_release",
+          {
+            description:
+              "Explicitly ask Arr to grab ONE previously confirmed exact release. ONLY after a separate explicit user instruction to download this selected release, not after a search or selection confirmation alone. Requires independent release:grab consent, the current exact source grant and the same sessionId and preparationRef from the consultative selection receipt. Re-searches exact native identity, rechecks compatibility, current file and duplicate evidence, records an opaque durable operation before a single submission. No alternate release, rejected candidate, existing file upgrade, arbitrary URL or retry. Acceptance is acknowledgment only, not a transfer or imported file. If already staged or uncertain, inspect the command journal; do not retry.",
+            inputSchema: releaseGrabConfirmInput,
+            outputSchema: releaseGrabOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: true,
+              idempotentHint: true,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(privateReleaseSearchTimeoutMs),
+              ctx.mcpReq.signal,
+            ]);
+            try {
+              if (signal.aborted) throw Error("cancelled");
+              const result = await executeReleaseGrab(authInfo, input, signal);
+              const output = projectReleaseGrabOutput(result, input, "mcp");
+              if (output && !signal.aborted)
+                return {
+                  content: [{ type: "text", text: JSON.stringify(output) }],
+                  structuredContent: output,
+                };
+            } catch {
+              /* Do not expose transport or permission failure. */
+            }
+            return {
+              isError: true,
+              content: [
+                {
+                  type: "text",
+                  text: "Release grab result not verified; consult the command journal; do not retry.",
+                },
+              ],
+            };
+          },
+        );
       return server;
     },
     { maxRequestBodySize: 16 * 1024 },
@@ -4679,6 +4735,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       verifier: options.verifier,
       resourceName: "ArrPilot private catalogue",
       enablePreferences: options.readPersonalPreference !== undefined,
+      enableReleaseGrab:
+        options.executeReleaseGrab !== undefined &&
+        options.readReleases !== undefined,
       enableSupervision: options.readSystemHealth !== undefined,
       enableMediaSearch:
         options.readRadarrLookup !== undefined ||

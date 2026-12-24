@@ -105,6 +105,7 @@ export const duplicateEvidence = z
   .strictObject({
     scope: z.literal("first-queue-and-history-pages"),
     nativeFilter: z.enum(["movie", "series"]),
+    historyFilter: z.literal("episode").optional(),
     queue: evidencePage,
     history: evidencePage,
     result: z.enum(["matching-evidence", "not-proven"]),
@@ -114,6 +115,7 @@ export const duplicateEvidence = z
     const history =
       value.history.state === "observed" ? value.history.matches : [];
     return (
+      (value.historyFilter === undefined || value.nativeFilter === "series") &&
       queue.every((m) => m.basis === "torrent-hash") &&
       value.result ===
         (queue.length + history.length > 0 ? "matching-evidence" : "not-proven")
@@ -127,6 +129,7 @@ type PageEvidence = z.infer<typeof evidencePage>;
 export function createPreparedDuplicateReader(
   target: IsolatedReleaseTarget,
   keys: DuplicateKeys,
+  exactEpisodeHistory = false,
 ) {
   let queueMatches: z.infer<typeof matches> = [],
     historyMatches: z.infer<typeof matches> = [];
@@ -235,6 +238,9 @@ export function createPreparedDuplicateReader(
       return duplicateEvidence.parse({
         scope: "first-queue-and-history-pages",
         nativeFilter: target.kind === "film" ? "movie" : "series",
+        ...(exactEpisodeHistory && target.kind === "episode"
+          ? { historyFilter: "episode" as const }
+          : {}),
         queue: q,
         history: h,
         result:

@@ -797,3 +797,107 @@ test("season policy web consent is an exact separate choice, rechecks source eli
   eligible = new Set();
   expect(await mgr.take(next.providerRequest)).toEqual({ kind: "deny" });
 });
+
+test("release grab consent is explicit, disabled by default, MFA session-bound, provider-one-use and source-revalidated", async () => {
+  let eligible = new Set(["sonarr-demo"]);
+  const opts = {
+    readScope: async () => new Set(input.sources),
+    readReleaseGrabScope: async () => eligible,
+  };
+  expect(
+    createLocalFixtureConsentRequests(opts).open({
+      ...input,
+      releaseGrab: true,
+    }),
+  ).toBeNull();
+  expect(
+    createLocalPrivateWebConsentRequests(opts).open({
+      ...input,
+      releaseGrab: true,
+    }),
+  ).toBeNull();
+  const mgr = createLocalPrivateWebConsentRequests({
+    ...opts,
+    enableReleaseGrab: true,
+  });
+  for (const extra of [
+    { mediaSearch: true },
+    { movieMonitor: true },
+    { seriesMonitor: true },
+    { seriesPolicy: true },
+    { seasonPolicy: true },
+    { mediaAdd: true },
+    { seriesAdd: true },
+    { targetedSearch: true },
+    { preferencesRead: true },
+    { preferencesWrite: true },
+    { supervisionRead: true },
+  ] as const)
+    expect(mgr.open({ ...input, releaseGrab: true, ...extra })).toBeNull();
+  const h = mgr.open({ ...input, releaseGrab: true })!;
+  expect(await mgr.preview("owner", h)).toEqual({
+    client: input.client,
+    scope: "library:read release:grab",
+    sources: ["sonarr-demo"],
+  });
+  const guard = async () => true,
+    digest = () => new Uint8Array(32).fill(7);
+  const decision = { kind: "approve" as const, sources: ["sonarr-demo"] };
+  expect(
+    await mgr.decideBound("owner", h, decision, guard, guard, digest),
+  ).toBe(false);
+  expect(
+    await mgr.decideBound(
+      "owner",
+      h,
+      { ...decision, releaseGrab: true },
+      guard,
+      guard,
+    ),
+  ).toBe(false);
+  expect(
+    await mgr.decideBound(
+      "owner",
+      h,
+      { ...decision, sources: ["radarr-demo"], releaseGrab: true },
+      guard,
+      guard,
+      digest,
+    ),
+  ).toBe(false);
+  expect(
+    await mgr.decideBound(
+      "owner",
+      h,
+      { ...decision, releaseGrab: true },
+      guard,
+      guard,
+      digest,
+    ),
+  ).toBe(true);
+  expect(await mgr.take(input.providerRequest)).toEqual({
+    ...decision,
+    releaseGrab: true,
+    sessionDigest: digest,
+    stillSignedIn: guard,
+  });
+  expect(await mgr.take(input.providerRequest)).toBeNull();
+  const next = {
+    ...input,
+    providerRequest: "grab-revoked",
+    releaseGrab: true as const,
+  };
+  const n = mgr.open(next)!;
+  expect(
+    await mgr.decideBound(
+      "owner",
+      n,
+      { ...decision, releaseGrab: true },
+      guard,
+      guard,
+      digest,
+    ),
+  ).toBe(true);
+  eligible = new Set();
+  expect(await mgr.take(next.providerRequest)).toEqual({ kind: "deny" });
+});

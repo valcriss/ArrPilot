@@ -413,6 +413,15 @@ export function resetRestoredAccess(file, now = Date.now) {
           .get()
       )
         db.exec("DELETE FROM arr_targeted_search_grants");
+      if (
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_release_grab_grants' AND type='table'",
+          )
+          .get()
+      )
+        db.exec("DELETE FROM arr_release_grab_grants");
+
       db.exec(`INSERT INTO arr_instance_drafts (instance_id,base_url,api_key_envelope)
         SELECT instance_id,base_url,api_key_envelope FROM arr_instance_connections;
         DELETE FROM arr_instance_connections;`);

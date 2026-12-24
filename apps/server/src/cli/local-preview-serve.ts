@@ -1,3 +1,4 @@
+import type { LocalReleaseGrabQualification } from "./local-private-mcp-trial.js";
 import { createMonitoringAutomationWorker } from "../application/monitoring-automation-worker.js";
 import { createActiveArrCalendarCollector } from "../application/active-arr-calendar-collector.js";
 import { calendarPollMs } from "@arrpilot/database";
@@ -64,6 +65,7 @@ export async function runLocalPreviewServe(
   privateMcpConsent?: Parameters<
     typeof createLocalWebLoginRoutes
   >[0]["privateMcpConsent"],
+  releaseGrabQualification?: LocalReleaseGrabQualification,
 ) {
   if (signal?.aborted) return 0;
   try {
@@ -89,6 +91,12 @@ export async function runLocalPreviewServe(
       approvalFile === undefined
         ? undefined
         : await readPrivateArrApprovalFile(approvalFile);
+    if (releaseGrabQualification && (!activeSources || !approval)) {
+      io.stderr(
+        "Release grab qualification requires active pinned local sources.\n",
+      );
+      return 2;
+    }
     if (trial && !approval) {
       io.stderr(
         "The private MCP trial requires a local source approval file.\n",
@@ -310,6 +318,9 @@ export async function runLocalPreviewServe(
                   ? activeArrBindingStore({ store: lease, approval })
                   : lease,
                 openEnvelope: vault.open,
+                ...(releaseGrabQualification?.readConnect
+                  ? { connect: releaseGrabQualification.readConnect }
+                  : {}),
               },
               webOrigin,
               activeSources,
@@ -324,6 +335,8 @@ export async function runLocalPreviewServe(
               monitoringAutomationEnabled
                 ? () => monitoringAutomationLoop?.available() === true
                 : undefined,
+              releaseGrabQualification,
+              vault.releaseEvidenceFingerprints,
             );
           if (signal?.aborted) return 0;
           const consent = runtime?.pending ?? privateMcpConsent;
@@ -535,6 +548,26 @@ export async function runLocalPreviewServe(
                                 approval,
                                 store: lease,
                                 openEnvelope: vault.open,
+                                releaseGrabFingerprints:
+                                  vault.releaseEvidenceFingerprints,
+                                ...(releaseGrabQualification
+                                  ? {
+                                      releaseGrabQualified:
+                                        releaseGrabQualification.available,
+                                      ...(releaseGrabQualification.readConnect
+                                        ? {
+                                            connect:
+                                              releaseGrabQualification.readConnect,
+                                          }
+                                        : {}),
+                                      ...(releaseGrabQualification.writeConnect
+                                        ? {
+                                            releaseGrabConnect:
+                                              releaseGrabQualification.writeConnect,
+                                          }
+                                        : {}),
+                                    }
+                                  : {}),
                                 schedulerAvailable: () =>
                                   scheduler?.available() === true,
                                 monitoringAutomationAvailable: () =>

@@ -1,4 +1,13 @@
 import {
+  createActiveReleaseGrabAccess,
+  releaseGrabAccessInput,
+} from "./active-release-grab-access.js";
+import {
+  createActiveReleaseGrabWorkflow,
+  releaseGrabConfirmInput,
+  projectReleaseGrabOutput,
+} from "./active-release-grab-workflow.js";
+import {
   privateMonitoringSummaryInput,
   privateMonitoringSummaryOutput,
   matchesPrivateMonitoringSummary,
@@ -324,6 +333,14 @@ export const targetedSearchExecuteInput = z
   })
   .refine((v) => v.draftId === v.query.source);
 export const activeArrInput = z.discriminatedUnion("action", [
+  ...releaseGrabAccessInput.options,
+  z
+    .strictObject({
+      action: z.literal("release-grab-execute"),
+      draftId,
+      query: releaseGrabConfirmInput,
+    })
+    .refine((value) => value.draftId === value.query.source),
   z.strictObject({ action: z.literal("test"), draftId }),
   z.strictObject({
     action: z.literal("activate"),
@@ -661,6 +678,14 @@ export function activeArrBindingStore({
 export function createActiveArrConnections(
   options: Omit<Options, "store"> & {
     store: Store;
+    /** Explicit local qualification opt-in; production callers omit it. */
+    releaseGrabQualified?: () => boolean;
+    releaseGrabFingerprints?: NonNullable<
+      Parameters<typeof createActiveReleaseGrabWorkflow>[0]["fingerprints"]
+    >;
+    releaseGrabConnect?: NonNullable<
+      Parameters<typeof createActiveReleaseGrabWorkflow>[0]["connect"]
+    >;
     schedulerAvailable?: () => boolean;
     monitoringAutomationAvailable?: () => boolean;
     monitoringQualityCutoffAvailable?: () => boolean;
@@ -780,6 +805,7 @@ export function createActiveArrConnections(
   const commandStatus = createPrivateCommandObservation(
     { ...options, store: activeArrBindingStore(options) },
     store,
+    options.releaseGrabFingerprints,
   );
   const reconcile = createPrivateCommandReconciliation({
     ...options,
@@ -811,8 +837,34 @@ export function createActiveArrConnections(
   const activeReader = createPrivateArrDraftInspection(
     { ...options, store: activeArrBindingStore(options) },
     "private-web",
-    { streamRadarr: true },
+    {
+      streamRadarr: true,
+      releaseGrabStaging: options.releaseGrabQualified !== undefined,
+    },
   );
+  const releaseGrabAccess = options.releaseGrabQualified
+    ? createActiveReleaseGrabAccess({
+        store,
+        approval,
+        openEnvelope: options.openEnvelope,
+        nativeQualified: options.releaseGrabQualified,
+      })
+    : undefined;
+  const releaseGrabWorkflow = options.releaseGrabQualified
+    ? createActiveReleaseGrabWorkflow({
+        store,
+        inspection: activeReader,
+        approval,
+        openEnvelope: options.openEnvelope,
+        nativeQualified: options.releaseGrabQualified,
+        ...(options.releaseGrabFingerprints
+          ? { fingerprints: options.releaseGrabFingerprints }
+          : {}),
+        ...(options.releaseGrabConnect
+          ? { connect: options.releaseGrabConnect }
+          : {}),
+      })
+    : undefined;
   const schedulerRules = createSchedulerRuleReview(
     store,
     activeReader.inspectQualityProfiles,
@@ -1087,6 +1139,47 @@ export function createActiveArrConnections(
       !(await permission.stillSignedIn())
     )
       return { state: "denied" } as const;
+    if (
+      input.action === "release-grab-access-status" ||
+      input.action === "release-grab-access-prepare" ||
+      input.action === "release-grab-access-confirm"
+    ) {
+      return releaseGrabAccess
+        ? releaseGrabAccess(actor, sessionToken, scope, input, permission)
+        : { state: "denied" as const };
+    }
+    if (input.action === "release-grab-execute") {
+      const denied = { state: "not-qualified" } as const;
+      if (
+        !releaseGrabWorkflow ||
+        input.draftId !== input.query.source ||
+        !releaseGrabConfirmInput.safeParse(input.query).success
+      )
+        return denied;
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return denied;
+      try {
+        const result = await releaseGrabWorkflow(
+          {
+            actor,
+            scope,
+            channel: "web",
+            sessionDigest: digest,
+            signal: permission.signal,
+            stillSignedIn: permission.stillSignedIn,
+            stillChannelAuthorized: async (source) =>
+              source === input.draftId &&
+              options.releaseGrabQualified?.() === true &&
+              !permission.signal.aborted &&
+              (await permission.stillSignedIn()),
+          },
+          input.query,
+        );
+        return projectReleaseGrabOutput(result, input.query, "web") ?? denied;
+      } finally {
+        digest.fill(0);
+      }
+    }
     if (
       input.action === "notification-delivery-list" ||
       input.action === "notification-delivery-approve" ||

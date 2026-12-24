@@ -18,6 +18,7 @@ export type LocalFixtureReadConsent = Readonly<{
   seriesPolicy?: true;
   seasonPolicy?: true;
   movieMonitor?: true;
+  releaseGrab?: true;
   sources: readonly string[];
 }>;
 
@@ -32,6 +33,7 @@ function verifiedBinding(auth: AuthInfo) {
   const seriesPolicy = auth.scopes.includes("series:policy");
   const seasonPolicy = auth.scopes.includes("season:policy");
   const movieMonitor = auth.scopes.includes("movie:monitor");
+  const releaseGrab = auth.scopes.includes("release:grab");
   const targeted =
     auth.scopes.includes("releases:search") &&
     auth.scopes.includes("downloads:write");
@@ -47,7 +49,11 @@ function verifiedBinding(auth: AuthInfo) {
       auth.scopes.includes("downloads:write") ||
     ((mediaAdd || seriesAdd) && !mediaSearch) ||
     (mediaAdd && seriesAdd) ||
-    ((seriesMonitor || movieMonitor || seriesPolicy || seasonPolicy) &&
+    ((seriesMonitor ||
+      movieMonitor ||
+      seriesPolicy ||
+      seasonPolicy ||
+      releaseGrab) &&
       auth.scopes.length !== 2) ||
     (mediaSearch &&
       (supervision ||
@@ -76,7 +82,8 @@ function verifiedBinding(auth: AuthInfo) {
         Number(seriesMonitor) +
         Number(seriesPolicy) +
         Number(seasonPolicy) +
-        Number(movieMonitor)
+        Number(movieMonitor) +
+        Number(releaseGrab)
   )
     return null;
   return {
@@ -94,6 +101,7 @@ function verifiedBinding(auth: AuthInfo) {
     seriesPolicy,
     seasonPolicy,
     movieMonitor,
+    releaseGrab,
   };
 }
 
@@ -135,6 +143,7 @@ export function createLocalMcpOAuthReadBinding({
           current.seriesPolicy !== binding.seriesPolicy ||
           current.seasonPolicy !== binding.seasonPolicy ||
           current.movieMonitor !== binding.movieMonitor ||
+          current.releaseGrab !== binding.releaseGrab ||
           fresh?.token !== auth.token ||
           fresh.expiresAt !== auth.expiresAt ||
           fresh.resource?.href !== auth.resource?.href
@@ -156,6 +165,7 @@ export function createLocalMcpOAuthReadBinding({
           (consent.seriesPolicy === true) !== binding.seriesPolicy ||
           (consent.seasonPolicy === true) !== binding.seasonPolicy ||
           (consent.movieMonitor === true) !== binding.movieMonitor ||
+          (consent.releaseGrab === true) !== binding.releaseGrab ||
           consent.sources.length > 32 ||
           !consent.sources.every((id) => demoSourceIdPattern.test(id))
         )

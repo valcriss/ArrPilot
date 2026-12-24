@@ -258,6 +258,7 @@ export type ActiveArrSource = Readonly<{
   movieMonitoringEnabled?: true;
   seriesMonitoringPolicyEnabled?: true;
   seasonMonitoringPolicyEnabled?: true;
+  releaseGrabEnabled?: true;
 }>;
 export type PrivateArrDraftBinding = Readonly<{
   id: string;
@@ -362,6 +363,7 @@ export type PersonalMediaPreferenceResult =
 export type CommandLedgerAction =
   | "reserve"
   | "read"
+  | "read-release-evidence"
   | "list"
   | "preflight"
   | "claim"
@@ -394,6 +396,13 @@ export type CommandJournalSummary = CommandJournalCounts & {
   transfer: "not-checked";
   file: "not-checked";
 };
+export type PersistedReleaseEvidenceFingerprint = Readonly<{
+  version: 1;
+  generation: string;
+  scope: string;
+  reference?: string;
+  torrent?: string;
+}>;
 export type CommandLedgerResult =
   | {
       state:
@@ -405,10 +414,20 @@ export type CommandLedgerResult =
         | "invalid-target"
         | "not-claimable"
         | "invalid-result"
+        | "evidence-unavailable"
         | "admitted";
     }
   | { state: "held"; reason: "migration-review" | "restored" }
-  | { state: "recorded" | "replayed" | "visible"; receipt: CommandReceipt }
+  | {
+      state: "release-evidence";
+      activationId: string;
+      fingerprint: PersistedReleaseEvidenceFingerprint;
+    }
+  | {
+      state: "recorded" | "replayed" | "visible";
+      receipt: CommandReceipt;
+      releaseEvidenceRecorded?: true;
+    }
   | { state: "claimed"; claimId: string; receipt: CommandReceipt }
   | {
       state: "preflight";
@@ -1044,6 +1063,38 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         actor: string,
         sessionDigest: Uint8Array,
       ) => Promise<boolean>;
+      readonly readReleaseGrabAccess: (
+        actor: string,
+        id: string,
+        sessionDigest: Uint8Array,
+      ) => Promise<{
+        id: string;
+        revision: string;
+        activationId: string;
+        writeEpoch: string | null;
+        enabled: boolean;
+        writeHeld: boolean;
+      } | null>;
+      readonly changeReleaseGrabAccess: (
+        actor: string,
+        input: unknown,
+        sessionDigest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly readActiveReleaseGrabKey: (
+        actor: string,
+        id: string,
+        url: string,
+        address: string,
+        keyDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: import("@arrpilot/security").SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: string,
+        activationId: string,
+        writeEpoch: string,
+        sessionDigest: Uint8Array,
+      ) => Promise<Buffer | null>;
       readonly readTargetedSearchAccess: (
         actor: string,
         id: string,

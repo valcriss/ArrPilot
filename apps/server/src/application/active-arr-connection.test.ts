@@ -1,3 +1,4 @@
+import { createReleaseEvidenceFingerprints } from "./private-release-evidence-fingerprint.js";
 import { movieAdditionBatchChildId } from "./radarr-movie-addition-batch-contract.js";
 import {
   privatePersonalMediaPreferenceWebInput,
@@ -30,6 +31,7 @@ function fixture(
   seriesConnect?: Options["seriesConnect"],
   monitorConnect?: Options["monitorConnect"],
   movieMonitorConnect?: Options["movieMonitorConnect"],
+  releaseGrabFingerprints?: Options["releaseGrabFingerprints"],
 ) {
   const store = {
     readPrivateArrDraftBinding: vi.fn(async () => ({
@@ -156,6 +158,7 @@ function fixture(
     ...(seriesConnect ? { seriesConnect } : {}),
     ...(monitorConnect ? { monitorConnect } : {}),
     ...(movieMonitorConnect ? { movieMonitorConnect } : {}),
+    ...(releaseGrabFingerprints ? { releaseGrabFingerprints } : {}),
   };
   const activation = createActiveArrConnections(options),
     token = createWebSessionToken();
@@ -3570,4 +3573,432 @@ test("active Web batch review is source-bound and its deterministic child proof 
     }),
   ).toEqual({ state: "not-submitted" });
   expect(f.store.runArrMovieAdditionLedger).not.toHaveBeenCalled();
+});
+
+test("release grab Web handler remains disabled by default; explicit fixture opt-in only uses source-grant review and denies an unprepared execution", async () => {
+  const f = fixture();
+  const status = { action: "release-grab-access-status", draftId } as const;
+  const query = {
+    source: draftId,
+    target: {
+      kind: "episode" as const,
+      seriesId: 8,
+      seasonNumber: 1,
+      episodeNumber: 1,
+    },
+    sessionId: "11111111-2222-4333-8444-555555555555",
+    preparationRef: "22222222-3333-4444-8555-666666666666",
+    confirmed: true as const,
+  };
+  expect(await f.run(status)).toEqual({ state: "denied" });
+  expect(
+    await f.run({ action: "release-grab-execute", draftId, query }),
+  ).toEqual({ state: "not-qualified" });
+  expect(
+    activeArrInput.safeParse({
+      action: "release-grab-execute",
+      draftId: otherId,
+      query,
+    }).success,
+  ).toBe(false);
+  expect(
+    activeArrInput.safeParse({
+      action: "release-grab-execute",
+      draftId,
+      query: { ...query, guid: "private" },
+    }).success,
+  ).toBe(false);
+  expect(f.paths).toHaveLength(0);
+  const binding = {
+    id: draftId,
+    kind: "sonarr" as const,
+    baseUrl,
+    revision: "a".repeat(64),
+  };
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  let enabled = false,
+    qualified = true;
+  const store = {
+    ...f.store,
+    readReleaseGrabAccess: vi.fn(async () => ({
+      id: draftId,
+      revision: binding.revision,
+      activationId: "33333333-4444-4555-8666-777777777777",
+      writeEpoch: enabled ? "44444444-5555-4666-8777-888888888888" : null,
+      enabled,
+      writeHeld: false,
+    })),
+    changeReleaseGrabAccess: vi.fn(async (_actor: string, value: unknown) => {
+      enabled = (value as { enable: boolean }).enable;
+      return true;
+    }),
+    readActiveReleaseGrabKey: vi.fn(async () => Buffer.from(key)),
+  };
+  const handler = createActiveArrConnections({
+    approval,
+    store: store as unknown as Options["store"],
+    openEnvelope: () => null,
+    connect: f.connect,
+    releaseGrabQualified: () => qualified,
+  });
+  const call = (input: unknown) =>
+    handler(
+      "admin",
+      f.token.token,
+      "browser-a",
+      activeArrInput.parse(input),
+      f.permission,
+    );
+  expect(await call(status)).toMatchObject({
+    state: "release-grab-access-status",
+    enabled: false,
+    qualified: true,
+  });
+  const review = await call({
+    action: "release-grab-access-prepare",
+    draftId,
+    enable: true,
+  });
+  if (review.state !== "release-grab-access-preview")
+    throw Error("approval preview");
+  expect(
+    await call({
+      action: "release-grab-access-confirm",
+      draftId,
+      enable: true,
+      proof: review.proof,
+    }),
+  ).toEqual({ state: "release-grab-access-changed", enabled: true });
+  expect(
+    await call({ action: "release-grab-execute", draftId, query }),
+  ).toEqual({ state: "not-qualified" });
+  expect(store.runArrCommandLedger).not.toHaveBeenCalled();
+  expect(store.readActiveReleaseGrabKey).not.toHaveBeenCalled();
+  expect(f.paths).toHaveLength(0);
+  qualified = false;
+  const revoke = await call({
+    action: "release-grab-access-prepare",
+    draftId,
+    enable: false,
+  });
+  if (revoke.state !== "release-grab-access-preview")
+    throw Error("revoke preview");
+  expect(
+    await call({
+      action: "release-grab-access-confirm",
+      draftId,
+      enable: false,
+      proof: revoke.proof,
+    }),
+  ).toEqual({ state: "release-grab-access-changed", enabled: false });
+});
+
+test("release receipt observes only its exact target history under current read binding, never settles or retries a grab", async () => {
+  const f = fixture(),
+    at = new Date().toISOString(),
+    operationId = "12345678-1234-4234-8234-123456789abc";
+  f.store.readActiveArrBinding.mockResolvedValue({
+    id: draftId,
+    kind: "sonarr",
+    baseUrl,
+    revision: "a".repeat(64),
+  });
+  f.store.readActiveArrKey.mockImplementation(async () => Buffer.from(key));
+  const item = {
+    operationId,
+    sourceId: draftId,
+    sourceBinding: "current-activation" as const,
+    operation: "release-grab" as const,
+    channel: "web" as const,
+    target: {
+      kind: "episode" as const,
+      seriesId: 10,
+      episodeId: 11,
+      seasonNumber: 1,
+      episodeNumber: 2,
+    },
+    state: "outcome-unknown" as const,
+    reason: "ambiguous-response" as const,
+    createdAt: at,
+    updatedAt: at,
+    dispatchAdmittedAt: at,
+    nativeCommandId: null,
+    transfer: "not-checked" as const,
+    file: "not-checked" as const,
+    events: [
+      {
+        sequence: 1,
+        state: "reserved" as const,
+        reason: "confirmed-intent" as const,
+        origin: "actor" as const,
+        observedAt: at,
+      },
+    ],
+  };
+  const query = { action: "command-status", draftId, operationId };
+  f.store.runArrCommandLedger.mockResolvedValue({
+    state: "visible",
+    receipt: { ...item, sourceBinding: "changed" },
+  });
+  expect(await f.run(query)).toMatchObject({
+    state: "unverified",
+    reason: "source-binding-changed",
+  });
+  expect(f.paths).toEqual([]);
+  f.store.runArrCommandLedger.mockResolvedValue({
+    state: "visible",
+    receipt: { ...item, dispatchAdmittedAt: null },
+  });
+  expect(await f.run(query)).toMatchObject({
+    state: "unverified",
+    reason: "not-admitted-grab",
+  });
+  expect(f.paths).toEqual([]);
+  f.store.runArrCommandLedger.mockResolvedValue({
+    state: "visible",
+    receipt: item,
+  });
+  const targetPath = "/api/v3/episode?seriesId=10",
+    historyPath =
+      "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true&seriesIds=10&episodeId=11";
+  f.reviewBodies.set(targetPath, [
+    { id: 11, seriesId: 10, seasonNumber: 1, episodeNumber: 2 },
+    { id: 12, seriesId: 10, seasonNumber: 1, episodeNumber: 3 },
+  ]);
+  const hist = (episodeId: number) => ({
+    page: 1,
+    pageSize: 25,
+    totalRecords: 1,
+    records: [
+      {
+        id: 1,
+        seriesId: 10,
+        episodeId,
+        eventType: "grabbed",
+        date: at,
+        data: { Guid: "private-native-token" },
+      },
+    ],
+  });
+  f.reviewBodies.set(historyPath, hist(12));
+  expect(await f.run(query)).toMatchObject({
+    state: "unverified",
+    reason: "native-history-unverified",
+  });
+  expect(f.paths).toEqual([targetPath, historyPath, targetPath]);
+  f.paths.length = 0;
+  f.reviewBodies.set(historyPath, hist(11));
+  expect(await f.run(query)).toMatchObject({
+    state: "release-history-context",
+    receiptState: "outcome-unknown",
+    receiptCorrelation: "not-established",
+    history: { grabRecordedInWindow: 1 },
+    transfer: "not-checked",
+    file: "not-checked",
+  });
+  expect(f.paths).toEqual([targetPath, historyPath, targetPath]);
+  expect(
+    f.store.runArrCommandLedger.mock.calls.every((call) => call[1] === "read"),
+  ).toBe(true);
+  // Losing the receipt or the exact target after history must fail closed.
+  f.paths.length = 0;
+  f.onRead.callback = () => {
+    if (f.paths.at(-1) === historyPath)
+      f.store.runArrCommandLedger.mockResolvedValue({ state: "not-visible" });
+  };
+  expect(await f.run(query)).toEqual({ state: "denied" });
+  expect(f.paths).toEqual([targetPath, historyPath]);
+});
+
+test("release journal follows one reverified native transfer and independent target file, without writes or raw ID disclosure", async () => {
+  const fingerprints = createReleaseEvidenceFingerprints(Buffer.alloc(32, 9));
+  const f = fixture(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    fingerprints,
+  );
+  const at = new Date().toISOString(),
+    operationId = "12345678-1234-4234-8234-123456789abc",
+    activationId = "23456789-1234-4234-8234-123456789abc";
+  f.store.readActiveArrBinding.mockResolvedValue({
+    id: draftId,
+    kind: "sonarr",
+    baseUrl,
+    revision: "a".repeat(64),
+  });
+  f.store.readActiveArrKey.mockImplementation(async () => Buffer.from(key));
+  const target = {
+    kind: "episode" as const,
+    seriesId: 10,
+    episodeId: 11,
+    seasonNumber: 1,
+    episodeNumber: 2,
+  };
+  const item = {
+    operationId,
+    sourceId: draftId,
+    sourceBinding: "current-activation" as const,
+    operation: "release-grab" as const,
+    channel: "web" as const,
+    target,
+    state: "accepted" as const,
+    reason: "adapter-accepted" as const,
+    createdAt: at,
+    updatedAt: at,
+    dispatchAdmittedAt: at,
+    nativeCommandId: null,
+    transfer: "not-checked" as const,
+    file: "not-checked" as const,
+    events: [
+      {
+        sequence: 1,
+        state: "reserved" as const,
+        reason: "confirmed-intent" as const,
+        origin: "actor" as const,
+        observedAt: at,
+      },
+    ],
+  };
+  const material = {
+      protocol: "usenet" as const,
+      guid: "fixture-guid",
+      indexer: "Fixture",
+    },
+    fingerprint = fingerprints.fingerprint(
+      { actor: "admin", source: draftId, activationId, operationId, target },
+      material,
+    )!;
+  f.store.runArrCommandLedger.mockImplementation(async (_actor, action) =>
+    action === "read-release-evidence"
+      ? {
+          state: "release-evidence",
+          activationId,
+          fingerprint: {
+            version: 1,
+            generation: fingerprint.generation,
+            scope: fingerprint.scope,
+            reference: fingerprint.reference!,
+          },
+        }
+      : { state: "visible", receipt: item },
+  );
+  const targetPath = "/api/v3/episode?seriesId=10",
+    historyPath =
+      "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true&seriesIds=10&episodeId=11",
+    queuePath = "/api/v3/queue?page=1&pageSize=25&seriesIds=10",
+    downloadId = "PRIVATE-TRANSFER-1",
+    relatedPath = historyPath + "&downloadId=" + downloadId;
+  const row = {
+      id: 1,
+      seriesId: 10,
+      episodeId: 11,
+      eventType: "grabbed",
+      date: at,
+      downloadId,
+      data: { Protocol: "1", Guid: material.guid, Indexer: material.indexer },
+    },
+    page = (records: unknown[]) => ({
+      page: 1,
+      pageSize: 25,
+      totalRecords: records.length,
+      records,
+    });
+  f.reviewBodies.set(targetPath, [
+    {
+      id: 11,
+      seriesId: 10,
+      seasonNumber: 1,
+      episodeNumber: 2,
+      hasFile: true,
+      episodeFileId: 123,
+    },
+  ]);
+  f.reviewBodies.set("/api/v3/episodefile/123", {
+    id: 123,
+    seriesId: 10,
+    seasonNumber: 1,
+    size: 100,
+    path: "/private/native/path",
+  });
+  f.reviewBodies.set(historyPath, page([row]));
+  f.reviewBodies.set(
+    relatedPath,
+    page([row, { ...row, id: 2, eventType: "downloadFolderImported" }]),
+  );
+  f.reviewBodies.set(
+    queuePath,
+    page([
+      {
+        id: 3,
+        seriesId: 10,
+        episodeId: 11,
+        downloadId,
+        status: "downloading",
+        size: 100,
+        sizeleft: 30,
+      },
+    ]),
+  );
+  const query = { action: "command-status", draftId, operationId };
+  const result = await f.run(query);
+  expect(result).toMatchObject({
+    state: "release-history-context",
+    receiptCorrelation: "not-established",
+    transfer: "not-checked",
+    file: "not-checked",
+    lifecycle: {
+      state: "observed",
+      basis: "reported-transfer-and-target-not-receipt",
+      queue: { state: "observed", reportedState: "downloading", progress: 70 },
+      history: { state: "observed", grabs: 1, imports: 1 },
+      targetFile: "native-record-verified",
+      diskFileVerified: false,
+    },
+  });
+  expect(JSON.stringify(result)).not.toContain(downloadId);
+  expect(JSON.stringify(result)).not.toContain(material.guid);
+  expect(JSON.stringify(result)).not.toContain("/private/native/path");
+  expect(JSON.stringify(result)).not.toContain(fingerprint.reference);
+  expect(f.paths).toContain(relatedPath);
+  expect(
+    f.store.runArrCommandLedger.mock.calls.every((c) =>
+      ["read", "read-release-evidence"].includes(c[1]),
+    ),
+  ).toBe(true);
+  f.paths.length = 0;
+  f.reviewBodies.set(
+    relatedPath,
+    page([{ ...row, data: { ...row.data, Guid: "wrong" } }]),
+  );
+  expect(await f.run(query)).toMatchObject({
+    state: "release-history-context",
+    lifecycle: { state: "unverified" },
+  });
+  expect(f.paths).not.toContain("/api/v3/episodefile/123");
+  f.paths.length = 0;
+  f.reviewBodies.set(historyPath, page([row, { ...row, id: 7 }]));
+  expect(await f.run(query)).toMatchObject({
+    state: "release-history-context",
+    lifecycle: { state: "unverified" },
+  });
+  expect(f.paths).not.toContain(queuePath);
+  f.paths.length = 0;
+  f.reviewBodies.set(historyPath, page([{ ...row, downloadId: undefined }]));
+  expect(await f.run(query)).toMatchObject({
+    state: "release-history-context",
+    releaseEvidence: { referenceMatches: 1 },
+    lifecycle: { state: "unverified" },
+  });
+  expect(f.paths).not.toContain(queuePath);
+  f.paths.length = 0;
+  f.reviewBodies.set(historyPath, page([row]));
+  f.onRead.callback = () => {
+    if (f.paths.at(-1) === queuePath)
+      f.store.runArrCommandLedger.mockResolvedValue({ state: "not-visible" });
+  };
+  expect(await f.run(query)).toEqual({ state: "denied" });
+  expect(f.paths).not.toContain(relatedPath);
 });

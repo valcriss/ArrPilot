@@ -391,7 +391,7 @@ export function assertDatabaseSchema(databasePath) {
       "SELECT id, write_hold, hold_reason FROM arr_command_ledger_state LIMIT 0",
     );
     db.prepare(
-      "SELECT id, creator_id, instance_id, operation, channel, target_kind, media_id, item_id, tmdb_id, season_number, episode_number, state, reason, created_at_ms, updated_at_ms, claim_digest, dispatch_admitted_at_ms, native_command_id, source_activation_id, targeted_write_epoch, reconciled_status, reconciled_queued_at_ms, reconciled_observed_at_ms, reconciled_at_ms, batch_ref, batch_position, batch_size, scheduler_run_id FROM arr_command_intents LIMIT 0",
+      "SELECT id, creator_id, instance_id, operation, channel, target_kind, media_id, item_id, tmdb_id, season_number, episode_number, state, reason, created_at_ms, updated_at_ms, claim_digest, dispatch_admitted_at_ms, native_command_id, source_activation_id, targeted_write_epoch, release_grab_write_epoch, reconciled_status, reconciled_queued_at_ms, reconciled_observed_at_ms, reconciled_at_ms, batch_ref, batch_position, batch_size, scheduler_run_id FROM arr_command_intents LIMIT 0",
     );
     db.prepare(
       "SELECT id, command_id, observed_at_ms, state, reason, origin FROM arr_command_events LIMIT 0",
@@ -1405,6 +1405,92 @@ export function assertDatabaseSchema(databasePath) {
         commandGrantIndex[0]?.name === "instance_id",
       "DATABASE_SCHEMA_LAYOUT",
     );
+    requireSchema(
+      table.get("arr_release_grab_grants"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT user_id,instance_id,activation_id,write_epoch,approved_at_ms FROM arr_release_grab_grants LIMIT 0",
+    );
+    const releaseGrantPk = db
+      .prepare(
+        "SELECT name FROM pragma_table_info('arr_release_grab_grants') WHERE pk>0 ORDER BY pk",
+      )
+      .all();
+    const releaseGrantFks = db
+      .prepare(
+        `SELECT "from" AS name,"table" AS target,"to" AS destination FROM pragma_foreign_key_list('arr_release_grab_grants') WHERE on_delete='CASCADE' AND on_update='RESTRICT' ORDER BY "table","from"`,
+      )
+      .all();
+    const releaseGrantIndex = db
+      .prepare(
+        "SELECT name FROM pragma_index_info('arr_release_grab_grants_instance_id_idx') ORDER BY seqno",
+      )
+      .all();
+    requireSchema(
+      JSON.stringify(releaseGrantPk.map((c) => c.name)) ===
+        JSON.stringify(["user_id", "instance_id"]) &&
+        JSON.stringify(
+          releaseGrantFks.map((c) => [c.name, c.target, c.destination]),
+        ) ===
+          JSON.stringify([
+            ["instance_id", "arr_instance_connections", "instance_id"],
+            ["instance_id", "arr_instance_grants", "instance_id"],
+            ["user_id", "arr_instance_grants", "user_id"],
+          ]) &&
+        releaseGrantIndex.length === 1 &&
+        releaseGrantIndex[0]?.name === "instance_id",
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const name of [
+      "arr_release_grab_epoch_guard",
+      "arr_release_grab_epoch_immutable",
+    ]) {
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger'",
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      table.get("arr_release_grab_evidence"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT command_id,version,key_generation,scope_digest,reference_digest,torrent_digest FROM arr_release_grab_evidence LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT name FROM pragma_table_info('arr_release_grab_evidence') WHERE pk=1",
+        )
+        .get()?.name === "command_id",
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_foreign_key_list('arr_release_grab_evidence') WHERE "from"='command_id' AND "table"='arr_command_intents' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const name of [
+      "arr_release_evidence_reservation_guard",
+      "arr_release_evidence_immutable",
+      "arr_release_evidence_erase_anonymized",
+    ])
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger'",
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
     db.prepare(
       "SELECT id, token_digest, expires_at_ms, completed_at_ms FROM bootstrap_state LIMIT 0",

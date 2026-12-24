@@ -19,6 +19,7 @@ export const localPrivateSeriesMonitorScope = "library:read series:monitor";
 export const localPrivateSeriesPolicyScope = "library:read series:policy";
 export const localPrivateSeasonPolicyScope = "library:read season:policy";
 export const localPrivateMovieMonitorScope = "library:read movie:monitor";
+export const localPrivateReleaseGrabScope = "library:read release:grab";
 export const localPrivateTargetedSearchScope =
   "downloads:write library:read preferences:read releases:search";
 export function parsePrivateOAuthScope(
@@ -34,6 +35,7 @@ export function parsePrivateOAuthScope(
   enableMovieMonitor = false,
   enableSeriesPolicy = false,
   enableSeasonPolicy = false,
+  enableReleaseGrab = false,
 ) {
   if (value === localPrivateOAuthScope) return localPrivateOAuthScope;
   if (typeof value !== "string") return null;
@@ -58,6 +60,8 @@ export function parsePrivateOAuthScope(
     return localPrivateSeriesPolicyScope;
   if (enableSeasonPolicy && canonical === localPrivateSeasonPolicyScope)
     return localPrivateSeasonPolicyScope;
+  if (enableReleaseGrab && canonical === localPrivateReleaseGrabScope)
+    return localPrivateReleaseGrabScope;
   if (enableMovieMonitor && canonical === localPrivateMovieMonitorScope)
     return localPrivateMovieMonitorScope;
   if (enableMediaSearch && canonical === localPrivateMediaSearchScope)
@@ -111,6 +115,7 @@ export function createLocalPrivateOAuthProviderConfig(
     enableMovieMonitor = false,
     enableSeriesPolicy = false,
     enableSeasonPolicy = false,
+    enableReleaseGrab = false,
   }: {
     issuer: string;
     resource: URL;
@@ -129,6 +134,7 @@ export function createLocalPrivateOAuthProviderConfig(
     enableMovieMonitor?: boolean;
     enableSeriesPolicy?: boolean;
     enableSeasonPolicy?: boolean;
+    enableReleaseGrab?: boolean;
   },
   resourceProtocol: "http:" | "https:" = "http:",
 ) {
@@ -223,6 +229,7 @@ export function createLocalPrivateOAuthProviderConfig(
               ...(enableSeriesPolicy ? ["series:policy"] : []),
               ...(enableSeasonPolicy ? ["season:policy"] : []),
               ...(enableMovieMonitor ? ["movie:monitor"] : []),
+              ...(enableReleaseGrab ? ["release:grab"] : []),
               ...(enablePreferences ? [localPrivatePreferencesScope] : []),
               ...(enablePreferences && enablePreferenceWrite
                 ? ["preferences:write"]
@@ -293,6 +300,7 @@ export function createLocalPrivateOAuthTokenReader({
   enableMovieMonitor = false,
   enableSeriesPolicy = false,
   enableSeasonPolicy = false,
+  enableReleaseGrab = false,
 }: {
   resource: URL;
   clientId: string;
@@ -312,6 +320,7 @@ export function createLocalPrivateOAuthTokenReader({
     seriesPolicy?: true;
     seasonPolicy?: true;
     movieMonitor?: true;
+    releaseGrab?: true;
   } | null>;
   now?: () => number;
   enablePreferences?: boolean;
@@ -325,6 +334,7 @@ export function createLocalPrivateOAuthTokenReader({
   enableMovieMonitor?: boolean;
   enableSeriesPolicy?: boolean;
   enableSeasonPolicy?: boolean;
+  enableReleaseGrab?: boolean;
 }) {
   const audience = resource.href;
   return async (token: string): Promise<AuthInfo | null> => {
@@ -344,6 +354,7 @@ export function createLocalPrivateOAuthTokenReader({
         enableMovieMonitor,
         enableSeriesPolicy,
         enableSeasonPolicy,
+        enableReleaseGrab,
       );
       if (
         !record?.isValid ||
@@ -370,7 +381,8 @@ export function createLocalPrivateOAuthTokenReader({
             scope !== localPrivateSeriesMonitorScope &&
             scope !== localPrivateSeriesPolicyScope &&
             scope !== localPrivateSeasonPolicyScope &&
-            scope !== localPrivateMovieMonitorScope) ||
+            scope !== localPrivateMovieMonitorScope &&
+            scope !== localPrivateReleaseGrabScope) ||
         (consent.preferencesWrite === true) !==
           (scope === localPrivatePreferenceWriteScope) ||
         (consent.targetedSearch === true) !==
@@ -392,6 +404,8 @@ export function createLocalPrivateOAuthTokenReader({
           (scope === localPrivateSeasonPolicyScope) ||
         (consent.movieMonitor === true) !==
           (scope === localPrivateMovieMonitorScope) ||
+        (consent.releaseGrab === true) !==
+          (scope === localPrivateReleaseGrabScope) ||
         !Number.isSafeInteger(time) ||
         record.exp <= Math.floor(time / 1000)
       )
