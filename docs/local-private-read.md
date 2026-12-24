@@ -1183,3 +1183,10 @@ de rafraîchissement, jamais une écriture Arr. La vérification native
 reste distincte du signal et la collecte indépendante continue sans
 webhook. La route est désactivée par défaut et non exposée par le
 démarrage normal.
+
+### Collecte indépendante des téléchargements (recette locale)
+
+Voir [la recette FR/EN](download-observation-recipe.md) : agrégats locaux
+bornés par activation, historique de couverture sur 24 h/7 j, consultation
+Web/MCP sans GET natif au moment de la lecture, distincte du webhook et
+du journal de commandes.

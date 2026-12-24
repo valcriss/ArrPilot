@@ -1,3 +1,9 @@
+import {
+  projectDownloadQueue,
+  projectDownloadHistory,
+} from "../dist/application/active-arr-download-collector.js";
+import { projectPrivateQueue } from "../dist/application/private-arr-queue.js";
+import { projectPrivateHistory } from "../dist/application/private-arr-history.js";
 import { createServer as createHttpServer } from "node:http";
 import { createArrWebhookHints } from "../dist/application/arr-webhook-hints.js";
 import {
@@ -998,6 +1004,64 @@ async function checkPinnedHistory(kind, binary, version) {
       const history = createLocalArrNativeHistoryFixture(target, options);
       assert.deepEqual(await history(), empty);
       await populateNativeHistory(target, 3);
+      const snapshotKind = kind === "sonarr" ? "Sonarr" : "Radarr";
+      const snapshotRead = async (path) => {
+        const response = await globalThis.fetch(
+          "http://127.0.0.1:" + port + "/compat" + path,
+          {
+            headers: { "X-Api-Key": key },
+            redirect: "error",
+            signal: globalThis.AbortSignal.timeout(6000),
+          },
+        );
+        assert.equal(response.status, 200);
+        return response.json();
+      };
+      const historySnapshotPath =
+        "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&" +
+        (kind === "sonarr"
+          ? "includeSeries=true&includeEpisode=true"
+          : "includeMovie=true");
+      const queueSnapshot = projectDownloadQueue(
+        kind,
+        projectPrivateQueue(
+          snapshotKind,
+          1,
+          await snapshotRead("/api/v3/queue?page=1&pageSize=25"),
+        ),
+      );
+      assert.deepEqual(queueSnapshot, {
+        total: 0,
+        rows: 0,
+        waiting: 0,
+        downloading: 0,
+        paused: 0,
+        importing: 0,
+        blocked: 0,
+        failed: 0,
+        other: 0,
+        sizeKnown: 0,
+        sizeBytes: null,
+        remainingKnown: 0,
+        remainingBytes: null,
+      });
+      const historySnapshot = () =>
+        snapshotRead(historySnapshotPath).then((raw) =>
+          projectDownloadHistory(
+            kind,
+            projectPrivateHistory(snapshotKind, 1, raw),
+          ),
+        );
+      assert.deepEqual(await historySnapshot(), {
+        total: 3,
+        rows: 3,
+        grabs: 1,
+        imports: 1,
+        failures: 1,
+        other: 0,
+        dated: 3,
+      });
+
       assert.deepEqual(await history(), {
         status: "observed",
         evidence: ["grab-recorded", "import-recorded", "failure-recorded"],
@@ -1043,6 +1107,26 @@ async function checkPinnedHistory(kind, binary, version) {
         "unverified",
       );
       await populateNativeHistory(target, 26);
+      const partialSnapshot = await historySnapshot();
+      assert.equal(partialSnapshot.total, 26);
+      assert.equal(partialSnapshot.rows, 25);
+      assert.equal(
+        partialSnapshot.grabs +
+          partialSnapshot.imports +
+          partialSnapshot.failures +
+          partialSnapshot.other,
+        25,
+      );
+      assert.doesNotMatch(
+        JSON.stringify(partialSnapshot),
+        /arrpilot-fixture-attempt|ArrPilot fictional native history/u,
+      );
+      process.stdout.write(
+        "Pinned " +
+          kind +
+          " native sampled queue empty, history 3/3 complete and 25/26 partial, aggregate counts only, no native write.\n",
+      );
+
       assert.deepEqual(await history(), {
         status: "unverified",
         evidence: [],
@@ -1563,9 +1647,13 @@ if (kind === "mixed") {
   assert.equal(version, pinned[kind]);
   assert.equal(peerBinary, undefined);
   assert.equal(peerVersion, undefined);
-  if (process.env.ARRPILOT_CHECK_WEBHOOK_ONLY !== "1") {
-    await runSingle(kind, binary, version);
+  if (process.env.ARRPILOT_CHECK_DOWNLOAD_OBSERVATION_ONLY === "1") {
     await checkPinnedHistory(kind, binary, version);
+  } else {
+    if (process.env.ARRPILOT_CHECK_WEBHOOK_ONLY !== "1") {
+      await runSingle(kind, binary, version);
+      await checkPinnedHistory(kind, binary, version);
+    }
+    await checkPinnedWebhookAuth(kind, binary, version);
   }
-  await checkPinnedWebhookAuth(kind, binary, version);
 }

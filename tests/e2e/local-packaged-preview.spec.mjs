@@ -5390,6 +5390,70 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       async (route) => {
         const input = route.request().postDataJSON();
         actions.push(input.action);
+        if (input.action === "download-observations") {
+          expect(input.draftId).toBe(id);
+          const observedAtMs = 1800000000000,
+            toMs = observedAtMs;
+          const q = {
+            total: 30,
+            rows: 25,
+            waiting: 10,
+            downloading: 8,
+            paused: 2,
+            importing: 1,
+            blocked: 1,
+            failed: 1,
+            other: 2,
+            sizeKnown: 20,
+            sizeBytes: 1000,
+            remainingKnown: 10,
+            remainingBytes: 500,
+          };
+          const h = {
+            total: 2,
+            rows: 2,
+            grabs: 1,
+            imports: 1,
+            failures: 0,
+            other: 0,
+            dated: 2,
+          };
+          const latest = {
+            observedAtMs: toMs - 60000,
+            state: "observed",
+            queue: q,
+            history: h,
+          };
+          return route.fulfill({
+            json: {
+              state: "download-observations",
+              result: {
+                source: id,
+                observedAtMs,
+                days: input.days,
+                intervalMs: 60000,
+                fromMs: toMs - input.days * 86400000,
+                toMs,
+                expectedSlots: input.days * 1440,
+                recordedSlots: 1,
+                maintenanceSlots: 0,
+                missingSlots: input.days * 1440 - 1,
+                queue: {
+                  complete: 0,
+                  partial: 1,
+                  unavailable: 0,
+                  peakReportedTotal: 30,
+                  peakDownloadingInPage: 8,
+                },
+                history: { complete: 1, partial: 0, unavailable: 0 },
+                latest,
+                latestStale: false,
+                recent: [latest],
+                basis: "sampled-page-counts-not-transfer-totals",
+              },
+            },
+          });
+        }
         if (input.action === "health-history") {
           expect(input.draftId).toBe(id);
           return route.fulfill({
@@ -6223,6 +6287,24 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
         /Les périodes non observées ne sont pas comptées comme disponibles/u,
       ),
     ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Consulter les observations" })
+      .click();
+    await expect(
+      page.getByText(
+        /Créneaux observés : 1\/1440.*File partielle : 1.*pas de total de transferts ni preuve d’importation/u,
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        /File : Page partielle 25\/30.*Téléchargements : 8.*Imports signalés sur la page : 1/u,
+      ),
+    ).toBeVisible();
+    await page.getByLabel("Période de téléchargement").selectOption("7");
+    await page
+      .getByRole("button", { name: "Consulter les observations" })
+      .click();
+    await expect(page.getByText(/Créneaux observés : 1\/10080/u)).toBeVisible();
     expect(reviews).toEqual([]);
     const wanted = page.locator("details").filter({
       has: page.getByText("Manquants et qualité cible", { exact: true }),
@@ -6583,6 +6665,8 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "read",
       "health-history",
       "health-history",
+      "download-observations",
+      "download-observations",
       "journal",
       "command-status",
       "journal",

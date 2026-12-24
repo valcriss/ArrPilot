@@ -1,4 +1,9 @@
 import {
+  privateDownloadObservationsInput,
+  privateDownloadObservationsOutput,
+  matchesDownloadObservations,
+} from "../application/private-download-observations.js";
+import {
   privateHealthHistoryInput,
   privateHealthHistoryOutput,
   matchesHealthHistory,
@@ -248,6 +253,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readCommandJournal?: ReadCommandJournal;
   readSchedulerInventory?: PrivateCatalogue["readSchedulerInventory"];
   readHealthHistory?: PrivateCatalogue["readHealthHistory"];
+  readDownloadObservations?: PrivateCatalogue["readDownloadObservations"];
   readCommandStatus?: ReadCommandStatus;
   reconcileCommandReceipt?: ReconcileCommandReceipt;
   readMediaEvidence?: ReadMediaEvidence;
@@ -735,6 +741,49 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return {
               content: [{ type: "text", text: JSON.stringify(output.data) }],
               structuredContent: output.data,
+            };
+          },
+        );
+      const downloadObservations = options.readDownloadObservations;
+      if (downloadObservations)
+        server.registerTool(
+          "get_download_observations",
+          {
+            description:
+              "Read persisted aggregate samples of a currently authorized Arr instance (1 or 7 days). Includes first-page completeness, missing/maintenance observation slots, latest and up to 20 recent samples. Counts are snapshots, not unique transfers or import success totals; no causal receipt, disk proof, live native request or write.",
+            inputSchema: privateDownloadObservationsInput,
+            outputSchema: privateDownloadObservationsOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: unknown = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await downloadObservations(authInfo, input, signal);
+            } catch {
+              /* redact */
+            }
+            const out = privateDownloadObservationsOutput.safeParse(result);
+            if (
+              !out.success ||
+              signal.aborted ||
+              !matchesDownloadObservations(out.data, input)
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
             };
           },
         );

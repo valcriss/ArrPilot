@@ -91,6 +91,16 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
       "DATABASE_SCHEMA_LAYOUT",
     ],
     [
+      "missing download observations table",
+      "DROP TABLE arr_download_observations",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing download observations retention index",
+      "DROP INDEX arr_download_observations_retention_idx",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
       "missing accounts table",
       "DROP TABLE user_accounts",
       "DATABASE_SCHEMA_LAYOUT",

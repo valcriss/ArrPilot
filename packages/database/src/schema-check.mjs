@@ -406,6 +406,31 @@ export function assertDatabaseSchema(databasePath) {
         .get(),
       "DATABASE_SCHEMA_LAYOUT",
     );
+    requireSchema(
+      table.get("arr_download_observations"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT instance_id,activation_id,observed_at_ms,slot,state,queue_json,history_json FROM arr_download_observations LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_download_observations_retention_idx' AND type='index'",
+        )
+        .get() &&
+        db
+          .prepare(
+            `SELECT 1 FROM pragma_foreign_key_list('arr_download_observations') WHERE "from"='instance_id' AND "table"='arr_instances' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+          )
+          .get() &&
+        db
+          .prepare(
+            `SELECT count(*) AS n FROM pragma_table_info('arr_download_observations') WHERE (name='instance_id' AND pk=1) OR (name='activation_id' AND pk=2) OR (name='slot' AND pk=3)`,
+          )
+          .get()?.n === 3,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     const schedulerForeignKey = db
       .prepare(
         `SELECT 1 FROM pragma_foreign_key_list('arr_command_intents') WHERE "from"='scheduler_run_id' AND "table"='arr_scheduled_search_runs' AND "to"='id' AND on_delete='RESTRICT' AND on_update='RESTRICT'`,

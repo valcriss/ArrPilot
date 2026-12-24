@@ -1,3 +1,5 @@
+import { createActiveArrDownloadCollector } from "../dist/application/active-arr-download-collector.js";
+import { createPrivateDownloadObservations } from "../dist/application/private-download-observations.js";
 import { createArrWebhookHints } from "../dist/application/arr-webhook-hints.js";
 import { createActiveArrWebhookReconciler } from "../dist/application/active-arr-webhook-reconcile.js";
 import { createArrWebhookBus } from "../dist/application/arr-webhook-bus.js";
@@ -758,6 +760,41 @@ export async function assertTargetedSearchNativeContract(
               webhookBus.clear();
             }
 
+            // Independent periodic collection, using the existing pinned TLS
+            // and SQLite lease. No webhook, no native write and no raw data.
+            allowedReads.add(
+              "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&" +
+                (kind === "sonarr"
+                  ? "includeSeries=true&includeEpisode=true"
+                  : "includeMovie=true"),
+            );
+            const collectDownloads = createActiveArrDownloadCollector({
+              approval,
+              store: lease,
+              openEnvelope: envelope.open,
+              connect: createLocalVerifiedArrChannel(ca),
+            });
+            const commandsBefore = seen.length;
+            await collectDownloads(globalThis.AbortSignal.timeout(20000));
+            const webDownloads = await call({
+              action: "download-observations",
+              draftId: draft.id,
+              days: 1,
+            });
+            assert.equal(webDownloads.state, "download-observations");
+            assert.equal(webDownloads.result.latest.state, "observed");
+            assert.ok(webDownloads.result.latest.queue);
+            assert.ok(webDownloads.result.latest.history);
+            assert.equal(
+              webDownloads.result.basis,
+              "sampled-page-counts-not-transfer-totals",
+            );
+            assert.equal(seen.length, commandsBefore);
+            process.stdout.write(
+              "Pinned " +
+                kind +
+                " independent download observations persisted via SQLite/TLS, no webhook or write.\n",
+            );
             const webHealth = await call({
               action: "health-history",
               draftId: draft.id,
@@ -799,6 +836,7 @@ export async function assertTargetedSearchNativeContract(
               undefined,
               createPrivateSchedulerInventory(lease),
               createPrivateHealthHistory(lease),
+              createPrivateDownloadObservations(lease),
             );
             try {
               assert.equal(
@@ -811,6 +849,17 @@ export async function assertTargetedSearchNativeContract(
                   stillSignedIn: async () => true,
                 }),
                 true,
+              );
+              const mcpDownloads =
+                await inventoryCatalogue.readPage.readDownloadObservations(
+                  inventoryAuth,
+                  { source: draft.id, days: 1 },
+                  globalThis.AbortSignal.timeout(6000),
+                );
+              assert.deepEqual(mcpDownloads.latest, webDownloads.result.latest);
+              assert.equal(
+                mcpDownloads.basis,
+                "sampled-page-counts-not-transfer-totals",
               );
               const readInventory = () =>
                 inventoryCatalogue.readPage.readSchedulerInventory(
@@ -852,6 +901,15 @@ export async function assertTargetedSearchNativeContract(
               inventoryCatalogue.consent.close();
               assert.equal(await readInventory(), null);
               assert.equal(
+                await inventoryCatalogue.readPage.readDownloadObservations(
+                  inventoryAuth,
+                  { source: draft.id, days: 1 },
+                  globalThis.AbortSignal.timeout(6000),
+                ),
+                null,
+              );
+
+              assert.equal(
                 await inventoryCatalogue.readPage.readHealthHistory(
                   inventoryAuth,
                   { source: draft.id, days: 1 },
@@ -863,6 +921,21 @@ export async function assertTargetedSearchNativeContract(
             } finally {
               inventoryCatalogue.consent.close();
             }
+            // Stop/reopen the actual lease and prove the same current activation's
+            // aggregate remains queryable without a native request.
+            await lease.release();
+            lease = await acquireStartupDatabase(fixture.file);
+            assert.equal(lease.status, "verified");
+            const reopenedDownloads = await lease.readDownloadObservations(
+              fixture.adminId,
+              draft.id,
+              1,
+            );
+            assert.deepEqual(
+              reopenedDownloads.latest,
+              webDownloads.result.latest,
+            );
+            assert.equal(seen.length, commandsBefore);
             process.stdout.write(
               "Verified " +
                 kind +

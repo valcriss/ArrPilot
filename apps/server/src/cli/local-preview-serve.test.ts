@@ -280,3 +280,20 @@ test("opt-in local source listener admits vendor Test only with the current sour
   }
   expect(service.release).toHaveBeenCalledOnce();
 });
+
+test("download monitor rejects opt-in without active pinned local sources, independently of webhook flag", async () => {
+  const output = capture();
+  expect(
+    await runLocalPreviewServe(
+      "/tmp/fixture.db",
+      { ARRPILOT_DOWNLOAD_MONITOR: "1" },
+      output,
+    ),
+  ).toBe(2);
+  expect(output.stderr).toHaveBeenCalledWith(
+    expect.stringContaining(
+      "Download monitoring requires active pinned local sources",
+    ),
+  );
+  expect(service.acquire).not.toHaveBeenCalled();
+});

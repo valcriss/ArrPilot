@@ -1,3 +1,4 @@
+import { createActiveArrDownloadCollector } from "../application/active-arr-download-collector.js";
 import {
   createArrWebhookHints,
   supportsArrWebhookBinding,
@@ -108,6 +109,11 @@ export async function runLocalPreviewServe(
       );
       return 2;
     }
+    const downloadMonitorEnabled = env.ARRPILOT_DOWNLOAD_MONITOR === "1";
+    if (downloadMonitorEnabled && (!activeSources || !approval)) {
+      io.stderr("Download monitoring requires active pinned local sources.\n");
+      return 2;
+    }
     const schedulerEnabled = env.ARRPILOT_SCHEDULED_SEARCH === "1";
     if (schedulerEnabled && (!activeSources || !approval)) {
       io.stderr(
@@ -129,6 +135,7 @@ export async function runLocalPreviewServe(
       const login = createPrivateWebLogin(lease, vault.open);
       let scheduler: ReturnType<typeof startSchedulerLoop> | undefined;
       let healthMonitor: ReturnType<typeof startSchedulerLoop> | undefined;
+      let downloadMonitor: ReturnType<typeof startSchedulerLoop> | undefined;
       let webhookHints: ReturnType<typeof createArrWebhookHints> | undefined;
       let webhookRoute:
         ReturnType<typeof createLocalArrWebhookRoute> | undefined;
@@ -210,6 +217,15 @@ export async function runLocalPreviewServe(
               );
             }
           }
+          if (downloadMonitorEnabled && approval)
+            downloadMonitor = startSchedulerLoop(
+              createActiveArrDownloadCollector({
+                store: lease,
+                approval,
+                openEnvelope: vault.open,
+              }),
+              60000,
+            );
           if (schedulerEnabled && approval) {
             const options = {
               store: lease,
@@ -439,6 +455,7 @@ export async function runLocalPreviewServe(
             runtime?.close(),
             scheduler?.close(),
             healthMonitor?.close(),
+            downloadMonitor?.close(),
             webhookHints?.close(),
           ]);
           webhookBus.clear();
