@@ -427,3 +427,34 @@ test("Sonarr file completion permits file appearance only, never new identities 
     }).success,
   ).toBe(false);
 });
+
+test("do not change native flags if a condition was already fulfilled before start or is unverified", () => {
+  const d = {
+    ...base,
+    finalPolicy: {
+      kind: "condition",
+      condition: { kind: "movie-file-present" },
+      pollMs: 15 * minute,
+    },
+  };
+  const r = reviewed(d, obs(d));
+  const start = { phase: "start", nextCheckMs: d.startAtMs };
+  expect(
+    evaluateMonitoringRule(
+      r,
+      start,
+      obs(d, { hasFile: true }),
+      d.startAtMs,
+      "authorized",
+    ),
+  ).toEqual({ state: "suspend", reason: "condition-satisfied" });
+  expect(
+    evaluateMonitoringRule(
+      r,
+      start,
+      obs(d, { hasFile: null }),
+      d.startAtMs,
+      "authorized",
+    ),
+  ).toMatchObject({ state: "defer", reason: "condition-unverified" });
+});

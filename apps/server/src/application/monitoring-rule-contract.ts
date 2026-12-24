@@ -479,6 +479,12 @@ export function evaluateMonitoringRule(
       return suspend("window-elapsed");
     if (o.data.monitored !== r.initialMonitored)
       return suspend("conflicting-flag");
+    if (r.finalPolicy.kind === "condition") {
+      if (o.data.condition === "satisfied")
+        return suspend("condition-satisfied");
+      if (o.data.condition !== "not-satisfied")
+        return defer("condition-unverified", t + r.finalPolicy.pollMs);
+    }
     return {
       state: "ready" as const,
       phase: p.phase,
