@@ -809,3 +809,19 @@ native and TVDB identity in both directions, across actors. Undo refuses
 later decisions (even if flags returned to their original values); recovery
 never retries an uncertain native request. Keep the season-level editor
 separate until its native effects are qualified.
+
+### Sonarr existing-season flag (qualification in progress)
+
+The pinned [SeasonPassController](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/SeasonPass/SeasonPassController.cs)
+accepts one native series and selected season flags. Omitting both the global
+series flag and `MonitoringOptions` uses the non-episode-changing branch of
+[EpisodeMonitoredService](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/Tv/EpisodeMonitoredService.cs).
+The candidate therefore sends one exact season flag through `POST seasonpass`,
+not a full series resource or a global monitoring preset. It distinguishes
+configured/effective season flags from existing episode flags (the latter are
+not changed) and does not activate a disabled series. S00 is explicit. An empty
+202 acknowledgement does not verify any change. An independent snapshot must
+match all surrounding flags, file state, settings and tags, including potential
+native auto-tagging. No search or file move is requested. The isolated pinned
+native proof must qualify this effect before the durable grant/journal and Web/MCP
+path are exposed. A whole-season existing-episode change is a distinct effect.

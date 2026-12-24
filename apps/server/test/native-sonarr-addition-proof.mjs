@@ -1,3 +1,4 @@
+import { assertNativeSonarrSeasonMonitoringPolicy } from "./native-sonarr-season-policy-proof.mjs";
 import { assertNativeSonarrSeriesMonitoringPolicy } from "./native-sonarr-series-policy-proof.mjs";
 import assert from "node:assert/strict";
 import {
@@ -329,6 +330,18 @@ async function main() {
         fictionalTvdbId,
         {
           databaseFile: join(work, "series-policy.db"),
+          apiKey,
+          key: await readFile(keyFile),
+          cert: await readFile(certFile),
+          ca: await readFile(caFile, "utf8"),
+        },
+      );
+    if (process.env.ARRPILOT_NATIVE_EPISODE_MONITORING_PROOF === "1")
+      await assertNativeSonarrSeasonMonitoringPolicy(
+        api,
+        seriesId,
+        fictionalTvdbId,
+        {
           apiKey,
           key: await readFile(keyFile),
           cert: await readFile(certFile),
