@@ -2285,8 +2285,7 @@ recherches planifiées, uniquement avec les sources actives et le fichier
 d’approbation TLS exact. Désactivé par défaut. Le panneau privé de la source
 permet la revue d’un film Radarr ou d’une série Sonarr globale, une date de début,
 une restauration à date/durée après observation ou condition de présence de
-fichiers (positions explicites Sonarr, S00 explicite). Le cutoff qualité reste
-indisponible. Le MCP expose `manage_persistent_monitoring_rule` sous le droit
+fichiers ou seuil qualité configuré du profil (positions explicites Sonarr, S00 explicite, intervalle 15 à 1440 minutes). Le seuil suit l’ordre natif et les groupes autorisés, pas la résolution, le seuil effectif des améliorations ni le score des formats personnalisés. Le profil exact est lié à la revue ; un profil changé suspend la règle. Une preuve absente ou un fichier partagé reste inconnue. Le MCP expose `manage_persistent_monitoring_rule` sous le droit
 indépendant correspondant ; il faut présenter la revue et obtenir un accord
 explicite pour une exécution différée. Le journal distingue enregistrement,
 départ/restauration observés, résultat inconnu et suspension. Une pause ou

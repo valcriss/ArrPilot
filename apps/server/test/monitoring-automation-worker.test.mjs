@@ -19,7 +19,7 @@ import { createMonitoringAutomationWorker } from "../dist/application/monitoring
 import { createActiveMovieMonitoringExecution } from "../dist/application/active-movie-monitoring-execution.js";
 
 const source = "arr-11111111-2222-4333-8444-555555555555";
-async function fixture(t, lost, viaWeb = false) {
+async function fixture(t, lost, viaWeb = false, cutoff = false) {
   const cleanup = [];
   t.after(async () => {
     for (const work of cleanup.reverse()) await work();
@@ -32,6 +32,7 @@ async function fixture(t, lost, viaWeb = false) {
     movieMonitoring: true,
     movieMonitoringUndo: !lost,
     movieMonitoringResponseLost: lost,
+    movieMonitoringCutoff: cutoff,
   });
   cleanup.push(native.close);
   const vault = await loadExternalSecretEnvelope(f.env, "installation-v1", {
@@ -112,6 +113,7 @@ async function fixture(t, lost, viaWeb = false) {
     openEnvelope: vault.open,
     connect: createLocalVerifiedArrChannel(native.ca),
     nativeQualified: () => true,
+    qualityCutoffQualified: () => cutoff,
   });
   const worker = () =>
     createMonitoringAutomationWorker({
@@ -136,7 +138,13 @@ async function fixture(t, lost, viaWeb = false) {
     desiredMonitored: true,
     finalPolicy: lost
       ? { kind: "none" }
-      : { kind: "duration", durationMs: 60000 },
+      : cutoff
+        ? {
+            kind: "condition",
+            condition: { kind: "movie-profile-cutoff" },
+            pollMs: 900000,
+          }
+        : { kind: "duration", durationMs: 60000 },
   };
   let reviewed, confirmed;
   if (viaWeb) {
@@ -158,6 +166,7 @@ async function fixture(t, lost, viaWeb = false) {
       activeConnections: createActiveArrConnections({
         ...options(),
         monitoringAutomationAvailable: () => true,
+        monitoringQualityCutoffAvailable: () => cutoff,
       }),
       login: {
         beginBrowser: async () => null,
@@ -225,6 +234,7 @@ async function fixture(t, lost, viaWeb = false) {
     ).json();
     assert.equal(list.entries.length, 1);
     assert.equal(list.automationAvailable, true);
+    assert.equal(list.qualityCutoffAvailable, cutoff);
     assert.equal(
       (
         await (
@@ -365,4 +375,70 @@ test("authenticated Web rule API requires CSRF and explicit confirmation, owner 
   const f = await fixture(t, false, true);
   assert.equal(f.readRule().status, "cancelled");
   assert.equal(f.native.countMovieMonitoringPuts(), 0);
+});
+
+test("quality cutoff rule uses real pinned TLS/SQLite: below cutoff defers, meets configured group restores, no session retained", async (t) => {
+  const f = await fixture(t, false, false, true);
+  assert.deepEqual(f.review.qualityTarget, {
+    profileId: 11,
+    cutoffId: 1001,
+    cutoffResolved: true,
+    basis: "configured-quality-order",
+    state: "not-satisfied",
+    customFormatsEvaluated: false,
+    diskEvidence: "not-checked",
+  });
+  const real = Date.now;
+  let time = Math.max(real(), f.readRule().next_check_ms);
+  Date.now = () => time;
+  try {
+    assert.equal((await f.worker().cycle()).state, "observed");
+    assert.equal(f.native.countMovieMonitoringPuts(), 1);
+    f.native.setMovieMonitoringCutoffQuality(19);
+    time = f.readRule().next_check_ms;
+    assert.deepEqual(await f.worker().cycle(), {
+      state: "deferred",
+      reason: "condition-pending",
+    });
+    assert.equal(f.native.countMovieMonitoringPuts(), 1);
+    f.native.setMovieMonitoringCutoffQuality(111);
+    time = f.readRule().next_check_ms;
+    assert.deepEqual(await f.worker().cycle(), {
+      state: "deferred",
+      reason: "condition-unverified",
+    });
+    assert.equal(f.native.countMovieMonitoringPuts(), 1);
+    await f.reopen();
+    f.native.setMovieMonitoringCutoffQuality(3);
+    time = f.readRule().next_check_ms;
+    assert.equal((await f.worker().cycle()).state, "observed");
+    assert.equal(f.native.countMovieMonitoringPuts(), 2);
+    assert.equal(f.native.movieMonitoringSnapshot()[0].monitored, false);
+    assert.equal(f.native.movieMonitoringSnapshot()[1].monitored, true);
+    assert.equal(f.readRule().status, "completed");
+    assert.equal((await f.worker().cycle()).state, "idle");
+  } finally {
+    Date.now = real;
+  }
+});
+test("quality rule suspends on a profile revision change even if the native quality would meet cutoff", async (t) => {
+  const f = await fixture(t, false, false, true);
+  const real = Date.now;
+  let time = Math.max(real(), f.readRule().next_check_ms);
+  Date.now = () => time;
+  try {
+    assert.equal((await f.worker().cycle()).state, "observed");
+    f.native.setMovieMonitoringCutoffQuality(3);
+    f.native.changeMovieMonitoringCutoffProfile();
+    time = f.readRule().next_check_ms;
+    assert.deepEqual(await f.worker().cycle(), {
+      state: "suspended",
+      reason: "conflicting-context",
+    });
+    assert.equal(f.native.countMovieMonitoringPuts(), 1);
+    assert.equal(f.readRule().status, "suspended");
+    assert.equal((await f.worker().cycle()).state, "idle");
+  } finally {
+    Date.now = real;
+  }
 });

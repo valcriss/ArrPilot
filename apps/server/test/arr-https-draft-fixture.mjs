@@ -74,6 +74,7 @@ export async function startArrHttpsDraftFixture(
     movieMonitoringResponseLost = false,
     movieMonitoringUndo = false,
     movieMonitoringBatch = false,
+    movieMonitoringCutoff = false,
   } = {},
 ) {
   const vendor = vendors.get(kind);
@@ -147,6 +148,8 @@ export async function startArrHttpsDraftFixture(
     }
   let movieMonitoringPuts = 0;
   let movieMonitoringGets = 0;
+  let cutoffQualityId = null,
+    cutoffProfileChanged = false;
   const monitoredMovies =
     kind === "radarr"
       ? [
@@ -172,6 +175,8 @@ export async function startArrHttpsDraftFixture(
           },
         ]
       : [];
+  if (movieMonitoringCutoff && kind === "radarr")
+    monitoredMovies[0].movieFileId = 0;
   if (movieMonitoringBatch && kind === "radarr")
     for (const [id, tmdbId] of [
       [23, 403],
@@ -696,6 +701,31 @@ export async function startArrHttpsDraftFixture(
         case basePath + "/api/v3/moviefile/71":
         case basePath + "/api/v3/episodefile/71":
           if (
+            movieMonitoringCutoff &&
+            kind === "radarr" &&
+            req.url.endsWith("/moviefile/71") &&
+            cutoffQualityId !== null
+          ) {
+            payload = {
+              id: 71,
+              movieId: 21,
+              size: 80,
+              quality: {
+                quality: {
+                  id: cutoffQualityId,
+                  name: "Fixture quality",
+                  resolution: 1080,
+                },
+              },
+              customFormatScore: 0,
+              customFormats: [],
+              languages: [],
+              mediaInfo: null,
+              path: "/fixture/private-file-name",
+            };
+            break;
+          }
+          if (
             !releaseSearch ||
             !currentFileDeclared ||
             req.url !==
@@ -824,6 +854,38 @@ export async function startArrHttpsDraftFixture(
           break;
         }
         case basePath + "/api/v3/qualityprofile":
+          if (movieMonitoringCutoff && kind === "radarr") {
+            const leaf = (id) => ({
+              id: 0,
+              name: null,
+              quality: { id, name: "Fixture " + id },
+              allowed: true,
+              items: [],
+            });
+            payload = [
+              {
+                id: 11,
+                name: "Fixture cutoff",
+                cutoff: 1001,
+                upgradeAllowed: false,
+                items: [
+                  leaf(19),
+                  {
+                    id: 1001,
+                    name: "Fixture group",
+                    allowed: true,
+                    quality: null,
+                    items: [leaf(3), leaf(7)],
+                  },
+                ],
+                minFormatScore: 0,
+                cutoffFormatScore: cutoffProfileChanged ? 600 : 500,
+                minUpgradeFormatScore: 1,
+                formatItems: [],
+              },
+            ];
+            break;
+          }
           if (referenceScenario === "profiles-refused")
             return res.writeHead(403, headers).end();
           payload = [
@@ -1010,6 +1072,22 @@ export async function startArrHttpsDraftFixture(
     countReads: () => ({ keyReads, received }),
     countMoviePosts: () => moviePosts,
     countSeriesPosts: () => seriesPosts,
+    setMovieMonitoringCutoffQuality(quality) {
+      if (
+        !movieMonitoringCutoff ||
+        kind !== "radarr" ||
+        ![null, 19, 3, 111].includes(quality)
+      )
+        throw Error("Invalid cutoff fixture state");
+      cutoffQualityId = quality;
+      monitoredMovies[0].hasFile = quality !== null;
+      monitoredMovies[0].movieFileId = quality === null ? 0 : 71;
+    },
+    changeMovieMonitoringCutoffProfile() {
+      if (!movieMonitoringCutoff || kind !== "radarr")
+        throw Error("No cutoff fixture");
+      cutoffProfileChanged = true;
+    },
     countMovieMonitoringPuts: () => movieMonitoringPuts,
     countMovieMonitoringGets: () => movieMonitoringGets,
     movieMonitoringSnapshot: () => monitoredMovies.map((r) => ({ ...r })),

@@ -3,8 +3,7 @@ import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
 import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
 import {
-  createVerifiedRadarrMovieMonitoringEvidenceReader,
-  createVerifiedSonarrEpisodeMonitoringEvidenceReader,
+  createVerifiedPersistentMonitoringRuleReader,
   type VerifiedArrConnect,
 } from "./verified-arr-status.js";
 import { createVerifiedRadarrMovieMonitoringTransport } from "./verified-radarr-movie-monitoring.js";
@@ -23,8 +22,6 @@ import {
 } from "./sonarr-series-monitoring-policy-contract.js";
 import {
   parseReviewedMonitoringRule,
-  projectMovieRuleObservation,
-  projectSeriesRuleObservation,
   evaluateMonitoringRule,
   type ReviewedMonitoringRule,
 } from "./monitoring-rule-contract.js";
@@ -61,6 +58,7 @@ export function createMonitoringAutomationWorker({
   movieConnect,
   seriesConnect,
   nativeQualified = () => false,
+  qualityCutoffQualified = () => false,
   now = () => Date.now(),
 }: {
   store: Store;
@@ -70,6 +68,7 @@ export function createMonitoringAutomationWorker({
   movieConnect?: MovieConnect;
   seriesConnect?: SeriesConnect;
   nativeQualified?: () => boolean;
+  qualityCutoffQualified?: () => boolean;
   now?: () => number;
 }) {
   let busy = false;
@@ -99,10 +98,10 @@ export function createMonitoringAutomationWorker({
       if (!rule) return call("suspend", { reason: "invalid-rule" });
       const pin = approval.find(rule.source);
       if (!pin) return call("suspend", { reason: "source-changed" });
-      if (
+      const cutoff =
         rule.finalPolicy.kind === "condition" &&
-        rule.finalPolicy.condition.kind.endsWith("-cutoff")
-      )
+        rule.finalPolicy.condition.kind.endsWith("-cutoff");
+      if (cutoff && !qualityCutoffQualified())
         return call("suspend", { reason: "invalid-rule" });
       const keyDigest = Buffer.from(pin.keySha256, "hex");
       let reserved = false,
@@ -110,7 +109,11 @@ export function createMonitoringAutomationWorker({
         reported = false;
       try {
         const preflight = async () => {
-          if (signal.aborted || !nativeQualified())
+          if (
+            signal.aborted ||
+            !nativeQualified() ||
+            (cutoff && !qualityCutoffQualified())
+          )
             return "unavailable" as const;
           const r = await call("preflight");
           return r.state === "authorized" ||
@@ -150,51 +153,21 @@ export function createMonitoringAutomationWorker({
             signal: AbortSignal.any([signal, AbortSignal.timeout(25000)]),
             canContinue,
           };
-          if (rule.target.kind === "radarr-movie") {
-            const evidence =
-              await createVerifiedRadarrMovieMonitoringEvidenceReader(options)(
-                { ...native, kind: "Radarr" },
-                p,
-                {
-                  source: rule.source,
-                  nativeMovieId: rule.target.nativeMovieId,
-                  tmdbId: rule.target.tmdbId,
-                },
-              );
-            return {
-              evidence,
-              observation: projectMovieRuleObservation(
-                ruleDraft(rule),
-                binding,
-                evidence,
-                rule.decisionFence,
-              ),
-            };
-          }
-          const evidence =
-            await createVerifiedSonarrEpisodeMonitoringEvidenceReader(options)(
-              { ...native, kind: "Sonarr" },
-              p,
-              {
-                ...binding,
-                seriesId: rule.target.seriesId,
-                tvdbId: rule.target.tvdbId,
-              },
-            );
-          return {
-            evidence,
-            observation: projectSeriesRuleObservation(
-              ruleDraft(rule),
-              evidence,
-              rule.decisionFence,
-            ),
-          };
+          return createVerifiedPersistentMonitoringRuleReader(options)(
+            {
+              ...native,
+              kind: rule.target.kind === "radarr-movie" ? "Radarr" : "Sonarr",
+            },
+            p,
+            ruleDraft(rule),
+            rule.decisionFence,
+          );
         };
         const authority = await preflight();
         const first =
           authority === "authorized"
             ? await readEvidence()
-            : { evidence: null, observation: null };
+            : { evidence: null, observation: null, qualityTarget: null };
         const decide = async (o: unknown) =>
           evaluateMonitoringRule(
             rule,
@@ -357,6 +330,9 @@ export function createMonitoringAutomationWorker({
         if (
           !after.evidence ||
           !fresh.observed(after.evidence) ||
+          !after.observation ||
+          after.observation.contextDigest !== rule.contextDigest ||
+          after.observation.monitored !== decision.after ||
           !(await canContinue())
         )
           return call("observe", {

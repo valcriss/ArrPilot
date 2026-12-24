@@ -1,3 +1,7 @@
+import {
+  seedNativeMonitoringCutoff,
+  verifyNativeMonitoringCutoff,
+} from "./native-monitoring-cutoff-proof.mjs";
 import { assertNativeSonarrSeasonMonitoringPolicy } from "./native-sonarr-season-policy-proof.mjs";
 import { assertNativeSonarrSeriesMonitoringPolicy } from "./native-sonarr-series-policy-proof.mjs";
 import assert from "node:assert/strict";
@@ -116,18 +120,21 @@ async function main() {
       <LogLevel>Warn</LogLevel></Config>`,
       { mode: 0o600 },
     );
-    child = spawn(resolve(binary), ["-nobrowser", "-data=" + data], {
-      cwd: data,
-      env: {
-        HOME: data,
-        TMPDIR: data,
-        PATH: "/usr/bin:/bin",
-        LANG: "C.UTF-8",
-        SSL_CERT_FILE: resolve(caFile),
-      },
-      stdio: "ignore",
-    });
-    await once(child, "spawn");
+    const startNative = async () => {
+      child = spawn(resolve(binary), ["-nobrowser", "-data=" + data], {
+        cwd: data,
+        env: {
+          HOME: data,
+          TMPDIR: data,
+          PATH: "/usr/bin:/bin",
+          LANG: "C.UTF-8",
+          SSL_CERT_FILE: resolve(caFile),
+        },
+        stdio: "ignore",
+      });
+      await once(child, "spawn");
+    };
+    await startNative();
     const api = async (path, method = "GET", body, expected = 200) => {
       const response = await globalThis.fetch(
         "http://127.0.0.1:" + port + "/compat/api/v3/" + path,
@@ -367,6 +374,48 @@ async function main() {
     process.stdout.write(
       "Pinned Sonarr native proof: exact synthetic lookup and 201, unmonitored initial and future seasons, no search or transfer.\n",
     );
+    if (process.env.ARRPILOT_NATIVE_EPISODE_MONITORING_PROOF === "1") {
+      const nativeSeries = await api("series/" + seriesId);
+      const proofEpisodes = (await api("episode?seriesId=" + seriesId))
+        .filter((e) => e.seasonNumber > 0 && !e.hasFile)
+        .slice(0, 2);
+      assert.equal(proofEpisodes.length, 2);
+      const cutoffProfile = (await api("qualityprofile")).find(
+        (p) => p.id === nativeSeries.qualityProfileId,
+      );
+      assert.ok(cutoffProfile);
+      await stopChild(child);
+      const cutoffSeed = await seedNativeMonitoringCutoff({
+        kind: "sonarr",
+        data,
+        profile: cutoffProfile,
+        targets: proofEpisodes.map((e) => ({
+          seriesId,
+          tvdbId: fictionalTvdbId,
+          episodeId: e.id,
+          seasonNumber: e.seasonNumber,
+          episodeNumber: e.episodeNumber,
+          monitored: nativeSeries.monitored,
+        })),
+      });
+      await startNative();
+      await eventually(async () => {
+        try {
+          return (await api("system/status")).version === version;
+        } catch {
+          return false;
+        }
+      }, "restarted quality fixture");
+      await verifyNativeMonitoringCutoff({
+        seed: cutoffSeed,
+        api,
+        apiKey,
+        key: await readFile(keyFile),
+        cert: await readFile(certFile),
+        ca: await readFile(caFile, "utf8"),
+        identity: metadataHost,
+      });
+    }
   } finally {
     await stopChild(child);
     await fixture?.close();

@@ -87,6 +87,7 @@ async function verifyWebConsentAndCatalogue(
     movieMonitoringResponseLost,
     movieMonitoringUndo,
     movieMonitoringBatch,
+    movieMonitoringCutoff: monitoringAutomation,
   });
   t.after(r.close);
   const fixtures = new Map([
@@ -1143,7 +1144,11 @@ async function verifyWebConsentAndCatalogue(
     undefined,
     undefined,
     monitoringAutomation
-      ? { store: movieMonitorStore, available: () => true }
+      ? {
+          store: movieMonitorStore,
+          available: () => true,
+          qualityCutoffAvailable: () => true,
+        }
       : undefined,
   );
   const pending = createLocalPrivateWebConsentRequests({
@@ -1760,7 +1765,11 @@ async function verifyWebConsentAndCatalogue(
           target: { kind: "radarr-movie", nativeMovieId: 21, tmdbId: 401 },
           startAtMs: Date.now() + 60000,
           desiredMonitored: true,
-          finalPolicy: { kind: "duration", durationMs: 60000 },
+          finalPolicy: {
+            kind: "condition",
+            condition: { kind: "movie-profile-cutoff" },
+            pollMs: 900000,
+          },
         };
         const wrong = await call({
           action: "prepare",
@@ -1774,6 +1783,15 @@ async function verifyWebConsentAndCatalogue(
         const preview = (await call({ action: "prepare", query: q }))
           .structuredContent;
         assert.equal(preview.state, "monitoring-rule-preview");
+        assert.deepEqual(preview.qualityTarget, {
+          profileId: 11,
+          cutoffId: 1001,
+          cutoffResolved: true,
+          basis: "configured-quality-order",
+          state: "not-satisfied",
+          customFormatsEvaluated: false,
+          diskEvidence: "not-checked",
+        });
         assert.ok(savedRule === null);
         assert.equal(r.countMovieMonitoringPuts(), 0);
         const confirm = {
@@ -4754,7 +4772,7 @@ test("actual SDK season policy OAuth consent is independent and confirmation is 
   }
 });
 
-test("actual SDK persistent monitoring rule: exact OAuth consent, explicit unattended approval, no native write before scheduler", (t) =>
+test("actual SDK persistent monitoring rule: configured cutoff, exact OAuth consent, explicit unattended approval, no native write before scheduler", (t) =>
   verifyWebConsentAndCatalogue(
     t,
     false,

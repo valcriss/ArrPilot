@@ -1,3 +1,7 @@
+import {
+  seedNativeMonitoringCutoff,
+  verifyNativeMonitoringCutoff,
+} from "./native-monitoring-cutoff-proof.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -115,18 +119,21 @@ async function main() {
       <LogLevel>Warn</LogLevel></Config>`,
       { mode: 0o600 },
     );
-    child = spawn(resolve(binary), ["-nobrowser", "-data=" + data], {
-      cwd: data,
-      env: {
-        HOME: data,
-        TMPDIR: data,
-        PATH: "/usr/bin:/bin",
-        LANG: "C.UTF-8",
-        SSL_CERT_FILE: resolve(caFile),
-      },
-      stdio: "ignore",
-    });
-    await once(child, "spawn");
+    const startNative = async () => {
+      child = spawn(resolve(binary), ["-nobrowser", "-data=" + data], {
+        cwd: data,
+        env: {
+          HOME: data,
+          TMPDIR: data,
+          PATH: "/usr/bin:/bin",
+          LANG: "C.UTF-8",
+          SSL_CERT_FILE: resolve(caFile),
+        },
+        stdio: "ignore",
+      });
+      await once(child, "spawn");
+    };
+    await startNative();
     const api = async (path, method = "GET", body, expected = 200) => {
       const response = await globalThis.fetch(
         "http://127.0.0.1:" + port + "/compat/api/v3/" + path,
@@ -302,6 +309,49 @@ async function main() {
     process.stdout.write(
       "Pinned Radarr native addition proof: four exact fictional registrations, future movie, selected profile and monitoring, only explicit automatic search command, no file or transfer.\n",
     );
+    // All earlier registration, group and monitoring assertions remain
+    // file-free. Only now change this disposable fixture for the read proof.
+    const proofTargets = await Promise.all(
+      acceptedMovies.slice(0, 2).map(async (x) => {
+        const rows = await api("movie?tmdbId=" + x.film.tmdbId);
+        assert.equal(rows.length, 1);
+        return {
+          nativeMovieId: x.nativeMovieId,
+          tmdbId: x.film.tmdbId,
+          monitored: rows[0].monitored,
+          profileId: rows[0].qualityProfileId,
+        };
+      }),
+    );
+    assert.equal(proofTargets[0].profileId, proofTargets[1].profileId);
+    const cutoffProfile = (await api("qualityprofile")).find(
+      (p) => p.id === proofTargets[0].profileId,
+    );
+    assert.ok(cutoffProfile);
+    await stopChild(child);
+    const cutoffSeed = await seedNativeMonitoringCutoff({
+      kind: "radarr",
+      data,
+      profile: cutoffProfile,
+      targets: proofTargets,
+    });
+    await startNative();
+    await eventually(async () => {
+      try {
+        return (await api("system/status")).version === version;
+      } catch {
+        return false;
+      }
+    }, "restarted quality fixture");
+    await verifyNativeMonitoringCutoff({
+      seed: cutoffSeed,
+      api,
+      apiKey,
+      key: await readFile(keyFile),
+      cert: await readFile(certFile),
+      ca: await readFile(caFile, "utf8"),
+      identity: metadataHost,
+    });
   } finally {
     await stopChild(child);
     await fixture?.close();

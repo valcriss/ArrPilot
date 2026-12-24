@@ -431,6 +431,7 @@ export async function runLocalPreviewServe(
               approval,
               openEnvelope: vault.open,
               nativeQualified: () => true,
+              qualityCutoffQualified: () => true,
             });
             monitoringAutomationLoop = startSchedulerLoop(async (signal) => {
               await worker.cycle(signal);
@@ -537,6 +538,9 @@ export async function runLocalPreviewServe(
                                 schedulerAvailable: () =>
                                   scheduler?.available() === true,
                                 monitoringAutomationAvailable: () =>
+                                  monitoringAutomationLoop?.available() ===
+                                  true,
+                                monitoringQualityCutoffAvailable: () =>
                                   monitoringAutomationLoop?.available() ===
                                   true,
                                 ...(deliveryConfig

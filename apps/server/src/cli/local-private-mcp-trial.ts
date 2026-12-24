@@ -109,7 +109,11 @@ export async function startLocalPrivateMcpTrial(
     activeSources ? inspection.store : undefined,
     undefined,
     monitoringAutomationAvailable && activeSources
-      ? { store: inspection.store, available: monitoringAutomationAvailable }
+      ? {
+          store: inspection.store,
+          available: monitoringAutomationAvailable,
+          qualityCutoffAvailable: monitoringAutomationAvailable,
+        }
       : undefined,
   );
   try {

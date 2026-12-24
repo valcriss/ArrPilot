@@ -1,4 +1,19 @@
 import {
+  bindRuleCutoffProfile,
+  classifyRuleCutoff,
+  type RuleCutoffState,
+  type RuleCutoffTargetSummary,
+} from "./monitoring-rule-cutoff.js";
+import {
+  monitoringRuleDraft,
+  projectMovieRuleObservation,
+  projectSeriesRuleObservation,
+  type MonitoringRuleObservation,
+} from "./monitoring-rule-contract.js";
+import type { MovieMonitoringEvidence } from "./radarr-movie-monitoring-contract.js";
+import type { EpisodeMonitoringEvidence } from "./sonarr-episode-monitoring-contract.js";
+import type { CurrentFilePointer } from "./private-arr-current-file.js";
+import {
   maxPrivateRadarrCollectionsBytes,
   privateRadarrCollectionsInput,
   privateRadarrCollectionsPath,
@@ -2514,6 +2529,320 @@ function createVerifiedSonarrCompleteEvidenceReader<T>(
       return a;
     } catch {
       return null;
+    }
+  };
+}
+
+type PersistentRuleRead = {
+  evidence: MovieMonitoringEvidence | EpisodeMonitoringEvidence | null;
+  observation: MonitoringRuleObservation | null;
+  qualityTarget: RuleCutoffTargetSummary | null;
+};
+const unavailableRuleRead: PersistentRuleRead = {
+  evidence: null,
+  observation: null,
+  qualityTarget: null,
+};
+
+/** Internal, pinned, bounded read of the rule and any explicitly chosen
+ * configured quality cutoff. The entire media snapshot and selected profile
+ * are read again after the exact file resources. No profile write, search,
+ * file path, or inferred quality from resolution. The caller supplies the
+ * same live authority/fence capability for every GET. */
+export function createVerifiedPersistentMonitoringRuleReader(options: Options) {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    raw: unknown,
+    fence: unknown,
+  ): Promise<PersistentRuleRead> => {
+    const d = monitoringRuleDraft.safeParse(raw);
+    if (
+      !d.success ||
+      !permit ||
+      permit.signal.aborted ||
+      d.data.source !== input.instanceId ||
+      (input.kind === "Radarr") !== (d.data.target.kind === "radarr-movie")
+    )
+      return unavailableRuleRead;
+    const draft = d.data,
+      target = draft.target,
+      policy = draft.finalPolicy;
+    const cutoff =
+      policy.kind === "condition" && policy.condition.kind.endsWith("-cutoff");
+    const binding = {
+      source: draft.source,
+      activationId: draft.activationId,
+      writeEpoch: draft.writeEpoch,
+      revision: draft.revision,
+    };
+    try {
+      if (!cutoff) {
+        if (target.kind === "radarr-movie") {
+          const evidence =
+            await createVerifiedRadarrMovieMonitoringEvidenceReader(options)(
+              input,
+              permit,
+              {
+                source: draft.source,
+                nativeMovieId: target.nativeMovieId,
+                tmdbId: target.tmdbId,
+              },
+            );
+          return {
+            evidence,
+            observation: projectMovieRuleObservation(
+              draft,
+              binding,
+              evidence,
+              fence,
+            ),
+            qualityTarget: null,
+          };
+        }
+        const evidence =
+          await createVerifiedSonarrEpisodeMonitoringEvidenceReader(options)(
+            input,
+            permit,
+            { ...binding, seriesId: target.seriesId, tvdbId: target.tvdbId },
+          );
+        return {
+          evidence,
+          observation: projectSeriesRuleObservation(draft, evidence, fence),
+          qualityTarget: null,
+        };
+      }
+      const readProfile = async (profileId: number) => {
+        const value = await createVerifiedPrivateQualityProfileReader(options)(
+          input,
+          permit,
+          { source: draft.source, profileId },
+        );
+        return bindRuleCutoffProfile(
+          value,
+          input.kind === "Radarr" ? "radarr" : "sonarr",
+          profileId,
+        );
+      };
+      const readFile = async (
+        media: IsolatedReleaseTarget,
+        pointer: CurrentFilePointer,
+      ) => {
+        if (pointer.state !== "present") return null;
+        const path: ArrReadPath =
+          media.kind === "film"
+            ? `/api/v3/moviefile/${pointer.fileId}`
+            : `/api/v3/episodefile/${pointer.fileId}`;
+        const result = await createVerifiedRead(
+          options,
+          path,
+          (_kind, body) => ({
+            state: "rule-cutoff-file" as const,
+            file: projectCurrentFile(
+              media,
+              pointer.fileId,
+              JSON.parse(
+                new TextDecoder("utf-8", { fatal: true }).decode(body),
+              ),
+            ),
+          }),
+          maxVerifiedArrReadBytes,
+        )(input, permit);
+        return result.state === "rule-cutoff-file" ? result.file : null;
+      };
+      if (target.kind === "radarr-movie") {
+        const pinned = await createVerifiedArrStatus(options)(input, permit);
+        if (
+          pinned.state !== "reachable" ||
+          pinned.version !== movieMonitoringNativeVersion ||
+          !(await permit.canContinue())
+        )
+          return unavailableRuleRead;
+        const media: IsolatedReleaseTarget = {
+          kind: "film",
+          movieId: target.nativeMovieId,
+          tmdbId: target.tmdbId,
+        };
+        const readMedia = async () => {
+          const result = await createVerifiedRead(
+            options,
+            `/api/v3/movie?tmdbId=${target.tmdbId}`,
+            (_kind, body) => {
+              const evidence = readExactRadarrMovieMonitoring(
+                {
+                  source: draft.source,
+                  nativeMovieId: target.nativeMovieId,
+                  tmdbId: target.tmdbId,
+                },
+                body,
+              );
+              const rows = JSON.parse(
+                new TextDecoder("utf-8", { fatal: true }).decode(body),
+              ) as unknown;
+              return {
+                state: "rule-cutoff-media" as const,
+                value:
+                  evidence && Array.isArray(rows) && rows.length === 1
+                    ? {
+                        evidence,
+                        pointer: resolveCurrentFilePointer(media, rows[0]),
+                      }
+                    : null,
+              };
+            },
+            256 * 1024,
+          )(input, permit);
+          return result.state === "rule-cutoff-media" ? result.value : null;
+        };
+        const before = await readMedia();
+        if (!before) return unavailableRuleRead;
+        const first = await readProfile(before.evidence.profileId);
+        if (!first) return unavailableRuleRead;
+        const file = await readFile(media, before.pointer);
+        const last = await readProfile(before.evidence.profileId);
+        const after = await readMedia();
+        if (
+          !last ||
+          !after ||
+          first.profileRevision !== last.profileRevision ||
+          JSON.stringify(before) !== JSON.stringify(after) ||
+          permit.signal.aborted ||
+          !(await permit.canContinue())
+        )
+          return unavailableRuleRead;
+        const quality = {
+          source: draft.source,
+          nativeMovieId: target.nativeMovieId,
+          tmdbId: target.tmdbId,
+          profileId: after.evidence.profileId,
+          configurationDigest: after.evidence.configurationDigest,
+          profileRevision: last.profileRevision,
+          hasFile: after.evidence.hasFile,
+          cutoff: classifyRuleCutoff(last, after.pointer, file),
+        };
+        const observation = projectMovieRuleObservation(
+          draft,
+          binding,
+          after.evidence,
+          fence,
+          quality,
+        );
+        return {
+          evidence: after.evidence,
+          observation,
+          qualityTarget:
+            last.resolved &&
+            observation &&
+            observation.condition !== "not-applicable"
+              ? {
+                  profileId: last.profile.id,
+                  cutoffId: last.profile.cutoffId,
+                  cutoffResolved: true,
+                  basis: "configured-quality-order",
+                  state: observation.condition,
+                  customFormatsEvaluated: false,
+                  diskEvidence: "not-checked",
+                }
+              : null,
+        };
+      }
+      if (
+        policy.kind !== "condition" ||
+        policy.condition.kind !== "episode-profile-cutoff"
+      )
+        return unavailableRuleRead;
+      const readSeries = () =>
+        createVerifiedSonarrEpisodeMonitoringEvidenceReader(options)(
+          input,
+          permit,
+          { ...binding, seriesId: target.seriesId, tvdbId: target.tvdbId },
+        );
+      const before = await readSeries();
+      if (!before) return unavailableRuleRead;
+      const first = await readProfile(before.series.qualityProfileId);
+      if (!first) return unavailableRuleRead;
+      const picked = policy.condition.positions.map((p) =>
+        before.episodes.find(
+          (e) =>
+            e.seasonNumber === p.seasonNumber &&
+            e.episodeNumber === p.episodeNumber,
+        ),
+      );
+      if (picked.some((p) => !p)) return unavailableRuleRead;
+      const episodes: {
+        seasonNumber: number;
+        episodeNumber: number;
+        id: number;
+        episodeFileId: number | null;
+        cutoff: RuleCutoffState;
+      }[] = [];
+      for (const row of picked) {
+        if (!row || permit.signal.aborted || !(await permit.canContinue()))
+          return unavailableRuleRead;
+        const media: IsolatedReleaseTarget = {
+          kind: "episode",
+          seriesId: target.seriesId,
+          episodeId: row.id,
+          seasonNumber: row.seasonNumber,
+          episodeNumber: row.episodeNumber,
+        };
+        const pointer: CurrentFilePointer =
+          row.episodeFileId === null
+            ? { state: "none" }
+            : before.episodes.filter(
+                  (e) => e.episodeFileId === row.episodeFileId,
+                ).length === 1
+              ? { state: "present", fileId: row.episodeFileId }
+              : { state: "shared" };
+        const file = await readFile(media, pointer);
+        episodes.push({
+          seasonNumber: row.seasonNumber,
+          episodeNumber: row.episodeNumber,
+          id: row.id,
+          episodeFileId: row.episodeFileId,
+          cutoff: classifyRuleCutoff(first, pointer, file),
+        });
+      }
+      const last = await readProfile(before.series.qualityProfileId);
+      const after = await readSeries();
+      if (
+        !last ||
+        !after ||
+        last.profileRevision !== first.profileRevision ||
+        JSON.stringify(before) !== JSON.stringify(after) ||
+        permit.signal.aborted ||
+        !(await permit.canContinue())
+      )
+        return unavailableRuleRead;
+      const observation = projectSeriesRuleObservation(draft, after, fence, {
+        source: draft.source,
+        seriesId: target.seriesId,
+        tvdbId: target.tvdbId,
+        profileId: after.series.qualityProfileId,
+        profileRevision: last.profileRevision,
+        revision: draft.revision,
+        episodes,
+      });
+      return {
+        evidence: after,
+        observation,
+        qualityTarget:
+          last.resolved &&
+          observation &&
+          observation.condition !== "not-applicable"
+            ? {
+                profileId: last.profile.id,
+                cutoffId: last.profile.cutoffId,
+                cutoffResolved: true,
+                basis: "configured-quality-order",
+                state: observation.condition,
+                customFormatsEvaluated: false,
+                diskEvidence: "not-checked",
+              }
+            : null,
+      };
+    } catch {
+      return unavailableRuleRead;
     }
   };
 }

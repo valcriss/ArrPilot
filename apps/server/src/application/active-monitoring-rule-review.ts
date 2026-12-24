@@ -1,3 +1,4 @@
+import type { RuleCutoffTargetSummary } from "./monitoring-rule-cutoff.js";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { acquireStartupDatabase } from "@arrpilot/database";
@@ -5,15 +6,12 @@ import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
 import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
 import {
-  createVerifiedRadarrMovieMonitoringEvidenceReader,
-  createVerifiedSonarrEpisodeMonitoringEvidenceReader,
+  createVerifiedPersistentMonitoringRuleReader,
   type VerifiedArrConnect,
 } from "./verified-arr-status.js";
 import {
   monitoringRuleDraft,
   prepareMonitoringRule,
-  projectMovieRuleObservation,
-  projectSeriesRuleObservation,
   monitoringRuleOperationId,
   type ReviewedMonitoringRule,
 } from "./monitoring-rule-contract.js";
@@ -91,6 +89,7 @@ export function createActiveMonitoringRuleReview({
   openEnvelope,
   connect = createLocalVerifiedArrChannel(),
   nativeQualified = () => false,
+  qualityCutoffQualified = () => false,
   now = () => Date.now(),
   monotonic = () => performance.now(),
 }: {
@@ -99,6 +98,7 @@ export function createActiveMonitoringRuleReview({
   openEnvelope: ReturnType<typeof createSecretEnvelope>["open"];
   connect?: VerifiedArrConnect;
   nativeQualified?: () => boolean;
+  qualityCutoffQualified?: () => boolean;
   now?: () => number;
   monotonic?: () => number;
 }) {
@@ -110,6 +110,7 @@ export function createActiveMonitoringRuleReview({
     channel: Cap["channel"];
     stamp: string;
     rule: ReviewedMonitoringRule;
+    qualityTarget: RuleCutoffTargetSummary | null;
     expires: number;
   };
   const prepared = new Map<string, Review>();
@@ -149,7 +150,11 @@ export function createActiveMonitoringRuleReview({
     q: Query,
     ruleId: string,
     reviewedAtMs: number,
-    work: (rule: ReviewedMonitoringRule, token: Uint8Array) => Promise<T>,
+    work: (
+      rule: ReviewedMonitoringRule,
+      token: Uint8Array,
+      qualityTarget: RuleCutoffTargetSummary | null,
+    ) => Promise<T>,
   ) {
     if (!(await eligible(cap))) return denied;
     const pin = approval.find(q.source);
@@ -158,12 +163,11 @@ export function createActiveMonitoringRuleReview({
       keyDigest = Buffer.from(pin.keySha256, "hex");
     try {
       const movie = q.target.kind === "radarr-movie";
-      // Quality cutoff needs a separately qualified profile-revision reader.
-      if (
+      const cutoff =
         q.finalPolicy.kind === "condition" &&
-        q.finalPolicy.condition.kind.endsWith("-cutoff")
-      )
-        return denied;
+        q.finalPolicy.condition.kind.endsWith("-cutoff");
+      // Keep scheduler qualification independent of the exact-read proof.
+      if (cutoff && !qualityCutoffQualified()) return denied;
       const readBinding = movie
         ? store.readActiveMovieMonitoringBinding.bind(store)
         : store.readActiveSeriesMonitoringPolicyBinding.bind(store);
@@ -273,39 +277,22 @@ export function createActiveMonitoringRuleReview({
         ]),
         canContinue,
       };
-      let observation;
-      if (q.target.kind === "radarr-movie") {
-        const { nativeMovieId, tmdbId } = q.target;
-        const evidence =
-          await createVerifiedRadarrMovieMonitoringEvidenceReader(opts)(
-            { ...native, kind: "Radarr" },
-            permit,
-            { source: q.source, nativeMovieId, tmdbId },
-          );
-        observation = projectMovieRuleObservation(
+      const { observation, qualityTarget } =
+        await createVerifiedPersistentMonitoringRuleReader(opts)(
+          { ...native, kind: movie ? "Radarr" : "Sonarr" },
+          permit,
           draft.data,
-          live,
-          evidence,
           first.decisionFence,
         );
-      } else {
-        const { seriesId, tvdbId } = q.target;
-        const evidence =
-          await createVerifiedSonarrEpisodeMonitoringEvidenceReader(opts)(
-            { ...native, kind: "Sonarr" },
-            permit,
-            { ...live, seriesId, tvdbId },
-          );
-        observation = projectSeriesRuleObservation(
-          draft.data,
-          evidence,
-          first.decisionFence,
-        );
-      }
-      if (!observation || !(await canContinue())) return denied;
+      if (
+        !observation ||
+        (cutoff && (!qualityTarget || !qualityCutoffQualified())) ||
+        !(await canContinue())
+      )
+        return denied;
       const result = prepareMonitoringRule(draft.data, observation);
       return result.state === "review-required"
-        ? await work(result.rule, token)
+        ? await work(result.rule, token, qualityTarget)
         : result;
     } catch {
       return denied;
@@ -319,43 +306,52 @@ export function createActiveMonitoringRuleReview({
     const q = monitoringRulePrepareQuery.safeParse(raw);
     if (!q.success) return denied;
     const reviewedAt = now();
-    return observe(cap, q.data, randomUUID(), reviewedAt, async (rule) => {
-      if (
-        !(await eligible(cap)) ||
-        now() - reviewedAt >= ttl ||
-        now() < reviewedAt
-      )
-        return denied;
-      if (prepared.size >= 128) prepared.delete(prepared.keys().next().value!);
-      const proof = randomUUID();
-      prepared.set(proof, {
-        actor: cap.actor,
-        scope: cap.scope,
-        channel: cap.channel,
-        stamp: stamp(cap.sessionDigest),
-        rule,
-        expires: monotonic() + ttl,
-      });
-      return {
-        state: "monitoring-rule-preview" as const,
-        proof,
-        ruleId: rule.ruleId,
-        target: rule.target,
-        source: rule.source,
-        startAtMs: rule.startAtMs,
-        before: rule.initialMonitored,
-        after: rule.desiredMonitored,
-        finalPolicy: rule.finalPolicy,
-        expiresInMs: ttl,
-        explicitConfirmationRequired: true as const,
-        searchRequested: false as const,
-        startOperationId: monitoringRuleOperationId(rule, "start"),
-        restoreOperationId:
-          rule.finalPolicy.kind === "none"
-            ? null
-            : monitoringRuleOperationId(rule, "restore"),
-      };
-    });
+    return observe(
+      cap,
+      q.data,
+      randomUUID(),
+      reviewedAt,
+      async (rule, _token, qualityTarget) => {
+        if (
+          !(await eligible(cap)) ||
+          now() - reviewedAt >= ttl ||
+          now() < reviewedAt
+        )
+          return denied;
+        if (prepared.size >= 128)
+          prepared.delete(prepared.keys().next().value!);
+        const proof = randomUUID();
+        prepared.set(proof, {
+          actor: cap.actor,
+          scope: cap.scope,
+          channel: cap.channel,
+          stamp: stamp(cap.sessionDigest),
+          rule,
+          qualityTarget,
+          expires: monotonic() + ttl,
+        });
+        return {
+          state: "monitoring-rule-preview" as const,
+          proof,
+          ruleId: rule.ruleId,
+          target: rule.target,
+          source: rule.source,
+          startAtMs: rule.startAtMs,
+          before: rule.initialMonitored,
+          after: rule.desiredMonitored,
+          finalPolicy: rule.finalPolicy,
+          ...(qualityTarget ? { qualityTarget } : {}),
+          expiresInMs: ttl,
+          explicitConfirmationRequired: true as const,
+          searchRequested: false as const,
+          startOperationId: monitoringRuleOperationId(rule, "start"),
+          restoreOperationId:
+            rule.finalPolicy.kind === "none"
+              ? null
+              : monitoringRuleOperationId(rule, "restore"),
+        };
+      },
+    );
   }
   async function confirm(cap: Cap, raw: unknown) {
     sweep();
@@ -382,9 +378,11 @@ export function createActiveMonitoringRuleReview({
       },
       r.ruleId,
       r.reviewedAtMs,
-      async (fresh, token) => {
+      async (fresh, token, qualityTarget) => {
         if (
           fresh.reviewDigest !== r.reviewDigest ||
+          JSON.stringify(review.qualityTarget) !==
+            JSON.stringify(qualityTarget) ||
           monotonic() >= review.expires ||
           !(await eligible(cap))
         )
@@ -429,7 +427,11 @@ export function createActiveMonitoringRuleReview({
         !(await signedIn(cap))
       )
         return denied;
-      return { ...r, automationAvailable: nativeQualified() };
+      return {
+        ...r,
+        automationAvailable: nativeQualified(),
+        qualityCutoffAvailable: nativeQualified() && qualityCutoffQualified(),
+      };
     } catch {
       return denied;
     } finally {
