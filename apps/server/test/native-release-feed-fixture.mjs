@@ -51,7 +51,7 @@ function feed(item, origin, show, detailed, date) {
     items.push({ title: item.title.replace("1080p", "720p"), size: 265000000 });
     if (item.query === "tvsearch")
       items.push({
-        title: item.title.replace("S01E01", "S01"),
+        title: item.title.replace(/S01E\d{2}/u, "S01"),
         size: 250000000,
       });
   }
@@ -76,10 +76,16 @@ function feed(item, origin, show, detailed, date) {
 /** Fixture only. No links have content and no user configuration is accepted. */
 export async function startNativeReleaseFeedFixture(
   kind,
-  { detailed = false, batch = false, syntheticGrab = false } = {},
+  {
+    detailed = false,
+    batch = false,
+    syntheticGrab = false,
+    cacheCollision = false,
+  } = {},
 ) {
   assert.ok(kind === "sonarr" || kind === "radarr");
   assert.ok(!syntheticGrab || (detailed && !batch));
+  assert.ok(!cacheCollision || (batch && detailed && !syntheticGrab));
   const item = cases[kind];
   const date = new Date(Date.now() - 3_600_000).toUTCString();
   let origin;
@@ -130,14 +136,14 @@ export async function startNativeReleaseFeedFixture(
       query.getAll(item.identity).length === 1 &&
       (query.get(item.identity) === item.id ||
         (batch &&
-          mode === "empty" &&
+          (mode === "empty" || cacheCollision) &&
           kind === "radarr" &&
           query.get(item.identity) === "2000000005")) &&
       (kind !== "sonarr" ||
         (/^0?1$/u.test(query.get("season") ?? "") &&
           (/^0?1$/u.test(query.get("ep") ?? "") ||
             (batch &&
-              mode === "empty" &&
+              (mode === "empty" || cacheCollision) &&
               /^0?2$/u.test(query.get("ep") ?? "")))))
     ) {
       stats.searches++;
@@ -148,7 +154,25 @@ export async function startNativeReleaseFeedFixture(
           .end();
         return;
       }
-      xml = feed(item, origin, mode !== "empty", detailed, date);
+      // Deliberately contradictory metadata: two distinct native targets can
+      // receive the same opaque GUID from one fictional indexer. Keep all
+      // descriptor retrievals refused in this read-only test.
+      const secondary =
+        cacheCollision &&
+        (kind === "radarr"
+          ? query.get(item.identity) === "2000000005"
+          : /^0?2$/u.test(query.get("ep") ?? ""));
+      const selected = secondary
+        ? {
+            ...item,
+            id: kind === "radarr" ? "2000000005" : item.id,
+            title:
+              kind === "radarr"
+                ? "La.Montagne.en.carton.2024.1080p.WEB-DL.H264-FIXTURE"
+                : item.title.replace("S01E01", "S01E02"),
+          }
+        : item;
+      xml = feed(selected, origin, mode !== "empty", detailed, date);
     } else {
       stats.refused++;
       response.writeHead(404).end();

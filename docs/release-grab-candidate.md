@@ -159,3 +159,20 @@ perdue et reprise du journal après réouverture ; le seul descripteur est
 l'artificiel Blackhole. Aucun article ou média n'est récupéré. Cette preuve
 reste à vérifier dans la CI à ce commit ; ne pas activer les sources
 réelles avant résolution des limites de concurrence native.
+
+## Vérification de l'ambiguïté interclients
+
+Une seconde fixture **strictement consultative**, sur les deux binaires
+épinglés, déclare deux médias distincts (deux épisodes, deux films) puis
+présente un indexeur fictif qui réutilise délibérément un GUID pour des
+métadonnées différentes. Les deux recherches natives retournent, pour des
+résultats approuvés et titres différents, **le même couple GUID/indexerId**.
+Aucun POST, aucun descripteur récupéré, aucune modification de surveillance ;
+les contrôles de fin de fixture vérifient l'absence de transfert. Le test
+prouve que ce couple ne constitue pas un identifiant unique du média dans
+une même instance ; il ne prétend pas avoir observé un mauvais grab. Le
+verrou interne d'ArrPilot ne protège pas des recherches concurrentes d'un
+autre client. La qualification opt-in reste donc limitée à une recette
+isolée ; une source réelle ne doit pas être déclarée qualifiée sur cette
+seule base. La détection d'une réutilisation déjà observée par ArrPilot est
+une défense supplémentaire à étudier, pas une preuve d'exclusivité.

@@ -116,6 +116,8 @@ export async function assertNativeReleaseGrabWorkflow(
     );
   const allow = new Set([
     "/api/v3/system/status",
+    "/api/v3/qualityprofile",
+    "/api/v3/rootfolder",
     releasePath,
     historyPath,
     queuePath,
@@ -139,6 +141,14 @@ export async function assertNativeReleaseGrabWorkflow(
         (!reading && !writing)
       ) {
         refused++;
+        // Only method and route from this synthetic fixture; never headers/key.
+        process.stderr.write(
+          "Native grab fixture refused " +
+            incoming.method +
+            " " +
+            incoming.url +
+            "\n",
+        );
         outgoing.writeHead(403, { Connection: "close" }).end();
         return;
       }

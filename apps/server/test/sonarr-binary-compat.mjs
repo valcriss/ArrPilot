@@ -1505,6 +1505,77 @@ async function checkPinnedSyntheticGrab(kind, binary, version) {
   );
 }
 
+/** No submission. Demonstrate whether a misbehaving indexer can return the
+ * same native cache identity for two distinct synthetic media in that Arr.
+ * A matching pair cannot establish a globally unique media binding. */
+async function checkNativeCacheIdentityCollision(kind, binary, version) {
+  await requireIsolation();
+  await using feed = await startNativeReleaseFeedFixture(kind, {
+    detailed: true,
+    batch: true,
+    cacheCollision: true,
+  });
+  await withVendor(kind, binary, version, async ({ populate, port, key }) => {
+    const catalogue = await populate(feed, { batch: true });
+    const json = async (path) => {
+      assert.match(
+        path,
+        /^\/api\/v3\/(?:episode\?seriesId=[1-9]\d*|release\?(?:movieId|episodeId)=[1-9]\d*)$/u,
+      );
+      const r = await globalThis.fetch(
+        "http://127.0.0.1:" + port + "/compat" + path,
+        {
+          headers: { "X-Api-Key": key },
+          redirect: "error",
+          signal: globalThis.AbortSignal.timeout(12000),
+        },
+      );
+      assert.equal(r.status, 200);
+      return r.json();
+    };
+    const targets =
+      kind === "sonarr"
+        ? (await json("/api/v3/episode?seriesId=" + catalogue.series[0].id))
+            .sort((a, b) => a.episodeNumber - b.episodeNumber)
+            .map((x) => x.id)
+        : catalogue.movies.map((x) => x.id);
+    assert.equal(targets.length, 2);
+    assert.notEqual(targets[0], targets[1]);
+    const candidates = [];
+    for (const id of targets) {
+      const result = await json(
+        "/api/v3/release?" +
+          (kind === "sonarr" ? "episodeId" : "movieId") +
+          "=" +
+          id,
+      );
+      const rows = result.filter(
+        (r) =>
+          r.approved === true &&
+          r.rejected === false &&
+          r.downloadAllowed === true &&
+          r.title.includes("1080p"),
+      );
+      assert.equal(rows.length, 1);
+      const { guid, indexerId, title } = rows[0];
+      assert.ok(typeof guid === "string" && guid.length > 0);
+      assert.ok(Number.isSafeInteger(indexerId) && indexerId > 0);
+      candidates.push({ guid, indexerId, title });
+    }
+    assert.notEqual(candidates[0].title, candidates[1].title);
+    assert.deepEqual(
+      { guid: candidates[0].guid, indexerId: candidates[0].indexerId },
+      { guid: candidates[1].guid, indexerId: candidates[1].indexerId },
+    );
+    assert.equal(feed.stats().downloads, 0);
+    process.stdout.write(
+      "Pinned " +
+        kind +
+        " returned one identical native GUID/indexer pair for two distinct approved synthetic targets. GET only; no descriptor or command.\n",
+    );
+  });
+}
+
 async function runSingle(kind, binary, version) {
   await requireIsolation();
   await using feed = await startNativeReleaseFeedFixture(kind);
@@ -1831,6 +1902,30 @@ if (kind === "mixed") {
   assert.ok(binary && peerBinary && binary !== peerBinary);
   assert.equal(version, pinned.sonarr);
   assert.equal(peerVersion, pinned.radarr);
+  // The new pinned end-to-end admission proof runs before the lengthy
+  // catalogue matrix for actionable failure feedback. All prior checks still
+  // run on a successful proof; no bypass of a failed compatibility step.
+  if (process.env.ARRPILOT_CHECK_PACKAGED_NATIVE === "1") {
+    await using radarrGrab = await startNativeReleaseFeedFixture("radarr", {
+      detailed: true,
+      syntheticGrab: true,
+    });
+    await withVendor("radarr", peerBinary, peerVersion, (native) =>
+      assertNativeReleaseGrabWorkflow("radarr", native, radarrGrab, {
+        channel: "web",
+      }),
+    );
+    await using sonarrGrab = await startNativeReleaseFeedFixture("sonarr", {
+      detailed: true,
+      syntheticGrab: true,
+    });
+    await withVendor("sonarr", binary, version, (native) =>
+      assertNativeReleaseGrabWorkflow("sonarr", native, sonarrGrab, {
+        channel: "mcp",
+        dropReply: true,
+      }),
+    );
+  }
   await runMixed(binary, version, peerBinary, peerVersion);
   await runMixed(binary, version, peerBinary, peerVersion, true);
   if (process.env.ARRPILOT_CHECK_PACKAGED_NATIVE === "1") {
@@ -1912,35 +2007,22 @@ if (kind === "mixed") {
         { batch: true, dropFirstResponse: true },
       ),
     );
-    await using radarrGrab = await startNativeReleaseFeedFixture("radarr", {
-      detailed: true,
-      syntheticGrab: true,
-    });
-    await withVendor("radarr", peerBinary, peerVersion, (native) =>
-      assertNativeReleaseGrabWorkflow("radarr", native, radarrGrab, {
-        channel: "web",
-      }),
-    );
-    await using sonarrGrab = await startNativeReleaseFeedFixture("sonarr", {
-      detailed: true,
-      syntheticGrab: true,
-    });
-    await withVendor("sonarr", binary, version, (native) =>
-      assertNativeReleaseGrabWorkflow("sonarr", native, sonarrGrab, {
-        channel: "mcp",
-        dropReply: true,
-      }),
-    );
   }
 } else {
   assert.ok(binary && (kind === "sonarr" || kind === "radarr"));
   assert.equal(version, pinned[kind]);
   assert.equal(peerBinary, undefined);
   assert.equal(peerVersion, undefined);
-  if (process.env.ARRPILOT_CHECK_SYNTHETIC_GRAB_ONLY !== "1") {
-    await runSingle(kind, binary, version);
-    if (kind === "radarr") await checkNativeRadarrCollections(binary, version);
-    await checkPinnedHistory(kind, binary, version);
+  if (process.env.ARRPILOT_CHECK_SYNTHETIC_CACHE_ONLY === "1") {
+    await checkNativeCacheIdentityCollision(kind, binary, version);
+  } else {
+    if (process.env.ARRPILOT_CHECK_SYNTHETIC_GRAB_ONLY !== "1") {
+      await runSingle(kind, binary, version);
+      if (kind === "radarr")
+        await checkNativeRadarrCollections(binary, version);
+      await checkPinnedHistory(kind, binary, version);
+      await checkNativeCacheIdentityCollision(kind, binary, version);
+    }
+    await checkPinnedSyntheticGrab(kind, binary, version);
   }
-  await checkPinnedSyntheticGrab(kind, binary, version);
 }
