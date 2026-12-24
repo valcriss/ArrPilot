@@ -325,13 +325,11 @@ for (const uncertain of [false, true])
           .getByText("Radarr grab fictif", { exact: false })
           .first();
         await expect(source).toBeVisible();
-        const panel = page
-          .locator("details")
-          .filter({
-            has: page.getByText("Recherche interactive de releases", {
-              exact: true,
-            }),
-          });
+        const panel = page.locator("details").filter({
+          has: page.getByText("Recherche interactive de releases", {
+            exact: true,
+          }),
+        });
         await panel
           .getByText("Recherche interactive de releases", { exact: true })
           .click();
