@@ -689,3 +689,90 @@ test("series policy consent is independent, MFA-bound, and drops stale source ep
   expect(await policy.read(grant.id)).toBeNull();
   expect(policy.seriesMonitoringPolicyDigest(auth, series, signal)).toBeNull();
 });
+
+test("season policy consent is independent, MFA-bound, and drops stale source epoch permanently", async () => {
+  let epoch = "monitor-1";
+  const digest = () => new Uint8Array(32).fill(7);
+  const policy = createLocalMcpPrivateConsent({
+    readBinding: async (_actor, id) => ({ id, revision: "v1" }),
+    readSeasonMonitoringPolicyBinding: async (_actor, id, token) =>
+      id === series && token[0] === 7
+        ? { id, revision: "v1", activationId: "a1", writeEpoch: epoch }
+        : null,
+    clock: () => 1000,
+  });
+  const input = {
+    ...grant,
+    sources: [series],
+    sessionDigest: digest,
+    stillSignedIn: async () => true,
+    seasonPolicy: true as const,
+  };
+  for (const other of [
+    { mediaSearch: true },
+    { movieMonitor: true },
+    { seriesMonitor: true },
+    { seriesPolicy: true },
+    { mediaAdd: true },
+    { seriesAdd: true },
+    { targetedSearch: true },
+    { preferencesRead: true },
+    { preferencesWrite: true },
+    { supervisionRead: true },
+  ] as const)
+    expect(await policy.activate({ ...input, ...other })).toBe(false);
+  expect(await policy.activate({ ...input, sources: [movies] })).toBe(false);
+  const { sessionDigest, ...without } = input;
+  expect(sessionDigest()).toEqual(digest());
+  expect(await policy.activate(without)).toBe(false);
+  expect(await policy.activate(input)).toBe(true);
+  const auth = {
+    token: "opaque",
+    clientId: grant.clientId,
+    scopes: ["library:read", "season:policy"],
+    expiresAt: 200,
+    extra: { consentId: grant.id, accountId: grant.accountId },
+  };
+  const signal = new AbortController().signal;
+  expect(await policy.read(grant.id)).toMatchObject({
+    seasonPolicy: true,
+    sources: [series],
+  });
+  expect(policy.seasonMonitoringPolicyDigest(auth, series, signal)).toEqual(
+    digest(),
+  );
+  expect(policy.seasonMonitoringPolicyDigest(auth, movies, signal)).toBeNull();
+  expect(
+    policy.episodeMonitoringDigest(
+      { ...auth, scopes: ["library:read", "series:monitor"] },
+      series,
+      signal,
+    ),
+  ).toBeNull();
+  expect(
+    policy.seasonMonitoringPolicyDigest(
+      { ...auth, scopes: ["library:read", "media:search", "series:add"] },
+      series,
+      signal,
+    ),
+  ).toBeNull();
+  expect(
+    policy.seriesAdditionDigest(
+      { ...auth, scopes: ["library:read", "media:search", "series:add"] },
+      series,
+      signal,
+    ),
+  ).toBeNull();
+  expect(
+    policy.movieAdditionDigest(
+      { ...auth, scopes: ["library:read", "media:search", "media:add"] },
+      series,
+      signal,
+    ),
+  ).toBeNull();
+  epoch = "monitor-2";
+  expect(await policy.read(grant.id)).toBeNull();
+  epoch = "monitor-1";
+  expect(await policy.read(grant.id)).toBeNull();
+  expect(policy.seasonMonitoringPolicyDigest(auth, series, signal)).toBeNull();
+});

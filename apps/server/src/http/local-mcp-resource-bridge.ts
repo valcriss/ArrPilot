@@ -110,6 +110,7 @@ export async function serveLocalMcpResource(
         const seriesAdd = scope === "library:read media:search series:add";
         const seriesMonitor = scope === "library:read series:monitor";
         const seriesPolicy = scope === "library:read series:policy";
+        const seasonPolicy = scope === "library:read season:policy";
         const movieMonitor = scope === "library:read movie:monitor";
         if (
           !mediaAdd &&
@@ -117,6 +118,7 @@ export async function serveLocalMcpResource(
           !seriesAdd &&
           !seriesMonitor &&
           !seriesPolicy &&
+          !seasonPolicy &&
           !movieMonitor
         )
           return;
@@ -134,6 +136,11 @@ export async function serveLocalMcpResource(
               [
                 "set_series_monitoring_policy",
                 "undo_series_monitoring_policy",
+              ].includes(name)) ||
+            (seasonPolicy &&
+              [
+                "set_season_monitoring_policy",
+                "undo_season_monitoring_policy",
               ].includes(name))
           )
             response.setTimeout(95000);
@@ -182,6 +189,16 @@ export async function serveLocalMcpResource(
               "review_series_monitoring_policy",
               "prepare_series_monitoring_policy_undo",
               "reconcile_series_monitoring_policy_receipt",
+            ].includes(name)
+          )
+            response.setTimeout(35000);
+          else if (
+            seasonPolicy &&
+            [
+              "inspect_season_monitoring_policy",
+              "review_season_monitoring_policy",
+              "prepare_season_monitoring_policy_undo",
+              "reconcile_season_monitoring_policy_receipt",
             ].includes(name)
           )
             response.setTimeout(35000);

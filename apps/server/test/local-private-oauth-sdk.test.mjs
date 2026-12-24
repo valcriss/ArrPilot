@@ -4097,3 +4097,300 @@ test("actual SDK series policy OAuth consent is independent and confirmation is 
     assert.equal(await previewTask, 0);
   }
 });
+
+test("actual SDK season policy OAuth consent is independent and confirmation is explicit", async (t) => {
+  const { createLocalMcpPrivateConsent } =
+    await import("../dist/application/local-mcp-private-consent.js");
+  const f = await localPreviewFixture(t),
+    policyScope = "library:read season:policy";
+  const binding = {
+    id: sonarr,
+    revision: "a".repeat(64),
+    activationId: "activation1",
+    writeEpoch: "epoch1",
+  };
+  let active = true,
+    submitted = 0,
+    reviewed = 0;
+  const approvals = createLocalMcpPrivateConsent({
+    readBinding: async (actor, id) =>
+      actor === f.adminId && id === sonarr ? binding : null,
+    readSeasonMonitoringPolicyBinding: async (actor, id, digest) =>
+      active && actor === f.adminId && id === sonarr && digest.length === 32
+        ? binding
+        : null,
+  });
+  const pending = createLocalPrivateWebConsentRequests({
+    readScope: async (actor) =>
+      actor === f.adminId ? new Set([sonarr]) : null,
+    readSeasonMonitoringPolicyScope: async (actor) =>
+      active && actor === f.adminId ? new Set([sonarr]) : null,
+    enableSeasonPolicy: true,
+  });
+  const protocol = createLocalOAuthFixtureProtocol({
+    accounts: new Map(),
+    redirectUri,
+    scope: policyScope,
+  });
+  const stopping = new AbortController(),
+    address = Promise.withResolvers();
+  const previewTask = runLocalPreviewServe(
+    f.file,
+    f.env,
+    { stdout: (out) => address.resolve(out.trim()), stderr: () => undefined },
+    stopping.signal,
+    "source-setup",
+    pending,
+  );
+  let runtime, sdk;
+  try {
+    const webOrigin = await Promise.race([
+      address.promise,
+      previewTask.then(() => {
+        throw Error("missing web route");
+      }),
+    ]);
+    const proof = "11111111-2222-4333-8444-555555555555",
+      identity = { source: sonarr, seriesId: 21, tvdbId: 401 },
+      before = {
+        seriesMonitored: false,
+        seasonNumber: 0,
+        seasonConfigured: false,
+        seasonEffective: false,
+        monitorNewItems: "none",
+        configuredEpisodes: 1,
+        effectiveEpisodes: 0,
+        totalEpisodes: 3,
+      },
+      after = { ...before, seasonConfigured: true };
+    const change = { seasonNumber: 0, monitored: true, includeSpecials: true },
+      receipt = {
+        operationId: proof,
+        ...identity,
+        channel: "mcp",
+        seasonNumber: 0,
+        beforeEnabled: false,
+        enabled: true,
+        state: "change-observed",
+        reason: "change-observed",
+        createdAtMs: 1000,
+        updatedAtMs: 1001,
+        searchRequested: false,
+        download: "not-verified",
+      };
+    function authorized(auth, q, signal) {
+      const d = approvals.seasonMonitoringPolicyDigest(auth, q.source, signal);
+      try {
+        return !!d && d.length === 32;
+      } finally {
+        d?.fill(0);
+      }
+    }
+    runtime = await startLocalPrivateOAuthRuntime({
+      createProvider: (authority, configuration) =>
+        new Provider(authority, configuration),
+      clientId,
+      redirectUri,
+      accountId: f.adminId,
+      sourceIds: [sonarr],
+      pending,
+      approvals,
+      isKnownAccount: async (actor) => actor === f.adminId,
+      invalidResource: () =>
+        new errors.InvalidTarget("Unknown private resource"),
+      invalidToken: () =>
+        new OAuthError(OAuthErrorCode.InvalidToken, "Invalid access token"),
+      onPending(handle, res) {
+        res.writeHead(202, {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+        });
+        res.end(JSON.stringify({ handle }));
+      },
+      readPage: async () => null,
+      inspectSeasonMonitoringPolicy: async (auth, q, signal) =>
+        authorized(auth, q, signal)
+          ? {
+              state: "season-policy-inspection",
+              seasonNumber: 0,
+              ...identity,
+              flags: before,
+              searchRequested: false,
+            }
+          : null,
+      prepareSeasonMonitoringPolicy: async (auth, q, signal) => {
+        if (!authorized(auth, q, signal)) return null;
+        reviewed++;
+        return {
+          state: "season-policy-review",
+          ...identity,
+          change,
+          proof,
+          expiresInMs: 120000,
+          before,
+          after,
+          searchRequested: false,
+          fileMoveRequested: false,
+          episodeFlagsChanged: false,
+          seriesFlagChanged: false,
+          futureSeasonPolicyChanged: false,
+          authorization: "confirmation-required",
+        };
+      },
+      executeSeasonMonitoringPolicy: async (auth, q, signal) => {
+        if (!authorized(auth, q, signal) || q.proof !== proof || submitted)
+          return { state: "not-submitted" };
+        submitted++;
+        return {
+          state: "journal-result",
+          result: { state: "recorded", receipt },
+        };
+      },
+      readSeasonMonitoringPolicyReceipt: async (auth, q, signal) =>
+        authorized(auth, q, signal)
+          ? { state: "season-policy-receipt", receipt }
+          : null,
+      reconcileSeasonMonitoringPolicyReceipt: async () => null,
+      readSeasonMonitoringPolicyHistory: async () => null,
+      prepareSeasonMonitoringPolicyUndo: async () => null,
+      executeSeasonMonitoringPolicyUndo: async () => null,
+    });
+    const { issuer, resource } = runtime;
+    const web = (path, cookie, body, csrf) =>
+      fetch(webOrigin + path, {
+        method: body === undefined ? "GET" : "POST",
+        headers: {
+          ...(cookie ? { Cookie: cookie } : {}),
+          ...(body === undefined
+            ? {}
+            : { Origin: webOrigin, "Content-Type": "application/json" }),
+          ...(csrf ? { "X-ArrPilot-Csrf": csrf } : {}),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(6000),
+      });
+    const cookie = (r, name) =>
+      r.headers
+        .getSetCookie()
+        .find((e) => e.startsWith(name + "="))
+        ?.split(";")[0];
+    const pw = await web("/api/v1/demo/login/password", undefined, {
+        email: f.email,
+        password: f.password,
+      }),
+      pendingCookie = cookie(pw, "arrpilot-dev-challenge");
+    assert.ok(pendingCookie);
+    const login = await web("/api/v1/demo/login/totp", pendingCookie, {
+        code: localPreviewFixtureCode(),
+      }),
+      session = cookie(login, "arrpilot-dev-session");
+    assert.ok(session);
+    const approve = await protocol.callIssuerForCode(
+      new URL("/auth", issuer),
+      issuer,
+      resource,
+      clientId,
+      async (handle) => {
+        const path = "/api/v1/local-mcp/consent/" + handle;
+        const res = await web(path, session);
+        assert.equal(res.status, 200);
+        const data = await res.json();
+        assert.equal(data.scope, policyScope);
+        assert.deepEqual(data.sources, [sonarr]);
+        assert.equal(
+          (
+            await web(
+              path,
+              session,
+              { kind: "approve", sources: [sonarr], seriesMonitor: true },
+              data.csrf,
+            )
+          ).status,
+          404,
+        );
+        const second = await web(path, session);
+        const fresh = await second.json();
+        assert.equal(
+          (
+            await web(
+              path,
+              session,
+              { kind: "approve", sources: [sonarr], seasonPolicy: true },
+              fresh.csrf,
+            )
+          ).status,
+          204,
+        );
+      },
+      protocol.cookieJar(),
+    );
+    assert.ok(approve.code);
+    const issued = await fetch(issuer + "/token", {
+      method: "POST",
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: clientId,
+        code: approve.code,
+        code_verifier: approve.verifier,
+        redirect_uri: redirectUri,
+        resource: resource.href,
+      }),
+    });
+    assert.equal(issued.status, 200);
+    const tokens = await issued.json();
+    assert.ok(tokens.access_token);
+    assert.equal(tokens.scope, policyScope);
+    assert.equal(tokens.refresh_token, undefined);
+    sdk = new Client({ name: clientId, version: "1.0.0" });
+    await sdk.connect(
+      new StreamableHTTPClientTransport(resource, {
+        authProvider: { token: async () => tokens.access_token },
+      }),
+    );
+    const names = (await sdk.listTools()).tools.map((x) => x.name);
+    assert.ok(names.includes("set_season_monitoring_policy"));
+    assert.ok(!names.includes("set_episode_monitoring"));
+    assert.ok(!names.includes("set_series_monitoring_policy"));
+    assert.ok(!names.includes("add_series"));
+    const reviewedResult = await sdk.callTool({
+      name: "review_season_monitoring_policy",
+      arguments: { ...identity, change },
+    });
+    assert.equal(
+      reviewedResult.structuredContent.state,
+      "season-policy-review",
+    );
+    assert.equal(reviewed, 1);
+    assert.equal(submitted, 0);
+    await sdk.callTool({
+      name: "set_season_monitoring_policy",
+      arguments: { source: sonarr, proof },
+    });
+    assert.equal(submitted, 0);
+    const actual = await sdk.callTool({
+      name: "set_season_monitoring_policy",
+      arguments: { source: sonarr, proof, confirmedByUser: true },
+    });
+    assert.equal(
+      actual.structuredContent.result.receipt.state,
+      "change-observed",
+    );
+    assert.equal(submitted, 1);
+    const duplicate = await sdk.callTool({
+      name: "set_season_monitoring_policy",
+      arguments: { source: sonarr, proof, confirmedByUser: true },
+    });
+    assert.equal(duplicate.structuredContent.state, "not-submitted");
+    assert.equal(submitted, 1);
+    active = false;
+    assert.equal(await runtime.revalidate(tokens.access_token), null);
+    active = true;
+    assert.equal(await runtime.revalidate(tokens.access_token), null);
+  } finally {
+    await sdk?.close();
+    await runtime?.close();
+    approvals.close();
+    stopping.abort();
+    assert.equal(await previewTask, 0);
+  }
+});

@@ -12,6 +12,7 @@ import {
   localPrivateSeriesAddScope,
   localPrivateSeriesMonitorScope,
   localPrivateSeriesPolicyScope,
+  localPrivateSeasonPolicyScope,
   localPrivateMovieMonitorScope,
   parsePrivateOAuthScope,
 } from "../application/local-private-oauth-provider.js";
@@ -71,6 +72,7 @@ export function createLocalPrivateOAuthInteraction({
   enableSeriesMonitor = false,
   enableMovieMonitor = false,
   enableSeriesPolicy = false,
+  enableSeasonPolicy = false,
 }: {
   provider: Provider;
   accountId: string;
@@ -92,6 +94,7 @@ export function createLocalPrivateOAuthInteraction({
   enableSeriesMonitor?: boolean;
   enableMovieMonitor?: boolean;
   enableSeriesPolicy?: boolean;
+  enableSeasonPolicy?: boolean;
 }) {
   const handles = new Map<string, { handle: string; expiresAt: number }>();
   const sources = [...sourceIds];
@@ -112,6 +115,7 @@ export function createLocalPrivateOAuthInteraction({
       enableSeriesMonitor,
       enableMovieMonitor,
       enableSeriesPolicy,
+      enableSeasonPolicy,
     );
     if (
       req.method !== "GET" ||
@@ -166,6 +170,9 @@ export function createLocalPrivateOAuthInteraction({
               ...(scope === localPrivateSeriesPolicyScope
                 ? { seriesPolicy: true as const }
                 : {}),
+              ...(scope === localPrivateSeasonPolicyScope
+                ? { seasonPolicy: true as const }
+                : {}),
               ...(scope === localPrivateMovieMonitorScope
                 ? { movieMonitor: true as const }
                 : {}),
@@ -188,6 +195,7 @@ export function createLocalPrivateOAuthInteraction({
               scope !== localPrivateSeriesAddScope &&
               scope !== localPrivateSeriesMonitorScope &&
               scope !== localPrivateSeriesPolicyScope &&
+              scope !== localPrivateSeasonPolicyScope &&
               scope !== localPrivateMovieMonitorScope
                 ? { preferencesRead: true as const }
                 : {}),
@@ -214,6 +222,7 @@ export function createLocalPrivateOAuthInteraction({
           scope !== localPrivateSeriesAddScope &&
           scope !== localPrivateSeriesMonitorScope &&
           scope !== localPrivateSeriesPolicyScope &&
+          scope !== localPrivateSeasonPolicyScope &&
           scope !== localPrivateMovieMonitorScope) ||
       (decision.preferencesWrite === true) !==
         (scope === localPrivatePreferenceWriteScope) ||
@@ -232,6 +241,8 @@ export function createLocalPrivateOAuthInteraction({
         (scope === localPrivateSeriesMonitorScope) ||
       (decision.seriesPolicy === true) !==
         (scope === localPrivateSeriesPolicyScope) ||
+      (decision.seasonPolicy === true) !==
+        (scope === localPrivateSeasonPolicyScope) ||
       (decision.movieMonitor === true) !==
         (scope === localPrivateMovieMonitorScope)
     ) {

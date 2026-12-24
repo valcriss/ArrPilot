@@ -2162,3 +2162,58 @@ activation, write epoch, original login and authorization are checked again.
 One reviewed write can issue at most one native request; restart or restore
 must not turn uncertainty into a new submission. Season-level editing is a
 separate future capability.
+
+### Drapeau de suivi d’une saison existante Sonarr / season policy
+
+Ce parcours est distinct de la politique globale/futures saisons et du suivi
+précis des épisodes existants. Sur une source active compatible, vérifier puis
+confirmer **l’autorisation du suivi de saison** ; cela ne change encore aucun
+média. Dans **Drapeau de suivi de saison**, indiquer les identifiants natif
+Sonarr et TVDB, le numéro de saison et lire les drapeaux. Le numéro 0 exige
+une case d'inclusion explicite des spéciaux lors de la revue. Choisir le
+drapeau de saison actif/inactif, vérifier les états configurés/effectifs et
+les nombres d'épisodes existants avant/après, puis confirmer.
+
+Aucun épisode déjà présent dans le catalogue, drapeau global ou politique des
+futures saisons n'est modifié par ce parcours. Le drapeau de saison concerne
+notamment le suivi de ses nouveaux épisodes. Un épisode déjà configuré comme
+suivi peut rester suivi même lorsque le drapeau de sa saison est désactivé ;
+le suivi effectif des épisodes dépend du suivi global. La modification ne
+réactive pas une série désactivée. Le suivi d'un ensemble d'épisodes
+existants relève du parcours séparé de surveillance exacte ou groupée.
+Aucun fichier n'est déplacé ou supprimé, aucune recherche immédiate n'est
+lancée ; Sonarr peut acquérir ultérieurement du contenu selon sa configuration.
+
+MCP scope: **`library:read season:policy`** only, never combined with
+`series:policy`, `series:monitor`, movie monitoring, search or registration.
+The consent is independent, source-specific, and tied to the current
+MFA-bound login, source activation, revision and grant epoch. Local only;
+no external proxy. The eight tools must be available together:
+
+- `inspect_season_monitoring_policy`: `source`, `seriesId`, `tvdbId`,
+  `seasonNumber`.
+- `review_season_monitoring_policy`: `source`, `seriesId`, `tvdbId`, and
+  `change` containing `seasonNumber`, `monitored`, and `includeSpecials`
+  (true exactly for S00). Display before/after; already configured means
+  no write.
+- `set_season_monitoring_policy`: unchanged `source` and review `proof`,
+  with `confirmedByUser: true` only after explicit user confirmation.
+- `get_season_monitoring_policy_receipt` and
+  `reconcile_season_monitoring_policy_receipt`: `source`, `operationId`.
+  A 202 alone does not establish a change; reconcile with independent GET
+  observations, never a repeated write. Web receipt lookup/reconciliation
+  may remain available after grant revocation under the original readable
+  active source.
+- `get_season_monitoring_policy_history`: `source`, `limit` (1–50), `before`
+  (null or cursor).
+- `prepare_season_monitoring_policy_undo`: `source`, `operationId` for a
+  verified change in the initial 30-day window, with context unchanged.
+  `undo_season_monitoring_policy`: exact new `source`, inverse `proof`, and
+  `confirmedByUser: true` after displaying and confirming the inverse.
+  An inverse records a new decision and does not cancel a download.
+
+All three Sonarr monitoring capabilities serialize pending commands affecting
+the same source and native or TVDB series identity across actors. A later
+season, global/future or episode decision can prevent inverse execution even
+if the final flags match. Uncertain native outcomes are never submitted again
+after restart or restoration.
