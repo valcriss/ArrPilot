@@ -52,6 +52,7 @@ model UserAccount {
   seriesAdditionIntents    ArrSeriesAdditionIntent[]
   episodeMonitoringIntents ArrEpisodeMonitoringIntent[]
   movieMonitoringIntents ArrMovieMonitoringIntent[]
+  seriesPolicyIntents ArrSeriesPolicyIntent[]
   personalMediaPreferences ArrPersonalMediaPreference[]
 
   @@index([roleKey, isActive])
@@ -123,6 +124,7 @@ model ArrInstance {
   seriesAdditionIntents    ArrSeriesAdditionIntent[]
   episodeMonitoringIntents ArrEpisodeMonitoringIntent[]
   movieMonitoringIntents ArrMovieMonitoringIntent[]
+  seriesPolicyIntents ArrSeriesPolicyIntent[]
   personalMediaPreferences ArrPersonalMediaPreference[]
 
   scheduledSearchDrafts ArrScheduledSearchDraft[]
@@ -158,6 +160,7 @@ model ArrInstanceGrant {
   seriesAdditionGrant ArrSeriesAdditionGrant?
   episodeMonitoringGrant ArrEpisodeMonitoringGrant?
   movieMonitoringGrant ArrMovieMonitoringGrant?
+  seriesPolicyGrant ArrSeriesPolicyGrant?
 
   @@id([userId, instanceId])
   @@index([instanceId])
@@ -190,6 +193,7 @@ model ArrInstanceConnection {
   seriesAdditionGrants ArrSeriesAdditionGrant[]
   episodeMonitoringGrants ArrEpisodeMonitoringGrant[]
   movieMonitoringGrants ArrMovieMonitoringGrant[]
+  seriesPolicyGrants ArrSeriesPolicyGrant[]
 
   @@map("arr_instance_connections")
 }
@@ -987,6 +991,67 @@ model ArrMovieMonitoringReversal {
   originalIntent ArrMovieMonitoringIntent @relation("MovieMonitoringOriginalIntent",fields:[originalIntentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   @@index([originalIntentId],map:"arr_movie_monitoring_reversals_original_idx")
   @@map("arr_movie_monitoring_reversals")
+}
+
+model ArrSeriesPolicyGrant {
+  userId String @map("user_id")
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  approvedAtMs BigInt @map("approved_at_ms")
+  grant ArrInstanceGrant @relation(fields:[userId,instanceId],references:[userId,instanceId],onDelete:Cascade,onUpdate:Restrict)
+  connection ArrInstanceConnection @relation(fields:[instanceId],references:[instanceId],onDelete:Cascade,onUpdate:Restrict)
+  @@id([userId,instanceId])
+  @@index([instanceId],map:"arr_series_policy_grants_instance_idx")
+  @@map("arr_series_policy_grants")
+}
+model ArrSeriesPolicyIntent {
+  id String @id
+  creatorId String? @map("creator_id")
+  instanceId String? @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  revision String
+  channel String
+  seriesId Int @map("series_id")
+  tvdbId Int @map("tvdb_id")
+  policyKind String @map("policy_kind")
+  beforeEnabled Boolean @map("before_enabled")
+  enabled Boolean
+  evidenceDigest String @map("evidence_digest")
+  expectedObservationDigest String @map("expected_observation_digest")
+  state String
+  reason String
+  createdAtMs BigInt @map("created_at_ms")
+  updatedAtMs BigInt @map("updated_at_ms")
+  claimDigest String? @map("claim_digest")
+  dispatchedAtMs BigInt? @map("dispatched_at_ms")
+  creator UserAccount? @relation(fields:[creatorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  events ArrSeriesPolicyEvent[]
+  reversal ArrSeriesPolicyReversal? @relation("SeriesPolicyUndoIntent")
+  reversals ArrSeriesPolicyReversal[] @relation("SeriesPolicyOriginalIntent")
+  @@index([creatorId,instanceId,createdAtMs,id],map:"arr_series_policy_owner_history_idx")
+  @@map("arr_series_policy_intents")
+}
+model ArrSeriesPolicyEvent {
+  id Int @id @default(autoincrement())
+  intentId String @map("intent_id")
+  observedAtMs BigInt @map("observed_at_ms")
+  state String
+  reason String
+  intent ArrSeriesPolicyIntent @relation(fields:[intentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([intentId,id],map:"arr_series_policy_events_intent_idx")
+  @@map("arr_series_policy_events")
+}
+
+model ArrSeriesPolicyReversal {
+  undoIntentId String @id @map("undo_intent_id")
+  originalIntentId String @map("original_intent_id")
+  undoIntent ArrSeriesPolicyIntent @relation("SeriesPolicyUndoIntent",fields:[undoIntentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  originalIntent ArrSeriesPolicyIntent @relation("SeriesPolicyOriginalIntent",fields:[originalIntentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([originalIntentId],map:"arr_series_policy_reversals_original_idx")
+  @@map("arr_series_policy_reversals")
 }
 
 model ArrEpisodeMonitoringReversal {
