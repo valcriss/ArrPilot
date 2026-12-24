@@ -136,7 +136,7 @@ for (const kind of ["radarr", "sonarr"])
         }
         return route.fulfill({ json: { state: "not-submitted" } });
       });
-      await page.reload();
+      await page.getByRole("link", { name: "Configurer une instance" }).click();
       const panel = page.locator("[data-monitoring-automation=true]");
       await panel.locator("summary").click();
       await expect(panel.getByText("Moteur disponible.")).toBeVisible();
