@@ -1,3 +1,4 @@
+import { readMonitoringRuleReviewAuthorityUnderLease } from "../dist/monitoring-automation-authority.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
@@ -897,4 +898,44 @@ test("mode read fence rejects unresolved policy from another actor and detects a
   const next = get();
   assert.equal(next.state, "mode-fence");
   assert.notEqual(next.digest, initial.digest);
+});
+
+test("persistent Sonarr global rule review fence includes independent exact episode decisions", async (t) => {
+  const f = await fixture(t),
+    g = f.grant(),
+    eg = episodeGrant(f);
+  const q = {
+    source,
+    activationId: g.activationId,
+    writeEpoch: g.writeEpoch,
+    revision: g.revision,
+    target: { kind: "sonarr-series", seriesId: 520, tvdbId: 420 },
+  };
+  const read = () =>
+    readMonitoringRuleReviewAuthorityUnderLease(f.file, owner, q, token);
+  const initial = read();
+  assert.equal(initial.state, "review-authorized");
+  const p = episodePlan(eg, 602);
+  assert.equal(episode(f, "reserve", p, other, otherToken).state, "reserved");
+  assert.equal(read().state, "not-authorized");
+  const claim = episode(f, "claim", p, other, otherToken);
+  assert.equal(
+    episode(
+      f,
+      "settle",
+      { plan: p, claimId: claim.claimId, outcome: "refused" },
+      other,
+      otherToken,
+    ).receipt.state,
+    "refused",
+  );
+  assert.notEqual(read().decisionFence, initial.decisionFence);
+  f.sql((db) =>
+    db
+      .prepare(
+        "UPDATE arr_command_ledger_state SET write_hold=1,hold_reason='restored' WHERE id=1",
+      )
+      .run(),
+  );
+  assert.equal(read().state, "not-authorized");
 });

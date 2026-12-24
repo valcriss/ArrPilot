@@ -312,6 +312,47 @@ export function assertDatabaseSchema(databasePath) {
       "SELECT rule_id, ordinal, season, episode FROM monitoring_rule_episode_positions LIMIT 0",
     );
     requireSchema(
+      table.get("arr_monitoring_automation_rules") &&
+        table.get("arr_monitoring_automation_events"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT id,creator_id,instance_id,activation_id,write_epoch,revision,target_kind,native_id,external_id,review_digest,rule_json,approved_at_ms,start_at_ms,updated_at_ms,status,reason,next_check_ms FROM arr_monitoring_automation_rules LIMIT 0",
+    );
+    db.prepare(
+      "SELECT id,rule_id,observed_at_ms,status,reason,origin FROM arr_monitoring_automation_events LIMIT 0",
+    );
+    for (const name of [
+      "arr_monitoring_automation_insert_guard",
+      "arr_monitoring_automation_identity_guard",
+      "arr_monitoring_automation_transition_guard",
+      "arr_monitoring_automation_no_delete",
+      "arr_monitoring_automation_event_no_update",
+      "arr_monitoring_automation_event_no_delete",
+      "arr_monitoring_automation_audit_insert",
+      "arr_monitoring_automation_audit_update",
+    ])
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger'",
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    for (const name of [
+      "arr_monitoring_automation_rules_external_active_idx",
+      "arr_monitoring_automation_rules_native_active_idx",
+    ])
+      requireSchema(
+        db
+          .prepare(
+            `SELECT 1 FROM pragma_index_list('arr_monitoring_automation_rules') WHERE name=? AND "unique"=1 AND partial=1`,
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    requireSchema(
       table.get("arr_command_ledger_state") &&
         table.get("arr_command_intents") &&
         table.get("arr_command_events") &&

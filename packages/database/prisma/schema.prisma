@@ -60,6 +60,7 @@ model UserAccount {
   commandMigrationReviews ArrCommandMigrationReview[]
   scheduledSearchDrafts ArrScheduledSearchDraft[]
   scheduledSearchRules ArrScheduledSearchRule[]
+  monitoringAutomationRules ArrMonitoringAutomationRule[]
   scheduledSearchRuns ArrScheduledSearchRun[]
   schedulerMaintenanceWindows ArrSchedulerMaintenanceWindow[]
 
@@ -131,6 +132,7 @@ model ArrInstance {
 
   scheduledSearchDrafts ArrScheduledSearchDraft[]
   scheduledSearchRules ArrScheduledSearchRule[]
+  monitoringAutomationRules ArrMonitoringAutomationRule[]
   scheduledSearchRuns ArrScheduledSearchRun[]
   schedulerMaintenanceWindows ArrSchedulerMaintenanceWindow[]
   healthAlerts ArrHealthAlert[]
@@ -1142,4 +1144,41 @@ model ArrEpisodeModeStep {
   @@unique([reviewId,step],map:"arr_episode_mode_steps_review_step_idx")
   @@index([priorIntentId],map:"arr_episode_mode_steps_prior_idx")
   @@map("arr_episode_mode_steps")
+}
+
+model ArrMonitoringAutomationRule {
+  id String @id
+  creatorId String? @map("creator_id")
+  instanceId String? @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  revision String
+  targetKind String @map("target_kind")
+  nativeId Int @map("native_id")
+  externalId Int @map("external_id")
+  reviewDigest String @map("review_digest")
+  ruleJson String @map("rule_json")
+  approvedAtMs BigInt @map("approved_at_ms")
+  startAtMs BigInt @map("start_at_ms")
+  updatedAtMs BigInt @map("updated_at_ms")
+  status String
+  reason String
+  nextCheckMs BigInt? @map("next_check_ms")
+  creator UserAccount? @relation(fields:[creatorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  events ArrMonitoringAutomationEvent[]
+  @@index([status,nextCheckMs,id],map:"arr_monitoring_automation_rules_due_idx")
+  @@index([creatorId,instanceId,approvedAtMs,id],map:"arr_monitoring_automation_rules_owner_idx")
+  @@map("arr_monitoring_automation_rules")
+}
+model ArrMonitoringAutomationEvent {
+  id Int @id @default(autoincrement())
+  ruleId String @map("rule_id")
+  observedAtMs BigInt @map("observed_at_ms")
+  status String
+  reason String
+  origin String
+  rule ArrMonitoringAutomationRule @relation(fields:[ruleId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([ruleId,id],map:"arr_monitoring_automation_events_rule_idx")
+  @@map("arr_monitoring_automation_events")
 }

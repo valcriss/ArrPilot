@@ -1,4 +1,8 @@
 import {
+  captureMonitoringAutomationRequest,
+  runMonitoringAutomationUnderLease,
+} from "./monitoring-automation-authority.mjs";
+import {
   quarantineEpisodeMonitoringUnderLease,
   captureEpisodeMonitoringRequest,
   runEpisodeMonitoringLedgerUnderLease,
@@ -1764,6 +1768,19 @@ export async function acquireStartupDatabase(databasePath) {
         if (!request) return Promise.resolve({ state: "invalid" });
         return scope
           .run(() => runSeriesAdditionLedgerUnderLease(lease.database, request))
+          .catch(() => ({ state: "unavailable" }))
+          .finally(() => request.token.fill(0));
+      },
+      runMonitoringAutomation: (actor, action, value, token) => {
+        const request = captureMonitoringAutomationRequest(
+          actor,
+          action,
+          value,
+          token,
+        );
+        if (!request) return Promise.resolve({ state: "invalid" });
+        return scope
+          .run(() => runMonitoringAutomationUnderLease(lease.database, request))
           .catch(() => ({ state: "unavailable" }))
           .finally(() => request.token.fill(0));
       },

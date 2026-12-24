@@ -1233,6 +1233,31 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           }
         | { state: "claimed"; claimId: string; receipt: SeriesAdditionReceipt }
       >;
+      readonly runMonitoringAutomation: (
+        actor: unknown,
+        action: "review-authority" | "register" | "read" | "cancel",
+        value: unknown,
+        token: unknown,
+      ) => Promise<
+        | { state: "invalid" | "unavailable" | "not-authorized" | "conflict" }
+        | { state: "review-authorized"; decisionFence: string }
+        | {
+            state: "rule-recorded";
+            ruleId: string;
+            source: string;
+            target: unknown;
+            channel: "web" | "mcp";
+            status: "scheduled" | "suspended" | "cancelled";
+            reason: string;
+            initialMonitored: boolean;
+            desiredMonitored: boolean;
+            startAtMs: number;
+            finalPolicy: unknown;
+            nextCheckMs: number | null;
+            approvedAtMs: number;
+            updatedAtMs: number;
+          }
+      >;
       readonly runArrEpisodeMonitoringLedger: (
         actor: unknown,
         action:
