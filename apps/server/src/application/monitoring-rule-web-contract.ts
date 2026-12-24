@@ -1,3 +1,4 @@
+import { ruleCutoffTargetSummary } from "./monitoring-rule-cutoff.js";
 import { z } from "zod";
 import { monitoringRuleDraft } from "./monitoring-rule-contract.js";
 import {
@@ -71,6 +72,7 @@ export const monitoringRuleOutput = z.discriminatedUnion("state", [
     before: z.boolean(),
     after: z.boolean(),
     finalPolicy,
+    qualityTarget: ruleCutoffTargetSummary.optional(),
     expiresInMs: z.literal(120000),
     explicitConfirmationRequired: z.literal(true),
     searchRequested: z.literal(false),
@@ -85,6 +87,7 @@ export const monitoringRuleOutput = z.discriminatedUnion("state", [
     entries: z.array(monitoringRuleSummary).max(50),
     next: z.strictObject({ approvedAtMs: time, ruleId: uuid }).nullable(),
     automationAvailable: z.boolean(),
+    qualityCutoffAvailable: z.boolean().optional(),
   }),
 ]);
 export const monitoringRuleCommand = z.discriminatedUnion("action", [
@@ -131,7 +134,10 @@ export function matchesMonitoringRuleOutput(
       output.startAtMs === q.startAtMs &&
       output.after === q.desiredMonitored &&
       output.before !== output.after &&
-      JSON.stringify(output.finalPolicy) === JSON.stringify(q.finalPolicy)
+      JSON.stringify(output.finalPolicy) === JSON.stringify(q.finalPolicy) &&
+      Boolean(output.qualityTarget) ===
+        (q.finalPolicy.kind === "condition" &&
+          q.finalPolicy.condition.kind.endsWith("-cutoff"))
     );
   }
   if (output.state === "rule-recorded") {
@@ -152,6 +158,7 @@ export function matchesMonitoringRuleOutput(
       output.source === command.query.source &&
       output.targetKind === command.query.targetKind &&
       output.entries.length <= command.query.limit &&
+      (!output.qualityCutoffAvailable || output.automationAvailable) &&
       output.entries.every(
         (r) =>
           r.source === output.source && r.target.kind === output.targetKind,

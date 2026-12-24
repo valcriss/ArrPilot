@@ -652,6 +652,7 @@ export function createActiveArrConnections(
     store: Store;
     schedulerAvailable?: () => boolean;
     monitoringAutomationAvailable?: () => boolean;
+    monitoringQualityCutoffAvailable?: () => boolean;
     systemHealthRuntime?: Parameters<typeof createPrivateSystemHealth>[1];
     notificationDeliveryConfig?: () => Promise<PrivateNotificationDelivery>;
     commandConnect?: NonNullable<
@@ -689,6 +690,8 @@ export function createActiveArrConnections(
   const monitoringRules = createActiveMonitoringRuleReview({
     ...options,
     nativeQualified: () => options.monitoringAutomationAvailable?.() === true,
+    qualityCutoffQualified: () =>
+      options.monitoringQualityCutoffAvailable?.() === true,
   });
   const withDraft = createPrivateRead(options);
   const journal = createPrivateCommandJournal(store);

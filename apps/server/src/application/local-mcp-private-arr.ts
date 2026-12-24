@@ -2692,6 +2692,7 @@ export function createLocalMcpAdminConsentCatalogue(
   monitoringAutomation?: {
     store: Parameters<typeof createActiveMonitoringRuleReview>[0]["store"];
     available: () => boolean;
+    qualityCutoffAvailable?: () => boolean;
   },
 ) {
   const sources = new Set(draftIds);
@@ -3056,6 +3057,8 @@ export function createLocalMcpAdminConsentCatalogue(
             approval: inspection.approval,
             openEnvelope: inspection.openEnvelope,
             nativeQualified: monitoringAutomation.available,
+            qualityCutoffQualified: () =>
+              monitoringAutomation.qualityCutoffAvailable?.() === true,
             ...(inspection.connect ? { connect: inspection.connect } : {}),
           }),
         }

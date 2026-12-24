@@ -57,8 +57,7 @@ persisted in an automation rule.
    belongs to actor, source, session, capability and channel. Confirmation
    consumes the exact review once and rechecks the digest/context before
    registration. A recommendation or existing interactive permission alone
-   is not approval for unattended execution. Profile-cutoff remains
-   unavailable until the verified native quality/profile observation is wired.
+   is not approval for unattended execution. The configured quality cutoff uses a separately qualified native profile/file reader. It never substitutes the effective floor, resolution or a custom-format score. The observed selected profile revision, exact file pointer and complete target are checked before and after the observation.
 2. **Durable rule claim.** The common SQLite scheduler must atomically claim
    one exact due start/restore under an immutable persisted approval and a
    bounded run identity, with creator, current active role/MFA factor, active
@@ -119,8 +118,7 @@ MCP tool `manage_persistent_monitoring_rule` requires exactly
 target, and the same exact source-bound consent. The confirm operation must
 include the original proof and rule ID and `confirmedByUser: true` only after
 the user approves unattended execution. It does not store or reuse an OAuth
-token. The first release intentionally does not expose profile-cutoff or other
-axes. This does not claim all MON-004/005 variants are complete.
+token. The configured profile quality cutoff is distinct from the effective quality floor and custom-format targets. Other axes remain outside this rule condition. Shared or ambiguous file pointers are unknown; a missing file is not qualified. The selected profile revision is bound to the reviewed context; later profile edits suspend rather than reinterpret the rule. This does not claim all MON-004/005 variants are complete.
 
 Qualification: real local TLS + real SQLite start/restore and lost-response
 recovery, independent native acceptance and GET, no-session background worker,
