@@ -6342,7 +6342,7 @@ test("dormant workflow composes explicit source-bound consent, fresh GET, one du
   let admitted = false;
   const ledger = vi.fn(
     async (
-      _actor: string,
+      _actor: unknown,
       action: string,
       value: unknown,
     ): Promise<import("@arrpilot/database").CommandLedgerResult> => {

@@ -1,3 +1,4 @@
+import type { DuplicateEvidence } from "./private-arr-release-duplicate.js";
 import { expect, test } from "vitest";
 import {
   acquirePrivateReleaseSearch,
@@ -963,7 +964,7 @@ test("dormant native grab qualification is distinct from read-only receipt, fres
     "grant",
     "revision",
   )!;
-  const emptyDuplicate = (time: number) => ({
+  const emptyDuplicate = (time: number): DuplicateEvidence => ({
     scope: "first-queue-and-history-pages",
     nativeFilter: "movie",
     queue: {
