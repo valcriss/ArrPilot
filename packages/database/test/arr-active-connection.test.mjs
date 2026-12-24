@@ -1209,10 +1209,89 @@ test("release grab grant is distinct from general/targeted access; exact epoch, 
     (await ledger("reserve", command(9, "targeted-search"))).state,
     "not-visible",
   );
-  const done = command(8),
-    claimed = command(9),
+  const releaseEvidence = {
+    activationId: approved.activationId,
+    fingerprint: {
+      version: 1,
+      generation: "12".repeat(32),
+      scope: "23".repeat(32),
+      reference: "34".repeat(32),
+      torrent: "45".repeat(32),
+    },
+  };
+  const done = { ...command(8), releaseEvidence },
+    claimed = {
+      ...command(9),
+      releaseEvidence: {
+        ...releaseEvidence,
+        fingerprint: { ...releaseEvidence.fingerprint, scope: "67".repeat(32) },
+      },
+    },
     reserved = command(10);
-  assert.equal((await ledger("reserve", done)).state, "recorded");
+  assert.equal(
+    (
+      await ledger("reserve", {
+        ...command(7),
+        releaseEvidence: { ...releaseEvidence, activationId: randomUUID() },
+      })
+    ).state,
+    "not-visible",
+  );
+  assert.equal(
+    (
+      await ledger("reserve", {
+        ...command(7, "targeted-search"),
+        releaseEvidence,
+      })
+    ).state,
+    "invalid",
+  );
+  assert.equal(
+    (
+      await ledger("reserve", {
+        ...command(7),
+        releaseEvidence: {
+          ...releaseEvidence,
+          fingerprint: {
+            ...releaseEvidence.fingerprint,
+            reference: "https://private.invalid",
+          },
+        },
+      })
+    ).state,
+    "invalid",
+  );
+  const reservedDone = await ledger("reserve", done);
+  assert.equal(reservedDone.state, "recorded");
+  assert.equal(reservedDone.releaseEvidenceRecorded, true);
+  assert.ok(
+    !JSON.stringify(reservedDone).includes(
+      releaseEvidence.fingerprint.reference,
+    ),
+  );
+  assert.equal(
+    (await ledger("read-release-evidence", key(done))).state,
+    "not-visible",
+  );
+  assert.equal((await ledger("reserve", done)).state, "replayed");
+  assert.equal(
+    (
+      await ledger("reserve", {
+        ...done,
+        releaseEvidence: {
+          ...releaseEvidence,
+          fingerprint: {
+            ...releaseEvidence.fingerprint,
+            reference: "56".repeat(32),
+          },
+        },
+      })
+    ).state,
+    "conflict",
+  );
+  const { releaseEvidence: unusedEvidence, ...withoutEvidence } = done;
+  assert.ok(unusedEvidence);
+  assert.equal((await ledger("reserve", withoutEvidence)).state, "conflict");
   const proof = await ledger("claim", key(done));
   assert.equal(proof.state, "claimed");
   assert.equal(
@@ -1227,6 +1306,35 @@ test("release grab grant is distinct from general/targeted access; exact epoch, 
   });
   assert.equal(accepted.receipt.state, "accepted");
   assert.equal(accepted.receipt.nativeCommandId, null);
+  assert.ok(
+    !JSON.stringify(accepted).includes(releaseEvidence.fingerprint.reference),
+  );
+  assert.deepEqual(await ledger("read-release-evidence", key(done)), {
+    state: "release-evidence",
+    activationId: approved.activationId,
+    fingerprint: releaseEvidence.fingerprint,
+  });
+  assert.equal(
+    (
+      await lease.runArrCommandLedger(
+        "member",
+        "read-release-evidence",
+        key(done),
+      )
+    ).state,
+    "not-visible",
+  );
+  assert.throws(
+    () =>
+      sql((db) =>
+        db
+          .prepare(
+            "UPDATE arr_release_grab_evidence SET reference_digest=? WHERE command_id=?",
+          )
+          .run("56".repeat(32), done.operationId),
+      ),
+    /immutable release evidence/,
+  );
   const stored = sql((db) =>
     db
       .prepare(
@@ -1268,6 +1376,13 @@ test("release grab grant is distinct from general/targeted access; exact epoch, 
   assert.equal(change({ ...revoke, expectedEpoch: randomUUID() }), false);
   assert.equal(change(revoke), true);
   assert.equal(read().enabled, false);
+  // Revoking a write approval does not grant writes or erase a prior bounded
+  // observation; the unchanged active read binding/owner can still inspect it.
+  assert.deepEqual(await ledger("read-release-evidence", key(done)), {
+    state: "release-evidence",
+    activationId: approved.activationId,
+    fingerprint: releaseEvidence.fingerprint,
+  });
   assert.equal(
     (await lease.listActiveArrSources("admin"))[0].releaseGrabEnabled,
     undefined,
@@ -1277,6 +1392,11 @@ test("release grab grant is distinct from general/targeted access; exact epoch, 
     (await ledger("read", key(claimed))).receipt.state,
     "outcome-unknown",
   );
+  assert.deepEqual(await ledger("read-release-evidence", key(claimed)), {
+    state: "release-evidence",
+    activationId: approved.activationId,
+    fingerprint: claimed.releaseEvidence.fingerprint,
+  });
   assert.equal(
     (await ledger("read", key(reserved))).receipt.state,
     "cancelled-before-dispatch",
@@ -1298,6 +1418,27 @@ test("release grab grant is distinct from general/targeted access; exact epoch, 
     "target-unresolved",
   );
   assert.equal((await ledger("claim", key(reserved))).state, "not-visible");
+  // Anonymizing the intent must also erase the receipt-specific evidence.
+  sql((db) =>
+    db
+      .prepare("UPDATE arr_command_intents SET creator_id=NULL WHERE id=?")
+      .run(done.operationId),
+  );
+  assert.equal(
+    sql(
+      (db) =>
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM arr_release_grab_evidence WHERE command_id=?",
+          )
+          .get(done.operationId).n,
+    ),
+    0,
+  );
+  assert.equal(
+    (await ledger("read-release-evidence", key(done))).state,
+    "not-visible",
+  );
   await lease.release();
   cleanup.pop();
   resetRestoredAccess(file);
@@ -1309,4 +1450,20 @@ test("release grab grant is distinct from general/targeted access; exact epoch, 
     0,
   );
   assert.equal(read(), null);
+  const restoredLease = await acquireStartupDatabase(file);
+  assert.equal(restoredLease.status, "verified");
+  try {
+    assert.equal(
+      (
+        await restoredLease.runArrCommandLedger(
+          "admin",
+          "read-release-evidence",
+          key(claimed),
+        )
+      ).state,
+      "not-visible",
+    );
+  } finally {
+    await restoredLease.release();
+  }
 });

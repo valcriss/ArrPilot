@@ -79,6 +79,9 @@ export async function startLocalPrivateMcpTrial(
   systemRuntime?: Parameters<typeof createPrivateSystemHealth>[1],
   monitoringAutomationAvailable?: () => boolean,
   releaseGrabQualification?: LocalReleaseGrabQualification,
+  releaseGrabFingerprints?: NonNullable<
+    Parameters<typeof createActiveReleaseGrabWorkflow>[0]["fingerprints"]
+  >,
 ) {
   async function isKnownAccount(id: string) {
     if (id !== trial.accountId) return false;
@@ -102,7 +105,11 @@ export async function startLocalPrivateMcpTrial(
     true,
     activeSources ? createPrivateCommandJournal(inspection.store) : undefined,
     activeSources
-      ? createPrivateCommandObservation(inspection, inspection.store)
+      ? createPrivateCommandObservation(
+          inspection,
+          inspection.store,
+          releaseGrabFingerprints,
+        )
       : undefined,
     activeSources ? inspection.store : undefined,
     undefined,
@@ -134,6 +141,9 @@ export async function startLocalPrivateMcpTrial(
       ? {
           store: inspection.store,
           available: releaseGrabQualification.available,
+          ...(releaseGrabFingerprints
+            ? { fingerprints: releaseGrabFingerprints }
+            : {}),
           ...(releaseGrabQualification.writeConnect
             ? { connect: releaseGrabQualification.writeConnect }
             : {}),

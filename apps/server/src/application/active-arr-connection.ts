@@ -680,6 +680,9 @@ export function createActiveArrConnections(
     store: Store;
     /** Explicit local qualification opt-in; production callers omit it. */
     releaseGrabQualified?: () => boolean;
+    releaseGrabFingerprints?: NonNullable<
+      Parameters<typeof createActiveReleaseGrabWorkflow>[0]["fingerprints"]
+    >;
     releaseGrabConnect?: NonNullable<
       Parameters<typeof createActiveReleaseGrabWorkflow>[0]["connect"]
     >;
@@ -802,6 +805,7 @@ export function createActiveArrConnections(
   const commandStatus = createPrivateCommandObservation(
     { ...options, store: activeArrBindingStore(options) },
     store,
+    options.releaseGrabFingerprints,
   );
   const reconcile = createPrivateCommandReconciliation({
     ...options,
@@ -853,6 +857,9 @@ export function createActiveArrConnections(
         approval,
         openEnvelope: options.openEnvelope,
         nativeQualified: options.releaseGrabQualified,
+        ...(options.releaseGrabFingerprints
+          ? { fingerprints: options.releaseGrabFingerprints }
+          : {}),
         ...(options.releaseGrabConnect
           ? { connect: options.releaseGrabConnect }
           : {}),

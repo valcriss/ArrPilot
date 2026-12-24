@@ -1,3 +1,5 @@
+import type { ReleaseEvidenceFingerprints } from "./private-release-evidence-fingerprint.js";
+import { projectReleaseEvidenceObservation } from "./private-release-evidence-observation.js";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import { createPrivateRead } from "./private-arr-draft-inspection.js";
 import {
@@ -31,6 +33,7 @@ type Permission = {
 export function createPrivateCommandObservation(
   options: Parameters<typeof createPrivateRead>[0],
   ledger: Ledger,
+  fingerprints?: ReleaseEvidenceFingerprints,
 ) {
   const read = createPrivateRead(options);
   return async (
@@ -87,13 +90,16 @@ export function createPrivateCommandObservation(
               return null;
             const nativeId =
               exact.kind === "film" ? exact.movieId : exact.seriesId;
+            let rawHistory: unknown;
             const history = await createVerifiedPrivateHistoryReader(options)(
               target,
               permit,
               1,
               nativeId,
               undefined,
-              undefined,
+              (raw) => {
+                rawHistory = raw;
+              },
               exact.kind === "episode" ? exact.episodeId : undefined,
             );
             if (!(await permit.canContinue()) || !(await stillOwnReceipt()))
@@ -106,6 +112,33 @@ export function createPrivateCommandObservation(
             value =
               projectPrivateReleaseHistoryContext(item, history) ??
               commandStatusUnknown(query, "native-history-unverified");
+            if (fingerprints && value.state === "release-history-context") {
+              if (!(await stillOwnReceipt()) || !(await permit.canContinue()))
+                return null;
+              const evidence = await ledger.runArrCommandLedger(
+                actor,
+                "read-release-evidence",
+                { sourceId: query.source, operationId: query.operationId },
+              );
+              const releaseEvidence =
+                evidence.state === "release-evidence"
+                  ? projectReleaseEvidenceObservation({
+                      fingerprints,
+                      stored: evidence.fingerprint,
+                      context: {
+                        actor,
+                        source: query.source,
+                        activationId: evidence.activationId,
+                        operationId: query.operationId,
+                        target: exact,
+                      },
+                      history,
+                      raw: rawHistory,
+                      windowStart: value.windowStart,
+                    })
+                  : { state: "unavailable" as const };
+              value = { ...value, releaseEvidence };
+            }
           } else {
             const reason = commandEvidenceEligibility(item);
             if (reason) return commandStatusUnknown(query, reason);

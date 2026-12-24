@@ -363,6 +363,7 @@ export type PersonalMediaPreferenceResult =
 export type CommandLedgerAction =
   | "reserve"
   | "read"
+  | "read-release-evidence"
   | "list"
   | "preflight"
   | "claim"
@@ -395,6 +396,13 @@ export type CommandJournalSummary = CommandJournalCounts & {
   transfer: "not-checked";
   file: "not-checked";
 };
+export type PersistedReleaseEvidenceFingerprint = Readonly<{
+  version: 1;
+  generation: string;
+  scope: string;
+  reference?: string;
+  torrent?: string;
+}>;
 export type CommandLedgerResult =
   | {
       state:
@@ -406,10 +414,20 @@ export type CommandLedgerResult =
         | "invalid-target"
         | "not-claimable"
         | "invalid-result"
+        | "evidence-unavailable"
         | "admitted";
     }
   | { state: "held"; reason: "migration-review" | "restored" }
-  | { state: "recorded" | "replayed" | "visible"; receipt: CommandReceipt }
+  | {
+      state: "release-evidence";
+      activationId: string;
+      fingerprint: PersistedReleaseEvidenceFingerprint;
+    }
+  | {
+      state: "recorded" | "replayed" | "visible";
+      receipt: CommandReceipt;
+      releaseEvidenceRecorded?: true;
+    }
   | { state: "claimed"; claimId: string; receipt: CommandReceipt }
   | {
       state: "preflight";

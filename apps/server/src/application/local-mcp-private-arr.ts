@@ -572,6 +572,9 @@ type ReleaseGrabStore = Parameters<
 type ReleaseGrabOptions = {
   store: ReleaseGrabStore;
   available: () => boolean;
+  fingerprints?: NonNullable<
+    Parameters<typeof createActiveReleaseGrabWorkflow>[0]["fingerprints"]
+  >;
   connect?: NonNullable<
     Parameters<typeof createActiveReleaseGrabWorkflow>[0]["connect"]
   >;
@@ -636,6 +639,9 @@ export function createLocalMcpApprovedCataloguePage(
         approval: options.approval,
         openEnvelope: options.openEnvelope,
         nativeQualified: options.releaseGrab.available,
+        ...(options.releaseGrab.fingerprints
+          ? { fingerprints: options.releaseGrab.fingerprints }
+          : {}),
         ...(options.releaseGrab.connect
           ? { connect: options.releaseGrab.connect }
           : {}),

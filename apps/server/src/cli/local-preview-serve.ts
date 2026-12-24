@@ -336,6 +336,7 @@ export async function runLocalPreviewServe(
                 ? () => monitoringAutomationLoop?.available() === true
                 : undefined,
               releaseGrabQualification,
+              vault.releaseEvidenceFingerprints,
             );
           if (signal?.aborted) return 0;
           const consent = runtime?.pending ?? privateMcpConsent;
@@ -547,6 +548,8 @@ export async function runLocalPreviewServe(
                                 approval,
                                 store: lease,
                                 openEnvelope: vault.open,
+                                releaseGrabFingerprints:
+                                  vault.releaseEvidenceFingerprints,
                                 ...(releaseGrabQualification
                                   ? {
                                       releaseGrabQualified:

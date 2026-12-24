@@ -1,8 +1,10 @@
 import { expect, test, vi } from "vitest";
+import { createReleaseEvidenceFingerprints } from "./private-release-evidence-fingerprint.js";
 import { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
 import {
   withTransientNativeReleaseGrab,
   consumeTransientNativeReleaseGrab,
+  fingerprintTransientNativeReleaseGrab,
   completeEmptyNativeDuplicateEvidence,
 } from "./private-release-grab-material.js";
 import {
@@ -204,5 +206,71 @@ test("refuses wrong source, target, revoked permission, ambiguous echo and misma
   ).toBe(false);
   expect(completeEmptyNativeDuplicateEvidence(e, target, t, t + 31000)).toBe(
     false,
+  );
+});
+
+test("only the live exact grab capability can derive a receipt fingerprint, with no raw identity on its surface", async () => {
+  const fingerprints = createReleaseEvidenceFingerprints(Buffer.alloc(32, 7));
+  const scope = {
+    actor: "owner",
+    source: id.sourceId,
+    activationId: "22222222-3333-4444-8555-666666666666",
+    operationId: id.operationId,
+    target,
+  };
+  const evidence = {
+    guid: material.guid,
+    indexer: "Fixture",
+    protocol: "usenet",
+  };
+  let retained:
+    Parameters<typeof fingerprintTransientNativeReleaseGrab>[0] | undefined;
+  await withTransientNativeReleaseGrab(
+    id,
+    material,
+    async (cap) => {
+      retained = cap;
+      expect(
+        fingerprintTransientNativeReleaseGrab({ ...cap }, scope, fingerprints),
+      ).toBeNull();
+      expect(
+        fingerprintTransientNativeReleaseGrab(
+          cap,
+          { ...scope, operationId: "33333333-4444-4555-8666-777777777777" },
+          fingerprints,
+        ),
+      ).toBeNull();
+      const proof = fingerprintTransientNativeReleaseGrab(
+        cap,
+        scope,
+        fingerprints,
+      )!;
+      expect(fingerprints.compare(proof, scope, evidence)).toEqual({
+        state: "match",
+        basis: "reported-reference",
+      });
+      expect(JSON.stringify(proof)).not.toContain(material.guid);
+      expect(consumeTransientNativeReleaseGrab(cap, id)).toEqual(material);
+      expect(
+        fingerprintTransientNativeReleaseGrab(cap, scope, fingerprints),
+      ).toBeNull();
+      return true;
+    },
+    evidence,
+  );
+  expect(
+    retained &&
+      fingerprintTransientNativeReleaseGrab(retained, scope, fingerprints),
+  ).toBeNull();
+  await withTransientNativeReleaseGrab(
+    id,
+    material,
+    async (cap) => {
+      expect(
+        fingerprintTransientNativeReleaseGrab(cap, scope, fingerprints),
+      ).toBeNull();
+      return true;
+    },
+    { ...evidence, guid: "different" },
   );
 });

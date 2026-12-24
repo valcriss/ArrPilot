@@ -1455,6 +1455,42 @@ export function assertDatabaseSchema(databasePath) {
         "DATABASE_SCHEMA_LAYOUT",
       );
     }
+    requireSchema(
+      table.get("arr_release_grab_evidence"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT command_id,version,key_generation,scope_digest,reference_digest,torrent_digest FROM arr_release_grab_evidence LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT name FROM pragma_table_info('arr_release_grab_evidence') WHERE pk=1",
+        )
+        .get()?.name === "command_id",
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_foreign_key_list('arr_release_grab_evidence') WHERE "from"='command_id' AND "table"='arr_command_intents' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const name of [
+      "arr_release_evidence_reservation_guard",
+      "arr_release_evidence_immutable",
+      "arr_release_evidence_erase_anonymized",
+    ])
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger'",
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
     db.prepare(
       "SELECT id, token_digest, expires_at_ms, completed_at_ms FROM bootstrap_state LIMIT 0",

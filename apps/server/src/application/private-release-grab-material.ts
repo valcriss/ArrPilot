@@ -1,4 +1,9 @@
 import { z } from "zod";
+import type {
+  ReleaseEvidenceFingerprints,
+  ReleaseEvidenceContext,
+  ReleaseEvidenceMaterial,
+} from "./private-release-evidence-fingerprint.js";
 import {
   isolatedReleaseTarget,
   type IsolatedReleaseTarget,
@@ -26,7 +31,20 @@ const identity = z.strictObject({
 });
 export type NativeReleaseGrabIdentity = z.infer<typeof identity>;
 type Capability = Readonly<NativeReleaseGrabIdentity>;
-const transient = new WeakMap<Capability, NativeReleaseGrabPayload>();
+const transient = new WeakMap<
+  Capability,
+  { payload: NativeReleaseGrabPayload; evidence?: ReleaseEvidenceMaterial }
+>();
+const nativeEvidence = z.object({
+  guid: z.string().min(1).max(8192),
+  indexer: z.string().min(1).max(120),
+  protocol: z.enum(["torrent", "usenet"]),
+  infoHash: z
+    .string()
+    .regex(/^[A-Fa-f0-9]{40}$/u)
+    .optional()
+    .catch(undefined),
+});
 
 /** Internal one-shot ephemeral bridge. It is not a write authorization;
  * the trusted caller must hold separate grab-specific live permission and
@@ -36,6 +54,7 @@ export async function withTransientNativeReleaseGrab<T>(
   rawIdentity: NativeReleaseGrabIdentity,
   rawPayload: unknown,
   execute: (cap: Capability) => Promise<T>,
+  rawEvidence?: unknown,
 ): Promise<T | null> {
   const i = identity.safeParse(rawIdentity),
     p = nativeReleaseGrabPayload.safeParse(rawPayload);
@@ -44,7 +63,22 @@ export async function withTransientNativeReleaseGrab<T>(
     ...i.data,
     target: Object.freeze({ ...i.data.target }),
   });
-  transient.set(cap, Object.freeze(p.data));
+  const candidate = nativeEvidence.safeParse(rawEvidence);
+  const evidence =
+    candidate.success && candidate.data.guid === p.data.guid
+      ? Object.freeze({
+          guid: candidate.data.guid,
+          indexer: candidate.data.indexer,
+          protocol: candidate.data.protocol,
+          ...(candidate.data.protocol === "torrent" && candidate.data.infoHash
+            ? { infoHash: candidate.data.infoHash }
+            : {}),
+        })
+      : undefined;
+  transient.set(cap, {
+    payload: Object.freeze(p.data),
+    ...(evidence ? { evidence } : {}),
+  });
   try {
     return await execute(cap);
   } finally {
@@ -59,8 +93,8 @@ export function consumeTransientNativeReleaseGrab(
   cap: Capability,
   expected: NativeReleaseGrabIdentity,
 ): NativeReleaseGrabPayload | null {
-  const payload = transient.get(cap);
-  if (!payload) return null;
+  const material = transient.get(cap);
+  if (!material) return null;
   // Misuse also consumes the one-shot capability, fail closed.
   transient.delete(cap);
   const x = identity.safeParse(expected);
@@ -71,7 +105,26 @@ export function consumeTransientNativeReleaseGrab(
     JSON.stringify(cap.target) !== JSON.stringify(x.data.target)
   )
     return null;
-  return payload;
+  return material.payload;
+}
+
+/** Derive only an opaque receipt fingerprint without exposing or consuming
+ * the ephemeral release material; the verified transport still consumes it
+ * once after admission. Copies and expired capabilities cannot be signed. */
+export function fingerprintTransientNativeReleaseGrab(
+  cap: Capability,
+  scope: ReleaseEvidenceContext,
+  signer: ReleaseEvidenceFingerprints,
+) {
+  const material = transient.get(cap);
+  if (
+    !material?.evidence ||
+    scope.source !== cap.sourceId ||
+    scope.operationId !== cap.operationId ||
+    JSON.stringify(scope.target) !== JSON.stringify(cap.target)
+  )
+    return null;
+  return signer.fingerprint(scope, material.evidence);
 }
 
 /** Initial deliberately conservative qualification: complete empty target-

@@ -1354,6 +1354,7 @@ export function createPrivateReleasePages(
           { sourceId: e.source, operationId, target: e.target },
           payload.data,
           (cap) => execute(cap, stillCurrent),
+          evidence.freshRaw[freshRank - 1],
         );
       } catch {
         // Never leak native GUID or an untrusted adapter exception; the

@@ -1,3 +1,5 @@
+import { createReleaseEvidenceFingerprints } from "../dist/application/private-release-evidence-fingerprint.js";
+import { projectReleaseEvidenceObservation } from "../dist/application/private-release-evidence-observation.js";
 import {
   createPrivateReleasePages,
   privateReleaseSearchInput,
@@ -71,6 +73,7 @@ import {
   seedSyntheticMovieCollection,
 } from "./pinned-arr-catalogue-seeds.mjs";
 import {
+  projectPrivateHistory,
   resolveHistoryTransferAnchor,
   projectRelatedTransferHistory,
 } from "../dist/application/private-arr-history.js";
@@ -1466,7 +1469,7 @@ async function checkPinnedSyntheticGrab(kind, binary, version) {
       );
       return response.json();
     };
-    let path, historyPath;
+    let path, historyPath, target;
     if (kind === "sonarr") {
       const episodes = await json(
         "/api/v3/episode?seriesId=" + catalogue.series[0].id,
@@ -1474,6 +1477,13 @@ async function checkPinnedSyntheticGrab(kind, binary, version) {
       assert.equal(episodes.length, 1);
       assert.equal(episodes[0].hasFile, false);
       path = "/api/v3/release?episodeId=" + episodes[0].id;
+      target = {
+        kind: "episode",
+        episodeId: episodes[0].id,
+        seriesId: catalogue.series[0].id,
+        seasonNumber: episodes[0].seasonNumber,
+        episodeNumber: episodes[0].episodeNumber,
+      };
       historyPath =
         "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true&seriesIds=" +
         catalogue.series[0].id;
@@ -1481,6 +1491,11 @@ async function checkPinnedSyntheticGrab(kind, binary, version) {
       assert.equal(catalogue.movies.length, 1);
       assert.equal(catalogue.movies[0].hasFile, false);
       path = "/api/v3/release?movieId=" + catalogue.movies[0].id;
+      target = {
+        kind: "film",
+        movieId: catalogue.movies[0].id,
+        tmdbId: 2000000003,
+      };
       historyPath =
         "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true&movieIds=" +
         catalogue.movies[0].id;
@@ -1523,6 +1538,7 @@ async function checkPinnedSyntheticGrab(kind, binary, version) {
     );
     assert.equal(feed.stats().downloads, 0);
     assert.equal((await json(historyPath)).totalRecords, 0);
+    const windowStart = new Date(Date.now() - 120000).toISOString();
     const acknowledgment = await json("/api/v3/release", "POST", native);
     assert.deepEqual(projectReleaseGrabAcceptance(native, acknowledgment), {
       status: "accepted",
@@ -1536,6 +1552,49 @@ async function checkPinnedSyntheticGrab(kind, binary, version) {
     }
     assert.equal(history.totalRecords, 1);
     assert.equal(history.records[0].eventType, "grabbed");
+    const fingerprints = createReleaseEvidenceFingerprints(Buffer.alloc(32, 7));
+    const context = {
+      actor: "fixture",
+      source: "arr-11111111-2222-4333-8444-555555555555",
+      activationId: "22222222-3333-4444-8555-666666666666",
+      operationId: "33333333-4444-4555-8666-777777777777",
+      target,
+    };
+    const candidate = matches[0];
+    const stored = fingerprints.fingerprint(context, {
+      guid: candidate.guid,
+      indexer: candidate.indexer,
+      protocol: candidate.protocol,
+      ...(candidate.protocol === "torrent" &&
+      typeof candidate.infoHash === "string"
+        ? { infoHash: candidate.infoHash }
+        : {}),
+    });
+    assert.ok(stored);
+    const observed = projectPrivateHistory(
+      kind === "sonarr" ? "Sonarr" : "Radarr",
+      1,
+      history,
+      new Date(),
+      kind === "sonarr" ? target.seriesId : target.movieId,
+    );
+    const evidence = projectReleaseEvidenceObservation({
+      fingerprints,
+      stored,
+      context,
+      history: observed,
+      raw: history,
+      windowStart,
+    });
+    assert.equal(evidence.state, "observed");
+    assert.equal(evidence.referenceMatches, 1);
+    assert.equal(evidence.basis, "reported-result-not-receipt-correlation");
+    process.stdout.write(
+      "Pinned " +
+        kind +
+        " synthetic grab history matched the scoped keyed reported reference, not receipt causality, no raw identity projected.\n",
+    );
+
     // Blackhole descriptor and exact history are asserted by withVendor
     // after stop; no repeat POST here, only one deliberate fixture operation.
   });

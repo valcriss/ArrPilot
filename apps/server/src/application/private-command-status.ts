@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { privateHistoryOutput } from "./private-arr-history.js";
+import { privateReleaseEvidenceObservation } from "./private-release-evidence-observation.js";
 import {
   privateCommandReceipt,
   privateCommandJournalInput,
@@ -35,6 +36,7 @@ const releaseHistoryContext = z
     timeToleranceSeconds: z.literal(120),
     identity: z.literal("current-activation-target-only"),
     receiptCorrelation: z.literal("not-established"),
+    releaseEvidence: privateReleaseEvidenceObservation.optional(),
     history: z
       .strictObject({
         coverage: z.enum(["complete-first-page", "partial-first-page"]),
@@ -64,7 +66,11 @@ const releaseHistoryContext = z
       ),
   })
   .refine(
-    (value) => Date.parse(value.windowStart) <= Date.parse(value.observedAt),
+    (value) =>
+      Date.parse(value.windowStart) <= Date.parse(value.observedAt) &&
+      (value.releaseEvidence?.state !== "observed" ||
+        value.releaseEvidence.examinedGrabEvents ===
+          value.history.grabRecordedInWindow),
   );
 export const privateCommandStatusOutput = z.discriminatedUnion("state", [
   z.strictObject({

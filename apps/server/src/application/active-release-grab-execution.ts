@@ -1,6 +1,10 @@
 import { createCommandLedgerCoordinator } from "./command-ledger-coordinator.js";
 import { createVerifiedReleaseGrabTransport } from "./verified-release-grab-transport.js";
-import type { NativeReleaseGrabIdentity } from "./private-release-grab-material.js";
+import {
+  fingerprintTransientNativeReleaseGrab,
+  type NativeReleaseGrabIdentity,
+} from "./private-release-grab-material.js";
+import type { ReleaseEvidenceFingerprints } from "./private-release-evidence-fingerprint.js";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { acquireStartupDatabase } from "@arrpilot/database";
@@ -38,6 +42,7 @@ export function createActiveReleaseGrabExecution({
   openEnvelope,
   connect,
   nativeQualified = () => false,
+  fingerprints,
 }: {
   store: Store;
   approval: ReturnType<typeof parsePrivateArrApproval>;
@@ -46,6 +51,7 @@ export function createActiveReleaseGrabExecution({
     Parameters<typeof createVerifiedReleaseGrabTransport>[0]["connect"]
   >;
   nativeQualified?: () => boolean;
+  fingerprints?: ReleaseEvidenceFingerprints;
 }) {
   return async function execute(
     cap: Cap,
@@ -100,6 +106,20 @@ export function createActiveReleaseGrabExecution({
     let attempted = false;
     try {
       if (!(await authorized())) return notSubmitted;
+      const fingerprint = fingerprints
+        ? fingerprintTransientNativeReleaseGrab(
+            selection,
+            {
+              actor: cap.actor,
+              source: selection.sourceId,
+              activationId: cap.activationId,
+              operationId: selection.operationId,
+              target: selection.target,
+            },
+            fingerprints,
+          )
+        : undefined;
+      if (fingerprints && !fingerprint) return notSubmitted;
       const transport = createVerifiedReleaseGrabTransport({
         admit: approval.admit,
         ...(connect ? { connect } : {}),
@@ -140,6 +160,9 @@ export function createActiveReleaseGrabExecution({
         operation: "release-grab",
         channel: cap.channel,
         target: selection.target,
+        ...(fingerprint
+          ? { releaseEvidence: { activationId: cap.activationId, fingerprint } }
+          : {}),
       });
     } catch {
       return attempted

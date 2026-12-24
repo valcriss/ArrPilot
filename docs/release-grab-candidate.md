@@ -239,3 +239,34 @@ transforme jamais un reçu incertain en accepté et n'autorise ni répétition
 ni rapprochement terminal automatique. Même un événement de grab observé
 peut provenir d'un autre client. La preuve d'identité du résultat reste un
 lot séparé, avec empreinte persistante protégée plutôt que GUID brut.
+
+## Empreinte durable du résultat (preuve négative/consultative)
+
+Le secret d'installation dérive une clé HMAC dédiée par HKDF ; ni la clé
+API Arr ni le GUID brut ne deviennent une clé ou une donnée persistante.
+L'empreinte est versionnée, avec marqueur opaque de génération et de portée
+(acteur, source, activation, reçu et cible exacte). La référence déclarée
+GUID/indexer/protocole et l'empreinte torrent, si disponible, sont séparées.
+Une rotation de clé ou un changement de portée rend la preuve indisponible,
+jamais négative. Une référence identique avec deux empreintes torrent
+contradictoires reste ambiguë.
+
+La table additive `arr_release_grab_evidence` ne reçoit que des condensats
+HMAC. L'insertion a lieu dans **la même transaction** que la réservation
+exacte liée au droit de grab. Sans marqueur de réservation durable confirmé,
+le coordinateur n'admet aucun POST dans un runtime équipé du signataire.
+Une preuve ne peut ni être remplacée ni être ajoutée après admission ; elle
+est effacée quand le reçu est supprimé ou anonymisé. Les reçus historiques
+restent sans empreinte ; après restauration, la source doit être réactivée
+et l'ancien contexte n'est pas réattribué. Le transport consomme toujours
+le couple natif éphémère séparément, une seule fois.
+
+La vue consultative essaie de comparer uniquement les événements natifs
+`grabbed` de la page courte, pour la cible exacte et dans la fenêtre
+indiquée. Un hash torrent ou une référence déclarée atteinte est compté
+comme une identité de résultat observée ; les contradictions, données
+incomparables et non-correspondances restent séparées. Pas de preuve
+causale du reçu, pas d'état de transfert/fichier, pas de relance. Les
+condensats, la génération et les identifiants natifs ne sont jamais
+retournés au Web/MCP. Le risque du cache natif interclients reste une
+limite de qualification distincte, non levée par ce rapprochement.

@@ -63,6 +63,54 @@ function targetOf(value) {
     };
   return null;
 }
+const evidenceDigest = (v) =>
+  typeof v === "string" && /^[0-9a-f]{64}$/u.test(v);
+function evidenceOf(value) {
+  if (
+    !shape(value, ["activationId", "fingerprint"]) ||
+    !uuid(value.activationId)
+  )
+    return null;
+  const p = value.fingerprint;
+  if (
+    !shape(p, ["version", "generation", "scope"], ["reference", "torrent"]) ||
+    p.version !== 1 ||
+    !evidenceDigest(p.generation) ||
+    !evidenceDigest(p.scope) ||
+    (p.reference !== undefined && !evidenceDigest(p.reference)) ||
+    (p.torrent !== undefined && !evidenceDigest(p.torrent)) ||
+    (p.reference === undefined && p.torrent === undefined)
+  )
+    return null;
+  return {
+    activationId: value.activationId,
+    fingerprint: {
+      version: 1,
+      generation: p.generation,
+      scope: p.scope,
+      ...(p.reference === undefined ? {} : { reference: p.reference }),
+      ...(p.torrent === undefined ? {} : { torrent: p.torrent }),
+    },
+  };
+}
+function storedEvidence(db, id) {
+  const row = db
+    .prepare(
+      "SELECT version,key_generation,scope_digest,reference_digest,torrent_digest FROM arr_release_grab_evidence WHERE command_id=?",
+    )
+    .get(id);
+  return row
+    ? {
+        version: row.version,
+        generation: row.key_generation,
+        scope: row.scope_digest,
+        ...(row.reference_digest === null
+          ? {}
+          : { reference: row.reference_digest }),
+        ...(row.torrent_digest === null ? {} : { torrent: row.torrent_digest }),
+      }
+    : null;
+}
 /** Capture only normalized scalars before scheduling asynchronous lease work. */
 export function parseCommandLedgerRequest(action, actor, value) {
   if (
@@ -88,6 +136,7 @@ export function parseCommandLedgerRequest(action, actor, value) {
         "terminalStatus",
         "batch",
         "batchRef",
+        "releaseEvidence",
       ],
     ) ||
     !validId(value.sourceId)
@@ -169,8 +218,11 @@ export function parseCommandLedgerRequest(action, actor, value) {
       !shape(
         value,
         ["sourceId", "operationId", "operation", "channel", "target"],
-        ["batch"],
+        ["batch", "releaseEvidence"],
       ) ||
+      (value.releaseEvidence !== undefined &&
+        (value.operation !== "release-grab" ||
+          !evidenceOf(value.releaseEvidence))) ||
       (value.batch !== undefined &&
         (!shape(value.batch, ["reference", "position", "size"]) ||
           !uuid(value.batch.reference) ||
@@ -190,6 +242,9 @@ export function parseCommandLedgerRequest(action, actor, value) {
           operation: value.operation,
           channel: value.channel,
           target,
+          ...(value.releaseEvidence === undefined
+            ? {}
+            : { releaseEvidence: evidenceOf(value.releaseEvidence) }),
           ...(value.batch
             ? {
                 batch: {
@@ -202,7 +257,7 @@ export function parseCommandLedgerRequest(action, actor, value) {
         }
       : null;
   }
-  if (["read", "claim", "cancel"].includes(action)) {
+  if (["read", "read-release-evidence", "claim", "cancel"].includes(action)) {
     return shape(value, ["sourceId", "operationId"])
       ? { action, ...common }
       : null;
@@ -533,6 +588,15 @@ function reserve(db, q, permission) {
           !uuid(permission.releaseGrabEpoch)))
   )
     return hidden;
+  if (
+    q.releaseEvidence &&
+    (permission.activationId === null ||
+      permission.activationId !== q.releaseEvidence.activationId ||
+      q.operation !== "release-grab" ||
+      permission.role !== "administrator" ||
+      !uuid(permission.releaseGrabEpoch))
+  )
+    return hidden;
   if (permission.kind !== (q.target.kind === "film" ? "radarr" : "sonarr"))
     return { state: "invalid-target" };
   const existing = get(db, q.operationId);
@@ -540,6 +604,8 @@ function reserve(db, q, permission) {
     if (!owns(existing, q)) return hidden;
     if (
       existing.operation !== q.operation ||
+      JSON.stringify(storedEvidence(db, existing.id)) !==
+        JSON.stringify(q.releaseEvidence?.fingerprint ?? null) ||
       existing.channel !== q.channel ||
       (existing.scheduler_run_id ?? null) !== (q.schedulerRunId ?? null) ||
       JSON.stringify(storedTarget(existing)) !== JSON.stringify(q.target) ||
@@ -618,6 +684,19 @@ function reserve(db, q, permission) {
     q.batch?.size ?? null,
     q.schedulerRunId ?? null,
   );
+  if (q.releaseEvidence) {
+    const p = q.releaseEvidence.fingerprint;
+    db.prepare(
+      "INSERT INTO arr_release_grab_evidence(command_id,version,key_generation,scope_digest,reference_digest,torrent_digest) VALUES(?,?,?,?,?,?)",
+    ).run(
+      q.operationId,
+      p.version,
+      p.generation,
+      p.scope,
+      p.reference ?? null,
+      p.torrent ?? null,
+    );
+  }
   append(
     db,
     q.operationId,
@@ -626,7 +705,10 @@ function reserve(db, q, permission) {
     q.channel === "scheduler" ? "scheduler" : "actor",
     at,
   );
-  return recorded(db, get(db, q.operationId));
+  const result = recorded(db, get(db, q.operationId));
+  return q.releaseEvidence
+    ? { ...result, releaseEvidenceRecorded: true }
+    : result;
 }
 const journalStates = [
   "reserved",
@@ -1067,7 +1149,11 @@ export function readSchedulerReceiptInSnapshot(
 }
 export function runCommandLedgerUnderLease(file, request) {
   if (!request) return { state: "invalid" };
-  if (["read", "list", "preflight"].includes(request.action))
+  if (
+    ["read", "read-release-evidence", "list", "preflight"].includes(
+      request.action,
+    )
+  )
     return dbRead(file, (db) => {
       const permission = allowed(db, request.actor, request.sourceId, false);
       if (!permission) return hidden;
@@ -1075,6 +1161,27 @@ export function runCommandLedgerUnderLease(file, request) {
       if (request.action === "preflight")
         return preflight(db, request, permission);
       const row = get(db, request.operationId);
+      if (request.action === "read-release-evidence") {
+        if (
+          !owns(row, request) ||
+          row.operation !== "release-grab" ||
+          row.source_activation_id === null ||
+          row.source_activation_id !== permission.activationId ||
+          permission.kind !==
+            (row.target_kind === "film" ? "radarr" : "sonarr") ||
+          row.dispatch_admitted_at_ms === null ||
+          !["accepted", "outcome-unknown"].includes(row.state)
+        )
+          return hidden;
+        const fingerprint = storedEvidence(db, row.id);
+        return fingerprint
+          ? {
+              state: "release-evidence",
+              activationId: row.source_activation_id,
+              fingerprint,
+            }
+          : { state: "evidence-unavailable" };
+      }
       return owns(row, request) &&
         permission.kind === (row.target_kind === "film" ? "radarr" : "sonarr")
         ? recorded(db, row, "visible")

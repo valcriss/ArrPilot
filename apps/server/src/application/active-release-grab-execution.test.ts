@@ -4,6 +4,7 @@ import type { CommandReceipt } from "@arrpilot/database";
 import { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
 import { createActiveReleaseGrabExecution } from "./active-release-grab-execution.js";
 import { withTransientNativeReleaseGrab } from "./private-release-grab-material.js";
+import { createReleaseEvidenceFingerprints } from "./private-release-evidence-fingerprint.js";
 
 const sourceId = "arr-11111111-2222-4333-8444-555555555555",
   baseUrl = "https://films.fixture.invalid:9443/arr/",
@@ -216,4 +217,96 @@ test("revoked grant after admission produces uncertain receipt, never retry; cre
     expect(f.dispatch).toHaveBeenCalledTimes(1);
     return true;
   });
+});
+
+test("durable fingerprint is reserved before transport; missing confirmation of its storage or material blocks dispatch", async () => {
+  const fingerprints = createReleaseEvidenceFingerprints(Buffer.alloc(32, 7));
+  const material = {
+    guid: native.guid,
+    indexer: "Fixture",
+    protocol: "usenet",
+  };
+  const first = fixture();
+  const execute = createActiveReleaseGrabExecution({
+    ...first.options,
+    nativeQualified: () => true,
+    fingerprints,
+  });
+  await withTransientNativeReleaseGrab(id, native, async (selection) => {
+    expect(await execute(first.cap, selection, () => true)).toEqual({
+      state: "not-submitted",
+    });
+    return true;
+  });
+  expect(first.ledger).not.toHaveBeenCalled();
+  await withTransientNativeReleaseGrab(
+    id,
+    native,
+    async (selection) => {
+      expect(await execute(first.cap, selection, () => true)).toEqual({
+        state: "needs-reconciliation",
+      });
+      return true;
+    },
+    material,
+  );
+  expect(first.ledger.mock.calls.map((c) => c[1])).toEqual(["reserve"]);
+  expect(first.dispatch).not.toHaveBeenCalled();
+  const f = fixture();
+  f.ledger.mockReset();
+  f.ledger
+    .mockResolvedValueOnce({
+      state: "recorded",
+      receipt,
+      releaseEvidenceRecorded: true,
+    })
+    .mockResolvedValueOnce({
+      state: "claimed",
+      claimId: "fixture-claim",
+      receipt: { ...receipt, state: "dispatching" },
+    })
+    .mockResolvedValueOnce({ state: "admitted" })
+    .mockResolvedValueOnce({
+      state: "recorded",
+      receipt: { ...receipt, state: "accepted", reason: "adapter-accepted" },
+    });
+  const signed = createActiveReleaseGrabExecution({
+    ...f.options,
+    nativeQualified: () => true,
+    fingerprints,
+  });
+  await withTransientNativeReleaseGrab(
+    id,
+    native,
+    async (selection) => {
+      expect(await signed(f.cap, selection, () => true)).toMatchObject({
+        state: "journal-result",
+      });
+      return true;
+    },
+    material,
+  );
+  const evidence = f.ledger.mock.calls[0]?.[2].releaseEvidence;
+  expect(evidence.activationId).toBe(activationId);
+  expect(
+    fingerprints.compare(
+      evidence.fingerprint,
+      {
+        actor: f.cap.actor,
+        source: sourceId,
+        activationId,
+        operationId: id.operationId,
+        target,
+      },
+      material,
+    ),
+  ).toEqual({ state: "match", basis: "reported-reference" });
+  expect(JSON.stringify(f.ledger.mock.calls)).not.toContain(native.guid);
+  expect(f.ledger.mock.calls.map((c) => c[1])).toEqual([
+    "reserve",
+    "claim",
+    "admit-dispatch",
+    "settle",
+  ]);
+  expect(f.dispatch).toHaveBeenCalledTimes(1);
 });

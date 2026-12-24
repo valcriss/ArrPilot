@@ -258,6 +258,16 @@ for (const { uncertain, film } of [
                   timeToleranceSeconds: 120,
                   identity: "current-activation-target-only",
                   receiptCorrelation: "not-established",
+                  releaseEvidence: {
+                    state: "observed",
+                    basis: "reported-result-not-receipt-correlation",
+                    examinedGrabEvents: 1,
+                    torrentMatches: 0,
+                    referenceMatches: 1,
+                    conflicting: 0,
+                    unverifiable: 0,
+                    nonmatching: 0,
+                  },
                   transfer: "not-checked",
                   file: "not-checked",
                   history: {
@@ -543,6 +553,9 @@ for (const { uncertain, film } of [
           ),
         ).toBeVisible();
         await expect(page.getByText(/1 grabs enregistrés/u)).toBeVisible();
+        await expect(
+          page.getByText(/0 empreintes torrent, 1 références/u),
+        ).toBeVisible();
         await expect(
           page.getByRole("button", {
             name: "Rapprocher le reçu (preuve terminale)",

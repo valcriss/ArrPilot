@@ -1,5 +1,6 @@
 import { privateCommandReceipt } from "./private-command-journal.js";
 import { z } from "zod";
+import type { ReleaseEvidenceFingerprints } from "./private-release-evidence-fingerprint.js";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
@@ -46,6 +47,7 @@ export function createActiveReleaseGrabWorkflow({
   openEnvelope,
   connect,
   nativeQualified = () => false,
+  fingerprints,
 }: {
   store: Store;
   inspection: Pick<
@@ -58,6 +60,7 @@ export function createActiveReleaseGrabWorkflow({
     Parameters<typeof createActiveReleaseGrabExecution>[0]["connect"]
   >;
   nativeQualified?: () => boolean;
+  fingerprints?: ReleaseEvidenceFingerprints;
 }) {
   const execute = createActiveReleaseGrabExecution({
     store,
@@ -65,6 +68,7 @@ export function createActiveReleaseGrabWorkflow({
     openEnvelope,
     ...(connect ? { connect } : {}),
     nativeQualified,
+    ...(fingerprints ? { fingerprints } : {}),
   });
   return async (cap: Cap, request: unknown) => {
     const denied = { state: "not-qualified" } as const;

@@ -16,6 +16,7 @@ import {
 import { createLocalMcpAdminConsentCatalogue } from "../dist/application/local-mcp-private-arr.js";
 import { createPrivateCommandJournal } from "../dist/application/private-command-journal.js";
 import { createPrivateCommandObservation } from "../dist/application/private-command-observation.js";
+import { createReleaseEvidenceFingerprints } from "../dist/application/private-release-evidence-fingerprint.js";
 import { projectReleaseGrabAcceptance } from "../dist/application/verified-release-grab-transport.js";
 import { projectReleaseGrabOutput } from "../dist/application/active-release-grab-workflow.js";
 import { parsePrivateArrApproval } from "../dist/infrastructure/private-arr-approval-file.js";
@@ -129,6 +130,7 @@ export async function assertNativeReleaseGrabWorkflow(
       : ["/api/v3/movie/" + nativeId]),
   ]);
   let chosen = null,
+    chosenEvidence = null,
     posts = 0,
     accepted = 0,
     refused = 0;
@@ -222,6 +224,16 @@ export async function assertNativeReleaseGrabWorkflow(
                     guid: matches[0].guid,
                     indexerId: matches[0].indexerId,
                   };
+                  const candidate = matches[0];
+                  chosenEvidence = {
+                    guid: candidate.guid,
+                    indexer: candidate.indexer,
+                    protocol: candidate.protocol,
+                    ...(candidate.protocol === "torrent" &&
+                    typeof candidate.infoHash === "string"
+                      ? { infoHash: candidate.infoHash }
+                      : {}),
+                  };
                 }
                 if (writing) {
                   assert.equal(response.statusCode, 200);
@@ -283,6 +295,7 @@ export async function assertNativeReleaseGrabWorkflow(
       "installation-v1",
       new Map([["installation-v1", secret]]),
     );
+    const fingerprints = createReleaseEvidenceFingerprints(secret);
     secret.fill(0);
     lease = await acquireStartupDatabase(fixture.file);
     assert.equal(lease.status, "verified");
@@ -310,6 +323,7 @@ export async function assertNativeReleaseGrabWorkflow(
       openEnvelope: envelope.open,
       connect: createLocalVerifiedArrChannel(ca),
       releaseGrabQualified: () => true,
+      releaseGrabFingerprints: fingerprints,
       releaseGrabConnect: createLocalVerifiedReleaseGrabChannel(ca),
     };
     const active = createActiveArrConnections(config);
@@ -415,7 +429,7 @@ export async function assertNativeReleaseGrabWorkflow(
         async () => auth,
         true,
         createPrivateCommandJournal(lease),
-        createPrivateCommandObservation(inspectionOptions, lease),
+        createPrivateCommandObservation(inspectionOptions, lease, fingerprints),
         undefined,
         undefined,
         undefined,
@@ -437,6 +451,7 @@ export async function assertNativeReleaseGrabWorkflow(
         {
           store: lease,
           available: () => true,
+          fingerprints,
           connect: createLocalVerifiedReleaseGrabChannel(ca),
         },
       );
@@ -542,6 +557,35 @@ export async function assertNativeReleaseGrabWorkflow(
     assert.equal(journal.receipt?.channel, channel);
     assert.equal(journal.receipt?.transfer, "not-checked");
     assert.equal(journal.receipt?.file, "not-checked");
+    const evidenceQuery = {
+      sourceId: draft.id,
+      operationId: response.operationId,
+    };
+    const durableEvidence = await lease.runArrCommandLedger(
+      fixture.adminId,
+      "read-release-evidence",
+      evidenceQuery,
+    );
+    assert.equal(durableEvidence.state, "release-evidence");
+    assert.deepEqual(
+      fingerprints.compare(
+        durableEvidence.fingerprint,
+        {
+          actor: fixture.adminId,
+          source: draft.id,
+          activationId: durableEvidence.activationId,
+          operationId: response.operationId,
+          target,
+        },
+        chosenEvidence,
+      ),
+      { state: "match", basis: "reported-reference" },
+    );
+    assert.equal(
+      JSON.stringify(journal).includes(durableEvidence.fingerprint.reference),
+      false,
+    );
+
     for (let i = 0; i < 20; i++) {
       if ((await get(historyPath)).totalRecords === 1) break;
       await delay(250);
@@ -557,6 +601,8 @@ export async function assertNativeReleaseGrabWorkflow(
     assert.equal(observed.identity, "current-activation-target-only");
     assert.equal(observed.history.grabRecordedInWindow, 1);
     assert.equal(observed.history.coverage, "complete-first-page");
+    assert.equal(observed.releaseEvidence?.state, "observed");
+    assert.equal(observed.releaseEvidence?.referenceMatches, 1);
     assert.equal(observed.transfer, "not-checked");
     assert.equal(observed.file, "not-checked");
     assert.deepEqual(
@@ -610,6 +656,14 @@ export async function assertNativeReleaseGrabWorkflow(
       dropReply ? "outcome-unknown" : "accepted",
     );
     assert.equal(recovered.receipt?.nativeCommandId, null);
+    assert.deepEqual(
+      await lease.runArrCommandLedger(
+        fixture.adminId,
+        "read-release-evidence",
+        evidenceQuery,
+      ),
+      durableEvidence,
+    );
     assert.equal(posts, 1);
     for (let i = 0; i < 20; i++) {
       if ((await get(historyPath)).totalRecords === 1) break;

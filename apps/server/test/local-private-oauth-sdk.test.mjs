@@ -5011,6 +5011,16 @@ test("actual SDK release grab scope: explicit MFA consent, separate confirmation
           timeToleranceSeconds: 120,
           identity: "current-activation-target-only",
           receiptCorrelation: "not-established",
+          releaseEvidence: {
+            state: "observed",
+            basis: "reported-result-not-receipt-correlation",
+            examinedGrabEvents: 1,
+            torrentMatches: 0,
+            referenceMatches: 1,
+            conflicting: 0,
+            unverifiable: 0,
+            nonmatching: 0,
+          },
           transfer: "not-checked",
           file: "not-checked",
           history: {
@@ -5190,6 +5200,10 @@ test("actual SDK release grab scope: explicit MFA consent, separate confirmation
       "not-established",
     );
     assert.equal(context.structuredContent?.history.grabRecordedInWindow, 1);
+    assert.equal(
+      context.structuredContent?.releaseEvidence.referenceMatches,
+      1,
+    );
     await sdk.callTool({
       name: "read_local_arr_command_status",
       arguments: { source: sonarr, operationId },
