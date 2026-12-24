@@ -260,3 +260,72 @@ test("disabled runtime and unqualified quality cutoff never access native data",
   });
   expect(f.exchange).not.toHaveBeenCalled();
 });
+
+test("owner may list, read, pause and cancel recorded rules without a running worker, never across source or scope", async () => {
+  const f = fixture(),
+    q = await f.prepare(),
+    saved = await f.review.confirm(f.cap, q);
+  if (saved.state !== "rule-recorded") throw Error("fixture");
+  const list = { source, targetKind: "radarr-movie", limit: 10, before: null };
+  f.unqualify();
+  f.run.mockImplementation(async (_a, action) => {
+    if (action === "list")
+      return {
+        state: "rule-list",
+        source,
+        targetKind: "radarr-movie",
+        entries: [saved],
+        next: null,
+      };
+    if (action === "read") return saved;
+    if (action === "pause")
+      return {
+        ...saved,
+        status: "suspended",
+        reason: "operator-pause",
+        nextCheckMs: null,
+      };
+    if (action === "cancel")
+      return {
+        ...saved,
+        status: "cancelled",
+        reason: "operator",
+        nextCheckMs: null,
+      };
+    return { state: "not-authorized" };
+  });
+  expect(await f.review.list(f.cap, list)).toMatchObject({
+    state: "rule-list",
+    automationAvailable: false,
+  });
+  expect(await f.review.list(f.cap, { ...list, limit: 51 })).toEqual({
+    state: "not-submitted",
+  });
+  expect(
+    await f.review.list(f.cap, {
+      ...list,
+      source: "arr-66666666-7777-4888-8999-aaaaaaaaaaaa",
+    }),
+  ).toEqual({ state: "not-submitted" });
+  const identity = { source, targetKind: "radarr-movie", ruleId: saved.ruleId };
+  expect(await f.review.read(f.cap, identity)).toMatchObject({
+    state: "rule-recorded",
+  });
+  expect(
+    await f.review.read(f.cap, { ...identity, targetKind: "sonarr-series" }),
+  ).toEqual({ state: "not-submitted" });
+  expect(await f.review.cancel(f.cap, identity)).toEqual({
+    state: "not-submitted",
+  });
+  expect(
+    await f.review.pause(f.cap, { ...identity, confirmedByUser: true }),
+  ).toMatchObject({ state: "rule-recorded", status: "suspended" });
+  expect(
+    await f.review.cancel(f.cap, { ...identity, confirmedByUser: true }),
+  ).toMatchObject({ state: "rule-recorded", status: "cancelled" });
+  f.signOut();
+  expect(await f.review.list(f.cap, list)).toEqual({ state: "not-submitted" });
+  expect(await f.review.read(f.cap, identity)).toEqual({
+    state: "not-submitted",
+  });
+});

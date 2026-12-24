@@ -156,7 +156,7 @@ for (const kind of ["radarr", "sonarr"])
         .slice(0, 16);
       await panel.getByLabel("Début (heure locale)").fill(local);
       await panel
-        .getByLabel("Restauration", { exact: true })
+        .getByRole("combobox", { name: "Restauration", exact: true })
         .selectOption("duration");
       await panel.getByLabel("Minutes après démarrage observé").fill("45");
       await panel.getByRole("button", { name: "Préparer la règle" }).click();
