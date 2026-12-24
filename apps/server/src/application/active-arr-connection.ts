@@ -1,3 +1,9 @@
+import { createActiveMonitoringRuleReview } from "./active-monitoring-rule-review.js";
+import {
+  monitoringRuleWebInput,
+  monitoringRuleOutput,
+  matchesMonitoringRuleOutput,
+} from "./monitoring-rule-web-contract.js";
 import {
   createActiveMovieAdditionBatch,
   movieAdditionBatchConfirmInput,
@@ -476,6 +482,7 @@ export const activeArrInput = z.discriminatedUnion("action", [
   prepareEpisodeModeWebInput,
   executeEpisodeModeWebInput,
   cancelEpisodeModeWebInput,
+  monitoringRuleWebInput,
   statusSeriesMonitoringPolicyAccessInput,
   prepareSeriesMonitoringPolicyAccessInput,
   confirmSeriesMonitoringPolicyAccessInput,
@@ -644,6 +651,7 @@ export function createActiveArrConnections(
   options: Omit<Options, "store"> & {
     store: Store;
     schedulerAvailable?: () => boolean;
+    monitoringAutomationAvailable?: () => boolean;
     systemHealthRuntime?: Parameters<typeof createPrivateSystemHealth>[1];
     notificationDeliveryConfig?: () => Promise<PrivateNotificationDelivery>;
     commandConnect?: NonNullable<
@@ -678,6 +686,10 @@ export function createActiveArrConnections(
   },
 ) {
   const { store, approval } = options;
+  const monitoringRules = createActiveMonitoringRuleReview({
+    ...options,
+    nativeQualified: () => options.monitoringAutomationAvailable?.() === true,
+  });
   const withDraft = createPrivateRead(options);
   const journal = createPrivateCommandJournal(store);
   const healthHistory = createPrivateHealthHistory(store);
@@ -1562,6 +1574,29 @@ export function createActiveArrConnections(
         episodeMonitor.clearSource(input.draftId);
       return result;
     }
+    if (input.action === "monitoring-rule") {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "not-submitted" } as const;
+      try {
+        const command = input.command;
+        const cap = {
+          actor,
+          scope,
+          channel: "web" as const,
+          sessionDigest: digest,
+          permission,
+        };
+        const result = monitoringRuleOutput.safeParse(
+          await monitoringRules[command.action](cap, command.query),
+        );
+        return result.success &&
+          matchesMonitoringRuleOutput(result.data, command)
+          ? result.data
+          : ({ state: "not-submitted" } as const);
+      } finally {
+        digest.fill(0);
+      }
+    }
     if (
       input.action === "episode-mode-prepare" ||
       input.action === "episode-mode-confirm" ||
@@ -1719,8 +1754,10 @@ export function createActiveArrConnections(
         input,
         permission,
       );
-      if (result.state === "series-policy-access-changed")
+      if (result.state === "series-policy-access-changed") {
         seriesPolicyMonitor.clearSource(input.draftId);
+        monitoringRules.clearSource(input.draftId);
+      }
       return result;
     }
     if (
@@ -1945,7 +1982,10 @@ export function createActiveArrConnections(
         permission,
       );
       if (result.state === "movie-monitoring-access-changed") {
-        movieMonitor.clearSource(input.draftId);
+        {
+          movieMonitor.clearSource(input.draftId);
+          monitoringRules.clearSource(input.draftId);
+        }
         episodeMonitoringBatch.clearSource(input.draftId);
         movieMonitoringBatch.clearSource(input.draftId);
       }

@@ -1,3 +1,4 @@
+import { createMonitoringAutomationWorker } from "../application/monitoring-automation-worker.js";
 import { createActiveArrCalendarCollector } from "../application/active-arr-calendar-collector.js";
 import { calendarPollMs } from "@arrpilot/database";
 import { readPrivateNotificationDeliveryFile } from "../infrastructure/private-notification-delivery-file.js";
@@ -122,6 +123,14 @@ export async function runLocalPreviewServe(
       );
       return 2;
     }
+    const monitoringAutomationEnabled =
+      env.ARRPILOT_MONITORING_AUTOMATION === "1";
+    if (monitoringAutomationEnabled && (!activeSources || !approval)) {
+      io.stderr(
+        "Persistent monitoring requires explicitly active local sources and a pinned source approval file.\n",
+      );
+      return 2;
+    }
     const metricsEnabled = env.ARRPILOT_METRICS === "1";
     let metricsAuthorize:
       Awaited<ReturnType<typeof readLocalMetricsTokenFile>> | undefined;
@@ -233,6 +242,8 @@ export async function runLocalPreviewServe(
       }
       const login = createPrivateWebLogin(lease, vault.open);
       let scheduler: ReturnType<typeof startSchedulerLoop> | undefined;
+      let monitoringAutomationLoop:
+        ReturnType<typeof startSchedulerLoop> | undefined;
       let healthMonitor: ReturnType<typeof startSchedulerLoop> | undefined;
       let calendarMonitor: ReturnType<typeof startSchedulerLoop> | undefined;
       let backupLoop: ReturnType<typeof startSchedulerLoop> | undefined;
@@ -309,6 +320,9 @@ export async function runLocalPreviewServe(
                     mcpAvailable: () => runtime !== undefined,
                     backup: readBackup,
                   }
+                : undefined,
+              monitoringAutomationEnabled
+                ? () => monitoringAutomationLoop?.available() === true
                 : undefined,
             );
           if (signal?.aborted) return 0;
@@ -411,6 +425,17 @@ export async function runLocalPreviewServe(
             });
             notificationDeliveryLoop = startSchedulerLoop(worker, 60000);
           }
+          if (monitoringAutomationEnabled && approval) {
+            const worker = createMonitoringAutomationWorker({
+              store: lease,
+              approval,
+              openEnvelope: vault.open,
+              nativeQualified: () => true,
+            });
+            monitoringAutomationLoop = startSchedulerLoop(async (signal) => {
+              await worker.cycle(signal);
+            }, 60000);
+          }
           if (schedulerEnabled && approval) {
             const options = {
               store: lease,
@@ -511,6 +536,9 @@ export async function runLocalPreviewServe(
                                 openEnvelope: vault.open,
                                 schedulerAvailable: () =>
                                   scheduler?.available() === true,
+                                monitoringAutomationAvailable: () =>
+                                  monitoringAutomationLoop?.available() ===
+                                  true,
                                 ...(deliveryConfig
                                   ? {
                                       notificationDeliveryConfig:
@@ -577,6 +605,7 @@ export async function runLocalPreviewServe(
             closed,
             runtime?.close(),
             scheduler?.close(),
+            monitoringAutomationLoop?.close(),
             healthMonitor?.close(),
             calendarMonitor?.close(),
             backupLoop?.close(),

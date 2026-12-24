@@ -83,6 +83,8 @@ function fixture() {
           nextCheckMs: r.startAtMs,
           approvedAtMs: now,
           updatedAtMs: now,
+          runs: [],
+          runsTruncated: false,
         };
       }
       throw Error("Unexpected action");

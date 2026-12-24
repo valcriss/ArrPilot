@@ -1,8 +1,8 @@
 # Persistent monitoring rules — candidate safety contract
 
-Refs P9-01 / #46, MON-004, MON-005, AC-06-02. **Internal foundation only**:
-no Web/MCP creation route, scheduler worker, automatic monitoring change or
-background native key access is enabled by this tranche. The earlier
+Refs P9-01 / #46, MON-004, MON-005, AC-06-02. **Isolated opt-in candidate**: the separate worker and Web/MCP rule workflow
+are disabled by default; qualification on pinned disposable native binaries
+and all required checks must pass before integration. The earlier
 monitoring_rule_intents records are offline recovery/review records; they do
 not become scheduled executable rules through migration.
 
@@ -41,8 +41,7 @@ reviewed rule **through the internal startup lease seam only**, within the
 120-second review window. The immutable review digest, exact source-specific
 authorization, grant epoch, gate and cross-ledger decision fence are rechecked
 under a single SQLite write transaction. Duplicate active rules for either
-identity are rejected. Recording does not dispatch; only a future qualified
-worker may claim a due rule. Owner read/cancel uses his current MFA-bound
+identity are rejected. Recording does not dispatch; only the explicitly enabled worker may claim a due rule. Owner read/cancel uses his current MFA-bound
 session, but cancellation requires no continuing native write grant and
 does not implicitly restore state. Audit events distinguish actor/system.
 Restoration invalidates scheduled rules, preview counts them and the restored
@@ -50,7 +49,7 @@ database verifier rejects any remaining scheduled automation. No passwords,
 sessions, OAuth tokens, API keys, native path values or file contents are
 persisted in an automation rule.
 
-## Required before exposing any creation or starting a worker
+## Implemented trust boundaries and qualification checklist
 
 1. **One-use interactive proof.** Web and MCP review must use the exact
    current MFA-bound source-scoped grant, read full native context via pinned
@@ -58,7 +57,7 @@ persisted in an automation rule.
    belongs to actor, source, session, capability and channel. Confirmation
    consumes the exact review once and rechecks the digest/context before
    registration. A recommendation or existing interactive permission alone
-   is not approval for unattended execution. Profile-cutoff must remain
+   is not approval for unattended execution. Profile-cutoff remains
    unavailable until the verified native quality/profile observation is wired.
 2. **Durable rule claim.** The common SQLite scheduler must atomically claim
    one exact due start/restore under an immutable persisted approval and a
@@ -97,5 +96,34 @@ persisted in an automation rule.
    for simulated time and restart, Web/MCP and pinned real synthetic native
    proof before exposing any runtime operation.
 
-This foundation deliberately does not claim MON-004 fully complete. The
-automatic execution stage is the remaining security-critical work.
+## Private local activation and operator use
+
+The optional setting `ARRPILOT_MONITORING_AUTOMATION=1` is separate from
+`ARRPILOT_SCHEDULED_SEARCH` and requires explicit active sources and the
+private pinned source approval file. The same process holds the SQLite lease
+and runs one bounded cycle per minute. The default is off. No enabled worker
+is implied by a saved schedule, and no existing rule is silently reapproved
+after lost outcome, source/grant changes or restoration.
+
+In the Web active-source panel choose an existing exact movie/series, its two
+IDs, a UTC-converted local date, the desired flag and restoration policy.
+Review the original and desired flag, time and condition before confirming.
+A confirmed record is not a native execution receipt. The list shows
+scheduler-origin runs and any native receipt IDs; pause/cancel prevent future
+work without implicitly restoring the flag. Cancel a suspended rule and make a
+new explicit review to authorize a different schedule. Existing rules remain
+readable when the worker is off.
+
+MCP tool `manage_persistent_monitoring_rule` requires exactly
+`library:read movie:monitor` or `library:read series:policy`, depending on the
+target, and the same exact source-bound consent. The confirm operation must
+include the original proof and rule ID and `confirmedByUser: true` only after
+the user approves unattended execution. It does not store or reuse an OAuth
+token. The first release intentionally does not expose profile-cutoff or other
+axes. This does not claim all MON-004/005 variants are complete.
+
+Qualification: real local TLS + real SQLite start/restore and lost-response
+recovery, independent native acceptance and GET, no-session background worker,
+cross-ledger conflicts, restart quarantine, owner list/pause/cancel. The
+pinned Radarr/Sonarr binary proof is included in compatibility CI and must be
+verified at the exact candidate HEAD before use.

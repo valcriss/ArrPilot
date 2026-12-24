@@ -984,6 +984,120 @@ test("confirmed persistent movie rule is durable, duplicate/conflicting review d
   ]);
 });
 
+test("owner list is source-bound and pause never restores; maintenance is authoritative before admission", async (t) => {
+  const {
+    listMonitoringAutomationRulesUnderLease,
+    pauseMonitoringAutomationRuleUnderLease,
+  } = await import("../dist/monitoring-automation-authority.mjs");
+  const {
+    captureMonitoringAutomationWorkerRequest,
+    runMonitoringAutomationWorkerUnderLease,
+  } = await import("../dist/monitoring-automation-worker.mjs");
+  const f = await fixture(t),
+    g = f.grant(),
+    now = Date.now(),
+    target = { kind: "radarr-movie", nativeMovieId: 81, tmdbId: 420 };
+  const binding = {
+    source,
+    activationId: g.activationId,
+    writeEpoch: g.writeEpoch,
+    revision: g.revision,
+    target,
+  };
+  const auth = readMonitoringRuleReviewAuthorityUnderLease(
+    f.file,
+    owner,
+    binding,
+    token,
+  );
+  const base = {
+    ruleId: id(1005),
+    creatorId: owner,
+    channel: "web",
+    ...binding,
+    reviewedAtMs: now,
+    startAtMs: now,
+    desiredMonitored: false,
+    finalPolicy: { kind: "none" },
+    initialMonitored: true,
+    contextDigest: "c".repeat(64),
+    decisionFence: auth.decisionFence,
+  };
+  const rule = {
+    ...base,
+    reviewDigest: createHash("sha256")
+      .update(JSON.stringify(["monitoring-rule-v1", base]))
+      .digest("hex"),
+  };
+  assert.equal(
+    registerConfirmedMonitoringRuleUnderLease(
+      f.file,
+      owner,
+      { rule, confirmedByUser: true },
+      token,
+    ).status,
+    "scheduled",
+  );
+  const q = { source, targetKind: "radarr-movie", limit: 10, before: null };
+  assert.equal(
+    listMonitoringAutomationRulesUnderLease(f.file, owner, q, token).entries
+      .length,
+    1,
+  );
+  assert.equal(
+    listMonitoringAutomationRulesUnderLease(f.file, other, q, otherToken)
+      .entries.length,
+    0,
+  );
+  assert.equal(
+    listMonitoringAutomationRulesUnderLease(
+      f.file,
+      owner,
+      { ...q, targetKind: "sonarr-series" },
+      token,
+    ).entries.length,
+    0,
+  );
+  f.sql((db) =>
+    db
+      .prepare(
+        "INSERT INTO arr_scheduler_maintenance_windows(id,instance_id,creator_id,created_at_ms,starts_at_ms,duration_ms,repeat_ms,ends_at_ms) VALUES(?,?,?,?,?,60000,0,?)",
+      )
+      .run(id(1010), source, owner, now - 1000, now, now + 60000),
+  );
+  const result = runMonitoringAutomationWorkerUnderLease(
+    f.file,
+    captureMonitoringAutomationWorkerRequest("claim-due", {}),
+  );
+  assert.deepEqual(result, { state: "deferred", reason: "maintenance" });
+  assert.equal(
+    pauseMonitoringAutomationRuleUnderLease(
+      f.file,
+      other,
+      rule.ruleId,
+      otherToken,
+    ).state,
+    "not-authorized",
+  );
+  const paused = pauseMonitoringAutomationRuleUnderLease(
+    f.file,
+    owner,
+    rule.ruleId,
+    token,
+  );
+  assert.equal(paused.status, "suspended");
+  assert.equal(paused.reason, "operator-pause");
+  assert.equal(paused.runs[0].reason, "maintenance");
+  assert.equal(
+    f.sql(
+      (db) =>
+        db
+          .prepare("SELECT count(*) AS n FROM arr_movie_monitoring_intents")
+          .get().n,
+    ),
+    0,
+  );
+});
 test("monitoring worker: no session, exact single native child and duration restore, immutable claims", async (t) => {
   const {
     captureMonitoringAutomationWorkerRequest,

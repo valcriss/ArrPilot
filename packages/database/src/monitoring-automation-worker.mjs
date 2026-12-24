@@ -150,6 +150,16 @@ function previousStart(db, rule) {
 }
 function authority(db, rule, phase, childId = null) {
   if (!gate(db)) return { state: "maintenance" };
+  const t = Date.now();
+  if (
+    db
+      .prepare(
+        `SELECT 1 FROM arr_scheduler_maintenance_windows WHERE instance_id=? AND cancelled_at_ms IS NULL AND starts_at_ms<=? AND ends_at_ms>?
+    AND ((repeat_ms=0 AND ?-starts_at_ms<duration_ms) OR (repeat_ms>0 AND (? - starts_at_ms)%repeat_ms<duration_ms)) LIMIT 1`,
+      )
+      .get(rule.source, t, t, t, t)
+  )
+    return { state: "maintenance" };
   if (!activeCreator(db, rule.creatorId)) return { state: "revoked" };
   const binding = currentBinding(db, rule.creatorId, rule);
   if (!binding) return { state: "revoked" };

@@ -338,7 +338,7 @@ const currentSession = (actor, token) =>
   actor.length <= 128 &&
   token instanceof Uint8Array &&
   token.length === 32;
-function summary(row) {
+function summary(db, row) {
   if (!row) return denied;
   const rule = parseReviewed(JSON.parse(row.rule_json));
   if (
@@ -349,8 +349,25 @@ function summary(row) {
     row.review_digest !== rule.reviewDigest
   )
     return denied;
+  const runs = db
+    .prepare(
+      "SELECT phase,child_id,state,reason,claimed_at_ms,finished_at_ms FROM arr_monitoring_automation_runs WHERE rule_id=? ORDER BY claimed_at_ms DESC,id DESC LIMIT 21",
+    )
+    .all(rule.ruleId);
   return {
     state: "rule-recorded",
+    runs: runs
+      .slice(0, 20)
+      .map((x) => ({
+        phase: x.phase,
+        operationId: x.child_id,
+        state: x.state,
+        reason: x.reason,
+        claimedAtMs: x.claimed_at_ms,
+        finishedAtMs: x.finished_at_ms,
+        origin: "scheduler",
+      })),
+    runsTruncated: runs.length > 20,
     ruleId: rule.ruleId,
     source: rule.source,
     target: rule.target,
@@ -435,6 +452,7 @@ export function registerConfirmedMonitoringRuleUnderLease(
         rule.startAtMs,
       );
       return summary(
+        db,
         db
           .prepare("SELECT * FROM arr_monitoring_automation_rules WHERE id=?")
           .get(rule.ruleId),
@@ -454,6 +472,7 @@ export function readMonitoringAutomationRuleUnderLease(
   return withArrConnectionRead(file, (db) =>
     signedInAdministrator(db, actor, token, Date.now())
       ? summary(
+          db,
           db
             .prepare(
               "SELECT * FROM arr_monitoring_automation_rules WHERE id=? AND creator_id=?",
@@ -491,6 +510,7 @@ export function cancelMonitoringAutomationRuleUnderLease(
         .run(now, ruleId, actor, ruleId);
       return updated.changes === 1
         ? summary(
+            db,
             db
               .prepare(
                 "SELECT * FROM arr_monitoring_automation_rules WHERE id=?",
@@ -504,6 +524,84 @@ export function cancelMonitoringAutomationRuleUnderLease(
   }
 }
 
+export function listMonitoringAutomationRulesUnderLease(
+  file,
+  actor,
+  raw,
+  token,
+) {
+  if (
+    !currentSession(actor, token) ||
+    !strict(raw, ["source", "targetKind", "limit", "before"]) ||
+    !valid(raw.source, source) ||
+    !["radarr-movie", "sonarr-series"].includes(raw.targetKind) ||
+    !bounded(raw.limit, 1, 50) ||
+    (raw.before !== null &&
+      (!strict(raw.before, ["approvedAtMs", "ruleId"]) ||
+        !time(raw.before.approvedAtMs) ||
+        !valid(raw.before.ruleId, uuid)))
+  )
+    return denied;
+  return withArrConnectionRead(file, (db) => {
+    if (!signedInAdministrator(db, actor, token, Date.now())) return denied;
+    const rows = db
+      .prepare(
+        `SELECT * FROM arr_monitoring_automation_rules WHERE creator_id=? AND instance_id=? AND target_kind=?
+      ${raw.before ? "AND (approved_at_ms<? OR (approved_at_ms=? AND id<?))" : ""} ORDER BY approved_at_ms DESC,id DESC LIMIT ?`,
+      )
+      .all(
+        actor,
+        raw.source,
+        raw.targetKind,
+        ...(raw.before
+          ? [
+              raw.before.approvedAtMs,
+              raw.before.approvedAtMs,
+              raw.before.ruleId,
+            ]
+          : []),
+        raw.limit + 1,
+      );
+    const entries = rows.slice(0, raw.limit).map((row) => summary(db, row));
+    if (entries.some((r) => r.state !== "rule-recorded")) return denied;
+    const tail = entries.at(-1);
+    return {
+      state: "rule-list",
+      source: raw.source,
+      targetKind: raw.targetKind,
+      entries,
+      next:
+        rows.length > raw.limit && tail
+          ? { approvedAtMs: tail.approvedAtMs, ruleId: tail.ruleId }
+          : null,
+    };
+  });
+}
+export function pauseMonitoringAutomationRuleUnderLease(
+  file,
+  actor,
+  ruleId,
+  token,
+) {
+  if (!currentSession(actor, token) || !valid(ruleId, uuid)) return denied;
+  return withArrConnectionWrite(file, (db) => {
+    const now = Date.now();
+    if (!signedInAdministrator(db, actor, token, now)) return denied;
+    const changed = db
+      .prepare(
+        "UPDATE arr_monitoring_automation_rules SET status='suspended',reason='operator-pause',next_check_ms=NULL,updated_at_ms=? WHERE id=? AND creator_id=? AND updated_at_ms<=? AND status='scheduled' AND NOT EXISTS(SELECT 1 FROM arr_monitoring_automation_runs WHERE rule_id=? AND state='claimed')",
+      )
+      .run(now, ruleId, actor, now, ruleId);
+    return changed.changes === 1
+      ? summary(
+          db,
+          db
+            .prepare("SELECT * FROM arr_monitoring_automation_rules WHERE id=?")
+            .get(ruleId),
+        )
+      : denied;
+  });
+}
 /** Queue under the startup lease only after freezing a strict snapshot of the
  * request. No worker action or native dispatch operation exists here yet. */
 export function captureMonitoringAutomationRequest(actor, action, raw, token) {
@@ -518,11 +616,27 @@ export function captureMonitoringAutomationRequest(actor, action, raw, token) {
       return null;
     const r = parseReviewed(raw.rule);
     value = r ? Object.freeze({ rule: r, confirmedByUser: true }) : null;
-  } else if (action === "read" || action === "cancel") {
+  } else if (action === "read" || action === "cancel" || action === "pause") {
     value =
       strict(raw, ["ruleId"]) && valid(raw.ruleId, uuid)
         ? Object.freeze({ ruleId: raw.ruleId })
         : null;
+  } else if (action === "list") {
+    if (
+      !strict(raw, ["source", "targetKind", "limit", "before"]) ||
+      !valid(raw.source, source) ||
+      !["radarr-movie", "sonarr-series"].includes(raw.targetKind) ||
+      !bounded(raw.limit, 1, 50) ||
+      (raw.before !== null &&
+        (!strict(raw.before, ["approvedAtMs", "ruleId"]) ||
+          !time(raw.before.approvedAtMs) ||
+          !valid(raw.before.ruleId, uuid)))
+    )
+      return null;
+    value = Object.freeze({
+      ...raw,
+      before: raw.before ? Object.freeze({ ...raw.before }) : null,
+    });
   } else return null;
   return value ? { actor, action, value, token: new Uint8Array(token) } : null;
 }
@@ -546,6 +660,15 @@ export function runMonitoringAutomationUnderLease(file, request) {
     );
   if (action === "cancel")
     return cancelMonitoringAutomationRuleUnderLease(
+      file,
+      actor,
+      value.ruleId,
+      token,
+    );
+  if (action === "list")
+    return listMonitoringAutomationRulesUnderLease(file, actor, value, token);
+  if (action === "pause")
+    return pauseMonitoringAutomationRuleUnderLease(
       file,
       actor,
       value.ruleId,

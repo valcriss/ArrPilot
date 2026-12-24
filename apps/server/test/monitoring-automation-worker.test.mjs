@@ -1,3 +1,8 @@
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { createActiveArrConnections } from "../dist/application/active-arr-connection.js";
+import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
+import { resolveWebSession } from "../dist/application/resolve-web-session.js";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
@@ -14,7 +19,7 @@ import { createMonitoringAutomationWorker } from "../dist/application/monitoring
 import { createActiveMovieMonitoringExecution } from "../dist/application/active-movie-monitoring-execution.js";
 
 const source = "arr-11111111-2222-4333-8444-555555555555";
-async function fixture(t, lost) {
+async function fixture(t, lost, viaWeb = false) {
   const cleanup = [];
   t.after(async () => {
     for (const work of cleanup.reverse()) await work();
@@ -124,7 +129,7 @@ async function fixture(t, lost) {
       stillSignedIn: async () => true,
     },
   };
-  const reviewed = await review.prepare(cap, {
+  const query = {
     source,
     target: { kind: "radarr-movie", nativeMovieId: 21, tmdbId: 401 },
     startAtMs: Date.now() + 1000,
@@ -132,14 +137,136 @@ async function fixture(t, lost) {
     finalPolicy: lost
       ? { kind: "none" }
       : { kind: "duration", durationMs: 60000 },
-  });
-  assert.equal(reviewed.state, "monitoring-rule-preview");
-  assert.equal(native.countMovieMonitoringPuts(), 0);
-  const confirmed = await review.confirm(cap, {
-    source,
-    proof: reviewed.proof,
-    confirmedByUser: true,
-  });
+  };
+  let reviewed, confirmed;
+  if (viaWeb) {
+    let routes;
+    const server = createServer((req, res) => void routes(req, res));
+    const listening = once(server, "listening");
+    server.listen(0, "127.0.0.1");
+    await listening;
+    cleanup.push(async () => {
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+    });
+    const port = server.address().port,
+      origin = "http://127.0.0.1:" + port,
+      cookie = "arrpilot-dev-session=" + f.previous;
+    routes = createLocalWebLoginRoutes({
+      port,
+      privateSourceSetup: true,
+      activeConnections: createActiveArrConnections({
+        ...options(),
+        monitoringAutomationAvailable: () => true,
+      }),
+      login: {
+        beginBrowser: async () => null,
+        completeBrowser: async () => null,
+        cancelBrowser: async () => undefined,
+      },
+      resolveSession: (token) => resolveWebSession(token, lease.readWebSession),
+      drafts: { list: lease.listArrDrafts, create: async () => null },
+    });
+    const csrf = (
+      await (
+        await fetch(origin + "/api/v1/demo/instance-drafts", {
+          headers: { cookie },
+        })
+      ).json()
+    ).csrf;
+    const send = (command, token = csrf) =>
+      fetch(origin + "/api/v1/local/active-arr-connections", {
+        method: "POST",
+        headers: {
+          origin,
+          cookie,
+          "Content-Type": "application/json",
+          "X-ArrPilot-Csrf": token,
+        },
+        body: JSON.stringify({
+          action: "monitoring-rule",
+          draftId: source,
+          command,
+        }),
+      });
+    assert.equal(
+      (await send({ action: "prepare", query }, "invalid")).status,
+      403,
+    );
+    reviewed = await (await send({ action: "prepare", query })).json();
+    assert.equal(reviewed.state, "monitoring-rule-preview");
+    const q = {
+      source,
+      targetKind: "radarr-movie",
+      ruleId: reviewed.ruleId,
+      proof: reviewed.proof,
+      confirmedByUser: true,
+    };
+    assert.equal(
+      (
+        await send({
+          action: "confirm",
+          query: { ...q, confirmedByUser: false },
+        })
+      ).status,
+      400,
+    );
+    confirmed = await (await send({ action: "confirm", query: q })).json();
+    assert.equal(confirmed.state, "rule-recorded");
+    assert.equal(
+      (await (await send({ action: "confirm", query: q })).json()).state,
+      "stale-review",
+    );
+    const list = await (
+      await send({
+        action: "list",
+        query: { source, targetKind: "radarr-movie", limit: 10, before: null },
+      })
+    ).json();
+    assert.equal(list.entries.length, 1);
+    assert.equal(list.automationAvailable, true);
+    assert.equal(
+      (
+        await (
+          await send({
+            action: "pause",
+            query: {
+              source,
+              targetKind: "radarr-movie",
+              ruleId: confirmed.ruleId,
+              confirmedByUser: true,
+            },
+          })
+        ).json()
+      ).status,
+      "suspended",
+    );
+    assert.equal(
+      (
+        await (
+          await send({
+            action: "cancel",
+            query: {
+              source,
+              targetKind: "radarr-movie",
+              ruleId: confirmed.ruleId,
+              confirmedByUser: true,
+            },
+          })
+        ).json()
+      ).status,
+      "cancelled",
+    );
+  } else {
+    reviewed = await review.prepare(cap, query);
+    assert.equal(reviewed.state, "monitoring-rule-preview");
+    assert.equal(native.countMovieMonitoringPuts(), 0);
+    confirmed = await review.confirm(cap, {
+      source,
+      proof: reviewed.proof,
+      confirmedByUser: true,
+    });
+  }
   assert.equal(confirmed.state, "rule-recorded");
   assert.equal(native.countMovieMonitoringPuts(), 0);
   f.withDb((db) => db.exec("DELETE FROM web_sessions"));
@@ -232,4 +359,10 @@ test("lost native response suspends, reopen never retries, explicit fresh MFA GE
   } finally {
     Date.now = real;
   }
+});
+
+test("authenticated Web rule API requires CSRF and explicit confirmation, owner list/pause/cancel issue no native PUT", async (t) => {
+  const f = await fixture(t, false, true);
+  assert.equal(f.readRule().status, "cancelled");
+  assert.equal(f.native.countMovieMonitoringPuts(), 0);
 });

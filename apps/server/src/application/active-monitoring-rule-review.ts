@@ -31,19 +31,51 @@ type Store = Pick<
   | "readActiveSeriesMonitoringPolicyKey"
 >;
 const source = monitoringRuleDraft.shape.source;
-const query = z.strictObject({
+export const monitoringRulePrepareQuery = z.strictObject({
   source,
   target: monitoringRuleDraft.shape.target,
   startAtMs: monitoringRuleDraft.shape.startAtMs,
   desiredMonitored: z.boolean(),
   finalPolicy: monitoringRuleDraft.shape.finalPolicy,
 });
+const targetKind = z.enum(["radarr-movie", "sonarr-series"]);
 const proofQuery = z.strictObject({
   source,
   proof: z.uuidv4(),
   confirmedByUser: z.literal(true),
+  targetKind: targetKind.optional(),
+  ruleId: z.uuidv4().optional(),
 });
-const discardQuery = z.strictObject({ source, proof: z.uuidv4() });
+const discardQuery = z.strictObject({
+  source,
+  proof: z.uuidv4(),
+  targetKind: targetKind.optional(),
+  ruleId: z.uuidv4().optional(),
+});
+export const monitoringRuleConfirmQuery = proofQuery.extend({
+  targetKind,
+  ruleId: z.uuidv4(),
+});
+export const monitoringRuleDiscardQuery = discardQuery.extend({
+  targetKind,
+  ruleId: z.uuidv4(),
+});
+export const monitoringRuleListQuery = z.strictObject({
+  source,
+  targetKind,
+  limit: z.int().min(1).max(50),
+  before: z
+    .strictObject({ approvedAtMs: z.int().positive(), ruleId: z.uuidv4() })
+    .nullable(),
+});
+export const monitoringRuleReadQuery = z.strictObject({
+  source,
+  targetKind,
+  ruleId: z.uuidv4(),
+});
+export const monitoringRuleManageQuery = monitoringRuleReadQuery.extend({
+  confirmedByUser: z.literal(true),
+});
 const ttl = 120000;
 const denied = { state: "not-submitted" } as const;
 const stale = { state: "stale-review" } as const;
@@ -71,7 +103,7 @@ export function createActiveMonitoringRuleReview({
   monotonic?: () => number;
 }) {
   type Cap = MovieMonitoringCapability;
-  type Query = z.infer<typeof query>;
+  type Query = z.infer<typeof monitoringRulePrepareQuery>;
   type Review = {
     actor: string;
     scope: string;
@@ -85,8 +117,7 @@ export function createActiveMonitoringRuleReview({
     for (const [id, r] of prepared)
       if (monotonic() >= r.expires) prepared.delete(id);
   };
-  const eligible = async (cap: Cap) =>
-    nativeQualified() &&
+  const signedIn = async (cap: Cap) =>
     !!cap.actor &&
     !!cap.scope &&
     ["web", "mcp"].includes(cap.channel) &&
@@ -94,11 +125,23 @@ export function createActiveMonitoringRuleReview({
     cap.sessionDigest.length === 32 &&
     !cap.permission.signal.aborted &&
     (await cap.permission.stillSignedIn());
-  const matches = (cap: Cap, r: Review, s: string) =>
+  const eligible = async (cap: Cap) =>
+    nativeQualified() && (await signedIn(cap));
+  const matches = (
+    cap: Cap,
+    r: Review,
+    q: {
+      source: string;
+      targetKind?: string | undefined;
+      ruleId?: string | undefined;
+    },
+  ) =>
     r.actor === cap.actor &&
     r.scope === cap.scope &&
     r.channel === cap.channel &&
-    r.rule.source === s &&
+    r.rule.source === q.source &&
+    (!q.targetKind || r.rule.target.kind === q.targetKind) &&
+    (!q.ruleId || r.rule.ruleId === q.ruleId) &&
     r.stamp === stamp(cap.sessionDigest);
 
   async function observe<T>(
@@ -122,11 +165,11 @@ export function createActiveMonitoringRuleReview({
       )
         return denied;
       const readBinding = movie
-        ? store.readActiveMovieMonitoringBinding
-        : store.readActiveSeriesMonitoringPolicyBinding;
+        ? store.readActiveMovieMonitoringBinding.bind(store)
+        : store.readActiveSeriesMonitoringPolicyBinding.bind(store);
       const readNativeKey = movie
-        ? store.readActiveMovieMonitoringKey
-        : store.readActiveSeriesMonitoringPolicyKey;
+        ? store.readActiveMovieMonitoringKey.bind(store)
+        : store.readActiveSeriesMonitoringPolicyKey.bind(store);
       const binding = await readBinding(
         cap.actor,
         q.source,
@@ -273,7 +316,7 @@ export function createActiveMonitoringRuleReview({
   }
   async function prepare(cap: Cap, raw: unknown) {
     sweep();
-    const q = query.safeParse(raw);
+    const q = monitoringRulePrepareQuery.safeParse(raw);
     if (!q.success) return denied;
     const reviewedAt = now();
     return observe(cap, q.data, randomUUID(), reviewedAt, async (rule) => {
@@ -319,7 +362,7 @@ export function createActiveMonitoringRuleReview({
     const q = proofQuery.safeParse(raw);
     if (!q.success || !(await eligible(cap))) return denied;
     const review = prepared.get(q.data.proof);
-    if (!review || !matches(cap, review, q.data.source)) return stale;
+    if (!review || !matches(cap, review, q.data)) return stale;
     prepared.delete(q.data.proof);
     const r = review.rule;
     if (
@@ -358,9 +401,9 @@ export function createActiveMonitoringRuleReview({
   async function discard(cap: Cap, raw: unknown) {
     sweep();
     const q = discardQuery.safeParse(raw);
-    if (!q.success || !(await eligible(cap))) return denied;
+    if (!q.success || !(await signedIn(cap))) return denied;
     const r = prepared.get(q.data.proof);
-    if (!r || !matches(cap, r, q.data.source)) return stale;
+    if (!r || !matches(cap, r, q.data)) return stale;
     prepared.delete(q.data.proof);
     return { state: "discarded" } as const;
   }
@@ -368,5 +411,85 @@ export function createActiveMonitoringRuleReview({
     for (const [id, r] of prepared)
       if (r.rule.source === source) prepared.delete(id);
   }
-  return { prepare, confirm, discard, clearSource };
+  async function list(cap: Cap, raw: unknown) {
+    const q = monitoringRuleListQuery.safeParse(raw);
+    if (!q.success || !(await signedIn(cap))) return denied;
+    const token = new Uint8Array(cap.sessionDigest);
+    try {
+      const r = await store.runMonitoringAutomation(
+        cap.actor,
+        "list",
+        q.data,
+        token,
+      );
+      if (
+        r.state !== "rule-list" ||
+        r.source !== q.data.source ||
+        r.targetKind !== q.data.targetKind ||
+        !(await signedIn(cap))
+      )
+        return denied;
+      return { ...r, automationAvailable: nativeQualified() };
+    } catch {
+      return denied;
+    } finally {
+      token.fill(0);
+    }
+  }
+  async function existing(
+    cap: Cap,
+    raw: unknown,
+    action: "read" | "pause" | "cancel",
+  ) {
+    const q = (
+      action === "read" ? monitoringRuleReadQuery : monitoringRuleManageQuery
+    ).safeParse(raw);
+    if (!q.success || !(await signedIn(cap))) return denied;
+    const token = new Uint8Array(cap.sessionDigest);
+    try {
+      const r = await store.runMonitoringAutomation(
+        cap.actor,
+        "read",
+        { ruleId: q.data.ruleId },
+        token,
+      );
+      const target = monitoringRuleDraft.shape.target.safeParse(
+        r.state === "rule-recorded" ? r.target : null,
+      );
+      if (
+        r.state !== "rule-recorded" ||
+        !target.success ||
+        r.source !== q.data.source ||
+        target.data.kind !== q.data.targetKind ||
+        !(await signedIn(cap))
+      )
+        return denied;
+      if (action === "read") return r;
+      const changed = await store.runMonitoringAutomation(
+        cap.actor,
+        action,
+        { ruleId: q.data.ruleId },
+        token,
+      );
+      return changed.state === "rule-recorded" &&
+        changed.ruleId === q.data.ruleId &&
+        changed.source === q.data.source
+        ? changed
+        : denied;
+    } catch {
+      return denied;
+    } finally {
+      token.fill(0);
+    }
+  }
+  return {
+    prepare,
+    confirm,
+    discard,
+    clearSource,
+    list,
+    read: (cap: Cap, raw: unknown) => existing(cap, raw, "read"),
+    pause: (cap: Cap, raw: unknown) => existing(cap, raw, "pause"),
+    cancel: (cap: Cap, raw: unknown) => existing(cap, raw, "cancel"),
+  };
 }
