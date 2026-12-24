@@ -270,6 +270,18 @@ function reap(db, now, all = false) {
   return rows.length;
 }
 export function recoverMonitoringAutomationRunsUnderLease(file) {
+  if (
+    !withArrConnectionRead(
+      file,
+      (db) =>
+        !!db
+          .prepare(
+            "SELECT 1 FROM arr_monitoring_automation_runs WHERE state='claimed' LIMIT 1",
+          )
+          .get(),
+    )
+  )
+    return 0;
   return withArrConnectionWrite(file, (db) => {
     const now = Date.now();
     let total = 0,

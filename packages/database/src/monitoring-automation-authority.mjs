@@ -356,17 +356,15 @@ function summary(db, row) {
     .all(rule.ruleId);
   return {
     state: "rule-recorded",
-    runs: runs
-      .slice(0, 20)
-      .map((x) => ({
-        phase: x.phase,
-        operationId: x.child_id,
-        state: x.state,
-        reason: x.reason,
-        claimedAtMs: x.claimed_at_ms,
-        finishedAtMs: x.finished_at_ms,
-        origin: "scheduler",
-      })),
+    runs: runs.slice(0, 20).map((x) => ({
+      phase: x.phase,
+      operationId: x.child_id,
+      state: x.state,
+      reason: x.reason,
+      claimedAtMs: x.claimed_at_ms,
+      finishedAtMs: x.finished_at_ms,
+      origin: "scheduler",
+    })),
     runsTruncated: runs.length > 20,
     ruleId: rule.ruleId,
     source: rule.source,

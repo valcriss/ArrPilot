@@ -180,7 +180,9 @@ for (const kind of ["radarr", "sonarr"])
       expect(recorded.status).toBe("suspended");
       expect(
         await page.evaluate(
-          () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+          () =>
+            globalThis.document.documentElement.scrollWidth <=
+            globalThis.window.innerWidth + 1,
         ),
       ).toBe(true);
     } finally {

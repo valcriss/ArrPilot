@@ -125,7 +125,7 @@ async function fixture(t, lost, viaWeb = false) {
     channel: "web",
     sessionDigest: token,
     permission: {
-      signal: new AbortController().signal,
+      signal: new globalThis.AbortController().signal,
       stillSignedIn: async () => true,
     },
   };
@@ -169,13 +169,13 @@ async function fixture(t, lost, viaWeb = false) {
     });
     const csrf = (
       await (
-        await fetch(origin + "/api/v1/demo/instance-drafts", {
+        await globalThis.fetch(origin + "/api/v1/demo/instance-drafts", {
           headers: { cookie },
         })
       ).json()
     ).csrf;
     const send = (command, token = csrf) =>
-      fetch(origin + "/api/v1/local/active-arr-connections", {
+      globalThis.fetch(origin + "/api/v1/local/active-arr-connections", {
         method: "POST",
         headers: {
           origin,

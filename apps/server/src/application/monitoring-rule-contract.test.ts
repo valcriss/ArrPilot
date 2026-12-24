@@ -47,7 +47,7 @@ const movieEvidence = {
   hasFile: false,
 };
 const obs = (
-  draft = base,
+  draft: unknown = base,
   changes: Record<string, unknown> = {},
   d = fence,
   quality?: unknown,
