@@ -31,7 +31,11 @@ export async function projectBoundedMovieStream<T extends { id: number }>(
     signal.throwIfAborted();
     total += chunk.byteLength;
     if (total > maxBytes) throw exceeded();
-    for (const byte of chunk) {
+    // The verified stream can contain tens of MiB. Indexed byte access
+    // avoids a typed-array iterator allocation path in this hot loop while
+    // retaining every byte, depth, identity and cancellation check.
+    for (let offset = 0; offset < chunk.byteLength; offset++) {
+      const byte = chunk[offset]!;
       if (state === "object") {
         if (length === maxRowBytes) throw exceeded();
         row[length++] = byte;

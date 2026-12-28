@@ -19,6 +19,8 @@ node tests/performance/library-benchmark.mjs --users=2
 node tests/performance/library-benchmark.mjs --users=5
 node tests/performance/startup-benchmark.mjs
 node apps/server/test/private-catalogue-http-benchmark.mjs
+# Optional extended pressure run, not part of the per-PR baseline:
+pnpm --filter @arrpilot/server test:catalogue-pressure
 pnpm exec playwright install --with-deps chromium firefox webkit
 pnpm test:accessibility --workers=2
 ```
@@ -55,7 +57,7 @@ pnpm test:accessibility --workers=2
   from an actual user. Automated checks cannot replace keyboard, screen-reader
   and maintainer acceptance of all workflows.
 
-All three scripts emit aggregate JSON only; numbers are report-only, correctness
+The benchmark scripts emit aggregate JSON only; numbers are report-only, correctness
 assertions fail the run. The dedicated required CI evidence job builds the
 release-candidate source, records JSON artifacts for 90 days and runs all four
 accessibility projects. No new publishing or deployment permissions.
@@ -64,8 +66,8 @@ accessibility projects. No new publishing or deployment permissions.
 
 Les valeurs ci-dessus ne sont pas un benchmark k6 d'un serveur déployé. Le
 parcours MCP HTTP réel sur loopback est mesuré avec transport simulé ; les
-profils de débit 5/10/25/50 utilisateurs, cache, scheduler et latences externes
-restent séparés. Les images natives AMD64/ARM64 et le
+profils de débit 5/10/25/50 utilisateurs sont exercés séparément par le
+banc de pression ci-dessous. Scheduler et latences externes restent séparés. Les images natives AMD64/ARM64 et le
 catalogue de grande taille sont vérifiés dans la matrice existante ; voir
 [la recette de médiathèque](media-library-load-rehearsal.md).
 Le lancement Firefox/WebKit dépend de bibliothèques et profils système ; un
@@ -124,3 +126,190 @@ indicative 500 ms target and both runs exceed the 300 MiB working-memory target
 on this host. Results are small-sample measurements, not calibrated service
 guarantees. Investigate catalogue-specific concurrency,
 event-loop pressure and stream buffering before claiming target compliance.
+
+### Banc de pression séparé / Separate pressure profiles
+
+The optional TST-009 pressure benchmark runs the actual compiled MCP loopback
+listener in a separate child process, excluding the paced load driver's memory
+and CPU. The listener still contains the deterministic simulated Arr response
+buffer and a synthetic verifier/consent store. Unlike the SDK baseline above,
+the driver uses stateless MCP JSON-RPC over real HTTP. It offers 5 actors at
+5 requests/s, 10 at 20/s, 25 at 50/s, and 50 at 100/s, for five seconds per
+profile, with fresh 5,000/10,000-film catalogues and a separate warmed exact
+observation-cache run on 10,000 films. Each actor has at most one outstanding
+request. Busy slots, actual attempted/completed rates, authorization refusals,
+unavailable results and transport errors are reported separately, with no
+automatic retries. The stress profile respects the actual 32-grant capacity
+and two concurrent upstream reads; it must not pretend every virtual actor was
+approved. The separate listener RSS before/peak/after, CPU and p95 event loop
+are emitted per profile. Its measured memory may retain heap from previous
+profiles, and is not the RSS of a deployed production application.
+
+A Linux operator can optionally constrain the processes to two available CPU
+IDs, for example `taskset -c 0,1 node apps/server/test/private-catalogue-pressure-benchmark.mjs`,
+after inspecting the allowed CPU affinity. Use `--baseline=5000` or
+`--baseline=10000` to run just the fresh 5-actor/5-request-per-second scenario
+in a new listener process, without the prior high-water memory of stress.
+A run with fewer users or busy
+request slots is not a pass against the indicative throughput target. Revoked
+and unconsented actors must receive no structured result and cause zero upstream
+reads; cache hits must not trigger status or catalogue reads. The benchmark is
+report-only and not an additional per-PR CI lane or a production load test.
+
+Reference run, 28 December 2026: Node 24.24.0, Linux x64, affinity restricted
+to two logical CPUs, simulated 10 ms source delay, same listener reused
+across the full pressure sequence. Fresh 5,000/5 and 10,000/5 completed
+25/25 in the five-second scenarios (p95 226.64 ms and 159.46 ms,
+peak 265 and 382 MiB respectively). The 10,000-film **isolated** fresh
+baseline completed 25/25, p95 169.77 ms, listener idle 103 MiB, peak
+313 MiB; unlike the full sequence it did not retain the prior stress heap.
+Thus the indicative 300 MiB target is not yet demonstrated at 10,000 films.
+
+| 10,000 films / mode | Offered actors / req/s | Granted actors | Completed / scheduled | p95 completed | Busy slots | Refusals | Upstream GETs (catalogue) |
+| ------------------- | ---------------------: | -------------: | --------------------: | ------------: | ---------: | -------: | ------------------------: |
+| Fresh               |                  10/20 |             10 |                61/100 |     937.55 ms |         39 |        0 |                        61 |
+| Fresh               |                  25/50 |             25 |                86/250 |    2065.52 ms |        164 |        0 |                        86 |
+| Fresh               |                 50/100 |             32 |                88/500 |    2503.78 ms |        363 |       49 |                        88 |
+| Warm observation    |                    5/5 |              5 |                 25/25 |      22.30 ms |          0 |        0 |                         0 |
+| Warm observation    |                  10/20 |             10 |               100/100 |       7.75 ms |          0 |        0 |                         0 |
+| Warm observation    |                  25/50 |             25 |               250/250 |       7.80 ms |          0 |        0 |                         0 |
+| Warm observation    |                 50/100 |             32 |               320/500 |       5.83 ms |          0 |      180 |                         0 |
+
+All unconsented/revoked controls refused without upstream access; max two
+fresh upstream exchanges; warm cache made zero upstream GETs in all four
+profiles. Fresh 10,000/50 peak listener RSS was 394 MiB; the warm run retained
+380–381 MiB after the preceding pressure sequence. The throughput/working
+memory targets remain report-only and open; the warm results are scoped,
+explicitly non-current observations, not proof of fresh-query performance.
+
+Exploratory V8 setting (not a deployment default): the same isolated
+10,000-film / 5-actor fresh scenario with
+`node --max-old-space-size=192 ... --baseline=10000` and two-CPU affinity
+completed 25/25, p95 418 ms, peak listener RSS 242 MiB, end heap used/total
+87/178 MiB and reported V8 total heap limit 384 MiB. This was an exploratory
+run while other local work was active, not a controlled comparison or proof
+of the full application under a Docker cgroup. The memory/latency trade-off
+needs representative workload and packaged runtime verification before
+changing defaults.
+
+A second full two-CPU run confirmed the same behavior: warm 25/50 completed
+250/250 (p95 36.88 ms), warm 50/100 completed 320/500 with 180 consent
+refusals (p95 9.76 ms), zero upstream reads for both. Fresh 10,000/25
+completed 75/250 (p95 2245.13 ms), fresh 10,000/50 completed 87/500
+(p95 2337.93 ms), peak listener RSS 398–399 MiB. This repeat is indicative
+of saturation, not a calibrated absolute throughput ceiling.
+
+A full repeat using experimental `--max-old-space-size=192` (two CPUs,
+total V8 heap limit 384 MiB) also completed the correctness checks:
+maximum listener RSS across all 12 profiles **290 MiB** (including its
+synthetic response buffer and accumulated high-water), idle 106 MiB.
+Fresh 5,000/5 and 10,000/5 were 25/25, p95 111.53 and 101.80 ms,
+peak 237 and 284 MiB. Fresh 10,000/25 and 50 remained saturated:
+68/250 (p95 2799.96 ms) and 79/500 (p95 2816.57 ms); lower memory
+did not make the high-rate fresh profiles meet demand. Warm 25/50
+completed 250/250 p95 7.38 ms and warm 50/100 completed 320/500,
+p95 6.36 ms, 180 consent refusals; zero upstream GETs in both.
+No production Node flag or Compose setting has been changed. Before
+adopting a heap limit, exercise the full packaged app under the actual
+512 MiB cgroup, scheduler, OAuth/SQLite, exports and recovery; verify
+both memory and throughput and consider separate lightweight/standard
+deployment profiles if the evidence supports them.
+
+### Additional packaged and heap observations
+
+The optional `pnpm --filter @arrpilot/server test:heap-qualification` runs
+fixed, disposable compiled test entrypoints in five separate Node processes:
+real Web 2FA/OAuth SDK consent over pinned TLS, SQLite monitoring scheduler and
+recovery, 10,000-film / 50,000-episode SDK/export load, and TLS trust/bounds.
+It defaults to exploratory old-space 192 MiB, with `--heap-limit=default`
+available for comparison. On Linux it samples RSS and process VmHWM; the
+measurement includes same-process synthetic fixtures and clients and excludes
+subprocesses, so it is not the memory footprint of a deployed application.
+Only aggregate test counts, timings, observed memory and failures are emitted.
+The existing startup benchmark also accepts `--heap-limit=192` for its
+migrated local preview child, without changing production or CI defaults.
+
+The private-kit Docker operator smoke additionally records optional
+`arrpilot-private-kit-resource-snapshot-v1` aggregate JSON at setup, MCP and
+Web read stages. It checks the exact disposable project, image, nonprivileged
+read-only runtime and local host-network fixture before reading only numeric
+cgroup/process counters. Container cgroup peak includes in-container clients;
+a separately observed Node process RSS/VmHWM is distinguished. The reader
+rejects host-wide cgroup namespaces and leaves unavailable/unsupported
+counters unknown. It never changes limits, views a user container, or logs
+environment, arguments, identifiers or paths. Packaged measurements must be
+reviewed alongside actual configured limits; a rehearsal without a 512 MiB
+cgroup does not validate the proposed production resource envelope.
+
+A controlled parser micro-benchmark on one available CPU alternated the
+existing typed-array iterator and indexed byte access on 2,651,679 bytes /
+10,000 synthetic objects, 30 measured samples per variant after six warm-up
+pairs. The projected row count and terminal identity matched: median
+47.89 → 33.82 ms; p95 104.18 → 56.96 ms. Only traversal of each typed-array
+view changed; exact UTF-8/JSON, row/depth/total-byte bounds, duplicate IDs and
+abort handling are unchanged. This isolates parser cost, not complete
+catalogue or production performance.
+
+The parser result was repeated with a richer 4,769,467-byte payload
+containing escaped Unicode titles and nested media streams: 30 alternating
+samples per variant, median 154.30 → 101.39 ms and p95 305.82 → 119.15 ms,
+same 10,000 rows and terminal title. A full two-CPU pressure repeat of the
+indexed parser with the exploratory 192 MiB old-space setting retained the
+same correctness and negative controls and reported peak listener RSS
+263 MiB; 10,000-film fresh 25/50 completed 83/250 (p95 2234.04 ms),
+fresh 50/100 completed 86/500 (p95 2750.23 ms), and warmed 25/50 completed
+250/250 p95 17.16 ms, warmed 50/100 completed 320/500 p95 21.45 ms with
+180 consent refusals; zero upstream GETs in both cached profiles. The
+repeat used a different two-core affinity while other local tests were
+active; it is not a controlled end-to-end before/after comparison. Fresh
+stress remains saturated despite the local parser improvement.
+
+Three cold starts of an already migrated private preview with exploratory
+old-space 192 MiB and two available CPUs completed (p95 1715.19 ms,
+30 liveness calls p95 75.47 ms; observed process HWM 181.94–185.39 MiB);
+readiness remained 503 without configured sources. An initial integrated
+heap qualification completed 13 targeted tests, including Web/OAuth (2),
+SQLite scheduler/recovery (6), SDK scale/export (1), and pinned TLS (4).
+The combined Web/OAuth test process, including its in-process fixture
+servers and clients, reached observed RSS/HWM 497.53 MiB despite the
+heap setting. These are exploratory observations, not evidence that a
+packaged 512 MiB runtime or idle-memory target is achieved.
+
+With the indexed parser and default (unconstrained local) V8 heap on the
+same two logical CPU affinity used for the indexed 192 MiB experiment,
+the full correctness run also passed. Fresh 10,000/5 completed 25/25
+(p95 99.94 ms), 10,000/25 completed 92/250 (p95 1710.78 ms) and
+10,000/50 completed 96/500 (p95 2162.72 ms); peak listener RSS 423 MiB.
+Warmed 25/50 completed 250/250 p95 36.20 ms and 50/100 completed
+320/500 p95 18.09 ms, zero upstream reads. The experiments were on a
+shared host with other activity and are not an isolated comparison of
+heap flags. They motivate packaged resource evidence, not a change to
+the default setting.
+
+The separate-process heap rehearsal at 192 MiB old-space also passed
+all 13 selected compiled tests on two CPUs: Web/2FA/OAuth SDK 1/1,
+SQLite Web consent over HTTPS 1/1, scheduler/recovery 6/6,
+library scale/export 1/1, pinned TLS boundaries 4/4. The observed
+test-process VmHWM values were respectively 419.07, 403.76, 396.38,
+335.11 and 438.24 MiB. The processes include synthetic service and
+client fixtures and some tests start separate helpers. The results
+confirm functional correctness under an exploratory GC setting, not
+that the production application is constrained to 300 MiB or that its
+container remains within 512 MiB.
+
+The five-process default-heap repetition passed the same 13 tests
+on two CPUs. Observed test-process high-water marks (MiB) were
+816.02 / 762.43 / 615.59 / 492.16 / 830.89; elapsed times for the
+five scenarios were about 71 / 43 / 28 / 7 / 151 s, compared with
+88 / 58 / 34 / 9 / 224 s in the separate 192 MiB old-space run.
+These two experiments were on different CPU affinities of a shared host:
+they suggest a material latency/memory trade-off and support collecting
+the actual isolated Docker main-process and cgroup counters before any
+default heap tuning. They do not demonstrate a production memory limit.
+
+After the indexed traversal change, the complete compiled CI-mode
+TLS suite passed 17/17 (230.79 s on a two-CPU affinity), including
+the real library-scale SDK, scheduler/recovery and pinned TLS controls.
+The full Vitest suite passed 1,875/1,875 tests (339 files), with the
+additional nonzero byte-offset regression. No disabled gate or
+production heap configuration was introduced.

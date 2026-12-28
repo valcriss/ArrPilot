@@ -320,6 +320,12 @@ private_docker_web() (
     test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' --max-time 5 "$origin/")" = 303
     echo "Private Web smoke: host loopback reached the login route."
   }
+  record_private_resources() {
+    # Report-only: exact disposable private-kit container; the cgroup
+    # includes any in-container fixture clients, while Node HWM is separate.
+    python3 "$here/runtime-resource-snapshot.py" --project "$project" \
+      --image "$runtime_id" --stage "$1"
+  }
   stop_private() {
     docker stop --time 10 "$local_name" >/dev/null
     wait "$terminal"
@@ -387,6 +393,7 @@ JS
   ' "$fixture/expected-approvals.json")
   mapfile -t draft_list <<< "$draft_ids"
   test "${#draft_list[@]}" = 2
+  record_private_resources setup
   stop_private
   verify_readless_trial_stage not-running resume-existing-trial verify-existing-installation
   echo "Private Docker Web accepted TOTP and saved both drafts without enabling source reads or MCP."
@@ -796,6 +803,7 @@ JS
     echo "The packaged Python client read both native catalogues with separate consent and could not read an unselected source."
     mv "$fixture/sonarr-calls" "$fixture/sonarr-mcp-calls"
     mv "$fixture/radarr-calls" "$fixture/radarr-mcp-calls"
+    record_private_resources mcp
     stop_private
     test -z "$(ss -H -ltn "sport = :${issuer##*:}")"
     mcp_port=${resource%/mcp}
@@ -830,6 +838,7 @@ JS
   printf '%s\n' "${expected_sonarr_web[@]}" /api/v3/system/status \
     "$mixed_calendar_path" "$mixed_calendar_path" | diff -u - "$fixture/sonarr-calls"
   printf '%s\n' "${expected_radarr_web[@]}" "${expected_radarr_web[@]}" | diff -u - "$fixture/radarr-calls"
+  record_private_resources web
   stop_private
   kill "$https_pid"
   wait "$https_pid"

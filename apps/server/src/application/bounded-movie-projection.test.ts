@@ -21,6 +21,33 @@ describe("bounded movie projection", () => {
     ).resolves.toEqual([{ id: 1 }]);
   });
 
+  it("reads only each supplied typed-array view, including nonzero byte offsets", async () => {
+    const payload = Buffer.from(
+      JSON.stringify([
+        { id: 1, title: "é" },
+        { id: 2, title: "[]{}" },
+      ]),
+    );
+    const pieces = (async function* () {
+      for (let pos = 0; pos < payload.length; pos += 3) {
+        const bytes = payload.subarray(pos, pos + 3);
+        const backing = Buffer.concat([
+          Buffer.from("bad"),
+          bytes,
+          Buffer.from("bad"),
+        ]);
+        yield new Uint8Array(
+          backing.buffer,
+          backing.byteOffset + 3,
+          bytes.length,
+        );
+      }
+    })();
+    await expect(
+      projectBoundedMovieStream(pieces, project, signal()),
+    ).resolves.toEqual([{ id: 1 }, { id: 2 }]);
+  });
+
   it("handles all 10,000 rows over the previous buffered byte limit", async () => {
     const body = Buffer.from(
       JSON.stringify(

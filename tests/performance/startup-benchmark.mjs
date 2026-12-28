@@ -11,13 +11,20 @@ import { arch, platform, availableParallelism } from "node:os";
 import process from "node:process";
 import { localPreviewFixture } from "../../apps/server/test/local-preview-fixture.mjs";
 
-if (process.argv.length !== 2 || process.env.ARRPILOT_SMOKE_PACKAGED_OAUTH)
+const args = process.argv.slice(2);
+if (
+  args.length > 1 ||
+  (args.length === 1 && args[0] !== "--heap-limit=192") ||
+  process.env.ARRPILOT_SMOKE_PACKAGED_OAUTH
+)
   throw Error("Run only against the fresh local benchmark fixture");
+const heapLimit = args.length === 1 ? 192 : null;
 const cleanup = [];
 const fixture = await localPreviewFixture({ after: (fn) => cleanup.push(fn) });
 const startSamples = [],
   probes = [],
   rss = [],
+  hwm = [],
   readyStatuses = [];
 const childCode = `
 import process from 'node:process';
@@ -38,8 +45,13 @@ async function memory(pid) {
   if (process.platform !== "linux" || !Number.isSafeInteger(pid)) return null;
   try {
     const status = await readFile("/proc/" + pid + "/status", "utf8");
-    const n = /^VmRSS:\s+(\d+)\s+kB$/mu.exec(status);
-    return n ? Math.round((Number(n[1]) / 1024) * 100) / 100 : null;
+    const read = (field) => {
+      const n = new RegExp("^" + field + ":\\s+(\\d+)\\s+kB$", "mu").exec(
+        status,
+      );
+      return n ? Math.round((Number(n[1]) / 1024) * 100) / 100 : null;
+    };
+    return { rss: read("VmRSS"), hwm: read("VmHWM") };
   } catch {
     return null;
   }
@@ -49,7 +61,12 @@ try {
     const started = performance.now();
     const child = spawn(
       process.execPath,
-      ["--input-type=module", "-e", childCode],
+      [
+        ...(heapLimit === null ? [] : ["--max-old-space-size=" + heapLimit]),
+        "--input-type=module",
+        "-e",
+        childCode,
+      ],
       {
         env: { ...fixture.env, PATH: process.env.PATH },
         stdio: ["ignore", "pipe", "ignore"],
@@ -83,7 +100,8 @@ try {
       assert.ok([200, 503].includes(ready.status));
       readyStatuses.push(ready.status);
       const resident = await memory(child.pid);
-      if (resident !== null) rss.push(resident);
+      if (resident?.rss != null) rss.push(resident.rss);
+      if (resident?.hwm != null) hwm.push(resident.hwm);
     } finally {
       reader.close();
       if (child.exitCode === null && child.signalCode === null) {
@@ -115,6 +133,8 @@ try {
         liveness: stats(probes),
         readyStatuses,
         processRssAfterProbesMiB: rss.length ? rss : null,
+        processObservedHwmAfterProbesMiB: hwm.length ? hwm : null,
+        exploratoryOldSpaceMiB: heapLimit,
         thresholds: "report-only-liveness-not-full-source-readiness",
       },
       null,
