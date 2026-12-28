@@ -3220,7 +3220,13 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
-      if (readHistory && authInfo?.scopes.includes("library:read"))
+      // This alias is only part of the opted-in active-source activity surface.
+      // Do not change the legacy fixture-only catalogue tool list.
+      if (
+        recentlyAdded &&
+        readHistory &&
+        authInfo?.scopes.includes("library:read")
+      )
         server.registerTool(
           "get_recently_imported",
           {
