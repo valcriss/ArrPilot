@@ -1,4 +1,10 @@
 import {
+  privateMediaDiagnosticsInput,
+  privateMediaDiagnosticsOutput,
+  mediaDiagnosticsQuery,
+  projectPrivateMediaDiagnostics,
+} from "../application/private-media-diagnostics.js";
+import {
   privateSourceDiagnosticsInput,
   privateSourceDiagnosticsOutput,
 } from "../application/private-source-diagnostics.js";
@@ -2287,6 +2293,50 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return {
               content: [{ type: "text", text: JSON.stringify(output.data) }],
               structuredContent: output.data,
+            };
+          },
+        );
+      if (readMediaEvidence && options.readSourceDiagnostics)
+        server.registerTool(
+          "diagnose_media",
+          {
+            description:
+              "Quick read-only diagnosis of one exact local film or series on an approved active source. Reads the current file declaration, global monitoring and profile ID when reported, and first unfiltered native queue/history pages. No episode completeness, profile compatibility, causation, disk check, release search, download or write. Uses local native ID, not TMDB/TVDB.",
+            inputSchema: privateMediaDiagnosticsInput,
+            outputSchema: privateMediaDiagnosticsOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = projectPrivateMediaDiagnostics(
+                  input,
+                  await readMediaEvidence(
+                    authInfo,
+                    mediaDiagnosticsQuery(input),
+                    signal,
+                  ),
+                );
+            } catch {
+              /* no upstream errors */
+            }
+            if (!result || signal.aborted)
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Media not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(result) }],
+              structuredContent: result,
             };
           },
         );

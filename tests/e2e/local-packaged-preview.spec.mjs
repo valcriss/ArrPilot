@@ -6162,6 +6162,34 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       expect(q.draftId).toBe(id);
       expect(q.query.source).toBe(id);
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
+      if (q.review === "media-diagnostics") {
+        expect(q.query).toEqual({ source: id, kind: "sonarr", nativeId: 2 });
+        return route.fulfill({
+          json: {
+            source: id,
+            kind: "sonarr",
+            nativeId: 2,
+            evidenceState: "partial",
+            basis: "exact-media-first-unfiltered-pages",
+            findings: [
+              {
+                code: "monitoring-off",
+                certainty: "reported",
+                severity: "warning",
+                observedAt: "2026-12-28T07:20:00Z",
+                recommendation: "check-monitoring",
+                evidence: "media",
+              },
+            ],
+            limitations: [
+              "series-not-episode-completeness",
+              "profile-id-not-profile-compatibility",
+              "no-search-download-write-or-disk-proof",
+              "no-causal-proof-or-transfer-total",
+            ],
+          },
+        });
+      }
       if (q.review === "wanted") {
         const planning = !!q.query.targetedSearch;
         const fixtureTargets = batchMode
@@ -6974,6 +7002,25 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await expect(
       page.getByText("Active (lecture seule)", { exact: false }),
     ).toBeVisible();
+    const evidencePanel = page
+      .locator("details")
+      .filter({ has: page.getByText("Suivi d’un média", { exact: true }) });
+    await evidencePanel.getByText("Suivi d’un média", { exact: true }).click();
+    await evidencePanel.getByLabel("Identifiant natif de la série").fill("2");
+    await evidencePanel
+      .getByRole("button", { name: "Diagnostiquer ce média" })
+      .click();
+    await expect(
+      evidencePanel.getByText(
+        /Suivi global désactivé · Fait remonté.*Vérifier le suivi dans Arr/u,
+      ),
+    ).toBeVisible();
+    await expect(
+      evidencePanel.getByText(
+        /Preuves partielles.*aucune preuve de fichier sur disque/u,
+      ),
+    ).toBeVisible();
+    expect(reviews.at(-1)).toBe("media-diagnostics");
     await page
       .getByRole("button", { name: "Désactiver (retour au brouillon)" })
       .click();

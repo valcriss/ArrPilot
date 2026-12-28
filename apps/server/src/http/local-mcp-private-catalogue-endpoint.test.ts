@@ -813,6 +813,37 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
       }
       return health;
     },
+    readMediaEvidence: async (_auth, input) => {
+      if (
+        !input ||
+        typeof input !== "object" ||
+        !("nativeId" in input) ||
+        input.nativeId !== 8 ||
+        !("source" in input) ||
+        input.source !== source ||
+        !("kind" in input) ||
+        input.kind !== "radarr"
+      )
+        return null;
+      return {
+        state: "partial",
+        source,
+        media: {
+          kind: "radarr",
+          nativeId: 8,
+          title: "Synthetic",
+          fileState: "none",
+          episodeFileCount: null,
+          observedAt: new Date().toISOString(),
+          diagnosticFacts: { monitored: false, qualityProfileId: 2 },
+        },
+        queue: { state: "unavailable" },
+        history: { state: "unavailable" },
+        identity: "same-source-media-only",
+        transferCorrelation: "not-established",
+        diskEvidence: "not-checked",
+      };
+    },
     readSourceDiagnostics: async () => ({
       source,
       observedAtMs,
@@ -1016,6 +1047,28 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
         },
       },
     });
+    const mediaQuery = { source, kind: "radarr", nativeId: 8 };
+    expect(await call("diagnose_media", mediaQuery)).toMatchObject({
+      result: {
+        structuredContent: {
+          source,
+          nativeId: 8,
+          evidenceState: "partial",
+          findings: expect.arrayContaining([
+            expect.objectContaining({
+              code: "monitoring-off",
+              certainty: "reported",
+            }),
+          ]),
+        },
+      },
+    });
+    expect(
+      await call("diagnose_media", { ...mediaQuery, nativeId: 9 }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await call("diagnose_media", { ...mediaQuery, action: "search" }),
+    ).not.toHaveProperty("result.structuredContent");
     expect(await call("diagnose_instance")).toMatchObject({
       result: {
         structuredContent: {
@@ -1084,6 +1137,7 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     expect(await call("get_scheduler_status")).toEqual({ status: 401 });
     expect(await call("get_download_observations")).toEqual({ status: 401 });
     expect(await call("diagnose_instance")).toEqual({ status: 401 });
+    expect(await call("diagnose_media", mediaQuery)).toEqual({ status: 401 });
   } finally {
     await endpoint.close();
   }
