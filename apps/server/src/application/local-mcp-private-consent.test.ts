@@ -1,3 +1,4 @@
+import { privateCatalogueObservationEpoch } from "./private-catalogue-observation-cache.js";
 import { expect, test, vi } from "vitest";
 import { createLocalMcpPrivateConsent } from "./local-mcp-private-consent.js";
 
@@ -81,6 +82,33 @@ test("consent is short-lived, rejects invalid scope and is never revived by roll
   time = Number.NaN;
   expect(await policy.read(grant.id)).toBeNull();
   expect(await policy.activate(activation)).toBe(false);
+});
+
+test("an already inactive grant does not repeatedly evict unrelated authorized observations", async () => {
+  let alive = true;
+  const policy = createLocalMcpPrivateConsent({
+    readBinding: async (_owner, id) => ({ id, revision: "v1" }),
+  });
+  try {
+    expect(
+      await policy.activate({ ...grant, stillSignedIn: async () => alive }),
+    ).toBe(true);
+    expect(await policy.read(grant.id)).not.toBeNull();
+    const before = privateCatalogueObservationEpoch();
+    alive = false;
+    expect(await policy.read(grant.id)).toBeNull();
+    const invalidated = privateCatalogueObservationEpoch();
+    expect(invalidated).not.toBe(before);
+    expect(await policy.read(grant.id)).toBeNull();
+    expect(privateCatalogueObservationEpoch()).toBe(invalidated);
+    alive = true;
+    expect(await policy.read(grant.id)).not.toBeNull();
+    alive = false;
+    expect(await policy.read(grant.id)).toBeNull();
+    expect(privateCatalogueObservationEpoch()).not.toBe(invalidated);
+  } finally {
+    policy.close();
+  }
 });
 
 test("revoke during an active check discards the revoked source without masking the other one", async () => {

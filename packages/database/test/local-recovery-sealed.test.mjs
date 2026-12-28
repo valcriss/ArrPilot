@@ -152,6 +152,8 @@ test("previews an encrypted archive without exposing identities or leaving plain
       healthIncidentsQuarantined: 0,
       healthTrackersCleared: 0,
       healthAlertsQuarantined: 0,
+      downloadIncidentsQuarantined: 0,
+      downloadExternalPreferencesDisabled: 0,
       notificationRoutesDisabled: 0,
       notificationDeliveriesQuarantined: 0,
       calendarExternalPreferencesDisabled: 0,

@@ -1,3 +1,4 @@
+import { privateObservationEvidence } from "./private-observation-contract.js";
 import {
   qualityTargetFacts,
   qualityDiagnosticSummary,
@@ -51,6 +52,16 @@ export const privateQualityProfileInput = z
 export type PrivateQualityProfileInput = z.infer<
   typeof privateQualityProfileInput
 >;
+export const privateQualityProfileMcpInput = privateQualityProfileInput
+  .safeExtend({ reuseObservation: z.literal(true).optional() })
+  .refine(
+    (value) =>
+      value.reuseObservation === undefined || value.target === undefined,
+  );
+export type PrivateQualityProfileMcpInput = z.infer<
+  typeof privateQualityProfileMcpInput
+>;
+
 const summary = z.strictObject({
   id: positive,
   name: safeLabel,
@@ -384,6 +395,7 @@ export const privateQualityProfileOutput = z
       selected,
       provenance: z.literal("source-native-profile-order"),
       compliance: z.enum(["not-evaluated", "declared-file-axes"]),
+      observation: privateObservationEvidence.optional(),
       assessment: assessment.optional(),
       diagnosis: qualityDiagnosticSummary.optional(),
     }),
@@ -394,6 +406,13 @@ export const privateQualityProfileOutput = z
       return false;
     const selection = value.selected;
     const review = value.assessment;
+    if (
+      value.observation &&
+      (review !== undefined ||
+        value.compliance !== "not-evaluated" ||
+        value.observation.observedAt !== value.observedAt)
+    )
+      return false;
     if (
       value.diagnosis !== undefined &&
       (!review ||
@@ -574,9 +593,11 @@ function projectDetail(
 }
 export function matchesPrivateQualityProfile(
   value: PrivateQualityProfileOutput,
-  request: PrivateQualityProfileInput,
+  request: PrivateQualityProfileMcpInput,
 ) {
   if (value.state === "unavailable") return true;
+  if ((request.reuseObservation === true) !== (value.observation !== undefined))
+    return false;
   const s = value.selected;
   if (request.target !== undefined) {
     const a = value.assessment,

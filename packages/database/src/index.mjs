@@ -20,3 +20,11 @@ export {
   calendarPollMs,
   calendarNotificationCodes,
 } from "./local-calendar-notification-types.js";
+
+export {
+  dashboardGlobalWidgets,
+  dashboardSourceWidgets,
+  dashboardWidgetKeys,
+  defaultDashboardWidgets,
+  normalizeDashboardWidgets,
+} from "./dashboard-layout-types.js";

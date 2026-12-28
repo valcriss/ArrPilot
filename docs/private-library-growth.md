@@ -1,0 +1,11 @@
+# Historique quotidien de bibliothèque
+
+P6-02 / LIB-004.
+
+- Enregistrement **opt-in** avec `ARRPILOT_LIBRARY_GROWTH=1`, sources actives épinglées obligatoires. Le travail de fond sérialisé inspecte au maximum 16 sources par tranche d'une heure, en rotation, une lecture active à la fois (deadline 30 s). Une journée déjà observée ne déclenche pas de lecture Arr. Redémarrage : l'agrégat du jour est durable et ne sera pas remplacé. Une journée manquée ne devient jamais un zéro.
+- Les lecteurs natifs existants exigent une source complète dans leur borne (Radarr étendu 10 000 films ; Sonarr 512 séries). Le collecteur vérifie la version avant/après, le pair, le secret, l'activation, l'acteur, les droits et la révision. Une source trop volumineuse, partielle, refusée, devenue inaccessible ou en maintenance reste non observée.
+- SQLite garde uniquement les compteurs d'exemplaires, suivi, état des fichiers et couverture du sous-total déclaré (octets Radarr, fichiers d'épisodes Sonarr). Aucune ligne de catalogue, titre, chemin ou identifiant natif. Une observation réussie par jour UTC et activation ; rétention de 24 mois calendaires, sans historique reconstitué. Le stockage n'est pas une occupation disque physique ni dédupliquée.
+- La lecture consulte l'activation courante seulement, avec un droit de lecture actif. Les périodes 1/3/12/24 mois et pages de 20 distinguent les jours réellement enregistrés des jours non observés, y compris avant toute installation ; aucun point fictif. La lecture côté application revalide la session et la correspondance de la réponse.
+- Web : panneau « Historique de la bibliothèque » d’une source active, choisir la période puis consulter. Pagination par jours observés, export JSON de la page après une nouvelle lecture autorisée. Une période changée efface les données affichées.
+- MCP privé actif : `get_library_growth {source, months: 1|3|12|24, page}` (3 mois, page 1 par défaut). Le résultat contient couverture, dates UTC, compteurs, type de mesure et valeur déclarée exacte (chaîne décimale, ou null si inconnue). Aucun appel natif ou modification lors de la consultation.
+- Ne pas activer la collecte en production par défaut. Les statistiques par genre/codecs/langue, tailles Sonarr et rapprochement multi-instance restent hors de ce lot.

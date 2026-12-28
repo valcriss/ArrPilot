@@ -541,6 +541,126 @@ export function assertDatabaseSchema(databasePath) {
       "DATABASE_SCHEMA_LAYOUT",
     );
     requireSchema(
+      table.get("arr_download_incidents"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT id,instance_id,activation_id,code,opened_at_ms,last_seen_ms,last_observed_count,acknowledged_at_ms,actor_id,closed_at_ms,resolution FROM arr_download_incidents LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT count(*) AS n FROM pragma_foreign_key_list('arr_download_incidents') WHERE "to"='id' AND on_update='RESTRICT' AND (("from"='instance_id' AND "table"='arr_instances' AND on_delete='CASCADE') OR ("from"='actor_id' AND "table"='user_accounts' AND on_delete='SET NULL'))`,
+        )
+        .get()?.n === 2 &&
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_download_incidents_open_idx' AND type='index' AND sql LIKE '%WHERE %closed_at_ms% IS NULL%'",
+          )
+          .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_download_incidents_retention_idx' AND type='index'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      table.get("arr_download_notification_preferences"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT user_id,instance_id,channel,mode,updated_at_ms FROM arr_download_notification_preferences LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM pragma_table_info('arr_download_notification_preferences') WHERE pk>0",
+        )
+        .get()?.n === 3 &&
+        db
+          .prepare(
+            `SELECT count(*) AS n FROM pragma_foreign_key_list('arr_download_notification_preferences') WHERE "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT' AND (("from"='user_id' AND "table"='user_accounts') OR ("from"='instance_id' AND "table"='arr_instances'))`,
+          )
+          .get()?.n === 2,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      table.get("arr_scheduled_diagnostics"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT instance_id,activation_id,period,slot_start_ms,captured_at_ms,payload_json FROM arr_scheduled_diagnostics LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM pragma_table_info('arr_scheduled_diagnostics') WHERE pk>0",
+        )
+        .get()?.n === 4 &&
+        db
+          .prepare(
+            `SELECT count(*) AS n FROM pragma_foreign_key_list('arr_scheduled_diagnostics') WHERE "from"='instance_id' AND "table"='arr_instances' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+          )
+          .get()?.n === 1 &&
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_scheduled_diagnostics_retention_idx' AND type='index'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      table.get("arr_transfer_condition_episodes"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT id,instance_id,activation_id,scope_hash,transfer_hash,code,opened_at_ms,last_seen_ms,acknowledged_at_ms,actor_id,closed_at_ms,resolution FROM arr_transfer_condition_episodes LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT count(*) AS n FROM pragma_foreign_key_list('arr_transfer_condition_episodes') WHERE "to"='id' AND on_update='RESTRICT' AND (("from"='instance_id' AND "table"='arr_instances' AND on_delete='CASCADE') OR ("from"='actor_id' AND "table"='user_accounts' AND on_delete='SET NULL'))`,
+        )
+        .get()?.n === 2 &&
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_transfer_condition_open_idx' AND type='index' AND sql LIKE '%WHERE %closed_at_ms% IS NULL%'",
+          )
+          .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_transfer_condition_retention_idx' AND type='index'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      table.get("arr_library_daily_observations"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT instance_id,activation_id,day_start_ms,captured_at_ms,kind,titles,monitored,reported,no_file,unknown_file,metric_known,metric_unknown,declared_total FROM arr_library_daily_observations LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM pragma_table_info('arr_library_daily_observations') WHERE (name='instance_id' AND pk=1) OR (name='activation_id' AND pk=2) OR (name='day_start_ms' AND pk=3)",
+        )
+        .get()?.n === 3 &&
+        db
+          .prepare(
+            `SELECT count(*) AS n FROM pragma_foreign_key_list('arr_library_daily_observations') WHERE "from"='instance_id' AND "table"='arr_instances' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+          )
+          .get()?.n === 1 &&
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_library_daily_retention_idx' AND type='index'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
       table.get("arr_mcp_daily_statistics"),
       "DATABASE_SCHEMA_LAYOUT",
     );
@@ -1387,6 +1507,116 @@ export function assertDatabaseSchema(databasePath) {
         eventIndex &&
         JSON.stringify(eventColumns.map((c) => c.name)) ===
           JSON.stringify(["command_id", "state"]),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const [name, columns, pk, index, fks] of [
+      [
+        "library_watch_status",
+        "user_id,kind,canonical_id,season_number,episode_number,status,version,updated_at_ms",
+        ["user_id", "kind", "canonical_id", "season_number", "episode_number"],
+        "library_watch_status_series_idx",
+        [["user_id", "user_accounts"]],
+      ],
+      [
+        "library_personal_lists",
+        "id,owner_id,name,kind,version,created_at_ms,updated_at_ms",
+        ["id"],
+        "library_personal_lists_owner_idx",
+        [["owner_id", "user_accounts"]],
+      ],
+      [
+        "library_personal_list_items",
+        "list_id,kind,canonical_id,title,position,added_at_ms",
+        ["list_id", "kind", "canonical_id"],
+        "library_personal_list_items_order_idx",
+        [["list_id", "library_personal_lists"]],
+      ],
+      [
+        "library_personal_list_shares",
+        "list_id,recipient_id,shared_at_ms",
+        ["list_id", "recipient_id"],
+        "library_personal_list_shares_recipient_idx",
+        [
+          ["list_id", "library_personal_lists"],
+          ["recipient_id", "user_accounts"],
+        ],
+      ],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare(`SELECT ${columns} FROM ${name} LIMIT 0`);
+      const primary = db
+        .prepare(
+          `SELECT name FROM pragma_table_info('${name}') WHERE pk>0 ORDER BY pk`,
+        )
+        .all()
+        .map((row) => row.name);
+      const relations = db
+        .prepare(
+          `SELECT "from" AS column_name,"table" AS target FROM pragma_foreign_key_list('${name}') WHERE "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+        )
+        .all();
+      requireSchema(
+        JSON.stringify(primary) === JSON.stringify(pk) &&
+          relations.length === fks.length &&
+          fks.every(([column, target]) =>
+            relations.some(
+              (r) => r.column_name === column && r.target === target,
+            ),
+          ) &&
+          db
+            .prepare(
+              "SELECT 1 FROM sqlite_schema WHERE name=? AND type='index'",
+            )
+            .get(index),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='library_personal_lists_builtin_idx' AND type='index' AND sql LIKE '%WHERE %kind% IN%'",
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      table.get("dashboard_layout_preferences"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT user_id,widgets,version,updated_at_ms FROM dashboard_layout_preferences LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM pragma_table_info('dashboard_layout_preferences') WHERE name='user_id' AND pk=1",
+        )
+        .get()?.n === 1 &&
+        db
+          .prepare(
+            `SELECT count(*) AS n FROM pragma_foreign_key_list('dashboard_layout_preferences') WHERE "from"='user_id' AND "table"='user_accounts' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+          )
+          .get()?.n === 1,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      table.get("library_taste_preferences"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT user_id,liked_genres,excluded_genres,minimum_rating_tenths,ended_series_only,version,updated_at_ms FROM library_taste_preferences LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM pragma_table_info('library_taste_preferences') WHERE name='user_id' AND pk=1",
+        )
+        .get()?.n === 1 &&
+        db
+          .prepare(
+            `SELECT count(*) AS n FROM pragma_foreign_key_list('library_taste_preferences') WHERE "from"='user_id' AND "table"='user_accounts' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+          )
+          .get()?.n === 1,
       "DATABASE_SCHEMA_LAYOUT",
     );
     requireSchema(

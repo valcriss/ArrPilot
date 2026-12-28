@@ -1,3 +1,5 @@
+import { endTransferConditionObservation } from "./arr-transfer-condition-episodes.js";
+import { endDownloadSourceObservation } from "./arr-download-incidents.js";
 import { recordHealthNotification } from "./local-notifications.js";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -218,6 +220,9 @@ export function endHealthSourceObservation(
     !!db
       .prepare("SELECT 1 FROM sqlite_schema WHERE name=? AND type='table'")
       .get(name);
+  if (has("arr_download_incidents"))
+    endDownloadSourceObservation(db, source, now);
+  endTransferConditionObservation(db, source, now);
   if (has("arr_health_trackers")) {
     db.prepare(
       "UPDATE arr_health_incidents SET closed_at_ms=max(opened_at_ms,?),resolution='activation-ended' WHERE instance_id=? AND closed_at_ms IS NULL",

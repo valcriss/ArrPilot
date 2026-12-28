@@ -1,3 +1,4 @@
+import { readLibraryRowMetadata } from "./private-library-metadata.js";
 import type { ObservedReleaseTransfer } from "./private-release-evidence-observation.js";
 import {
   bindRuleCutoffProfile,
@@ -1996,7 +1997,10 @@ const privateMovieRow = privateCatalogueRow
   );
 
 /** Internal opt-in; regular Web and MCP readers are unchanged. */
-export function createVerifiedRadarrStreamProbe(options: Options) {
+export function createVerifiedRadarrStreamProbe(
+  options: Options,
+  includeLibraryMetadata = false,
+) {
   return createVerifiedRead(
     options,
     "/api/v3/movie",
@@ -2011,7 +2015,11 @@ export function createVerifiedRadarrStreamProbe(options: Options) {
         chunks,
         (value) => {
           const row = privateMovieRow.safeParse(value);
-          return row.success ? row.data : null;
+          return row.success
+            ? includeLibraryMetadata
+              ? { ...row.data, ...readLibraryRowMetadata(value, "radarr") }
+              : row.data
+            : null;
         },
         signal,
       ),
@@ -2031,9 +2039,24 @@ function readBoundedCatalogue<T extends { id: number }>(
     : null;
 }
 
+function boundedCatalogueWithLibraryMetadata<T extends { id: number }>(
+  row: z.ZodType<T>,
+  raw: unknown,
+  kind: "radarr" | "sonarr",
+  include: boolean,
+) {
+  const parsed = readBoundedCatalogue(row, raw);
+  return parsed && include
+    ? parsed.map((value, i) => ({
+        ...value,
+        ...readLibraryRowMetadata((raw as unknown[])[i], kind),
+      }))
+    : parsed;
+}
 function createVerifiedCatalogueRead(
   options: Options,
   contract: "fixture" | "private-web" = "fixture",
+  includeLibraryMetadata = false,
 ) {
   const maxCatalogueBytes =
     contract === "private-web" ? maxPrivateCatalogueBytes : 256 * 1024;
@@ -2055,7 +2078,12 @@ function createVerifiedCatalogueRead(
         return sizeLimit;
       const rows =
         contract === "private-web"
-          ? readBoundedCatalogue(privateSeriesRow, input)
+          ? boundedCatalogueWithLibraryMetadata(
+              privateSeriesRow,
+              input,
+              "sonarr",
+              includeLibraryMetadata,
+            )
           : (readDemoSeriesResult({ series: input })?.series ?? null);
       return {
         state: "series" as const,
@@ -2078,7 +2106,12 @@ function createVerifiedCatalogueRead(
         return sizeLimit;
       const rows =
         contract === "private-web"
-          ? readBoundedCatalogue(privateMovieRow, input)
+          ? boundedCatalogueWithLibraryMetadata(
+              privateMovieRow,
+              input,
+              "radarr",
+              includeLibraryMetadata,
+            )
           : (readDemoMoviesResult({ movies: input })?.movies ?? null);
       return {
         state: "movies" as const,
@@ -2122,8 +2155,15 @@ export function createVerifiedArrFixtureCatalogue(
   };
 }
 
-export function createVerifiedPrivateWebCatalogue(options: Options) {
-  return createVerifiedCatalogueRead(options, "private-web");
+export function createVerifiedPrivateWebCatalogue(
+  options: Options,
+  includeLibraryMetadata = false,
+) {
+  return createVerifiedCatalogueRead(
+    options,
+    "private-web",
+    includeLibraryMetadata,
+  );
 }
 
 /** Side-effect-free identity reading for the isolated addition preview. */

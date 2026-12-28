@@ -1593,6 +1593,109 @@ test("confirms one exact Radarr film and recovers only its approved command", as
   }
 });
 
+test("fresh MCP catalogue pages share two permits, bound queued reads and revalidate before source access", async () => {
+  const f = fixture();
+  const resource = new URL("http://127.0.0.1:8081/mcp");
+  const actors = ["admin-a", "admin-b", "admin-c", "admin-d", "admin-e"].map(
+    (accountId, index) => ({
+      token: `fictitious-token-${index}`,
+      clientId: `fixture-client-${index}`,
+      scopes: ["library:read"],
+      expiresAt: Math.floor(Date.now() / 1000) + 60,
+      resource,
+      extra: { accountId, consentId: `fixture-grant-${index}` },
+    }),
+  );
+  let resume!: () => void;
+  const pause = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  let entered = 0;
+  const connect = vi.fn(async () => {
+    entered++;
+    if (entered <= 2) await pause;
+    return f.connect();
+  });
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    { ...f.options, connect },
+    [draftId],
+    async ({ token }) => actors.find((actor) => actor.token === token) ?? null,
+  );
+  for (const actor of actors)
+    expect(
+      await catalogue.consent.activate({
+        id: actor.extra.consentId,
+        clientId: actor.clientId,
+        accountId: actor.extra.accountId,
+        sources: [draftId],
+        stillSignedIn: async () => true,
+      }),
+    ).toBe(true);
+  const [a, b, c, d, e] = actors;
+  if (!a || !b || !c || !d || !e) throw Error("Missing synthetic actor");
+  const query = { source: draftId };
+  const pending = [
+    catalogue.readPage(a, query, f.permission.signal),
+    catalogue.readPage(b, query, f.permission.signal),
+  ];
+  const aborted = new AbortController();
+  let queued: ReturnType<typeof catalogue.readPage>[];
+  try {
+    await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(2));
+    // Same actor and another costly private-read tool cannot acquire a permit.
+    expect(await catalogue.readPage(a, query, f.permission.signal)).toBeNull();
+    expect(
+      await catalogue.readPage.readQueue(c, query, f.permission.signal),
+    ).toBeNull();
+    queued = [
+      catalogue.readPage(c, query, f.permission.signal),
+      catalogue.readPage(d, query, aborted.signal),
+      catalogue.readPage(e, query, f.permission.signal),
+    ];
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(connect).toHaveBeenCalledTimes(2);
+    // Queued actors can be revoked or disconnected without any upstream read.
+    expect(
+      catalogue.consent.revokeSource(
+        c.extra.accountId,
+        c.extra.consentId,
+        draftId,
+      ),
+    ).toBe(true);
+    aborted.abort();
+    expect(await queued[1]).toBeNull();
+    expect(connect).toHaveBeenCalledTimes(2);
+  } finally {
+    resume();
+  }
+  for (const response of await Promise.all(pending))
+    expect(response).toMatchObject({
+      state: "observed",
+      kind: "sonarr",
+      totalMatches: 1,
+    });
+  expect(await queued[0]).toBeNull();
+  expect(await queued[2]).toMatchObject({
+    state: "observed",
+    kind: "sonarr",
+    totalMatches: 1,
+  });
+  // Exactly three successful fresh observations: each reads status + series.
+  expect(connect).toHaveBeenCalledTimes(6);
+  const before = connect.mock.calls.length;
+  expect(await catalogue.readPage(c, query, f.permission.signal)).toBeNull();
+  expect(await catalogue.readPage(a, query, aborted.signal)).toBeNull();
+  expect(connect).toHaveBeenCalledTimes(before);
+  // Transport errors also release the permit for a later valid fresh read.
+  connect.mockRejectedValueOnce(new Error("synthetic peer offline"));
+  expect(await catalogue.readPage(a, query, f.permission.signal)).toMatchObject(
+    { state: "unavailable" },
+  );
+  expect(await catalogue.readPage(a, query, f.permission.signal)).toMatchObject(
+    { state: "observed" },
+  );
+});
+
 test("the administrator catalogue requires independent consent and the approved draft revision", async () => {
   const f = fixture();
   const resource = new URL("http://127.0.0.1:8081/mcp");
@@ -1781,6 +1884,224 @@ test("rejects unapproved, invalid, signed-out and non-Sonarr calendar reads with
   ).toEqual({ state: "not-sonarr" });
   expect(r.connect).not.toHaveBeenCalled();
   expect(r.readKey).not.toHaveBeenCalled();
+});
+
+test("explicit Sonarr calendar and quality metadata reuse is scoped, fresh by default and invalidated together", async () => {
+  const {
+    beginPrivateCatalogueMutation,
+    invalidatePrivateCatalogueObservations,
+  } = await import("./private-catalogue-observation-cache.js");
+  invalidatePrivateCatalogueObservations();
+  const f = fixture();
+  f.profiles.rows = [
+    {
+      id: 7,
+      name: "Synthetic quality",
+      upgradeAllowed: true,
+      cutoff: 1,
+      items: [{ quality: { id: 1, name: "HD" }, allowed: true, items: [] }],
+    },
+  ];
+  f.calendar.rows = [
+    {
+      seriesId: 8,
+      seasonNumber: 1,
+      episodeNumber: 2,
+      title: "Synthetic episode",
+      airDateUtc: "2027-01-02T18:00:00Z",
+      monitored: true,
+      hasFile: false,
+      series: { id: 8, title: "Synthetic series", monitored: true },
+    },
+  ];
+  const auth = {
+    token: "synthetic-meta-a",
+    clientId: "metadata-sdk-a",
+    scopes: ["library:read"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    resource: new URL("http://127.0.0.1:8081/mcp"),
+    extra: { accountId: "metadata-a", consentId: "meta-grant-a" },
+  };
+  const other = {
+    ...auth,
+    token: "synthetic-meta-b",
+    clientId: "metadata-sdk-b",
+    extra: { accountId: "metadata-b", consentId: "meta-grant-b" },
+  };
+  let alive = true;
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    f.options,
+    [draftId],
+    async ({ token }) =>
+      alive
+        ? token === auth.token
+          ? auth
+          : token === other.token
+            ? other
+            : null
+        : null,
+  );
+  const quality = catalogue.readPage.readQualityProfiles,
+    calendar = catalogue.readPage.readSonarrCalendar,
+    signal = f.permission.signal;
+  const q = { source: draftId, reuseObservation: true },
+    c = {
+      source: draftId,
+      window: { from: "2027-01-02", to: "2027-01-02" },
+      reuseObservation: true,
+    };
+  const before = () => f.paths.length;
+  try {
+    expect(await quality(auth, q, signal)).toBeNull();
+    expect(await calendar(auth, c, signal)).toBeNull();
+    expect(before()).toBe(0);
+    for (const a of [auth, other])
+      expect(
+        await catalogue.consent.activate({
+          id: a.extra.consentId,
+          accountId: a.extra.accountId,
+          clientId: a.clientId,
+          sources: [draftId],
+          stillSignedIn: async () => alive,
+        }),
+      ).toBe(true);
+    const first = await quality(auth, q, signal);
+    expect(first).toMatchObject({
+      state: "observed",
+      profiles: [{ id: 7, name: "Synthetic quality" }],
+      selected: { state: "not-requested" },
+      observation: { reuse: "fresh", warning: "not-current-state-proof" },
+    });
+    const afterQuality = before();
+    expect(afterQuality).toBeGreaterThan(0);
+    expect(await quality(auth, q, signal)).toMatchObject({
+      state: "observed",
+      observation: { reuse: "cached" },
+    });
+    expect(before()).toBe(afterQuality);
+    expect(await quality(auth, { ...q, profileId: 7 }, signal)).toMatchObject({
+      state: "observed",
+      selected: { state: "observed", profile: { id: 7 } },
+      observation: { reuse: "fresh" },
+    });
+    const afterDetail = before();
+    expect(await quality(auth, { ...q, profileId: 7 }, signal)).toMatchObject({
+      state: "observed",
+      observation: { reuse: "cached" },
+    });
+    expect(before()).toBe(afterDetail);
+    expect(
+      await quality(
+        auth,
+        {
+          ...q,
+          target: {
+            kind: "episode",
+            seriesId: 8,
+            seasonNumber: 1,
+            episodeNumber: 2,
+          },
+        },
+        signal,
+      ),
+    ).toBeNull();
+    expect(before()).toBe(afterDetail);
+    expect(await quality(auth, { ...q, profileId: 999 }, signal)).toMatchObject(
+      {
+        state: "observed",
+        selected: { state: "not-observed" },
+        observation: { reuse: "fresh" },
+      },
+    );
+    const afterMissing = before();
+    expect(await quality(auth, { ...q, profileId: 999 }, signal)).toMatchObject(
+      { state: "observed", observation: { reuse: "fresh" } },
+    );
+    expect(before()).toBeGreaterThan(afterMissing);
+    const afterQualityScope = before();
+    expect(await quality(other, q, signal)).toMatchObject({
+      state: "observed",
+      observation: { reuse: "fresh" },
+    });
+    expect(before()).toBeGreaterThan(afterQualityScope);
+    const cal = await calendar(auth, c, signal);
+    expect(cal).toMatchObject({
+      state: "observed",
+      totalMatches: 1,
+      rows: [{ episodeNumber: 2 }],
+      observation: { reuse: "fresh" },
+    });
+    const afterCalendar = before();
+    expect(await calendar(auth, c, signal)).toMatchObject({
+      state: "observed",
+      observation: { reuse: "cached" },
+    });
+    expect(before()).toBe(afterCalendar);
+    expect(await calendar(auth, { ...c, page: 2 }, signal)).toMatchObject({
+      state: "observed",
+      page: 2,
+      rows: [],
+      observation: { reuse: "fresh" },
+    });
+    expect(before()).toBeGreaterThan(afterCalendar);
+    const afterWindow = before();
+    expect(await calendar(other, c, signal)).toMatchObject({
+      state: "observed",
+      observation: { reuse: "fresh" },
+    });
+    expect(before()).toBeGreaterThan(afterWindow);
+    f.calendar.rows = [];
+    const fresh = await calendar(
+      auth,
+      { source: draftId, window: c.window },
+      signal,
+    );
+    expect(fresh).toMatchObject({ state: "observed", rows: [] });
+    expect(fresh).not.toHaveProperty("observation");
+    const retained = await calendar(auth, c, signal);
+    expect(retained).toMatchObject({
+      state: "observed",
+      rows: [{ episodeNumber: 2 }],
+      observation: { reuse: "cached", warning: "not-current-state-proof" },
+    });
+    const finish = beginPrivateCatalogueMutation();
+    const prior = before();
+    try {
+      expect(await quality(auth, q, signal)).toBeNull();
+      expect(await calendar(auth, c, signal)).toBeNull();
+      expect(before()).toBe(prior);
+    } finally {
+      finish();
+    }
+    expect(await quality(auth, q, signal)).toMatchObject({
+      state: "observed",
+      observation: { reuse: "fresh" },
+    });
+    expect(await calendar(auth, c, signal)).toMatchObject({
+      state: "observed",
+      rows: [],
+      observation: { reuse: "fresh" },
+    });
+    expect(before()).toBeGreaterThan(prior);
+    const current = before();
+    expect(
+      catalogue.consent.revokeSource(
+        auth.extra.accountId,
+        auth.extra.consentId,
+        draftId,
+      ),
+    ).toBe(true);
+    expect(await quality(auth, q, signal)).toBeNull();
+    expect(await calendar(auth, c, signal)).toBeNull();
+    expect(before()).toBe(current);
+    f.mutate();
+    expect(await calendar(other, c, signal)).toBeNull();
+    expect(await quality(other, q, signal)).toBeNull();
+    expect(before()).toBe(current);
+    alive = false;
+  } finally {
+    catalogue.consent.close();
+  }
 });
 
 test("the MCP Sonarr calendar pages only the explicitly consented source and does not retain rows", async () => {
@@ -2436,6 +2757,197 @@ test("work view groups two consented Radarr copies but drops a changed observati
       ],
     });
   } finally {
+    catalogue.consent.close();
+  }
+});
+
+test("explicit private catalogue observation reuse is exact, revocable and invalidated by native mutations", async () => {
+  const {
+    beginPrivateCatalogueMutation,
+    invalidatePrivateCatalogueObservations,
+  } = await import("./private-catalogue-observation-cache.js");
+  invalidatePrivateCatalogueObservations();
+  const f = fixture("radarr");
+  let active = true,
+    movieRequests = 0,
+    title = "First synthetic film",
+    pause = false;
+  let resume!: () => void, entered!: () => void;
+  const holding = new Promise<void>((r) => {
+    resume = r;
+  });
+  const started = new Promise<void>((r) => {
+    entered = r;
+  });
+  const auth = {
+    token: "unique-fixture-cache",
+    clientId: "cache-client",
+    scopes: ["library:read"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    resource: new URL("http://127.0.0.1:8081/mcp"),
+    extra: { accountId: "cache-admin", consentId: "cache-grant" },
+  };
+  const second = {
+    ...auth,
+    token: "second-cache-token",
+    clientId: "second-cache-client",
+    extra: { accountId: "second-cache-admin", consentId: "second-cache-grant" },
+  };
+  const connect: import("./verified-arr-status.js").VerifiedArrConnect =
+    async () => ({
+      ...(await f.connect()),
+      async exchangeMovieStream(request, signal, receive) {
+        expect(request.path).toBe("/private/api/v3/movie");
+        movieRequests++;
+        if (pause) {
+          entered();
+          await holding;
+        }
+        signal.throwIfAborted();
+        return receive(
+          (async function* () {
+            yield Buffer.from(
+              JSON.stringify([
+                {
+                  id: 1,
+                  title,
+                  year: 2026,
+                  tmdbId: 420,
+                  monitored: true,
+                  hasFile: true,
+                },
+              ]),
+            );
+          })(),
+          "application/json",
+        );
+      },
+    });
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    { ...f.options, connect },
+    [draftId],
+    async ({ token }) =>
+      active
+        ? token === auth.token
+          ? auth
+          : token === second.token
+            ? second
+            : null
+        : null,
+    true,
+  );
+  const signal = f.permission.signal,
+    query = { source: draftId, extendedRadarr: true, reuseObservation: true };
+  const read = catalogue.readPage;
+  try {
+    expect(await read(auth, query, signal)).toBeNull();
+    expect(movieRequests).toBe(0);
+    for (const a of [auth, second])
+      expect(
+        await catalogue.consent.activate({
+          id: a.extra.consentId,
+          accountId: a.extra.accountId,
+          clientId: a.clientId,
+          sources: [draftId],
+          stillSignedIn: async () => active,
+        }),
+      ).toBe(true);
+    const first = await read(auth, query, signal);
+    expect(first).toMatchObject({
+      state: "observed",
+      rows: [{ title }],
+      observation: { reuse: "fresh", warning: "not-current-state-proof" },
+    });
+    expect(movieRequests).toBe(1);
+    const { privateSingleCataloguePageOutput } =
+      await import("./local-mcp-private-catalogue-page.js");
+    const parsedFirst = privateSingleCataloguePageOutput.parse(first);
+    if (parsedFirst.state !== "observed" || !parsedFirst.observation)
+      throw Error("Missing observation metadata");
+    const hit = await read(auth, query, signal);
+    expect(hit).toMatchObject({
+      state: "observed",
+      rows: [{ title }],
+      observation: {
+        reuse: "cached",
+        observedAt: parsedFirst.observation.observedAt,
+      },
+    });
+    expect(movieRequests).toBe(1);
+    title = "New synthetic film";
+    expect(
+      await read(auth, { source: draftId, extendedRadarr: true }, signal),
+    ).toMatchObject({ state: "observed", rows: [{ title }] });
+    expect(movieRequests).toBe(2); // default always fresh
+    expect(await read(second, query, signal)).toMatchObject({
+      state: "observed",
+      rows: [{ title }],
+      observation: { reuse: "fresh" },
+    });
+    expect(movieRequests).toBe(3); // no cross actor/grant reuse
+    expect(await read(auth, { ...query, year: 2026 }, signal)).toMatchObject({
+      state: "observed",
+      rows: [{ title }],
+      observation: { reuse: "fresh" },
+    });
+    expect(movieRequests).toBe(4); // no cross query reuse
+    const finish = beginPrivateCatalogueMutation();
+    try {
+      expect(await read(auth, query, signal)).toBeNull();
+      expect(movieRequests).toBe(4);
+    } finally {
+      finish();
+    }
+    expect(await read(auth, query, signal)).toMatchObject({
+      state: "observed",
+      rows: [{ title }],
+      observation: { reuse: "fresh" },
+    });
+    expect(movieRequests).toBe(5);
+    invalidatePrivateCatalogueObservations();
+    pause = true;
+    const pending = read(auth, query, signal);
+    await started;
+    const joined = read(auth, query, signal);
+    await new Promise<void>((r) => setTimeout(r, 0));
+    expect(movieRequests).toBe(6);
+    resume();
+    expect(await pending).toMatchObject({
+      state: "observed",
+      observation: { reuse: "fresh" },
+    });
+    expect(await joined).toMatchObject({
+      state: "observed",
+      observation: { reuse: "coalesced" },
+    });
+    expect(movieRequests).toBe(6);
+    expect(
+      catalogue.consent.revokeSource(
+        auth.extra.accountId,
+        auth.extra.consentId,
+        draftId,
+      ),
+    ).toBe(true);
+    expect(await read(auth, query, signal)).toBeNull();
+    expect(movieRequests).toBe(6);
+    pause = false;
+    expect(await read(second, query, signal)).toMatchObject({
+      state: "observed",
+      observation: { reuse: "fresh" },
+    });
+    expect(await read(second, query, signal)).toMatchObject({
+      state: "observed",
+      observation: { reuse: "cached" },
+    });
+    expect(movieRequests).toBe(7);
+    f.mutate(); // Exact approved revision changed, so the existing grant cannot read its cached page.
+    expect(await read(second, query, signal)).toBeNull();
+    expect(movieRequests).toBe(7);
+    active = false;
+    expect(await read(second, query, signal)).toBeNull();
+    expect(movieRequests).toBe(7);
+  } finally {
+    resume();
     catalogue.consent.close();
   }
 });

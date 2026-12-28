@@ -1,0 +1,7 @@
+# Combinable local catalogue search
+
+LIB-002/LIB-009: Web advanced search and MCP search_library, list_library_movies, list_library_series, export_library read a fresh bounded catalogue from one or two active approved sources. Filters combine title, inclusive year and native registration dates (UTC calendar days), all chosen genres, reported minimum rating, monitoring/file state, declared resolution/bytes and declared Sonarr series status. A known mismatch excludes a copy even if another field is unknown. Unavailable source, wrong media kind and unknown filter coverage are distinguishable. Metadata providers are explicit; no external search, physical file inspection or duplicate deletion is performed.
+
+Results are source-local observed copies, sorted server-side before pagination (title, year, added, declared size; missing sort values last, deterministic source/native ID ties). Default 20, maximum 100. A short-lived opaque cursor stores only the bounded position, actor and exact query; it never grants permissions or pins the catalogue. Every page is a new bounded authorized observation, so changes between pages may shift results. If a cursor expires or capacity is exhausted, restart the search. No catalogue rows are retained by the cursor. Web exports the currently requested page as fresh JSON; no CSV or formula evaluation.
+
+This covers a subset of LIB-002: director/cast, runtime, codec, language, HDR, tags, target quality and detailed episode-level criteria remain separate. Search never invents missing metadata or reads native paths.

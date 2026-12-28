@@ -1,4 +1,8 @@
 import {
+  createTransferIncidentFingerprints,
+  type TransferIncidentFingerprints,
+} from "../application/private-transfer-incident-fingerprints.js";
+import {
   createReleaseEvidenceFingerprints,
   type ReleaseEvidenceFingerprints,
 } from "../application/private-release-evidence-fingerprint.js";
@@ -130,6 +134,7 @@ export async function loadExternalSecretEnvelope(
 ): Promise<
   ReturnType<typeof createSecretEnvelope> & {
     releaseEvidenceFingerprints: ReleaseEvidenceFingerprints;
+    transferIncidentFingerprints: TransferIncidentFingerprints;
   }
 > {
   const value = env[valueName] || undefined;
@@ -171,8 +176,15 @@ export async function loadExternalSecretEnvelope(
       writable: false,
       configurable: false,
     });
+    Object.defineProperty(vault, "transferIncidentFingerprints", {
+      value: createTransferIncidentFingerprints(key),
+      enumerable: false,
+      writable: false,
+      configurable: false,
+    });
     return Object.freeze(vault) as ReturnType<typeof createSecretEnvelope> & {
       releaseEvidenceFingerprints: ReleaseEvidenceFingerprints;
+      transferIncidentFingerprints: TransferIncidentFingerprints;
     };
   } finally {
     key.fill(0);

@@ -361,7 +361,7 @@ export function completedNotificationWindow(
   };
 }
 type Current = NonNullable<ReturnType<typeof approved>>;
-function selector(r: DeliveryRouteBinding, c: Current) {
+function selector(db: DatabaseSync, r: DeliveryRouteBinding, c: Current) {
   const fallback = c.role === "administrator" ? "individual" : "none";
   if (r.source === null)
     return {
@@ -369,10 +369,14 @@ function selector(r: DeliveryRouteBinding, c: Current) {
       where: "e.instance_id IS NULL AND e.category='system'",
       params: [] as (string | null)[],
     };
+  const download = !!db
+    .prepare(
+      "SELECT 1 FROM sqlite_schema WHERE name='arr_download_notification_preferences' AND type='table'",
+    )
+    .get();
   return {
     join: "LEFT JOIN arr_notification_preferences p ON p.user_id=? AND p.instance_id=e.instance_id AND p.category=e.category",
-    where:
-      "e.instance_id=? AND e.activation_id=? AND ((e.category IN ('health','version') AND coalesce(p.mode,?)=?) OR (e.category='calendar' AND EXISTS(SELECT 1 FROM arr_calendar_notification_preferences cp WHERE cp.user_id=? AND cp.instance_id=e.instance_id AND cp.code=e.code AND cp.channel=? AND cp.mode=? AND e.observed_at_ms>=cp.updated_at_ms) AND EXISTS(SELECT 1 FROM arr_calendar_notification_details cd WHERE cd.event_id=e.id)))",
+    where: `e.instance_id=? AND e.activation_id=? AND ((e.category IN ('health','version') AND coalesce(p.mode,?)=?) OR (e.category='calendar' AND EXISTS(SELECT 1 FROM arr_calendar_notification_preferences cp WHERE cp.user_id=? AND cp.instance_id=e.instance_id AND cp.code=e.code AND cp.channel=? AND cp.mode=? AND e.observed_at_ms>=cp.updated_at_ms) AND EXISTS(SELECT 1 FROM arr_calendar_notification_details cd WHERE cd.event_id=e.id)) ${download ? "OR (e.category='download' AND EXISTS(SELECT 1 FROM arr_download_notification_preferences dp WHERE dp.user_id=? AND dp.instance_id=e.instance_id AND dp.channel=? AND dp.mode=? AND e.observed_at_ms>dp.updated_at_ms))" : ""})`,
     params: [
       r.actorId,
       r.source,
@@ -382,6 +386,7 @@ function selector(r: DeliveryRouteBinding, c: Current) {
       r.actorId,
       r.channel,
       r.mode,
+      ...(download ? [r.actorId, r.channel, r.mode] : []),
     ],
   };
 }
@@ -393,7 +398,7 @@ function eligibleItems(
   to: number,
   individual: boolean,
 ) {
-  const s = selector(r, c);
+  const s = selector(db, r, c);
   return db
     .prepare(
       `SELECT e.id FROM arr_notification_events e ${s.join} WHERE ${s.where}
@@ -592,7 +597,7 @@ function payload(
       truncated: false,
     };
   }
-  const s = selector(r, c);
+  const s = selector(db, r, c);
   const items = db
     .prepare(
       `SELECT e.category,e.code,e.transition,e.severity,e.observed_at_ms,e.candidate_version FROM arr_notification_events e

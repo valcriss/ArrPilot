@@ -283,6 +283,83 @@ export async function acquireStartupDatabase(databasePath) {
           })
           .catch(() => null);
       },
+      runDashboardLayout: (actor, action, input, sessionDigest) =>
+        scope
+          .run(async () => {
+            const { runDashboardLayoutUnderLease } =
+              await import("./dashboard-layout.js");
+            return runDashboardLayoutUnderLease(
+              lease.database,
+              actor,
+              action,
+              input,
+              sessionDigest,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
+      runLibraryWatchStatus: (
+        actor,
+        action,
+        input,
+        sessionDigest,
+        authorizeOAuthWrite,
+      ) =>
+        scope
+          .run(async () => {
+            const { runLibraryWatchStatusUnderLease } =
+              await import("./library-watch-status.js");
+            return runLibraryWatchStatusUnderLease(
+              lease.database,
+              actor,
+              action,
+              input,
+              sessionDigest,
+              authorizeOAuthWrite,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
+      runLibraryPersonalList: (
+        actor,
+        action,
+        input,
+        sessionDigest,
+        authorizeOAuthWrite,
+      ) =>
+        scope
+          .run(async () => {
+            const { runLibraryPersonalListUnderLease } =
+              await import("./library-personal-list.js");
+            return runLibraryPersonalListUnderLease(
+              lease.database,
+              actor,
+              action,
+              input,
+              sessionDigest,
+              authorizeOAuthWrite,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
+      runLibraryTastePreference: (
+        actor,
+        action,
+        input,
+        sessionDigest,
+        authorizeOAuthWrite,
+      ) =>
+        scope
+          .run(async () => {
+            const { runLibraryTastePreferenceUnderLease } =
+              await import("./library-taste-preference.js");
+            return runLibraryTastePreferenceUnderLease(
+              lease.database,
+              actor,
+              action,
+              input,
+              sessionDigest,
+              authorizeOAuthWrite,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
       runPersonalMediaPreference: (
         actor,
         action,
@@ -1335,6 +1412,27 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => false),
+      setDownloadNotificationPreference: (
+        actor,
+        source,
+        channel,
+        mode,
+        digest,
+      ) =>
+        scope
+          .run(async () => {
+            const { setDownloadNotificationPreferenceUnderLease } =
+              await import("./local-notifications.js");
+            return setDownloadNotificationPreferenceUnderLease(
+              lease.database,
+              actor,
+              source,
+              channel,
+              mode,
+              digest,
+            );
+          })
+          .catch(() => false),
       setCalendarNotificationPreference: (
         actor,
         source,
@@ -1370,6 +1468,18 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      recordScheduledDiagnostic: (binding, cycleStartedAt) =>
+        scope
+          .run(async () => {
+            const { recordScheduledDiagnosticUnderLease } =
+              await import("./arr-scheduled-diagnostics.js");
+            return recordScheduledDiagnosticUnderLease(
+              lease.database,
+              binding,
+              cycleStartedAt,
+            );
+          })
+          .catch(() => null),
       maintainHealthRollups: () =>
         scope
           .run(async () => {
@@ -1392,7 +1502,49 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
-      recordDownloadObservation: (binding, sample, tracking) =>
+      libraryDailyObservationDue: (binding) =>
+        scope
+          .run(async () => {
+            const { libraryDailyObservationDueUnderLease } =
+              await import("./arr-library-daily-observation.js");
+            return libraryDailyObservationDueUnderLease(
+              lease.database,
+              binding,
+            );
+          })
+          .catch(() => false),
+      recordLibraryDailyObservation: (binding, sample) =>
+        scope
+          .run(async () => {
+            const { recordLibraryDailyObservationUnderLease } =
+              await import("./arr-library-daily-observation.js");
+            return recordLibraryDailyObservationUnderLease(
+              lease.database,
+              binding,
+              sample,
+            );
+          })
+          .catch(() => "denied"),
+      readLibraryDailyGrowth: (actor, source, months, page) =>
+        scope
+          .run(async () => {
+            const { readLibraryDailyGrowthUnderLease } =
+              await import("./arr-library-daily-observation.js");
+            return readLibraryDailyGrowthUnderLease(
+              lease.database,
+              actor,
+              source,
+              months,
+              page,
+            );
+          })
+          .catch(() => null),
+      recordDownloadObservation: (
+        binding,
+        sample,
+        tracking,
+        transferTracking,
+      ) =>
         scope
           .run(async () => {
             const { recordDownloadObservationUnderLease } =
@@ -1402,6 +1554,7 @@ export async function acquireStartupDatabase(databasePath) {
               binding,
               sample,
               tracking,
+              transferTracking,
             );
           })
           .catch(() => "denied"),
@@ -1418,7 +1571,7 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
-      readSourceIncidents: (actor, source, days) =>
+      readSourceIncidents: (actor, source, days, filter) =>
         scope
           .run(async () => {
             const { readSourceIncidentsUnderLease } =
@@ -1428,6 +1581,7 @@ export async function acquireStartupDatabase(databasePath) {
               actor,
               source,
               days,
+              filter,
             );
           })
           .catch(() => null),

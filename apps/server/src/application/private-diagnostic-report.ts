@@ -47,6 +47,78 @@ const incidents = z.strictObject({
   groups: privateSourceIncidentsOutput.shape.groups,
   detailTruncated: z.boolean(),
 });
+const ratio = z.number().min(0).max(1);
+const scheduledRow = z
+  .strictObject({
+    period: z.enum(["hour", "day"]),
+    slotStartMs: time,
+    capturedAtMs: time,
+    healthState: z.enum([
+      "operational",
+      "degraded",
+      "unavailable",
+      "auth-rejected",
+      "incompatible",
+      "maintenance",
+      "unknown",
+    ]),
+    healthObservedAtMs: time,
+    downloadState: z.enum([
+      "observed",
+      "partial",
+      "unavailable",
+      "maintenance",
+      "unknown",
+    ]),
+    downloadObservedAtMs: time.nullable(),
+    openIncidents: count,
+    coverage: z
+      .strictObject({
+        healthRatio: ratio,
+        availableRatio: ratio.nullable(),
+        downloadSlots: count.max(1440),
+        queueCompleteSlots: count.max(1440),
+        historyCompleteSlots: count.max(1440),
+        incidentEpisodes: count,
+      })
+      .nullable(),
+  })
+  .refine((r) => {
+    const span = r.period === "hour" ? 3600000 : 86400000;
+    return (
+      r.slotStartMs % span === 0 &&
+      r.capturedAtMs >= r.slotStartMs &&
+      r.capturedAtMs < r.slotStartMs + span &&
+      r.healthObservedAtMs >= r.slotStartMs &&
+      r.healthObservedAtMs <= r.capturedAtMs &&
+      r.capturedAtMs - r.healthObservedAtMs <= 60000 &&
+      (r.downloadState === "unknown") === (r.downloadObservedAtMs === null) &&
+      (r.downloadObservedAtMs === null ||
+        (r.downloadObservedAtMs <= r.capturedAtMs &&
+          r.capturedAtMs - r.downloadObservedAtMs <= 120000)) &&
+      (r.period === "hour"
+        ? r.coverage === null
+        : r.coverage !== null &&
+          r.coverage.queueCompleteSlots <= r.coverage.downloadSlots &&
+          r.coverage.historyCompleteSlots <= r.coverage.downloadSlots &&
+          r.openIncidents <= r.coverage.incidentEpisodes)
+    );
+  });
+const scheduled = z
+  .strictObject({
+    hour: z.array(scheduledRow).max(24),
+    day: z.array(scheduledRow).max(7),
+    basis: z.literal("captured-utc-slots-no-backfill"),
+  })
+  .refine((s) =>
+    (["hour", "day"] as const).every((p) =>
+      s[p].every(
+        (r, i) =>
+          r.period === p &&
+          (i === 0 || r.slotStartMs < s[p][i - 1]!.slotStartMs),
+      ),
+    ),
+  );
 export const privateDiagnosticReportOutput = z
   .strictObject({
     source: privateDiagnosticReportInput.shape.source,
@@ -57,6 +129,7 @@ export const privateDiagnosticReportOutput = z
     health: privateHealthHistoryOutput.shape.statistics,
     downloads,
     incidents,
+    scheduled: scheduled.optional(),
     basis: z.literal("single-stored-snapshot-current-activation"),
     limitations: z.tuple([
       z.literal("coverage-is-observed-time-not-guaranteed-uptime"),
@@ -71,6 +144,10 @@ export const privateDiagnosticReportOutput = z
       i = v.incidents;
     const eligible = d.recordedSlots - d.maintenanceSlots;
     return (
+      (!v.scheduled ||
+        [...v.scheduled.hour, ...v.scheduled.day].every(
+          (r) => r.capturedAtMs <= v.observedAtMs,
+        )) &&
       v.current.source === v.source &&
       v.current.observedAtMs === v.observedAtMs &&
       h.toMs === v.observedAtMs &&
@@ -122,6 +199,7 @@ export function projectPrivateDiagnosticReport(
         current: evidence,
         period: evidence,
         incidents: privateSourceIncidentsOutput,
+        scheduled: scheduled.optional(),
       })
       .safeParse(raw);
   if (!q.success || !p.success || !time.safeParse(now).success) return null;
@@ -183,6 +261,7 @@ export function projectPrivateDiagnosticReport(
       groups: i.groups,
       detailTruncated: i.truncated,
     },
+    ...(p.data.scheduled ? { scheduled: p.data.scheduled } : {}),
     basis: "single-stored-snapshot-current-activation",
     limitations: [
       "coverage-is-observed-time-not-guaranteed-uptime",

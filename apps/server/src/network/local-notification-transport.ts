@@ -31,34 +31,55 @@ const unavailable = (retryable = true): DeliveryResult => ({
 });
 const cancelled: DeliveryResult = { outcome: "cancelled" };
 const unknown: DeliveryResult = { outcome: "unknown" };
-const item = z.strictObject({
-  category: z.enum(["health", "version", "system", "calendar"]),
-  code: z.enum([
-    "source-incident",
-    "native-health-warning",
-    "native-health-error",
-    "storage-warning",
-    "storage-critical",
-    "latency-warning",
-    "version-update",
-    "backup-failed",
-    "backup-overdue",
-    "backup-proof-missing",
-    "delivery-test",
-    "calendar-date-changed",
-    "episode-file-available",
-    "movie-file-available",
-    "digital-date-declared",
-    "finale-declared",
-  ]),
-  transition: z.enum(["opened", "closed", "interrupted", "available"]),
-  severity: z.enum(["info", "warning", "critical"]),
-  observedAtMs: z.int().positive(),
-  candidateVersion: z
-    .string()
-    .regex(/^(?:\d{1,5}\.){3}\d{1,5}$/u)
-    .nullable(),
-});
+const item = z
+  .strictObject({
+    category: z.enum(["health", "version", "system", "calendar", "download"]),
+    code: z.enum([
+      "source-incident",
+      "native-health-warning",
+      "native-health-error",
+      "storage-warning",
+      "storage-critical",
+      "latency-warning",
+      "download-queue-blocked",
+      "download-queue-failed",
+      "download-possible-stagnation",
+      "version-update",
+      "backup-failed",
+      "backup-overdue",
+      "backup-proof-missing",
+      "delivery-test",
+      "calendar-date-changed",
+      "episode-file-available",
+      "movie-file-available",
+      "digital-date-declared",
+      "finale-declared",
+    ]),
+    transition: z.enum([
+      "opened",
+      "closed",
+      "interrupted",
+      "available",
+      "condition-ended",
+    ]),
+    severity: z.enum(["info", "warning", "critical"]),
+    observedAtMs: z.int().positive(),
+    candidateVersion: z
+      .string()
+      .regex(/^(?:\d{1,5}\.){3}\d{1,5}$/u)
+      .nullable(),
+  })
+  .refine((i) =>
+    i.category === "download" ||
+    i.code.startsWith("download-") ||
+    i.transition === "condition-ended"
+      ? i.category === "download" &&
+        i.code.startsWith("download-") &&
+        i.candidateVersion === null &&
+        ["opened", "condition-ended", "interrupted"].includes(i.transition) &&
+        i.severity === (i.transition === "opened" ? "warning" : "info")
+      : true,
+  );
 const payloadSchema = z
   .strictObject({
     deliveryId: z.uuidv4(),

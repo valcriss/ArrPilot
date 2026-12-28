@@ -294,3 +294,128 @@ partial/maintenance queue and history slots, and retained alert episodes
 pre-installation history or continuous uptime. No transfer totals, native
 refresh or write. Separate scheduled reports and durable media/download
 incidents remain to qualify.
+
+## Incidents durables de téléchargement / Durable download condition episodes (DIA-006)
+
+Le centre d'incidents réunit les alertes de santé et les épisodes **agrégés
+par instance** issus de la file active complète et non filtrée : blocages,
+échecs signalés et stagnation possible. Un épisode reste ouvert pour le même
+code et la même activation ; les observations répétées mettent seulement à
+jour sa date et son dernier compte. Celui-ci est un nombre de lignes
+observées, non un total de transferts ni une identité de fichier.
+Les données manquantes, partielles, de maintenance et les états inconnus
+ne prouvent pas la disparition d'une condition. Une stagnation réinitialisée
+après une lacune reste ouverte tant que des téléchargements ou états
+indéterminés sont signalés. Une condition non observée sur une file complète
+n'est **pas une résolution technique** ; activation terminée et restauration
+interrompent explicitement les épisodes. Le centre Web permet l'acquittement
+après confirmation administrateur MFA et droits exacts (jamais une fermeture)
+et le MCP `list_source_incidents` les consulte en lecture seule. Pas de titres,
+chemins, identifiants natifs ni données d'acteur exposés. Rétention 366 jours
+pour les épisodes fermés. Notifications configurables distinctes à qualifier.
+
+The incident centre combines health alerts and source-level aggregate episodes
+from complete unfiltered active queue observations: blocks, reported failures
+and possible stagnation. Repeated observations of the same code and activation
+update the last observation/count, not the episode ID. Counts are observed
+queue rows, never unique transfers or file identity. Missing, partial,
+maintenance or unknown evidence cannot establish clearance. A reset of
+stagnation after a gap does not clear an open episode while downloads or
+unknown rows remain reported. Condition no longer observed is not technical
+resolution; deactivation and restore explicitly interrupt episodes. Web
+acknowledgement requires exact current administrative MFA and source access,
+with confirmation; MCP `list_source_incidents` is read-only. No raw titles,
+paths, native identities or actor data; closed episodes retained 366 days.
+Configurable separate notifications remain to qualify.
+
+## Notifications de conditions / Download condition notifications
+
+Une notification normalisée est créée une fois à l'ouverture et à la
+disparition **observée de la condition** (« condition-ended », sans preuve de
+succès technique), jamais à chaque échantillon ou acquittement. Les modes
+interne, SMTP et webhook sont indépendants, désactivés par défaut pour
+chaque utilisateur/source. Aucun événement antérieur ou au même instant que
+l'activation d'une préférence n'est repris ; les routes SMTP/webhook
+nécessitent en plus leur approbation existante et les contrôles d'accès
+avant envoi. Le changement de mode ou la restauration retire l'autorisation
+de diffuser les anciens événements. Les messages ne contiennent que
+catégorie/code/transition/gravité/date normalisés, aucun compte, source,
+titre, identifiant de transfert, volume ou chemin.
+
+One normalized event is created when a condition opens and when it is
+observed no longer present (“condition-ended”, not technical success),
+never each sample or acknowledgement. Internal, SMTP and webhook modes
+are independent and off by default for each user/source. No event at or
+before preference activation is backfilled; SMTP/webhook still require
+their approved route and delivery permission checks. Mode change/restore
+prevents delivery of previous events. Payload contains normalized category,
+code, transition, severity and timestamp only, no account, source, title,
+transfer ID, size or path.
+
+### Synthèses planifiées / Scheduled summaries (DIA-007)
+
+La collecte de santé périodique existante (si activée) capture au plus un
+rapport rapide par heure UTC et un rapport approfondi par jour UTC, uniquement
+après avoir enregistré une observation de l'activation autorisée. Aucun appel
+natif supplémentaire ni capture rétroactive : arrêt, doublon de créneau,
+révocation et absence de nouvelle observation ne donnent pas un rapport inventé.
+Le rapport approfondi contient des agrégats des 24 heures précédentes, pas une
+reconstruction historique complète. Le rapport Web et `get_diagnostic_report`
+exposent au plus les 24 derniers résumés horaires et 7 derniers quotidiens de
+l'activation actuelle, avec l'heure réelle de capture et les sources inconnues.
+Les résumés sont conservés au plus 90 jours (horaires) et 730 jours (quotidiens),
+avec plafond global et purge locale même si la collecte est désactivée.
+Aucun identifiant natif, titre, chemin ou destinataire n'est enregistré.
+La restauration conserve les mesures historiques de l'archive, sans les
+transformer en nouvelle observation ni envoyer une notification.
+
+The existing periodic health collector (when enabled) captures at most one
+quick summary per UTC hour and one deep summary per UTC day only after a new
+authorized activation observation. No extra native call or backfill is performed.
+The daily summary aggregates the preceding 24 hours of observed evidence.
+Web and MCP reports display up to 24 hourly and 7 daily actual captures; missing
+slots remain missing. Retention: 90/730 days, global bound, local maintenance
+even when collection is disabled. Historical archive data is not a new observation.
+
+### Filtres et export d’incidents / Incident filters and export
+
+Le centre Web et `list_source_incidents` acceptent des filtres exacts combinables
+`code`, `severity` et `status`, en plus de la période. Le comptage, les groupes
+et les 100 lignes récentes portent tous sur les épisodes filtrés avant limites.
+L’export JSON Web relit le rapport autorisé avec les filtres choisis et télécharge
+localement les champs normalisés, le total et l’indicateur de troncature ; il ne
+contient pas les acteurs, titres ou données natives. Aucun contact externe.
+
+Web and MCP filter the authorized activation before counting, grouping and the
+100-row cap. Web JSON export performs a fresh authorized read and includes the
+exact filters, total and truncation marker. It does not imply a complete
+export when the cap is reached.
+
+### Incidents par transfert masqué / Masked per-transfer conditions
+
+Quand le collecteur autorisé voit une première page complète non filtrée, les
+identités natives strictement vérifiables (film ou épisode exact + identifiant
+de téléchargement + date d'ajout et protocole) sont transformées par HMAC dédié
+à l'installation, la source et son activation. Seules les empreintes privées
+et l'état normalisé permettent de dédupliquer les épisodes blocage, échec et
+stagnation possible. Aucun identifiant natif, titre, chemin ou empreinte n'est
+exposé dans les rapports ou exports. Les observations partielles, identités
+ambiguës et arrêts n'inventent pas de résolution. La disparition dans une file
+complète avec toutes les identités établies ou la disparition observée de la
+condition clôt uniquement « condition non observée », pas un transfert réussi.
+La stagnation ne peut être écartée sur une simple rupture de continuité : il
+faut constater la progression exacte, le changement d'état ou l'absence vérifiée.
+Le filtre `scope: "transfer"` distingue ces épisodes des agrégats source
+(`scope: "source"`), notamment dans `list_source_incidents` et le Web. Les
+comptages d'épisodes ne représentent pas un nombre de téléchargements distincts.
+Réactivation, changement de portée/clé et restauration interrompent les épisodes
+ouverts; 366 jours de rétention des épisodes clos, cap local (64 ouverts par
+source et 200 000 au total), données non exhaustives. L'acquittement est local,
+MFA et grant exact, sans effet sur le transfert. Les notifications agrégées
+existantes restent seules envoyées, pas de duplication par transfert.
+
+Exact per-transfer condition identities are installation/activation-scoped
+HMACs; only masked episodes are exposed. A missing or ambiguous identity,
+partial page or gap cannot establish recovery. Scope filters separate source
+aggregate and transfer episodes, without claiming native completion or import.
+Closed episodes retain 366 days, with bounded open and global counts.

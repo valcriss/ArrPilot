@@ -101,6 +101,46 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
       "DATABASE_SCHEMA_LAYOUT",
     ],
     [
+      "missing dashboard layout table",
+      "DROP TABLE dashboard_layout_preferences",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing watch status table",
+      "DROP TABLE library_watch_status",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing watch series index",
+      "DROP INDEX library_watch_status_series_idx",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing personal list shares table",
+      "DROP TABLE library_personal_list_shares",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing personal list order index",
+      "DROP INDEX library_personal_list_items_order_idx",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing library taste preferences table",
+      "DROP TABLE library_taste_preferences",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing library daily observations table",
+      "DROP TABLE arr_library_daily_observations",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing library daily retention index",
+      "DROP INDEX arr_library_daily_retention_idx",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
       "missing download observations retention index",
       "DROP INDEX arr_download_observations_retention_idx",
       "DATABASE_SCHEMA_LAYOUT",

@@ -1,4 +1,44 @@
 import {
+  createPrivateLibrarySearch,
+  privateLibrarySearchInput,
+} from "./private-library-search.js";
+import {
+  createPrivateMediaVersions,
+  privateMediaVersionsInput,
+} from "./private-library-versions.js";
+import {
+  createPrivateRecentlyAdded,
+  privateRecentlyAddedInput,
+} from "./private-library-recent.js";
+import {
+  createPrivateDashboardLayout,
+  dashboardLayoutInput,
+} from "./private-dashboard-layout.js";
+import {
+  createPrivateLibraryOverview,
+  privateLibraryOverviewInput,
+} from "./private-library-overview.js";
+import { createPrivateLibraryWatch } from "./private-library-watch.js";
+import {
+  watchReadInput,
+  watchWriteInput,
+  watchSeriesInput,
+} from "./private-library-watch-projection.js";
+import {
+  createPrivateLibraryLists,
+  libraryListReadInput,
+  libraryListPresenceInput,
+  libraryListWriteInput,
+} from "./private-library-lists.js";
+import {
+  createPrivateLibraryTaste,
+  privateLibraryTasteWriteInput,
+  privateLibraryCandidatesInput,
+} from "./private-library-taste.js";
+import { matchesPrivateCatalogueStatistics } from "./private-library-statistics.js";
+import { projectPrivateCataloguePage } from "./local-mcp-private-catalogue-page.js";
+import { createPrivateLibraryGrowth } from "./private-library-growth.js";
+import {
   createPrivateDiagnosticReport,
   privateDiagnosticReportInput,
 } from "./private-diagnostic-report.js";
@@ -11,7 +51,10 @@ import {
   createPrivateSourceDiagnosticsGroup,
   privateSourceDiagnosticsGroupInput,
 } from "./private-source-diagnostics-group.js";
-import { createPrivateSourceIncidents } from "./private-source-incidents.js";
+import {
+  createPrivateSourceIncidents,
+  privateSourceIncidentFilter,
+} from "./private-source-incidents.js";
 import {
   privateMediaDiagnosticsInput,
   mediaDiagnosticsQuery,
@@ -355,6 +398,7 @@ export const targetedSearchExecuteInput = z
   })
   .refine((v) => v.draftId === v.query.source);
 export const activeArrInput = z.discriminatedUnion("action", [
+  ...dashboardLayoutInput.options,
   ...releaseGrabAccessInput.options,
   z
     .strictObject({
@@ -370,6 +414,65 @@ export const activeArrInput = z.discriminatedUnion("action", [
     proof: z.string().regex(/^\d{13}\.[0-9a-f]{64}$/u),
   }),
   z.strictObject({ action: z.literal("read"), draftId }),
+  z.strictObject({
+    action: z.literal("watch-read"),
+    draftId,
+    target: watchReadInput.shape.target,
+  }),
+  z.strictObject({
+    action: z.literal("watch-save"),
+    draftId,
+    target: watchWriteInput.shape.target,
+    status: watchWriteInput.shape.status,
+    expectedVersion: watchWriteInput.shape.expectedVersion,
+    confirmedByUser: z.literal(true),
+  }),
+  z.strictObject({
+    action: z.literal("watch-series"),
+    draftId,
+    canonicalId: watchSeriesInput.shape.canonicalId,
+    includeSpecials: watchSeriesInput.shape.includeSpecials,
+    page: watchSeriesInput.shape.page,
+  }),
+  z.strictObject({ action: z.literal("taste-read"), draftId }),
+  z.strictObject({
+    action: z.literal("lists-read"),
+    draftId,
+    operation: libraryListReadInput.shape.operation,
+  }),
+  z.strictObject({
+    action: z.literal("lists-presence"),
+    draftId,
+    listId: libraryListPresenceInput.shape.listId,
+    page: libraryListPresenceInput.shape.page,
+  }),
+  z.strictObject({
+    action: z.literal("lists-save"),
+    draftId,
+    operation: libraryListWriteInput.shape.operation,
+    confirmedByUser: z.literal(true),
+  }),
+  z.strictObject({
+    action: z.literal("taste-save"),
+    draftId,
+    expectedVersion: privateLibraryTasteWriteInput.shape.expectedVersion,
+    preference: privateLibraryTasteWriteInput.shape.preference,
+    confirmedByUser: z.literal(true),
+  }),
+  z.strictObject({
+    action: z.literal("taste-candidates"),
+    draftId,
+    fileState: privateLibraryCandidatesInput.shape.fileState,
+    page: privateLibraryCandidatesInput.shape.page,
+  }),
+
+  z.strictObject({ action: z.literal("library-statistics"), draftId }),
+  z.strictObject({
+    action: z.literal("library-recently-added"),
+    source: privateRecentlyAddedInput.shape.source,
+    days: privateRecentlyAddedInput.shape.days,
+    page: privateRecentlyAddedInput.shape.page,
+  }),
   z.strictObject({ action: z.literal("notification-delivery-list") }),
   z.strictObject({
     action: z.literal("notification-delivery-approve"),
@@ -408,11 +511,35 @@ export const activeArrInput = z.discriminatedUnion("action", [
     })
     .refine((v) => v.mode !== "inherit" || v.channel === "internal"),
 
+  z.strictObject({
+    action: z.literal("download-notification-preference"),
+    draftId,
+    channel: z.enum(["internal", "smtp", "webhook"]),
+    mode: z.enum(["individual", "daily", "weekly", "none"]),
+  }),
   z.strictObject({ action: z.literal("source-diagnostics"), draftId }),
   z.strictObject({
     action: z.literal("diagnostic-report"),
     draftId,
     days: privateDiagnosticReportInput.shape.days,
+  }),
+  z.strictObject({
+    action: z.literal("library-search"),
+    query: privateLibrarySearchInput,
+  }),
+  z.strictObject({
+    action: z.literal("library-media-versions"),
+    sources: privateMediaVersionsInput.shape.sources,
+    kind: privateMediaVersionsInput.shape.kind,
+    canonicalId: privateMediaVersionsInput.shape.canonicalId,
+    page: privateMediaVersionsInput.shape.page,
+  }),
+  z.strictObject({
+    action: z.literal("library-overview"),
+    sources: privateLibraryOverviewInput.shape.sources,
+    page: privateLibraryOverviewInput.shape.page,
+    filterKind: privateLibraryOverviewInput.shape.filterKind,
+    duplicatesOnly: privateLibraryOverviewInput.shape.duplicatesOnly,
   }),
   z.strictObject({
     action: z.literal("source-diagnostics-group"),
@@ -421,6 +548,7 @@ export const activeArrInput = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("source-incidents"),
     draftId,
+    filter: privateSourceIncidentFilter.optional(),
     days: z
       .union([z.literal(1), z.literal(7), z.literal(30), z.literal(365)])
       .default(30),
@@ -435,6 +563,12 @@ export const activeArrInput = z.discriminatedUnion("action", [
     action: z.literal("download-observations"),
     draftId,
     days: z.union([z.literal(1), z.literal(7)]).default(1),
+  }),
+  z.strictObject({
+    action: z.literal("library-growth"),
+    draftId,
+    months: z.literal([1, 3, 12, 24]).default(3),
+    page: z.int().min(1).max(37).default(1),
   }),
   z.strictObject({
     action: z.literal("health-history"),
@@ -806,6 +940,7 @@ export function createActiveArrConnections(
     ? createPrivateSystemHealth(store, options.systemHealthRuntime)
     : undefined;
   const downloadObservations = createPrivateDownloadObservations(store);
+  const libraryGrowth = createPrivateLibraryGrowth(store);
   const sourceDiagnostics = createPrivateSourceDiagnostics(store);
   const diagnosticReport = createPrivateDiagnosticReport(store);
   const sourceDiagnosticsGroup = createPrivateSourceDiagnosticsGroup(store);
@@ -904,6 +1039,35 @@ export function createActiveArrConnections(
     for (const [token, value] of proofs)
       if (value.id === id) proofs.delete(token);
   };
+  const dashboard = createPrivateDashboardLayout(store);
+  const recentlyAdded = createPrivateRecentlyAdded({
+    ...options,
+    store: activeArrBindingStore(options),
+  });
+  const librarySearch = createPrivateLibrarySearch({
+    ...options,
+    store: activeArrBindingStore(options),
+  });
+  const mediaVersions = createPrivateMediaVersions({
+    ...options,
+    store: activeArrBindingStore(options),
+  });
+  const overview = createPrivateLibraryOverview({
+    ...options,
+    store: activeArrBindingStore(options),
+  });
+  const watch = createPrivateLibraryWatch({
+    ...options,
+    store: activeArrBindingStore(options),
+  });
+  const lists = createPrivateLibraryLists({
+    ...options,
+    store: activeArrBindingStore(options),
+  });
+  const taste = createPrivateLibraryTaste({
+    ...options,
+    store: activeArrBindingStore(options),
+  });
   const preference = createPrivatePersonalMediaPreference({
     ...options,
     store: activeArrBindingStore(options),
@@ -1220,7 +1384,9 @@ export function createActiveArrConnections(
         );
         return out.success &&
           (out.data.state === "unavailable" ||
-            (out.data.kind === "radarr" && out.data.page === input.query.page))
+            (out.data.kind === "radarr" &&
+              out.data.page === input.query.page &&
+              matchesPrivateCatalogueStatistics(out.data, input.query)))
           ? { state: "review" as const, result: out.data }
           : denied;
       }
@@ -1390,7 +1556,8 @@ export function createActiveArrConnections(
     if (
       input.action === "notification-mark" ||
       input.action === "notification-preference" ||
-      input.action === "calendar-notification-preference"
+      input.action === "calendar-notification-preference" ||
+      input.action === "download-notification-preference"
     ) {
       const digest = readWebSessionDigest(sessionToken);
       if (!digest) return { state: "denied" } as const;
@@ -1414,13 +1581,21 @@ export function createActiveArrConnections(
                   input.mode,
                   digest,
                 )
-              : await store.setSourceNotificationPreference(
-                  actor,
-                  input.draftId,
-                  input.category,
-                  input.mode,
-                  digest,
-                );
+              : input.action === "download-notification-preference"
+                ? await store.setDownloadNotificationPreference(
+                    actor,
+                    input.draftId,
+                    input.channel,
+                    input.mode,
+                    digest,
+                  )
+                : await store.setSourceNotificationPreference(
+                    actor,
+                    input.draftId,
+                    input.category,
+                    input.mode,
+                    digest,
+                  );
         return changed &&
           !permission.signal.aborted &&
           (await permission.stillSignedIn())
@@ -1433,7 +1608,11 @@ export function createActiveArrConnections(
     if (input.action === "source-incidents") {
       const result = await sourceIncidents(
         actor,
-        { source: input.draftId, days: input.days },
+        {
+          source: input.draftId,
+          days: input.days,
+          ...(input.filter ? { filter: input.filter } : {}),
+        },
         permission,
       );
       return result
@@ -1471,6 +1650,65 @@ export function createActiveArrConnections(
         ? { state: "diagnostic-report" as const, result }
         : { state: "denied" as const };
     }
+    if (
+      input.action === "dashboard-layout-read" ||
+      input.action === "dashboard-layout-save" ||
+      input.action === "dashboard-layout-reset"
+    ) {
+      const result = await dashboard(actor, sessionToken, input, permission);
+      return result.state === "visible" ||
+        result.state === "saved" ||
+        result.state === "conflict" ||
+        result.state === "invalid"
+        ? { state: "dashboard-layout" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "library-recently-added") {
+      const result = await recentlyAdded(
+        actor,
+        { source: input.source, days: input.days, page: input.page },
+        permission,
+      );
+      return result
+        ? { state: "library-recently-added" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "library-search") {
+      const result = await librarySearch(actor, input.query, permission);
+      return result
+        ? { state: "library-search" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "library-media-versions") {
+      const result = await mediaVersions(
+        actor,
+        {
+          sources: input.sources,
+          kind: input.kind,
+          canonicalId: input.canonicalId,
+          page: input.page,
+        },
+        permission,
+      );
+      return result
+        ? { state: "library-media-versions" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "library-overview") {
+      const result = await overview(
+        actor,
+        {
+          sources: input.sources,
+          page: input.page,
+          filterKind: input.filterKind,
+          duplicatesOnly: input.duplicatesOnly,
+        },
+        permission,
+      );
+      return result
+        ? { state: "library-overview" as const, result }
+        : { state: "denied" as const };
+    }
     if (input.action === "source-diagnostics-group") {
       const result = await sourceDiagnosticsGroup(
         actor,
@@ -1499,6 +1737,134 @@ export function createActiveArrConnections(
       );
       return value
         ? { state: "download-observations" as const, result: value }
+        : { state: "denied" as const };
+    }
+    if (input.action === "library-growth") {
+      const value = await libraryGrowth(
+        actor,
+        { source: input.draftId, months: input.months, page: input.page },
+        permission,
+      );
+      return value
+        ? { state: "library-growth" as const, result: value }
+        : { state: "denied" as const };
+    }
+    if (input.action === "watch-read") {
+      const result = await watch.read(
+        actor,
+        { source: input.draftId, target: input.target },
+        permission,
+      );
+      return result.state === "visible"
+        ? { state: "watch-read" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "watch-save") {
+      const result = await watch.save(
+        actor,
+        {
+          source: input.draftId,
+          target: input.target,
+          status: input.status,
+          expectedVersion: input.expectedVersion,
+          confirmedByUser: input.confirmedByUser,
+        },
+        permission,
+        sessionToken,
+      );
+      return result.state === "saved" ||
+        result.state === "conflict" ||
+        result.state === "invalid"
+        ? { state: "watch-save" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "watch-series") {
+      const result = await watch.series(
+        actor,
+        {
+          source: input.draftId,
+          canonicalId: input.canonicalId,
+          includeSpecials: input.includeSpecials,
+          page: input.page,
+        },
+        permission,
+      );
+      return result
+        ? { state: "watch-series" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "lists-read") {
+      const result = await lists.read(
+        actor,
+        { source: input.draftId, operation: input.operation },
+        permission,
+      );
+      return result.state === "listed" || result.state === "visible"
+        ? { state: "lists-read" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "lists-presence") {
+      const result = await lists.presence(
+        actor,
+        { source: input.draftId, listId: input.listId, page: input.page },
+        permission,
+      );
+      return result
+        ? { state: "lists-presence" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "lists-save") {
+      const result = await lists.save(
+        actor,
+        {
+          source: input.draftId,
+          operation: input.operation,
+          confirmedByUser: input.confirmedByUser,
+        },
+        permission,
+        sessionToken,
+      );
+      return result.state === "saved" ||
+        result.state === "deleted" ||
+        result.state === "conflict" ||
+        result.state === "invalid"
+        ? { state: "lists-save" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "taste-read") {
+      const result = await taste.read(
+        actor,
+        { source: input.draftId },
+        permission,
+      );
+      return result.state === "visible"
+        ? { state: "taste-read" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "taste-save") {
+      const result = await taste.save(
+        actor,
+        {
+          source: input.draftId,
+          expectedVersion: input.expectedVersion,
+          preference: input.preference,
+          confirmedByUser: input.confirmedByUser,
+        },
+        permission,
+        sessionToken,
+      );
+      return result.state === "unavailable"
+        ? { state: "denied" as const }
+        : { state: "taste-save" as const, result };
+    }
+    if (input.action === "taste-candidates") {
+      const result = await taste.candidates(
+        actor,
+        { source: input.draftId, fileState: input.fileState, page: input.page },
+        permission,
+      );
+      return result
+        ? { state: "taste-candidates" as const, result }
         : { state: "denied" as const };
     }
     if (input.action === "health-history") {
@@ -2464,14 +2830,55 @@ export function createActiveArrConnections(
         : rows;
       if (!(await permission.stillSignedIn()) || permission.signal.aborted)
         return { state: "denied" } as const;
+      const layout =
+        typeof store.runDashboardLayout === "function"
+          ? await dashboard(
+              actor,
+              sessionToken,
+              { action: "dashboard-layout-read" },
+              permission,
+            )
+          : null;
+      if (!(await permission.stillSignedIn()) || permission.signal.aborted)
+        return { state: "denied" as const };
       return {
         state: "listed",
         items: visible,
         truncated: items.length > 100,
+        ...(layout?.state === "visible"
+          ? { dashboardLayout: layout.layout }
+          : {}),
       } as const;
     }
     const id = input.draftId;
     if (input.action === "read") return activeReader(actor, id, permission);
+    if (input.action === "library-statistics") {
+      const result = await activeReader(actor, id, {
+        ...permission,
+        includeLibraryMetadata: true,
+      });
+      if (
+        result.state !== "available" ||
+        permission.signal.aborted ||
+        !(await permission.stillSignedIn())
+      )
+        return { state: "denied" as const };
+      const query = { source: id, page: 1, includeStatistics: true as const };
+      const projected = privateSingleCataloguePageOutput.safeParse(
+        projectPrivateCataloguePage(result, query),
+      );
+      return projected.success &&
+        projected.data.state === "observed" &&
+        matchesPrivateCatalogueStatistics(projected.data, query) &&
+        !permission.signal.aborted &&
+        (await permission.stillSignedIn())
+        ? {
+            state: "library-statistics" as const,
+            result: projected.data.statistics!,
+          }
+        : { state: "denied" as const };
+    }
+
     if (input.action === "command-reconcile")
       return reconcile(
         actor,

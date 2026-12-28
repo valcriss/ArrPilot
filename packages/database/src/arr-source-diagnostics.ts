@@ -1,3 +1,5 @@
+import { readScheduledDiagnosticsSnapshot } from "./arr-scheduled-diagnostics.js";
+import type { ScheduledDiagnostics } from "./arr-scheduled-diagnostics-types.js";
 import { readSourceIncidentsSnapshot } from "./arr-incident-centre.js";
 import type { SourceIncidentReport } from "./arr-incident-centre-types.js";
 import type { DatabaseSync } from "node:sqlite";
@@ -79,6 +81,7 @@ export type SourceDiagnosticReportEvidence = {
   current: SourceDiagnosticEvidence;
   period: SourceDiagnosticEvidence;
   incidents: SourceIncidentReport;
+  scheduled: ScheduledDiagnostics;
 };
 /** Current and period observations plus retained incident episodes from one
  * SQLite snapshot, with a single authorization/activation/clock basis. */
@@ -102,6 +105,9 @@ export function readSourceDiagnosticReportUnderLease(
     const period =
       days === 1 ? current : evidenceSnapshot(db, actor, source, now, days);
     const incidents = readSourceIncidentsSnapshot(db, actor, source, days, now);
-    return period && incidents ? { current, period, incidents } : null;
+    const scheduled = readScheduledDiagnosticsSnapshot(db, actor, source, now);
+    return period && incidents && scheduled
+      ? { current, period, incidents, scheduled }
+      : null;
   });
 }

@@ -1,0 +1,7 @@
+# Declared media copy comparison
+
+LIB-001/LIB-003 and LIB-009: compare one exact TMDB film or TVDB series identity across the one or two currently approved sources. The group observes the same stored source revisions before and after bounded catalogue reads; consent withdrawal, activation change or revision change fails closed. Native unavailability and unknown identities remain visible; only matching identified copies appear. Native IDs are source-local, never global. The default page contains up to 20 copies in selected-source order and native-ID order.
+
+A Radarr declared file's resolution/byte size is returned only when the native catalogue includes verified matching file and movie IDs. Sonarr reports only registered-series aggregate bytes and episode-file counts; these are not per-episode versions, completeness, disk verification or unique physical storage. Unknown values stay unknown. Native registration time does not indicate release or import. The Web comparison is explicit and clears when the source selection changes.
+
+MCP get_media_versions, get_library_statistics and get_library_storage require current library:read consent for all chosen sources. The metrics-only tools omit titles and preserve per-source distributions or declared storage coverage. The shared-volume relationship is not established, so no physical/cross-source storage total is provided. No deletion suggestion, native mutation, filesystem or catalogue replica.
