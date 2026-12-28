@@ -1,4 +1,10 @@
 import {
+  createPrivateLibraryLists,
+  libraryListReadInput,
+  libraryListPresenceInput,
+  libraryListWriteInput,
+} from "./private-library-lists.js";
+import {
   createPrivateLibraryTaste,
   privateLibraryTasteWriteInput,
   privateLibraryCandidatesInput,
@@ -382,6 +388,23 @@ export const activeArrInput = z.discriminatedUnion("action", [
   }),
   z.strictObject({ action: z.literal("read"), draftId }),
   z.strictObject({ action: z.literal("taste-read"), draftId }),
+  z.strictObject({
+    action: z.literal("lists-read"),
+    draftId,
+    operation: libraryListReadInput.shape.operation,
+  }),
+  z.strictObject({
+    action: z.literal("lists-presence"),
+    draftId,
+    listId: libraryListPresenceInput.shape.listId,
+    page: libraryListPresenceInput.shape.page,
+  }),
+  z.strictObject({
+    action: z.literal("lists-save"),
+    draftId,
+    operation: libraryListWriteInput.shape.operation,
+    confirmedByUser: z.literal(true),
+  }),
   z.strictObject({
     action: z.literal("taste-save"),
     draftId,
@@ -945,6 +968,10 @@ export function createActiveArrConnections(
     for (const [token, value] of proofs)
       if (value.id === id) proofs.delete(token);
   };
+  const lists = createPrivateLibraryLists({
+    ...options,
+    store: activeArrBindingStore(options),
+  });
   const taste = createPrivateLibraryTaste({
     ...options,
     store: activeArrBindingStore(options),
@@ -1569,6 +1596,44 @@ export function createActiveArrConnections(
       );
       return value
         ? { state: "library-growth" as const, result: value }
+        : { state: "denied" as const };
+    }
+    if (input.action === "lists-read") {
+      const result = await lists.read(
+        actor,
+        { source: input.draftId, operation: input.operation },
+        permission,
+      );
+      return result.state === "listed" || result.state === "visible"
+        ? { state: "lists-read" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "lists-presence") {
+      const result = await lists.presence(
+        actor,
+        { source: input.draftId, listId: input.listId, page: input.page },
+        permission,
+      );
+      return result
+        ? { state: "lists-presence" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "lists-save") {
+      const result = await lists.save(
+        actor,
+        {
+          source: input.draftId,
+          operation: input.operation,
+          confirmedByUser: input.confirmedByUser,
+        },
+        permission,
+        sessionToken,
+      );
+      return result.state === "saved" ||
+        result.state === "deleted" ||
+        result.state === "conflict" ||
+        result.state === "invalid"
+        ? { state: "lists-save" as const, result }
         : { state: "denied" as const };
     }
     if (input.action === "taste-read") {

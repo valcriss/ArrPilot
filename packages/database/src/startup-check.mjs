@@ -283,6 +283,27 @@ export async function acquireStartupDatabase(databasePath) {
           })
           .catch(() => null);
       },
+      runLibraryPersonalList: (
+        actor,
+        action,
+        input,
+        sessionDigest,
+        authorizeOAuthWrite,
+      ) =>
+        scope
+          .run(async () => {
+            const { runLibraryPersonalListUnderLease } =
+              await import("./library-personal-list.js");
+            return runLibraryPersonalListUnderLease(
+              lease.database,
+              actor,
+              action,
+              input,
+              sessionDigest,
+              authorizeOAuthWrite,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
       runLibraryTastePreference: (
         actor,
         action,

@@ -101,6 +101,16 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
       "DATABASE_SCHEMA_LAYOUT",
     ],
     [
+      "missing personal list shares table",
+      "DROP TABLE library_personal_list_shares",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing personal list order index",
+      "DROP INDEX library_personal_list_items_order_idx",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
       "missing library taste preferences table",
       "DROP TABLE library_taste_preferences",
       "DATABASE_SCHEMA_LAYOUT",

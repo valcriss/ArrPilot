@@ -259,8 +259,44 @@ test("real local OIDC authorizes separate preference consent and never widens th
       rows: [],
     })),
   };
+  const libraryLists = {
+    presence: vi.fn(async () => ({
+      source,
+      listId: "11111111-1111-4111-8111-111111111111",
+      page: 1,
+      version: 1,
+      observedAt: "2026-12-28T12:00:00.000Z",
+      kind: "radarr" as const,
+      basis: "single-approved-source-catalogue-not-file-proof" as const,
+      rows: [],
+    })),
+    read: vi.fn(async (auth: { scopes: string[] }) => ({
+      state: "listed" as const,
+      page: 1,
+      total: 0,
+      nextPage: null,
+      lists: [],
+      canCreate: auth.scopes.includes("preferences:write"),
+    })),
+    save: vi.fn(async () => ({
+      state: "saved" as const,
+      list: {
+        id: "11111111-1111-4111-8111-111111111111",
+        name: "Watch later",
+        kind: "watch-later" as const,
+        version: 1,
+        createdAtMs: 1000,
+        updatedAtMs: 1000,
+        owned: true,
+        canEdit: true,
+        itemCount: 0,
+        shared: false,
+      },
+    })),
+  };
   const runtime = await startLocalPrivateOAuthRuntime({
     libraryTaste,
+    libraryLists,
     readLibraryGrowth,
     executeTargetedSearch,
     executeTargetedBatch,
@@ -484,6 +520,43 @@ test("real local OIDC authorizes separate preference consent and never widens th
       }),
     ).toContain('"version":3');
     expect(libraryTaste.save).toHaveBeenCalledOnce();
+    expect(await call(basic)).not.toContain("read_personal_lists");
+    expect(await call(extended)).toContain("read_personal_lists");
+    expect(await call(extended)).not.toContain("update_personal_list");
+    expect(await call(writer)).toContain("update_personal_list");
+    expect(
+      await call(extended, "tools/call", {
+        name: "read_personal_lists",
+        arguments: { source, operation: { action: "list", page: 1 } },
+      }),
+    ).toContain('"canCreate":false');
+    expect(
+      await call(writer, "tools/call", {
+        name: "update_personal_list",
+        arguments: {
+          source,
+          confirmedByUser: true,
+          operation: {
+            action: "create",
+            name: "Watch later",
+            kind: "watch-later",
+          },
+        },
+      }),
+    ).toContain('"version":1');
+    expect(libraryLists.save).toHaveBeenCalledOnce();
+    expect(await call(basic)).not.toContain("check_personal_list_presence");
+    expect(
+      await call(extended, "tools/call", {
+        name: "check_personal_list_presence",
+        arguments: {
+          source,
+          listId: "11111111-1111-4111-8111-111111111111",
+          page: 1,
+        },
+      }),
+    ).toContain('"basis":"single-approved-source-catalogue-not-file-proof"');
+    expect(libraryLists.presence).toHaveBeenCalledOnce();
 
     expect(await call(basic)).not.toContain(
       "read_local_arr_personal_preference",
