@@ -313,3 +313,38 @@ the real library-scale SDK, scheduler/recovery and pinned TLS controls.
 The full Vitest suite passed 1,875/1,875 tests (339 files), with the
 additional nonzero byte-offset regression. No disabled gate or
 production heap configuration was introduced.
+
+## Native packaged resource observations (isolated CI, 28 December 2026)
+
+The exact merged [PR #727](https://github.com/valcriss/ArrPilot/pull/727)
+recorded cgroup v2 counters from the disposable private-kit container on
+both architectures. The [AMD64 job](https://github.com/valcriss/ArrPilot/actions/runs/52402178895/job/162093142740)
+and [ARM64 job](https://github.com/valcriss/ArrPilot/actions/runs/52402178895/job/162093142985)
+passed, including all six report-only snapshots. The values below are
+rounded MiB, and are not measurements of a restricted production container.
+
+| Stage | AMD64 current | AMD64 peak | ARM64 current | ARM64 peak |
+| ----- | ------------: | ---------: | ------------: | ---------: |
+| Setup |           263 |        359 |           263 |        357 |
+| MCP   |           635 |        743 |           623 |        730 |
+| Web   |           558 |        717 |           523 |        681 |
+
+All six samples reported zero cgroup OOM kills. No finite Docker memory
+limit or CPU quota was reported. The cgroup peak includes in-container
+test clients, caches and other fixture activity; Node RSS/HWM was unknown
+in all six samples. In particular, MCP/Web peaks above 512 MiB mean the
+512 MiB target remains unqualified, not that the Node process alone
+reached those peaks.
+
+The original process observation recognized `comm=node`; a local Node
+24 process was observed with `comm=MainThread`, so that condition can
+miss a genuine Node executable. The revised test-only observer verifies
+private PID mode from the same exact container identity, then identifies
+one direct PID-1 child with the expected runtime UID and executable
+basename, regardless of thread name. It excludes other processes and
+refuses ambiguous or inaccessible executable evidence; it never emits
+PIDs, executable paths, command lines or environment data. Mocked shell
+and identity tests cover the alternative thread name, multiple child
+processes, inaccessible identity and host/shared PID namespaces. Native
+Docker proof of individual Node HWM remains required. No runtime heap,
+CPU or memory configuration is changed.

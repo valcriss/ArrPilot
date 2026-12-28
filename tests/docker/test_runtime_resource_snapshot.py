@@ -12,7 +12,7 @@ SPEC.loader.exec_module(RESOURCE)
 PROJECT = "arrpilot-essai-fixture"
 IMAGE = "sha256:" + "a" * 64
 CONTAINER = PROJECT + "-private-web"
-MODEL = "|".join(("/" + CONTAINER, IMAGE, PROJECT, "10001:10001", "host", "true", "false", "true", "536870912", "536870912", "2000000000"))
+MODEL = "|".join(("/" + CONTAINER, IMAGE, PROJECT, "10001:10001", "host", "", "true", "false", "true", "536870912", "536870912", "2000000000"))
 
 
 class RuntimeResourceSnapshot(unittest.TestCase):
@@ -50,6 +50,16 @@ class RuntimeResourceSnapshot(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][1], "inspect")
 
+    def test_host_or_shared_pid_namespace_never_exec(self):
+        for pid_mode in ("host", "container:other"):
+            calls = []
+            def run(args):
+                calls.append(args)
+                return MODEL.replace("|host||", "|host|" + pid_mode + "|")
+            result = RESOURCE.snapshot(PROJECT, IMAGE, "mcp", run)
+            self.assertEqual(result["reason"], "fixture-identity-mismatch")
+            self.assertEqual(len(calls), 1)
+
     def test_missing_and_unlimited_counters_are_not_zero(self):
         parsed = RESOURCE.parse_counters("cgroupVersion=1\ncgroupLimitBytes=9223372036854771712\ncgroupCpuQuotaUs=-1\ncgroupCurrentBytes=1234\nnodePeakKiB=bad\ncgroupCurrentBytes=9999")
         self.assertIsNone(parsed["cgroupLimitBytes"])
@@ -71,9 +81,13 @@ class RuntimeResourceSnapshot(unittest.TestCase):
                 path.write_text(value, encoding="ascii")
 
             write(proc, "1/cgroup", "0::/\n")
-            write(proc, "1/task/1/children", "42 \n")
-            write(proc, "42/comm", "node\n")
-            write(proc, "42/status", "VmRSS:\t160000 kB\nVmHWM:\t210000 kB\n")
+            write(proc, "42/comm", "MainThread\n")
+            write(proc, "42/status", "PPid:\t1\nUid:\t10001\t10001\t10001\t10001\nVmRSS:\t160000 kB\nVmHWM:\t210000 kB\n")
+            (proc / "42/exe").symlink_to("/usr/local/bin/node")
+            write(proc, "43/status", "PPid:\t1\nUid:\t10001\t10001\t10001\t10001\nVmHWM:\t999999 kB\n")
+            (proc / "43/exe").symlink_to("/bin/sh")
+            write(proc, "44/status", "PPid:\t2\nUid:\t10001\t10001\t10001\t10001\nVmHWM:\t999999 kB\n")
+            (proc / "44/exe").symlink_to("/usr/local/bin/node")
             write(cg, "cgroup.controllers", "cpu memory\n")
             write(cg, "memory.current", "1000\n")
             write(cg, "memory.peak", "1500\n")
@@ -94,10 +108,16 @@ class RuntimeResourceSnapshot(unittest.TestCase):
             self.assertEqual(observed["cgroupOomKills"], 0)
             self.assertEqual(observed["cgroupCpuQuotaUs"], 200000)
             self.assertEqual(observed["nodePeakKiB"], 210000)
+            # A hidden executable of a candidate with matching parent and UID
+            # cannot establish that the main Node child is unique.
+            (proc / "43/exe").unlink()
+            self.assertIsNone(read()["nodePeakKiB"])
+            (proc / "43/exe").symlink_to("/bin/sh")
             # If namespace root is not the container root, broader counters
             # remain unknown; a different process topology is not guessed.
             write(proc, "1/cgroup", "0::/docker/other\n")
-            write(proc, "1/task/1/children", "42 43\n")
+            (proc / "43/exe").unlink()
+            (proc / "43/exe").symlink_to("/usr/local/bin/node")
             refused = read()
             self.assertIsNone(refused["cgroupPeakBytes"])
             self.assertIsNone(refused["nodePeakKiB"])
