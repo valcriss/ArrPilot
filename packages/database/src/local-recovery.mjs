@@ -160,6 +160,20 @@ function requireNoRestoredAccess(file) {
     if (
       db
         .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_episode_monitoring_intents' AND type='table'",
+        )
+        .get() &&
+      (db
+        .prepare(
+          "SELECT 1 FROM arr_episode_monitoring_intents WHERE state IN ('reserved','dispatching','reported') LIMIT 1",
+        )
+        .get() ||
+        db.prepare("SELECT 1 FROM arr_episode_monitoring_grants LIMIT 1").get())
+    )
+      throw recoveryError("RECOVERY_ACCESS_REMAINS");
+    if (
+      db
+        .prepare(
           "SELECT 1 FROM sqlite_schema WHERE name='arr_notification_delivery_routes' AND type='table'",
         )
         .get() &&

@@ -1,3 +1,4 @@
+import { movieAdditionBatchChildId } from "../dist/application/radarr-movie-addition-batch-contract.js";
 import { startLocalPrivateOAuthRuntime } from "../dist/http/local-private-oauth-runtime.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -16,6 +17,7 @@ import { createLocalMcpAdminConsentCatalogue } from "../dist/application/local-m
 import { startArrHttpsDraftFixture } from "./arr-https-draft-fixture.mjs";
 import { Buffer } from "node:buffer";
 import { createLocalVerifiedMovieAdditionChannel } from "../dist/network/local-verified-radarr-movie-addition-channel.js";
+import { createLocalVerifiedEpisodeMonitoringChannel } from "../dist/network/local-verified-sonarr-episode-monitoring-channel.js";
 import { createLocalVerifiedSeriesAdditionChannel } from "../dist/network/local-verified-sonarr-series-addition-channel.js";
 import { createLocalPrivateWebConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
 import { runLocalPreviewServe } from "../dist/cli/local-preview-serve.js";
@@ -43,6 +45,10 @@ async function verifyWebConsentAndCatalogue(
   sonarrSearch = false,
   seriesAddition = false,
   seriesAdditionResponseLost = false,
+  episodeMonitoring = false,
+  episodeMonitoringResponseLost = false,
+  radarrCollections = false,
+  movieBatch = false,
 ) {
   const f = await localPreviewFixture(t);
   const s = await startArrHttpsDraftFixture("sonarr", {
@@ -51,12 +57,15 @@ async function verifyWebConsentAndCatalogue(
     metadataLookup: sonarrSearch || seriesAddition,
     seriesAddition,
     seriesAdditionResponseLost,
+    episodeMonitoring,
+    episodeMonitoringResponseLost,
   });
   t.after(s.close);
   const r = await startArrHttpsDraftFixture("radarr", {
     datedMovies: true,
     releaseSearch: true,
     metadataLookup: mediaSearch,
+    knownCollections: radarrCollections,
     movieAddition,
     movieAdditionResponseLost,
   });
@@ -68,7 +77,7 @@ async function verifyWebConsentAndCatalogue(
         service: s,
         binding: s.bind(sonarr),
         kind: "sonarr",
-        revision: seriesAddition ? "a".repeat(64) : "s1",
+        revision: seriesAddition || episodeMonitoring ? "a".repeat(64) : "s1",
       },
     ],
     [
@@ -430,6 +439,112 @@ async function verifyWebConsentAndCatalogue(
       return { state: "denied" };
     },
   };
+  let monitoringPlan = null;
+  const monitorStore = {
+    readActiveArrBinding: seriesStore.readActiveArrBinding,
+    readActiveArrKey: seriesStore.readActiveArrKey,
+    listActiveArrSources: async (owner) =>
+      owner === f.adminId
+        ? [{ id: sonarr, kind: "sonarr", episodeMonitoringEnabled: granted }]
+        : [],
+    readActiveEpisodeMonitoringBinding:
+      seriesStore.readActiveSeriesAdditionBinding,
+    async readActiveEpisodeMonitoringKey(...args) {
+      return seriesStore.readActiveSeriesAdditionKey(...args);
+    },
+    async runArrEpisodeMonitoringLedger(owner, action, raw, session) {
+      if (owner !== f.adminId || session?.byteLength !== 32)
+        return { state: "denied" };
+      if (action === "read")
+        return receipt && raw.operationId === receipt.operationId
+          ? { state: "observed", receipt }
+          : { state: "denied" };
+      if (action === "reconcile-check")
+        return receipt &&
+          ["reported", "outcome-unknown"].includes(receipt.state) &&
+          raw.operationId === receipt.operationId &&
+          raw.source === receipt.source
+          ? {
+              state: "observation-ready",
+              intent: monitoringPlan.intent,
+              expectedObservationDigest:
+                monitoringPlan.expectedObservationDigest,
+            }
+          : { state: "denied" };
+      if (
+        action === "reconcile" &&
+        receipt &&
+        ["reported", "outcome-unknown"].includes(receipt.state) &&
+        raw.operationId === receipt.operationId &&
+        raw.source === receipt.source &&
+        raw.revision === monitoringPlan.intent.revision &&
+        raw.observationDigest === monitoringPlan.expectedObservationDigest
+      ) {
+        receipt = {
+          ...receipt,
+          state: "change-observed",
+          reason: "change-observed",
+          updatedAtMs: Date.now(),
+        };
+        return { state: "recorded", receipt };
+      }
+      if (!granted) return { state: "denied" };
+      if (action === "reserve") {
+        if (receipt) return { state: "replayed", receipt };
+        monitoringPlan = raw;
+        receipt = {
+          operationId: raw.intent.operationId,
+          source: raw.intent.source,
+          seriesId: raw.intent.seriesId,
+          tvdbId: raw.intent.tvdbId,
+          operation: raw.intent.operation,
+          targets: raw.intent.targets,
+          changedIds: raw.changedIds,
+          state: "reserved",
+          reason: "confirmed",
+          createdAtMs: Date.now(),
+          updatedAtMs: Date.now(),
+          searchRequested: false,
+          seriesActivationRequested: false,
+        };
+        return { state: "reserved", receipt };
+      }
+      if (
+        action === "claim" &&
+        receipt?.operationId === raw.intent.operationId
+      ) {
+        receipt = { ...receipt, state: "dispatching", reason: "claimed" };
+        return { state: "claimed", claimId, receipt };
+      }
+      if (
+        action === "admit" &&
+        raw.claimId === claimId &&
+        raw.plan.intent.operationId === receipt?.operationId &&
+        !admitted
+      ) {
+        admitted = true;
+        return { state: "admitted" };
+      }
+      if (
+        action === "settle" &&
+        admitted &&
+        raw.claimId === claimId &&
+        raw.plan.intent.operationId === receipt?.operationId
+      ) {
+        receipt = {
+          ...receipt,
+          state: raw.outcome === "reported" ? "reported" : "outcome-unknown",
+          reason:
+            raw.outcome === "reported"
+              ? "native-reported"
+              : "transport-unknown",
+          updatedAtMs: Date.now(),
+        };
+        return { state: "recorded", receipt };
+      }
+      return { state: "denied" };
+    },
+  };
   const catalogue = createLocalMcpAdminConsentCatalogue(
     {
       approval: {
@@ -497,11 +612,17 @@ async function verifyWebConsentAndCatalogue(
     undefined,
     undefined,
     undefined,
-    mediaSearch ? async (actor) => actor === f.adminId : undefined,
+    mediaSearch || episodeMonitoring
+      ? async (actor) => actor === f.adminId
+      : undefined,
     movieAddition ? movieStore : undefined,
     movieAddition ? createLocalVerifiedMovieAdditionChannel(r.ca) : undefined,
     seriesAddition ? seriesStore : undefined,
     seriesAddition ? createLocalVerifiedSeriesAdditionChannel(s.ca) : undefined,
+    episodeMonitoring ? monitorStore : undefined,
+    episodeMonitoring
+      ? createLocalVerifiedEpisodeMonitoringChannel(s.ca)
+      : undefined,
   );
   const pending = createLocalPrivateWebConsentRequests({
     readScope: (owner) => catalogue.readScope(owner),
@@ -519,6 +640,13 @@ async function verifyWebConsentAndCatalogue(
             catalogue.readSeriesAdditionScope(owner),
         }
       : {}),
+    ...(episodeMonitoring
+      ? {
+          enableSeriesMonitor: true,
+          readEpisodeMonitoringScope: (owner) =>
+            catalogue.readEpisodeMonitoringScope(owner),
+        }
+      : {}),
     ...(mediaSearch
       ? {
           enableMediaSearch: true,
@@ -532,13 +660,15 @@ async function verifyWebConsentAndCatalogue(
   const protocol = createLocalOAuthFixtureProtocol({
     accounts: new Map(),
     redirectUri,
-    scope: seriesAddition
-      ? "library:read media:search series:add"
-      : movieAddition
-        ? "library:read media:add media:search"
-        : mediaSearch
-          ? "library:read media:search"
-          : scope,
+    scope: episodeMonitoring
+      ? "library:read series:monitor"
+      : seriesAddition
+        ? "library:read media:search series:add"
+        : movieAddition
+          ? "library:read media:add media:search"
+          : mediaSearch
+            ? "library:read media:search"
+            : scope,
   });
   const stopping = new AbortController();
   const address = Promise.withResolvers();
@@ -584,6 +714,10 @@ async function verifyWebConsentAndCatalogue(
           res.end(JSON.stringify({ handle }));
         },
         readPage: catalogue.readPage,
+        ...(radarrCollections
+          ? { readRadarrCollections: catalogue.readPage.readRadarrCollections }
+          : {}),
+
         readEpisodes: catalogue.readPage.readEpisodes,
         readSonarrCalendar: catalogue.readPage.readSonarrCalendar,
         readDestination: catalogue.readPage.readDestination,
@@ -598,6 +732,16 @@ async function verifyWebConsentAndCatalogue(
                 catalogue.readPage.reconcileMovieAdditionReceipt,
             }
           : {}),
+        ...(movieBatch
+          ? {
+              prepareMovieAdditionBatch:
+                catalogue.readPage.prepareMovieAdditionBatch,
+              executeMovieAdditionBatch:
+                catalogue.readPage.executeMovieAdditionBatch,
+              readMovieAdditionBatchReceipts:
+                catalogue.readPage.readMovieAdditionBatchReceipts,
+            }
+          : {}),
         ...(seriesAddition
           ? {
               prepareSeriesAddition: catalogue.readPage.prepareSeriesAddition,
@@ -606,6 +750,20 @@ async function verifyWebConsentAndCatalogue(
                 catalogue.readPage.readSeriesAdditionReceipt,
               reconcileSeriesAdditionReceipt:
                 catalogue.readPage.reconcileSeriesAdditionReceipt,
+            }
+          : {}),
+        ...(episodeMonitoring
+          ? {
+              inspectEpisodeMonitoring:
+                catalogue.readPage.inspectEpisodeMonitoring,
+              prepareEpisodeMonitoring:
+                catalogue.readPage.prepareEpisodeMonitoring,
+              executeEpisodeMonitoring:
+                catalogue.readPage.executeEpisodeMonitoring,
+              readEpisodeMonitoringReceipt:
+                catalogue.readPage.readEpisodeMonitoringReceipt,
+              reconcileEpisodeMonitoringReceipt:
+                catalogue.readPage.reconcileEpisodeMonitoringReceipt,
             }
           : {}),
         ...(mediaSearch
@@ -684,7 +842,11 @@ async function verifyWebConsentAndCatalogue(
       const { csrf, sources } = await screen.json();
       assert.deepEqual(
         sources,
-        seriesAddition ? [sonarr] : movieAddition ? [radarr] : [sonarr, radarr],
+        seriesAddition || episodeMonitoring
+          ? [sonarr]
+          : movieAddition
+            ? [radarr]
+            : [sonarr, radarr],
       );
       if (viaProxy)
         assert.equal((await web(path, session, selection)).status, 403);
@@ -774,10 +936,13 @@ async function verifyWebConsentAndCatalogue(
     assert.equal(refused.code, null);
     const approved = await authorize({
       kind: "approve",
-      sources: [sonarrSearch || seriesAddition ? sonarr : radarr],
+      sources: [
+        sonarrSearch || seriesAddition || episodeMonitoring ? sonarr : radarr,
+      ],
       ...(mediaSearch ? { mediaSearch: true } : {}),
       ...(movieAddition ? { mediaAdd: true } : {}),
       ...(seriesAddition ? { seriesAdd: true } : {}),
+      ...(episodeMonitoring ? { seriesMonitor: true } : {}),
     });
     assert.ok(approved.code);
     function exchange(code, verifier) {
@@ -805,6 +970,318 @@ async function verifyWebConsentAndCatalogue(
         authProvider: { token: async () => tokens.access_token },
       }),
     );
+    if (movieBatch) {
+      const tools = (await sdk.listTools()).tools;
+      for (const name of [
+        "review_movie_addition_batch",
+        "add_movies",
+        "get_movie_addition_batch_receipts",
+      ])
+        assert.ok(
+          tools.some((t) => t.name === name),
+          name,
+        );
+      const selection = {
+        profileId: 11,
+        folderId: 31,
+        tagIds: [12],
+        minimumAvailability: "announced",
+        mode: "unmonitored",
+      };
+      const existing = { source: radarr, tmdbId: 401, selection },
+        fresh = { source: radarr, tmdbId: 420, selection };
+      const plan = {
+        items: movieAdditionResponseLost
+          ? [fresh, existing]
+          : [existing, fresh],
+      };
+      const reviewed = (
+        await sdk.callTool({
+          name: "review_movie_addition_batch",
+          arguments: plan,
+        })
+      ).structuredContent;
+      assert.equal(reviewed.state, "batch-review");
+      assert.equal(reviewed.confirmable, true);
+      assert.deepEqual(
+        reviewed.entries.map((e) => e.outcome),
+        movieAdditionResponseLost
+          ? ["ready", "already-registered"]
+          : ["already-registered", "ready"],
+      );
+      assert.equal(r.countMoviePosts(), 0);
+      const index = movieAdditionResponseLost ? 0 : 1;
+      const child = movieAdditionBatchChildId(reviewed.batchRef, plan, index);
+      assert.ok(child);
+      // A child operation ID is known deterministically to the owner, but
+      // cannot be used with the singleton confirmation endpoint.
+      const wrong = (
+        await sdk.callTool({
+          name: "add_movie",
+          arguments: { source: radarr, proof: child },
+        })
+      ).structuredContent;
+      assert.equal(wrong.state, "not-submitted");
+      assert.equal(r.countMoviePosts(), 0);
+      const confirm = {
+        batchRef: reviewed.batchRef,
+        planDigest: reviewed.planDigest,
+        confirmedByUser: true,
+      };
+      const result = (
+        await sdk.callTool({ name: "add_movies", arguments: confirm })
+      ).structuredContent;
+      assert.equal(result.state, "batch-result");
+      assert.deepEqual(
+        result.entries.map((e) => e.outcome),
+        movieAdditionResponseLost
+          ? ["outcome-unknown", "not-attempted"]
+          : ["already-registered", "accepted"],
+      );
+      assert.equal(result.entries[index].operationId, child);
+      assert.equal(r.countMoviePosts(), 1);
+      const replay = (
+        await sdk.callTool({ name: "add_movies", arguments: confirm })
+      ).structuredContent;
+      assert.equal(replay.state, "not-submitted");
+      assert.equal(r.countMoviePosts(), 1);
+      const snapshot = (
+        await sdk.callTool({
+          name: "get_movie_addition_batch_receipts",
+          arguments: { batchRef: reviewed.batchRef, plan },
+        })
+      ).structuredContent;
+      assert.equal(snapshot.state, "batch-receipts");
+      assert.equal(
+        snapshot.entries[index].receipt.state,
+        movieAdditionResponseLost ? "outcome-unknown" : "accepted",
+      );
+      assert.equal(snapshot.entries[1 - index].state, "not-visible");
+      assert.equal(snapshot.absence, "not-established");
+      if (movieAdditionResponseLost) {
+        const reconciled = (
+          await sdk.callTool({
+            name: "reconcile_movie_addition_receipt",
+            arguments: { source: radarr, operationId: child },
+          })
+        ).structuredContent;
+        assert.equal(reconciled.receipt.state, "registration-observed");
+        assert.equal(r.countMoviePosts(), 1);
+      }
+      fixtures.get(radarr).revision = "r2";
+      await assert.rejects(
+        sdk.callTool({
+          name: "get_movie_addition_batch_receipts",
+          arguments: { batchRef: reviewed.batchRef, plan },
+        }),
+        /401|unauthorized|invalid token/iu,
+      );
+      assert.equal(r.countMoviePosts(), 1);
+      await sdk.close();
+      return;
+    }
+    if (radarrCollections) {
+      const tool = "read_local_radarr_collections";
+      const names = (await sdk.listTools()).tools.map((x) => x.name);
+      assert.ok(names.includes(tool));
+      assert.ok(!names.includes("search_local_radarr_titles"));
+      assert.ok(!names.includes("add_movie"));
+      const call = (source, selection) =>
+        sdk.callTool({ name: tool, arguments: { source, selection } });
+      assert.equal((await call(sonarr, { mode: "known" })).isError, true);
+      assert.equal(s.countReads().received, 0);
+      assert.equal(r.countReads().received, 0);
+      const known = (await call(radarr, { mode: "known" })).structuredContent;
+      assert.equal(known.state, "known");
+      assert.deepEqual(
+        known.collections.map((c) => [
+          c.tmdbId,
+          c.knownMemberCount,
+          c.registeredCount,
+          c.notRegisteredCount,
+        ]),
+        [[777, 2, 1, 1]],
+      );
+      const exact = (await call(radarr, { mode: "tmdb", id: 777 }))
+        .structuredContent;
+      assert.equal(exact.state, "detail");
+      assert.deepEqual(
+        exact.collection.members.map((m) => [
+          m.tmdbId,
+          m.registration,
+          m.releaseState,
+          m.file,
+        ]),
+        [
+          [401, "reported-registered", "released", "not-checked"],
+          [402, "reported-not-registered", "announced", "not-checked"],
+        ],
+      );
+      assert.doesNotMatch(JSON.stringify(exact), /not-exposed/u);
+      const unknown = (await call(radarr, { mode: "tmdb", id: 778 }))
+        .structuredContent;
+      assert.equal(unknown.state, "not-reported");
+      assert.equal(unknown.collectionTmdbId, 778);
+      assert.equal(r.countReads().received, 6);
+      assert.equal(r.countMoviePosts(), 0);
+      fixtures.get(radarr).revision = "r2";
+      await assert.rejects(
+        call(radarr, { mode: "known" }),
+        /401|unauthorized|invalid token/iu,
+      );
+      assert.equal(r.countReads().received, 6);
+      await sdk.close();
+      return;
+    }
+    if (episodeMonitoring) {
+      const names = (await sdk.listTools()).tools.map((x) => x.name);
+      for (const name of [
+        "inspect_series_episode_monitoring",
+        "review_episode_monitoring",
+        "set_episode_monitoring",
+        "get_episode_monitoring_receipt",
+        "reconcile_episode_monitoring_receipt",
+      ])
+        assert.ok(names.includes(name), name);
+      for (const name of [
+        "add_series",
+        "add_movie",
+        "search_local_radarr_titles",
+        "search_local_sonarr_titles",
+        "review_series_addition",
+        "review_movie_addition",
+      ])
+        assert.ok(!names.includes(name), name);
+      const identity = { source: sonarr, seriesId: 21, tvdbId: 401 };
+      const identityRead = await sdk.callTool({
+        name: "inspect_series_episode_monitoring",
+        arguments: identity,
+      });
+      assert.equal(
+        identityRead.structuredContent.state,
+        "episode-monitoring-inspection",
+      );
+      assert.deepEqual(
+        identityRead.structuredContent.episodes.map((e) => [
+          e.seasonNumber,
+          e.episodeNumber,
+          e.monitored,
+        ]),
+        [
+          [0, 1, false],
+          [1, 1, true],
+          [1, 2, false],
+        ],
+      );
+      const query = {
+        ...identity,
+        operation: "add-only",
+        includeSpecials: true,
+        positions: [{ seasonNumber: 0, episodeNumber: 1 }],
+      };
+      assert.equal(
+        (
+          await sdk.callTool({
+            name: "review_episode_monitoring",
+            arguments: { ...query, includeSpecials: false },
+          })
+        ).isError,
+        true,
+      );
+      assert.equal(
+        (
+          await sdk.callTool({
+            name: "review_episode_monitoring",
+            arguments: { ...query, source: radarr },
+          })
+        ).isError,
+        true,
+      );
+      const review = (
+        await sdk.callTool({
+          name: "review_episode_monitoring",
+          arguments: query,
+        })
+      ).structuredContent;
+      assert.equal(review.state, "episode-monitoring-review");
+      assert.deepEqual(review.episodes, [
+        {
+          seasonNumber: 0,
+          episodeNumber: 1,
+          before: false,
+          after: true,
+          hasFile: false,
+        },
+      ]);
+      assert.equal(s.countEpisodeMonitoringPuts(), 0);
+      const result = (
+        await sdk.callTool({
+          name: "set_episode_monitoring",
+          arguments: { source: sonarr, proof: review.proof },
+        })
+      ).structuredContent;
+      const expectedState = episodeMonitoringResponseLost
+        ? "outcome-unknown"
+        : "change-observed";
+      assert.equal(result.result.receipt.state, expectedState);
+      assert.equal(s.countEpisodeMonitoringPuts(), 1);
+      const reread = await sdk.callTool({
+        name: "get_episode_monitoring_receipt",
+        arguments: { source: sonarr, operationId: review.proof },
+      });
+      assert.equal(reread.structuredContent.receipt.state, expectedState);
+      if (episodeMonitoringResponseLost) {
+        const before = s.countReads().received;
+        const recovered = await sdk.callTool({
+          name: "reconcile_episode_monitoring_receipt",
+          arguments: { source: sonarr, operationId: review.proof },
+        });
+        assert.equal(
+          recovered.structuredContent.receipt.state,
+          "change-observed",
+        );
+        assert.equal(s.countReads().received, before + 4);
+      }
+      assert.equal(
+        (
+          await sdk.callTool({
+            name: "set_episode_monitoring",
+            arguments: { source: sonarr, proof: review.proof },
+          })
+        ).structuredContent.state,
+        "not-submitted",
+      );
+      assert.equal(s.countEpisodeMonitoringPuts(), 1);
+      assert.deepEqual(
+        s
+          .episodeMonitoringSnapshot()
+          .map((e) => [e.id, e.monitored, e.hasFile]),
+        [
+          [33, true, false],
+          [34, true, true],
+          [35, false, false],
+        ],
+      );
+      assert.equal(r.countReads().received, 0);
+      granted = false;
+      await assert.rejects(
+        sdk.callTool({
+          name: "get_episode_monitoring_receipt",
+          arguments: { source: sonarr, operationId: review.proof },
+        }),
+        /401|unauthorized|invalid token/iu,
+      );
+      granted = true;
+      writeEpoch = "77777777-8888-4999-aaaa-bbbbbbbbbbbb";
+      await assert.rejects(
+        sdk.callTool({
+          name: "get_episode_monitoring_receipt",
+          arguments: { source: sonarr, operationId: review.proof },
+        }),
+        /401|unauthorized|invalid token/iu,
+      );
+      return;
+    }
     if (seriesAddition) {
       const tools = (await sdk.listTools()).tools,
         names = tools.map((x) => x.name);
@@ -2011,3 +2488,66 @@ test("actual SDK Sonarr lost addition response reconciles by exact GET and canno
     true,
     true,
   ));
+
+test("actual SDK Sonarr exact episode monitoring separate scope and single pinned PUT, observed receipt", (t) =>
+  verifyWebConsentAndCatalogue(
+    t,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    false,
+  ));
+test("actual SDK Sonarr exact episode monitoring lost response reconciles by GET without replay", (t) =>
+  verifyWebConsentAndCatalogue(
+    t,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+  ));
+
+test("actual SDK reads known Radarr collections with library consent over pinned TLS, exact identity and no writes", (t) =>
+  verifyWebConsentAndCatalogue(
+    t,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+  ));
+
+for (const unknown of [false, true])
+  test(
+    "actual SDK grouped Radarr film addition reuses durable singleton receipts and never retries: " +
+      (unknown ? "unknown" : "accepted"),
+    (t) =>
+      verifyWebConsentAndCatalogue(
+        t,
+        false,
+        true,
+        true,
+        unknown,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+      ),
+  );

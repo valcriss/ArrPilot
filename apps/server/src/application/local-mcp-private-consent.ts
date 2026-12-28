@@ -18,6 +18,7 @@ type Consent = Readonly<{
   mediaSearch?: true;
   mediaAdd?: true;
   seriesAdd?: true;
+  seriesMonitor?: true;
   sources: readonly string[];
 }>;
 type Activation = Consent &
@@ -44,6 +45,7 @@ export function createLocalMcpPrivateConsent({
   readTargetedBinding,
   readMovieAdditionBinding,
   readSeriesAdditionBinding,
+  readEpisodeMonitoringBinding,
   clock = Date.now,
 }: {
   readBinding: (
@@ -60,6 +62,11 @@ export function createLocalMcpPrivateConsent({
     digest: Uint8Array,
   ) => Promise<SourceBinding | null>;
   readSeriesAdditionBinding?: (
+    accountId: string,
+    source: string,
+    digest: Uint8Array,
+  ) => Promise<SourceBinding | null>;
+  readEpisodeMonitoringBinding?: (
     accountId: string,
     source: string,
     digest: Uint8Array,
@@ -114,6 +121,19 @@ export function createLocalMcpPrivateConsent({
       d.fill(0);
     }
   }
+  async function monitorBinding(
+    accountId: string,
+    source: string,
+    sessionDigest?: () => Uint8Array | null,
+  ) {
+    const d = sessionDigest?.();
+    if (!d || !readEpisodeMonitoringBinding) return null;
+    try {
+      return await readEpisodeMonitoringBinding(accountId, source, d);
+    } finally {
+      d.fill(0);
+    }
+  }
   async function activate(input: Activation): Promise<boolean> {
     try {
       const time = now();
@@ -126,6 +146,16 @@ export function createLocalMcpPrivateConsent({
         [input.id, input.clientId, input.accountId].some(
           (id) => !id || id.length > 128,
         ) ||
+        (input.seriesMonitor === true &&
+          (!input.sessionDigest ||
+            !readEpisodeMonitoringBinding ||
+            input.mediaSearch === true ||
+            input.mediaAdd === true ||
+            input.seriesAdd === true ||
+            input.targetedSearch === true ||
+            input.supervisionRead === true ||
+            input.preferencesRead === true ||
+            input.preferencesWrite === true)) ||
         (input.mediaAdd === true &&
           (!input.mediaSearch ||
             !input.sessionDigest ||
@@ -172,22 +202,27 @@ export function createLocalMcpPrivateConsent({
           const binding = await readBinding(accountId, source);
           if (binding?.id !== source || !binding.revision) return false;
           const write =
-            input.seriesAdd === true
-              ? await seriesBinding(accountId, source, input.sessionDigest)
-              : input.mediaAdd === true
-                ? await movieBinding(accountId, source, input.sessionDigest)
-                : input.targetedSearch === true
-                  ? await readTargetedBinding?.(accountId, source)
-                  : null;
+            input.seriesMonitor === true
+              ? await monitorBinding(accountId, source, input.sessionDigest)
+              : input.seriesAdd === true
+                ? await seriesBinding(accountId, source, input.sessionDigest)
+                : input.mediaAdd === true
+                  ? await movieBinding(accountId, source, input.sessionDigest)
+                  : input.targetedSearch === true
+                    ? await readTargetedBinding?.(accountId, source)
+                    : null;
           if (
             (input.targetedSearch === true ||
               input.mediaAdd === true ||
-              input.seriesAdd === true) &&
+              input.seriesAdd === true ||
+              input.seriesMonitor === true) &&
             (!write ||
               write.id !== source ||
               write.revision !== binding.revision ||
               !write.writeEpoch ||
-              ((input.mediaAdd === true || input.seriesAdd === true) &&
+              ((input.mediaAdd === true ||
+                input.seriesAdd === true ||
+                input.seriesMonitor === true) &&
                 !write.activationId))
           )
             return false;
@@ -229,6 +264,12 @@ export function createLocalMcpPrivateConsent({
           ...(input.mediaAdd === true && input.sessionDigest
             ? { mediaAdd: true as const, sessionDigest: input.sessionDigest }
             : {}),
+          ...(input.seriesMonitor === true && input.sessionDigest
+            ? {
+                seriesMonitor: true as const,
+                sessionDigest: input.sessionDigest,
+              }
+            : {}),
           ...(input.seriesAdd === true && input.sessionDigest
             ? { seriesAdd: true as const, sessionDigest: input.sessionDigest }
             : {}),
@@ -257,23 +298,36 @@ export function createLocalMcpPrivateConsent({
       for (const [source, snapshot] of grant.sources) {
         const binding = await readBinding(grant.accountId, source);
         const write =
-          grant.seriesAdd === true
-            ? await seriesBinding(grant.accountId, source, grant.sessionDigest)
-            : grant.mediaAdd === true
-              ? await movieBinding(grant.accountId, source, grant.sessionDigest)
-              : grant.targetedSearch === true
-                ? await readTargetedBinding?.(grant.accountId, source)
-                : null;
+          grant.seriesMonitor === true
+            ? await monitorBinding(grant.accountId, source, grant.sessionDigest)
+            : grant.seriesAdd === true
+              ? await seriesBinding(
+                  grant.accountId,
+                  source,
+                  grant.sessionDigest,
+                )
+              : grant.mediaAdd === true
+                ? await movieBinding(
+                    grant.accountId,
+                    source,
+                    grant.sessionDigest,
+                  )
+                : grant.targetedSearch === true
+                  ? await readTargetedBinding?.(grant.accountId, source)
+                  : null;
         if (
           binding?.id === source &&
           binding.revision === snapshot.revision &&
           ((grant.targetedSearch !== true &&
             grant.mediaAdd !== true &&
-            grant.seriesAdd !== true) ||
+            grant.seriesAdd !== true &&
+            grant.seriesMonitor !== true) ||
             (write?.id === source &&
               write.revision === snapshot.revision &&
               write.writeEpoch === snapshot.writeEpoch &&
-              ((grant.mediaAdd !== true && grant.seriesAdd !== true) ||
+              ((grant.mediaAdd !== true &&
+                grant.seriesAdd !== true &&
+                grant.seriesMonitor !== true) ||
                 write.activationId === snapshot.activationId)))
         )
           observed.push(source);
@@ -299,6 +353,9 @@ export function createLocalMcpPrivateConsent({
         ...(grant.mediaSearch === true ? { mediaSearch: true as const } : {}),
         ...(grant.mediaAdd === true ? { mediaAdd: true as const } : {}),
         ...(grant.seriesAdd === true ? { seriesAdd: true as const } : {}),
+        ...(grant.seriesMonitor === true
+          ? { seriesMonitor: true as const }
+          : {}),
         ...(grant.targetedSearch === true
           ? { targetedSearch: true as const }
           : {}),
@@ -378,6 +435,48 @@ export function createLocalMcpPrivateConsent({
         grant.accountId !== actor ||
         grant.clientId !== auth.clientId ||
         grant.seriesAdd !== true ||
+        !grant.sessionDigest ||
+        !snapshot.activationId ||
+        !snapshot.writeEpoch
+      )
+        return null;
+      try {
+        return live(id, grant) &&
+          deadline > Math.floor(now() / 1000) &&
+          !signal.aborted
+          ? grant.sessionDigest()
+          : null;
+      } catch {
+        return null;
+      }
+    },
+    episodeMonitoringDigest(
+      auth: AuthInfo,
+      source: string,
+      signal: AbortSignal,
+    ) {
+      const id = auth.extra?.["consentId"],
+        actor = auth.extra?.["accountId"],
+        deadline = auth.expiresAt;
+      if (
+        typeof id !== "string" ||
+        typeof actor !== "string" ||
+        deadline === undefined ||
+        !Number.isSafeInteger(deadline) ||
+        auth.scopes.length !== 2 ||
+        !auth.scopes.includes("library:read") ||
+        !auth.scopes.includes("series:monitor") ||
+        signal.aborted
+      )
+        return null;
+      const grant = grants.get(id),
+        snapshot = grant?.sources.get(source);
+      if (
+        !grant ||
+        !snapshot ||
+        grant.accountId !== actor ||
+        grant.clientId !== auth.clientId ||
+        grant.seriesMonitor !== true ||
         !grant.sessionDigest ||
         !snapshot.activationId ||
         !snapshot.writeEpoch

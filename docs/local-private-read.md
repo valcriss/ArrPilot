@@ -716,6 +716,54 @@ d'autorisation invalide définitivement le consentement correspondant.
 Après révocation, la lecture propriétaire peut encore être faite depuis
 le Web si la session et la source sont autorisées.
 
+### Surveillance exacte des épisodes d'une série Sonarr existante
+
+Sur Sonarr **4.0.20.3014** uniquement, la qualification isolée
+[de l'API native](https://github.com/valcriss/ArrPilot/actions/runs/51435834333/job/158940247996)
+confirme l'ajout et le retrait des seuls drapeaux d'épisodes demandés,
+l'inclusion explicite de S00, l'absence de changement des saisons, de la
+politique future et des fichiers déclarés, sans recherche ni transfert.
+Ce parcours n'active pas une série globalement désactivée, ne modifie pas
+ses saisons et n'autorise pas un ajout initial surveillé.
+
+Dans la configuration de la source active, vérifier puis autoriser
+**la surveillance des épisodes** indépendamment des autres accès. Ouvrir
+« Modifier la surveillance des épisodes Sonarr ». Fournir l'identifiant
+local Sonarr et le TVDB de la série existante ; une correspondance signalée
+par la recherche de métadonnées peut préremplir ces identifiants, mais
+seule la lecture du catalogue exact les vérifie. Lire les épisodes,
+sélectionner jusqu'à 100 positions précises, choisir ajout ou retrait de
+surveillance et, si nécessaire, autoriser explicitement S00. Vérifier la
+revue avant/après, puis confirmer une seule fois. Une sélection déjà
+configurée n'envoie aucune écriture. Aucun lancement explicite de recherche
+n'est effectué ; surveiller un épisode peut toutefois provoquer une
+récupération ultérieure par Sonarr.
+
+Le MCP local utilise **`library:read series:monitor`** : ni `media:search`,
+ni `series:add`, ni `media:add`. Le consentement choisit les seules sources
+Sonarr autorisées et doit être confirmé dans le Web avec la session MFA.
+Outils :
+
+- `inspect_series_episode_monitoring` : lecture exacte de la série et des
+  positions, état de surveillance et fichier déclaré ;
+- `review_episode_monitoring` : revue sans écriture (positions exactes,
+  `add-only` ou `remove-only`, S00 explicite), preuve valable deux minutes ;
+- `set_episode_monitoring` : confirmation explicite de cette même preuve,
+  puis seconde lecture et admission durable, une seule requête native ;
+- `get_episode_monitoring_receipt` : reçu propriétaire, sans appel natif ;
+- `reconcile_episode_monitoring_receipt` : observation indépendante en
+  lecture seule d'un reçu rapporté ou incertain, sans réessayer la commande.
+
+La possession d'un jeton ou d'une revue n'autorise pas une confirmation
+implicite. Un 202 natif est **rapporté**, non vérifié. ArrPilot ne marque
+« changement exact observé » que si une nouvelle lecture complète concorde,
+y compris les drapeaux non sélectionnés et preuves de fichiers déclarés.
+Cela ne prouve ni la causalité de l'opération ni la présence physique d'un
+fichier. Un reçu incertain bloque les reprises ambiguës. La révocation du
+grant, le changement de révision ou d'époque invalide le consentement MCP ;
+après révocation, une réconciliation Web reste possible avec la session
+propriétaire et l'accès en lecture original toujours valide.
+
 ### Aperçu des saisons Sonarr
 
 Dans la fiche d’une série, le filtre **Disponibilité des épisodes**
@@ -1804,3 +1852,76 @@ et exactement un message synthétique capturé au destinataire fictif
 autorisé, sans secret. La preuve réelle de ce harnais Docker reste à
 exécuter en CI ; la validation locale porte uniquement sur les fixtures
 TLS/SQLite et la syntaxe du harnais.
+
+### Collections connues de Radarr : lecture locale et sélection
+
+Sur une source Radarr active et compatible (version épinglée 7.0.3.10918),
+le Web peut demander la liste des collections connues puis choisir une
+collection par son identifiant **TMDB de collection**, distinct de
+l'identifiant natif et des identifiants TMDB de ses films. Le MCP local
+propose `read_local_radarr_collections` avec `library:read` et consentement
+courant sur la source exacte, en mode `known` ou `tmdb`. Le serveur relit
+le statut de la version et effectue un GET TLS borné sur `collection` ou
+`collection?tmdbId=…`. Aucun droit de recherche ou d'écriture n'est
+nécessaire. Ce parcours n'est pas activé dans le proxy de recette.
+
+La réponse distingue la collection connue, l'identité non rapportée,
+l'observation indisponible et la version incompatible. Les limites
+sont explicites : 1 Mio, 100 collections, 200 films par collection et
+2 000 films observés au total ; un dépassement ou des identités
+contradictoires ne deviennent pas un catalogue vide.
+
+Le statut d'inscription, l'exclusion, l'état de sortie, la surveillance
+et la recherche après ajout sont ceux rapportés par Radarr. L'inscription
+n'est pas une preuve de fichier, et la liste connue ne démontre ni
+l'exhaustivité externe ni l'absence globale d'une collection. Les chemins,
+images, URL, profils et données natives non nécessaires ne sont pas
+exposés. Le Web permet de transférer l'identité d'un film non inscrit,
+non exclu, vers le formulaire de préparation d'ajout existant : aucune
+requête d'ajout ou de recherche n'est lancée implicitement.
+
+Ce lot ne crée pas de collection inconnue, ne rafraîchit pas de métadonnées,
+ne modifie pas la surveillance d'une collection et ne lance pas un lot
+de films. Ces opérations exigent des qualifications et confirmations
+distinctes. La recette binaire utilise exclusivement une bibliothèque
+SQLite fictive dans l'espace réseau loopback, avec un film inscrit et
+une métadonnée future non inscrite.
+
+### Ajout groupé explicite de films Radarr
+
+Un lot porte sur 2 à 50 identités (source active précise et TMDB exact)
+avec profil, dossier, tags, disponibilité et mode d'ajout explicitement
+choisis par film. La reprise d'une même identité sur une autre source
+doit être explicite. Le transport JSON du plan est borné à 12 ko.
+Dans le Web, après une prévisualisation individuelle, le bouton d'ajout
+à la sélection groupée conserve les réglages choisis sans aucune écriture.
+Le MCP local propose `review_movie_addition_batch`, `add_movies`
+et `get_movie_addition_batch_receipts`, uniquement sous la combinaison
+`library:read media:search media:add` et consentement courant pour
+chaque source. Le proxy de recette ne propose pas ces opérations.
+
+La revue relit les droits, la version et les preuves de chaque film :
+prêt, inscription existante rapportée, refus ou fin non tentée.
+Seuls les films prêts peuvent être ajoutés après confirmation distincte
+du lot exact (référence aléatoire et empreinte du plan ordonné).
+Les preuves d'enfant sont conservées séparément des confirmations
+individuelles ; une identité d'enfant ne permet jamais d'exécuter
+`add_movie` sans revue individuelle. Modifier la sélection impose une
+nouvelle revue. L'annulation Web invalide la revue côté serveur.
+
+Chaque enfant utilise le journal SQLite durable d'ajout de film,
+son identité de désambiguïsation dérivée du lot, et une nouvelle
+vérification de la liaison active, des droits, des doublons et des
+réglages avant émission. Les résultats restent indépendants, sans
+transaction inter-instance. Une incertitude sur une émission arrête
+le reste du lot. Les délais bornés peuvent aussi laisser des entrées
+non tentées ; aucun lot n'est automatiquement repris ou réémis.
+
+La revue du lot est éphémère. Le Web fournit une référence de
+récupération contenant le plan explicite et l'identité du lot ;
+le MCP doit retenir ces deux éléments avant confirmation.
+En cas de réponse perdue ou de redémarrage, la relecture retrouve
+uniquement les reçus durables visibles de chaque enfant, sans
+écriture ni reprise automatique. Un reçu invisible ne prouve ni
+absence ni échec. La réconciliation positive d'un enfant inconnu
+utilise le parcours individuel existant, sans réémission.

@@ -1,3 +1,29 @@
+export type EpisodeMonitoringReceipt = {
+  operationId: string;
+  source: string | null;
+  seriesId: number;
+  tvdbId: number;
+  operation: "add-only" | "remove-only";
+  targets: readonly {
+    id: number;
+    tvdbId: number | null;
+    seasonNumber: number;
+    episodeNumber: number;
+  }[];
+  changedIds: readonly number[];
+  state:
+    | "reserved"
+    | "dispatching"
+    | "reported"
+    | "outcome-unknown"
+    | "change-observed"
+    | "refused";
+  reason: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+  searchRequested: false;
+  seriesActivationRequested: false;
+};
 export type ActiveMovieAdditionBinding = Readonly<{
   id: string;
   kind: "radarr";
@@ -25,6 +51,14 @@ export type MovieAdditionReceipt = {
   download: "not-verified";
 };
 export type ActiveSeriesAdditionBinding = Readonly<{
+  id: string;
+  kind: "sonarr";
+  baseUrl: string;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+}>;
+export type ActiveEpisodeMonitoringBinding = Readonly<{
   id: string;
   kind: "sonarr";
   baseUrl: string;
@@ -131,6 +165,7 @@ export type ActiveArrSource = Readonly<{
   state: "active-read-only" | "active-targeted-search";
   movieAdditionEnabled?: true;
   seriesAdditionEnabled?: true;
+  episodeMonitoringEnabled?: true;
 }>;
 export type PrivateArrDraftBinding = Readonly<{
   id: string;
@@ -506,6 +541,33 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         ) => Buffer | null,
       ) => Promise<ActiveSeriesAdditionBinding | null>;
       readonly readActiveSeriesAdditionKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
+      readonly readActiveEpisodeMonitoringBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveEpisodeMonitoringBinding | null>;
+      readonly readActiveEpisodeMonitoringKey: (
         actor: unknown,
         id: unknown,
         url: unknown,
@@ -997,6 +1059,55 @@ export function acquireStartupDatabase(databasePath: string): Promise<
             receipt: SeriesAdditionReceipt;
           }
         | { state: "claimed"; claimId: string; receipt: SeriesAdditionReceipt }
+      >;
+      readonly runArrEpisodeMonitoringLedger: (
+        actor: unknown,
+        action:
+          | "access"
+          | "grant"
+          | "revoke"
+          | "reserve"
+          | "claim"
+          | "admit"
+          | "settle"
+          | "read"
+          | "reconcile"
+          | "reconcile-check",
+        value: unknown,
+        token: unknown,
+      ) => Promise<
+        | {
+            state:
+              | "invalid"
+              | "unavailable"
+              | "denied"
+              | "conflict"
+              | "revoked"
+              | "admitted";
+          }
+        | {
+            state: "access";
+            enabled: boolean;
+            activationId: string;
+            revision: string;
+            writeEpoch: string | null;
+            writeHeld: boolean;
+          }
+        | { state: "granted"; activationId: string; writeEpoch: string }
+        | {
+            state: "reserved" | "replayed" | "recorded" | "observed";
+            receipt: EpisodeMonitoringReceipt;
+          }
+        | {
+            state: "claimed";
+            claimId: string;
+            receipt: EpisodeMonitoringReceipt;
+          }
+        | {
+            state: "observation-ready";
+            intent: unknown;
+            expectedObservationDigest: string;
+          }
       >;
       /** Read-only snapshot for an already authenticated subject. */
       readonly readArrReadScope: (

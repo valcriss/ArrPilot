@@ -1,4 +1,40 @@
 import {
+  createActiveMovieAdditionBatch,
+  movieAdditionBatchConfirmInput,
+  movieAdditionBatchExecutionOutput,
+  movieAdditionBatchReceiptInput,
+  movieAdditionBatchReceiptOutput,
+  movieAdditionBatchReviewOutput,
+  matchesMovieAdditionBatchReview,
+  matchesMovieAdditionBatchReceipts,
+  type MovieAdditionBatchAccess,
+} from "./active-movie-addition-batch.js";
+import { movieAdditionBatchInput } from "./radarr-movie-addition-batch-contract.js";
+import {
+  matchesPrivateRadarrCollections,
+  privateRadarrCollectionsInput,
+  privateRadarrCollectionsOutput,
+} from "./private-radarr-collections.js";
+import { createActiveEpisodeMonitoringExecution } from "./active-episode-monitoring-execution.js";
+import {
+  createActiveEpisodeMonitoringAccess,
+  statusEpisodeMonitoringAccessInput,
+  prepareEpisodeMonitoringAccessInput,
+  confirmEpisodeMonitoringAccessInput,
+} from "./active-episode-monitoring-access.js";
+import {
+  inspectEpisodeMonitoringWebInput,
+  prepareEpisodeMonitoringWebInput,
+  executeEpisodeMonitoringWebInput,
+  readEpisodeMonitoringReceiptWebInput,
+  reconcileEpisodeMonitoringReceiptWebInput,
+  episodeMonitoringInspectionOutput,
+  episodeMonitoringReviewOutput,
+  episodeMonitoringExecutionOutput,
+  episodeMonitoringReceiptOutput,
+  matchesEpisodeMonitoringReview,
+} from "./episode-monitoring-web-contract.js";
+import {
   privateSonarrSeriesPreparationInput,
   privateSonarrSeriesPreparationOutput,
 } from "./private-sonarr-series-preparation.js";
@@ -259,6 +295,22 @@ export const activeArrInput = z.discriminatedUnion("action", [
   executeMovieAdditionWebInput,
   readMovieAdditionReceiptWebInput,
   reconcileMovieAdditionReceiptWebInput,
+  z.strictObject({
+    action: z.literal("movie-addition-batch-prepare"),
+    query: movieAdditionBatchInput,
+  }),
+  z.strictObject({
+    action: z.literal("movie-addition-batch-confirm"),
+    query: movieAdditionBatchConfirmInput,
+  }),
+  z.strictObject({
+    action: z.literal("movie-addition-batch-cancel"),
+    query: movieAdditionBatchConfirmInput,
+  }),
+  z.strictObject({
+    action: z.literal("movie-addition-batch-receipts"),
+    query: movieAdditionBatchReceiptInput,
+  }),
   statusSeriesAdditionAccessInput,
   prepareSeriesAdditionAccessInput,
   confirmSeriesAdditionAccessInput,
@@ -266,6 +318,14 @@ export const activeArrInput = z.discriminatedUnion("action", [
   executeSeriesAdditionWebInput,
   readSeriesAdditionReceiptWebInput,
   reconcileSeriesAdditionReceiptWebInput,
+  statusEpisodeMonitoringAccessInput,
+  prepareEpisodeMonitoringAccessInput,
+  confirmEpisodeMonitoringAccessInput,
+  inspectEpisodeMonitoringWebInput,
+  prepareEpisodeMonitoringWebInput,
+  executeEpisodeMonitoringWebInput,
+  readEpisodeMonitoringReceiptWebInput,
+  reconcileEpisodeMonitoringReceiptWebInput,
   targetedSearchExecuteInput,
   z
     .strictObject({
@@ -323,6 +383,12 @@ export const activeArrReviewInput = z
       draftId,
       review: z.literal("releases"),
       query: privateReleaseSearchInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("radarr-collections"),
+      query: privateRadarrCollectionsInput,
     }),
     z.strictObject({
       action: z.literal("review"),
@@ -407,6 +473,11 @@ export function createActiveArrConnections(
     seriesConnect?: NonNullable<
       Parameters<typeof createActiveSeriesAdditionExecution>[0]["seriesConnect"]
     >;
+    monitorConnect?: NonNullable<
+      Parameters<
+        typeof createActiveEpisodeMonitoringExecution
+      >[0]["monitorConnect"]
+    >;
   },
 ) {
   const { store, approval } = options;
@@ -420,12 +491,18 @@ export function createActiveArrConnections(
   const targetedAccess = createActiveTargetedAccess(options);
   const movieAdditionAccess = createActiveMovieAdditionAccess(options);
   const movieAddition = createActiveMovieAdditionExecution(options);
+  const movieAdditionBatch = createActiveMovieAdditionBatch(movieAddition);
   // Sonarr 4.0.20.3014 exact unmonitored addition qualified by the isolated
   // native compatibility proof. The underlying ledger and live reader enforce
   // that pinned version; no monitored mode inherits this qualification.
   const seriesOptions = { ...options, nativeQualified: () => true };
   const seriesAdditionAccess = createActiveSeriesAdditionAccess(seriesOptions);
   const seriesAddition = createActiveSeriesAdditionExecution(seriesOptions);
+  // Pinned native proof in #667: exact episode flags only, no series activation,
+  // season/future changes or search; the separate binding/version guard applies.
+  const episodeMonitorAccess =
+    createActiveEpisodeMonitoringAccess(seriesOptions);
+  const episodeMonitor = createActiveEpisodeMonitoringExecution(seriesOptions);
   const gateReview = createCommandMigrationReview(store);
   const commandStatus = createPrivateCommandObservation(
     { ...options, store: activeArrBindingStore(options) },
@@ -443,7 +520,9 @@ export function createActiveArrConnections(
   >();
   const clearSourceProofs = (id: string) => {
     movieAddition.clearSource(id);
+    movieAdditionBatch.clearSource(id);
     seriesAddition.clearSource(id);
+    episodeMonitor.clearSource(id);
     for (const [token, value] of proofs)
       if (value.id === id) proofs.delete(token);
   };
@@ -636,6 +715,19 @@ export function createActiveArrConnections(
           await activeReader.inspectSonarrLookup(actor, input.query, scoped),
         );
         return out.success && out.data.source === input.draftId
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "radarr-collections": {
+        const out = privateRadarrCollectionsOutput.safeParse(
+          await activeReader.inspectRadarrCollections(
+            actor,
+            input.query,
+            scoped,
+          ),
+        );
+        return out.success &&
+          matchesPrivateRadarrCollections(out.data, input.query)
           ? { state: "review" as const, result: out.data }
           : denied;
       }
@@ -912,9 +1004,59 @@ export function createActiveArrConnections(
         input,
         permission,
       );
-      if (result.state === "movie-addition-access-changed")
+      if (result.state === "movie-addition-access-changed") {
         movieAddition.clearSource(input.draftId);
+        movieAdditionBatch.clearSource(input.draftId);
+      }
       return result;
+    }
+    if (
+      input.action === "movie-addition-batch-prepare" ||
+      input.action === "movie-addition-batch-confirm" ||
+      input.action === "movie-addition-batch-cancel" ||
+      input.action === "movie-addition-batch-receipts"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      const denied = { state: "not-submitted" as const };
+      if (!digest) return denied;
+      const principal = { actor, scope, channel: "web" as const };
+      const access: MovieAdditionBatchAccess = async (_source, work) =>
+        permission.signal.aborted || !(await permission.stillSignedIn())
+          ? null
+          : work({ ...principal, sessionDigest: digest, permission });
+      try {
+        if (input.action === "movie-addition-batch-prepare") {
+          const result = movieAdditionBatchReviewOutput.safeParse(
+            await movieAdditionBatch.prepare(principal, input.query, access),
+          );
+          return result.success &&
+            matchesMovieAdditionBatchReview(result.data, input.query)
+            ? result.data
+            : denied;
+        }
+        if (input.action === "movie-addition-batch-cancel")
+          return movieAdditionBatch.cancel(principal, input.query);
+        if (input.action === "movie-addition-batch-confirm") {
+          const result = movieAdditionBatchExecutionOutput.safeParse(
+            await movieAdditionBatch.execute(principal, input.query, access),
+          );
+          return result.success &&
+            (result.data.state === "not-submitted" ||
+              (result.data.batchRef === input.query.batchRef &&
+                result.data.planDigest === input.query.planDigest))
+            ? result.data
+            : { state: "needs-reconciliation" as const, ...input.query };
+        }
+        const result = movieAdditionBatchReceiptOutput.safeParse(
+          await movieAdditionBatch.readReceipts(principal, input.query, access),
+        );
+        return result.success &&
+          matchesMovieAdditionBatchReceipts(result.data, input.query)
+          ? result.data
+          : denied;
+      } finally {
+        digest.fill(0);
+      }
     }
     if (
       input.action === "movie-addition-prepare" ||
@@ -1035,6 +1177,87 @@ export function createActiveArrConnections(
             (result.data.receipt.source === input.draftId &&
               result.data.receipt.operationId === input.query.operationId))
           ? result.data
+          : { state: "not-submitted" as const };
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (
+      input.action === "episode-monitoring-access-status" ||
+      input.action === "episode-monitoring-access-prepare" ||
+      input.action === "episode-monitoring-access-confirm"
+    ) {
+      const result = await episodeMonitorAccess(
+        actor,
+        sessionToken,
+        scope,
+        input,
+        permission,
+      );
+      if (result.state === "episode-monitoring-access-changed")
+        episodeMonitor.clearSource(input.draftId);
+      return result;
+    }
+    if (
+      input.action === "episode-monitoring-inspect" ||
+      input.action === "episode-monitoring-prepare" ||
+      input.action === "episode-monitoring-confirm" ||
+      input.action === "episode-monitoring-receipt" ||
+      input.action === "episode-monitoring-reconcile"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "not-submitted" as const };
+      try {
+        const cap = {
+          actor,
+          scope,
+          channel: "web" as const,
+          sessionDigest: digest,
+          permission,
+        };
+        if (input.action === "episode-monitoring-inspect") {
+          const r = episodeMonitoringInspectionOutput.safeParse(
+            await episodeMonitor.inspect(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state === "not-submitted" ||
+              (r.data.source === input.draftId &&
+                r.data.seriesId === input.query.seriesId &&
+                r.data.tvdbId === input.query.tvdbId))
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "episode-monitoring-prepare") {
+          const r = episodeMonitoringReviewOutput.safeParse(
+            await episodeMonitor.prepare(cap, input.query),
+          );
+          return r.success &&
+            matchesEpisodeMonitoringReview(r.data, input.query)
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "episode-monitoring-confirm") {
+          const r = episodeMonitoringExecutionOutput.safeParse(
+            await episodeMonitor.execute(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state !== "journal-result" ||
+              !("receipt" in r.data.result) ||
+              (r.data.result.receipt.source === input.draftId &&
+                r.data.result.receipt.operationId === input.query.proof))
+            ? r.data
+            : { state: "needs-reconciliation" as const };
+        }
+        const r = episodeMonitoringReceiptOutput.safeParse(
+          input.action === "episode-monitoring-reconcile"
+            ? await episodeMonitor.reconcileReceipt(cap, input.query)
+            : await episodeMonitor.readReceipt(cap, input.query),
+        );
+        return r.success &&
+          (r.data.state === "not-submitted" ||
+            (r.data.receipt.source === input.draftId &&
+              r.data.receipt.operationId === input.query.operationId))
+          ? r.data
           : { state: "not-submitted" as const };
       } finally {
         digest.fill(0);

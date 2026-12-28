@@ -118,6 +118,52 @@ describe("consultative Radarr movie preparation", () => {
       ),
     ).toBeNull();
   });
+  it("retains the pinned Radarr default profile whose name contains a slash without exposing paths", () => {
+    const nativeProfiles = [...profile, { id: 8, name: "HD - 720p/1080p" }];
+    const nativeRefs = readRadarrPreparationReferences(
+      bytes(nativeProfiles),
+      bytes(folders),
+      bytes(tags),
+    );
+    expect(nativeRefs?.profiles).toEqual([
+      { id: 2, label: "HD" },
+      { id: 8, label: "HD - 720p/1080p" },
+    ]);
+    const prepared = projectRadarrMoviePreparation(
+      { ...input, selection: { ...selection, profileId: 8 } },
+      empty,
+      lookup,
+      nativeRefs,
+      20,
+    );
+    expect(prepared).toMatchObject({
+      state: "prepared",
+      settings: { profile: { id: 8, label: "HD - 720p/1080p" } },
+    });
+    expect(
+      privateRadarrMoviePreparationOutput.safeParse(prepared).success,
+    ).toBe(true);
+    for (const unsafe of [
+      "/private/profiles",
+      "other/slash",
+      "token: secret",
+    ]) {
+      expect(
+        readRadarrPreparationReferences(
+          bytes([{ id: 8, name: unsafe }]),
+          bytes(folders),
+          bytes(tags),
+        ),
+      ).toBeNull();
+    }
+    expect(
+      readRadarrPreparationReferences(
+        bytes(profile),
+        bytes(folders),
+        bytes([{ id: 4, label: "HD - 720p/1080p" }]),
+      ),
+    ).toBeNull();
+  });
   it("distinguishes no result, a conflicting provider registration, exclusion and incompatibility", () => {
     expect(
       projectRadarrMoviePreparation(

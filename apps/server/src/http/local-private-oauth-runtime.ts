@@ -88,6 +88,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readMediaEvidence?: NonNullable<Endpoint["readMediaEvidence"]>;
   readReleases?: NonNullable<Endpoint["readReleases"]>;
   readRadarrLookup?: NonNullable<Endpoint["readRadarrLookup"]>;
+  readRadarrCollections?: NonNullable<Endpoint["readRadarrCollections"]>;
   readSonarrLookup?: NonNullable<Endpoint["readSonarrLookup"]>;
   readRadarrMoviePreparation?: NonNullable<
     Endpoint["readRadarrMoviePreparation"]
@@ -97,6 +98,15 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   >;
   prepareMovieAddition?: NonNullable<Endpoint["prepareMovieAddition"]>;
   executeMovieAddition?: NonNullable<Endpoint["executeMovieAddition"]>;
+  prepareMovieAdditionBatch?: NonNullable<
+    Endpoint["prepareMovieAdditionBatch"]
+  >;
+  executeMovieAdditionBatch?: NonNullable<
+    Endpoint["executeMovieAdditionBatch"]
+  >;
+  readMovieAdditionBatchReceipts?: NonNullable<
+    Endpoint["readMovieAdditionBatchReceipts"]
+  >;
   readMovieAdditionReceipt?: NonNullable<Endpoint["readMovieAdditionReceipt"]>;
   reconcileMovieAdditionReceipt?: NonNullable<
     Endpoint["reconcileMovieAdditionReceipt"]
@@ -108,6 +118,15 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   >;
   reconcileSeriesAdditionReceipt?: NonNullable<
     Endpoint["reconcileSeriesAdditionReceipt"]
+  >;
+  inspectEpisodeMonitoring?: NonNullable<Endpoint["inspectEpisodeMonitoring"]>;
+  prepareEpisodeMonitoring?: NonNullable<Endpoint["prepareEpisodeMonitoring"]>;
+  executeEpisodeMonitoring?: NonNullable<Endpoint["executeEpisodeMonitoring"]>;
+  readEpisodeMonitoringReceipt?: NonNullable<
+    Endpoint["readEpisodeMonitoringReceipt"]
+  >;
+  reconcileEpisodeMonitoringReceipt?: NonNullable<
+    Endpoint["reconcileEpisodeMonitoringReceipt"]
   >;
   readQueuePair?: NonNullable<Endpoint["readQueuePair"]>;
   readPersonalPreference?: NonNullable<Endpoint["readPersonalPreference"]>;
@@ -144,18 +163,27 @@ export async function startLocalPrivateOAuthRuntime(
     );
   if (
     proxy &&
-    (options.readRadarrLookup ||
+    (options.readRadarrCollections ||
+      options.readRadarrLookup ||
       options.readSonarrLookup ||
       options.readRadarrMoviePreparation ||
       options.readSonarrSeriesPreparation ||
       options.prepareMovieAddition ||
       options.executeMovieAddition ||
+      options.prepareMovieAdditionBatch ||
+      options.executeMovieAdditionBatch ||
+      options.readMovieAdditionBatchReceipts ||
       options.readMovieAdditionReceipt ||
       options.reconcileMovieAdditionReceipt ||
       options.prepareSeriesAddition ||
       options.executeSeriesAddition ||
       options.readSeriesAdditionReceipt ||
       options.reconcileSeriesAdditionReceipt ||
+      options.inspectEpisodeMonitoring ||
+      options.prepareEpisodeMonitoring ||
+      options.executeEpisodeMonitoring ||
+      options.readEpisodeMonitoringReceipt ||
+      options.reconcileEpisodeMonitoringReceipt ||
       options.readSystemHealth ||
       options.readMcpStatistics ||
       options.recordToolObservation ||
@@ -191,6 +219,20 @@ export async function startLocalPrivateOAuthRuntime(
     throw Error(
       "Movie addition requires complete independent capability and metadata scope",
     );
+  const enableMovieBatch = !!(
+    options.prepareMovieAdditionBatch &&
+    options.executeMovieAdditionBatch &&
+    options.readMovieAdditionBatchReceipts
+  );
+  if (
+    (options.prepareMovieAdditionBatch ||
+      options.executeMovieAdditionBatch ||
+      options.readMovieAdditionBatchReceipts) &&
+    (!enableMovieBatch || !enableMediaAdd)
+  )
+    throw Error(
+      "Movie addition batch requires complete existing movie addition capability",
+    );
   const enableSeriesAdd = !!(
     options.prepareSeriesAddition &&
     options.executeSeriesAddition &&
@@ -208,6 +250,24 @@ export async function startLocalPrivateOAuthRuntime(
   )
     throw Error(
       "Series addition requires complete independent capability and metadata scope",
+    );
+  const enableSeriesMonitor = !!(
+    options.inspectEpisodeMonitoring &&
+    options.prepareEpisodeMonitoring &&
+    options.executeEpisodeMonitoring &&
+    options.readEpisodeMonitoringReceipt &&
+    options.reconcileEpisodeMonitoringReceipt
+  );
+  if (
+    (options.inspectEpisodeMonitoring ||
+      options.prepareEpisodeMonitoring ||
+      options.executeEpisodeMonitoring ||
+      options.readEpisodeMonitoringReceipt ||
+      options.reconcileEpisodeMonitoringReceipt) &&
+    !enableSeriesMonitor
+  )
+    throw Error(
+      "Episode monitoring requires a complete independent capability",
     );
   if (options.readSonarrSeriesPreparation && !options.readSonarrLookup)
     throw Error("Series preparation requires separate metadata search scope");
@@ -364,6 +424,9 @@ export async function startLocalPrivateOAuthRuntime(
         (resourceOrigin) =>
           createLocalMcpPrivateCatalogueEndpoint({
             ...capabilities,
+            ...(options.readRadarrCollections
+              ? { readRadarrCollections: options.readRadarrCollections }
+              : {}),
             ...(options.readRadarrLookup
               ? { readRadarrLookup: options.readRadarrLookup }
               : {}),
@@ -391,6 +454,14 @@ export async function startLocalPrivateOAuthRuntime(
                     options.reconcileMovieAdditionReceipt!,
                 }
               : {}),
+            ...(enableMovieBatch
+              ? {
+                  prepareMovieAdditionBatch: options.prepareMovieAdditionBatch!,
+                  executeMovieAdditionBatch: options.executeMovieAdditionBatch!,
+                  readMovieAdditionBatchReceipts:
+                    options.readMovieAdditionBatchReceipts!,
+                }
+              : {}),
             ...(enableSeriesAdd
               ? {
                   prepareSeriesAddition: options.prepareSeriesAddition!,
@@ -398,6 +469,17 @@ export async function startLocalPrivateOAuthRuntime(
                   readSeriesAdditionReceipt: options.readSeriesAdditionReceipt!,
                   reconcileSeriesAdditionReceipt:
                     options.reconcileSeriesAdditionReceipt!,
+                }
+              : {}),
+            ...(enableSeriesMonitor
+              ? {
+                  inspectEpisodeMonitoring: options.inspectEpisodeMonitoring!,
+                  prepareEpisodeMonitoring: options.prepareEpisodeMonitoring!,
+                  executeEpisodeMonitoring: options.executeEpisodeMonitoring!,
+                  readEpisodeMonitoringReceipt:
+                    options.readEpisodeMonitoringReceipt!,
+                  reconcileEpisodeMonitoringReceipt:
+                    options.reconcileEpisodeMonitoringReceipt!,
                 }
               : {}),
             ...(options.readMcpStatistics
@@ -442,6 +524,7 @@ export async function startLocalPrivateOAuthRuntime(
         enableMediaSearch,
         enableMediaAdd,
         enableSeriesAdd,
+        enableSeriesMonitor,
       },
       proxy ? "https:" : "http:",
     );
@@ -458,6 +541,7 @@ export async function startLocalPrivateOAuthRuntime(
       enableMediaSearch,
       enableMediaAdd,
       enableSeriesAdd,
+      enableSeriesMonitor,
     });
     readToken = createLocalPrivateOAuthTokenReader({
       resource,
@@ -471,6 +555,7 @@ export async function startLocalPrivateOAuthRuntime(
       enableMediaSearch,
       enableMediaAdd,
       enableSeriesAdd,
+      enableSeriesMonitor,
     });
     return Object.freeze({
       issuer: issuerOrigin,

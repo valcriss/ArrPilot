@@ -198,3 +198,34 @@ test("series addition is a distinct consent binding; switched, combined or incom
     expect(await f.read(invalid)).toBeNull();
   }
 });
+test("library plus episode monitoring scope cannot inherit other write or search consents", async () => {
+  const f = fixture(),
+    monitor = { ...token, scopes: ["library:read", "series:monitor"] };
+  const consent = {
+    id: "fixture-grant",
+    accountId: "fixture-account",
+    clientId: "fixture-client",
+    sources: [sonarr],
+    seriesMonitor: true as const,
+  };
+  f.setAuth(monitor);
+  f.setConsent(consent);
+  expect(await f.read(monitor)).not.toBeNull();
+  f.setAuth({ ...monitor, scopes: ["library:read", "media:search"] });
+  expect(await f.read(monitor)).toBeNull();
+  f.setAuth(monitor);
+  f.setConsent({ ...consent, seriesMonitor: undefined } as never);
+  expect(await f.read(monitor)).toBeNull();
+  f.setConsent({ ...consent, seriesAdd: true });
+  expect(await f.read(monitor)).toBeNull();
+  f.setConsent(consent);
+  for (const scopes of [
+    ["library:read", "series:monitor", "media:search"],
+    ["library:read", "series:monitor", "series:add"],
+    ["library:read", "series:monitor", "preferences:read"],
+  ]) {
+    const invalid = { ...token, scopes };
+    f.setAuth(invalid);
+    expect(await f.read(invalid)).toBeNull();
+  }
+});

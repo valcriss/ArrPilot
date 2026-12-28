@@ -5446,3 +5446,263 @@ test("series MCP admission owns its exact source, binds the MFA digest and offer
     catalogue.consent.close();
   }
 });
+test("episode monitoring MCP consent admits the exact source and its own session, with actual review and one scoped PUT", async () => {
+  const f = fixture("sonarr");
+  f.failure.version = "4.0.20.3014";
+  f.selectedMedia.value = {
+    id: 8,
+    tvdbId: 420,
+    title: "Fixture",
+    monitored: true,
+    monitorNewItems: "none",
+    qualityProfileId: 5,
+    seriesType: "standard",
+    seasonFolder: true,
+    path: "/fixture/private",
+    seasons: [{ seasonNumber: 1, monitored: false }],
+    tags: [],
+  } as never;
+  const episodes = [
+    {
+      id: 91,
+      tvdbId: 101,
+      seriesId: 8,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      monitored: false,
+      hasFile: false,
+      episodeFileId: 0,
+    },
+  ];
+  f.episodeOverride.value = episodes;
+  let allowed = true,
+    granted = true,
+    epoch = "33333333-3333-4333-8333-333333333333";
+  const activationId = "22222222-2222-4222-8222-222222222222",
+    claimId = "11111111-2222-4333-8444-555555555555";
+  const auth = {
+    token: "monitor-token",
+    clientId: "test-client",
+    scopes: ["library:read", "series:monitor"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    resource: new URL("http://127.0.0.1:8081/mcp"),
+    extra: { accountId: "admin", consentId: "monitor-grant" },
+  };
+  let saved:
+    | {
+        intent: import("./sonarr-episode-monitoring-contract.js").EpisodeMonitoringIntent;
+        changedIds: number[];
+        expectedObservationDigest: string;
+      }
+    | undefined;
+  let state: import("@arrpilot/database").EpisodeMonitoringReceipt["state"] =
+    "reserved";
+  const receipt =
+    (): import("@arrpilot/database").EpisodeMonitoringReceipt => ({
+      operationId: saved!.intent.operationId,
+      source: draftId,
+      seriesId: 8,
+      tvdbId: 420,
+      operation: "add-only",
+      targets: saved!.intent.targets,
+      changedIds: saved!.changedIds,
+      state,
+      reason: state === "change-observed" ? "change-observed" : "confirmed",
+      createdAtMs: 1000,
+      updatedAtMs: 1001,
+      searchRequested: false,
+      seriesActivationRequested: false,
+    });
+  type Options = NonNullable<
+    Parameters<typeof createLocalMcpAdminConsentCatalogue>[15]
+  >;
+  const getBinding = vi.fn<Options["readActiveEpisodeMonitoringBinding"]>(
+    async (owner, id, _url, _address, _key, digest) =>
+      granted && owner === "admin" && id === draftId && digest[0] === 5
+        ? {
+            id,
+            kind: "sonarr",
+            baseUrl,
+            revision: "a".repeat(64),
+            activationId,
+            writeEpoch: epoch,
+          }
+        : null,
+  );
+  const ledger = vi.fn<Options["runArrEpisodeMonitoringLedger"]>(
+    async (_actor, action, raw) => {
+      if (action === "reserve") {
+        saved = raw as typeof saved;
+        state = "reserved";
+        return { state: "reserved", receipt: receipt() };
+      }
+      if (action === "claim") {
+        state = "dispatching";
+        return { state: "claimed", claimId, receipt: receipt() };
+      }
+      if (action === "admit") return { state: "admitted" };
+      if (action === "settle") {
+        state = "reported";
+        return { state: "recorded", receipt: receipt() };
+      }
+      if (action === "reconcile") {
+        state = "change-observed";
+        return { state: "recorded", receipt: receipt() };
+      }
+      if (action === "read") return { state: "observed", receipt: receipt() };
+      return { state: "denied" };
+    },
+  );
+  const store: Options = {
+    readActiveEpisodeMonitoringBinding: getBinding,
+    readActiveEpisodeMonitoringKey: async () => Buffer.from(key),
+    readActiveArrBinding: async () => null,
+    readActiveArrKey: async () => null,
+    runArrEpisodeMonitoringLedger: ledger,
+    listActiveArrSources: async () => [
+      {
+        id: draftId,
+        kind: "sonarr",
+        name: "Fixture",
+        version: "4.0.20.3014",
+        state: "active-read-only",
+        ...(granted ? { episodeMonitoringEnabled: true as const } : {}),
+      },
+    ],
+  };
+  const dispatch = vi.fn<
+    Awaited<
+      ReturnType<
+        NonNullable<Parameters<typeof createLocalMcpAdminConsentCatalogue>[16]>
+      >
+    >["dispatch"]
+  >(async (q) => {
+    expect(q.path).toBe("/private/api/v3/episode/monitor");
+    expect(q.command).toEqual({ episodeIds: [91], monitored: true });
+    episodes[0]!.monitored = true;
+    return {
+      status: 202,
+      contentType: "application/json",
+      body: Buffer.from(JSON.stringify(episodes)),
+    };
+  });
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    f.options,
+    [draftId],
+    async () => auth,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    async (actor) => actor === "admin" && allowed,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    store,
+    async () => ({
+      peer: () => ({
+        address,
+        port: 443,
+        tls: { authorized: true, identity, protocol: "TLSv1.3" },
+      }),
+      dispatch,
+      close: () => {},
+    }),
+  );
+  try {
+    expect(await catalogue.readEpisodeMonitoringScope("other")).toEqual(
+      new Set(),
+    );
+    expect(await catalogue.readEpisodeMonitoringScope("admin")).toEqual(
+      new Set([draftId]),
+    );
+    allowed = false;
+    expect(await catalogue.readEpisodeMonitoringScope("admin")).toEqual(
+      new Set(),
+    );
+    allowed = true;
+    granted = false;
+    expect(await catalogue.readEpisodeMonitoringScope("admin")).toEqual(
+      new Set(),
+    );
+    granted = true;
+    const q = { source: draftId, seriesId: 8, tvdbId: 420 },
+      signal = f.permission.signal;
+    expect(
+      await catalogue.readPage.inspectEpisodeMonitoring(auth, q, signal),
+    ).toBeNull();
+    expect(
+      await catalogue.consent.activate({
+        id: auth.extra.consentId,
+        clientId: auth.clientId,
+        accountId: "admin",
+        sources: [draftId],
+        seriesMonitor: true,
+        sessionDigest: () => new Uint8Array(32).fill(5),
+        stillSignedIn: async () => true,
+      }),
+    ).toBe(true);
+    expect(
+      await catalogue.readPage.inspectEpisodeMonitoring(
+        { ...auth, scopes: ["library:read", "media:search", "series:add"] },
+        q,
+        signal,
+      ),
+    ).toBeNull();
+    expect(
+      await catalogue.readPage.inspectEpisodeMonitoring(auth, q, signal),
+    ).toMatchObject({
+      state: "episode-monitoring-inspection",
+      episodes: [{ seasonNumber: 1, episodeNumber: 1, monitored: false }],
+    });
+    const p = await catalogue.readPage.prepareEpisodeMonitoring(
+      auth,
+      {
+        ...q,
+        operation: "add-only",
+        includeSpecials: false,
+        positions: [{ seasonNumber: 1, episodeNumber: 1 }],
+      },
+      signal,
+    );
+    if (p?.state !== "episode-monitoring-review") throw Error("review");
+    expect(
+      await catalogue.readPage.executeEpisodeMonitoring(
+        auth,
+        { source: draftId, proof: p.proof },
+        signal,
+      ),
+    ).toMatchObject({ result: { receipt: { state: "change-observed" } } });
+    expect(
+      await catalogue.readPage.readEpisodeMonitoringReceipt(
+        auth,
+        { source: draftId, operationId: p.proof },
+        signal,
+      ),
+    ).toMatchObject({ receipt: { state: "change-observed" } });
+    expect(dispatch).toHaveBeenCalledOnce();
+    epoch = "44444444-4444-4444-8444-444444444444";
+    expect(
+      await catalogue.readPage.readEpisodeMonitoringReceipt(
+        auth,
+        { source: draftId, operationId: p.proof },
+        signal,
+      ),
+    ).toBeNull();
+    epoch = "33333333-3333-4333-8333-333333333333";
+    expect(
+      await catalogue.readPage.readEpisodeMonitoringReceipt(
+        auth,
+        { source: draftId, operationId: p.proof },
+        signal,
+      ),
+    ).toBeNull();
+    expect(dispatch).toHaveBeenCalledOnce();
+  } finally {
+    catalogue.consent.close();
+  }
+});

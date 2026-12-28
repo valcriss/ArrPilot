@@ -14,6 +14,7 @@ export type LocalFixtureReadConsent = Readonly<{
   mediaSearch?: true;
   mediaAdd?: true;
   seriesAdd?: true;
+  seriesMonitor?: true;
   sources: readonly string[];
 }>;
 
@@ -24,6 +25,7 @@ function verifiedBinding(auth: AuthInfo) {
   const mediaSearch = auth.scopes.includes("media:search");
   const mediaAdd = auth.scopes.includes("media:add");
   const seriesAdd = auth.scopes.includes("series:add");
+  const seriesMonitor = auth.scopes.includes("series:monitor");
   const targeted =
     auth.scopes.includes("releases:search") &&
     auth.scopes.includes("downloads:write");
@@ -39,6 +41,7 @@ function verifiedBinding(auth: AuthInfo) {
       auth.scopes.includes("downloads:write") ||
     ((mediaAdd || seriesAdd) && !mediaSearch) ||
     (mediaAdd && seriesAdd) ||
+    (seriesMonitor && auth.scopes.length !== 2) ||
     (mediaSearch &&
       (supervision ||
         targeted ||
@@ -62,7 +65,8 @@ function verifiedBinding(auth: AuthInfo) {
         Number(supervision) +
         Number(mediaSearch) +
         Number(mediaAdd) +
-        Number(seriesAdd)
+        Number(seriesAdd) +
+        Number(seriesMonitor)
   )
     return null;
   return {
@@ -76,6 +80,7 @@ function verifiedBinding(auth: AuthInfo) {
     mediaSearch,
     mediaAdd,
     seriesAdd,
+    seriesMonitor,
   };
 }
 
@@ -113,6 +118,7 @@ export function createLocalMcpOAuthReadBinding({
           current.mediaSearch !== binding.mediaSearch ||
           current.mediaAdd !== binding.mediaAdd ||
           current.seriesAdd !== binding.seriesAdd ||
+          current.seriesMonitor !== binding.seriesMonitor ||
           fresh?.token !== auth.token ||
           fresh.expiresAt !== auth.expiresAt ||
           fresh.resource?.href !== auth.resource?.href
@@ -130,6 +136,7 @@ export function createLocalMcpOAuthReadBinding({
           (consent.mediaSearch === true) !== binding.mediaSearch ||
           (consent.mediaAdd === true) !== binding.mediaAdd ||
           (consent.seriesAdd === true) !== binding.seriesAdd ||
+          (consent.seriesMonitor === true) !== binding.seriesMonitor ||
           consent.sources.length > 32 ||
           !consent.sources.every((id) => demoSourceIdPattern.test(id))
         )

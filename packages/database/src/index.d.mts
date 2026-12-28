@@ -8,6 +8,7 @@ export {
   type ArrDemoDefaults,
   type ArrDraftList,
   type ActiveArrWriteBinding,
+  type EpisodeMonitoringReceipt,
   type TargetedSearchAccess,
   type StartupDatabaseCheck,
   type WebSessionSnapshot,

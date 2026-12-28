@@ -13,6 +13,7 @@ type OpenRequest = Readonly<{
   mediaSearch?: true;
   mediaAdd?: true;
   seriesAdd?: true;
+  seriesMonitor?: true;
   sources: readonly string[];
 }>;
 type Decision =
@@ -28,6 +29,7 @@ type Decision =
       mediaSearch?: true | undefined;
       mediaAdd?: true | undefined;
       seriesAdd?: true | undefined;
+      seriesMonitor?: true | undefined;
     };
 type Entry = OpenRequest & {
   handle: string;
@@ -48,6 +50,9 @@ type ConsentOptions = {
   readSeriesAdditionScope?: (
     owner: string,
   ) => Promise<ReadonlySet<string> | null>;
+  readEpisodeMonitoringScope?: (
+    owner: string,
+  ) => Promise<ReadonlySet<string> | null>;
   now?: () => number;
 };
 
@@ -57,6 +62,7 @@ function createConsentRequests({
   readMediaSearchScope,
   readMediaAdditionScope,
   readSeriesAdditionScope,
+  readEpisodeMonitoringScope,
   now = Date.now,
 }: ConsentOptions) {
   const handles = new Map<string, Entry>();
@@ -85,6 +91,15 @@ function createConsentRequests({
       providers.has(input.providerRequest) ||
       !/^[A-Za-z0-9_-]{1,128}$/u.test(input.providerRequest) ||
       !input.accountId ||
+      (input.seriesMonitor === true &&
+        (!readEpisodeMonitoringScope ||
+          input.mediaSearch === true ||
+          input.mediaAdd === true ||
+          input.seriesAdd === true ||
+          input.supervisionRead === true ||
+          input.targetedSearch === true ||
+          input.preferencesRead === true ||
+          input.preferencesWrite === true)) ||
       (input.mediaAdd === true &&
         (!input.mediaSearch ||
           !readMediaAdditionScope ||
@@ -138,15 +153,17 @@ function createConsentRequests({
   async function preview(accountId: string, handle: string) {
     const entry = current(handle, accountId);
     if (entry?.phase !== "pending") return null;
-    const allowed = await (entry.seriesAdd === true
-      ? readSeriesAdditionScope?.(accountId)
-      : entry.mediaAdd === true
-        ? readMediaAdditionScope?.(accountId)
-        : entry.mediaSearch === true
-          ? readMediaSearchScope?.(accountId)
-          : entry.targetedSearch === true
-            ? readTargetedScope?.(accountId)
-            : readScope(accountId));
+    const allowed = await (entry.seriesMonitor === true
+      ? readEpisodeMonitoringScope?.(accountId)
+      : entry.seriesAdd === true
+        ? readSeriesAdditionScope?.(accountId)
+        : entry.mediaAdd === true
+          ? readMediaAdditionScope?.(accountId)
+          : entry.mediaSearch === true
+            ? readMediaSearchScope?.(accountId)
+            : entry.targetedSearch === true
+              ? readTargetedScope?.(accountId)
+              : readScope(accountId));
     if (
       !allowed ||
       current(handle, accountId) !== entry ||
@@ -156,21 +173,23 @@ function createConsentRequests({
     return {
       client: entry.client,
       scope:
-        entry.seriesAdd === true
-          ? ("library:read media:search series:add" as const)
-          : entry.mediaAdd === true
-            ? ("library:read media:add media:search" as const)
-            : entry.mediaSearch === true
-              ? ("library:read media:search" as const)
-              : entry.supervisionRead === true
-                ? ("library:read supervision:read" as const)
-                : entry.targetedSearch === true
-                  ? ("downloads:write library:read preferences:read releases:search" as const)
-                  : entry.preferencesWrite === true
-                    ? ("library:read preferences:read preferences:write" as const)
-                    : entry.preferencesRead === true
-                      ? ("library:read preferences:read" as const)
-                      : ("library:read" as const),
+        entry.seriesMonitor === true
+          ? ("library:read series:monitor" as const)
+          : entry.seriesAdd === true
+            ? ("library:read media:search series:add" as const)
+            : entry.mediaAdd === true
+              ? ("library:read media:add media:search" as const)
+              : entry.mediaSearch === true
+                ? ("library:read media:search" as const)
+                : entry.supervisionRead === true
+                  ? ("library:read supervision:read" as const)
+                  : entry.targetedSearch === true
+                    ? ("downloads:write library:read preferences:read releases:search" as const)
+                    : entry.preferencesWrite === true
+                      ? ("library:read preferences:read preferences:write" as const)
+                      : entry.preferencesRead === true
+                        ? ("library:read preferences:read" as const)
+                        : ("library:read" as const),
       ...(entry.renewalAvailable === true
         ? { renewalAvailable: true as const }
         : {}),
@@ -202,10 +221,12 @@ function createConsentRequests({
         (request.mediaSearch === true) !== (entry.mediaSearch === true) ||
         (request.mediaAdd === true) !== (entry.mediaAdd === true) ||
         (request.seriesAdd === true) !== (entry.seriesAdd === true) ||
+        (request.seriesMonitor === true) !== (entry.seriesMonitor === true) ||
         ((entry.preferencesWrite === true ||
           entry.targetedSearch === true ||
           entry.supervisionRead === true ||
-          entry.mediaSearch === true) &&
+          entry.mediaSearch === true ||
+          entry.seriesMonitor === true) &&
           !sessionDigest))
     )
       return false;
@@ -220,15 +241,17 @@ function createConsentRequests({
       return false;
     entry.phase = "checking";
     try {
-      const allowed = await (entry.seriesAdd === true
-        ? readSeriesAdditionScope?.(accountId)
-        : entry.mediaAdd === true
-          ? readMediaAdditionScope?.(accountId)
-          : entry.mediaSearch === true
-            ? readMediaSearchScope?.(accountId)
-            : entry.targetedSearch === true
-              ? readTargetedScope?.(accountId)
-              : readScope(accountId));
+      const allowed = await (entry.seriesMonitor === true
+        ? readEpisodeMonitoringScope?.(accountId)
+        : entry.seriesAdd === true
+          ? readSeriesAdditionScope?.(accountId)
+          : entry.mediaAdd === true
+            ? readMediaAdditionScope?.(accountId)
+            : entry.mediaSearch === true
+              ? readMediaSearchScope?.(accountId)
+              : entry.targetedSearch === true
+                ? readTargetedScope?.(accountId)
+                : readScope(accountId));
       if (
         !allowed ||
         !(await stillOwner()) ||
@@ -251,6 +274,9 @@ function createConsentRequests({
                 : {}),
               ...(entry.mediaAdd === true ? { mediaAdd: true as const } : {}),
               ...(entry.seriesAdd === true ? { seriesAdd: true as const } : {}),
+              ...(entry.seriesMonitor === true
+                ? { seriesMonitor: true as const }
+                : {}),
               ...(entry.supervisionRead === true
                 ? { supervisionRead: true as const }
                 : {}),
@@ -267,7 +293,8 @@ function createConsentRequests({
         (entry.preferencesWrite === true ||
           entry.targetedSearch === true ||
           entry.supervisionRead === true ||
-          entry.mediaSearch === true) &&
+          entry.mediaSearch === true ||
+          entry.seriesMonitor === true) &&
         sessionDigest
       )
         entry.sessionDigest = sessionDigest;
@@ -293,13 +320,15 @@ function createConsentRequests({
     // Keep an exhausted request reserved until the short expiry.
     if (value.kind === "deny") return { decision: value };
     try {
-      const currentScope = await (entry.seriesAdd === true
-        ? readSeriesAdditionScope?.(entry.accountId)
-        : entry.mediaAdd === true
-          ? readMediaAdditionScope?.(entry.accountId)
-          : entry.mediaSearch === true
-            ? readMediaSearchScope?.(entry.accountId)
-            : readScope(entry.accountId));
+      const currentScope = await (entry.seriesMonitor === true
+        ? readEpisodeMonitoringScope?.(entry.accountId)
+        : entry.seriesAdd === true
+          ? readSeriesAdditionScope?.(entry.accountId)
+          : entry.mediaAdd === true
+            ? readMediaAdditionScope?.(entry.accountId)
+            : entry.mediaSearch === true
+              ? readMediaSearchScope?.(entry.accountId)
+              : readScope(entry.accountId));
       if (
         currentScope &&
         value.sources.every((id) => currentScope.has(id)) &&
@@ -327,7 +356,8 @@ export function createLocalFixtureConsentRequests(options: ConsentOptions) {
       input.supervisionRead === true ||
       input.mediaSearch === true ||
       input.mediaAdd === true ||
-      input.seriesAdd === true
+      input.seriesAdd === true ||
+      input.seriesMonitor === true
         ? null
         : open(input),
     preview,
@@ -349,6 +379,7 @@ export function createLocalPrivateWebConsentRequests(
     enableMediaSearch?: boolean;
     enableMediaAdd?: boolean;
     enableSeriesAdd?: boolean;
+    enableSeriesMonitor?: boolean;
   },
 ) {
   const { open, preview, decide, take } = createConsentRequests(options);
@@ -362,7 +393,8 @@ export function createLocalPrivateWebConsentRequests(
       (input.supervisionRead === true && !options.enableSupervision) ||
       (input.mediaSearch === true && !options.enableMediaSearch) ||
       (input.mediaAdd === true && !options.enableMediaAdd) ||
-      (input.seriesAdd === true && !options.enableSeriesAdd)
+      (input.seriesAdd === true && !options.enableSeriesAdd) ||
+      (input.seriesMonitor === true && !options.enableSeriesMonitor)
         ? null
         : open({ ...input, renewalAvailable: false }),
     preview,
@@ -404,6 +436,12 @@ export function createLocalPrivateWebConsentRequests(
           : {}),
         ...(result.decision.mediaAdd === true && result.sessionDigest
           ? { mediaAdd: true as const, sessionDigest: result.sessionDigest }
+          : {}),
+        ...(result.decision.seriesMonitor === true && result.sessionDigest
+          ? {
+              seriesMonitor: true as const,
+              sessionDigest: result.sessionDigest,
+            }
           : {}),
         ...(result.decision.seriesAdd === true && result.sessionDigest
           ? { seriesAdd: true as const, sessionDigest: result.sessionDigest }

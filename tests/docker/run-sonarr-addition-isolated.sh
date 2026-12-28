@@ -8,6 +8,8 @@ node_path="$(command -v node)"
 proof="$(realpath "$1")"
 binary="$(realpath "$2")"
 version="$3"
+episode_proof="${ARRPILOT_NATIVE_EPISODE_MONITORING_PROOF:-0}"
+[[ "$episode_proof" == 0 || "$episode_proof" == 1 ]]
 test "$version" = "4.0.20.3014"
 test -f "$proof"
 test -x "$binary"
@@ -31,7 +33,7 @@ openssl verify -CAfile "$work/ca.pem" -verify_hostname skyhook.sonarr.tv "$work/
 # namespace. No host /etc/hosts rewrite and no actual external DNS request.
 printf '127.0.0.1 localhost skyhook.sonarr.tv\n::1 localhost\n' > "$work/hosts"
 sudo unshare --net --mount --propagation private -- /bin/bash -euc '
-  run_uid="$1"; run_gid="$2"; work="$3"; shift 3
+  run_uid="$1"; run_gid="$2"; work="$3"; episode_proof="$4"; shift 4
   ip link set lo up
   test "$(ip -o link show | wc -l)" -eq 1
   mount --bind "$work/hosts" /etc/hosts
@@ -39,5 +41,5 @@ sudo unshare --net --mount --propagation private -- /bin/bash -euc '
   # The private network namespace alone permits the dropped UID to bind 443.
   sysctl -qw net.ipv4.ip_unprivileged_port_start=443
   exec setpriv --reuid "$run_uid" --regid "$run_gid" --clear-groups --no-new-privs \
-    env -i PATH=/usr/bin:/bin LANG=C.UTF-8 "$@" "$work/leaf.pem" "$work/leaf.key" "$work/ca.pem"
-' bash "$(id -u)" "$(id -g)" "$work" "$node_path" "$proof" "$binary" "$version"
+    env -i PATH=/usr/bin:/bin LANG=C.UTF-8 ARRPILOT_NATIVE_EPISODE_MONITORING_PROOF="$episode_proof" "$@" "$work/leaf.pem" "$work/leaf.key" "$work/ca.pem"
+' bash "$(id -u)" "$(id -g)" "$work" "$episode_proof" "$node_path" "$proof" "$binary" "$version"

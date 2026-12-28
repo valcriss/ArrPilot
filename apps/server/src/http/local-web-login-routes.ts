@@ -424,6 +424,7 @@ const oauthConsentDecision = z.discriminatedUnion("kind", [
     mediaSearch: z.literal(true).optional(),
     mediaAdd: z.literal(true).optional(),
     seriesAdd: z.literal(true).optional(),
+    seriesMonitor: z.literal(true).optional(),
     sources: z
       .array(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/u))
       .min(1)
@@ -2624,7 +2625,7 @@ export function createLocalWebLoginRoutes(
             ? maxQueueObservationRefLength + 1024
             : personalPreference
               ? 1024
-              : 4096,
+              : 16 * 1024,
           reviewing
             ? activeArrReviewInput
             : personalPreference

@@ -1,3 +1,4 @@
+import { privateRadarrCollectionsInput } from "./private-radarr-collections.js";
 import { privateSonarrSeriesPreparationInput } from "./private-sonarr-series-preparation.js";
 import { privateSonarrLookupInput } from "./private-sonarr-title-lookup.js";
 import { privateRadarrMoviePreparationInput } from "./private-radarr-movie-preparation.js";
@@ -92,6 +93,7 @@ import {
   createVerifiedPrivateCurrentFileReader,
   createVerifiedPrivateReleaseReader,
   createVerifiedPrivateRadarrLookupReader,
+  createVerifiedPrivateRadarrCollectionsReader,
   createVerifiedPrivateSonarrLookupReader,
   createVerifiedRadarrMoviePreparationReader,
   createVerifiedSonarrSeriesPreparationReader,
@@ -1546,6 +1548,35 @@ export function createPrivateArrDraftInspection(
       ? result.value
       : { state: "unavailable" as const, source: query.data.source };
   }
+  async function inspectRadarrCollections(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    const query = privateRadarrCollectionsInput.safeParse(request);
+    if (
+      contract !== "private-web" ||
+      !query.success ||
+      !permission.selectionScope
+    )
+      return null;
+    const result = await withDraft(
+      actor,
+      query.data.source,
+      permission,
+      (read, approved, permit) =>
+        createVerifiedPrivateRadarrCollectionsReader(read)(
+          approved,
+          permit,
+          query.data,
+        ),
+      "interactive-metadata",
+    );
+    return result.state === "available"
+      ? result.value
+      : { state: "unavailable" as const, source: query.data.source };
+  }
+
   async function inspectRadarrLookup(
     actor: string,
     request: unknown,
@@ -1683,6 +1714,7 @@ export function createPrivateArrDraftInspection(
   return Object.assign(inspect, {
     inspectRadarrPage,
     inspectRadarrLookup,
+    inspectRadarrCollections,
     inspectSonarrLookup,
     inspectRadarrMoviePreparation,
     inspectSonarrSeriesPreparation,

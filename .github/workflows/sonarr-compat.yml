@@ -10,6 +10,7 @@ on:
       - "apps/server/src/infrastructure/local-arr-status-fixture.ts"
       - "apps/server/src/application/arr-status-response.ts"
       - "apps/server/src/application/verified-arr-status.ts"
+      - "apps/server/src/application/private-radarr-collections.ts"
       - "apps/server/src/application/private-arr-catalogue-selection.ts"
       - "apps/server/src/infrastructure/local-arr-draft-preview.ts"
       - "apps/server/src/application/local-dual-arr-library.ts"
@@ -36,7 +37,13 @@ on:
       - "packages/database/src/schema-check.mjs"
       - "apps/server/test/sonarr-binary-compat.mjs"
       - "apps/server/test/native-sonarr-*.mjs"
+      - "apps/server/test/native-radarr-*.mjs"
+      - "apps/server/src/application/radarr-addition-contract.ts"
+      - "tests/docker/run-radarr-addition-isolated.sh"
       - "apps/server/src/application/sonarr-addition-contract.ts"
+      - "apps/server/src/application/sonarr-episode-monitoring-contract.ts"
+      - "apps/server/src/application/verified-sonarr-episode-monitoring.ts"
+      - "apps/server/src/network/local-verified-sonarr-episode-monitoring-channel.ts"
       - "tests/docker/run-sonarr-addition-isolated.sh"
       - "apps/server/test/pinned-arr-catalogue-seeds.mjs"
       - "apps/server/test/packaged-native-read-proof.mjs"
@@ -164,15 +171,25 @@ jobs:
             exec setpriv --reuid "$run_uid" --regid "$run_gid" --clear-groups --no-new-privs \
               env -i PATH=/usr/bin:/bin LANG=C.UTF-8 ARRPILOT_CHECK_PACKAGED_NATIVE="$packaged" "$@"
           ' bash "$(id -u)" "$(id -g)" "$ARR_KIND" "$(command -v node)" "${args[@]}"
-      - name: Qualify unmonitored Sonarr addition with synthetic metadata
+      - name: Qualify unmonitored Sonarr addition and exact episode monitoring with synthetic metadata
         if: matrix.kind == 'sonarr'
         id: isolated_addition
         env:
           ARR_VERSION: ${{ matrix.version }}
+          ARRPILOT_NATIVE_EPISODE_MONITORING_PROOF: "1"
         run: |
           bash tests/docker/run-sonarr-addition-isolated.sh \
             "$PWD/apps/server/test/native-sonarr-addition-proof.mjs" \
             "$RUNNER_TEMP/arr-compat/Sonarr/Sonarr" "$ARR_VERSION"
+      - name: Qualify Radarr four movie addition modes with synthetic metadata
+        if: matrix.kind == 'radarr'
+        id: isolated_radarr_addition
+        env:
+          ARR_VERSION: ${{ matrix.version }}
+        run: |
+          bash tests/docker/run-radarr-addition-isolated.sh \
+            "$PWD/apps/server/test/native-radarr-addition-proof.mjs" \
+            "$RUNNER_TEMP/arr-compat/Radarr/Radarr" "$ARR_VERSION"
       - name: Summarize pinned Arr compatibility
         if: always()
         shell: bash
@@ -185,6 +202,7 @@ jobs:
           VERIFY_OUTCOME: ${{ steps.verify_binary.outcome }}
           READ_OUTCOME: ${{ steps.isolated_read.outcome }}
           ADDITION_OUTCOME: ${{ steps.isolated_addition.outcome }}
+          RADARR_ADDITION_OUTCOME: ${{ steps.isolated_radarr_addition.outcome }}
         run: |
           set -euo pipefail
           outcome_label() {
@@ -202,12 +220,13 @@ jobs:
             if [[ -n "$ARR_PEER_VERSION" ]]; then
               printf -- '- Pinned peer: Radarr `%s`\n' "$ARR_PEER_VERSION"
             fi
-            printf '\nScenario: loopback-only process network, disposable read and synthetic-addition data.\n\n'
+            printf '\nScenario: loopback-only process network, disposable read, synthetic addition and exact episode monitoring data.\n\n'
             printf '| Step | Outcome |\n| --- | --- |\n'
             printf '| Install dependencies | %s |\n' "$(outcome_label "$INSTALL_OUTCOME")"
             printf '| Build server | %s |\n' "$(outcome_label "$BUILD_OUTCOME")"
             printf '| Fetch and verify pinned binaries | %s |\n' "$(outcome_label "$VERIFY_OUTCOME")"
             printf '| Isolated adapter read | %s |\n' "$(outcome_label "$READ_OUTCOME")"
-            printf '| Sonarr synthetic unmonitored addition | %s |\n' "$(outcome_label "$ADDITION_OUTCOME")"
+            printf '| Sonarr synthetic unmonitored addition and exact episode monitoring | %s |\n' "$(outcome_label "$ADDITION_OUTCOME")"
+            printf '| Radarr synthetic four movie addition modes | %s |\n' "$(outcome_label "$RADARR_ADDITION_OUTCOME")"
             printf '\nNot covered: other versions, real instances or credentials, remote MCP, watched-series addition, real write actions and media downloads.\n'
           } >> "$GITHUB_STEP_SUMMARY"

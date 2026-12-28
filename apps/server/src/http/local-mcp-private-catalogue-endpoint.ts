@@ -1,4 +1,32 @@
 import {
+  movieAdditionBatchConfirmInput,
+  movieAdditionBatchReceiptInput,
+  movieAdditionBatchExecutionOutput,
+  movieAdditionBatchReceiptOutput,
+  movieAdditionBatchReviewOutput,
+  matchesMovieAdditionBatchReview,
+  matchesMovieAdditionBatchReceipts,
+} from "../application/active-movie-addition-batch.js";
+import { movieAdditionBatchInput } from "../application/radarr-movie-addition-batch-contract.js";
+import {
+  matchesPrivateRadarrCollections,
+  privateRadarrCollectionsInput,
+  privateRadarrCollectionsOutput,
+} from "../application/private-radarr-collections.js";
+import {
+  episodeMonitoringInspectQuery,
+  episodeMonitoringPrepareQuery,
+  episodeMonitoringConfirmQuery,
+  episodeMonitoringReceiptQuery,
+} from "../application/active-episode-monitoring-execution.js";
+import {
+  episodeMonitoringInspectionOutput,
+  episodeMonitoringReviewOutput,
+  episodeMonitoringExecutionOutput,
+  episodeMonitoringReceiptOutput,
+  matchesEpisodeMonitoringReview,
+} from "../application/episode-monitoring-web-contract.js";
+import {
   privateSonarrSeriesPreparationInput,
   privateSonarrSeriesPreparationOutput,
 } from "../application/private-sonarr-series-preparation.js";
@@ -316,17 +344,28 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readMediaEvidence?: ReadMediaEvidence;
   readReleases?: ReadReleases;
   readRadarrLookup?: PrivateCatalogue["readRadarrLookup"];
+  readRadarrCollections?: PrivateCatalogue["readRadarrCollections"];
   readSonarrLookup?: PrivateCatalogue["readSonarrLookup"];
   readRadarrMoviePreparation?: PrivateCatalogue["readRadarrMoviePreparation"];
   readSonarrSeriesPreparation?: PrivateCatalogue["readSonarrSeriesPreparation"];
   prepareMovieAddition?: PrivateCatalogue["prepareMovieAddition"];
   executeMovieAddition?: PrivateCatalogue["executeMovieAddition"];
+  prepareMovieAdditionBatch?: PrivateCatalogue["prepareMovieAdditionBatch"];
+  executeMovieAdditionBatch?: PrivateCatalogue["executeMovieAdditionBatch"];
+  readMovieAdditionBatchReceipts?: PrivateCatalogue["readMovieAdditionBatchReceipts"];
+
   readMovieAdditionReceipt?: PrivateCatalogue["readMovieAdditionReceipt"];
   reconcileMovieAdditionReceipt?: PrivateCatalogue["reconcileMovieAdditionReceipt"];
   prepareSeriesAddition?: PrivateCatalogue["prepareSeriesAddition"];
   executeSeriesAddition?: PrivateCatalogue["executeSeriesAddition"];
   readSeriesAdditionReceipt?: PrivateCatalogue["readSeriesAdditionReceipt"];
   reconcileSeriesAdditionReceipt?: PrivateCatalogue["reconcileSeriesAdditionReceipt"];
+  inspectEpisodeMonitoring?: PrivateCatalogue["inspectEpisodeMonitoring"];
+  prepareEpisodeMonitoring?: PrivateCatalogue["prepareEpisodeMonitoring"];
+  executeEpisodeMonitoring?: PrivateCatalogue["executeEpisodeMonitoring"];
+  readEpisodeMonitoringReceipt?: PrivateCatalogue["readEpisodeMonitoringReceipt"];
+  reconcileEpisodeMonitoringReceipt?: PrivateCatalogue["reconcileEpisodeMonitoringReceipt"];
+
   readQueuePair?: ReadQueuePair;
   readPersonalPreference?: ReturnType<
     typeof createLocalMcpPersonalPreferenceReader
@@ -1910,6 +1949,53 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+      const readCollections = options.readRadarrCollections;
+      if (
+        readCollections &&
+        authInfo &&
+        authInfo.scopes.includes("library:read")
+      )
+        server.registerTool(
+          "read_local_radarr_collections",
+          {
+            description:
+              "Read only collections already known to one explicitly approved active Radarr source. Use selection.mode=known to list bounded summaries, or selection.mode=tmdb with the exact collection TMDB ID to read its known members. Registration is Radarr's report, not file evidence; future, excluded and not registered are distinct. Missing metadata is not global absence or completeness. Never look up or refresh an external catalogue, change monitoring, add films or launch a search.",
+            inputSchema: privateRadarrCollectionsInput,
+            outputSchema: privateRadarrCollectionsOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(12000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: unknown = null;
+            try {
+              if (!signal.aborted)
+                result = await readCollections(authInfo, input, signal);
+            } catch {
+              /* Redact upstream details. */
+            }
+            const output = privateRadarrCollectionsOutput.safeParse(result);
+            if (
+              !output.success ||
+              signal.aborted ||
+              !matchesPrivateRadarrCollections(output.data, input)
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Collection not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
+        );
       const lookup = options.readRadarrLookup;
       const mediaAdd =
         !!authInfo &&
@@ -2154,6 +2240,166 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         options.reconcileMovieAdditionReceipt
       ) {
         const auth = authInfo;
+        if (
+          options.prepareMovieAdditionBatch &&
+          options.executeMovieAdditionBatch &&
+          options.readMovieAdditionBatchReceipts
+        ) {
+          server.registerTool(
+            "review_movie_addition_batch",
+            {
+              description:
+                "Review 2–50 exact films with explicit source and settings for every film. No implicit alternative or write. Present all ready, already-registered and refused entries with their settings, then obtain explicit consent for the exact ready subset before add_movies. Retain the original ordered plan and batchRef for receipt recovery.",
+              inputSchema: movieAdditionBatchInput,
+              outputSchema: movieAdditionBatchReviewOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: true,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(70000),
+              ]);
+              let result: unknown = null;
+              try {
+                if (!signal.aborted)
+                  result = await options.prepareMovieAdditionBatch!(
+                    auth,
+                    input,
+                    signal,
+                  );
+              } catch {
+                /* redacted */
+              }
+              const r = movieAdditionBatchReviewOutput.safeParse(result);
+              if (
+                !r.success ||
+                signal.aborted ||
+                !matchesMovieAdditionBatchReview(r.data, input) ||
+                r.data.state === "not-submitted"
+              )
+                return {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: "Movie batch review unavailable or not authorized.",
+                    },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(r.data) }],
+                structuredContent: r.data,
+              };
+            },
+          );
+          server.registerTool(
+            "add_movies",
+            {
+              description:
+                "ONLY after the user explicitly confirms the exact ready subset of review_movie_addition_batch. Submit its unchanged batchRef and planDigest once; confirmedByUser must be true. Each ready film has its own durable journal, and a response with uncertain outcome stops the remaining entries. Never retry a group automatically. Monitoring/search may lead to downloads; no deletion, no profile substitution, no claim of transfer. If the reply is lost, use get_movie_addition_batch_receipts with the original plan and batchRef.",
+              inputSchema: movieAdditionBatchConfirmInput.extend({
+                confirmedByUser: z.literal(true),
+              }),
+              outputSchema: movieAdditionBatchExecutionOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: true,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(70000),
+              ]);
+              let result: unknown = null;
+              try {
+                if (!signal.aborted)
+                  result = await options.executeMovieAdditionBatch!(
+                    auth,
+                    { batchRef: input.batchRef, planDigest: input.planDigest },
+                    signal,
+                  );
+              } catch {
+                /* redacted */
+              }
+              const r = movieAdditionBatchExecutionOutput.safeParse(result);
+              if (
+                !r.success ||
+                signal.aborted ||
+                (r.data.state !== "not-submitted" &&
+                  (r.data.batchRef !== input.batchRef ||
+                    r.data.planDigest !== input.planDigest))
+              )
+                return {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: "Batch outcome unconfirmed. Read receipts; never retry the batch.",
+                    },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(r.data) }],
+                structuredContent: r.data,
+              };
+            },
+          );
+          server.registerTool(
+            "get_movie_addition_batch_receipts",
+            {
+              description:
+                "Read the durable independent child receipts of a previously reviewed movie batch using its original ordered plan and batchRef. An invisible receipt proves neither absence nor that a film was not submitted. No repeat, no new registration, no native write. For an unknown visible child use reconcile_movie_addition_receipt on its exact source and operation ID.",
+              inputSchema: movieAdditionBatchReceiptInput,
+              outputSchema: movieAdditionBatchReceiptOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(70000),
+              ]);
+              let result: unknown = null;
+              try {
+                if (!signal.aborted)
+                  result = await options.readMovieAdditionBatchReceipts!(
+                    auth,
+                    input,
+                    signal,
+                  );
+              } catch {
+                /* redacted */
+              }
+              const r = movieAdditionBatchReceiptOutput.safeParse(result);
+              if (
+                !r.success ||
+                signal.aborted ||
+                r.data.state === "not-submitted" ||
+                !matchesMovieAdditionBatchReceipts(r.data, input)
+              )
+                return {
+                  isError: true,
+                  content: [
+                    { type: "text", text: "Batch receipts not visible." },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(r.data) }],
+                structuredContent: r.data,
+              };
+            },
+          );
+        }
         server.registerTool(
           "review_movie_addition",
           {
@@ -2323,6 +2569,208 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               content: [{ type: "text", text: JSON.stringify(r.data) }],
               structuredContent: r.data,
             };
+          },
+        );
+      }
+      const seriesMonitor =
+        !!authInfo &&
+        authInfo.scopes.length === 2 &&
+        authInfo.scopes.includes("library:read") &&
+        authInfo.scopes.includes("series:monitor");
+      if (
+        seriesMonitor &&
+        authInfo &&
+        options.inspectEpisodeMonitoring &&
+        options.prepareEpisodeMonitoring &&
+        options.executeEpisodeMonitoring &&
+        options.readEpisodeMonitoringReceipt &&
+        options.reconcileEpisodeMonitoringReceipt
+      ) {
+        const auth = authInfo;
+        const unavailable = (message: string) => ({
+          isError: true,
+          content: [{ type: "text" as const, text: message }],
+        });
+        const available = (data: Record<string, unknown>) => ({
+          content: [{ type: "text" as const, text: JSON.stringify(data) }],
+          structuredContent: data,
+        });
+        server.registerTool(
+          "inspect_series_episode_monitoring",
+          {
+            description:
+              "Read exact current episodes and monitoring/file flags of one already registered Sonarr series. Use native seriesId and TVDB identity in the same source. No changes or search; requires the separate series:monitor grant.",
+            inputSchema: episodeMonitoringInspectQuery,
+            outputSchema: episodeMonitoringInspectionOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = episodeMonitoringInspectionOutput.safeParse(
+              await options.inspectEpisodeMonitoring!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state === "episode-monitoring-inspection" &&
+              r.data.source === input.source &&
+              r.data.seriesId === input.seriesId &&
+              r.data.tvdbId === input.tvdbId
+              ? available(r.data)
+              : unavailable("Series not verified or not authorized.");
+          },
+        );
+        server.registerTool(
+          "review_episode_monitoring",
+          {
+            description:
+              "Prepare an exact additive or removal change on a registered Sonarr series for explicitly selected season/episode positions (up to 100). S00 requires explicit includeSpecials. A globally disabled series cannot be activated. No season/future changes or explicit search. Show every before/after result and obtain explicit user confirmation before calling set_episode_monitoring with the unmodified proof. An already-configured result needs no write.",
+            inputSchema: episodeMonitoringPrepareQuery,
+            outputSchema: episodeMonitoringReviewOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = episodeMonitoringReviewOutput.safeParse(
+              await options.prepareEpisodeMonitoring!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state !== "not-submitted" &&
+              matchesEpisodeMonitoringReview(r.data, input)
+              ? available(r.data)
+              : unavailable("Monitoring review unavailable or not authorized.");
+          },
+        );
+        server.registerTool(
+          "set_episode_monitoring",
+          {
+            description:
+              "ONLY after the user explicitly confirms this exact review, submit the unchanged source and one-use proof returned by review_episode_monitoring. Performs at most one exact episode monitoring PUT, no series/season/future changes or explicit search. Monitoring may lead to future acquisition by Sonarr. A native response alone is not proof; a matching independent observation verifies the change. Never retry an ambiguous outcome; read the receipt.",
+            inputSchema: episodeMonitoringConfirmQuery,
+            outputSchema: episodeMonitoringExecutionOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(90000),
+            ]);
+            const r = episodeMonitoringExecutionOutput.safeParse(
+              await options.executeEpisodeMonitoring!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              (r.data.state !== "journal-result" ||
+                !("receipt" in r.data.result) ||
+                (r.data.result.receipt.source === input.source &&
+                  r.data.result.receipt.operationId === input.proof))
+              ? available(r.data)
+              : unavailable(
+                  "Operation outcome unconfirmed. Read receipt; never retry automatically.",
+                );
+          },
+        );
+        server.registerTool(
+          "get_episode_monitoring_receipt",
+          {
+            description:
+              "Read the owner-only recorded episode monitoring receipt by source and exact operation ID (review proof). No native requests or retries. Reported does not mean independently observed.",
+            inputSchema: episodeMonitoringReceiptQuery,
+            outputSchema: episodeMonitoringReceiptOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(10000),
+            ]);
+            const r = episodeMonitoringReceiptOutput.safeParse(
+              await options.readEpisodeMonitoringReceipt!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state === "episode-monitoring-receipt" &&
+              r.data.receipt.source === input.source &&
+              r.data.receipt.operationId === input.operationId
+              ? available(r.data)
+              : unavailable("Receipt not visible.");
+          },
+        );
+        server.registerTool(
+          "reconcile_episode_monitoring_receipt",
+          {
+            description:
+              "Explicitly observe the exact complete snapshot of one reported or uncertain operation under its original readable active source. Only a matching observation changes the local receipt; no native write, search, or retry. A live series:monitor consent is required; after revocation use the Web receipt lookup.",
+            inputSchema: episodeMonitoringReceiptQuery,
+            outputSchema: episodeMonitoringReceiptOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = episodeMonitoringReceiptOutput.safeParse(
+              await options.reconcileEpisodeMonitoringReceipt!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state === "episode-monitoring-receipt" &&
+              r.data.receipt.source === input.source &&
+              r.data.receipt.operationId === input.operationId &&
+              r.data.receipt.state === "change-observed"
+              ? available(r.data)
+              : unavailable(
+                  "Observation unavailable or inconsistent; never retry.",
+                );
           },
         );
       }
