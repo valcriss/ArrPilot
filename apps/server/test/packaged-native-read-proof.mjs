@@ -2165,6 +2165,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         "get_weekly_digest",
         "get_notification_preferences",
         "get_download_observations",
+        "get_library_growth",
         "diagnose_instance",
         "list_source_incidents",
         "diagnose_media",
@@ -2940,6 +2941,26 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "sampled-page-counts-not-transfer-totals",
         );
 
+        const growth = await activeClient.callTool({
+          name: "get_library_growth",
+          arguments: { source: id, months: 24, page: 1 },
+        });
+        assert.notEqual(growth.isError, true);
+        assert.equal(growth.structuredContent.source, id);
+        assert.equal(growth.structuredContent.recordedDays, 0);
+        assert.equal(
+          growth.structuredContent.missingDays,
+          growth.structuredContent.expectedDays,
+        );
+        assert.deepEqual(growth.structuredContent.rows, []);
+        const webGrowth = await active({
+          action: "library-growth",
+          draftId: id,
+          months: 24,
+          page: 1,
+        });
+        assert.equal(webGrowth.state, "library-growth");
+        assert.deepEqual(webGrowth.result.rows, []);
         const diagnosis = await activeClient.callTool({
           name: "diagnose_instance",
           arguments: { source: id },
@@ -3328,6 +3349,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "get_weekly_digest",
           "get_notification_preferences",
           "get_download_observations",
+          "get_library_growth",
           "diagnose_instance",
           "list_source_incidents",
         ])

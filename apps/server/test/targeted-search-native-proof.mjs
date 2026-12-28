@@ -1,3 +1,5 @@
+import { createActiveArrLibraryCollector } from "../dist/application/active-arr-library-collector.js";
+import { createPrivateLibraryGrowth } from "../dist/application/private-library-growth.js";
 import { createActiveArrCalendarCollector } from "../dist/application/active-arr-calendar-collector.js";
 import { privateNativeCalendarObservationPath } from "../dist/application/private-native-calendar-observation.js";
 import { createActiveArrDownloadCollector } from "../dist/application/active-arr-download-collector.js";
@@ -839,6 +841,49 @@ export async function assertTargetedSearchNativeContract(
                 kind +
                 " independent download observations persisted via SQLite/TLS, no webhook or write.\n",
             );
+            // Fresh complete pinned source read; persist one real daily aggregate.
+            const libraryPath =
+              kind === "radarr" ? "/api/v3/movie" : "/api/v3/series";
+            allowedReads.add(libraryPath);
+            const collectLibrary = createActiveArrLibraryCollector({
+              approval,
+              store: lease,
+              openEnvelope: envelope.open,
+              connect: createLocalVerifiedArrChannel(ca),
+            });
+            const libraryReadsBefore = reads.filter(
+              (r) => r === libraryPath,
+            ).length;
+            await collectLibrary(globalThis.AbortSignal.timeout(35000));
+            const webGrowth = await call({
+              action: "library-growth",
+              draftId: draft.id,
+              months: 24,
+              page: 1,
+            });
+            assert.equal(webGrowth.state, "library-growth");
+            assert.equal(webGrowth.result.recordedDays, 1);
+            assert.equal(
+              webGrowth.result.missingDays,
+              webGrowth.result.expectedDays - 1,
+            );
+            assert.equal(webGrowth.result.rows.length, 1);
+            assert.equal(webGrowth.result.rows[0].kind, kind);
+            assert.ok(webGrowth.result.rows[0].titles > 0);
+            assert.equal(
+              webGrowth.result.rows[0].metric,
+              kind === "radarr"
+                ? "declared-file-bytes"
+                : "declared-episode-files",
+            );
+            assert.equal(
+              reads.filter((r) => r === libraryPath).length,
+              libraryReadsBefore + 1,
+            );
+            const readCount = reads.length;
+            await collectLibrary(globalThis.AbortSignal.timeout(35000));
+            assert.equal(reads.length, readCount);
+            assert.equal(seen.length, commandsBefore);
             const webHealth = await call({
               action: "health-history",
               draftId: draft.id,
@@ -923,6 +968,11 @@ export async function assertTargetedSearchNativeContract(
               undefined,
               undefined,
               createPrivateDownloadObservations(lease),
+              undefined, // sourceDiagnostics
+              undefined, // sourceIncidents
+              undefined, // sourceDiagnosticsGroup
+              undefined, // diagnosticReport
+              createPrivateLibraryGrowth(lease),
             );
             try {
               assert.equal(
@@ -946,6 +996,26 @@ export async function assertTargetedSearchNativeContract(
               assert.equal(
                 mcpDownloads.basis,
                 "sampled-page-counts-not-transfer-totals",
+              );
+              const mcpGrowth =
+                await inventoryCatalogue.readPage.readLibraryGrowth(
+                  inventoryAuth,
+                  { source: draft.id, months: 24, page: 1 },
+                  globalThis.AbortSignal.timeout(6000),
+                );
+              assert.deepEqual(mcpGrowth.rows, webGrowth.result.rows);
+              assert.equal(mcpGrowth.recordedDays, 1);
+              assert.equal(
+                await inventoryCatalogue.readPage.readLibraryGrowth(
+                  inventoryAuth,
+                  {
+                    source: "arr-00000000-0000-4000-8000-000000000001",
+                    months: 24,
+                    page: 1,
+                  },
+                  globalThis.AbortSignal.timeout(6000),
+                ),
+                null,
               );
               const readInventory = () =>
                 inventoryCatalogue.readPage.readSchedulerInventory(
@@ -1012,6 +1082,14 @@ export async function assertTargetedSearchNativeContract(
               inventoryCatalogue.consent.close();
               assert.equal(await readInventory(), null);
               assert.equal(
+                await inventoryCatalogue.readPage.readLibraryGrowth(
+                  inventoryAuth,
+                  { source: draft.id, months: 24, page: 1 },
+                  globalThis.AbortSignal.timeout(6000),
+                ),
+                null,
+              );
+              assert.equal(
                 await inventoryCatalogue.readPage.readDownloadObservations(
                   inventoryAuth,
                   { source: draft.id, days: 1 },
@@ -1046,6 +1124,13 @@ export async function assertTargetedSearchNativeContract(
               reopenedDownloads.latest,
               webDownloads.result.latest,
             );
+            const reopenedGrowth = await lease.readLibraryDailyGrowth(
+              fixture.adminId,
+              draft.id,
+              24,
+              1,
+            );
+            assert.deepEqual(reopenedGrowth.rows, webGrowth.result.rows);
             assert.equal(seen.length, commandsBefore);
             process.stdout.write(
               "Verified " +

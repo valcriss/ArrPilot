@@ -35,6 +35,10 @@ function fixture(
   readWebhookSummary?: Options["readWebhookSummary"],
 ) {
   const store = {
+    readLibraryDailyGrowth: vi.fn<Options["store"]["readLibraryDailyGrowth"]>(
+      async () => null,
+    ),
+
     readPrivateArrDraftBinding: vi.fn(async () => ({
       id: draftId,
       kind: "sonarr",
@@ -4041,4 +4045,42 @@ test("only currently visible active source gets a read-only webhook summary", as
   expect(JSON.stringify(await f.run({ action: "list" }))).not.toContain(
     "webhook",
   );
+});
+
+test("active library growth is read only, requires matching source and period, and rejects lost session", async () => {
+  const f = fixture(),
+    through = Date.parse("2026-12-28T00:00:00Z");
+  const value = {
+    source: draftId,
+    scope: "current-activation-source-copies" as const,
+    observedAtMs: through + 1000,
+    months: 1 as const,
+    fromDayMs: Date.parse("2026-11-28T00:00:00Z"),
+    throughDayMs: through,
+    expectedDays: 31,
+    recordedDays: 0,
+    missingDays: 31,
+    page: 1,
+    total: 0,
+    nextPage: null,
+    rows: [],
+  };
+  f.store.readLibraryDailyGrowth.mockResolvedValue(value);
+  expect(
+    await f.run({ action: "library-growth", draftId, months: 1, page: 1 }),
+  ).toEqual({ state: "library-growth", result: value });
+  expect(f.store.readLibraryDailyGrowth).toHaveBeenLastCalledWith(
+    "admin",
+    draftId,
+    1,
+    1,
+  );
+  expect(
+    await f.run({ action: "library-growth", draftId, months: 3, page: 1 }),
+  ).toEqual({ state: "denied" });
+  f.store.readLibraryDailyGrowth.mockResolvedValue(null);
+  expect(
+    await f.run({ action: "library-growth", draftId, months: 1, page: 1 }),
+  ).toEqual({ state: "denied" });
+  expect(f.paths).toEqual([]);
 });

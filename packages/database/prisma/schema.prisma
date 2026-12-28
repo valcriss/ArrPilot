@@ -146,6 +146,7 @@ model ArrInstance {
   downloadIncidents ArrDownloadIncident[]
   transferConditionEpisodes ArrTransferConditionEpisode[]
   scheduledDiagnostics ArrScheduledDiagnostic[]
+  libraryDailyObservations ArrLibraryDailyObservation[]
   downloadNotificationPreferences ArrDownloadNotificationPreference[]
   downloadStagnation ArrDownloadStagnation?
   healthTrackers ArrHealthTracker[]
@@ -1343,4 +1344,25 @@ model ArrTransferConditionEpisode {
  actor UserAccount? @relation(fields:[actorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
  @@index([closedAtMs],map:"arr_transfer_condition_retention_idx")
  @@map("arr_transfer_condition_episodes")
+}
+
+
+model ArrLibraryDailyObservation {
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  dayStartMs BigInt @map("day_start_ms")
+  capturedAtMs BigInt @map("captured_at_ms")
+  kind String
+  titles Int
+  monitored Int
+  reported Int
+  noFile Int @map("no_file")
+  unknownFile Int @map("unknown_file")
+  metricKnown Int @map("metric_known")
+  metricUnknown Int @map("metric_unknown")
+  declaredTotal String? @map("declared_total")
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([instanceId,activationId,dayStartMs])
+  @@index([dayStartMs],map:"arr_library_daily_retention_idx")
+  @@map("arr_library_daily_observations")
 }

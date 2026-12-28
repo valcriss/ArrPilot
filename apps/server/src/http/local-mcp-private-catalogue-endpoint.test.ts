@@ -1247,6 +1247,36 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
         "no-search-download-or-write",
       ],
     }),
+    readLibraryGrowth: async () => ({
+      source,
+      scope: "current-activation-source-copies",
+      observedAtMs: Date.parse("2026-12-28T12:00:00Z"),
+      months: 3,
+      fromDayMs: Date.parse("2026-09-28T00:00:00Z"),
+      throughDayMs: Date.parse("2026-12-28T00:00:00Z"),
+      expectedDays: 92,
+      recordedDays: 1,
+      missingDays: 91,
+      page: 1,
+      total: 1,
+      nextPage: null,
+      rows: [
+        {
+          dayStartMs: Date.parse("2026-12-28T00:00:00Z"),
+          capturedAtMs: Date.parse("2026-12-28T01:00:00Z"),
+          kind: "radarr",
+          titles: 2,
+          monitored: 2,
+          reported: 2,
+          noFile: 0,
+          unknownFile: 0,
+          metricKnown: 1,
+          metricUnknown: 1,
+          declaredTotal: "90071992547409930",
+          metric: "declared-file-bytes",
+        },
+      ],
+    }),
     readDownloadObservations: async () => ({
       source,
       observedAtMs,
@@ -1638,6 +1668,29 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     expect(
       await call("diagnose_instances", { sources: [source, source] }),
     ).not.toHaveProperty("result.structuredContent");
+    expect(await call("get_library_growth")).toMatchObject({
+      result: {
+        structuredContent: {
+          source,
+          months: 3,
+          page: 1,
+          recordedDays: 1,
+          missingDays: 91,
+          rows: [{ declaredTotal: "90071992547409930" }],
+        },
+      },
+    });
+    for (const input of [
+      { source, months: 1 },
+      { source, page: 2 },
+      { source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1" },
+      { source, months: 2 },
+      { source, action: "collect" },
+    ]) {
+      expect(await call("get_library_growth", input)).not.toHaveProperty(
+        "result.structuredContent",
+      );
+    }
     expect(await call("get_download_observations")).toMatchObject({
       result: {
         structuredContent: {
@@ -1687,6 +1740,7 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     revoked = true;
     expect(await call("get_scheduler_status")).toEqual({ status: 401 });
     expect(await call("get_download_observations")).toEqual({ status: 401 });
+    expect(await call("get_library_growth")).toEqual({ status: 401 });
     expect(await call("diagnose_instance")).toEqual({ status: 401 });
     expect(await call("get_diagnostic_report", { source, days: 1 })).toEqual({
       status: 401,
