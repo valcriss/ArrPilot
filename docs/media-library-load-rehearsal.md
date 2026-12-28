@@ -130,3 +130,11 @@ value, and an approved source revision. It does not expose an observation
 token or enable actions. Leaving the view, changing the filter, a failed
 read, or local expiration clears the displayed rows. Existing mixed,
 Sonarr and source-approval workflows keep their previous behavior.
+
+## Mesures reproductibles de performance
+
+La [recette performance et accessibilité](performance-and-accessibility.md)
+ajoute une mesure du lecteur compilé en transport simulé, sans appels externes,
+aux tailles de 10 000 films et 50 000 épisodes, ainsi que l'observation du
+démarrage privé après migration. La preuve reste distincte d'un benchmark
+complet de latence native ou d'une recette de production.

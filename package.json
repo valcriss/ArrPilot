@@ -19,9 +19,12 @@
     "docs:dev": "vitepress dev docs --host 127.0.0.1",
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs --host 127.0.0.1",
-    "docs:test": "node --test tests/docs/static-site.test.mjs"
+    "docs:test": "node --test tests/docs/static-site.test.mjs",
+    "test:performance": "node tests/performance/library-benchmark.mjs && node tests/performance/startup-benchmark.mjs",
+    "test:accessibility": "playwright test -c playwright.accessibility.config.ts"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@eslint/js": "10.0.1",
     "@playwright/test": "1.66.1",
     "@types/node": "24.19.5",

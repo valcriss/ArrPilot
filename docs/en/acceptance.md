@@ -14,3 +14,5 @@ The [requirements](https://github.com/valcriss/ArrPilot/blob/main/docs/specifica
 | Release                   | Maintainer's explicit agreement, versioned docs and migration, scan/digests, private preproduction validation.                   |
 
 Track open qualification work: [#28 clients](https://github.com/valcriss/ArrPilot/issues/28), [#33 release selection](https://github.com/valcriss/ArrPilot/issues/33), [#48 diagnosis](https://github.com/valcriss/ArrPilot/issues/48), [#49 incidents](https://github.com/valcriss/ArrPilot/issues/49), [#56–58 finalization](https://github.com/valcriss/ArrPilot/issues/58). Never mark criteria complete without the correct evidence and actual maintainer validation.
+
+See the [reproducible performance and accessibility rehearsal](https://github.com/valcriss/ArrPilot/blob/main/docs/performance-and-accessibility.md) for precise fixture scope and limits. Automated a11y checks do not replace manual keyboard/screen-reader acceptance.

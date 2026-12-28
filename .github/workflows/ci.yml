@@ -104,6 +104,38 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  acceptance-evidence:
+    name: Performance and accessibility evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: npm install --global "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1]")"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Record bounded synthetic benchmark results
+        run: |
+          mkdir -p "$RUNNER_TEMP/arrpilot-performance"
+          node tests/performance/library-benchmark.mjs --users=1 > "$RUNNER_TEMP/arrpilot-performance/library-single.json"
+          node tests/performance/library-benchmark.mjs --users=2 > "$RUNNER_TEMP/arrpilot-performance/library-two.json"
+          node tests/performance/library-benchmark.mjs --users=5 > "$RUNNER_TEMP/arrpilot-performance/library-concurrent.json"
+          node tests/performance/startup-benchmark.mjs > "$RUNNER_TEMP/arrpilot-performance/startup.json"
+          cat "$RUNNER_TEMP"/arrpilot-performance/*.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: isolated-performance-evidence
+          path: ${{ runner.temp }}/arrpilot-performance/
+          if-no-files-found: error
+          retention-days: 90
+      - run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - run: pnpm test:accessibility --workers=2
+
   dependency-audit:
     name: Dependency audit
     runs-on: ubuntu-latest
@@ -522,6 +554,7 @@ jobs:
       [
         quality,
         browser,
+        acceptance-evidence,
         dependency-audit,
         local-docker,
         native-index,
@@ -531,9 +564,10 @@ jobs:
     env:
       QUALITY: ${{ needs.quality.result }}
       BROWSER: ${{ needs.browser.result }}
+      ACCEPTANCE_EVIDENCE: ${{ needs.acceptance-evidence.result }}
       DEPENDENCY_AUDIT: ${{ needs.dependency-audit.result }}
       LOCAL_DOCKER: ${{ needs.local-docker.result }}
       NATIVE_INDEX: ${{ needs.native-index.result }}
       PRIVATE_DESKTOP: ${{ needs.private-desktop-preflight.result }}
     steps:
-      - run: test "$QUALITY" = success && test "$BROWSER" = success && test "$DEPENDENCY_AUDIT" = success && test "$LOCAL_DOCKER" = success && test "$NATIVE_INDEX" = success && test "$PRIVATE_DESKTOP" = success
+      - run: test "$QUALITY" = success && test "$BROWSER" = success && test "$ACCEPTANCE_EVIDENCE" = success && test "$DEPENDENCY_AUDIT" = success && test "$LOCAL_DOCKER" = success && test "$NATIVE_INDEX" = success && test "$PRIVATE_DESKTOP" = success
