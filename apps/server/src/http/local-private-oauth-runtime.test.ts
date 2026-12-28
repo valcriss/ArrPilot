@@ -213,7 +213,54 @@ test("real local OIDC authorizes separate preference consent and never widens th
     nextPage: null,
     rows: [],
   }));
+  const tastePreference = {
+    likedGenres: ["drama" as const],
+    excludedGenres: [],
+    minimumRatingTenths: 70,
+    endedSeriesOnly: true,
+    version: 2,
+    updatedAtMs: 1000,
+  };
+  const libraryTaste = {
+    read: vi.fn(async (auth: { scopes: string[] }) => ({
+      state: "visible" as const,
+      source,
+      preference: tastePreference,
+      canEdit: auth.scopes.includes("preferences:write"),
+      effect: "own-account-local-only" as const,
+    })),
+    save: vi.fn(async () => ({
+      state: "saved" as const,
+      source,
+      preference: { ...tastePreference, version: 3 },
+      canEdit: true,
+      effect: "own-account-local-only" as const,
+    })),
+    candidates: vi.fn(async () => ({
+      source,
+      kind: "radarr" as const,
+      scope: "observed-source-copies-only" as const,
+      observedAt: "2026-12-28T12:00:00.000Z",
+      preferenceVersion: 2,
+      fileState: "reported" as const,
+      page: 1,
+      total: 0,
+      nextPage: null,
+      coverage: {
+        observed: 0,
+        excludedFileState: 0,
+        excludedGenre: 0,
+        unknownGenre: 0,
+        belowRating: 0,
+        unknownRating: 0,
+        notEnded: 0,
+        unknownSeriesStatus: 0,
+      },
+      rows: [],
+    })),
+  };
   const runtime = await startLocalPrivateOAuthRuntime({
+    libraryTaste,
     readLibraryGrowth,
     executeTargetedSearch,
     executeTargetedBatch,
@@ -401,6 +448,43 @@ test("real local OIDC authorizes separate preference consent and never widens th
       }),
     ).toContain('"missingDays":92');
     expect(readLibraryGrowth).toHaveBeenCalledOnce();
+    expect(await call(basic)).not.toContain("get_media_preferences");
+    expect(await call(basic)).not.toContain("get_recommendation_candidates");
+    expect(await call(extended)).toContain("get_media_preferences");
+    expect(await call(extended)).toContain("get_recommendation_candidates");
+    expect(await call(extended)).not.toContain("update_media_preferences");
+    expect(await call(writer)).toContain("update_media_preferences");
+    expect(
+      await call(extended, "tools/call", {
+        name: "get_media_preferences",
+        arguments: { source },
+      }),
+    ).toContain('"canEdit":false');
+    expect(
+      await call(extended, "tools/call", {
+        name: "get_recommendation_candidates",
+        arguments: { source },
+      }),
+    ).toContain('"preferenceVersion":2');
+    const tasteChange = {
+      source,
+      expectedVersion: 2,
+      preference: {
+        likedGenres: ["drama"],
+        excludedGenres: [],
+        minimumRatingTenths: 70,
+        endedSeriesOnly: true,
+      },
+      confirmedByUser: true,
+    };
+    expect(
+      await call(writer, "tools/call", {
+        name: "update_media_preferences",
+        arguments: tasteChange,
+      }),
+    ).toContain('"version":3');
+    expect(libraryTaste.save).toHaveBeenCalledOnce();
+
     expect(await call(basic)).not.toContain(
       "read_local_arr_personal_preference",
     );

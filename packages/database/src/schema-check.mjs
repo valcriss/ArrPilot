@@ -1510,6 +1510,26 @@ export function assertDatabaseSchema(databasePath) {
       "DATABASE_SCHEMA_LAYOUT",
     );
     requireSchema(
+      table.get("library_taste_preferences"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT user_id,liked_genres,excluded_genres,minimum_rating_tenths,ended_series_only,version,updated_at_ms FROM library_taste_preferences LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM pragma_table_info('library_taste_preferences') WHERE name='user_id' AND pk=1",
+        )
+        .get()?.n === 1 &&
+        db
+          .prepare(
+            `SELECT count(*) AS n FROM pragma_foreign_key_list('library_taste_preferences') WHERE "from"='user_id' AND "table"='user_accounts' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+          )
+          .get()?.n === 1,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
       table.get("arr_personal_media_preferences"),
       "DATABASE_SCHEMA_LAYOUT",
     );

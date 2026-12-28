@@ -283,6 +283,27 @@ export async function acquireStartupDatabase(databasePath) {
           })
           .catch(() => null);
       },
+      runLibraryTastePreference: (
+        actor,
+        action,
+        input,
+        sessionDigest,
+        authorizeOAuthWrite,
+      ) =>
+        scope
+          .run(async () => {
+            const { runLibraryTastePreferenceUnderLease } =
+              await import("./library-taste-preference.js");
+            return runLibraryTastePreferenceUnderLease(
+              lease.database,
+              actor,
+              action,
+              input,
+              sessionDigest,
+              authorizeOAuthWrite,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
       runPersonalMediaPreference: (
         actor,
         action,

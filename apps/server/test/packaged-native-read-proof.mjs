@@ -2340,6 +2340,35 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         );
         const tools = await preferenceClient.listTools();
         assert.ok(tools.tools.some((t) => t.name === personalTool));
+        assert.ok(tools.tools.some((t) => t.name === "get_media_preferences"));
+        assert.ok(
+          tools.tools.some((t) => t.name === "get_recommendation_candidates"),
+        );
+        assert.ok(
+          !tools.tools.some((t) => t.name === "update_media_preferences"),
+        );
+        const tasteBeforeHits = chosen.hits.length;
+        const taste = await preferenceClient.callTool({
+          name: "get_media_preferences",
+          arguments: { source: chosen.saved.id },
+        });
+        assert.equal(taste.structuredContent.preference.version, 0);
+        assert.equal(taste.structuredContent.canEdit, false);
+        assert.equal(chosen.hits.length, tasteBeforeHits);
+        const candidates = await preferenceClient.callTool({
+          name: "get_recommendation_candidates",
+          arguments: { source: chosen.saved.id, fileState: "all" },
+        });
+        assert.equal(candidates.isError === true, false);
+        assert.equal(candidates.structuredContent.source, chosen.saved.id);
+        assert.ok(candidates.structuredContent.coverage.observed > 0);
+        assert.ok(candidates.structuredContent.rows.length > 0);
+        const unselectedTaste = await preferenceClient.callTool({
+          name: "get_media_preferences",
+          arguments: { source: other.saved.id },
+        });
+        assert.equal(unselectedTaste.isError, true);
+
         assert.ok(
           !tools.tools.some(
             (t) => t.name === "write_local_arr_personal_preference",
@@ -2418,6 +2447,55 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         );
         const tools = await writer.listTools();
         assert.ok(tools.tools.some((t) => t.name === writeTool));
+        assert.ok(
+          tools.tools.some((t) => t.name === "update_media_preferences"),
+        );
+        const tasteChange = {
+          source: chosen.saved.id,
+          expectedVersion: 0,
+          preference: {
+            likedGenres: ["drama"],
+            excludedGenres: [],
+            minimumRatingTenths: null,
+            endedSeriesOnly: false,
+          },
+          confirmedByUser: true,
+        };
+        const tasteWriteHits = chosen.hits.length;
+        const tasteSaved = await writer.callTool({
+          name: "update_media_preferences",
+          arguments: tasteChange,
+        });
+        assert.equal(tasteSaved.structuredContent.state, "saved");
+        assert.equal(tasteSaved.structuredContent.preference.version, 1);
+        assert.deepEqual(tasteSaved.structuredContent.preference.likedGenres, [
+          "drama",
+        ]);
+        const tasteConflict = await writer.callTool({
+          name: "update_media_preferences",
+          arguments: tasteChange,
+        });
+        assert.equal(tasteConflict.structuredContent.state, "conflict");
+        assert.equal(chosen.hits.length, tasteWriteHits);
+        const webTaste = await active({
+          action: "taste-read",
+          draftId: other.saved.id,
+        });
+        assert.equal(webTaste.state, "taste-read");
+        assert.deepEqual(
+          webTaste.result.preference,
+          tasteSaved.structuredContent.preference,
+        );
+        const unselectedTaste = await writer.callTool({
+          name: "update_media_preferences",
+          arguments: {
+            ...tasteChange,
+            source: other.saved.id,
+            expectedVersion: 1,
+          },
+        });
+        assert.equal(unselectedTaste.isError, true);
+
         const beforeSearch = feeds.sonarr.stats().searches;
         const observed = await writer.callTool({
           name: personalTool,

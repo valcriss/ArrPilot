@@ -1,4 +1,10 @@
 import {
+  createPrivateLibraryTaste,
+  privateLibraryTasteInput,
+  privateLibraryTasteWriteInput,
+  privateLibraryCandidatesInput,
+} from "./private-library-taste.js";
+import {
   createPrivateLibraryGrowth,
   privateLibraryGrowthInput,
 } from "./private-library-growth.js";
@@ -321,6 +327,61 @@ export function createLocalMcpPersonalPreferenceWriter(
   };
 }
 
+/** Local-only account taste profile. Read and recommendation require the
+ * explicit preferences:read grant; saves also require the synchronous write
+ * authorization and explicit confirmation/expected version. */
+export function createLocalMcpLibraryTaste(
+  options: Parameters<typeof createPrivateLibraryTaste>[0],
+  oauth: FixtureReadOptions["oauth"],
+  approvals: ReturnType<typeof createLocalMcpPrivateConsent>,
+) {
+  const authorize = withPrivateConsent(oauth),
+    taste = createPrivateLibraryTaste(options);
+  return {
+    read(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = privateLibraryTasteInput.safeParse(input);
+      if (!q.success || !auth.scopes.includes("preferences:read"))
+        return Promise.resolve(null);
+      return authorize(
+        auth,
+        q.data.source,
+        signal,
+        async (actor, permission) => {
+          const value = await taste.read(actor, q.data, permission);
+          return value.state === "visible"
+            ? {
+                ...value,
+                canEdit:
+                  value.canEdit && auth.scopes.includes("preferences:write"),
+              }
+            : null;
+        },
+      );
+    },
+    save(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = privateLibraryTasteWriteInput.safeParse(input);
+      if (
+        !q.success ||
+        !auth.scopes.includes("preferences:read") ||
+        !auth.scopes.includes("preferences:write")
+      )
+        return Promise.resolve(null);
+      const guard = approvals.writeAuthorization(auth, q.data.source, signal);
+      if (!guard) return Promise.resolve(null);
+      return authorize(auth, q.data.source, signal, (actor, permission) =>
+        taste.save(actor, q.data, permission, undefined, guard),
+      );
+    },
+    candidates(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = privateLibraryCandidatesInput.safeParse(input);
+      if (!q.success || !auth.scopes.includes("preferences:read"))
+        return Promise.resolve(null);
+      return authorize(auth, q.data.source, signal, (actor, permission) =>
+        taste.candidates(actor, q.data, permission),
+      );
+    },
+  };
+}
 type Store = Pick<
   Extract<
     Awaited<ReturnType<typeof acquireStartupDatabase>>,

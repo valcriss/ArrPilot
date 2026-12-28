@@ -1,4 +1,14 @@
 import {
+  privateLibraryTasteInput,
+  privateLibraryTasteWriteInput,
+  privateLibraryTasteOutput,
+  matchesLibraryTaste,
+  privateLibraryCandidatesInput,
+  privateLibraryCandidatesOutput,
+  matchesLibraryCandidates,
+} from "../application/private-library-taste.js";
+import type { createLocalMcpLibraryTaste } from "../application/local-mcp-private-arr.js";
+import {
   privateLibraryGrowthInput,
   privateLibraryGrowthOutput,
   matchesLibraryGrowth,
@@ -579,6 +589,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   reconcileMovieMonitoringReceipt?: PrivateCatalogue["reconcileMovieMonitoringReceipt"];
 
   readQueuePair?: ReadQueuePair;
+  libraryTaste?: ReturnType<typeof createLocalMcpLibraryTaste>;
   readPersonalPreference?: ReturnType<
     typeof createLocalMcpPersonalPreferenceReader
   >;
@@ -652,6 +663,143 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+      }
+      const taste = options.libraryTaste;
+      if (taste && authInfo?.scopes.includes("preferences:read")) {
+        server.registerTool(
+          "get_media_preferences",
+          {
+            description:
+              "Read your account-wide explicit liked/excluded genres, minimum native rating and ended-only series choice through one approved active source. Requires preferences:read. No Arr call or write.",
+            inputSchema: privateLibraryTasteInput,
+            outputSchema: privateLibraryTasteOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let raw: unknown = null;
+            try {
+              if (!signal.aborted)
+                raw = await taste.read(authInfo, input, signal);
+            } catch {
+              /* redact */
+            }
+            const out = privateLibraryTasteOutput.safeParse(raw);
+            if (
+              !out.success ||
+              signal.aborted ||
+              out.data.state !== "visible" ||
+              !matchesLibraryTaste(out.data, input) ||
+              (out.data.canEdit &&
+                !authInfo.scopes.includes("preferences:write"))
+            )
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "Personal preference not visible." },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
+        );
+        server.registerTool(
+          "get_recommendation_candidates",
+          {
+            description:
+              "Rank source-local title copies using your explicit library tastes: exclusion, minimum declared rating, ended-series choice and matched liked genres. Missing evidence cannot satisfy an exclusion/minimum/ended filter. Default fileState=reported, optional all or none. Fresh single-source observation; no external recommendation or actual file proof, no LLM, add/download/search or write. Requires preferences:read.",
+            inputSchema: privateLibraryCandidatesInput,
+            outputSchema: privateLibraryCandidatesOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let raw: unknown = null;
+            try {
+              if (!signal.aborted)
+                raw = await taste.candidates(authInfo, input, signal);
+            } catch {
+              /* redact */
+            }
+            const out = privateLibraryCandidatesOutput.safeParse(raw);
+            if (
+              !out.success ||
+              signal.aborted ||
+              !matchesLibraryCandidates(out.data, input)
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
+        );
+        if (authInfo.scopes.includes("preferences:write"))
+          server.registerTool(
+            "update_media_preferences",
+            {
+              description:
+                "Only after the user explicitly confirms the exact account-wide preference values, save their own taste profile through an approved active source. Requires preferences:write, confirmedByUser=true and expectedVersion from a fresh read. Conflicts require a new read and choice. No native Arr change.",
+              inputSchema: privateLibraryTasteWriteInput,
+              outputSchema: privateLibraryTasteOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: true,
+                idempotentHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              let raw: unknown = null;
+              try {
+                if (!signal.aborted)
+                  raw = await taste.save(authInfo, input, signal);
+              } catch {
+                /* redact */
+              }
+              const out = privateLibraryTasteOutput.safeParse(raw);
+              if (
+                !out.success ||
+                signal.aborted ||
+                out.data.state === "visible" ||
+                out.data.state === "unavailable" ||
+                !matchesLibraryTaste(out.data, input)
+              )
+                return {
+                  isError: true,
+                  content: [
+                    { type: "text", text: "Personal preference not visible." },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(out.data) }],
+                structuredContent: out.data,
+              };
+            },
+          );
       }
       const readPersonalPreference = options.readPersonalPreference;
       if (
