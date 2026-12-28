@@ -1,3 +1,4 @@
+import { projectPrivateLibraryStatistics } from "../application/private-library-statistics.js";
 import { privateSourceIncidentsInput } from "../application/private-source-incidents.js";
 import {
   projectPrivateQualityProfiles,
@@ -34,6 +35,7 @@ test("the dedicated local resource never registers demo, write, or download tool
   let tooLarge = false;
   let badReply: "throw" | "metadata" | undefined;
   let cacheEvidence = false;
+  let statsEvidence: "valid" | "wrong-source" | undefined;
   const readPage = vi.fn(async (_auth: unknown, query: unknown) => {
     if (
       !visible ||
@@ -57,6 +59,23 @@ test("the dedicated local resource never registers demo, write, or download tool
         page: 500,
         totalMatches: 10_000,
         nextPage: null,
+        ...(statsEvidence
+          ? {
+              statistics: projectPrivateLibraryStatistics(
+                "radarr",
+                statsEvidence === "wrong-source"
+                  ? "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2"
+                  : source,
+                Array.from({ length: 10000 }, () => ({
+                  year: 2026,
+                  monitored: true,
+                  files: "reported" as const,
+                  reportedFileBytes: 123,
+                })),
+                "2026-12-28T12:00:00.000Z",
+              ),
+            }
+          : {}),
         ...(cacheEvidence
           ? {
               observation: {
@@ -277,7 +296,48 @@ test("the dedicated local resource never registers demo, write, or download tool
       }),
     ).toMatchObject({ result: { isError: true } }); // default always fresh
     cacheEvidence = false;
+    const statisticsChoice = {
+      ...choice,
+      arguments: {
+        source,
+        page: 500,
+        extendedRadarr: true,
+        includeStatistics: true,
+      },
+    };
+    expect(await result("tools/call", statisticsChoice)).toMatchObject({
+      result: { isError: true },
+    });
+    statsEvidence = "valid";
+    expect(await result("tools/call", statisticsChoice)).toMatchObject({
+      result: {
+        structuredContent: {
+          statistics: {
+            source,
+            titles: 10000,
+            storage: { declaredBytes: "1230000" },
+          },
+        },
+      },
+    });
+    expect(
+      await result("tools/call", {
+        ...choice,
+        arguments: { source, page: 500, extendedRadarr: true },
+      }),
+    ).toMatchObject({ result: { isError: true } });
+    statsEvidence = "wrong-source";
+    expect(await result("tools/call", statisticsChoice)).toMatchObject({
+      result: { isError: true },
+    });
+    statsEvidence = undefined;
     const calls = readPage.mock.calls.length;
+    expect(
+      await result("tools/call", {
+        ...statisticsChoice,
+        arguments: { ...statisticsChoice.arguments, reuseObservation: true },
+      }),
+    ).toMatchObject({ result: { isError: true } });
     await result("tools/call", { ...choice, arguments: { source, page: 500 } });
     await result("tools/call", {
       ...choice,

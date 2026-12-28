@@ -1,3 +1,4 @@
+import { matchesPrivateCatalogueStatistics } from "../application/private-library-statistics.js";
 import { readWebSessionDigest } from "@arrpilot/security";
 import { privatePersonalMediaPreferenceWebInput } from "../application/private-personal-media-preference.js";
 import {
@@ -3429,12 +3430,14 @@ export function createLocalWebLoginRoutes(
               : reply(response, 404);
           }
           const output = privateSingleCataloguePageOutput.safeParse(result);
+          const query = privateWebRadarrPageInput.safeParse(input.value);
           if (
+            query.success &&
             output.success &&
+            matchesPrivateCatalogueStatistics(output.data, query.data) &&
             (output.data.state === "unavailable" ||
               (output.data.kind === "radarr" &&
-                output.data.page ===
-                  privateWebRadarrPageInput.safeParse(input.value).data?.page))
+                output.data.page === query.data.page))
           )
             return reply(response, 200, undefined, output.data);
           return reply(response, 404);
