@@ -1593,6 +1593,109 @@ test("confirms one exact Radarr film and recovers only its approved command", as
   }
 });
 
+test("fresh MCP catalogue pages share two permits, bound queued reads and revalidate before source access", async () => {
+  const f = fixture();
+  const resource = new URL("http://127.0.0.1:8081/mcp");
+  const actors = ["admin-a", "admin-b", "admin-c", "admin-d", "admin-e"].map(
+    (accountId, index) => ({
+      token: `fictitious-token-${index}`,
+      clientId: `fixture-client-${index}`,
+      scopes: ["library:read"],
+      expiresAt: Math.floor(Date.now() / 1000) + 60,
+      resource,
+      extra: { accountId, consentId: `fixture-grant-${index}` },
+    }),
+  );
+  let resume!: () => void;
+  const pause = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  let entered = 0;
+  const connect = vi.fn(async () => {
+    entered++;
+    if (entered <= 2) await pause;
+    return f.connect();
+  });
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    { ...f.options, connect },
+    [draftId],
+    async ({ token }) => actors.find((actor) => actor.token === token) ?? null,
+  );
+  for (const actor of actors)
+    expect(
+      await catalogue.consent.activate({
+        id: actor.extra.consentId,
+        clientId: actor.clientId,
+        accountId: actor.extra.accountId,
+        sources: [draftId],
+        stillSignedIn: async () => true,
+      }),
+    ).toBe(true);
+  const [a, b, c, d, e] = actors;
+  if (!a || !b || !c || !d || !e) throw Error("Missing synthetic actor");
+  const query = { source: draftId };
+  const pending = [
+    catalogue.readPage(a, query, f.permission.signal),
+    catalogue.readPage(b, query, f.permission.signal),
+  ];
+  const aborted = new AbortController();
+  let queued: ReturnType<typeof catalogue.readPage>[];
+  try {
+    await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(2));
+    // Same actor and another costly private-read tool cannot acquire a permit.
+    expect(await catalogue.readPage(a, query, f.permission.signal)).toBeNull();
+    expect(
+      await catalogue.readPage.readQueue(c, query, f.permission.signal),
+    ).toBeNull();
+    queued = [
+      catalogue.readPage(c, query, f.permission.signal),
+      catalogue.readPage(d, query, aborted.signal),
+      catalogue.readPage(e, query, f.permission.signal),
+    ];
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(connect).toHaveBeenCalledTimes(2);
+    // Queued actors can be revoked or disconnected without any upstream read.
+    expect(
+      catalogue.consent.revokeSource(
+        c.extra.accountId,
+        c.extra.consentId,
+        draftId,
+      ),
+    ).toBe(true);
+    aborted.abort();
+    expect(await queued[1]).toBeNull();
+    expect(connect).toHaveBeenCalledTimes(2);
+  } finally {
+    resume();
+  }
+  for (const response of await Promise.all(pending))
+    expect(response).toMatchObject({
+      state: "observed",
+      kind: "sonarr",
+      totalMatches: 1,
+    });
+  expect(await queued[0]).toBeNull();
+  expect(await queued[2]).toMatchObject({
+    state: "observed",
+    kind: "sonarr",
+    totalMatches: 1,
+  });
+  // Exactly three successful fresh observations: each reads status + series.
+  expect(connect).toHaveBeenCalledTimes(6);
+  const before = connect.mock.calls.length;
+  expect(await catalogue.readPage(c, query, f.permission.signal)).toBeNull();
+  expect(await catalogue.readPage(a, query, aborted.signal)).toBeNull();
+  expect(connect).toHaveBeenCalledTimes(before);
+  // Transport errors also release the permit for a later valid fresh read.
+  connect.mockRejectedValueOnce(new Error("synthetic peer offline"));
+  expect(await catalogue.readPage(a, query, f.permission.signal)).toMatchObject(
+    { state: "unavailable" },
+  );
+  expect(await catalogue.readPage(a, query, f.permission.signal)).toMatchObject(
+    { state: "observed" },
+  );
+});
+
 test("the administrator catalogue requires independent consent and the approved draft revision", async () => {
   const f = fixture();
   const resource = new URL("http://127.0.0.1:8081/mcp");
