@@ -1,3 +1,4 @@
+import { projectPrivateLibraryStatistics } from "../application/private-library-statistics.js";
 import {
   createLocalFixtureConsentRequests,
   createLocalPrivateWebConsentRequests,
@@ -1297,6 +1298,7 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
     receiptCorrelation: "not-established" as const,
     rows: [],
   }));
+  let statsEvidence: "valid" | "wrong-source" | undefined;
   const moviePage = vi.fn(async () => {
     if (revokeOnMoviePage) stillActive = false;
     return {
@@ -1305,6 +1307,23 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       page: 500,
       totalMatches: 10_000,
       nextPage: null,
+      ...(statsEvidence
+        ? {
+            statistics: projectPrivateLibraryStatistics(
+              "radarr",
+              statsEvidence === "wrong-source"
+                ? "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2"
+                : draftId,
+              Array.from({ length: 10000 }, () => ({
+                year: 2026,
+                monitored: true,
+                files: "reported" as const,
+                reportedFileBytes: 123,
+              })),
+              "2026-12-28T12:00:00.000Z",
+            ),
+          }
+        : {}),
       rows: [
         {
           title: "Test",
@@ -1540,6 +1559,22 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       movieInput,
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
+    const statsInput = { ...movieInput, includeStatistics: true };
+    expect((await sendMoviePage(statsInput, authorized)).status).toBe(404);
+    statsEvidence = "valid";
+    const statsResponse = await sendMoviePage(statsInput, authorized);
+    expect(statsResponse.status).toBe(200);
+    expect(await statsResponse.json()).toMatchObject({
+      statistics: {
+        source: draftId,
+        titles: 10000,
+        storage: { declaredBytes: "1230000" },
+      },
+    });
+    expect((await sendMoviePage(movieInput, authorized)).status).toBe(404);
+    statsEvidence = "wrong-source";
+    expect((await sendMoviePage(statsInput, authorized)).status).toBe(404);
+    statsEvidence = undefined;
     const sendQueue = (body: unknown, headers: Record<string, string>) =>
       fetch(origin + drafts + "/private-queue", {
         method: "POST",

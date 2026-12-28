@@ -78,7 +78,13 @@ export function advanceStagnation(
   activation: string,
   at: number,
   raw: unknown,
-): DownloadStagnationSummary | undefined {
+):
+  | {
+      summary: DownloadStagnationSummary;
+      possibleKeys: ReadonlySet<string>;
+      progressedKeys: ReadonlySet<string>;
+    }
+  | undefined {
   const previous = db
     .prepare(
       "SELECT activation_id,observed_at_ms,threshold_minutes,rows_json FROM arr_download_stagnation WHERE instance_id=?",
@@ -112,10 +118,26 @@ export function advanceStagnation(
   db.prepare(
     "INSERT INTO arr_download_stagnation(instance_id,activation_id,observed_at_ms,threshold_minutes,rows_json) VALUES(?,?,?,?,?)",
   ).run(source, activation, at, raw.thresholdMinutes, JSON.stringify(rows));
+  const possibleKeys = new Set(
+    rows
+      .filter((r) => at - r.since >= raw.thresholdMinutes * 60000)
+      .map((r) => r.key),
+  );
+  const progressedKeys = new Set(
+    rows
+      .filter((r) => {
+        const old = indexed.get(r.key);
+        return old && old.size === r.size && r.remaining < old.remaining;
+      })
+      .map((r) => r.key),
+  );
   return {
-    thresholdMinutes: raw.thresholdMinutes,
-    eligible: rows.length,
-    possible: rows.filter((r) => at - r.since >= raw.thresholdMinutes * 60000)
-      .length,
+    summary: {
+      thresholdMinutes: raw.thresholdMinutes,
+      eligible: rows.length,
+      possible: possibleKeys.size,
+    },
+    possibleKeys,
+    progressedKeys,
   };
 }

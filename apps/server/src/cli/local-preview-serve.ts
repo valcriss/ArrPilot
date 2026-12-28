@@ -1,3 +1,4 @@
+import { createActiveArrLibraryCollector } from "../application/active-arr-library-collector.js";
 import type { LocalReleaseGrabQualification } from "./local-private-mcp-trial.js";
 import { createMonitoringAutomationWorker } from "../application/monitoring-automation-worker.js";
 import { createActiveArrCalendarCollector } from "../application/active-arr-calendar-collector.js";
@@ -139,6 +140,13 @@ export async function runLocalPreviewServe(
     if (webhooksEnabled && (!activeSources || !approval || !healthEnabled)) {
       io.stderr(
         "Incoming Arr webhooks require active pinned local sources and independent health polling.\n",
+      );
+      return 2;
+    }
+    const libraryGrowthEnabled = env.ARRPILOT_LIBRARY_GROWTH === "1";
+    if (libraryGrowthEnabled && (!activeSources || !approval)) {
+      io.stderr(
+        "Library growth recording requires active pinned local sources.\n",
       );
       return 2;
     }
@@ -305,6 +313,8 @@ export async function runLocalPreviewServe(
       const readBackup = () => backupState;
 
       let downloadMonitor: ReturnType<typeof startSchedulerLoop> | undefined;
+      let libraryGrowthMonitor:
+        ReturnType<typeof startSchedulerLoop> | undefined;
       let webhookHints: ReturnType<typeof createArrWebhookHints> | undefined;
       let webhookRoute:
         ReturnType<typeof createLocalArrWebhookRoute> | undefined;
@@ -504,6 +514,22 @@ export async function runLocalPreviewServe(
               await worker.cycle(signal);
             }, 60000);
           }
+          if (libraryGrowthEnabled && approval) {
+            const collect = createActiveArrLibraryCollector({
+              store: lease,
+              approval,
+              openEnvelope: vault.open,
+            });
+            let nextLibraryCycle = 0;
+            libraryGrowthMonitor = startSchedulerLoop(async (signal) => {
+              if (performance.now() < nextLibraryCycle) return;
+              try {
+                await collect(signal);
+              } finally {
+                nextLibraryCycle = performance.now() + 60 * 60_000;
+              }
+            }, 60_000);
+          }
           if (downloadMonitorEnabled && approval)
             downloadMonitor = startSchedulerLoop(
               createActiveArrDownloadCollector({
@@ -511,6 +537,7 @@ export async function runLocalPreviewServe(
                 approval,
                 openEnvelope: vault.open,
                 stagnationMinutes: Number(stagnation),
+                transferFingerprints: vault.transferIncidentFingerprints,
               }),
               60000,
             );
@@ -803,6 +830,7 @@ export async function runLocalPreviewServe(
             notificationDeliveryLoop?.close(),
             notificationRetentionLoop?.close(),
             downloadMonitor?.close(),
+            libraryGrowthMonitor?.close(),
             webhookHints?.close(),
           ]);
           webhookBus.clear();

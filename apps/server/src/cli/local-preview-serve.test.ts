@@ -394,3 +394,20 @@ test("invalid configurable stagnation threshold is rejected before opening lease
   );
   expect(service.acquire).not.toHaveBeenCalled();
 });
+
+test("daily library growth opt-in requires active pinned local sources before opening lease", async () => {
+  const output = capture();
+  expect(
+    await runLocalPreviewServe(
+      "/tmp/fixture.db",
+      { ARRPILOT_LIBRARY_GROWTH: "1" },
+      output,
+    ),
+  ).toBe(2);
+  expect(output.stderr).toHaveBeenCalledWith(
+    expect.stringContaining(
+      "Library growth recording requires active pinned local sources",
+    ),
+  );
+  expect(service.acquire).not.toHaveBeenCalled();
+});

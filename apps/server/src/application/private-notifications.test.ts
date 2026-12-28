@@ -117,3 +117,32 @@ test("security alert is scoped only to global system admin read, with no sensiti
     matchesNotificationEvents([{ ...security, severity: "info" }], null, now),
   ).toBe(false);
 });
+
+test("download condition notifications cannot impersonate health recovery or expose calendar details", () => {
+  const base = notificationEvent.parse({
+    id: event.id,
+    source,
+    category: "download",
+    code: "download-queue-blocked",
+    transition: "condition-ended",
+    severity: "info",
+    observedAtMs: now,
+    candidateVersion: null,
+    readAtMs: null,
+  });
+  expect(matchesNotificationEvents([base], source, now)).toBe(true);
+  for (const patch of [
+    { category: "health" },
+    { transition: "closed" },
+    { severity: "warning" },
+    { calendarDetail: event.calendarDetail },
+    { code: "source-incident" },
+  ])
+    expect(
+      matchesNotificationEvents(
+        [notificationEvent.parse({ ...base, ...patch })],
+        source,
+        now,
+      ),
+    ).toBe(false);
+});

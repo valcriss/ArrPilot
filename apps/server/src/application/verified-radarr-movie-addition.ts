@@ -1,3 +1,4 @@
+import { withPrivateCatalogueMutation } from "./private-catalogue-observation-cache.js";
 import { canonicalIp } from "../network/canonical-ip.js";
 import type { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
 import {
@@ -103,14 +104,17 @@ export function createVerifiedRadarrMovieAdditionTransport({
           !key.every((byte) => byte >= 33 && byte <= 126)
         )
           return unknown;
-        const response = await connected.dispatch(
-          Object.freeze({
-            authority: plan.authority,
-            path: plan.basePath + "/api/v3/movie",
-            apiKey: key.toString("ascii"),
-            command: Object.freeze(payload),
-          }),
-          signal,
+        const dispatchKey = key.toString("ascii");
+        const response = await withPrivateCatalogueMutation(() =>
+          connected.dispatch(
+            Object.freeze({
+              authority: plan.authority,
+              path: plan.basePath + "/api/v3/movie",
+              apiKey: dispatchKey,
+              command: Object.freeze(payload),
+            }),
+            signal,
+          ),
         );
         if (
           !(await permission.canContinue()) ||

@@ -132,18 +132,35 @@ export async function rehearseNativeCatalogueSdk(
       }),
       true,
     );
-    const page = (await call()).structuredContent;
+    const page = (await call({ includeStatistics: true })).structuredContent;
     assert.equal(page?.kind, "radarr");
     assert.equal(page.totalMatches, 10_000);
     assert.equal(page.page, 500);
     assert.equal(page.nextPage, null);
     assert.equal(page.rows.length, 20);
+    assert.deepEqual(page.statistics.source, source);
+    assert.equal(page.statistics.scope, "filtered-source-copies");
+    assert.equal(page.statistics.titles, 10000);
+    assert.equal(
+      page.statistics.monitoring.monitored +
+        page.statistics.monitoring.unmonitored,
+      10000,
+    );
+    assert.equal(
+      Object.values(page.statistics.files).reduce((a, b) => a + b, 0),
+      10000,
+    );
+    assert.equal(
+      page.statistics.storage.basis,
+      "source-declared-not-physical-or-deduplicated",
+    );
     const filtered = (
       await call({
         title: "tmdb:2000002002",
         page: 1,
         resolution: 2160,
         includeNativeIds: true,
+        includeStatistics: true,
       })
     ).structuredContent;
     assert.equal(filtered?.totalMatches, 1);
@@ -151,6 +168,23 @@ export async function rehearseNativeCatalogueSdk(
     assert.equal(filtered.nextPage, null);
     assert.equal(filtered.rows[0].files, "reported");
     assert.equal(filtered.rows[0].reportedResolution, 2160);
+    assert.equal(
+      filtered.statistics.resolution.buckets.find(
+        (row) => row.resolution === 2160,
+      ).count,
+      1,
+    );
+    assert.equal(filtered.statistics.storage.knownReportedFiles, 1);
+    assert.equal(filtered.statistics.storage.unknownReportedFiles, 0);
+    assert.equal(filtered.statistics.storage.declaredBytes, "5368709120");
+    assert.deepEqual(filtered.statistics.genres.buckets, [
+      { genre: "action", count: 1 },
+      { genre: "science-fiction", count: 1 },
+      { genre: "other", count: 1 },
+    ]);
+    assert.equal(filtered.statistics.genres.taggedTitles, 1);
+    assert.doesNotMatch(JSON.stringify(filtered), /Synthetic-Unclassified/u);
+
     const queueCall = () =>
       client.callTool({
         name: "read_local_arr_download_queue",

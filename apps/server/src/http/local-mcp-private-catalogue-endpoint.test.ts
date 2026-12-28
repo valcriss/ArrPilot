@@ -1,3 +1,5 @@
+import { projectPrivateLibraryStatistics } from "../application/private-library-statistics.js";
+import { privateSourceIncidentsInput } from "../application/private-source-incidents.js";
 import {
   projectPrivateQualityProfiles,
   projectPrivateQualityAssignment,
@@ -32,6 +34,8 @@ test("the dedicated local resource never registers demo, write, or download tool
   let visible = true;
   let tooLarge = false;
   let badReply: "throw" | "metadata" | undefined;
+  let cacheEvidence = false;
+  let statsEvidence: "valid" | "wrong-source" | undefined;
   const readPage = vi.fn(async (_auth: unknown, query: unknown) => {
     if (
       !visible ||
@@ -55,6 +59,32 @@ test("the dedicated local resource never registers demo, write, or download tool
         page: 500,
         totalMatches: 10_000,
         nextPage: null,
+        ...(statsEvidence
+          ? {
+              statistics: projectPrivateLibraryStatistics(
+                "radarr",
+                statsEvidence === "wrong-source"
+                  ? "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2"
+                  : source,
+                Array.from({ length: 10000 }, () => ({
+                  year: 2026,
+                  monitored: true,
+                  files: "reported" as const,
+                  reportedFileBytes: 123,
+                })),
+                "2026-12-28T12:00:00.000Z",
+              ),
+            }
+          : {}),
+        ...(cacheEvidence
+          ? {
+              observation: {
+                observedAt: "2026-12-28T00:00:00.000Z",
+                reuse: "cached" as const,
+                warning: "not-current-state-proof" as const,
+              },
+            }
+          : {}),
         rows: Array.from({ length: 20 }, (_, i) => ({
           title: "Movie " + (9981 + i),
           year: 2026,
@@ -92,9 +122,19 @@ test("the dedicated local resource never registers demo, write, or download tool
     state: "blocked" as const,
     registration: { state: "existing" as const, nativeId: 31 },
   }));
+  let calendarEvidence = false;
   const readSonarrCalendar = vi.fn(async () => ({
     state: "observed" as const,
     observedAt: "2027-01-02T18:00:00.000Z",
+    ...(calendarEvidence
+      ? {
+          observation: {
+            observedAt: "2027-01-02T18:00:00.000Z",
+            reuse: "cached" as const,
+            warning: "not-current-state-proof" as const,
+          },
+        }
+      : {}),
     page: 1,
     totalMatches: 0,
     nextPage: null,
@@ -229,7 +269,75 @@ test("the dedicated local resource never registers demo, write, or download tool
       (extended as { result: { structuredContent: { rows: unknown[] } } })
         .result.structuredContent.rows,
     ).toHaveLength(20);
+    const cacheChoice = {
+      ...choice,
+      arguments: {
+        source,
+        page: 500,
+        extendedRadarr: true,
+        reuseObservation: true,
+      },
+    };
+    expect(await result("tools/call", cacheChoice)).toMatchObject({
+      result: { isError: true },
+    }); // no evidence cannot masquerade as cache
+    cacheEvidence = true;
+    expect(await result("tools/call", cacheChoice)).toMatchObject({
+      result: {
+        structuredContent: {
+          observation: { reuse: "cached", warning: "not-current-state-proof" },
+        },
+      },
+    });
+    expect(
+      await result("tools/call", {
+        ...choice,
+        arguments: { source, page: 500, extendedRadarr: true },
+      }),
+    ).toMatchObject({ result: { isError: true } }); // default always fresh
+    cacheEvidence = false;
+    const statisticsChoice = {
+      ...choice,
+      arguments: {
+        source,
+        page: 500,
+        extendedRadarr: true,
+        includeStatistics: true,
+      },
+    };
+    expect(await result("tools/call", statisticsChoice)).toMatchObject({
+      result: { isError: true },
+    });
+    statsEvidence = "valid";
+    expect(await result("tools/call", statisticsChoice)).toMatchObject({
+      result: {
+        structuredContent: {
+          statistics: {
+            source,
+            titles: 10000,
+            storage: { declaredBytes: "1230000" },
+          },
+        },
+      },
+    });
+    expect(
+      await result("tools/call", {
+        ...choice,
+        arguments: { source, page: 500, extendedRadarr: true },
+      }),
+    ).toMatchObject({ result: { isError: true } });
+    statsEvidence = "wrong-source";
+    expect(await result("tools/call", statisticsChoice)).toMatchObject({
+      result: { isError: true },
+    });
+    statsEvidence = undefined;
     const calls = readPage.mock.calls.length;
+    expect(
+      await result("tools/call", {
+        ...statisticsChoice,
+        arguments: { ...statisticsChoice.arguments, reuseObservation: true },
+      }),
+    ).toMatchObject({ result: { isError: true } });
     await result("tools/call", { ...choice, arguments: { source, page: 500 } });
     await result("tools/call", {
       ...choice,
@@ -407,6 +515,25 @@ test("the dedicated local resource never registers demo, write, or download tool
         structuredContent: { state: "observed", totalMatches: 0, rows: [] },
       },
     });
+    const calendarReuse = {
+      ...calendar,
+      arguments: { ...calendar.arguments, reuseObservation: true },
+    };
+    expect(await result("tools/call", calendarReuse)).toMatchObject({
+      result: { isError: true },
+    });
+    calendarEvidence = true;
+    expect(await result("tools/call", calendarReuse)).toMatchObject({
+      result: {
+        structuredContent: {
+          observation: { reuse: "cached", warning: "not-current-state-proof" },
+        },
+      },
+    });
+    expect(await result("tools/call", calendar)).toMatchObject({
+      result: { isError: true },
+    });
+    calendarEvidence = false;
     readSonarrCalendar.mockRejectedValueOnce(
       new Error("private synthetic detail"),
     );
@@ -602,7 +729,7 @@ test("the dedicated local resource never registers demo, write, or download tool
     expect((await post("tools/call", mixedCatalogue)).status).toBe(401);
     expect(readMixedCatalogue).toHaveBeenCalledTimes(2);
     expect((await post("tools/call", calendar)).status).toBe(401);
-    expect(readSonarrCalendar).toHaveBeenCalledTimes(2);
+    expect(readSonarrCalendar).toHaveBeenCalledTimes(5); // fresh, three observation contract cases, rejected transport; no revoked call
     expect((await post("tools/call", preview)).status).toBe(401);
     expect(readDestination).toHaveBeenCalledTimes(2);
     expect((await post("tools/call", choice)).status).toBe(401);
@@ -1019,17 +1146,43 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
         "no-native-refresh-search-or-write",
       ],
     }),
-    readSourceIncidents: async () => ({
-      source,
-      observedAtMs,
-      days: 1,
-      fromMs: observedAtMs - 86400000,
-      total: 0,
-      truncated: false,
-      incidents: [],
-      groups: [],
-      basis: "retained-alert-episodes-current-activation",
-    }),
+    readSourceIncidents: async (_auth, input) => {
+      const query = privateSourceIncidentsInput.safeParse(input);
+      if (!query.success) return null;
+      return {
+        ...(query.data.filter ? { filter: query.data.filter } : {}),
+        source,
+        observedAtMs,
+        days: 1,
+        fromMs: observedAtMs - 86400000,
+        total: 1,
+        truncated: false,
+        incidents: [
+          {
+            id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+            code: "download-queue-blocked",
+            severity: "warning",
+            openedAtMs: observedAtMs - 2000,
+            lastSeenMs: observedAtMs - 1000,
+            lastObservedCount: 2,
+            acknowledgedAtMs: null,
+            closedAtMs: observedAtMs,
+            resolution: "condition-not-observed",
+            status: "condition-ended",
+            stale: false,
+          },
+        ],
+        groups: [
+          {
+            code: "download-queue-blocked",
+            episodes: 1,
+            open: 0,
+            acknowledgedOpen: 0,
+          },
+        ],
+        basis: "retained-alert-episodes-current-activation",
+      };
+    },
     readSourceDiagnostics: async () => ({
       source,
       observedAtMs,
@@ -1092,6 +1245,36 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
       limitations: [
         "no-global-or-transfer-total",
         "no-search-download-or-write",
+      ],
+    }),
+    readLibraryGrowth: async () => ({
+      source,
+      scope: "current-activation-source-copies",
+      observedAtMs: Date.parse("2026-12-28T12:00:00Z"),
+      months: 3,
+      fromDayMs: Date.parse("2026-09-28T00:00:00Z"),
+      throughDayMs: Date.parse("2026-12-28T00:00:00Z"),
+      expectedDays: 92,
+      recordedDays: 1,
+      missingDays: 91,
+      page: 1,
+      total: 1,
+      nextPage: null,
+      rows: [
+        {
+          dayStartMs: Date.parse("2026-12-28T00:00:00Z"),
+          capturedAtMs: Date.parse("2026-12-28T01:00:00Z"),
+          kind: "radarr",
+          titles: 2,
+          monitored: 2,
+          reported: 2,
+          noFile: 0,
+          unknownFile: 0,
+          metricKnown: 1,
+          metricUnknown: 1,
+          declaredTotal: "90071992547409930",
+          metric: "declared-file-bytes",
+        },
       ],
     }),
     readDownloadObservations: async () => ({
@@ -1333,11 +1516,39 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
       result: {
         structuredContent: {
           source,
-          total: 0,
+          total: 1,
+          incidents: [
+            {
+              code: "download-queue-blocked",
+              status: "condition-ended",
+              lastObservedCount: 2,
+            },
+          ],
           basis: "retained-alert-episodes-current-activation",
         },
       },
     });
+    expect(
+      await call("list_source_incidents", {
+        source,
+        days: 1,
+        filter: { code: "download-queue-blocked", status: "condition-ended" },
+      }),
+    ).toMatchObject({
+      result: {
+        structuredContent: {
+          filter: { code: "download-queue-blocked", status: "condition-ended" },
+          total: 1,
+        },
+      },
+    });
+    expect(
+      await call("list_source_incidents", {
+        source,
+        days: 1,
+        filter: { severity: "critical" },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
     expect(
       await call("list_source_incidents", {
         source,
@@ -1457,6 +1668,29 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     expect(
       await call("diagnose_instances", { sources: [source, source] }),
     ).not.toHaveProperty("result.structuredContent");
+    expect(await call("get_library_growth")).toMatchObject({
+      result: {
+        structuredContent: {
+          source,
+          months: 3,
+          page: 1,
+          recordedDays: 1,
+          missingDays: 91,
+          rows: [{ declaredTotal: "90071992547409930" }],
+        },
+      },
+    });
+    for (const input of [
+      { source, months: 1 },
+      { source, page: 2 },
+      { source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1" },
+      { source, months: 2 },
+      { source, action: "collect" },
+    ]) {
+      expect(await call("get_library_growth", input)).not.toHaveProperty(
+        "result.structuredContent",
+      );
+    }
     expect(await call("get_download_observations")).toMatchObject({
       result: {
         structuredContent: {
@@ -1506,6 +1740,7 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     revoked = true;
     expect(await call("get_scheduler_status")).toEqual({ status: 401 });
     expect(await call("get_download_observations")).toEqual({ status: 401 });
+    expect(await call("get_library_growth")).toEqual({ status: 401 });
     expect(await call("diagnose_instance")).toEqual({ status: 401 });
     expect(await call("get_diagnostic_report", { source, days: 1 })).toEqual({
       status: 401,

@@ -27,6 +27,9 @@ model Role {
 
 model UserAccount {
   incidentAcknowledgements ArrHealthAlertAcknowledgement[]
+  downloadIncidentAcknowledgements ArrDownloadIncident[]
+  transferConditionAcknowledgements ArrTransferConditionEpisode[]
+  downloadNotificationPreferences ArrDownloadNotificationPreference[]
   accountSecurityNotifications ArrAccountSecurityNotification[]
   notificationDeliveryRoutes ArrNotificationDeliveryRoute[] @relation("NotificationDeliveryRecipient")
   notificationDeliveryApprovals ArrNotificationDeliveryRoute[] @relation("NotificationDeliveryApprover")
@@ -56,6 +59,11 @@ model UserAccount {
   seriesPolicyIntents ArrSeriesPolicyIntent[]
   seasonPolicyIntents ArrSeasonPolicyIntent[]
   personalMediaPreferences ArrPersonalMediaPreference[]
+  libraryTastePreference LibraryTastePreference?
+  dashboardLayout DashboardLayoutPreference?
+  libraryWatchStatus LibraryWatchStatus[]
+  ownedLibraryLists LibraryPersonalList[]
+  sharedLibraryLists LibraryPersonalListShare[]
 
   @@index([roleKey, isActive])
   commandMigrationReviews ArrCommandMigrationReview[]
@@ -140,6 +148,11 @@ model ArrInstance {
   healthRollups ArrHealthRollup[]
   healthObservations ArrHealthObservation[]
   downloadObservations ArrDownloadObservation[]
+  downloadIncidents ArrDownloadIncident[]
+  transferConditionEpisodes ArrTransferConditionEpisode[]
+  scheduledDiagnostics ArrScheduledDiagnostic[]
+  libraryDailyObservations ArrLibraryDailyObservation[]
+  downloadNotificationPreferences ArrDownloadNotificationPreference[]
   downloadStagnation ArrDownloadStagnation?
   healthTrackers ArrHealthTracker[]
   healthIncidents ArrHealthIncident[]
@@ -1254,6 +1267,34 @@ model ArrMonitoringAutomationRevision {
   @@map("arr_monitoring_automation_revisions")
 }
 
+model ArrDownloadNotificationPreference {
+  userId String @map("user_id")
+  instanceId String @map("instance_id")
+  channel String
+  mode String
+  updatedAtMs BigInt @map("updated_at_ms")
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([userId,instanceId,channel])
+  @@map("arr_download_notification_preferences")
+}
+model ArrDownloadIncident {
+  id String @id
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  code String
+  openedAtMs BigInt @map("opened_at_ms")
+  lastSeenMs BigInt @map("last_seen_ms")
+  lastObservedCount Int @map("last_observed_count")
+  acknowledgedAtMs BigInt? @map("acknowledged_at_ms")
+  actorId String? @map("actor_id")
+  closedAtMs BigInt? @map("closed_at_ms")
+  resolution String?
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  actor UserAccount? @relation(fields:[actorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  @@index([closedAtMs],map:"arr_download_incidents_retention_idx")
+  @@map("arr_download_incidents")
+}
 model ArrDownloadObservation {
   instanceId String @map("instance_id")
   activationId String @map("activation_id")
@@ -1276,4 +1317,130 @@ model ArrDownloadStagnation {
   rowsJson String @map("rows_json")
   instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
   @@map("arr_download_stagnation")
+}
+
+model ArrScheduledDiagnostic {
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  period String
+  slotStartMs BigInt @map("slot_start_ms")
+  capturedAtMs BigInt @map("captured_at_ms")
+  payloadJson String @map("payload_json")
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([instanceId,activationId,period,slotStartMs])
+  @@index([period,capturedAtMs],map:"arr_scheduled_diagnostics_retention_idx")
+  @@map("arr_scheduled_diagnostics")
+}
+
+model ArrTransferConditionEpisode {
+ id String @id
+ instanceId String @map("instance_id")
+ activationId String @map("activation_id")
+ scopeHash String @map("scope_hash")
+ transferHash String @map("transfer_hash")
+ code String
+ openedAtMs BigInt @map("opened_at_ms")
+ lastSeenMs BigInt @map("last_seen_ms")
+ acknowledgedAtMs BigInt? @map("acknowledged_at_ms")
+ actorId String? @map("actor_id")
+ closedAtMs BigInt? @map("closed_at_ms")
+ resolution String?
+ instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+ actor UserAccount? @relation(fields:[actorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+ @@index([closedAtMs],map:"arr_transfer_condition_retention_idx")
+ @@map("arr_transfer_condition_episodes")
+}
+
+
+model ArrLibraryDailyObservation {
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  dayStartMs BigInt @map("day_start_ms")
+  capturedAtMs BigInt @map("captured_at_ms")
+  kind String
+  titles Int
+  monitored Int
+  reported Int
+  noFile Int @map("no_file")
+  unknownFile Int @map("unknown_file")
+  metricKnown Int @map("metric_known")
+  metricUnknown Int @map("metric_unknown")
+  declaredTotal String? @map("declared_total")
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([instanceId,activationId,dayStartMs])
+  @@index([dayStartMs],map:"arr_library_daily_retention_idx")
+  @@map("arr_library_daily_observations")
+}
+
+model LibraryTastePreference {
+  userId String @id @map("user_id")
+  likedGenres String @map("liked_genres")
+  excludedGenres String @map("excluded_genres")
+  minimumRatingTenths Int? @map("minimum_rating_tenths")
+  endedSeriesOnly Boolean @map("ended_series_only")
+  version Int
+  updatedAtMs BigInt @map("updated_at_ms")
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@map("library_taste_preferences")
+}
+
+model LibraryPersonalList {
+  id String @id
+  ownerId String @map("owner_id")
+  name String
+  kind String
+  version Int
+  createdAtMs BigInt @map("created_at_ms")
+  updatedAtMs BigInt @map("updated_at_ms")
+  owner UserAccount @relation(fields:[ownerId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  items LibraryPersonalListItem[]
+  shares LibraryPersonalListShare[]
+  @@index([ownerId,updatedAtMs,id],map:"library_personal_lists_owner_idx")
+  @@map("library_personal_lists")
+}
+model LibraryPersonalListItem {
+  listId String @map("list_id")
+  kind String
+  canonicalId Int @map("canonical_id")
+  title String?
+  position Int
+  addedAtMs BigInt @map("added_at_ms")
+  list LibraryPersonalList @relation(fields:[listId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([listId,kind,canonicalId])
+  @@index([listId,position,kind,canonicalId],map:"library_personal_list_items_order_idx")
+  @@map("library_personal_list_items")
+}
+model LibraryPersonalListShare {
+  listId String @map("list_id")
+  recipientId String @map("recipient_id")
+  sharedAtMs BigInt @map("shared_at_ms")
+  list LibraryPersonalList @relation(fields:[listId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  recipient UserAccount @relation(fields:[recipientId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([listId,recipientId])
+  @@index([recipientId,listId],map:"library_personal_list_shares_recipient_idx")
+  @@map("library_personal_list_shares")
+}
+
+model LibraryWatchStatus {
+  userId String @map("user_id")
+  kind String
+  canonicalId Int @map("canonical_id")
+  seasonNumber Int @map("season_number")
+  episodeNumber Int @map("episode_number")
+  status String
+  version Int
+  updatedAtMs BigInt @map("updated_at_ms")
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([userId,kind,canonicalId,seasonNumber,episodeNumber])
+  @@index([userId,canonicalId,kind,seasonNumber,episodeNumber],map:"library_watch_status_series_idx")
+  @@map("library_watch_status")
+}
+
+model DashboardLayoutPreference {
+  userId String @id @map("user_id")
+  widgets String
+  version Int
+  updatedAtMs BigInt @map("updated_at_ms")
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@map("dashboard_layout_preferences")
 }

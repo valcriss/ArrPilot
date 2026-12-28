@@ -1,3 +1,4 @@
+import { createPrivateLibraryGrowth } from "../application/private-library-growth.js";
 import { createPrivateDiagnosticReport } from "../application/private-diagnostic-report.js";
 import { createPrivateSourceDiagnosticsGroup } from "../application/private-source-diagnostics-group.js";
 import { createPrivateSourceIncidents } from "../application/private-source-incidents.js";
@@ -21,6 +22,13 @@ import type { ServerResponse } from "node:http";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import { Provider, errors } from "oidc-provider";
 import {
+  createLocalMcpLibraryTaste,
+  createLocalMcpLibraryLists,
+  createLocalMcpLibraryWatch,
+  createLocalMcpLibraryOverview,
+  createLocalMcpMediaVersions,
+  createLocalMcpLibrarySearch,
+  createLocalMcpRecentlyAdded,
   createLocalMcpPersonalPreferenceReader,
   createLocalMcpPersonalPreferenceWriter,
   createLocalMcpAdminConsentCatalogue,
@@ -165,6 +173,7 @@ export async function startLocalPrivateMcpTrial(
       ? createPrivateSourceDiagnosticsGroup(inspection.store)
       : undefined,
     activeSources ? createPrivateDiagnosticReport(inspection.store) : undefined,
+    activeSources ? createPrivateLibraryGrowth(inspection.store) : undefined,
   );
   try {
     const readScope = async (id: string) =>
@@ -369,6 +378,53 @@ export async function startLocalPrivateMcpTrial(
               catalogue.readPage.readMovieMonitoringReceipt,
             reconcileMovieMonitoringReceipt:
               catalogue.readPage.reconcileMovieMonitoringReceipt,
+            libraryTaste: createLocalMcpLibraryTaste(
+              inspection,
+              {
+                readConsent: catalogue.consent.read,
+                revalidate: ({ token }) =>
+                  runtime?.revalidate(token) ?? Promise.resolve(null),
+              },
+              catalogue.consent,
+            ),
+            libraryLists: createLocalMcpLibraryLists(
+              inspection,
+              {
+                readConsent: catalogue.consent.read,
+                revalidate: ({ token }) =>
+                  runtime?.revalidate(token) ?? Promise.resolve(null),
+              },
+              catalogue.consent,
+            ),
+            recentlyAdded: createLocalMcpRecentlyAdded(inspection, {
+              readConsent: catalogue.consent.read,
+              revalidate: ({ token }) =>
+                runtime?.revalidate(token) ?? Promise.resolve(null),
+            }),
+            librarySearch: createLocalMcpLibrarySearch(inspection, {
+              readConsent: catalogue.consent.read,
+              revalidate: ({ token }) =>
+                runtime?.revalidate(token) ?? Promise.resolve(null),
+            }),
+            mediaVersions: createLocalMcpMediaVersions(inspection, {
+              readConsent: catalogue.consent.read,
+              revalidate: ({ token }) =>
+                runtime?.revalidate(token) ?? Promise.resolve(null),
+            }),
+            libraryOverview: createLocalMcpLibraryOverview(inspection, {
+              readConsent: catalogue.consent.read,
+              revalidate: ({ token }) =>
+                runtime?.revalidate(token) ?? Promise.resolve(null),
+            }),
+            libraryWatch: createLocalMcpLibraryWatch(
+              inspection,
+              {
+                readConsent: catalogue.consent.read,
+                revalidate: ({ token }) =>
+                  runtime?.revalidate(token) ?? Promise.resolve(null),
+              },
+              catalogue.consent,
+            ),
             readPersonalPreference: createLocalMcpPersonalPreferenceReader(
               inspection,
               {
@@ -396,6 +452,7 @@ export async function startLocalPrivateMcpTrial(
             readSourceIncidents: catalogue.readPage.readSourceIncidents,
             readDownloadObservations:
               catalogue.readPage.readDownloadObservations,
+            readLibraryGrowth: catalogue.readPage.readLibraryGrowth,
             readCommandStatus: catalogue.readPage.readCommandStatus,
             reconcileCommandReceipt: catalogue.readPage.reconcileCommandReceipt,
             executeTargetedSearch: catalogue.readPage.executeTargetedSearch,

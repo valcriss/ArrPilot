@@ -1,4 +1,50 @@
 import {
+  createPrivateLibrarySearch,
+  privateLibrarySearchInput,
+} from "./private-library-search.js";
+import {
+  createPrivateMediaVersions,
+  privateMediaVersionsInput,
+} from "./private-library-versions.js";
+import {
+  createPrivateRecentlyAdded,
+  privateRecentlyAddedInput,
+} from "./private-library-recent.js";
+import {
+  createPrivateLibraryOverview,
+  privateLibraryOverviewInput,
+} from "./private-library-overview.js";
+import { createPrivateLibraryWatch } from "./private-library-watch.js";
+import {
+  watchReadInput,
+  watchWriteInput,
+  watchSeriesInput,
+} from "./private-library-watch-projection.js";
+import {
+  createPrivateLibraryLists,
+  libraryListReadInput,
+  libraryListPresenceInput,
+  libraryListWriteInput,
+} from "./private-library-lists.js";
+import {
+  createPrivateLibraryTaste,
+  privateLibraryTasteInput,
+  privateLibraryTasteWriteInput,
+  privateLibraryCandidatesInput,
+} from "./private-library-taste.js";
+import {
+  createPrivateLibraryGrowth,
+  privateLibraryGrowthInput,
+} from "./private-library-growth.js";
+import {
+  privateCatalogueObservationAvailable,
+  privateCatalogueObservationEpoch,
+  readPrivateCatalogueObservation,
+  readPrivateQualityObservation,
+  readPrivateCalendarObservation,
+} from "./private-catalogue-observation-cache.js";
+import { createPrivateReadAdmission } from "./private-read-admission.js";
+import {
   createPrivateDiagnosticReport,
   privateDiagnosticReportInput,
 } from "./private-diagnostic-report.js";
@@ -140,7 +186,7 @@ import {
   privateSchedulerInventoryInput,
 } from "./private-scheduler-inventory.js";
 import {
-  privateQualityProfileInput,
+  privateQualityProfileMcpInput,
   privateQualityProfileOutput,
   matchesPrivateQualityProfile,
 } from "./private-arr-quality-profile.js";
@@ -196,7 +242,7 @@ import {
 } from "./private-mixed-catalogue.js";
 import { privateMixedAgendaRequest } from "./private-mixed-agenda.js";
 import {
-  privateSonarrCalendarInput,
+  privateSonarrCalendarMcpInput,
   projectPrivateSonarrCalendarPage,
 } from "./local-mcp-private-sonarr-calendar.js";
 import {
@@ -309,6 +355,272 @@ export function createLocalMcpPersonalPreferenceWriter(
   };
 }
 
+/** Local-only account taste profile. Read and recommendation require the
+ * explicit preferences:read grant; saves also require the synchronous write
+ * authorization and explicit confirmation/expected version. */
+export function createLocalMcpLibraryTaste(
+  options: Parameters<typeof createPrivateLibraryTaste>[0],
+  oauth: FixtureReadOptions["oauth"],
+  approvals: ReturnType<typeof createLocalMcpPrivateConsent>,
+) {
+  const authorize = withPrivateConsent(oauth),
+    taste = createPrivateLibraryTaste(options);
+  return {
+    read(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = privateLibraryTasteInput.safeParse(input);
+      if (!q.success || !auth.scopes.includes("preferences:read"))
+        return Promise.resolve(null);
+      return authorize(
+        auth,
+        q.data.source,
+        signal,
+        async (actor, permission) => {
+          const value = await taste.read(actor, q.data, permission);
+          return value.state === "visible"
+            ? {
+                ...value,
+                canEdit:
+                  value.canEdit && auth.scopes.includes("preferences:write"),
+              }
+            : null;
+        },
+      );
+    },
+    save(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = privateLibraryTasteWriteInput.safeParse(input);
+      if (
+        !q.success ||
+        !auth.scopes.includes("preferences:read") ||
+        !auth.scopes.includes("preferences:write")
+      )
+        return Promise.resolve(null);
+      const guard = approvals.writeAuthorization(auth, q.data.source, signal);
+      if (!guard) return Promise.resolve(null);
+      return authorize(auth, q.data.source, signal, (actor, permission) =>
+        taste.save(actor, q.data, permission, undefined, guard),
+      );
+    },
+    candidates(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = privateLibraryCandidatesInput.safeParse(input);
+      if (!q.success || !auth.scopes.includes("preferences:read"))
+        return Promise.resolve(null);
+      return authorize(auth, q.data.source, signal, (actor, permission) =>
+        taste.candidates(actor, q.data, permission),
+      );
+    },
+  };
+}
+export function createLocalMcpLibraryLists(
+  options: Parameters<typeof createPrivateLibraryLists>[0],
+  oauth: FixtureReadOptions["oauth"],
+  approvals: ReturnType<typeof createLocalMcpPrivateConsent>,
+) {
+  const authorize = withPrivateConsent(oauth),
+    lists = createPrivateLibraryLists(options);
+  return {
+    read(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = libraryListReadInput.safeParse(input);
+      if (!q.success || !auth.scopes.includes("preferences:read"))
+        return Promise.resolve(null);
+      return authorize(
+        auth,
+        q.data.source,
+        signal,
+        async (actor, permission) => {
+          const value = await lists.read(actor, q.data, permission);
+          const editable = auth.scopes.includes("preferences:write");
+          if (value.state === "listed")
+            return {
+              ...value,
+              canCreate: value.canCreate && editable,
+              lists: value.lists.map((l) => ({
+                ...l,
+                canEdit: l.canEdit && editable,
+              })),
+            };
+          if (value.state === "visible")
+            return {
+              ...value,
+              list: { ...value.list, canEdit: value.list.canEdit && editable },
+            };
+          return null;
+        },
+      );
+    },
+    presence(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = libraryListPresenceInput.safeParse(input);
+      if (!q.success || !auth.scopes.includes("preferences:read"))
+        return Promise.resolve(null);
+      return authorize(auth, q.data.source, signal, (actor, permission) =>
+        lists.presence(actor, q.data, permission),
+      );
+    },
+    save(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = libraryListWriteInput.safeParse(input);
+      if (
+        !q.success ||
+        !auth.scopes.includes("preferences:read") ||
+        !auth.scopes.includes("preferences:write")
+      )
+        return Promise.resolve(null);
+      const guard = approvals.writeAuthorization(auth, q.data.source, signal);
+      if (!guard) return Promise.resolve(null);
+      return authorize(auth, q.data.source, signal, (actor, permission) =>
+        lists.save(actor, q.data, permission, undefined, guard),
+      );
+    },
+  };
+}
+export function createLocalMcpLibraryWatch(
+  options: Parameters<typeof createPrivateLibraryWatch>[0],
+  oauth: FixtureReadOptions["oauth"],
+  approvals: ReturnType<typeof createLocalMcpPrivateConsent>,
+) {
+  const authorize = withPrivateConsent(oauth),
+    watch = createPrivateLibraryWatch(options);
+  return {
+    read(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = watchReadInput.safeParse(input);
+      if (!q.success || !auth.scopes.includes("preferences:read"))
+        return Promise.resolve(null);
+      return authorize(
+        auth,
+        q.data.source,
+        signal,
+        async (actor, permission) => {
+          const value = await watch.read(actor, q.data, permission);
+          return value.state === "visible"
+            ? {
+                ...value,
+                canEdit:
+                  value.canEdit && auth.scopes.includes("preferences:write"),
+              }
+            : null;
+        },
+      );
+    },
+    series(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = watchSeriesInput.safeParse(input);
+      if (!q.success || !auth.scopes.includes("preferences:read"))
+        return Promise.resolve(null);
+      return authorize(auth, q.data.source, signal, (actor, permission) =>
+        watch.series(actor, q.data, permission),
+      );
+    },
+    save(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = watchWriteInput.safeParse(input);
+      if (
+        !q.success ||
+        !auth.scopes.includes("preferences:read") ||
+        !auth.scopes.includes("preferences:write")
+      )
+        return Promise.resolve(null);
+      const guard = approvals.writeAuthorization(auth, q.data.source, signal);
+      if (!guard) return Promise.resolve(null);
+      return authorize(auth, q.data.source, signal, (actor, permission) =>
+        watch.save(actor, q.data, permission, undefined, guard),
+      );
+    },
+  };
+}
+export function createLocalMcpRecentlyAdded(
+  options: Parameters<typeof createPrivateRecentlyAdded>[0],
+  oauth: FixtureReadOptions["oauth"],
+) {
+  const authorize = withPrivateConsent(oauth),
+    read = createPrivateRecentlyAdded(options);
+  return (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+    const q = privateRecentlyAddedInput.safeParse(input);
+    if (!q.success || !auth.scopes.includes("library:read"))
+      return Promise.resolve(null);
+    return authorize(auth, q.data.source, signal, (actor, permission) =>
+      read(actor, q.data, permission),
+    );
+  };
+}
+export function createLocalMcpLibrarySearch(
+  options: Parameters<typeof createPrivateLibrarySearch>[0],
+  oauth: FixtureReadOptions["oauth"],
+) {
+  const read = createPrivateLibrarySearch(options),
+    authorize = withPrivateGroupConsent(oauth);
+  return (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+    const q = privateLibrarySearchInput.safeParse(input);
+    if (!q.success) return Promise.resolve(null);
+    return authorize(auth, q.data.sources, signal, (actor, p) =>
+      read(actor, q.data, p),
+    );
+  };
+}
+export function createLocalMcpMediaVersions(
+  options: Parameters<typeof createPrivateMediaVersions>[0],
+  oauth: FixtureReadOptions["oauth"],
+) {
+  const authorize = withPrivateGroupConsent(oauth),
+    read = createPrivateMediaVersions(options);
+  return (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+    const q = privateMediaVersionsInput.safeParse(input);
+    if (!q.success) return Promise.resolve(null);
+    return authorize(auth, q.data.sources, signal, (actor, p) =>
+      read(actor, q.data, p),
+    );
+  };
+}
+function withPrivateGroupConsent(oauth: FixtureReadOptions["oauth"]) {
+  const bind = createLocalMcpOAuthReadBinding(oauth);
+  return async <T>(
+    auth: AuthInfo,
+    sources: string[],
+    signal: AbortSignal,
+    read: (
+      actor: string,
+      p: {
+        signal: AbortSignal;
+        stillSignedIn: () => Promise<boolean>;
+        readRestriction: () => Promise<ReadonlySet<string> | null>;
+      },
+    ) => Promise<T | null>,
+  ) => {
+    if (signal.aborted || !auth.scopes.includes("library:read")) return null;
+    try {
+      const current = bind(auth);
+      if (!current) return null;
+      const restricted = () => current.readRestriction();
+      const fresh = async () =>
+        !signal.aborted &&
+        sources.every((s) => allowed?.has(s) === true) &&
+        !signal.aborted;
+      let allowed = await restricted();
+      const recheck = async () => {
+        allowed = await restricted();
+        return fresh();
+      };
+      if (!(await recheck())) return null;
+      const result = await read(current.accountId, {
+        signal,
+        stillSignedIn: recheck,
+        readRestriction: restricted,
+      });
+      return (await recheck()) ? result : null;
+    } catch {
+      return null;
+    }
+  };
+}
+export function createLocalMcpLibraryOverview(
+  options: Parameters<typeof createPrivateLibraryOverview>[0],
+  oauth: FixtureReadOptions["oauth"],
+) {
+  const authorize = withPrivateGroupConsent(oauth),
+    read = createPrivateLibraryOverview(options);
+  return (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+    const q = privateLibraryOverviewInput.safeParse(input);
+    if (!q.success) return Promise.resolve(null);
+    return authorize(auth, q.data.sources, signal, (actor, p) =>
+      read(actor, q.data, p),
+    );
+  };
+}
 type Store = Pick<
   Extract<
     Awaited<ReturnType<typeof acquireStartupDatabase>>,
@@ -639,6 +951,7 @@ export function createLocalMcpApprovedCataloguePage(
     enableBoundedRadarrCatalogue?: boolean;
     healthHistory?: ReturnType<typeof createPrivateHealthHistory>;
     downloadObservations?: ReturnType<typeof createPrivateDownloadObservations>;
+    libraryGrowth?: ReturnType<typeof createPrivateLibraryGrowth>;
     sourceDiagnostics?: ReturnType<typeof createPrivateSourceDiagnostics>;
     diagnosticReport?: ReturnType<typeof createPrivateDiagnosticReport>;
     sourceDiagnosticsGroup?: ReturnType<
@@ -734,8 +1047,9 @@ export function createLocalMcpApprovedCataloguePage(
       expiresAt: number;
     }
   >();
-  const activeScopes = new Set<string>();
+  const activeScopes = createPrivateReadAdmission();
   const clock = () => performance.now();
+  const observationNamespace = randomBytes(32).toString("base64url");
   function scopeFor(auth: AuthInfo) {
     return createHash("sha256")
       .update(
@@ -767,58 +1081,118 @@ export function createLocalMcpApprovedCataloguePage(
     });
     return ref;
   }
-  const readPage = (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+  const readPage = async (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => {
     const query = privateSingleCataloguePageInput.safeParse(input);
     if (
       !query.success ||
       (query.data.extendedRadarr && !options.enableBoundedRadarrCatalogue)
     )
-      return Promise.resolve(null);
+      return null;
     const scope =
       options.enableEpisodePages && query.data.includeEpisodeRefs
         ? scopeFor(auth)
         : undefined;
-    return authorize(
+    const generation = privateCatalogueObservationEpoch();
+    const result = await authorize(
       auth,
       query.data.source,
       signal,
       async (actor, permission) => {
-        const { extendedRadarr } = query.data;
-        const read = extendedRadarr ? inspectPaged : inspect;
-        const result = await read(
-          actor,
-          query.data.source,
-          { ...permission, ...(scope ? { selectionScope: scope } : {}) },
-          extendedRadarr ? "Radarr" : undefined,
+        const observe = async () => {
+          // A fresh catalogue can materialize up to 10,000 rows. Share the
+          // existing per-actor / global private-read admission with episode and
+          // diagnostic tools. A bounded FIFO waits only within the original
+          // request deadline, and there is no source read before revalidation.
+          if (!(await activeScopes.acquire(actor, permission.signal)))
+            return null;
+          try {
+            if (!(await permission.stillSignedIn())) return null;
+            const { extendedRadarr } = query.data;
+            const read = extendedRadarr ? inspectPaged : inspect;
+            const result = await read(
+              actor,
+              query.data.source,
+              {
+                ...permission,
+                ...(scope ? { selectionScope: scope } : {}),
+                ...(query.data.includeStatistics
+                  ? { includeLibraryMetadata: true as const }
+                  : {}),
+              },
+              extendedRadarr ? "Radarr" : undefined,
+            );
+            if (result.state === "available")
+              return projectPrivateCataloguePage(
+                result,
+                {
+                  ...query.data,
+                  includeReportedResolution: Boolean(
+                    extendedRadarr &&
+                    (query.data.includeResolution ||
+                      query.data.resolution !== undefined),
+                  ),
+                },
+                (id) => {
+                  const selection = result.episodeSelections?.[id];
+                  return scope && selection
+                    ? issue(scope, query.data.source, id, selection)
+                    : undefined;
+                },
+              );
+            return result.state === "unavailable"
+              ? {
+                  state: "unavailable" as const,
+                  ...("reason" in result &&
+                  result.reason === "catalogue-too-large"
+                    ? { reason: result.reason }
+                    : {}),
+                }
+              : null;
+          } finally {
+            activeScopes.delete(actor);
+          }
+        };
+        if (!query.data.reuseObservation) return observe();
+        // No cache population or reuse while native mutation is in progress.
+        if (
+          !privateCatalogueObservationAvailable() ||
+          !(await permission.stillSignedIn())
+        )
+          return null;
+        const cached = await readPrivateCatalogueObservation(
+          [
+            observationNamespace,
+            scopeFor(auth),
+            [...auth.scopes].sort(),
+            query.data,
+          ],
+          observe,
         );
-        if (result.state === "available")
-          return projectPrivateCataloguePage(
-            result,
-            {
-              ...query.data,
-              includeReportedResolution: Boolean(
-                extendedRadarr &&
-                (query.data.includeResolution ||
-                  query.data.resolution !== undefined),
-              ),
-            },
-            (id) => {
-              const selection = result.episodeSelections?.[id];
-              return scope && selection
-                ? issue(scope, query.data.source, id, selection)
-                : undefined;
-            },
-          );
-        return result.state === "unavailable"
-          ? {
-              state: "unavailable" as const,
-              ...("reason" in result && result.reason === "catalogue-too-large"
-                ? { reason: result.reason }
-                : {}),
-            }
-          : null;
+        if (!cached || !(await permission.stillSignedIn())) return null;
+        if (cached.value?.state !== "observed") return cached.value;
+        return {
+          ...cached.value,
+          observation: {
+            observedAt: cached.observedAt,
+            reuse: cached.reuse,
+            warning: "not-current-state-proof" as const,
+          },
+        };
       },
     );
+    // Authorization is checked again by authorize after the callback. A
+    // mutation, expiry or revocation occurring in that interval invalidates
+    // even a page already fetched from memory. Default fresh reads unchanged.
+    if (
+      query.data.reuseObservation &&
+      generation !== privateCatalogueObservationEpoch()
+    )
+      return null;
+    return result;
   };
   async function readEpisodes(
     auth: AuthInfo,
@@ -916,36 +1290,68 @@ export function createLocalMcpApprovedCataloguePage(
     input: unknown,
     signal: AbortSignal,
   ) {
-    const query = privateSonarrCalendarInput.safeParse(input);
+    const query = privateSonarrCalendarMcpInput.safeParse(input);
     if (!query.success) return null;
-    return authorize(
+    const generation = privateCatalogueObservationEpoch();
+    const result = await authorize(
       auth,
       query.data.source,
       signal,
       async (actor, permission) => {
-        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
-        activeScopes.add(actor);
-        try {
-          const result = await inspect.inspectSonarrCalendar(
-            actor,
-            query.data.source,
-            query.data.window,
-            permission,
-          );
-          if (result.state === "available")
-            return projectPrivateSonarrCalendarPage(
-              result.rows,
-              query.data.page,
-              result.observedAt,
+        const observe = async () => {
+          if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+          activeScopes.add(actor);
+          try {
+            const result = await inspect.inspectSonarrCalendar(
+              actor,
+              query.data.source,
+              query.data.window,
+              permission,
             );
-          return result.state === "unavailable"
-            ? { state: "unavailable" as const }
-            : null;
-        } finally {
-          activeScopes.delete(actor);
-        }
+            if (result.state === "available")
+              return projectPrivateSonarrCalendarPage(
+                result.rows,
+                query.data.page,
+                result.observedAt,
+              );
+            return result.state === "unavailable"
+              ? { state: "unavailable" as const }
+              : null;
+          } finally {
+            activeScopes.delete(actor);
+          }
+        };
+        if (!query.data.reuseObservation) return observe();
+        if (
+          !privateCatalogueObservationAvailable() ||
+          !(await permission.stillSignedIn())
+        )
+          return null;
+        const cached = await readPrivateCalendarObservation(
+          [
+            observationNamespace,
+            scopeFor(auth),
+            [...auth.scopes].sort(),
+            query.data,
+          ],
+          observe,
+        );
+        if (!cached || !(await permission.stillSignedIn())) return null;
+        if (cached.value?.state !== "observed") return cached.value;
+        return {
+          ...cached.value,
+          observation: {
+            observedAt: cached.value.observedAt,
+            reuse: cached.reuse,
+            warning: "not-current-state-proof" as const,
+          },
+        };
       },
     );
+    return query.data.reuseObservation &&
+      generation !== privateCatalogueObservationEpoch()
+      ? null
+      : result;
   }
   const bindAgenda = createLocalMcpOAuthReadBinding(options.oauth);
   async function readMixedAgenda(
@@ -1399,6 +1805,29 @@ export function createLocalMcpApprovedCataloguePage(
       },
     );
   }
+  async function readLibraryGrowth(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateLibraryGrowthInput.safeParse(input),
+      read = options.libraryGrowth;
+    if (!query.success || !read) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          return await read(actor, query.data, permission);
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
   async function readHealthHistory(
     auth: AuthInfo,
     input: unknown,
@@ -1474,28 +1903,60 @@ export function createLocalMcpApprovedCataloguePage(
     input: unknown,
     signal: AbortSignal,
   ) {
-    const query = privateQualityProfileInput.safeParse(input);
+    const query = privateQualityProfileMcpInput.safeParse(input);
     if (!query.success) return null;
-    return authorize(
+    const { reuseObservation, ...request } = query.data;
+    const generation = privateCatalogueObservationEpoch();
+    const result = await authorize(
       auth,
       query.data.source,
       signal,
       async (actor, permission) => {
-        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
-        activeScopes.add(actor);
-        try {
-          const output = privateQualityProfileOutput.safeParse(
-            await inspect.inspectQualityProfiles(actor, query.data, permission),
-          );
-          return output.success &&
-            matchesPrivateQualityProfile(output.data, query.data)
-            ? output.data
-            : null;
-        } finally {
-          activeScopes.delete(actor);
-        }
+        const observe = async () => {
+          if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+          activeScopes.add(actor);
+          try {
+            const output = privateQualityProfileOutput.safeParse(
+              await inspect.inspectQualityProfiles(actor, request, permission),
+            );
+            return output.success &&
+              matchesPrivateQualityProfile(output.data, request)
+              ? output.data
+              : null;
+          } finally {
+            activeScopes.delete(actor);
+          }
+        };
+        if (!reuseObservation) return observe();
+        if (
+          !privateCatalogueObservationAvailable() ||
+          !(await permission.stillSignedIn())
+        )
+          return null;
+        const cached = await readPrivateQualityObservation(
+          [
+            observationNamespace,
+            scopeFor(auth),
+            [...auth.scopes].sort(),
+            request,
+          ],
+          observe,
+        );
+        if (!cached || !(await permission.stillSignedIn())) return null;
+        if (cached.value?.state !== "observed") return cached.value;
+        return {
+          ...cached.value,
+          observation: {
+            observedAt: cached.value.observedAt,
+            reuse: cached.reuse,
+            warning: "not-current-state-proof" as const,
+          },
+        };
       },
     );
+    return reuseObservation && generation !== privateCatalogueObservationEpoch()
+      ? null
+      : result;
   }
   async function readWanted(
     auth: AuthInfo,
@@ -2916,6 +3377,7 @@ export function createLocalMcpApprovedCataloguePage(
     readSchedulerInventory,
     readHealthHistory,
     readDownloadObservations,
+    readLibraryGrowth,
     readSourceDiagnostics,
     readSourceDiagnosticsGroup,
     readDiagnosticReport,
@@ -3040,6 +3502,7 @@ export function createLocalMcpAdminConsentCatalogue(
     typeof createPrivateSourceDiagnosticsGroup
   >,
   diagnosticReport?: ReturnType<typeof createPrivateDiagnosticReport>,
+  libraryGrowth?: ReturnType<typeof createPrivateLibraryGrowth>,
 ) {
   const sources = new Set(draftIds);
   if (
@@ -3465,6 +3928,7 @@ export function createLocalMcpAdminConsentCatalogue(
     ...(schedulerInventory ? { schedulerInventory } : {}),
     ...(healthHistory ? { healthHistory } : {}),
     ...(downloadObservations ? { downloadObservations } : {}),
+    ...(libraryGrowth ? { libraryGrowth } : {}),
     ...(sourceDiagnostics ? { sourceDiagnostics } : {}),
     ...(sourceIncidents ? { sourceIncidents } : {}),
     ...(sourceDiagnosticsGroup ? { sourceDiagnosticsGroup } : {}),

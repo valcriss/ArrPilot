@@ -446,7 +446,12 @@ for (const { uncertain, film } of [
         await page
           .getByRole("link", { name: "Configurer une instance" })
           .click();
-        const source = page.getByText(sourceName, { exact: false }).first();
+        // The dashboard source selector may have the same title in a hidden
+        // option. Scope the assertion to the actual active source label.
+        const source = page
+          .locator("#draft-rows > li > p")
+          .filter({ hasText: sourceName });
+        await expect(source).toHaveCount(1);
         await expect(source).toBeVisible();
         const panel = page.locator("details").filter({
           has: page.getByText("Recherche interactive de releases", {

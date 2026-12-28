@@ -1,9 +1,11 @@
+import type { DownloadIncidentCode } from "./arr-incident-centre-types.js";
 import type {
   CalendarNotificationCode,
   CalendarNotificationChannel,
   CalendarNotificationDetail,
 } from "./local-calendar-notification-types.js";
-export type NotificationCategory = "health" | "version" | "system" | "calendar";
+export type NotificationCategory =
+  "health" | "version" | "system" | "calendar" | "download";
 export type NotificationMode = "individual" | "daily" | "weekly" | "none";
 export type NotificationSeverity = "info" | "warning" | "critical";
 export const securityNotificationCodes = [
@@ -23,6 +25,7 @@ export type NotificationCode =
   | "backup-failed"
   | "backup-overdue"
   | "backup-proof-missing"
+  | DownloadIncidentCode
   | CalendarNotificationCode
   | SecurityNotificationCode;
 export type NotificationEvent = Readonly<{
@@ -30,7 +33,8 @@ export type NotificationEvent = Readonly<{
   source: string | null;
   category: NotificationCategory;
   code: NotificationCode;
-  transition: "opened" | "closed" | "interrupted" | "available";
+  transition:
+    "opened" | "closed" | "interrupted" | "available" | "condition-ended";
   severity: NotificationSeverity;
   observedAtMs: number;
   candidateVersion: string | null;
@@ -42,7 +46,7 @@ export type NotificationQuery = Readonly<{
   days: 1 | 7 | 30 | 365;
   page: number;
   unreadOnly: boolean;
-  category?: "health" | "version" | "calendar";
+  category?: "health" | "version" | "calendar" | "download";
   severity?: NotificationSeverity;
   code?: CalendarNotificationCode;
 }>;
@@ -56,6 +60,10 @@ export type NotificationPreferences = Readonly<{
   version: NotificationMode;
   calendar?: NotificationMode;
   calendarEvents?: readonly CalendarNotificationPreference[];
+  downloadEvents?: readonly Readonly<{
+    channel: CalendarNotificationChannel;
+    mode: NotificationMode;
+  }>[];
 }>;
 export type CalendarCollectionWindow = Readonly<{
   status: "claimed" | "observed" | "partial" | "unavailable";

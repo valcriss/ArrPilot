@@ -1946,3 +1946,71 @@ test("exact episode history is an admitted fixed GET and rejects missing or fore
     );
   }
 });
+
+test("an explicit private statistical read projects whitelisted genre and validated series bytes, default catalogue is unchanged", async () => {
+  const f = fixture();
+  f.reply.body = Buffer.from(
+    JSON.stringify([
+      {
+        id: 1,
+        title: "Private series",
+        year: 2026,
+        monitored: true,
+        genres: ["Drama", "Sci-Fi", "/private/genre"],
+        statistics: { episodeFileCount: 2, sizeOnDisk: 123, path: "PRIVATE" },
+      },
+      {
+        id: 2,
+        title: "Empty",
+        year: 2025,
+        monitored: false,
+        genres: [],
+        statistics: { episodeFileCount: 0, sizeOnDisk: 0 },
+      },
+      {
+        id: 3,
+        title: "Invalid",
+        year: 2025,
+        monitored: false,
+        genres: [42],
+        statistics: { episodeFileCount: 1, sizeOnDisk: 0 },
+      },
+    ]),
+  );
+  const fallbackFixture = fixture();
+  fallbackFixture.reply.body = Buffer.from(f.reply.body);
+  const permit = {
+    signal: AbortSignal.timeout(1000),
+    canContinue: async () => true,
+  };
+  const result = await createVerifiedPrivateWebCatalogue(f, true)(
+    input,
+    permit,
+  );
+  expect(result).toMatchObject({
+    kind: "sonarr",
+    library: {
+      series: [
+        {
+          genreKeys: ["drama", "science-fiction", "other"],
+          reportedSeriesBytes: 123,
+        },
+        { genreKeys: [], reportedSeriesBytes: 0 },
+        { reportedEpisodeFiles: 1 },
+      ],
+    },
+  });
+  expect(JSON.stringify(result)).not.toContain("/private/genre");
+  if (!result || !("kind" in result) || result.kind !== "sonarr")
+    throw Error("Missing observation");
+  expect(result.library.series[2]).not.toHaveProperty("genreKeys");
+  expect(result.library.series[2]).not.toHaveProperty("reportedSeriesBytes");
+  const fallback = await createVerifiedPrivateWebCatalogue(fallbackFixture)(
+    input,
+    { signal: AbortSignal.timeout(1000), canContinue: async () => true },
+  );
+  if (!fallback || !("kind" in fallback) || fallback.kind !== "sonarr")
+    throw Error("Missing observation");
+  expect(fallback.library.series[0]).not.toHaveProperty("genreKeys");
+  expect(fallback.library.series[0]).not.toHaveProperty("reportedSeriesBytes");
+});

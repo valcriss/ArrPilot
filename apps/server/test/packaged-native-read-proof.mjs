@@ -247,6 +247,12 @@ async function openRelay(kind, native, cleanup, target) {
   );
   return {
     hits,
+    allowImportHistory(event) {
+      const code = event === "import-recorded" ? 3 : kind === "sonarr" ? 2 : 7;
+      const path = historyBase + "&eventType=" + code;
+      allowed.add(path);
+      return path;
+    },
     allowQueueHistory() {
       allowed.add(queueHistoryPath);
       const ids =
@@ -1891,6 +1897,33 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       assert.ok(Object.values(natives).every(({ key }) => !raw.includes(key)));
       return JSON.parse(raw);
     }
+    const layoutHits = Object.values(sources).map(
+      (source) => source.hits.length,
+    );
+    const initialDashboard = await active({ action: "dashboard-layout-read" });
+    assert.equal(initialDashboard.result.layout.version, 0);
+    const dashboardWidgets = initialDashboard.result.layout.widgets.map(
+      (v) => ({ ...v }),
+    );
+    [dashboardWidgets[0], dashboardWidgets[1]] = [
+      dashboardWidgets[1],
+      dashboardWidgets[0],
+    ];
+    dashboardWidgets[0].visible = false;
+    const savedDashboard = await active({
+      action: "dashboard-layout-save",
+      expectedVersion: 0,
+      widgets: dashboardWidgets,
+    });
+    assert.equal(savedDashboard.result.layout.version, 1);
+    assert.deepEqual(
+      (await active({ action: "list" })).dashboardLayout,
+      savedDashboard.result.layout,
+    );
+    assert.deepEqual(
+      Object.values(sources).map((source) => source.hits.length),
+      layoutHits,
+    );
     {
       assert.equal((await fetch("/metrics")).status, 401);
       assert.equal((await fetch("/metrics", { cookie })).status, 401);
@@ -2058,7 +2091,8 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
     child = undefined;
     // Seed fictional, terminal receipts only in the isolated local fixture
     // while no process owns its startup lease. No native command is sent.
-    const fixtureReceipts = new Map();
+    const fixtureReceipts = new Map(),
+      fixtureDownloadIncidents = new Map();
     const ledgerDb = new DatabaseSync(f.file);
     try {
       ledgerDb.exec("PRAGMA foreign_keys=ON; BEGIN IMMEDIATE");
@@ -2106,6 +2140,20 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             )
             .run(id, t + offset, state, reason, origin);
         fixtureReceipts.set(source.saved.id, id);
+        // Synthetic aggregate condition episode only: no native transfer or
+        // health/download observation is fabricated by the adapter.
+        const incidentId = randomUUID();
+        const activation = ledgerDb
+          .prepare(
+            "SELECT activation_id FROM arr_instance_connections WHERE instance_id=?",
+          )
+          .get(source.saved.id).activation_id;
+        ledgerDb
+          .prepare(
+            "INSERT INTO arr_download_incidents(id,instance_id,activation_id,code,opened_at_ms,last_seen_ms,last_observed_count) VALUES(?,?,?,'download-queue-blocked',?,?,2)",
+          )
+          .run(incidentId, source.saved.id, activation, t, t);
+        fixtureDownloadIncidents.set(source.saved.id, incidentId);
       }
       ledgerDb.exec("COMMIT");
     } finally {
@@ -2113,9 +2161,30 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
     }
     fetch = await start(true, "trial");
     await freshLogin();
-    const token = await obtainToken(
-      Object.values(sources).map((source) => source.saved.id),
+    const persistedLayoutHits = Object.values(sources).map(
+      (source) => source.hits.length,
     );
+    assert.deepEqual(
+      (await active({ action: "dashboard-layout-read" })).result.layout,
+      savedDashboard.result.layout,
+    );
+    const resetDashboard = await active({
+      action: "dashboard-layout-reset",
+      expectedVersion: 1,
+    });
+    assert.equal(resetDashboard.result.layout.version, 2);
+    assert.deepEqual(
+      resetDashboard.result.layout.widgets,
+      initialDashboard.result.layout.widgets,
+    );
+    assert.deepEqual(
+      Object.values(sources).map((source) => source.hits.length),
+      persistedLayoutHits,
+    );
+    const activeSourceIds = Object.values(sources).map(
+      (source) => source.saved.id,
+    );
+    let token = await obtainToken(activeSourceIds);
     const activeClient = new Client({
       name: clientId,
       version: "1.0.0",
@@ -2150,6 +2219,16 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         "get_weekly_digest",
         "get_notification_preferences",
         "get_download_observations",
+        "get_library_growth",
+        "get_recently_added",
+        "get_recently_imported",
+        "get_media_versions",
+        "get_library_statistics",
+        "get_library_storage",
+        "search_library",
+        "list_library_movies",
+        "list_library_series",
+        "export_library",
         "diagnose_instance",
         "list_source_incidents",
         "diagnose_media",
@@ -2198,6 +2277,150 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         [chosen.hits.length, other.hits.length],
         hitsBeforeGroup,
       );
+      const overview = await activeClient.callTool({
+        name: "get_library_summary",
+        arguments: { sources: diagnosticSources },
+      });
+      assert.equal(overview.structuredContent.observedSources, 2);
+      assert.equal(overview.structuredContent.observedCopies, 2);
+      assert.equal(overview.structuredContent.knownDistinctWorks, 2);
+      assert.equal(overview.structuredContent.multiSourceDuplicateWorks, 0);
+      assert.equal(overview.structuredContent.physicalStorageTotal, null);
+      token = await obtainToken(activeSourceIds);
+      const filmCopy = await activeClient.callTool({
+        name: "get_media_versions",
+        arguments: {
+          sources: diagnosticSources,
+          kind: "film",
+          canonicalId: other.target.tmdbId,
+          page: 1,
+        },
+      });
+      assert.notEqual(filmCopy.isError, true);
+      assert.equal(filmCopy.structuredContent.total, 1);
+      assert.equal(filmCopy.structuredContent.rows[0].source, other.saved.id);
+      assert.equal(
+        filmCopy.structuredContent.rows[0].nativeId,
+        other.target.movieId,
+      );
+      assert.equal(
+        filmCopy.structuredContent.sources[0].state,
+        "not-applicable",
+      );
+      assert.equal(
+        filmCopy.structuredContent.physicalFileEvidence,
+        "not-checked",
+      );
+      const webCopies = await active({
+        action: "library-media-versions",
+        sources: diagnosticSources,
+        kind: "film",
+        canonicalId: other.target.tmdbId,
+        page: 1,
+      });
+      assert.equal(webCopies.state, "library-media-versions");
+      assert.equal(
+        webCopies.result.rows[0].nativeId,
+        filmCopy.structuredContent.rows[0].nativeId,
+      );
+      const metrics = await activeClient.callTool({
+        name: "get_library_storage",
+        arguments: { sources: diagnosticSources },
+      });
+      assert.notEqual(metrics.isError, true);
+      assert.equal(metrics.structuredContent.view, "storage");
+      assert.equal(metrics.structuredContent.physicalStorageTotal, null);
+      assert.equal(metrics.structuredContent.sources.length, 2);
+      token = await obtainToken(activeSourceIds);
+      const searchQuery = {
+        sources: diagnosticSources,
+        kind: "film",
+        filters: { title: other.expected.movies[0].title },
+        pageSize: 20,
+      };
+      const search = await activeClient.callTool({
+        name: "search_library",
+        arguments: searchQuery,
+      });
+      assert.notEqual(search.isError, true);
+      assert.equal(search.structuredContent.total, 1);
+      assert.equal(
+        search.structuredContent.rows[0].nativeId,
+        other.target.movieId,
+      );
+      assert.equal(search.structuredContent.rows[0].source, other.saved.id);
+      assert.equal(search.structuredContent.sources[0].otherKind, 1);
+      assert.equal(
+        search.structuredContent.physicalFileEvidence,
+        "not-checked",
+      );
+      const webSearch = await active({
+        action: "library-search",
+        query: searchQuery,
+      });
+      assert.equal(webSearch.state, "library-search");
+      assert.deepEqual(webSearch.result.rows, search.structuredContent.rows);
+      const overviewWeb = await active({
+        action: "library-overview",
+        sources: diagnosticSources,
+        page: 1,
+        filterKind: "all",
+        duplicatesOnly: true,
+      });
+      assert.equal(overviewWeb.result.total, 0);
+      assert.equal(overviewWeb.result.knownDistinctWorks, 2);
+      // Fresh native catalogues: addition dates are distinct from the native history pages.
+      token = await obtainToken(activeSourceIds);
+      for (const kind of ["sonarr", "radarr"]) {
+        const source = sources[kind];
+        const id = source.saved.id;
+        const beforeActivity = source.hits.length;
+        const additions = await activeClient.callTool({
+          name: "get_recently_added",
+          arguments: { source: id, days: 90, page: 1 },
+        });
+        assert.notEqual(additions.isError, true);
+        const a = additions.structuredContent;
+        assert.equal(a.source, id);
+        assert.equal(a.kind, kind);
+        assert.equal(a.basis, "native-catalogue-registration-dates");
+        assert.equal(a.observedCopies, 1);
+        assert.equal(
+          a.total + a.unknownDates + a.futureDates + a.olderDates,
+          a.observedCopies,
+        );
+        assert.deepEqual(source.hits.slice(beforeActivity), [
+          "/api/v3/system/status",
+          "/api/v3/" + apis[kind],
+        ]);
+        const webAdded = await active({
+          action: "library-recently-added",
+          source: id,
+          days: 90,
+          page: 1,
+        });
+        assert.equal(webAdded.state, "library-recently-added");
+        assert.equal(webAdded.result.observedCopies, a.observedCopies);
+        assert.equal(webAdded.result.total, a.total);
+        // The relay allows only these explicit native event-filter paths.
+        for (const event of ["import-recorded", "folder-import-recorded"]) {
+          const expectedPath = source.allowImportHistory(event);
+          const beforeImport = source.hits.length;
+          const imported = await activeClient.callTool({
+            name: "get_recently_imported",
+            arguments: { source: id, event, page: 1 },
+          });
+          assert.notEqual(imported.isError, true);
+          assert.equal(imported.structuredContent.state, "observed");
+          assert.deepEqual(imported.structuredContent.appliedFilters, {
+            event,
+          });
+          assert.ok(
+            imported.structuredContent.rows.every((row) => row.event === event),
+          );
+          assert.ok(source.hits.slice(beforeImport).includes(expectedPath));
+        }
+      }
       const supervisedToken = await obtainToken(
         [chosen.saved.id],
         false,
@@ -2324,6 +2547,35 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         );
         const tools = await preferenceClient.listTools();
         assert.ok(tools.tools.some((t) => t.name === personalTool));
+        assert.ok(tools.tools.some((t) => t.name === "get_media_preferences"));
+        assert.ok(
+          tools.tools.some((t) => t.name === "get_recommendation_candidates"),
+        );
+        assert.ok(
+          !tools.tools.some((t) => t.name === "update_media_preferences"),
+        );
+        const tasteBeforeHits = chosen.hits.length;
+        const taste = await preferenceClient.callTool({
+          name: "get_media_preferences",
+          arguments: { source: chosen.saved.id },
+        });
+        assert.equal(taste.structuredContent.preference.version, 0);
+        assert.equal(taste.structuredContent.canEdit, false);
+        assert.equal(chosen.hits.length, tasteBeforeHits);
+        const candidates = await preferenceClient.callTool({
+          name: "get_recommendation_candidates",
+          arguments: { source: chosen.saved.id, fileState: "all" },
+        });
+        assert.equal(candidates.isError === true, false);
+        assert.equal(candidates.structuredContent.source, chosen.saved.id);
+        assert.ok(candidates.structuredContent.coverage.observed > 0);
+        assert.ok(candidates.structuredContent.rows.length > 0);
+        const unselectedTaste = await preferenceClient.callTool({
+          name: "get_media_preferences",
+          arguments: { source: other.saved.id },
+        });
+        assert.equal(unselectedTaste.isError, true);
+
         assert.ok(
           !tools.tools.some(
             (t) => t.name === "write_local_arr_personal_preference",
@@ -2402,6 +2654,255 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         );
         const tools = await writer.listTools();
         assert.ok(tools.tools.some((t) => t.name === writeTool));
+        assert.ok(
+          tools.tools.some((t) => t.name === "update_media_preferences"),
+        );
+        const beforeDeniedOverview = chosen.hits.length + other.hits.length;
+        const deniedOverview = await writer.callTool({
+          name: "get_library_summary",
+          arguments: { sources: diagnosticSources },
+        });
+        assert.equal(deniedOverview.isError, true);
+        assert.equal(
+          chosen.hits.length + other.hits.length,
+          beforeDeniedOverview,
+        );
+        const beforeDeniedVersions = chosen.hits.length + other.hits.length;
+        const deniedSearch = await writer.callTool({
+          name: "search_library",
+          arguments: { sources: diagnosticSources },
+        });
+        assert.equal(deniedSearch.isError, true);
+        assert.equal(
+          chosen.hits.length + other.hits.length,
+          beforeDeniedVersions,
+        );
+
+        const deniedVersions = await writer.callTool({
+          name: "get_media_versions",
+          arguments: {
+            sources: diagnosticSources,
+            kind: "film",
+            canonicalId: other.target.tmdbId,
+          },
+        });
+        assert.equal(deniedVersions.isError, true);
+        const deniedStorage = await writer.callTool({
+          name: "get_library_storage",
+          arguments: { sources: diagnosticSources },
+        });
+        assert.equal(deniedStorage.isError, true);
+        assert.equal(
+          chosen.hits.length + other.hits.length,
+          beforeDeniedVersions,
+        );
+        const beforeDeniedRecent = chosen.hits.length + other.hits.length;
+        for (const name of ["get_recently_added", "get_recently_imported"]) {
+          const result = await writer.callTool({
+            name,
+            arguments: { source: other.saved.id },
+          });
+          assert.equal(result.isError, true);
+        }
+        assert.equal(
+          chosen.hits.length + other.hits.length,
+          beforeDeniedRecent,
+        );
+        const tasteChange = {
+          source: chosen.saved.id,
+          expectedVersion: 0,
+          preference: {
+            likedGenres: ["drama"],
+            excludedGenres: [],
+            minimumRatingTenths: null,
+            endedSeriesOnly: false,
+          },
+          confirmedByUser: true,
+        };
+        const tasteWriteHits = chosen.hits.length;
+        const tasteSaved = await writer.callTool({
+          name: "update_media_preferences",
+          arguments: tasteChange,
+        });
+        assert.equal(tasteSaved.structuredContent.state, "saved");
+        assert.equal(tasteSaved.structuredContent.preference.version, 1);
+        assert.deepEqual(tasteSaved.structuredContent.preference.likedGenres, [
+          "drama",
+        ]);
+        const tasteConflict = await writer.callTool({
+          name: "update_media_preferences",
+          arguments: tasteChange,
+        });
+        assert.equal(tasteConflict.structuredContent.state, "conflict");
+        assert.equal(chosen.hits.length, tasteWriteHits);
+        const webTaste = await active({
+          action: "taste-read",
+          draftId: other.saved.id,
+        });
+        assert.equal(webTaste.state, "taste-read");
+        assert.deepEqual(
+          webTaste.result.preference,
+          tasteSaved.structuredContent.preference,
+        );
+        const unselectedTaste = await writer.callTool({
+          name: "update_media_preferences",
+          arguments: {
+            ...tasteChange,
+            source: other.saved.id,
+            expectedVersion: 1,
+          },
+        });
+        assert.equal(unselectedTaste.isError, true);
+
+        const listBeforeHits = chosen.hits.length + other.hits.length;
+        const createdList = await writer.callTool({
+          name: "update_personal_list",
+          arguments: {
+            source: chosen.saved.id,
+            confirmedByUser: true,
+            operation: {
+              action: "create",
+              kind: "favorites",
+              name: "Fixture favorites",
+            },
+          },
+        });
+        assert.equal(createdList.structuredContent.state, "saved");
+        const listId = createdList.structuredContent.list.id;
+        const addedList = await writer.callTool({
+          name: "update_personal_list",
+          arguments: {
+            source: chosen.saved.id,
+            confirmedByUser: true,
+            operation: {
+              action: "add-item",
+              listId,
+              expectedVersion: 1,
+              reference: { kind: "film", canonicalId: 1234567 },
+              title: null,
+            },
+          },
+        });
+        assert.equal(addedList.structuredContent.state, "saved");
+        const webList = await active({
+          action: "lists-read",
+          draftId: other.saved.id,
+          operation: { action: "read", listId, page: 1 },
+        });
+        assert.equal(webList.state, "lists-read");
+        assert.equal(webList.result.items[0].canonicalId, 1234567);
+        const deniedList = await writer.callTool({
+          name: "read_personal_lists",
+          arguments: {
+            source: other.saved.id,
+            operation: { action: "read", listId, page: 1 },
+          },
+        });
+        assert.equal(deniedList.isError, true);
+        assert.equal(chosen.hits.length + other.hits.length, listBeforeHits);
+        const presence = await writer.callTool({
+          name: "check_personal_list_presence",
+          arguments: { source: chosen.saved.id, listId, page: 1 },
+        });
+        assert.equal(presence.structuredContent.rows[0].state, "other-kind");
+        assert.ok(chosen.hits.length + other.hits.length > listBeforeHits);
+        const afterListPresenceHits = chosen.hits.length + other.hits.length;
+        const deniedPresence = await writer.callTool({
+          name: "check_personal_list_presence",
+          arguments: { source: other.saved.id, listId, page: 1 },
+        });
+        assert.equal(deniedPresence.isError, true);
+        const deletedList = await active({
+          action: "lists-save",
+          draftId: other.saved.id,
+          confirmedByUser: true,
+          operation: { action: "delete", listId, expectedVersion: 2 },
+        });
+        assert.equal(deletedList.result.state, "deleted");
+        assert.equal(
+          chosen.hits.length + other.hits.length,
+          afterListPresenceHits,
+        );
+        const watchTarget = {
+          kind: "episode",
+          canonicalId: 2_000_000_001,
+          seasonNumber: 1,
+          episodeNumber: 1,
+        };
+        const beforeWatchHits = chosen.hits.length + other.hits.length;
+        const initialWatch = await writer.callTool({
+          name: "get_watch_status",
+          arguments: { source: chosen.saved.id, target: watchTarget },
+        });
+        assert.equal(initialWatch.structuredContent.entry.status, "unknown");
+        assert.equal(initialWatch.structuredContent.entry.version, 0);
+        const savedWatch = await writer.callTool({
+          name: "set_watch_status",
+          arguments: {
+            source: chosen.saved.id,
+            target: watchTarget,
+            status: "watched",
+            expectedVersion: 0,
+            confirmedByUser: true,
+          },
+        });
+        assert.equal(savedWatch.structuredContent.entry.status, "watched");
+        assert.equal(savedWatch.structuredContent.entry.version, 1);
+        const webWatch = await active({
+          action: "watch-read",
+          draftId: other.saved.id,
+          target: watchTarget,
+        });
+        assert.equal(webWatch.result.entry.status, "watched");
+        const deniedWatch = await writer.callTool({
+          name: "get_watch_status",
+          arguments: { source: other.saved.id, target: watchTarget },
+        });
+        assert.equal(deniedWatch.isError, true);
+        assert.equal(chosen.hits.length + other.hits.length, beforeWatchHits);
+        const progressWatch = await writer.callTool({
+          name: "get_watch_progress",
+          arguments: { source: chosen.saved.id, canonicalId: 2_000_000_001 },
+        });
+        assert.equal(progressWatch.structuredContent.total, 1);
+        assert.equal(progressWatch.structuredContent.coverage.watched, 1);
+        assert.equal(progressWatch.structuredContent.next, null);
+        assert.equal(
+          progressWatch.structuredContent.rows[0].fileState,
+          "reported",
+        );
+        const webProgress = await active({
+          action: "watch-series",
+          draftId: chosen.saved.id,
+          canonicalId: 2_000_000_001,
+          page: 1,
+          includeSpecials: false,
+        });
+        assert.equal(webProgress.result.coverage.watched, 1);
+        const resetWatch = await active({
+          action: "watch-save",
+          draftId: other.saved.id,
+          target: watchTarget,
+          status: "unknown",
+          expectedVersion: 1,
+          confirmedByUser: true,
+        });
+        assert.equal(resetWatch.result.entry.version, 2);
+        const nextWatch = await writer.callTool({
+          name: "get_next_unwatched_episode",
+          arguments: { source: chosen.saved.id, canonicalId: 2_000_000_001 },
+        });
+        assert.equal(nextWatch.structuredContent.next.status, "unknown");
+        assert.equal(nextWatch.structuredContent.next.declared, true);
+        assert.equal(nextWatch.structuredContent.next.fileState, "reported");
+        assert.equal(nextWatch.structuredContent.coverage.unknown, 1);
+        const progressDeniedHits = other.hits.length;
+        const deniedProgress = await writer.callTool({
+          name: "get_watch_progress",
+          arguments: { source: other.saved.id, canonicalId: 2_000_000_001 },
+        });
+        assert.equal(deniedProgress.isError, true);
+        assert.equal(other.hits.length, progressDeniedHits);
         const beforeSearch = feeds.sonarr.stats().searches;
         const observed = await writer.callTool({
           name: personalTool,
@@ -2460,6 +2961,10 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         await writer.close();
       }
       for (const kind of Object.keys(apis)) {
+        // A separate positive synthetic consent for each independent source
+        // journey, rather than relying on a token issued before the extended
+        // preferences/list/watch scenarios. Production OAuth TTL is unchanged.
+        token = await obtainToken(activeSourceIds);
         const id = sources[kind].saved.id;
         const own = await personalPreference(
           "preference-read",
@@ -2780,6 +3285,9 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             kind +
             ": exact assignment, native wanted, queue and linked history without search; explicit synthetic release search only.\n",
         );
+        // Start the independent supervision journey with an explicitly approved
+        // fresh token. Never retry a failed assertion or renew after revocation.
+        token = await obtainToken(activeSourceIds);
         const before = sources[kind].hits.length;
         const startsAtMs = Date.now() + 86400000;
         const createdWindow = await active({
@@ -2886,7 +3394,11 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           name: "get_daily_digest",
           arguments: { source: id },
         });
-        assert.notEqual(daily.isError, true);
+        assert.notEqual(
+          daily.isError,
+          true,
+          "Daily digest must be visible using the fresh scoped consent",
+        );
         assert.equal(daily.structuredContent.period, "daily");
         const alerts = await activeClient.callTool({
           name: "get_active_health_alerts",
@@ -2925,6 +3437,26 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "sampled-page-counts-not-transfer-totals",
         );
 
+        const growth = await activeClient.callTool({
+          name: "get_library_growth",
+          arguments: { source: id, months: 24, page: 1 },
+        });
+        assert.notEqual(growth.isError, true);
+        assert.equal(growth.structuredContent.source, id);
+        assert.equal(growth.structuredContent.recordedDays, 0);
+        assert.equal(
+          growth.structuredContent.missingDays,
+          growth.structuredContent.expectedDays,
+        );
+        assert.deepEqual(growth.structuredContent.rows, []);
+        const webGrowth = await active({
+          action: "library-growth",
+          draftId: id,
+          months: 24,
+          page: 1,
+        });
+        assert.equal(webGrowth.state, "library-growth");
+        assert.deepEqual(webGrowth.result.rows, []);
         const diagnosis = await activeClient.callTool({
           name: "diagnose_instance",
           arguments: { source: id },
@@ -2953,6 +3485,12 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.equal(deep.structuredContent.days, 7);
         assert.equal(deep.structuredContent.evidenceState, "partial");
         assert.equal(deep.structuredContent.downloads.missingSlots, 10080);
+        assert.equal(deep.structuredContent.incidents.total, 1);
+        assert.deepEqual(deep.structuredContent.scheduled, {
+          hour: [],
+          day: [],
+          basis: "captured-utc-slots-no-backfill",
+        });
         assert.equal(
           deep.structuredContent.current.observedAtMs,
           deep.structuredContent.observedAtMs,
@@ -2965,6 +3503,38 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.equal(webReport.state, "diagnostic-report");
         assert.equal(webReport.result.days, 7);
         assert.equal(webReport.result.downloads.missingSlots, 10080);
+        assert.deepEqual(
+          webReport.result.scheduled,
+          deep.structuredContent.scheduled,
+        );
+        const downloadPrefs = await activeClient.callTool({
+          name: "get_notification_preferences",
+          arguments: { source: id },
+        });
+        assert.notEqual(downloadPrefs.isError, true);
+        assert.deepEqual(downloadPrefs.structuredContent.downloadEvents, []);
+        const prefSaved = await active({
+          action: "download-notification-preference",
+          draftId: id,
+          channel: "internal",
+          mode: "individual",
+        });
+        assert.equal(prefSaved.state, "notification-saved");
+        const opted = await activeClient.callTool({
+          name: "get_notification_preferences",
+          arguments: { source: id },
+        });
+        assert.notEqual(opted.isError, true);
+        assert.deepEqual(opted.structuredContent.downloadEvents, [
+          { channel: "internal", mode: "individual" },
+        ]);
+        const off = await active({
+          action: "download-notification-preference",
+          draftId: id,
+          channel: "internal",
+          mode: "none",
+        });
+        assert.equal(off.state, "notification-saved");
 
         const incidents = await activeClient.callTool({
           name: "list_source_incidents",
@@ -2972,14 +3542,151 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         });
         assert.notEqual(incidents.isError, true);
         assert.equal(incidents.structuredContent.source, id);
-        assert.equal(incidents.structuredContent.total, 0);
+        assert.equal(incidents.structuredContent.total, 1);
+        assert.equal(
+          incidents.structuredContent.incidents[0].id,
+          fixtureDownloadIncidents.get(id),
+        );
+        assert.equal(
+          incidents.structuredContent.incidents[0].code,
+          "download-queue-blocked",
+        );
+        assert.equal(
+          incidents.structuredContent.incidents[0].lastObservedCount,
+          2,
+        );
         const webIncidents = await active({
           action: "source-incidents",
           draftId: id,
           days: 1,
         });
         assert.equal(webIncidents.state, "source-incidents");
-        assert.equal(webIncidents.result.total, 0);
+        assert.equal(webIncidents.result.total, 1);
+        assert.equal(webIncidents.result.incidents[0].status, "open");
+        const acknowledged = await active({
+          action: "acknowledge-incident",
+          draftId: id,
+          incidentId: fixtureDownloadIncidents.get(id),
+          confirmedByUser: true,
+        });
+        assert.equal(acknowledged.state, "incident-acknowledged");
+        const readAck = await activeClient.callTool({
+          name: "list_source_incidents",
+          arguments: { source: id, days: 1 },
+        });
+        assert.notEqual(readAck.isError, true);
+        assert.equal(
+          readAck.structuredContent.incidents[0].status,
+          "acknowledged",
+        );
+        assert.equal(readAck.structuredContent.incidents[0].closedAtMs, null);
+        assert.equal(readAck.structuredContent.groups[0].acknowledgedOpen, 1);
+        const filter = {
+          code: "download-queue-blocked",
+          severity: "warning",
+          status: "acknowledged",
+        };
+        const exact = await activeClient.callTool({
+          name: "list_source_incidents",
+          arguments: { source: id, days: 1, filter },
+        });
+        assert.notEqual(exact.isError, true);
+        assert.equal(exact.structuredContent.total, 1);
+        assert.deepEqual(exact.structuredContent.filter, filter);
+        const exactWeb = await active({
+          action: "source-incidents",
+          draftId: id,
+          days: 1,
+          filter,
+        });
+        assert.equal(exactWeb.state, "source-incidents");
+        assert.deepEqual(exactWeb.result.filter, filter);
+        assert.deepEqual(
+          exactWeb.result.incidents,
+          exact.structuredContent.incidents,
+        );
+        const noOpen = await activeClient.callTool({
+          name: "list_source_incidents",
+          arguments: { source: id, days: 1, filter: { status: "open" } },
+        });
+        assert.notEqual(noOpen.isError, true);
+        assert.equal(noOpen.structuredContent.total, 0);
+        // Synthetic masked episode, separate from the aggregate fixture. No
+        // native download, receipt or file evidence is invented here.
+        const transferId = randomUUID();
+        const maskedDb = new DatabaseSync(f.file, { timeout: 500 });
+        try {
+          maskedDb.exec("PRAGMA foreign_keys=ON");
+          const activation = maskedDb
+            .prepare(
+              "SELECT activation_id FROM arr_instance_connections WHERE instance_id=?",
+            )
+            .get(id).activation_id;
+          const at = Date.now();
+          maskedDb
+            .prepare(
+              "INSERT INTO arr_transfer_condition_episodes(id,instance_id,activation_id,scope_hash,transfer_hash,code,opened_at_ms,last_seen_ms) VALUES(?,?,?,?,?,'download-queue-blocked',?,?)",
+            )
+            .run(
+              transferId,
+              id,
+              activation,
+              "a".repeat(64),
+              "b".repeat(64),
+              at,
+              at,
+            );
+        } finally {
+          maskedDb.close();
+        }
+        const transferFilter = { scope: "transfer", status: "open" };
+        const transferReport = await activeClient.callTool({
+          name: "list_source_incidents",
+          arguments: { source: id, days: 1, filter: transferFilter },
+        });
+        assert.notEqual(transferReport.isError, true);
+        assert.equal(transferReport.structuredContent.total, 1);
+        assert.equal(
+          transferReport.structuredContent.incidents[0].id,
+          transferId,
+        );
+        assert.equal(
+          transferReport.structuredContent.incidents[0].scope,
+          "transfer",
+        );
+        assert.doesNotMatch(
+          JSON.stringify(transferReport.structuredContent),
+          /a{64}|b{64}|transfer_hash|scope_hash/,
+        );
+        const transferWeb = await active({
+          action: "source-incidents",
+          draftId: id,
+          days: 1,
+          filter: transferFilter,
+        });
+        assert.equal(transferWeb.state, "source-incidents");
+        assert.equal(transferWeb.result.incidents[0].id, transferId);
+        const transferAck = await active({
+          action: "acknowledge-incident",
+          draftId: id,
+          incidentId: transferId,
+          confirmedByUser: true,
+        });
+        assert.equal(transferAck.state, "incident-acknowledged");
+        const transferAfter = await activeClient.callTool({
+          name: "list_source_incidents",
+          arguments: {
+            source: id,
+            days: 1,
+            filter: { scope: "transfer", status: "acknowledged" },
+          },
+        });
+        assert.notEqual(transferAfter.isError, true);
+        assert.equal(
+          transferAfter.structuredContent.incidents[0].closedAtMs,
+          null,
+        );
+
         const falseAck = await active({
           action: "acknowledge-incident",
           draftId: id,
@@ -3082,6 +3789,9 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       process.stdout.write(
         "Both activated native catalogues were read through the new OAuth session.\n",
       );
+      // Fresh positive token before deliberate source revocation, so an expired
+      // token cannot accidentally stand in for the expected authorization loss.
+      token = await obtainToken(activeSourceIds);
       for (const kind of Object.keys(apis)) {
         const id = sources[kind].saved.id;
         assert.equal(
@@ -3138,6 +3848,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "get_weekly_digest",
           "get_notification_preferences",
           "get_download_observations",
+          "get_library_growth",
           "diagnose_instance",
           "list_source_incidents",
         ])

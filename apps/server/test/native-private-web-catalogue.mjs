@@ -266,6 +266,7 @@ export async function rehearseNativeWebCatalogue(
     await section.getByLabel("Début de période").fill("2024-01-02");
     await section.getByLabel("Fin de période").fill("2024-01-02");
     await section.getByLabel("Type de sortie").selectOption("digitalOn");
+    await section.getByLabel("Statistiques des résultats").check();
     await expect(target).toBeDisabled();
     await expect(rows).toHaveCount(0);
     await search.click();
@@ -289,6 +290,25 @@ export async function rehearseNativeWebCatalogue(
       { exact: true },
     );
     await expect(releaseSummary).toBeVisible();
+    await expect(
+      section.getByText("Statistiques de cette source", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      section.getByText("Genres (plusieurs par titre) :", { exact: false }),
+    ).toContainText("science-fiction : 1");
+
+    await expect(
+      section.getByText("Film(s) suivis : 0 · non suivis : 1", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      section.getByText("Taille déclarée (sous-total connu) :", {
+        exact: false,
+      }),
+    ).toContainText("fichiers avec taille : 1 · taille inconnue : 0");
+    await expect(
+      section.getByText("Ni occupation physique du disque", { exact: false }),
+    ).toBeVisible();
+
     for (const sourceRow of [seriesRow, row]) {
       const queue = sourceRow.locator("details").filter({
         has: page.getByText("File de téléchargement", { exact: true }),

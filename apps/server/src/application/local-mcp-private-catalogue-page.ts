@@ -1,3 +1,5 @@
+import type { LibraryRowMetadata } from "./private-library-metadata.js";
+import { privateObservationEvidence } from "./private-observation-contract.js";
 import {
   privateMovieReleaseDates,
   privateMovieReleaseWindow,
@@ -11,6 +13,10 @@ import {
   maxStreamedRadarrCatalogueRows,
 } from "./private-arr-catalogue-limits.js";
 import { parsePrivateCatalogueIdentity } from "./private-catalogue-identity.js";
+import {
+  privateLibraryStatistics,
+  projectPrivateLibraryStatistics,
+} from "./private-library-statistics.js";
 
 const pageSize = 20;
 export const privateCataloguePageInput = z.strictObject({
@@ -33,6 +39,7 @@ export const privateCataloguePageInput = z.strictObject({
   releaseWindow: privateMovieReleaseWindow.optional(),
   includeReleaseCoverage: z.boolean().optional(),
   includeFileCounts: z.boolean().optional(),
+  includeStatistics: z.literal(true).optional(),
   page: z
     .int()
     .min(1)
@@ -44,6 +51,7 @@ const maxOrdinaryPage = Math.ceil(maxPrivateCatalogueRows / pageSize);
 export const privateSingleCataloguePageInput = privateCataloguePageInput
   .extend({
     extendedRadarr: z.literal(true).optional(),
+    reuseObservation: z.literal(true).optional(),
     resolution: radarrResolution.optional(),
     includeResolution: z.literal(true).optional(),
     page: z
@@ -55,14 +63,17 @@ export const privateSingleCataloguePageInput = privateCataloguePageInput
   .refine(
     ({
       extendedRadarr,
+      reuseObservation,
       page,
       includeEpisodeRefs,
       resolution,
       includeResolution,
+      includeStatistics,
     }) =>
       extendedRadarr
-        ? !includeEpisodeRefs
-        : page <= maxOrdinaryPage &&
+        ? !includeEpisodeRefs && !(reuseObservation && includeStatistics)
+        : reuseObservation === undefined &&
+          page <= maxOrdinaryPage &&
           resolution === undefined &&
           includeResolution === undefined,
   );
@@ -75,6 +86,7 @@ export const privateWebRadarrPageInput = privateCataloguePageInput
     monitoring: true,
     fileState: true,
     releaseWindow: true,
+    includeStatistics: true,
   })
   .extend({
     resolution: radarrResolution.optional(),
@@ -95,7 +107,7 @@ const pageRow = z.strictObject({
   releaseDates: privateMovieReleaseDates.optional(),
   reportedResolution: z.literal([480, 576, 720, 1080, 2160]).optional(),
 });
-const cataloguePageOutput = (countLimit: number) =>
+const cataloguePageOutput = (countLimit: number, allowObservation = false) =>
   z.discriminatedUnion("state", [
     z.strictObject({
       state: z.literal("unavailable"),
@@ -107,7 +119,12 @@ const cataloguePageOutput = (countLimit: number) =>
       page: z.int().positive(),
       totalMatches: z.int().min(0).max(countLimit),
       nextPage: z.int().positive().nullable(),
+      observation: (allowObservation
+        ? privateObservationEvidence
+        : z.never()
+      ).optional(),
       rows: z.array(pageRow).max(pageSize),
+      statistics: privateLibraryStatistics.optional(),
       fileCounts: z
         .strictObject({
           reported: z.int().min(0).max(countLimit),
@@ -130,15 +147,18 @@ export const privateCataloguePageOutput = cataloguePageOutput(
 );
 export const privateSingleCataloguePageOutput = cataloguePageOutput(
   maxStreamedRadarrCatalogueRows,
+  true,
 );
 
-type Row = Pick<z.infer<typeof pageRow>, "title" | "year" | "monitored"> & {
-  id: number;
-  canonicalId?: number;
-};
+type Row = Pick<z.infer<typeof pageRow>, "title" | "year" | "monitored"> &
+  LibraryRowMetadata & {
+    id: number;
+    canonicalId?: number;
+  };
 type SeriesRow = Row & { reportedEpisodeFiles?: number };
 type MovieRow = Row & {
   hasFile: boolean;
+  reportedFileBytes?: number;
   reportedResolution?: z.infer<typeof pageRow>["reportedResolution"];
   releaseDates?: PrivateMovieReleaseDates;
 };
@@ -238,12 +258,22 @@ export function projectPrivateCataloguePage(
     ? { reported: 0, none: 0, unknown: 0 }
     : undefined;
   if (fileCounts) for (const { row } of matches) fileCounts[row.files]++;
+  const statistics =
+    input.includeStatistics && input.source
+      ? projectPrivateLibraryStatistics(
+          catalogue.kind,
+          input.source,
+          matches.map(({ row }) => row),
+          new Date().toISOString(),
+        )
+      : undefined;
   return {
     state: "observed",
     kind: catalogue.kind,
     page: input.page,
     totalMatches: matches.length,
     ...(fileCounts === undefined ? {} : { fileCounts }),
+    ...(statistics === undefined ? {} : { statistics }),
     ...(coverage === undefined ? {} : { releaseCoverage: coverage }),
     nextPage: offset + pageSize < matches.length ? input.page + 1 : null,
     rows: matches.slice(offset, offset + pageSize).map(({ row, match }) => {

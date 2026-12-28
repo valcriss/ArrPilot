@@ -70,3 +70,14 @@ export type DownloadObservationReport = {
   recent: StoredDownloadSample[];
   basis: "sampled-page-counts-not-transfer-totals";
 };
+
+/** Private collector input, never a public projection. Exact per-activation
+ * HMACs only; missing identities remain explicit coverage gaps. */
+export type DownloadTransferTracking = Readonly<{
+  scope: string;
+  rows: readonly Readonly<{
+    key: string;
+    state: "blocked" | "failed" | "downloading" | "clear" | "unknown";
+    stagnationKey?: string;
+  }>[];
+}>;

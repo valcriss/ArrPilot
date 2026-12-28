@@ -464,6 +464,50 @@ test("the private setup saves disabled drafts after two factors and never reveal
             page: input.page,
             totalMatches: 10_000,
             fileCounts: { reported: 800, none: 8_000, unknown: 1_200 },
+            ...(input.includeStatistics
+              ? {
+                  statistics: {
+                    source: input.source,
+                    observedAt: "2026-12-28T12:00:00.000Z",
+                    scope: "filtered-source-copies",
+                    kind: "radarr",
+                    titles: 10000,
+                    monitoring: { monitored: 7000, unmonitored: 3000 },
+                    files: { reported: 800, none: 8000, unknown: 1200 },
+                    genres: {
+                      buckets: [
+                        { genre: "drama", count: 400 },
+                        { genre: "comedy", count: 300 },
+                      ],
+                      taggedTitles: 600,
+                      emptyTitles: 400,
+                      unknownTitles: 9000,
+                      basis: "multiple-genre-memberships-closed-vocabulary",
+                    },
+
+                    years: {
+                      buckets: [{ year: 2026, count: 9900 }],
+                      unknown: 100,
+                      omittedTitles: 0,
+                    },
+                    resolution: {
+                      buckets: [480, 576, 720, 1080, 2160].map(
+                        (resolution) => ({
+                          resolution,
+                          count: resolution === 2160 ? 500 : 0,
+                        }),
+                      ),
+                      unknownReportedFiles: 300,
+                    },
+                    storage: {
+                      knownReportedFiles: 600,
+                      unknownReportedFiles: 200,
+                      declaredBytes: "90071992547409930",
+                      basis: "source-declared-not-physical-or-deduplicated",
+                    },
+                  },
+                }
+              : {}),
             nextPage: input.page === 500 ? null : input.page + 1,
             rows: Array.from({ length: 20 }, (_, i) => ({
               title: "Film paginé " + (20 * (input.page - 1) + i + 1),
@@ -616,6 +660,49 @@ test("the private setup saves disabled drafts after two factors and never reveal
     });
     await dateEnd.fill("2027-01-02");
     await expect(coverage).toHaveCount(0);
+    await dateStart.fill("");
+    await dateEnd.fill("");
+    await radarrPage.getByLabel("Type de sortie").selectOption("");
+    await radarrPage.getByLabel("Résolution du fichier").selectOption("");
+    await radarrPage.getByLabel("Suivi").selectOption("");
+    await radarrPage.getByLabel("État du fichier").selectOption("");
+    await radarrPage.getByRole("spinbutton", { name: "Année" }).fill("");
+    await radarrPage
+      .getByRole("searchbox", { name: "Titre ou identifiant TMDB" })
+      .fill("");
+    await radarrPage.getByLabel("Statistiques des résultats").check();
+    await searchRadarr.click();
+    const statistics = radarrPage.getByText("Statistiques de cette source", {
+      exact: true,
+    });
+    await expect(statistics).toBeVisible();
+    await expect(
+      radarrPage.getByText("Genres (plusieurs par titre) :", { exact: false }),
+    ).toContainText("drama : 400");
+    expect(pageRequests.at(-1)).toMatchObject({
+      page: 1,
+      includeStatistics: true,
+    });
+    await expect(
+      radarrPage.getByText("Film(s) suivis : 7000 · non suivis : 3000", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      radarrPage.getByText("Taille déclarée (sous-total connu) :", {
+        exact: false,
+      }),
+    ).toContainText("taille inconnue : 200");
+    await expect(
+      radarrPage.getByText("Ni occupation physique du disque", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await radarrPage
+      .getByRole("searchbox", { name: "Titre ou identifiant TMDB" })
+      .fill("autre");
+    await expect(statistics).toBeHidden();
+
     await radarrPage
       .getByText("Parcourir le catalogue Radarr", { exact: true })
       .click();
@@ -1551,9 +1638,19 @@ test("the private setup saves disabled drafts after two factors and never reveal
       name: "Lire les sources sélectionnées",
     });
     await expect(readBoth).toBeDisabled();
-    await seriesRow.getByRole("checkbox").check();
+    await seriesRow
+      .getByRole("checkbox", {
+        name: "Sélectionner pour la lecture groupée : Sonarr de recette",
+        exact: true,
+      })
+      .check();
     await expect(readBoth).toBeDisabled();
-    await movieRow.getByRole("checkbox").check();
+    await movieRow
+      .getByRole("checkbox", {
+        name: "Sélectionner pour la lecture groupée : Radarr de recette",
+        exact: true,
+      })
+      .check();
     expect(calls).toBe(2);
     const checkBoth = groupRegion.getByRole("button", {
       name: "Vérifier les approbations sélectionnées",
@@ -1664,10 +1761,20 @@ test("the private setup saves disabled drafts after two factors and never reveal
     expect(JSON.stringify(partialFile)).not.toContain(mockObservation);
     expect(calls).toBe(4);
 
-    await movieRow.getByRole("checkbox").uncheck();
+    await movieRow
+      .getByRole("checkbox", {
+        name: "Sélectionner pour la lecture groupée : Radarr de recette",
+        exact: true,
+      })
+      .uncheck();
     await expect(combined).toHaveCount(0);
     await expect(breakdown.getByRole("listitem")).toHaveCount(0);
-    await movieRow.getByRole("checkbox").check();
+    await movieRow
+      .getByRole("checkbox", {
+        name: "Sélectionner pour la lecture groupée : Radarr de recette",
+        exact: true,
+      })
+      .check();
     expect(calls).toBe(4);
     groupMode = "complete";
     await readBoth.click();
@@ -5511,6 +5618,23 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       episodeNumber: 3,
     };
     const secondTarget = { ...selectedTarget, episodeId: 4, episodeNumber: 4 };
+    const listId = "11111111-1111-4111-8111-111111111111";
+    let personalList = null,
+      listItems = [];
+    const listActions = [];
+    const watchTarget = {
+      kind: "episode",
+      canonicalId: 42,
+      seasonNumber: 1,
+      episodeNumber: 1,
+    };
+    let watchEntry = {
+      target: watchTarget,
+      status: "unknown",
+      version: 0,
+      updatedAtMs: null,
+    };
+    const watchActions = [];
     const actions = [];
     await page.route("**/api/v1/demo/instance-drafts", async (route) => {
       const response = await route.fetch();
@@ -5595,7 +5719,7 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                 days: input.days,
                 observedAtMs: 1800000000000,
                 fromMs: 1800000000000 - input.days * 86400000,
-                total: 1,
+                total: 2,
                 truncated: false,
                 incidents: [
                   {
@@ -5610,6 +5734,19 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                     status: acknowledged ? "acknowledged" : "open",
                     stale: false,
                   },
+                  {
+                    id: "bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+                    code: "download-queue-blocked",
+                    severity: "warning",
+                    openedAtMs: 1799999700000,
+                    lastSeenMs: 1799999760000,
+                    lastObservedCount: 2,
+                    acknowledgedAtMs: null,
+                    closedAtMs: 1799999820000,
+                    resolution: "condition-not-observed",
+                    status: "condition-ended",
+                    stale: false,
+                  },
                 ],
                 groups: [
                   {
@@ -5617,6 +5754,12 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                     episodes: 1,
                     open: 1,
                     acknowledgedOpen: acknowledged ? 1 : 0,
+                  },
+                  {
+                    code: "download-queue-blocked",
+                    episodes: 1,
+                    open: 0,
+                    acknowledgedOpen: 0,
                   },
                 ],
                 basis: "retained-alert-episodes-current-activation",
@@ -5658,6 +5801,479 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                   "no-disk-or-causal-proof",
                   "no-search-download-or-write",
                 ],
+              },
+            },
+          });
+        }
+        if (
+          ["watch-read", "watch-save", "watch-series"].includes(input.action)
+        ) {
+          watchActions.push(input.action);
+          expect(input.draftId).toBe(id);
+          if (input.action === "watch-read") {
+            expect(input.target).toEqual(watchTarget);
+            return route.fulfill({
+              json: {
+                state: "watch-read",
+                result: { state: "visible", entry: watchEntry, canEdit: true },
+              },
+            });
+          }
+          if (input.action === "watch-save") {
+            expect(input).toEqual({
+              action: "watch-save",
+              draftId: id,
+              target: watchTarget,
+              status: "watched",
+              expectedVersion: 0,
+              confirmedByUser: true,
+            });
+            watchEntry = {
+              target: watchTarget,
+              status: "watched",
+              version: 1,
+              updatedAtMs: 1800000000000,
+            };
+            return route.fulfill({
+              json: {
+                state: "watch-save",
+                result: { state: "saved", entry: watchEntry, canEdit: true },
+              },
+            });
+          }
+          expect(input).toEqual({
+            action: "watch-series",
+            draftId: id,
+            canonicalId: 42,
+            includeSpecials: false,
+            page: 1,
+          });
+          return route.fulfill({
+            json: {
+              state: "watch-series",
+              result: {
+                source: id,
+                canonicalId: 42,
+                includeSpecials: false,
+                page: 1,
+                basis:
+                  "observed-source-episode-catalogue-independent-declarations",
+                observedAt: "2026-12-28T15:00:00Z",
+                total: 2,
+                nextPage: null,
+                coverage: {
+                  watched: 1,
+                  unknown: 1,
+                  toWatch: 0,
+                  inProgress: 0,
+                  abandoned: 0,
+                  rewatch: 0,
+                  explicit: 1,
+                },
+                seriesStatus: "unknown",
+                next: {
+                  seasonNumber: 1,
+                  episodeNumber: 2,
+                  title: "Second épisode",
+                  fileState: "reported",
+                  status: "unknown",
+                  declared: false,
+                },
+                rows: [
+                  {
+                    seasonNumber: 1,
+                    episodeNumber: 1,
+                    title: "Premier épisode",
+                    fileState: "none",
+                    status: "watched",
+                    declared: true,
+                  },
+                  {
+                    seasonNumber: 1,
+                    episodeNumber: 2,
+                    title: "Second épisode",
+                    fileState: "reported",
+                    status: "unknown",
+                    declared: false,
+                  },
+                ],
+              },
+            },
+          });
+        }
+        if (input.action === "lists-presence") {
+          expect(input).toEqual({
+            action: "lists-presence",
+            draftId: id,
+            listId,
+            page: 1,
+          });
+          return route.fulfill({
+            json: {
+              state: "lists-presence",
+              result: {
+                source: id,
+                listId,
+                page: 1,
+                version: 2,
+                kind: "sonarr",
+                observedAt: "2026-12-28T12:00:00Z",
+                basis: "single-approved-source-catalogue-not-file-proof",
+                rows: [
+                  {
+                    kind: "film",
+                    canonicalId: 123,
+                    position: 1,
+                    state: "other-kind",
+                  },
+                ],
+              },
+            },
+          });
+        }
+        if (input.action === "lists-read" || input.action === "lists-save") {
+          expect(input.draftId).toBe(id);
+          const op = input.operation;
+          listActions.push(op.action);
+          if (input.action === "lists-read") {
+            if (op.action === "list")
+              return route.fulfill({
+                json: {
+                  state: "lists-read",
+                  result: {
+                    state: "listed",
+                    page: 1,
+                    total: personalList ? 1 : 0,
+                    nextPage: null,
+                    lists: personalList ? [personalList] : [],
+                    canCreate: true,
+                  },
+                },
+              });
+            expect(op.listId).toBe(listId);
+            return route.fulfill({
+              json: {
+                state: "lists-read",
+                result: {
+                  state: "visible",
+                  list: personalList,
+                  page: 1,
+                  total: listItems.length,
+                  nextPage: null,
+                  items: listItems,
+                  recipients: [],
+                },
+              },
+            });
+          }
+          expect(input.confirmedByUser).toBe(true);
+          if (op.action === "create") {
+            expect(op).toEqual({
+              action: "create",
+              name: "Ma liste",
+              kind: "favorites",
+            });
+            personalList = {
+              id: listId,
+              name: op.name,
+              kind: op.kind,
+              version: 1,
+              createdAtMs: 1800000000000,
+              updatedAtMs: 1800000000000,
+              owned: true,
+              canEdit: true,
+              itemCount: 0,
+              shared: false,
+            };
+          } else if (op.action === "add-item") {
+            expect(op).toEqual({
+              action: "add-item",
+              listId,
+              expectedVersion: 1,
+              reference: { kind: "film", canonicalId: 123 },
+              title: "Film test",
+            });
+            listItems = [
+              {
+                ...op.reference,
+                title: op.title,
+                position: 1,
+                addedAtMs: 1800000000000,
+              },
+            ];
+            personalList = { ...personalList, version: 2, itemCount: 1 };
+          } else if (op.action === "delete") {
+            expect(op).toEqual({
+              action: "delete",
+              listId,
+              expectedVersion: 2,
+            });
+            personalList = null;
+            listItems = [];
+            return route.fulfill({
+              json: {
+                state: "lists-save",
+                result: { state: "deleted", listId },
+              },
+            });
+          } else throw Error("Unexpected list operation");
+          return route.fulfill({
+            json: {
+              state: "lists-save",
+              result: { state: "saved", list: personalList },
+            },
+          });
+        }
+        if (input.action === "taste-read") {
+          expect(input.draftId).toBe(id);
+          return route.fulfill({
+            json: {
+              state: "taste-read",
+              result: {
+                state: "visible",
+                source: id,
+                preference: {
+                  likedGenres: [],
+                  excludedGenres: [],
+                  minimumRatingTenths: null,
+                  endedSeriesOnly: false,
+                  version: 0,
+                  updatedAtMs: null,
+                },
+                canEdit: true,
+                effect: "own-account-local-only",
+              },
+            },
+          });
+        }
+        if (input.action === "taste-save") {
+          expect(input).toMatchObject({
+            draftId: id,
+            expectedVersion: 0,
+            confirmedByUser: true,
+            preference: {
+              likedGenres: ["drama"],
+              excludedGenres: ["horror"],
+              minimumRatingTenths: 75,
+              endedSeriesOnly: true,
+            },
+          });
+          return route.fulfill({
+            json: {
+              state: "taste-save",
+              result: {
+                state: "saved",
+                source: id,
+                preference: {
+                  ...input.preference,
+                  version: 1,
+                  updatedAtMs: 1800000000000,
+                },
+                canEdit: true,
+                effect: "own-account-local-only",
+              },
+            },
+          });
+        }
+        if (input.action === "taste-candidates") {
+          expect(input).toMatchObject({
+            draftId: id,
+            fileState: "reported",
+            page: 1,
+          });
+          return route.fulfill({
+            json: {
+              state: "taste-candidates",
+              result: {
+                source: id,
+                kind: "sonarr",
+                scope: "observed-source-copies-only",
+                observedAt: "2026-12-28T12:00:00.000Z",
+                preferenceVersion: 1,
+                fileState: "reported",
+                page: 1,
+                total: 1,
+                nextPage: null,
+                coverage: {
+                  observed: 2,
+                  excludedFileState: 0,
+                  excludedGenre: 1,
+                  unknownGenre: 0,
+                  belowRating: 0,
+                  unknownRating: 0,
+                  notEnded: 0,
+                  unknownSeriesStatus: 0,
+                },
+                rows: [
+                  {
+                    kind: "sonarr",
+                    title: "Série terminée fictive",
+                    year: 2026,
+                    canonicalId: 42,
+                    fileState: "reported",
+                    genreKeys: ["drama"],
+                    matchedLikedGenres: ["drama"],
+                    rating: { provider: "sonarr-reported", tenths: 82 },
+                    endedSeries: true,
+                  },
+                ],
+              },
+            },
+          });
+        }
+        if (input.action === "library-recently-added") {
+          expect(input.source).toBe(id);
+          expect(input.page).toBe(1);
+          expect(input.days).toBe(7);
+          return route.fulfill({
+            json: {
+              state: "library-recently-added",
+              result: {
+                source: id,
+                kind: "sonarr",
+                basis: "native-catalogue-registration-dates",
+                scope: "single-source-observed-copies",
+                observedAt: "2026-12-28T12:00:00.000Z",
+                since: "2026-12-21T12:00:00.000Z",
+                days: 7,
+                page: 1,
+                observedCopies: 4,
+                total: 1,
+                unknownDates: 1,
+                futureDates: 1,
+                olderDates: 1,
+                nextPage: null,
+                rows: [
+                  {
+                    nativeId: 42,
+                    title: "Série ajoutée récemment",
+                    canonicalId: 42,
+                    addedAt: "2026-12-27T12:00:00.000Z",
+                  },
+                ],
+              },
+            },
+          });
+        }
+        if (
+          input.action === "review" &&
+          input.review === "history" &&
+          input.query?.filters?.event === "folder-import-recorded"
+        ) {
+          expect(input.draftId).toBe(id);
+          expect(input.query.source).toBe(id);
+          return route.fulfill({
+            json: {
+              state: "review",
+              result: {
+                state: "observed",
+                kind: "sonarr",
+                page: 1,
+                totalRecords: 1,
+                nextPage: null,
+                observedAt: "2026-12-28T12:00:00.000Z",
+                fileEvidence: "not-checked",
+                receiptCorrelation: "not-established",
+                appliedFilters: { event: "folder-import-recorded" },
+                rows: [
+                  {
+                    eventId: 7,
+                    event: "folder-import-recorded",
+                    occurredAt: "2026-12-27T12:00:00.000Z",
+                    media: {
+                      kind: "episode",
+                      seriesTitle: "Dossier importé",
+                      episodeTitle: null,
+                    },
+                  },
+                ],
+              },
+            },
+          });
+        }
+        if (input.action === "library-statistics") {
+          expect(input.draftId).toBe(id);
+          return route.fulfill({
+            json: {
+              state: "library-statistics",
+              result: {
+                source: id,
+                observedAt: "2026-12-28T12:00:00.000Z",
+                scope: "filtered-source-copies",
+                kind: "sonarr",
+                titles: 4,
+                monitoring: { monitored: 3, unmonitored: 1 },
+                files: { reported: 2, none: 1, unknown: 1 },
+                genres: {
+                  buckets: [
+                    { genre: "drama", count: 2 },
+                    { genre: "comedy", count: 1 },
+                  ],
+                  taggedTitles: 2,
+                  emptyTitles: 1,
+                  unknownTitles: 1,
+                  basis: "multiple-genre-memberships-closed-vocabulary",
+                },
+                seriesStorage: {
+                  knownSeries: 3,
+                  unknownSeries: 1,
+                  declaredBytes: "90071992547409930",
+                  basis: "source-declared-not-physical-or-deduplicated",
+                },
+                episodeFiles: {
+                  knownSeries: 3,
+                  unknownSeries: 1,
+                  declaredCount: "123",
+                  basis:
+                    "source-reported-series-file-count-not-episode-completeness",
+                },
+              },
+            },
+          });
+        }
+        if (input.action === "library-growth") {
+          expect(input.draftId).toBe(id);
+          const throughDayMs = Date.parse("2026-12-28T00:00:00Z");
+          const fromDayMs = Date.parse(
+            input.months === 1
+              ? "2026-11-28T00:00:00Z"
+              : "2026-09-28T00:00:00Z",
+          );
+          const expectedDays = (throughDayMs - fromDayMs) / 86400000 + 1;
+          const all = Array.from({ length: 21 }, (_, i) => ({
+            dayStartMs: throughDayMs - i * 86400000,
+            capturedAtMs: throughDayMs - i * 86400000 + 1000,
+            kind: "sonarr",
+            titles: 4,
+            monitored: 3,
+            reported: 2,
+            noFile: 1,
+            unknownFile: 1,
+            metricKnown: 3,
+            metricUnknown: 1,
+            declaredTotal: "123",
+            metric: "declared-episode-files",
+          }));
+          return route.fulfill({
+            json: {
+              state: "library-growth",
+              result: {
+                source:
+                  input.months === 1
+                    ? "arr-00000000-0000-0000-0000-000000000099"
+                    : id,
+                scope: "current-activation-source-copies",
+                observedAtMs: throughDayMs + 2000,
+                months: input.months,
+                fromDayMs,
+                throughDayMs,
+                expectedDays,
+                recordedDays: 21,
+                missingDays: expectedDays - 21,
+                page: input.page,
+                total: 21,
+                nextPage: input.page === 1 ? 2 : null,
+                rows: all.slice((input.page - 1) * 20, input.page * 20),
               },
             },
           });
@@ -5763,7 +6379,11 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                   unread: 1,
                   page: 1,
                   nextPage: null,
-                  preferences: { health: "individual", version: "individual" },
+                  preferences: {
+                    health: "individual",
+                    version: "individual",
+                    downloadEvents: [],
+                  },
                   items: [
                     {
                       id: "f4f3d87c-72d8-4e8d-a572-af977ead97c1",
@@ -6689,6 +7309,17 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await expect(page.getByLabel("Notifications internes")).toContainText(
       "Mise à jour signalée",
     );
+    await page
+      .getByText("Notifications de téléchargement par canal", { exact: true })
+      .click();
+    for (const channel of ["Interne", "SMTP", "WEBHOOK"])
+      await expect(
+        page.getByLabel("Notifications téléchargement " + channel, {
+          exact: true,
+        }),
+      ).toHaveValue("none");
+    expect(actions).not.toContain("download-notification-preference");
+
     await expect(
       page
         .getByLabel("Notifications internes")
@@ -6757,6 +7388,211 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
         /Stagnation possible \(observations rapprochées\) : 1\/3.*Seuil : 120 min/u,
       ),
     ).toBeVisible();
+    const activeStats = page.getByRole("region", {
+      name: "Statistiques de la bibliothèque",
+    });
+    await activeStats
+      .getByRole("button", {
+        name: "Consulter les statistiques de bibliothèque",
+      })
+      .click();
+    await expect(
+      activeStats.getByText("Octets déclarés connus : 90071992547409930", {
+        exact: false,
+      }),
+    ).toContainText("couverture : 3/4");
+    await expect(
+      activeStats.getByText("Genres (plusieurs par titre) :", { exact: false }),
+    ).toContainText("drama : 2");
+    await expect(
+      activeStats.getByText("Fichiers épisodes déclarés connus : 123", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    const recentAdded = activeStats.getByRole("region", {
+      name: "Ajouts récents",
+    });
+    await recentAdded
+      .getByRole("button", { name: "Consulter", exact: true })
+      .click();
+    await expect(recentAdded.getByRole("status")).toContainText(
+      "Dates inconnues : 1",
+    );
+    await expect(
+      recentAdded.getByText("Série ajoutée récemment", { exact: false }),
+    ).toBeVisible();
+    const recentImported = activeStats.getByRole("region", {
+      name: "Imports récents",
+    });
+    await recentImported
+      .getByLabel("Type d’événement")
+      .selectOption("folder-import-recorded");
+    await recentImported
+      .getByRole("button", { name: "Consulter", exact: true })
+      .click();
+    await expect(recentImported.getByRole("status")).toContainText(
+      "Fichiers non vérifiés",
+    );
+    await expect(
+      recentImported.getByText("Dossier importé", { exact: false }),
+    ).toBeVisible();
+    const taste = page.getByRole("region", {
+      name: "Préférences et recommandations",
+    });
+    await taste.getByRole("button", { name: "Lire mes préférences" }).click();
+    await expect(taste.getByRole("status").first()).toHaveText(
+      "Préférences personnelles lues.",
+    );
+    await taste.getByLabel("Genres aimés").selectOption(["drama"]);
+    await taste.getByLabel("Genres exclus").selectOption(["horror"]);
+    await taste.getByLabel("Note minimale sur 10 (facultative)").fill("7.5");
+    await taste.getByLabel("Séries terminées uniquement").check();
+    await taste
+      .getByRole("button", { name: "Enregistrer mes préférences" })
+      .click();
+    await expect(taste.getByRole("status").first()).toContainText(
+      "Aucun changement dans Arr",
+    );
+    await taste
+      .getByRole("button", { name: "Proposer des candidats locaux" })
+      .click();
+    await expect(
+      taste.getByText("1 candidats locaux / 2", { exact: false }),
+    ).toBeVisible();
+    await expect(taste.getByRole("listitem").first()).toContainText(
+      "Série terminée fictive (2026) · Fichier déclaré",
+    );
+    await expect(taste.getByRole("listitem").first()).toContainText(
+      "Note déclarée : 8.2/10",
+    );
+    const lists = page.getByRole("region", { name: "Listes personnelles" });
+    await lists.getByRole("button", { name: "Lire mes listes" }).click();
+    await expect(lists.getByRole("status").first()).toHaveText(
+      "0 listes accessibles",
+    );
+    await lists.getByLabel("Nom de la liste").fill("Ma liste");
+    page.once("dialog", (dialog) => dialog.accept());
+    await lists.getByRole("button", { name: "Créer la liste" }).click();
+    await expect(
+      lists.getByRole("heading", { name: "Ma liste · Version 1" }),
+    ).toBeVisible();
+    await lists.getByLabel("Identifiant externe (TMDB / TVDB)").fill("123");
+    await lists.getByLabel("Titre facultatif").fill("Film test");
+    page.once("dialog", (dialog) => dialog.accept());
+    await lists.getByRole("button", { name: "Ajouter la référence" }).click();
+    await expect(lists.getByText("1. Film test · TMDB 123")).toBeVisible();
+    await lists
+      .getByRole("button", { name: "Vérifier cette page dans la source" })
+      .click();
+    await expect(
+      lists.getByText("TMDB 123 · Autre type de source"),
+    ).toBeVisible();
+    const listDownload = page.waitForEvent("download");
+    await lists
+      .getByRole("button", { name: "Exporter cette page JSON" })
+      .click();
+    expect((await listDownload).suggestedFilename()).toBe(
+      "arrpilot-list-page-1.json",
+    );
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await lists.getByRole("button", { name: "Supprimer cette liste" }).click();
+    await expect(lists.getByText("1. Film test · TMDB 123")).toBeVisible();
+    page.once("dialog", (dialog) => dialog.accept());
+    await lists.getByRole("button", { name: "Supprimer cette liste" }).click();
+    await expect(lists.getByRole("status").first()).toHaveText(
+      "0 listes accessibles",
+    );
+    await expect(lists.getByText("1. Film test · TMDB 123")).toHaveCount(0);
+    expect(listActions).toEqual([
+      "list",
+      "create",
+      "list",
+      "read",
+      "add-item",
+      "list",
+      "read",
+      "read",
+      "delete",
+      "list",
+    ]);
+    const watch = page.getByRole("region", { name: "Visionnage déclaré" });
+    await watch
+      .getByLabel("Type de cible de visionnage")
+      .selectOption("episode");
+    await watch.getByLabel("Identifiant externe (TMDB / TVDB)").fill("42");
+    await watch.getByLabel("Numéro de saison").fill("1");
+    await watch.getByLabel("Numéro d’épisode").fill("1");
+    await expect(
+      watch.getByRole("button", { name: "Enregistrer le statut" }),
+    ).toBeDisabled();
+    await watch.getByRole("button", { name: "Lire le statut" }).click();
+    await expect(watch.getByRole("status").first()).toContainText("Version 0");
+    await watch.getByLabel("Statut déclaré").selectOption("watched");
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await watch.getByRole("button", { name: "Enregistrer le statut" }).click();
+    await expect(watch.getByRole("status").first()).toContainText("Version 0");
+    page.once("dialog", (dialog) => dialog.accept());
+    await watch.getByRole("button", { name: "Enregistrer le statut" }).click();
+    await expect(watch.getByRole("status").first()).toContainText(
+      "Statut enregistré : Vu · Version 1",
+    );
+    await watch.getByLabel("Numéro d’épisode").fill("2");
+    await expect(
+      watch.getByRole("button", { name: "Enregistrer le statut" }),
+    ).toBeDisabled();
+    await watch.getByLabel("TVDB de la série").fill("42");
+    await watch
+      .getByRole("button", { name: "Consulter la progression" })
+      .click();
+    await expect(watch.getByRole("status").last()).toContainText(
+      "Progression déclarée : 1/2 épisodes vus",
+    );
+    await expect(watch.getByRole("status").last()).toContainText(
+      "S1E2 · Second épisode · Inconnu (non déclaré) · Fichier déclaré",
+    );
+    await expect(
+      watch.getByText("S1E1 · Premier épisode · Vu · Aucun fichier déclaré", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    expect(watchActions).toEqual(["watch-read", "watch-save", "watch-series"]);
+    const growth = page.getByRole("region", {
+      name: "Historique de la bibliothèque",
+    });
+    await growth
+      .getByRole("button", { name: "Consulter l’historique de bibliothèque" })
+      .click();
+    await expect(growth.getByRole("status")).toContainText(
+      "Jours observés : 21/92 · Non observés : 71",
+    );
+    await expect(growth.getByRole("listitem")).toHaveCount(20);
+    await expect(growth.getByRole("listitem").first()).toContainText(
+      "Fichiers épisodes déclarés connus : 123",
+    );
+    await growth.getByRole("button", { name: "Jours précédents" }).click();
+    await expect(growth.getByRole("listitem")).toHaveCount(1);
+    const exportEvent = page.waitForEvent("download");
+    await growth.getByRole("button", { name: "Exporter la page JSON" }).click();
+    const growthDownload = await exportEvent;
+    const growthPath = await growthDownload.path();
+    if (!growthPath) throw Error("Missing export");
+    const exportedGrowth = JSON.parse(await readFile(growthPath, "utf8"));
+    expect(exportedGrowth).toMatchObject({
+      source: id,
+      page: 2,
+      months: 3,
+      recordedDays: 21,
+    });
+    expect(exportedGrowth.rows).toHaveLength(1);
+    await growth.getByLabel("Période de croissance").selectOption("1");
+    await expect(growth.getByRole("listitem")).toHaveCount(0);
+    await growth
+      .getByRole("button", { name: "Consulter l’historique de bibliothèque" })
+      .click();
+    await expect(growth.getByRole("status")).toHaveText(
+      "Historique de bibliothèque indisponible.",
+    );
+    await expect(growth.getByRole("listitem")).toHaveCount(0);
     await page.getByRole("button", { name: "Consulter le diagnostic" }).click();
     await expect(
       page.getByText(/Preuves partielles.*aucune preuve disque ou causalité/u),
@@ -6770,6 +7606,12 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await expect(
       page.getByText(/Incident de disponibilité · Ouvert/u),
     ).toBeVisible();
+    await expect(
+      page.getByText(
+        /Condition de file : blocages observés · Condition non observée \(pas une preuve de résolution\) · Dernier compte observé : 2/u,
+      ),
+    ).toBeVisible();
+
     await page.getByRole("button", { name: "Acquitter cet incident" }).click();
     expect(actions).not.toContain("acknowledge-incident");
     await page
@@ -7151,7 +7993,20 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       page.getByText("Aucun fichier déclaré", { exact: true }),
     ).toHaveCount(0);
     expect(fallbackReads).toBe(0);
-    expect(actions.filter((a) => a !== "list")).toEqual([
+    expect(
+      actions.filter(
+        (a) =>
+          ![
+            "list",
+            "lists-read",
+            "lists-save",
+            "lists-presence",
+            "watch-read",
+            "watch-save",
+            "watch-series",
+          ].includes(a),
+      ),
+    ).toEqual([
       "command-gate",
       "command-gate-prepare",
       "command-gate-confirm",
@@ -7168,6 +8023,16 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "system-mcp-statistics",
       "download-observations",
       "download-observations",
+      "library-statistics",
+      "library-recently-added",
+      "review",
+      "taste-read",
+      "taste-save",
+      "taste-candidates",
+      "library-growth",
+      "library-growth",
+      "library-growth",
+      "library-growth",
       "source-diagnostics",
       "source-incidents",
       "acknowledge-incident",
@@ -8393,6 +9258,9 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
     const a = "arr-00000000-0000-0000-0000-000000000001",
       b = "arr-00000000-0000-0000-0000-000000000002",
       calls = [];
+    const overviewCalls = [],
+      versionCalls = [],
+      searchCalls = [];
     await page.route("**/api/v1/demo/instance-drafts", async (route) => {
       const response = await route.fetch(),
         body = await response.json();
@@ -8428,6 +9296,200 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
               truncated: false,
             },
           });
+        if (q.action === "library-search") {
+          searchCalls.push(q.query);
+          expect(q.query.sources).toEqual([a, b]);
+          expect(q.query.filters).toEqual({
+            title: "Série",
+            yearFrom: 2020,
+            genres: ["drama"],
+          });
+          const observedAt = "2026-12-28T15:00:00Z";
+          return route.fulfill({
+            json: {
+              state: "library-search",
+              result: {
+                basis: "fresh-authorized-source-copy-search",
+                observedAt,
+                sources: [
+                  {
+                    source: a,
+                    state: "observed",
+                    kind: "series",
+                    observedAt,
+                    scanned: 2,
+                    matched: 1,
+                    excluded: 0,
+                    unknownFilter: 1,
+                    otherKind: 0,
+                  },
+                  { source: b, state: "unavailable" },
+                ],
+                partial: true,
+                kind: "all",
+                filters: { title: "Série", yearFrom: 2020, genres: ["drama"] },
+                sort: "title",
+                sortDirection: "asc",
+                pageSize: 20,
+                offset: 0,
+                total: 1,
+                nextCursor: null,
+                continuationUnavailable: false,
+                physicalFileEvidence: "not-checked",
+                rows: [
+                  {
+                    source: a,
+                    kind: "series",
+                    nativeId: 71,
+                    canonicalId: 123,
+                    title: "Série fictive",
+                    year: 2026,
+                    monitored: true,
+                    fileState: "reported",
+                    resolution: null,
+                    declaredBytes: 100,
+                    declaredEpisodeFiles: 3,
+                    addedAt: observedAt,
+                    genres: ["drama"],
+                    rating: null,
+                    seriesStatus: null,
+                  },
+                ],
+              },
+            },
+          });
+        }
+        if (q.action === "library-media-versions") {
+          versionCalls.push(q);
+          expect(q).toEqual({
+            action: "library-media-versions",
+            sources: [a, b],
+            kind: "series",
+            canonicalId: 123,
+            page: 1,
+          });
+          const observedAt = "2026-12-28T15:00:00Z";
+          return route.fulfill({
+            json: {
+              state: "library-media-versions",
+              result: {
+                basis: "exact-external-identity-observed-source-copies",
+                kind: "series",
+                canonicalId: 123,
+                observedAt,
+                sources: [
+                  {
+                    source: a,
+                    state: "observed",
+                    kind: "sonarr",
+                    observedAt,
+                    observedCopies: 2,
+                    unknownIdentityCopies: 1,
+                    matchingCopies: 1,
+                  },
+                  { source: b, state: "unavailable" },
+                ],
+                partial: true,
+                page: 1,
+                total: 1,
+                nextPage: null,
+                physicalFileEvidence: "not-checked",
+                physicalStorageTotal: null,
+                rows: [
+                  {
+                    source: a,
+                    nativeId: 71,
+                    title: "Série fictive",
+                    year: 2026,
+                    monitored: true,
+                    fileState: "reported",
+                    resolution: null,
+                    declaredBytes: 100,
+                    declaredEpisodeFiles: 3,
+                    addedAt: observedAt,
+                  },
+                ],
+              },
+            },
+          });
+        }
+        if (q.action === "library-overview") {
+          overviewCalls.push(q);
+          const observedAt = "2026-12-28T15:00:00Z";
+          if (q.sources[0] !== a) return route.fulfill({ status: 404 });
+          const sources = [
+            {
+              source: a,
+              state: "observed",
+              kind: "sonarr",
+              observedAt,
+              copies: 2,
+              unknownIdentityCopies: 1,
+              statistics: {
+                source: a,
+                kind: "sonarr",
+                observedAt,
+                titles: 2,
+                files: { reported: 1, none: 0, unknown: 1 },
+                monitoring: { monitored: 2, unmonitored: 0 },
+                seriesStorage: {
+                  basis: "source-declared-not-physical-or-deduplicated",
+                  declaredBytes: "100",
+                },
+              },
+            },
+            ...(q.sources.length === 2
+              ? [{ source: b, state: "unavailable" }]
+              : []),
+          ];
+          const groups = q.duplicatesOnly
+            ? []
+            : [
+                {
+                  kind: "series",
+                  canonicalId: 123,
+                  sourceCount: 1,
+                  copyCount: 1,
+                  copies: [
+                    {
+                      source: a,
+                      copyCount: 1,
+                      titleVariants: ["Série fictive"],
+                      otherTitleVariants: 0,
+                      files: { reported: 1, none: 0, unknown: 0 },
+                      monitoring: { monitored: 1, unmonitored: 0 },
+                      resolutions: [],
+                    },
+                  ],
+                },
+              ];
+          return route.fulfill({
+            json: {
+              state: "library-overview",
+              result: {
+                basis:
+                  "selected-source-catalogues-known-external-identities-only",
+                observedAt,
+                sources,
+                partial: q.sources.length === 2,
+                observedSources: 1,
+                observedCopies: 2,
+                knownIdentityCopies: 1,
+                unknownIdentityCopies: 1,
+                knownDistinctWorks: 1,
+                multiSourceDuplicateWorks: 0,
+                multiSourceDuplicateCopies: 0,
+                physicalStorageTotal: null,
+                page: q.page,
+                filterKind: q.filterKind,
+                duplicatesOnly: q.duplicatesOnly,
+                total: groups.length,
+                nextPage: null,
+                rows: groups,
+              },
+            },
+          });
+        }
         if (q.action !== "source-diagnostics-group")
           return route.fulfill({ status: 404 });
         calls.push(q);
@@ -8476,6 +9538,97 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
     expect(calls).toEqual([
       { action: "source-diagnostics-group", sources: [a, b] },
     ]);
+    const overview = page.getByRole("region", { name: "Médiathèque unifiée" });
+    await overview
+      .getByLabel("Deuxième source de bibliothèque (facultative)")
+      .selectOption(b);
+    await overview.getByRole("button", { name: "Lire la médiathèque" }).click();
+    await expect(overview.getByRole("status")).toContainText(
+      "Résultat partiel · 1/2 sources observées · 1 œuvres identifiées distinctes",
+    );
+    await expect(
+      overview.getByText("Radarr fictif · Indisponible (aucun décompte)"),
+    ).toBeVisible();
+    await expect(
+      overview.getByText("TVDB 123 · 1 exemplaires · 1 sources"),
+    ).toBeVisible();
+    await overview
+      .getByRole("button", { name: "Comparer les exemplaires TVDB 123" })
+      .click();
+    const comparison = overview.getByRole("region", {
+      name: "Comparaison des exemplaires",
+    });
+    await expect(comparison.getByRole("status")).toContainText(
+      "Fichiers non vérifiés, aucun total physique",
+    );
+    await expect(
+      comparison.getByText("Radarr fictif · Indisponible", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      comparison.getByText(
+        /Série fictive.*ID local 71.*Octets déclarés 100.*Fichiers épisodes déclarés 3/u,
+      ),
+    ).toBeVisible();
+    expect(versionCalls).toHaveLength(1);
+    const exported = page.waitForEvent("download");
+    await overview
+      .getByRole("button", { name: "Exporter la page JSON" })
+      .click();
+    expect((await exported).suggestedFilename()).toBe(
+      "arrpilot-library-page-1.json",
+    );
+    await expect(comparison).toBeHidden();
+    await overview
+      .getByText("Recherche avancée dans la bibliothèque", { exact: true })
+      .click();
+    await overview.getByLabel("Titre recherché", { exact: true }).fill("Série");
+    await overview.getByLabel("Année min.", { exact: true }).fill("2020");
+    await overview
+      .getByRole("combobox", { name: "Genre", exact: true })
+      .selectOption("drama");
+    await overview
+      .getByRole("button", { name: "Rechercher", exact: true })
+      .click();
+    await expect(
+      overview.getByText("Résultat partiel · 1 exemplaires correspondants", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      overview.getByText(
+        "Sonarr fictif · 1 correspondances · 1 filtres indéterminés",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    const searchExport = page.waitForEvent("download");
+    await overview
+      .getByRole("button", { name: "Exporter les résultats JSON" })
+      .click();
+    expect((await searchExport).suggestedFilename()).toBe(
+      "arrpilot-library-search.json",
+    );
+    expect(searchCalls).toHaveLength(2);
+    await overview
+      .getByText("Recherche avancée dans la bibliothèque", { exact: true })
+      .click();
+
+    await overview.getByLabel("Doublons entre sources seulement").check();
+    await overview.getByRole("button", { name: "Lire la médiathèque" }).click();
+    await expect(overview.getByRole("status")).toContainText(
+      "0 résultats du filtre",
+    );
+    await overview
+      .getByLabel("Deuxième source de bibliothèque (facultative)")
+      .selectOption(a);
+    await expect(
+      overview.getByRole("button", { name: "Lire la médiathèque" }),
+    ).toBeDisabled();
+    await expect(overview.getByRole("status")).toHaveText("");
+    expect(overviewCalls.map((q) => q.duplicatesOnly)).toEqual([
+      false,
+      false,
+      true,
+    ]);
     await page.getByLabel("Deuxième instance de diagnostic").selectOption(a);
     await expect(read).toBeDisabled();
     await expect(page.getByText(/Sonarr fictif · Avertissement/u)).toHaveCount(
@@ -8487,6 +9640,217 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
       page.getByText("Diagnostic groupé indisponible.", { exact: true }),
     ).toBeVisible();
     expect(calls[1].sources).toEqual([b, a]);
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});
+
+test("personal dashboard layout previews, persists, resets and rejects stale versions without native requests", async ({
+  page,
+}) => {
+  const child = spawn(
+    process.execPath,
+    ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const demo = JSON.parse(
+      (await reader[Symbol.asyncIterator]().next()).value,
+    );
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const id = "arr-00000000-0000-0000-0000-000000000001";
+    const keys = [
+      "library-overview",
+      "source-diagnostics-group",
+      "mcp-statistics",
+      "source-health",
+      "downloads",
+      "library-statistics",
+      "library-growth",
+      "taste",
+      "lists",
+      "watch",
+      "diagnostics",
+      "reports",
+      "incidents",
+    ];
+    const defaults = () => keys.map((key) => ({ key, visible: true }));
+    let layout = { widgets: defaults(), version: 0, updatedAtMs: null },
+      conflict = false;
+    const calls = [];
+    await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+      const response = await route.fetch(),
+        body = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...body, activeConnectionsAvailable: true, items: [] },
+      });
+    });
+    await page.route(
+      "**/api/v1/local/active-arr-connections",
+      async (route) => {
+        const q = route.request().postDataJSON();
+        calls.push(q);
+        if (q.action === "list")
+          return route.fulfill({
+            json: {
+              state: "listed",
+              items: [
+                {
+                  id,
+                  kind: "sonarr",
+                  name: "Sonarr fictif",
+                  state: "active-read-only",
+                  version: "4.0.20.3014",
+                },
+              ],
+              truncated: false,
+              dashboardLayout: layout,
+            },
+          });
+        if (q.action === "dashboard-layout-read")
+          return route.fulfill({
+            json: {
+              state: "dashboard-layout",
+              result: { state: "visible", layout },
+            },
+          });
+        if (
+          q.action === "dashboard-layout-save" ||
+          q.action === "dashboard-layout-reset"
+        ) {
+          if (conflict) {
+            conflict = false;
+            layout = {
+              ...layout,
+              version: layout.version + 1,
+              updatedAtMs: 1800000000000,
+            };
+            return route.fulfill({
+              json: {
+                state: "dashboard-layout",
+                result: { state: "conflict" },
+              },
+            });
+          }
+          expect(q.expectedVersion).toBe(layout.version);
+          layout = {
+            widgets:
+              q.action === "dashboard-layout-reset" ? defaults() : q.widgets,
+            version: layout.version + 1,
+            updatedAtMs: 1800000000000,
+          };
+          return route.fulfill({
+            json: {
+              state: "dashboard-layout",
+              result: { state: "saved", layout },
+            },
+          });
+        }
+        throw Error("Unexpected native or admin request " + q.action);
+      },
+    );
+    await page.getByRole("link", { name: "Configurer une instance" }).click();
+    const area = page.getByRole("region", {
+      name: "Tableau de bord personnel",
+    });
+    await expect(area).toBeVisible();
+    const widgetGroup = page.locator('[aria-label="Widgets de cette source"]');
+    const listWidget = widgetGroup.locator(
+      '[aria-label="Listes personnelles"]',
+    );
+    const watchWidget = widgetGroup.locator(
+      '[aria-label="Visionnage déclaré"]',
+    );
+    const order = async () =>
+      widgetGroup
+        .locator(":scope > section")
+        .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("aria-label")));
+    await expect(listWidget).toBeVisible();
+    const before = await order();
+    expect(before.indexOf("Listes personnelles")).toBeLessThan(
+      before.indexOf("Visionnage déclaré"),
+    );
+    await area.getByText("Personnaliser les widgets", { exact: true }).click();
+    const save = area.getByRole("button", {
+        name: "Enregistrer la disposition",
+      }),
+      reset = area.getByRole("button", {
+        name: "Réinitialiser la disposition",
+      });
+    await expect(save).toBeDisabled();
+    await area
+      .getByRole("button", { name: "Monter Visionnage déclaré" })
+      .press("Enter");
+    await area.getByRole("checkbox", { name: "Listes personnelles" }).uncheck();
+    await area.getByRole("checkbox", { name: "Statistiques MCP" }).uncheck();
+    await expect(listWidget).toBeHidden();
+    await expect(watchWidget).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Vérifier le verrou de commande" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Consulter l’état du système" }),
+    ).toBeVisible();
+    const after = await order();
+    expect(after.indexOf("Visionnage déclaré")).toBeLessThan(
+      after.indexOf("Listes personnelles"),
+    );
+    expect(calls.map((c) => c.action)).toEqual(["list"]);
+    await save.click();
+    await expect(area.getByRole("status").first()).toHaveText(
+      "Disposition enregistrée.",
+    );
+    expect(layout.version).toBe(1);
+    await page.reload();
+    await expect(watchWidget).toBeVisible();
+    await expect(listWidget).toHaveCount(1);
+    await expect(listWidget).toBeHidden();
+    const restored = await order();
+    expect(restored.indexOf("Visionnage déclaré")).toBeLessThan(
+      restored.indexOf("Listes personnelles"),
+    );
+    await area.getByText("Personnaliser les widgets", { exact: true }).click();
+    await reset.click();
+    await expect(area.getByRole("status").first()).toHaveText(
+      "Disposition enregistrée.",
+    );
+    await expect(listWidget).toBeVisible();
+    const restoredDefault = await order();
+    expect(restoredDefault.indexOf("Listes personnelles")).toBeLessThan(
+      restoredDefault.indexOf("Visionnage déclaré"),
+    );
+    conflict = true;
+    await area.getByRole("checkbox", { name: "Listes personnelles" }).uncheck();
+    await save.click();
+    await expect(area.getByRole("status").first()).toContainText(
+      "Préférence modifiée ailleurs",
+    );
+    await expect(listWidget).toBeVisible();
+    await expect(save).toBeDisabled();
+    await area.getByRole("button", { name: "Relire la disposition" }).click();
+    await expect(area.getByRole("status").first()).toHaveText(
+      "Disposition lue.",
+    );
+    expect(calls.map((c) => c.action)).toEqual([
+      "list",
+      "dashboard-layout-save",
+      "list",
+      "dashboard-layout-reset",
+      "dashboard-layout-save",
+      "dashboard-layout-read",
+    ]);
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {
@@ -8749,6 +10113,23 @@ test("deep diagnostic report displays observed coverage and unknowns for the cho
               queue: { complete: 0, partial: 0, unavailable: 0 },
               history: { complete: 0, partial: 0, unavailable: 0 },
             },
+            scheduled: {
+              basis: "captured-utc-slots-no-backfill",
+              hour: [
+                {
+                  period: "hour",
+                  slotStartMs: Math.floor(now / 3600000) * 3600000,
+                  capturedAtMs: now,
+                  healthObservedAtMs: now,
+                  healthState: "unknown",
+                  downloadState: "unknown",
+                  downloadObservedAtMs: null,
+                  openIncidents: 1,
+                  coverage: null,
+                },
+              ],
+              day: [],
+            },
             incidents: {
               total: 1,
               open: 1,
@@ -8787,6 +10168,12 @@ test("deep diagnostic report displays observed coverage and unknowns for the cho
     await expect(
       page.getByText(/Aucune observation de santé · Inconnu/u),
     ).toBeVisible();
+    await expect(
+      page.getByText(/Diagnostics rapides planifiés: 1/u),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/Aucun rapport planifié capturé/u),
+    ).toBeVisible();
     expect(calls).toEqual([
       { action: "diagnostic-report", draftId: id, days: 7 },
     ]);
@@ -8798,6 +10185,162 @@ test("deep diagnostic report displays observed coverage and unknowns for the cho
     await expect(page.getByText(/Couverture de santé observée/u)).toHaveCount(
       0,
     );
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});
+
+test("incident filters constrain an authorized fresh JSON export and deny mismatched reports", async ({
+  page,
+}) => {
+  const child = spawn(
+    process.execPath,
+    ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const demo = JSON.parse(
+      (await reader[Symbol.asyncIterator]().next()).value,
+    );
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const id = "arr-00000000-0000-0000-0000-000000000001",
+      now = Date.now(),
+      calls = [];
+    let mismatch = false;
+    await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+      const response = await route.fetch(),
+        body = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...body, activeConnectionsAvailable: true, items: [] },
+      });
+    });
+    await page.route("**/api/v1/local/active-arr-connections", (route) => {
+      const q = route.request().postDataJSON();
+      if (q.action === "list")
+        return route.fulfill({
+          json: {
+            state: "listed",
+            items: [
+              {
+                id,
+                kind: "radarr",
+                name: "Radarr fictif",
+                state: "active-read-only",
+                version: "7.0.3.1",
+              },
+            ],
+            truncated: false,
+          },
+        });
+      if (q.action !== "source-incidents")
+        return route.fulfill({ status: 404 });
+      calls.push(q);
+      return route.fulfill({
+        json: {
+          state: "source-incidents",
+          result: {
+            source: id,
+            days: q.days,
+            filter: mismatch ? { severity: "critical" } : q.filter,
+            observedAtMs: now,
+            fromMs: now - q.days * 86400000,
+            total: 1,
+            truncated: false,
+            basis: "retained-alert-episodes-current-activation",
+            incidents: [
+              {
+                id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+                code: "download-queue-blocked",
+                severity: "warning",
+                openedAtMs: now - 1000,
+                lastSeenMs: now - 500,
+                lastObservedCount: 1,
+                scope: "transfer",
+                acknowledgedAtMs: null,
+                closedAtMs: now,
+                resolution: "condition-not-observed",
+                status: "condition-ended",
+                stale: false,
+                actorId: "should-not-leak",
+              },
+            ],
+            groups: [
+              {
+                code: "download-queue-blocked",
+                episodes: 1,
+                open: 0,
+                acknowledgedOpen: 0,
+              },
+            ],
+          },
+        },
+      });
+    });
+    await page.getByRole("link", { name: "Configurer une instance" }).click();
+    await page
+      .getByLabel("Type d’incident")
+      .selectOption("download-queue-blocked");
+    await page.getByLabel("Gravité de l’incident").selectOption("warning");
+    await page.getByLabel("État de l’incident").selectOption("condition-ended");
+    await page.getByLabel("Périmètre de l’incident").selectOption("transfer");
+    await page
+      .getByRole("button", { name: "Consulter les incidents", exact: true })
+      .click();
+    await expect(page.getByText(/1 épisodes d’incidents/u)).toBeVisible();
+    const download = page.waitForEvent("download");
+    await page
+      .getByRole("button", {
+        name: "Exporter les incidents (JSON)",
+        exact: true,
+      })
+      .click();
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(
+      /^arrpilot-incidents-\d{4}-\d{2}-\d{2}\.json$/u,
+    );
+    const exported = JSON.parse(await readFile(await file.path(), "utf8"));
+    const filter = {
+      code: "download-queue-blocked",
+      severity: "warning",
+      status: "condition-ended",
+      scope: "transfer",
+    };
+    expect(exported).toMatchObject({
+      source: id,
+      filter,
+      total: 1,
+      truncated: false,
+      incidents: [
+        { lastObservedCount: 1, status: "condition-ended", scope: "transfer" },
+      ],
+    });
+    expect(JSON.stringify(exported)).not.toContain("should-not-leak");
+    expect(calls).toEqual([
+      { action: "source-incidents", draftId: id, days: 30, filter },
+      { action: "source-incidents", draftId: id, days: 30, filter },
+    ]);
+    mismatch = true;
+    await page
+      .getByRole("button", {
+        name: "Exporter les incidents (JSON)",
+        exact: true,
+      })
+      .click();
+    await expect(
+      page.getByText("Incidents indisponibles.", { exact: true }),
+    ).toBeVisible();
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {

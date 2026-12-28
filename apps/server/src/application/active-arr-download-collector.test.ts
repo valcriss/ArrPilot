@@ -79,7 +79,11 @@ const h = {
 };
 const source = "arr-11111111-2222-4333-8444-555555555555",
   activationId = "11111111-2222-4333-8444-555555555555";
-function fixture() {
+function fixture(
+  transferFingerprints?: Parameters<
+    typeof createActiveArrDownloadCollector
+  >[0]["transferFingerprints"],
+) {
   const initial = {
     sourceId: source,
     activationId,
@@ -114,6 +118,7 @@ function fixture() {
       admit: vi.fn(),
     },
     openEnvelope: vi.fn(),
+    ...(transferFingerprints ? { transferFingerprints } : {}),
   };
   const run = createActiveArrDownloadCollector(
     opts as unknown as Parameters<typeof createActiveArrDownloadCollector>[0],
@@ -343,4 +348,33 @@ test("Sonarr requires an exact episode and fingerprints never cross process secr
       Buffer.alloc(32, 7),
     )?.candidates,
   ).toEqual([]);
+});
+
+test("collector passes masked transfer evidence only after final version and authorization recheck", async () => {
+  const transferFingerprints = vi.fn(() => ({
+    scope: "a".repeat(64),
+    rows: [{ key: "b".repeat(64), state: "blocked" as const }],
+  }));
+  const f = fixture(transferFingerprints);
+  const raw = { records: [] };
+  mocks.queue.mockImplementation(async (...args: unknown[]) => {
+    (args[5] as (a: unknown, b: unknown) => void)(raw, q);
+    return q;
+  });
+  await f.run();
+  expect(transferFingerprints).toHaveBeenCalledTimes(1);
+  expect(f.record).toHaveBeenCalledWith(
+    expect.objectContaining({ sourceId: source }),
+    expect.objectContaining({ queue: expect.objectContaining({ blocked: 1 }) }),
+    expect.anything(),
+    expect.objectContaining({ scope: "a".repeat(64) }),
+  );
+  mocks.status
+    .mockResolvedValueOnce({ state: "reachable", version: "7.0.3.10918" })
+    .mockResolvedValueOnce({ state: "reachable", version: "changed" });
+  await f.run();
+  expect(f.record).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({ queue: null, history: null }),
+  );
 });

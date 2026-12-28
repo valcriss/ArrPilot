@@ -28,7 +28,16 @@ type Store = Pick<
   | "readServiceUpdateDue"
   | "readActiveArrBinding"
   | "readActiveArrKey"
->;
+> &
+  Partial<
+    Pick<
+      Extract<
+        Awaited<ReturnType<typeof acquireStartupDatabase>>,
+        { status: "verified" }
+      >,
+      "recordScheduledDiagnostic"
+    >
+  >;
 type HealthState = Parameters<Store["recordHealthObservation"]>[1]["state"];
 /** Independent read-only health collection per pinned active source, not per
  * Web/MCP caller or scheduled-search rule. No native writes, no raw messages,
@@ -51,10 +60,12 @@ export function createActiveArrHealthCollector({
     source: string,
     outer: AbortSignal,
     expectedActivation?: string,
+    scheduled = false,
   ) {
     const pin = approval.find(source);
     if (!pin || outer.aborted || inFlight.has(source)) return;
     inFlight.add(source);
+    const cycleStartedAt = Date.now();
     const signal = AbortSignal.any([outer, AbortSignal.timeout(12000)]);
     const digest = Buffer.from(pin.keySha256, "hex");
     try {
@@ -210,6 +221,10 @@ export function createActiveArrHealthCollector({
         alertEvidence: evidence,
         ...(versionEvidence ? { versionEvidence } : {}),
       });
+      if (recorded === "recorded" && scheduled && !signal.aborted) {
+        // Reuse the just-persisted observation; no native request is introduced.
+        await store.recordScheduledDiagnostic?.(first, cycleStartedAt);
+      }
       if (recorded === "recorded" || recorded === "duplicate") return state;
     } catch {
       /* a failed collector operation implies missing coverage */
@@ -227,7 +242,7 @@ export function createActiveArrHealthCollector({
     await Promise.all(
       Array.from({ length: Math.min(4, ids.length) }, async () => {
         while (!signal.aborted && cursor < ids.length)
-          await observe(ids[cursor++]!, signal);
+          await observe(ids[cursor++]!, signal, undefined, true);
       }),
     );
   };

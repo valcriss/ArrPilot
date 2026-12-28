@@ -538,6 +538,49 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         actorId: unknown,
         candidate: unknown,
       ) => Promise<ArrDemoDefaults | null>;
+      readonly runDashboardLayout: (
+        actor: unknown,
+        action: import("./dashboard-layout-types.js").DashboardLayoutAction,
+        input: unknown,
+        sessionDigest: Uint8Array,
+      ) => Promise<import("./dashboard-layout-types.js").DashboardLayoutResult>;
+      readonly runLibraryWatchStatus: (
+        actor: unknown,
+        action: import("./library-watch-status-types.js").LibraryWatchAction,
+        input: unknown,
+        sessionDigest?: Uint8Array,
+        authorizeOAuthWrite?: (
+          actor: string,
+          source: string,
+          revision: string,
+        ) => Uint8Array | null,
+      ) => Promise<
+        import("./library-watch-status-types.js").LibraryWatchResult
+      >;
+      readonly runLibraryPersonalList: (
+        actor: unknown,
+        action: import("./library-personal-list-types.js").LibraryListAction,
+        input: unknown,
+        sessionDigest?: Uint8Array,
+        authorizeOAuthWrite?: (
+          actor: string,
+          source: string,
+          revision: string,
+        ) => Uint8Array | null,
+      ) => Promise<
+        import("./library-personal-list-types.js").LibraryListResult
+      >;
+      readonly runLibraryTastePreference: (
+        actor: unknown,
+        action: "read" | "save",
+        input: unknown,
+        sessionDigest?: Uint8Array,
+        authorizeOAuthWrite?: (
+          actor: string,
+          source: string,
+          revision: string,
+        ) => Uint8Array | null,
+      ) => Promise<import("./library-taste-types.js").LibraryTasteResult>;
       readonly runPersonalMediaPreference: (
         actor: unknown,
         action: "read" | "save" | "page",
@@ -918,6 +961,13 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         mode: import("./local-notification-types.js").NotificationMode,
         digest: Uint8Array,
       ) => Promise<boolean>;
+      readonly setDownloadNotificationPreference: (
+        actor: string,
+        source: string,
+        channel: import("./local-calendar-notification-types.js").CalendarNotificationChannel,
+        mode: import("./local-notification-types.js").NotificationMode,
+        digest: Uint8Array,
+      ) => Promise<boolean>;
       readonly setCalendarNotificationPreference: (
         actor: string,
         source: string,
@@ -933,6 +983,10 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       ) => Promise<
         import("./local-system-health-types.js").LocalDatabaseHealth | null
       >;
+      readonly recordScheduledDiagnostic: (
+        binding: import("./arr-health-types.js").HealthCollectorBinding,
+        cycleStartedAt: number,
+      ) => Promise<number | null>;
       readonly maintainHealthRollups: () => Promise<{
         hoursFinalized: number;
         rawDeleted: number | bigint;
@@ -945,10 +999,26 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         days: import("./arr-health-types.js").HealthHistoryDays,
         trendPage?: number,
       ) => Promise<import("./arr-health-types.js").HealthHistory | null>;
+      readonly libraryDailyObservationDue: (
+        binding: import("./arr-health-types.js").HealthCollectorBinding,
+      ) => Promise<boolean>;
+      readonly recordLibraryDailyObservation: (
+        binding: import("./arr-health-types.js").HealthCollectorBinding,
+        sample: import("./arr-library-daily-types.js").LibraryDailySample,
+      ) => Promise<import("./arr-health-types.js").HealthRecordResult>;
+      readonly readLibraryDailyGrowth: (
+        actor: string,
+        source: string,
+        months: import("./arr-library-daily-types.js").LibraryGrowthMonths,
+        page: number,
+      ) => Promise<
+        import("./arr-library-daily-types.js").LibraryDailyGrowth | null
+      >;
       readonly recordDownloadObservation: (
         binding: import("./arr-health-types.js").HealthCollectorBinding,
         sample: import("./arr-download-types.js").DownloadObservationSample,
         tracking?: import("./arr-download-types.js").DownloadStagnationInput,
+        transferTracking?: import("./arr-download-types.js").DownloadTransferTracking,
       ) => Promise<import("./arr-health-types.js").HealthRecordResult>;
       readonly readDownloadObservations: (
         actor: string,
@@ -961,6 +1031,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         actor: string,
         source: string,
         days: 1 | 7 | 30 | 365,
+        filter?: import("./arr-incident-centre-types.js").SourceIncidentFilter,
       ) => Promise<
         import("./arr-incident-centre-types.js").SourceIncidentReport | null
       >;
@@ -984,6 +1055,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           downloads: import("./arr-download-types.js").DownloadObservationReport;
         };
         incidents: import("./arr-incident-centre-types.js").SourceIncidentReport;
+        scheduled: import("./arr-scheduled-diagnostics-types.js").ScheduledDiagnostics;
       } | null>;
       readonly readSourceDiagnosticEvidenceGroup: (
         actor: string,

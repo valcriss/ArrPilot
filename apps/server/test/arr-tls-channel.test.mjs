@@ -740,7 +740,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     },
   );
   let trust = true;
-  const { issuer, resource } = await protocol.start(clientVerbose, {
+  const { issuer, resource, provider } = await protocol.start(clientVerbose, {
     pending,
     consents,
     scoped,
@@ -925,6 +925,19 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     assert.equal(issued.status, 200);
     const tokens = await issued.json();
     assert.equal(typeof tokens.access_token, "string");
+    // The test intentionally uses session-bound credentials until its explicit
+    // grant revocation checks. The configured fixture session must cover the
+    // token lifetime, without bypassing the provider's session binding.
+    const issuedToken = await provider.AccessToken.find(tokens.access_token);
+    assert.ok(issuedToken?.expiresWithSession);
+    const issuedSession = await provider.Session.findByUid(
+      issuedToken.sessionUid,
+    );
+    assert.ok(issuedSession);
+    assert.ok(
+      issuedSession.exp >= issuedToken.exp,
+      "fixture OIDC session must not expire before its bound token",
+    );
     const mcp = new Client({ name: clientId, version: "1.0.0" });
     cleanup.push(() => mcp.close());
     await mcp.connect(

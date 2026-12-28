@@ -483,6 +483,37 @@ test("the Web resolution filter uses declared Radarr file metadata before paging
   ).toBe(false);
 });
 
+test("only explicit extended Radarr may reuse a previous page observation", () => {
+  expect(
+    privateSingleCataloguePageInput.safeParse({
+      source,
+      reuseObservation: true,
+    }).success,
+  ).toBe(false);
+  expect(
+    privateWebRadarrPageInput.safeParse({ source, reuseObservation: true })
+      .success,
+  ).toBe(false);
+  expect(
+    privateCataloguePageInput.safeParse({ source, reuseObservation: true })
+      .success,
+  ).toBe(false);
+  expect(
+    privateSingleCataloguePageInput.parse({
+      source,
+      extendedRadarr: true,
+      reuseObservation: true,
+    }),
+  ).toMatchObject({ reuseObservation: true });
+  expect(
+    privateSingleCataloguePageInput.safeParse({
+      source,
+      extendedRadarr: true,
+      reuseObservation: false,
+    }).success,
+  ).toBe(false);
+});
+
 test("only extended single-source Radarr reads opt into resolution", () => {
   for (const options of [
     { resolution: 2160 },
@@ -503,4 +534,248 @@ test("only extended single-source Radarr reads opt into resolution", () => {
       page: 500,
     }),
   ).toMatchObject({ resolution: "unknown", page: 500 });
+});
+
+test("aggregates all filtered Radarr copies regardless of page, with exact declared bytes and explicit unknowns", () => {
+  const film = { title: "Film", year: 2026, monitored: true, hasFile: true };
+  const catalogue = {
+    kind: "radarr" as const,
+    library: {
+      movies: [
+        ...Array.from({ length: 22 }, (_, i) => ({
+          ...film,
+          id: i + 1,
+          reportedFileBytes: Number.MAX_SAFE_INTEGER,
+          reportedResolution: 2160 as const,
+        })),
+        { ...film, id: 23, year: 0, monitored: false },
+        {
+          ...film,
+          id: 24,
+          year: 2023,
+          hasFile: false,
+          reportedFileBytes: 123,
+          reportedResolution: 720 as const,
+        },
+        { ...film, id: 25, title: "Outside" },
+      ],
+    },
+  };
+  const query = privateSingleCataloguePageInput.parse({
+    source,
+    title: "Film",
+    page: 2,
+    extendedRadarr: true,
+    includeStatistics: true,
+  });
+  const result = projectPrivateCataloguePage(catalogue, query);
+  expect(result).toMatchObject({
+    totalMatches: 24,
+    statistics: {
+      source,
+      kind: "radarr",
+      scope: "filtered-source-copies",
+      titles: 24,
+      monitoring: { monitored: 23, unmonitored: 1 },
+      files: { reported: 23, none: 1, unknown: 0 },
+      years: {
+        buckets: [
+          { year: 2026, count: 22 },
+          { year: 2023, count: 1 },
+        ],
+        unknown: 1,
+        omittedTitles: 0,
+      },
+      resolution: {
+        buckets: [
+          { resolution: 480, count: 0 },
+          { resolution: 576, count: 0 },
+          { resolution: 720, count: 0 },
+          { resolution: 1080, count: 0 },
+          { resolution: 2160, count: 22 },
+        ],
+        unknownReportedFiles: 1,
+      },
+      storage: {
+        knownReportedFiles: 22,
+        unknownReportedFiles: 1,
+        declaredBytes: (22n * BigInt(Number.MAX_SAFE_INTEGER)).toString(),
+        basis: "source-declared-not-physical-or-deduplicated",
+      },
+    },
+  });
+  if (result.state !== "observed") throw new Error("Missing observation");
+  expect(result.rows).toHaveLength(4);
+  expect(result.statistics?.observedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  expect(
+    privateSingleCataloguePageInput.safeParse({
+      ...query,
+      reuseObservation: true,
+    }).success,
+  ).toBe(false);
+  expect(
+    privateWebRadarrPageInput.parse({ source, includeStatistics: true }),
+  ).toMatchObject({ includeStatistics: true });
+  expect(
+    projectPrivateCataloguePage(catalogue, { source, page: 2 }),
+  ).not.toHaveProperty("statistics");
+});
+
+test("bounds year buckets and does not infer a storage size from missing metadata", () => {
+  const result = projectPrivateCataloguePage(
+    {
+      kind: "radarr",
+      library: {
+        movies: Array.from({ length: 130 }, (_, i) => ({
+          id: i + 1,
+          title: "Film",
+          year: 1800 + i,
+          monitored: false,
+          hasFile: true,
+        })),
+      },
+    },
+    privateSingleCataloguePageInput.parse({
+      source,
+      extendedRadarr: true,
+      includeStatistics: true,
+    }),
+  );
+  expect(result).toMatchObject({
+    statistics: {
+      years: { unknown: 0, omittedTitles: 2 },
+      storage: {
+        knownReportedFiles: 0,
+        unknownReportedFiles: 130,
+        declaredBytes: null,
+      },
+    },
+  });
+  if (result.state !== "observed") throw new Error("Missing observation");
+  expect(result.statistics?.years.buckets).toHaveLength(128);
+  expect(result.statistics?.years.buckets[0]).toEqual({ year: 1929, count: 1 });
+});
+
+test("distinguishes known Sonarr episode file counts, zero, unknown, and empty reads", () => {
+  const series = { title: "Série", year: 2025, monitored: false };
+  const input = privateSingleCataloguePageInput.parse({
+    source,
+    includeStatistics: true,
+  });
+  const project = (
+    rows: Array<typeof series & { id: number; reportedEpisodeFiles?: number }>,
+  ) =>
+    projectPrivateCataloguePage(
+      { kind: "sonarr", library: { series: rows } },
+      input,
+    );
+  expect(
+    project([
+      { ...series, id: 1, reportedEpisodeFiles: 5 },
+      { ...series, id: 2, reportedEpisodeFiles: 0 },
+      { ...series, id: 3 },
+    ]),
+  ).toMatchObject({
+    statistics: {
+      kind: "sonarr",
+      files: { reported: 1, none: 1, unknown: 1 },
+      episodeFiles: {
+        knownSeries: 2,
+        unknownSeries: 1,
+        declaredCount: "5",
+        basis: "source-reported-series-file-count-not-episode-completeness",
+      },
+    },
+  });
+  expect(project([{ ...series, id: 1 }])).toMatchObject({
+    statistics: {
+      episodeFiles: { knownSeries: 0, unknownSeries: 1, declaredCount: null },
+    },
+  });
+  expect(project([])).toMatchObject({
+    statistics: {
+      titles: 0,
+      episodeFiles: { knownSeries: 0, unknownSeries: 0, declaredCount: "0" },
+    },
+  });
+});
+
+test("multiple canonical genre memberships and Sonarr declared size are aggregated across matching copies", () => {
+  const catalogue = {
+    kind: "sonarr" as const,
+    library: {
+      series: [
+        {
+          id: 1,
+          title: "Series One",
+          year: 2026,
+          monitored: true,
+          reportedEpisodeFiles: 2,
+          genreKeys: ["drama", "comedy"] as Array<"drama" | "comedy">,
+          reportedSeriesBytes: Number.MAX_SAFE_INTEGER,
+        },
+        {
+          id: 2,
+          title: "Series Two",
+          year: 2025,
+          monitored: false,
+          reportedEpisodeFiles: 1,
+          genreKeys: ["drama"] as Array<"drama">,
+          reportedSeriesBytes: Number.MAX_SAFE_INTEGER,
+        },
+        {
+          id: 3,
+          title: "Series Three",
+          year: 2025,
+          monitored: false,
+          reportedEpisodeFiles: 0,
+          genreKeys: [],
+          reportedSeriesBytes: 0,
+        },
+        { id: 4, title: "Series Four", year: 0, monitored: false },
+      ],
+    },
+  };
+  const result = projectPrivateCataloguePage(catalogue, {
+    source,
+    page: 1,
+    includeStatistics: true,
+  });
+  expect(result).toMatchObject({
+    statistics: {
+      titles: 4,
+      genres: {
+        buckets: [
+          { genre: "comedy", count: 1 },
+          { genre: "drama", count: 2 },
+        ],
+        taggedTitles: 2,
+        emptyTitles: 1,
+        unknownTitles: 1,
+      },
+      seriesStorage: {
+        knownSeries: 3,
+        unknownSeries: 1,
+        declaredBytes: (2n * BigInt(Number.MAX_SAFE_INTEGER)).toString(),
+        basis: "source-declared-not-physical-or-deduplicated",
+      },
+    },
+  });
+  const filtered = projectPrivateCataloguePage(catalogue, {
+    source,
+    page: 1,
+    year: 2025,
+    includeStatistics: true,
+  });
+  expect(filtered).toMatchObject({
+    statistics: {
+      titles: 2,
+      genres: { taggedTitles: 1, emptyTitles: 1, unknownTitles: 0 },
+      seriesStorage: {
+        knownSeries: 2,
+        unknownSeries: 0,
+        declaredBytes: String(Number.MAX_SAFE_INTEGER),
+      },
+    },
+  });
 });

@@ -1,3 +1,4 @@
+import { invalidatePrivateCatalogueObservations } from "./private-catalogue-observation-cache.js";
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import { privateCataloguePageInput } from "./local-mcp-private-catalogue-page.js";
 
@@ -103,6 +104,12 @@ export function createLocalMcpPrivateConsent({
 }) {
   const grants = new Map<string, Grant>();
   const pending = new Set<string>();
+  const inactiveObservationGrants = new WeakSet<Grant>();
+  function invalidateInactiveGrant(grant: Grant) {
+    if (inactiveObservationGrants.has(grant)) return;
+    inactiveObservationGrants.add(grant);
+    invalidatePrivateCatalogueObservations();
+  }
   let highWater = 0;
   let closed = false;
   function now() {
@@ -118,7 +125,10 @@ export function createLocalMcpPrivateConsent({
   }
   function sweep(time: number) {
     for (const [id, grant] of grants)
-      if (grant.expiresAt <= time) grants.delete(id);
+      if (grant.expiresAt <= time) {
+        grants.delete(id);
+        invalidatePrivateCatalogueObservations();
+      }
   }
   const live = (id: string, grant: Grant) =>
     !closed && grants.get(id) === grant && grant.expiresAt > now();
@@ -472,6 +482,7 @@ export function createLocalMcpPrivateConsent({
           expiresAt,
           sources,
         });
+        invalidatePrivateCatalogueObservations();
         return true;
       } finally {
         pending.delete(id);
@@ -484,8 +495,11 @@ export function createLocalMcpPrivateConsent({
   async function read(id: string): Promise<Consent | null> {
     const grant = grants.get(id);
     try {
-      if (!grant || !live(id, grant) || !(await grant.stillSignedIn()))
+      if (!grant) return null;
+      if (!live(id, grant) || !(await grant.stillSignedIn())) {
+        invalidateInactiveGrant(grant);
         return null;
+      }
       const observed: string[] = [];
       for (const [source, snapshot] of grant.sources) {
         const binding = await readBinding(grant.accountId, source);
@@ -560,11 +574,16 @@ export function createLocalMcpPrivateConsent({
         )
           observed.push(source);
         // Never restore authorization merely by reverting stale configuration.
-        else grant.sources.delete(source);
+        else if (grant.sources.delete(source))
+          invalidatePrivateCatalogueObservations();
       }
-      if (!(await grant.stillSignedIn()) || !live(id, grant)) return null;
+      if (!(await grant.stillSignedIn()) || !live(id, grant)) {
+        invalidateInactiveGrant(grant);
+        return null;
+      }
       const sources = observed.filter((source) => grant.sources.has(source));
       if (!sources.length) return null;
+      inactiveObservationGrants.delete(grant);
       return {
         id,
         accountId: grant.accountId,
@@ -976,11 +995,15 @@ export function createLocalMcpPrivateConsent({
     },
     revokeSource(accountId: string, id: string, source: string) {
       const grant = grants.get(id);
-      return grant?.accountId === accountId && grant.sources.delete(source);
+      const removed =
+        grant?.accountId === accountId && grant.sources.delete(source);
+      if (removed) invalidatePrivateCatalogueObservations();
+      return removed;
     },
     close() {
       closed = true;
       grants.clear();
+      invalidatePrivateCatalogueObservations();
     },
   };
 }

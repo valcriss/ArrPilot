@@ -85,6 +85,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readMcpStatistics?: NonNullable<Endpoint["readMcpStatistics"]>;
   recordToolObservation?: NonNullable<Endpoint["recordToolObservation"]>;
   readDownloadObservations?: NonNullable<Endpoint["readDownloadObservations"]>;
+  readLibraryGrowth?: NonNullable<Endpoint["readLibraryGrowth"]>;
   readSourceDiagnostics?: NonNullable<Endpoint["readSourceDiagnostics"]>;
   readDiagnosticReport?: NonNullable<Endpoint["readDiagnosticReport"]>;
   readSourceDiagnosticsGroup?: NonNullable<
@@ -240,6 +241,13 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
     Endpoint["reconcileMovieMonitoringReceipt"]
   >;
   readQueuePair?: NonNullable<Endpoint["readQueuePair"]>;
+  libraryTaste?: NonNullable<Endpoint["libraryTaste"]>;
+  libraryLists?: NonNullable<Endpoint["libraryLists"]>;
+  libraryWatch?: NonNullable<Endpoint["libraryWatch"]>;
+  libraryOverview?: NonNullable<Endpoint["libraryOverview"]>;
+  mediaVersions?: NonNullable<Endpoint["mediaVersions"]>;
+  librarySearch?: NonNullable<Endpoint["librarySearch"]>;
+  recentlyAdded?: NonNullable<Endpoint["recentlyAdded"]>;
   readPersonalPreference?: NonNullable<Endpoint["readPersonalPreference"]>;
   writePersonalPreference?: NonNullable<Endpoint["writePersonalPreference"]>;
   executeTargetedSearch?: NonNullable<Endpoint["executeTargetedSearch"]>;
@@ -350,6 +358,13 @@ export async function startLocalPrivateOAuthRuntime(
       options.readSystemHealth ||
       options.readMcpStatistics ||
       options.recordToolObservation ||
+      options.libraryTaste ||
+      options.libraryLists ||
+      options.libraryWatch ||
+      options.libraryOverview ||
+      options.mediaVersions ||
+      options.librarySearch ||
+      options.recentlyAdded ||
       options.readPersonalPreference ||
       options.writePersonalPreference ||
       options.executeTargetedSearch ||
@@ -357,6 +372,13 @@ export async function startLocalPrivateOAuthRuntime(
       options.executeTargetedBatch)
   )
     throw new Error("Personal preference scope is local only");
+  if (
+    (options.libraryTaste || options.libraryLists || options.libraryWatch) &&
+    !options.readPersonalPreference
+  )
+    throw new Error(
+      "Personal taste requires explicit local preference consent",
+    );
   const enablePreferences = options.readPersonalPreference !== undefined;
   const enablePreferenceWrite = options.writePersonalPreference !== undefined;
   const enableTargetedSearch = options.executeTargetedSearch !== undefined;
@@ -693,6 +715,9 @@ export async function startLocalPrivateOAuthRuntime(
       ...(options.readDownloadObservations
         ? { readDownloadObservations: options.readDownloadObservations }
         : {}),
+      ...(options.readLibraryGrowth
+        ? { readLibraryGrowth: options.readLibraryGrowth }
+        : {}),
       ...(options.readHealthHistory
         ? { readHealthHistory: options.readHealthHistory }
         : {}),
@@ -905,6 +930,27 @@ export async function startLocalPrivateOAuthRuntime(
               : {}),
             ...(options.readSystemHealth
               ? { readSystemHealth: options.readSystemHealth }
+              : {}),
+            ...(options.recentlyAdded
+              ? { recentlyAdded: options.recentlyAdded }
+              : {}),
+            ...(options.librarySearch
+              ? { librarySearch: options.librarySearch }
+              : {}),
+            ...(options.mediaVersions
+              ? { mediaVersions: options.mediaVersions }
+              : {}),
+            ...(options.libraryOverview
+              ? { libraryOverview: options.libraryOverview }
+              : {}),
+            ...(options.libraryWatch
+              ? { libraryWatch: options.libraryWatch }
+              : {}),
+            ...(options.libraryLists
+              ? { libraryLists: options.libraryLists }
+              : {}),
+            ...(options.libraryTaste
+              ? { libraryTaste: options.libraryTaste }
               : {}),
             ...(options.readPersonalPreference
               ? { readPersonalPreference: options.readPersonalPreference }

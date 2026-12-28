@@ -1,4 +1,68 @@
 import {
+  privateLibrarySearchInput,
+  privateLibrarySearchOutput,
+  matchesLibrarySearch,
+} from "../application/private-library-search.js";
+import type { createLocalMcpLibrarySearch } from "../application/local-mcp-private-arr.js";
+import {
+  privateLibraryMetricsInput,
+  privateLibraryMetricsOutput,
+  projectLibraryMetrics,
+} from "../application/private-library-metrics.js";
+import {
+  privateMediaVersionsInput,
+  privateMediaVersionsOutput,
+  matchesMediaVersions,
+} from "../application/private-library-versions.js";
+import type { createLocalMcpMediaVersions } from "../application/local-mcp-private-arr.js";
+import {
+  privateRecentlyAddedInput,
+  privateRecentlyAddedOutput,
+  matchesRecentlyAdded,
+} from "../application/private-library-recent.js";
+import type { createLocalMcpRecentlyAdded } from "../application/local-mcp-private-arr.js";
+import {
+  privateLibraryOverviewInput,
+  privateLibraryOverviewOutput,
+  matchesLibraryOverview,
+} from "../application/private-library-overview.js";
+import type { createLocalMcpLibraryOverview } from "../application/local-mcp-private-arr.js";
+import {
+  watchReadInput,
+  watchWriteInput,
+  watchReadOutput,
+  watchSeriesInput,
+  watchSeriesOutput,
+} from "../application/private-library-watch-projection.js";
+import { matchesWatchEntry } from "../application/private-library-watch.js";
+import type { createLocalMcpLibraryWatch } from "../application/local-mcp-private-arr.js";
+import {
+  libraryListReadInput,
+  libraryListPresenceInput,
+  libraryListPresenceOutput,
+  matchesListPresence,
+  libraryListWriteInput,
+  libraryListOutput,
+  matchesLibraryList,
+} from "../application/private-library-lists.js";
+import type { createLocalMcpLibraryLists } from "../application/local-mcp-private-arr.js";
+import {
+  privateLibraryTasteInput,
+  privateLibraryTasteWriteInput,
+  privateLibraryTasteOutput,
+  matchesLibraryTaste,
+  privateLibraryCandidatesInput,
+  privateLibraryCandidatesOutput,
+  matchesLibraryCandidates,
+} from "../application/private-library-taste.js";
+import type { createLocalMcpLibraryTaste } from "../application/local-mcp-private-arr.js";
+import {
+  privateLibraryGrowthInput,
+  privateLibraryGrowthOutput,
+  matchesLibraryGrowth,
+} from "../application/private-library-growth.js";
+import { matchesPrivateCatalogueStatistics } from "../application/private-library-statistics.js";
+import {
   privateDiagnosticReportInput,
   privateDiagnosticReportOutput,
 } from "../application/private-diagnostic-report.js";
@@ -19,6 +83,7 @@ import {
 } from "../application/private-quality-diagnostics.js";
 import {
   privateSourceIncidentsInput,
+  matchesIncidentFilter,
   privateSourceIncidentsOutput,
 } from "../application/private-source-incidents.js";
 import {
@@ -251,7 +316,7 @@ import { privateCommandReconciliationOutput } from "../application/private-comma
 import { privateCommandReceipt } from "../application/private-command-journal.js";
 import { wantedTargetKey } from "../application/private-targeted-search-plan.js";
 import {
-  privateQualityProfileInput,
+  privateQualityProfileMcpInput,
   privateQualityProfileOutput,
   matchesPrivateQualityProfile,
 } from "../application/private-arr-quality-profile.js";
@@ -305,7 +370,7 @@ import {
   privateMixedAgendaRequest,
 } from "../application/private-mixed-agenda.js";
 import {
-  privateSonarrCalendarInput,
+  privateSonarrCalendarMcpInput,
   privateSonarrCalendarOutput,
 } from "../application/local-mcp-private-sonarr-calendar.js";
 import {
@@ -372,7 +437,7 @@ export function registerLocalPrivateCataloguePageTool(
     "read_local_arr_catalogue_page",
     {
       description:
-        "Read a fresh page of up to 20 titles from one explicitly approved source. Filter title by text or exact tvdb:123 (Sonarr) or tmdb:123 (Radarr) identity. Optional year, monitoring (monitored/unmonitored), and fileState (reported/none/unknown) narrow the same approved source before paging. Pages do not pin a snapshot. Set extendedRadarr=true only for an approved Radarr source in the local administrator trial to page a bounded library of up to 10,000 films; it does not increase the 20-title response size. With extendedRadarr, filter resolution by 480, 576, 720, 1080, 2160 or unknown, only on source-reported files. A resolution filter returns the matching declared resolution when known; otherwise use includeResolution=true to request the reported resolution on all rows. Missing resolution remains unknown, and a title without a reported file cannot match a resolution filter. No disk inspection. Set includeNativeIds=true for source-local media IDs usable by the media download evidence tool, never cross-source IDs. Set includeFileCounts for counts across all matching rows from that single approved read, not just the requested page. File states come from the source, not a disk check. Set includeReleaseDates to return known Radarr cinema, digital and physical calendar days separately, not proof of file or availability. Set releaseWindow (inclusive ISO from/to, optional kind) to list Radarr titles by earliest matching date and return only matching dates. With a Radarr releaseWindow, set includeReleaseCoverage to count films with no applicable date separately from those outside the period. No activation or writes.",
+        "Read a fresh page of up to 20 titles from one explicitly approved source. Filter title by text or exact tvdb:123 (Sonarr) or tmdb:123 (Radarr) identity. Optional year, monitoring (monitored/unmonitored), and fileState (reported/none/unknown) narrow the same approved source before paging. Pages do not pin a snapshot by default. Only with extendedRadarr=true, set reuseObservation=true to allow a prior exact authorized page for up to 60 seconds; the observation timestamp, reuse mode and not-current-state-proof warning are returned. This never substitutes for a fresh read before an action. A mutation invalidates this local process cache; observation reuse can be refused during a mutation or a revoked/changed grant. Omit reuseObservation for a fresh read. Fresh catalogue reads share two active private-read permits, one per actor; at most eight distinct actors may wait within the original request deadline. A refused or expired request returns no partial page. Set extendedRadarr=true only for an approved Radarr source in the local administrator trial to page a bounded library of up to 10,000 films; it does not increase the 20-title response size. With extendedRadarr, filter resolution by 480, 576, 720, 1080, 2160 or unknown, only on source-reported files. A resolution filter returns the matching declared resolution when known; otherwise use includeResolution=true to request the reported resolution on all rows. Missing resolution remains unknown, and a title without a reported file cannot match a resolution filter. No disk inspection. Set includeNativeIds=true for source-local media IDs usable by the media download evidence tool, never cross-source IDs. Set includeFileCounts for counts across all matching rows from that single approved read, not just the requested page. Set includeStatistics=true for fresh filtered-source copy aggregates: monitoring, files, bounded years and closed-vocabulary multiple-genre memberships (empty/unknown separate), Radarr resolution/declared byte coverage or Sonarr declared episode-file and series-byte coverage. Decimal totals are exact strings; unknown data remains unknown; not physical, deduplicated storage, completeness, or history. Cannot combine statistics with reuseObservation. File states come from the source, not a disk check. Set includeReleaseDates to return known Radarr cinema, digital and physical calendar days separately, not proof of file or availability. Set releaseWindow (inclusive ISO from/to, optional kind) to list Radarr titles by earliest matching date and return only matching dates. With a Radarr releaseWindow, set includeReleaseCoverage to count films with no applicable date separately from those outside the period. No activation or writes.",
       inputSchema: privateSingleCataloguePageInput,
       outputSchema: privateSingleCataloguePageOutput,
       annotations: {
@@ -398,7 +463,16 @@ export function registerLocalPrivateCataloguePageTool(
           ? privateSingleCataloguePageOutput
           : privateCataloguePageOutput
       ).safeParse(result);
-      if (!output.success || signal.aborted)
+      if (
+        !output.success ||
+        signal.aborted ||
+        !matchesPrivateCatalogueStatistics(output.data, input) ||
+        (output.data.state === "observed" &&
+          (input.reuseObservation === true
+            ? output.data.kind !== "radarr" ||
+              output.data.observation === undefined
+            : output.data.observation !== undefined))
+      )
         return {
           isError: true,
           content: [{ type: "text", text: "Source not visible." }],
@@ -489,6 +563,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   ) => Promise<z.infer<typeof privateMcpStatisticsOutput> | null>;
   recordToolObservation?: McpToolRecorder;
   readDownloadObservations?: PrivateCatalogue["readDownloadObservations"];
+  readLibraryGrowth?: PrivateCatalogue["readLibraryGrowth"];
   readSourceDiagnostics?: PrivateCatalogue["readSourceDiagnostics"];
   readSourceDiagnosticsGroup?: PrivateCatalogue["readSourceDiagnosticsGroup"];
   readDiagnosticReport?: PrivateCatalogue["readDiagnosticReport"];
@@ -562,6 +637,13 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   reconcileMovieMonitoringReceipt?: PrivateCatalogue["reconcileMovieMonitoringReceipt"];
 
   readQueuePair?: ReadQueuePair;
+  libraryTaste?: ReturnType<typeof createLocalMcpLibraryTaste>;
+  libraryLists?: ReturnType<typeof createLocalMcpLibraryLists>;
+  libraryWatch?: ReturnType<typeof createLocalMcpLibraryWatch>;
+  libraryOverview?: ReturnType<typeof createLocalMcpLibraryOverview>;
+  mediaVersions?: ReturnType<typeof createLocalMcpMediaVersions>;
+  librarySearch?: ReturnType<typeof createLocalMcpLibrarySearch>;
+  recentlyAdded?: ReturnType<typeof createLocalMcpRecentlyAdded>;
   readPersonalPreference?: ReturnType<
     typeof createLocalMcpPersonalPreferenceReader
   >;
@@ -635,6 +717,701 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+      }
+      const recentlyAdded = options.recentlyAdded;
+      if (recentlyAdded && authInfo?.scopes.includes("library:read"))
+        server.registerTool(
+          "get_recently_added",
+          {
+            description:
+              "Read a fresh selected source catalogue, ordered by explicit native registration date. Unknown, future and older dates remain separate. Counts observed copies for the single source, not unique works, releases or imports; 20 entries per page, 1–90 days.",
+            inputSchema: privateRecentlyAddedInput,
+            outputSchema: privateRecentlyAddedOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(6000),
+            ]);
+            const raw = await recentlyAdded(authInfo, input, signal).catch(
+              () => null,
+            );
+            const out = privateRecentlyAddedOutput.safeParse(raw);
+            if (
+              !out.success ||
+              signal.aborted ||
+              !matchesRecentlyAdded(out.data, input)
+            )
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "Source not visible or unavailable." },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
+        );
+      const librarySearch = options.librarySearch;
+      if (librarySearch && authInfo?.scopes.includes("library:read")) {
+        for (const name of [
+          "search_library",
+          "list_library_movies",
+          "list_library_series",
+          "export_library",
+        ] as const) {
+          server.registerTool(
+            name,
+            {
+              description:
+                "Read one fresh bounded local-library copy page from one or two currently approved sources. Combinable title/year/genre/rating/monitoring/file state/resolution/native added day/declared byte/series-status filters. Unknown metadata cannot satisfy a known filter; a known mismatch excludes even if another field is unknown. Deterministic sorting and opaque short-lived cursor bound to actor and query, each page is a new observation, not a pinned snapshot. 20 default, up to 100. JSON export of exactly the authorized page; no paths, no writes, no external search or physical file check.",
+              inputSchema:
+                name === "list_library_movies" || name === "list_library_series"
+                  ? privateLibrarySearchInput.omit({ kind: true })
+                  : privateLibrarySearchInput,
+              outputSchema: privateLibrarySearchOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(14000),
+              ]);
+              const q = privateLibrarySearchInput.safeParse({
+                ...input,
+                ...(name === "list_library_movies"
+                  ? { kind: "film" }
+                  : name === "list_library_series"
+                    ? { kind: "series" }
+                    : {}),
+              });
+              if (!q.success)
+                return {
+                  isError: true,
+                  content: [{ type: "text", text: "Invalid search." }],
+                };
+              const raw = await librarySearch(authInfo, q.data, signal).catch(
+                () => null,
+              );
+              const out = privateLibrarySearchOutput.safeParse(raw);
+              if (
+                !out.success ||
+                signal.aborted ||
+                !matchesLibrarySearch(out.data, q.data)
+              )
+                return {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: "Library search unavailable or cursor expired.",
+                    },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(out.data) }],
+                structuredContent: out.data,
+              };
+            },
+          );
+        }
+      }
+      const versions = options.mediaVersions;
+      if (versions && authInfo?.scopes.includes("library:read"))
+        server.registerTool(
+          "get_media_versions",
+          {
+            description:
+              "Compare declared copies of one exact TMDB film or TVDB series across one or two currently approved sources. Source-local IDs, registration date, actual declared file state, resolution and size where available; series declared file counts and storage are aggregate only. Same external work is not proof of equal physical files, file availability, missing files, versions within a single file or deletion advice; unknown identity and unavailable sources remain distinct. No paths or native writes.",
+            inputSchema: privateMediaVersionsInput,
+            outputSchema: privateMediaVersionsOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(14000),
+            ]);
+            const raw = await versions(authInfo, input, signal).catch(
+              () => null,
+            );
+            const out = privateMediaVersionsOutput.safeParse(raw);
+            if (
+              !out.success ||
+              signal.aborted ||
+              !matchesMediaVersions(out.data, input)
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Media versions not visible or unavailable.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
+        );
+      const overview = options.libraryOverview;
+      if (overview && authInfo?.scopes.includes("library:read")) {
+        for (const name of [
+          "get_library_summary",
+          "get_library_duplicates",
+        ] as const) {
+          server.registerTool(
+            name,
+            {
+              description:
+                "Read one or two explicitly selected currently approved active Arr sources, aggregate known TMDB movie and TVDB series identities separately. Counts only observed source copies, unknown identities distinct; duplicate groups mean same external work across two sources, never physical duplication, deletion suggestion or total storage. Reports partial source unavailability, per-source declared file/monitoring/storage evidence and bounded page. No native writes or catalogue replication.",
+              inputSchema: privateLibraryOverviewInput.omit({
+                duplicatesOnly: true,
+              }),
+              outputSchema: privateLibraryOverviewOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(14000),
+                ctx.mcpReq.signal,
+              ]);
+              let raw: unknown = null;
+              const q = {
+                ...input,
+                duplicatesOnly: name === "get_library_duplicates",
+              };
+              try {
+                if (!signal.aborted) raw = await overview(authInfo, q, signal);
+              } catch {
+                /* redact */
+              }
+              const out = privateLibraryOverviewOutput.safeParse(raw);
+              if (
+                !out.success ||
+                signal.aborted ||
+                !matchesLibraryOverview(out.data, q)
+              )
+                return {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: "Library overview not visible or unavailable.",
+                    },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(out.data) }],
+                structuredContent: out.data,
+              };
+            },
+          );
+        }
+      }
+      if (overview && authInfo?.scopes.includes("library:read")) {
+        for (const view of ["statistics", "storage"] as const) {
+          server.registerTool(
+            view === "statistics"
+              ? "get_library_statistics"
+              : "get_library_storage",
+            {
+              description:
+                view === "statistics"
+                  ? "Read declared catalogue counts and distributions for one or two currently approved sources. Unknown file and metadata values are not manufactured. Source aggregates only; no physical total, no media title rows."
+                  : "Read source-declared byte counts and known/unknown coverage for one or two approved sources. Shared volumes and hard links are not established; no physical or cross-source total, no file paths.",
+              inputSchema: privateLibraryMetricsInput,
+              outputSchema: privateLibraryMetricsOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(14000),
+              ]);
+              const q = {
+                sources: input.sources,
+                page: 1,
+                filterKind: "all" as const,
+                duplicatesOnly: false,
+              };
+              const raw = await overview(authInfo, q, signal).catch(() => null);
+              const out = privateLibraryOverviewOutput.safeParse(raw);
+              const result =
+                out.success &&
+                !signal.aborted &&
+                matchesLibraryOverview(out.data, q)
+                  ? projectLibraryMetrics(out.data, view)
+                  : null;
+              if (!result || signal.aborted)
+                return {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: "Library metrics not visible or unavailable.",
+                    },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(result) }],
+                structuredContent: result,
+              };
+            },
+          );
+        }
+      }
+      const watch = options.libraryWatch;
+      if (watch && authInfo?.scopes.includes("preferences:read")) {
+        server.registerTool(
+          "get_watch_status",
+          {
+            description:
+              "Read your own independently declared status of a specific external TMDB movie or TVDB series/season/episode. Requires preferences:read and one currently approved source as an authorization anchor. Unknown is not proof of unwatched; file presence does not indicate viewing. No native request.",
+            inputSchema: watchReadInput,
+            outputSchema: watchReadOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let raw: unknown = null;
+            try {
+              if (!signal.aborted)
+                raw = await watch.read(authInfo, input, signal);
+            } catch {
+              /* redact */
+            }
+            const out = watchReadOutput.safeParse(raw);
+            if (
+              !out.success ||
+              signal.aborted ||
+              out.data.state !== "visible" ||
+              !matchesWatchEntry(out.data, input) ||
+              (out.data.canEdit &&
+                !authInfo.scopes.includes("preferences:write"))
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Watch status not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
+        );
+        for (const name of [
+          "get_watch_progress",
+          "get_next_unwatched_episode",
+        ] as const) {
+          server.registerTool(
+            name,
+            {
+              description:
+                "Read fresh exact TVDB series episode catalogue in one approved Sonarr source and combine with your explicit per-episode statuses. Returns coverage and a candidate first episode not declared watched/abandoned/rewatch (unknown is not proof of unwatched), bounded page and independent declared file states. Series/season status does not cascade. No native write or playback access. Requires preferences:read.",
+              inputSchema: watchSeriesInput,
+              outputSchema: watchSeriesOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              let raw: unknown = null;
+              try {
+                if (!signal.aborted)
+                  raw = await watch.series(authInfo, input, signal);
+              } catch {
+                /* redact */
+              }
+              const out = watchSeriesOutput.safeParse(raw);
+              if (
+                !out.success ||
+                signal.aborted ||
+                out.data.source !== input.source ||
+                out.data.canonicalId !== input.canonicalId ||
+                out.data.includeSpecials !== input.includeSpecials ||
+                out.data.page !== input.page
+              )
+                return {
+                  isError: true,
+                  content: [
+                    { type: "text", text: "Watch progress not visible." },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(out.data) }],
+                structuredContent: out.data,
+              };
+            },
+          );
+        }
+        if (authInfo.scopes.includes("preferences:write"))
+          server.registerTool(
+            "set_watch_status",
+            {
+              description:
+                "Only after the user explicitly confirms this exact target and status, save their own declarative local watch state. Requires preferences:read/write, confirmedByUser=true and expectedVersion from a fresh read (conflicts require rereading). Does not infer viewing from files, cascade to children or change any Arr data.",
+              inputSchema: watchWriteInput,
+              outputSchema: watchReadOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: true,
+                idempotentHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              let raw: unknown = null;
+              try {
+                if (!signal.aborted)
+                  raw = await watch.save(authInfo, input, signal);
+              } catch {
+                /* redact */
+              }
+              const out = watchReadOutput.safeParse(raw);
+              if (
+                !out.success ||
+                signal.aborted ||
+                !matchesWatchEntry(out.data, input) ||
+                !(
+                  out.data.state === "saved" ||
+                  out.data.state === "conflict" ||
+                  out.data.state === "invalid"
+                )
+              )
+                return {
+                  isError: true,
+                  content: [
+                    { type: "text", text: "Watch status not visible." },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(out.data) }],
+                structuredContent: out.data,
+              };
+            },
+          );
+      }
+      const lists = options.libraryLists;
+      if (lists && authInfo?.scopes.includes("preferences:read")) {
+        server.registerTool(
+          "read_personal_lists",
+          {
+            description:
+              "Read own or explicitly shared local personal lists or a page of their external film TMDB/series TVDB references. List sharing never grants access to an Arr source. Requires preferences:read and one currently approved source as an authorization anchor. No native request or proof of media presence. Export structured page content only.",
+            inputSchema: libraryListReadInput,
+            outputSchema: libraryListOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let raw: unknown = null;
+            try {
+              if (!signal.aborted)
+                raw = await lists.read(authInfo, input, signal);
+            } catch {
+              /* redact */
+            }
+            const out = libraryListOutput.safeParse(raw);
+            if (
+              !out.success ||
+              signal.aborted ||
+              !matchesLibraryList(out.data, input) ||
+              (out.data.state !== "visible" && out.data.state !== "listed") ||
+              (!authInfo.scopes.includes("preferences:write") &&
+                (out.data.state === "visible"
+                  ? out.data.list.canEdit
+                  : out.data.canCreate ||
+                    out.data.lists.some((l) => l.canEdit)))
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Personal list not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
+        );
+        server.registerTool(
+          "check_personal_list_presence",
+          {
+            description:
+              "Observe registrations of a visible personal list page in exactly one freshly verified permitted Arr source. External canonical references match only source-local catalogue IDs; missing identity evidence yields unknown, incompatible kinds are other-kind, absence is never global and no physical file or viewing proof. Requires preferences:read. No native writes.",
+            inputSchema: libraryListPresenceInput,
+            outputSchema: libraryListPresenceOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let raw: unknown = null;
+            try {
+              if (!signal.aborted)
+                raw = await lists.presence(authInfo, input, signal);
+            } catch {
+              /* redact */
+            }
+            const out = libraryListPresenceOutput.safeParse(raw);
+            if (
+              !out.success ||
+              signal.aborted ||
+              !matchesListPresence(out.data, input)
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "List presence not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
+        );
+        if (authInfo.scopes.includes("preferences:write"))
+          server.registerTool(
+            "update_personal_list",
+            {
+              description:
+                "Only after the user explicitly confirms this exact local list operation. Create favorites, watch-later or custom lists; rename/delete, add/remove/reorder external references, grant/revoke read-only access for one active recipient account explicitly identified by the user. Requires preferences:read/write and confirmedByUser=true. For existing lists use expectedVersion from a fresh read. Resolve conflicts by rereading. Does not grant Arr source access or change media, downloads or native settings.",
+              inputSchema: libraryListWriteInput,
+              outputSchema: libraryListOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: true,
+                idempotentHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              let raw: unknown = null;
+              try {
+                if (!signal.aborted)
+                  raw = await lists.save(authInfo, input, signal);
+              } catch {
+                /* redact */
+              }
+              const out = libraryListOutput.safeParse(raw);
+              if (
+                !out.success ||
+                signal.aborted ||
+                !matchesLibraryList(out.data, input) ||
+                !(
+                  out.data.state === "saved" ||
+                  out.data.state === "deleted" ||
+                  out.data.state === "conflict" ||
+                  out.data.state === "invalid"
+                )
+              )
+                return {
+                  isError: true,
+                  content: [
+                    { type: "text", text: "Personal list not visible." },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(out.data) }],
+                structuredContent: out.data,
+              };
+            },
+          );
+      }
+      const taste = options.libraryTaste;
+      if (taste && authInfo?.scopes.includes("preferences:read")) {
+        server.registerTool(
+          "get_media_preferences",
+          {
+            description:
+              "Read your account-wide explicit liked/excluded genres, minimum native rating and ended-only series choice through one approved active source. Requires preferences:read. No Arr call or write.",
+            inputSchema: privateLibraryTasteInput,
+            outputSchema: privateLibraryTasteOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let raw: unknown = null;
+            try {
+              if (!signal.aborted)
+                raw = await taste.read(authInfo, input, signal);
+            } catch {
+              /* redact */
+            }
+            const out = privateLibraryTasteOutput.safeParse(raw);
+            if (
+              !out.success ||
+              signal.aborted ||
+              out.data.state !== "visible" ||
+              !matchesLibraryTaste(out.data, input) ||
+              (out.data.canEdit &&
+                !authInfo.scopes.includes("preferences:write"))
+            )
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "Personal preference not visible." },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
+        );
+        server.registerTool(
+          "get_recommendation_candidates",
+          {
+            description:
+              "Rank source-local title copies using your explicit library tastes: exclusion, minimum declared rating, ended-series choice and matched liked genres. Missing evidence cannot satisfy an exclusion/minimum/ended filter. Default fileState=reported, optional all or none. Fresh single-source observation; no external recommendation or actual file proof, no LLM, add/download/search or write. Requires preferences:read.",
+            inputSchema: privateLibraryCandidatesInput,
+            outputSchema: privateLibraryCandidatesOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let raw: unknown = null;
+            try {
+              if (!signal.aborted)
+                raw = await taste.candidates(authInfo, input, signal);
+            } catch {
+              /* redact */
+            }
+            const out = privateLibraryCandidatesOutput.safeParse(raw);
+            if (
+              !out.success ||
+              signal.aborted ||
+              !matchesLibraryCandidates(out.data, input)
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
+        );
+        if (authInfo.scopes.includes("preferences:write"))
+          server.registerTool(
+            "update_media_preferences",
+            {
+              description:
+                "Only after the user explicitly confirms the exact account-wide preference values, save their own taste profile through an approved active source. Requires preferences:write, confirmedByUser=true and expectedVersion from a fresh read. Conflicts require a new read and choice. No native Arr change.",
+              inputSchema: privateLibraryTasteWriteInput,
+              outputSchema: privateLibraryTasteOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: true,
+                idempotentHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              let raw: unknown = null;
+              try {
+                if (!signal.aborted)
+                  raw = await taste.save(authInfo, input, signal);
+              } catch {
+                /* redact */
+              }
+              const out = privateLibraryTasteOutput.safeParse(raw);
+              if (
+                !out.success ||
+                signal.aborted ||
+                out.data.state === "visible" ||
+                out.data.state === "unavailable" ||
+                !matchesLibraryTaste(out.data, input)
+              )
+                return {
+                  isError: true,
+                  content: [
+                    { type: "text", text: "Personal preference not visible." },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(out.data) }],
+                structuredContent: out.data,
+              };
+            },
+          );
       }
       const readPersonalPreference = options.readPersonalPreference;
       if (
@@ -813,8 +1590,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "read_local_sonarr_calendar",
           {
             description:
-              "Read a fresh page of up to 20 scheduled episodes from one approved Sonarr source. Supply an inclusive UTC date window of at most 31 days. By default only monitored episodes of monitored series are included. Dates and file states are reported by the source, not a confirmed broadcast or disk check. No activation or writes. Pages do not pin a snapshot.",
-            inputSchema: privateSonarrCalendarInput,
+              "Read a fresh page of up to 20 scheduled episodes from one approved Sonarr source. Supply an inclusive UTC date window of at most 31 days. By default only monitored episodes of monitored series are included. Dates and file states are reported by the source, not a confirmed broadcast or disk check. No activation or writes. Pages do not pin a snapshot by default. Explicit reuseObservation=true permits a previous exact authorized UTC-window page for up to five minutes, with observation time and not-current-state-proof warning. Omit for a fresh read; never treat a cached date or file state as current proof.",
+            inputSchema: privateSonarrCalendarMcpInput,
             outputSchema: privateSonarrCalendarOutput,
             annotations: {
               readOnlyHint: true,
@@ -835,7 +1612,14 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               // No upstream data or errors are relayed through failures.
             }
             const output = privateSonarrCalendarOutput.safeParse(result);
-            if (!output.success || signal.aborted)
+            if (
+              !output.success ||
+              signal.aborted ||
+              (output.data.state === "observed" &&
+                (output.data.page !== input.page ||
+                  (input.reuseObservation === true) !==
+                    (output.data.observation !== undefined)))
+            )
               return {
                 isError: true,
                 content: [{ type: "text", text: "Sonarr source not visible." }],
@@ -1158,7 +1942,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "list_source_incidents",
           {
             description:
-              "Read incident episodes from the retained health alert history of one currently authorized Arr instance. Open, acknowledged, observed recovery, severity change and interrupted states are distinct; repeated alerts group by code without carrying acknowledgment into recurrence. Current activation only, bounded 100 recent episodes over 1/7/30/365 days. No native request, acknowledgment, search, download or write.",
+              "Read retained health alerts and source-level download condition episodes for one currently authorized Arr instance. Open, acknowledged, observed health recovery, severity change, condition not observed and interrupted states are distinct. A download condition ending never proves transfer success or import. Source-level last observed count is an aggregate of queue rows, not transfers; scope transfer is one masked exact identity condition, never a native ID or completed transfer. Repeated episodes group by code without carrying acknowledgment into recurrence. Current activation only; optional exact code, status, severity and scope filters apply before the 100-episode limit and grouping. Period 1/7/30/365 days. No native request, acknowledgment, search, download or write.",
             inputSchema: privateSourceIncidentsInput,
             outputSchema: privateSourceIncidentsOutput,
             annotations: {
@@ -1184,7 +1968,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               !out.success ||
               signal.aborted ||
               out.data.source !== input.source ||
-              out.data.days !== input.days
+              out.data.days !== input.days ||
+              !matchesIncidentFilter(out.data.filter, input.filter)
             )
               return {
                 isError: true,
@@ -1202,7 +1987,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "get_diagnostic_report",
           {
             description:
-              "Read a 24-hour or 7-day diagnostic report for one explicitly approved source: current findings, observed health coverage, sampled queue/history page coverage and retained incident episode groups, from one stored snapshot/current activation. This does not imply complete history, continuous uptime or unique transfer totals. No native refresh, search or write.",
+              "Read a 24-hour or 7-day diagnostic report for one explicitly approved source: current findings, observed health coverage, sampled queue/history page coverage and retained incident episode groups, from one stored snapshot/current activation. This does not imply complete history, continuous uptime or unique transfer totals. Includes recent captured hourly and daily summaries when present; no backfill. No native refresh, search or write.",
             inputSchema: privateDiagnosticReportInput,
             outputSchema: privateDiagnosticReportOutput,
             annotations: {
@@ -1363,6 +2148,49 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               !out.success ||
               signal.aborted ||
               !matchesDownloadObservations(out.data, input)
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
+        );
+      const libraryGrowth = options.readLibraryGrowth;
+      if (libraryGrowth)
+        server.registerTool(
+          "get_library_growth",
+          {
+            description:
+              "Read observed daily library aggregates for one currently authorized Arr source and activation, 1/3/12/24 calendar months, 20 observed days per page. Missing days (including before installation) are unobserved, never zero or backfilled. Counts are native-declared title/file states; decimal metric is known declared Radarr bytes or Sonarr episode files. No physical/deduplicated storage, no native call or write.",
+            inputSchema: privateLibraryGrowthInput,
+            outputSchema: privateLibraryGrowthOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: unknown = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await libraryGrowth(authInfo, input, signal);
+            } catch {
+              /* redact */
+            }
+            const out = privateLibraryGrowthOutput.safeParse(result);
+            if (
+              !out.success ||
+              signal.aborted ||
+              !matchesLibraryGrowth(out.data, input)
             )
               return {
                 isError: true,
@@ -2028,8 +2856,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "read_local_arr_quality_profiles",
           {
             description:
-              "Read native Sonarr/Radarr quality profile descriptions for one approved source. Without profileId lists bounded profile summaries; with an exact ID includes native quality/group order, allowed flags, cutoff identity and custom-format score targets where validated. With target instead of profileId, read the exact native assigned profile, monitoring and declared file, report separate quality and score axes including configured/effective cutoffs. No physical file check, search, download eligibility or profile modification.",
-            inputSchema: privateQualityProfileInput,
+              "Read native Sonarr/Radarr quality profile descriptions for one approved source. Without profileId lists bounded profile summaries; with an exact ID includes native quality/group order, allowed flags, cutoff identity and custom-format score targets where validated. With target instead of profileId, read the exact native assigned profile, monitoring and declared file, report separate quality and score axes including configured/effective cutoffs. No physical file check, search, download eligibility or profile modification. Explicit reuseObservation=true is available only for profile list/detail (never target assessment): prior exact authorized metadata for up to five minutes with timestamp and not-current-state-proof warning. Omit for a fresh read. Target always reads fresh.",
+            inputSchema: privateQualityProfileMcpInput,
             outputSchema: privateQualityProfileOutput,
             annotations: {
               readOnlyHint: true,
@@ -2464,6 +3292,61 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return {
               content: [{ type: "text", text: JSON.stringify(output.data) }],
               structuredContent: output.data,
+            };
+          },
+        );
+      // This alias is only part of the opted-in active-source activity surface.
+      // Do not change the legacy fixture-only catalogue tool list.
+      if (
+        recentlyAdded &&
+        readHistory &&
+        authInfo?.scopes.includes("library:read")
+      )
+        server.registerTool(
+          "get_recently_imported",
+          {
+            description:
+              "Read one newest-first native history page filtered before pagination by one explicit import event type. Import and directory-import events are distinct and never prove current file availability, transfer success or physical storage. Counts and date range cover only the current page; totalRecords is native event count for this filter, not unique imports.",
+            inputSchema: z.strictObject({
+              source: privateRecentlyAddedInput.shape.source,
+              page: z.int().min(1).max(100).default(1),
+              event: z
+                .literal(["import-recorded", "folder-import-recorded"])
+                .default("import-recorded"),
+            }),
+            outputSchema: privateHistoryOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(6000),
+            ]);
+            const filters = { event: input.event };
+            const raw = await readHistory(
+              authInfo,
+              { source: input.source, page: input.page, filters },
+              signal,
+            ).catch(() => null);
+            const out = privateHistoryOutput.safeParse(raw);
+            if (
+              !out.success ||
+              signal.aborted ||
+              !matchesPrivateHistoryPage(out.data, input.page, filters)
+            )
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "Source not visible or unavailable." },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
             };
           },
         );

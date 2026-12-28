@@ -1,3 +1,9 @@
+import { privateLibrarySearchInput } from "../application/private-library-search.js";
+import {
+  projectRecentlyAdded,
+  privateRecentlyAddedInput,
+} from "../application/private-library-recent.js";
+import { projectPrivateLibraryStatistics } from "../application/private-library-statistics.js";
 import { createHash, randomBytes } from "node:crypto";
 import { get } from "node:http";
 import type { IncomingHttpHeaders } from "node:http";
@@ -198,7 +204,308 @@ test("real local OIDC authorizes separate preference consent and never widens th
     state: "not-reconciled" as const,
     reason: "not-terminal" as const,
   }));
+  const readLibraryGrowth = vi.fn(async () => ({
+    source,
+    scope: "current-activation-source-copies" as const,
+    observedAtMs: Date.parse("2026-12-28T12:00:00Z"),
+    months: 3 as const,
+    fromDayMs: Date.parse("2026-09-28T00:00:00Z"),
+    throughDayMs: Date.parse("2026-12-28T00:00:00Z"),
+    expectedDays: 92,
+    recordedDays: 0,
+    missingDays: 92,
+    page: 1,
+    total: 0,
+    nextPage: null,
+    rows: [],
+  }));
+  const tastePreference = {
+    likedGenres: ["drama" as const],
+    excludedGenres: [],
+    minimumRatingTenths: 70,
+    endedSeriesOnly: true,
+    version: 2,
+    updatedAtMs: 1000,
+  };
+  const libraryTaste = {
+    read: vi.fn(async (auth: { scopes: string[] }) => ({
+      state: "visible" as const,
+      source,
+      preference: tastePreference,
+      canEdit: auth.scopes.includes("preferences:write"),
+      effect: "own-account-local-only" as const,
+    })),
+    save: vi.fn(async () => ({
+      state: "saved" as const,
+      source,
+      preference: { ...tastePreference, version: 3 },
+      canEdit: true,
+      effect: "own-account-local-only" as const,
+    })),
+    candidates: vi.fn(async () => ({
+      source,
+      kind: "radarr" as const,
+      scope: "observed-source-copies-only" as const,
+      observedAt: "2026-12-28T12:00:00.000Z",
+      preferenceVersion: 2,
+      fileState: "reported" as const,
+      page: 1,
+      total: 0,
+      nextPage: null,
+      coverage: {
+        observed: 0,
+        excludedFileState: 0,
+        excludedGenre: 0,
+        unknownGenre: 0,
+        belowRating: 0,
+        unknownRating: 0,
+        notEnded: 0,
+        unknownSeriesStatus: 0,
+      },
+      rows: [],
+    })),
+  };
+  const libraryLists = {
+    presence: vi.fn(async () => ({
+      source,
+      listId: "11111111-1111-4111-8111-111111111111",
+      page: 1,
+      version: 1,
+      observedAt: "2026-12-28T12:00:00.000Z",
+      kind: "radarr" as const,
+      basis: "single-approved-source-catalogue-not-file-proof" as const,
+      rows: [],
+    })),
+    read: vi.fn(async (auth: { scopes: string[] }) => ({
+      state: "listed" as const,
+      page: 1,
+      total: 0,
+      nextPage: null,
+      lists: [],
+      canCreate: auth.scopes.includes("preferences:write"),
+    })),
+    save: vi.fn(async () => ({
+      state: "saved" as const,
+      list: {
+        id: "11111111-1111-4111-8111-111111111111",
+        name: "Watch later",
+        kind: "watch-later" as const,
+        version: 1,
+        createdAtMs: 1000,
+        updatedAtMs: 1000,
+        owned: true,
+        canEdit: true,
+        itemCount: 0,
+        shared: false,
+      },
+    })),
+  };
+  const watchTarget = {
+    kind: "episode" as const,
+    canonicalId: 42,
+    seasonNumber: 1,
+    episodeNumber: 1,
+  };
+  const libraryWatch = {
+    read: vi.fn(async (auth: { scopes: string[] }) => ({
+      state: "visible" as const,
+      entry: {
+        target: watchTarget,
+        status: "unknown" as const,
+        version: 0,
+        updatedAtMs: null,
+      },
+      canEdit: auth.scopes.includes("preferences:write"),
+    })),
+    save: vi.fn(async () => ({
+      state: "saved" as const,
+      entry: {
+        target: watchTarget,
+        status: "watched" as const,
+        version: 1,
+        updatedAtMs: 1000,
+      },
+      canEdit: true,
+    })),
+    series: vi.fn(async () => ({
+      source,
+      canonicalId: 42,
+      includeSpecials: false,
+      page: 1,
+      observedAt: "2026-12-28T12:00:00.000Z",
+      basis:
+        "observed-source-episode-catalogue-independent-declarations" as const,
+      total: 0,
+      nextPage: null,
+      coverage: {
+        unknown: 0,
+        toWatch: 0,
+        inProgress: 0,
+        watched: 0,
+        abandoned: 0,
+        rewatch: 0,
+        explicit: 0,
+      },
+      seriesStatus: "unknown" as const,
+      next: null,
+      rows: [],
+    })),
+  };
+  const libraryOverview = vi.fn(async (_auth: unknown, input: unknown) => {
+    const q = input as {
+      sources: string[];
+      page: number;
+      filterKind: "all" | "film" | "series";
+      duplicatesOnly: boolean;
+    };
+    const observedAt = "2026-12-28T12:00:00.000Z";
+    return {
+      basis:
+        "selected-source-catalogues-known-external-identities-only" as const,
+      observedAt,
+      sources: [
+        {
+          source,
+          kind: "radarr" as const,
+          state: "observed" as const,
+          observedAt,
+          copies: 0,
+          unknownIdentityCopies: 0,
+          statistics: projectPrivateLibraryStatistics(
+            "radarr",
+            source,
+            [],
+            observedAt,
+          ),
+        },
+      ],
+      partial: false,
+      observedSources: 1,
+      observedCopies: 0,
+      knownIdentityCopies: 0,
+      unknownIdentityCopies: 0,
+      knownDistinctWorks: 0,
+      multiSourceDuplicateWorks: 0,
+      multiSourceDuplicateCopies: 0,
+      physicalStorageTotal: null,
+      page: q.page,
+      filterKind: q.filterKind,
+      duplicatesOnly: q.duplicatesOnly,
+      total: 0,
+      nextPage: null,
+      rows: [],
+    };
+  });
+  const mediaVersions = vi.fn(async (_auth: unknown, input: unknown) => {
+    const q = input as {
+      sources: string[];
+      kind: "film" | "series";
+      canonicalId: number;
+      page: number;
+    };
+    const observedAt = "2026-12-28T12:00:00.000Z";
+    return {
+      basis: "exact-external-identity-observed-source-copies" as const,
+      kind: q.kind,
+      canonicalId: q.canonicalId,
+      observedAt,
+      sources: [
+        {
+          source,
+          kind: "radarr" as const,
+          state: "observed" as const,
+          observedAt,
+          observedCopies: 0,
+          unknownIdentityCopies: 0,
+          matchingCopies: 0,
+        },
+      ],
+      partial: false,
+      page: q.page,
+      total: 0,
+      nextPage: null,
+      physicalFileEvidence: "not-checked" as const,
+      physicalStorageTotal: null,
+      rows: [],
+    };
+  });
+  const recentlyAdded = vi.fn(async (_auth: unknown, input: unknown) =>
+    projectRecentlyAdded(
+      privateRecentlyAddedInput.parse(input),
+      "radarr",
+      [
+        {
+          id: 42,
+          title: "Native registered",
+          nativeAddedAt: "2026-12-27T12:00:00.000Z",
+        },
+        { id: 43, title: "Missing date" },
+      ],
+      new Date("2026-12-28T12:00:00.000Z"),
+    ),
+  );
+  const readHistory = vi.fn(async (_auth: unknown, input: unknown) => {
+    const q = input as {
+      source: string;
+      page: number;
+      filters: { event: "import-recorded" | "folder-import-recorded" };
+    };
+    return {
+      state: "observed" as const,
+      kind: "radarr" as const,
+      page: q.page,
+      totalRecords: 0,
+      nextPage: null,
+      beyondPageLimit: false,
+      observedAt: "2026-12-28T12:00:00.000Z",
+      fileEvidence: "not-checked" as const,
+      receiptCorrelation: "not-established" as const,
+      rows: [],
+      appliedFilters: q.filters,
+    };
+  });
+  const librarySearch = vi.fn(async (_auth: unknown, input: unknown) => {
+    const q = privateLibrarySearchInput.parse(input);
+    return {
+      basis: "fresh-authorized-source-copy-search" as const,
+      observedAt: "2026-12-28T15:00:00.000Z",
+      sources: [
+        {
+          source,
+          state: "observed" as const,
+          kind: "film" as const,
+          observedAt: "2026-12-28T15:00:00.000Z",
+          scanned: 0,
+          matched: 0,
+          excluded: 0,
+          unknownFilter: 0,
+          otherKind: 0,
+        },
+      ],
+      partial: false,
+      kind: q.kind,
+      filters: q.filters,
+      sort: q.sort,
+      sortDirection: q.sortDirection,
+      pageSize: q.pageSize,
+      offset: 0,
+      total: 0,
+      nextCursor: null,
+      continuationUnavailable: false,
+      physicalFileEvidence: "not-checked" as const,
+      rows: [],
+    };
+  });
   const runtime = await startLocalPrivateOAuthRuntime({
+    librarySearch,
+    recentlyAdded,
+    readHistory,
+    libraryTaste,
+    libraryLists,
+    libraryWatch,
+    mediaVersions,
+    libraryOverview,
+    readLibraryGrowth,
     executeTargetedSearch,
     executeTargetedBatch,
     reconcileCommandReceipt,
@@ -377,6 +684,219 @@ test("real local OIDC authorizes separate preference consent and never widens th
       const raw = await response.text();
       return raw;
     };
+    expect(await call(basic)).toContain("get_library_growth");
+    expect(
+      await call(basic, "tools/call", {
+        name: "get_library_growth",
+        arguments: { source, months: 3, page: 1 },
+      }),
+    ).toContain('"missingDays":92');
+    expect(readLibraryGrowth).toHaveBeenCalledOnce();
+    expect(await call(basic)).not.toContain("get_media_preferences");
+    expect(await call(basic)).not.toContain("get_recommendation_candidates");
+    expect(await call(extended)).toContain("get_media_preferences");
+    expect(await call(extended)).toContain("get_recommendation_candidates");
+    expect(await call(extended)).not.toContain("update_media_preferences");
+    expect(await call(writer)).toContain("update_media_preferences");
+    expect(
+      await call(extended, "tools/call", {
+        name: "get_media_preferences",
+        arguments: { source },
+      }),
+    ).toContain('"canEdit":false');
+    expect(
+      await call(extended, "tools/call", {
+        name: "get_recommendation_candidates",
+        arguments: { source },
+      }),
+    ).toContain('"preferenceVersion":2');
+    const tasteChange = {
+      source,
+      expectedVersion: 2,
+      preference: {
+        likedGenres: ["drama"],
+        excludedGenres: [],
+        minimumRatingTenths: 70,
+        endedSeriesOnly: true,
+      },
+      confirmedByUser: true,
+    };
+    expect(
+      await call(writer, "tools/call", {
+        name: "update_media_preferences",
+        arguments: tasteChange,
+      }),
+    ).toContain('"version":3');
+    expect(libraryTaste.save).toHaveBeenCalledOnce();
+    expect(await call(basic)).not.toContain("read_personal_lists");
+    expect(await call(extended)).toContain("read_personal_lists");
+    expect(await call(extended)).not.toContain("update_personal_list");
+    expect(await call(writer)).toContain("update_personal_list");
+    expect(
+      await call(extended, "tools/call", {
+        name: "read_personal_lists",
+        arguments: { source, operation: { action: "list", page: 1 } },
+      }),
+    ).toContain('"canCreate":false');
+    expect(
+      await call(writer, "tools/call", {
+        name: "update_personal_list",
+        arguments: {
+          source,
+          confirmedByUser: true,
+          operation: {
+            action: "create",
+            name: "Watch later",
+            kind: "watch-later",
+          },
+        },
+      }),
+    ).toContain('"version":1');
+    expect(libraryLists.save).toHaveBeenCalledOnce();
+    expect(await call(basic)).not.toContain("check_personal_list_presence");
+    expect(
+      await call(extended, "tools/call", {
+        name: "check_personal_list_presence",
+        arguments: {
+          source,
+          listId: "11111111-1111-4111-8111-111111111111",
+          page: 1,
+        },
+      }),
+    ).toContain('"basis":"single-approved-source-catalogue-not-file-proof"');
+    expect(libraryLists.presence).toHaveBeenCalledOnce();
+    expect(await call(basic)).not.toContain("get_watch_status");
+    expect(await call(extended)).toContain("get_watch_status");
+    expect(await call(extended)).toContain("get_watch_progress");
+    expect(await call(extended)).toContain("get_next_unwatched_episode");
+    expect(await call(extended)).not.toContain("set_watch_status");
+    expect(await call(writer)).toContain("set_watch_status");
+    expect(
+      await call(extended, "tools/call", {
+        name: "get_watch_status",
+        arguments: { source, target: watchTarget },
+      }),
+    ).toContain('"canEdit":false');
+    expect(
+      await call(writer, "tools/call", {
+        name: "set_watch_status",
+        arguments: {
+          source,
+          target: watchTarget,
+          status: "watched",
+          confirmedByUser: true,
+          expectedVersion: 0,
+        },
+      }),
+    ).toContain('"version":1');
+    expect(libraryWatch.save).toHaveBeenCalledOnce();
+    expect(
+      await call(extended, "tools/call", {
+        name: "get_next_unwatched_episode",
+        arguments: { source, canonicalId: 42 },
+      }),
+    ).toContain(
+      '"basis":"observed-source-episode-catalogue-independent-declarations"',
+    );
+    expect(libraryWatch.series).toHaveBeenCalledOnce();
+    expect(await call(basic)).toContain("get_library_summary");
+    expect(
+      await call(basic, "tools/call", {
+        name: "get_library_summary",
+        arguments: { sources: [source] },
+      }),
+    ).toContain('"duplicatesOnly":false');
+    expect(
+      await call(basic, "tools/call", {
+        name: "get_library_duplicates",
+        arguments: { sources: [source] },
+      }),
+    ).toContain('"duplicatesOnly":true');
+    expect(libraryOverview).toHaveBeenCalledTimes(2);
+    expect(await call(basic)).toContain("get_media_versions");
+    expect(await call(basic)).toContain("get_library_statistics");
+    expect(await call(basic)).toContain("get_library_storage");
+    expect(
+      await call(basic, "tools/call", {
+        name: "get_media_versions",
+        arguments: { sources: [source], kind: "film", canonicalId: 42 },
+      }),
+    ).toContain('"canonicalId":42');
+    expect(mediaVersions).toHaveBeenCalledOnce();
+    expect(
+      await call(basic, "tools/call", {
+        name: "get_library_statistics",
+        arguments: { sources: [source] },
+      }),
+    ).toContain('"view":"statistics"');
+    const storage = await call(basic, "tools/call", {
+      name: "get_library_storage",
+      arguments: { sources: [source] },
+    });
+    expect(storage).toContain('"view":"storage"');
+    expect(storage).toContain('"physicalStorageTotal":null');
+    expect(storage).not.toContain('"rows"');
+    expect(libraryOverview).toHaveBeenCalledTimes(4);
+
+    for (const name of [
+      "search_library",
+      "list_library_movies",
+      "list_library_series",
+      "export_library",
+    ])
+      expect(await call(basic)).toContain(name);
+    expect(
+      await call(basic, "tools/call", {
+        name: "search_library",
+        arguments: {
+          sources: [source],
+          filters: { genres: ["drama"], yearFrom: 2026 },
+        },
+      }),
+    ).toContain('"genres":["drama"]');
+    expect(
+      await call(basic, "tools/call", {
+        name: "list_library_movies",
+        arguments: { sources: [source] },
+      }),
+    ).toContain('"kind":"film"');
+    expect(
+      await call(basic, "tools/call", {
+        name: "list_library_series",
+        arguments: { sources: [source] },
+      }),
+    ).toContain('"kind":"series"');
+    expect(
+      await call(basic, "tools/call", {
+        name: "export_library",
+        arguments: { sources: [source], pageSize: 100 },
+      }),
+    ).toContain('"pageSize":100');
+    expect(librarySearch).toHaveBeenCalledTimes(4);
+    expect(await call(basic)).toContain("get_recently_added");
+    expect(await call(basic)).toContain("get_recently_imported");
+    expect(
+      await call(basic, "tools/call", {
+        name: "get_recently_added",
+        arguments: { source },
+      }),
+    ).toContain('"unknownDates":1');
+    expect(recentlyAdded).toHaveBeenCalledOnce();
+    expect(
+      await call(basic, "tools/call", {
+        name: "get_recently_imported",
+        arguments: { source, event: "folder-import-recorded" },
+      }),
+    ).toContain('"event":"folder-import-recorded"');
+    expect(readHistory).toHaveBeenCalledOnce();
+    expect(
+      await call(basic, "tools/call", {
+        name: "get_recently_imported",
+        arguments: { source, event: "grab-recorded" },
+      }),
+    ).not.toContain('"fileEvidence":"not-checked"');
+    expect(readHistory).toHaveBeenCalledOnce();
+
     expect(await call(basic)).not.toContain(
       "read_local_arr_personal_preference",
     );

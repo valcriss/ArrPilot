@@ -165,6 +165,20 @@ function hasHealthAlerts(db) {
     )
     .get();
 }
+function hasDownloadIncidents(db) {
+  return !!db
+    .prepare(
+      "SELECT 1 FROM sqlite_schema WHERE name='arr_download_incidents' AND type='table'",
+    )
+    .get();
+}
+function hasTransferConditionEpisodes(db) {
+  return !!db
+    .prepare(
+      "SELECT 1 FROM sqlite_schema WHERE name='arr_transfer_condition_episodes' AND type='table'",
+    )
+    .get();
+}
 function quarantineHealth(db, now) {
   if (!hasHealth(db)) return;
   const t = now();
@@ -176,6 +190,14 @@ function quarantineHealth(db, now) {
     "UPDATE arr_health_incidents SET closed_at_ms=max(opened_at_ms,?),resolution='restored' WHERE closed_at_ms IS NULL",
   ).run(t);
   db.exec("DELETE FROM arr_health_trackers");
+  if (hasDownloadIncidents(db))
+    db.prepare(
+      "UPDATE arr_download_incidents SET closed_at_ms=max(last_seen_ms,?),resolution='restored' WHERE closed_at_ms IS NULL",
+    ).run(t);
+  if (hasTransferConditionEpisodes(db))
+    db.prepare(
+      "UPDATE arr_transfer_condition_episodes SET closed_at_ms=max(last_seen_ms,?),resolution='restored' WHERE closed_at_ms IS NULL",
+    ).run(t);
   if (hasHealthAlerts(db)) {
     db.prepare(
       `INSERT INTO arr_health_alert_events(alert_id,observed_at_ms,kind)
@@ -399,6 +421,21 @@ export function resetRestoredAccess(file, now = Date.now) {
     if (
       db
         .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_download_notification_preferences' AND type='table'",
+        )
+        .get()
+    ) {
+      const at = now();
+      if (!Number.isSafeInteger(at) || at < 1)
+        throw Error("RECOVERY_DOWNLOAD_NOTIFICATION_CLOCK_INVALID");
+      db.prepare(
+        "UPDATE arr_download_notification_preferences SET mode='none',updated_at_ms=? WHERE channel IN ('smtp','webhook') AND mode<>'none'",
+      ).run(at);
+    }
+
+    if (
+      db
+        .prepare(
           "SELECT 1 FROM sqlite_schema WHERE name='arr_download_stagnation' AND type='table'",
         )
         .get()
@@ -499,6 +536,18 @@ export function previewRestoreImpact(file, archive, format, installationKey) {
               healthTrackersCleared: count("arr_health_trackers"),
             }
           : {}),
+        ...(hasDownloadIncidents(db)
+          ? {
+              downloadIncidentsQuarantined:
+                count("arr_download_incidents", "WHERE closed_at_ms IS NULL") +
+                (hasTransferConditionEpisodes(db)
+                  ? count(
+                      "arr_transfer_condition_episodes",
+                      "WHERE closed_at_ms IS NULL",
+                    )
+                  : 0),
+            }
+          : {}),
         ...(hasHealthAlerts(db)
           ? {
               healthAlertsQuarantined: count(
@@ -516,6 +565,18 @@ export function previewRestoreImpact(file, archive, format, installationKey) {
               notificationDeliveriesQuarantined: count(
                 "arr_notification_deliveries",
                 "WHERE state IN ('pending','reserved','dispatching')",
+              ),
+            }
+          : {}),
+        ...(db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_download_notification_preferences' AND type='table'",
+          )
+          .get()
+          ? {
+              downloadExternalPreferencesDisabled: count(
+                "arr_download_notification_preferences",
+                "WHERE channel IN ('smtp','webhook') AND mode<>'none'",
               ),
             }
           : {}),

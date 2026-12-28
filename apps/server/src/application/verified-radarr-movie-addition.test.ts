@@ -1,3 +1,9 @@
+import {
+  privateCatalogueObservationAvailable,
+  privateCatalogueObservationEpoch,
+  readPrivateCatalogueObservation,
+  invalidatePrivateCatalogueObservations,
+} from "./private-catalogue-observation-cache.js";
 import { expect, test, vi } from "vitest";
 import { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
 import { createVerifiedRadarrMovieAdditionTransport } from "./verified-radarr-movie-addition.js";
@@ -141,6 +147,44 @@ test("single pinned exact Radarr POST with verified peer and no replay", async (
   expect(f.key.every((b) => b === 0)).toBe(true);
   expect(f.close).toHaveBeenCalled();
 });
+test("authorized native dispatch invalidates cached observations even on ambiguous outcome", async () => {
+  invalidatePrivateCatalogueObservations();
+  const scope = ["synthetic mutation cache test"];
+  const page = {
+    state: "observed" as const,
+    kind: "radarr" as const,
+    page: 1,
+    totalMatches: 0,
+    nextPage: null,
+    rows: [],
+  };
+  const load = vi.fn(async () => page);
+  expect(await readPrivateCatalogueObservation(scope, load)).toMatchObject({
+    reuse: "fresh",
+  });
+  expect(await readPrivateCatalogueObservation(scope, load)).toMatchObject({
+    reuse: "cached",
+  });
+  const epoch = privateCatalogueObservationEpoch();
+  const f = fixture();
+  f.dispatch.mockImplementationOnce(async () => {
+    expect(privateCatalogueObservationAvailable()).toBe(false);
+    expect(privateCatalogueObservationEpoch()).not.toBe(epoch);
+    expect(await readPrivateCatalogueObservation(scope, load)).toBeNull();
+    throw Error("Synthetic ambiguous response");
+  });
+  expect(await f.transport(source, f.permission)(intent, evidence)).toEqual({
+    state: "unknown",
+  });
+  expect(privateCatalogueObservationAvailable()).toBe(true);
+  expect(await readPrivateCatalogueObservation(scope, load)).toMatchObject({
+    reuse: "fresh",
+  });
+  expect(f.dispatch).toHaveBeenCalledTimes(1);
+  expect(load).toHaveBeenCalledTimes(2);
+  invalidatePrivateCatalogueObservations();
+});
+
 test("permission, address, TLS and ambiguous response failures never report accepted or resend", async () => {
   const denied = fixture();
   denied.canContinue.mockResolvedValueOnce(false);
