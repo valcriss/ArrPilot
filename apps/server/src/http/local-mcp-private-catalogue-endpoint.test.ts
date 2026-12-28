@@ -1,3 +1,4 @@
+import { privateSourceIncidentsInput } from "../application/private-source-incidents.js";
 import {
   projectPrivateQualityProfiles,
   projectPrivateQualityAssignment,
@@ -1019,41 +1020,43 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
         "no-native-refresh-search-or-write",
       ],
     }),
-    readSourceIncidents: async (_auth, input) => ({
-      ...(input && typeof input === "object" && "filter" in input
-        ? { filter: input.filter }
-        : {}),
-      source,
-      observedAtMs,
-      days: 1,
-      fromMs: observedAtMs - 86400000,
-      total: 1,
-      truncated: false,
-      incidents: [
-        {
-          id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-          code: "download-queue-blocked",
-          severity: "warning",
-          openedAtMs: observedAtMs - 2000,
-          lastSeenMs: observedAtMs - 1000,
-          lastObservedCount: 2,
-          acknowledgedAtMs: null,
-          closedAtMs: observedAtMs,
-          resolution: "condition-not-observed",
-          status: "condition-ended",
-          stale: false,
-        },
-      ],
-      groups: [
-        {
-          code: "download-queue-blocked",
-          episodes: 1,
-          open: 0,
-          acknowledgedOpen: 0,
-        },
-      ],
-      basis: "retained-alert-episodes-current-activation",
-    }),
+    readSourceIncidents: async (_auth, input) => {
+      const query = privateSourceIncidentsInput.safeParse(input);
+      if (!query.success) return null;
+      return {
+        ...(query.data.filter ? { filter: query.data.filter } : {}),
+        source,
+        observedAtMs,
+        days: 1,
+        fromMs: observedAtMs - 86400000,
+        total: 1,
+        truncated: false,
+        incidents: [
+          {
+            id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+            code: "download-queue-blocked",
+            severity: "warning",
+            openedAtMs: observedAtMs - 2000,
+            lastSeenMs: observedAtMs - 1000,
+            lastObservedCount: 2,
+            acknowledgedAtMs: null,
+            closedAtMs: observedAtMs,
+            resolution: "condition-not-observed",
+            status: "condition-ended",
+            stale: false,
+          },
+        ],
+        groups: [
+          {
+            code: "download-queue-blocked",
+            episodes: 1,
+            open: 0,
+            acknowledgedOpen: 0,
+          },
+        ],
+        basis: "retained-alert-episodes-current-activation",
+      };
+    },
     readSourceDiagnostics: async () => ({
       source,
       observedAtMs,
