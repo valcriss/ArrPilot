@@ -2225,6 +2225,10 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         "get_media_versions",
         "get_library_statistics",
         "get_library_storage",
+        "search_library",
+        "list_library_movies",
+        "list_library_series",
+        "export_library",
         "diagnose_instance",
         "list_source_incidents",
         "diagnose_media",
@@ -2327,6 +2331,35 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       assert.equal(metrics.structuredContent.view, "storage");
       assert.equal(metrics.structuredContent.physicalStorageTotal, null);
       assert.equal(metrics.structuredContent.sources.length, 2);
+      token = await obtainToken(activeSourceIds);
+      const searchQuery = {
+        sources: diagnosticSources,
+        kind: "film",
+        filters: { title: other.expected.movies[0].title },
+        pageSize: 20,
+      };
+      const search = await activeClient.callTool({
+        name: "search_library",
+        arguments: searchQuery,
+      });
+      assert.notEqual(search.isError, true);
+      assert.equal(search.structuredContent.total, 1);
+      assert.equal(
+        search.structuredContent.rows[0].nativeId,
+        other.target.movieId,
+      );
+      assert.equal(search.structuredContent.rows[0].source, other.saved.id);
+      assert.equal(search.structuredContent.sources[0].otherKind, 1);
+      assert.equal(
+        search.structuredContent.physicalFileEvidence,
+        "not-checked",
+      );
+      const webSearch = await active({
+        action: "library-search",
+        query: searchQuery,
+      });
+      assert.equal(webSearch.state, "library-search");
+      assert.deepEqual(webSearch.result.rows, search.structuredContent.rows);
       const overviewWeb = await active({
         action: "library-overview",
         sources: diagnosticSources,
@@ -2635,6 +2668,16 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           beforeDeniedOverview,
         );
         const beforeDeniedVersions = chosen.hits.length + other.hits.length;
+        const deniedSearch = await writer.callTool({
+          name: "search_library",
+          arguments: { sources: diagnosticSources },
+        });
+        assert.equal(deniedSearch.isError, true);
+        assert.equal(
+          chosen.hits.length + other.hits.length,
+          beforeDeniedVersions,
+        );
+
         const deniedVersions = await writer.callTool({
           name: "get_media_versions",
           arguments: {

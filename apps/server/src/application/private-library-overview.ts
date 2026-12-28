@@ -1,3 +1,7 @@
+import {
+  libraryGenreKeys,
+  type LibraryRowMetadata,
+} from "./private-library-metadata.js";
 import { z } from "zod";
 import { createPrivateRead } from "./private-arr-draft-inspection.js";
 import {
@@ -163,13 +167,14 @@ export type LibrarySourceData = {
   statistics: Stat;
   versionRows?: NativeLibraryVersion[];
 };
-export type NativeLibraryVersion = Compact & {
-  nativeId: number;
-  year: number;
-  declaredBytes: number | null;
-  declaredEpisodeFiles: number | null;
-  addedAt: string | null;
-};
+export type NativeLibraryVersion = Compact &
+  Pick<LibraryRowMetadata, "genreKeys" | "rating" | "endedSeries"> & {
+    nativeId: number;
+    year: number;
+    declaredBytes: number | null;
+    declaredEpisodeFiles: number | null;
+    addedAt: string | null;
+  };
 type Query = z.infer<typeof privateLibraryOverviewInput>;
 type Output = z.infer<typeof privateLibraryOverviewOutput>;
 export function matchesLibraryOverview(out: Output, q: Query) {
@@ -470,6 +475,17 @@ export function createPrivateLibraryGroupRead(options: Options) {
                         ? r.reportedEpisodeFiles
                         : null;
                     const added = "nativeAddedAt" in r ? r.nativeAddedAt : null;
+                    const genres = z
+                      .array(z.enum(libraryGenreKeys))
+                      .max(libraryGenreKeys.length)
+                      .safeParse("genreKeys" in r ? r.genreKeys : undefined);
+                    const rating = z
+                      .strictObject({
+                        provider: z.literal(["tmdb", "sonarr-reported"]),
+                        tenths: z.int().min(0).max(100),
+                      })
+                      .safeParse("rating" in r ? r.rating : undefined);
+
                     return {
                       ...base,
                       nativeId: r.id,
@@ -488,6 +504,12 @@ export function createPrivateLibraryGroupRead(options: Options) {
                         z.iso.datetime().safeParse(added).success
                           ? added
                           : null,
+                      ...(genres.success ? { genreKeys: genres.data } : {}),
+                      ...(rating.success ? { rating: rating.data } : {}),
+                      ...("endedSeries" in r &&
+                      typeof r.endedSeries === "boolean"
+                        ? { endedSeries: r.endedSeries }
+                        : {}),
                     };
                   })
                 : undefined;

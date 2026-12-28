@@ -1,3 +1,4 @@
+import { privateLibrarySearchInput } from "../application/private-library-search.js";
 import {
   projectRecentlyAdded,
   privateRecentlyAddedInput,
@@ -463,7 +464,40 @@ test("real local OIDC authorizes separate preference consent and never widens th
       appliedFilters: q.filters,
     };
   });
+  const librarySearch = vi.fn(async (_auth: unknown, input: unknown) => {
+    const q = privateLibrarySearchInput.parse(input);
+    return {
+      basis: "fresh-authorized-source-copy-search" as const,
+      observedAt: "2026-12-28T15:00:00.000Z",
+      sources: [
+        {
+          source,
+          state: "observed" as const,
+          kind: "film" as const,
+          observedAt: "2026-12-28T15:00:00.000Z",
+          scanned: 0,
+          matched: 0,
+          excluded: 0,
+          unknownFilter: 0,
+          otherKind: 0,
+        },
+      ],
+      partial: false,
+      kind: q.kind,
+      filters: q.filters,
+      sort: q.sort,
+      sortDirection: q.sortDirection,
+      pageSize: q.pageSize,
+      offset: 0,
+      total: 0,
+      nextCursor: null,
+      continuationUnavailable: false,
+      physicalFileEvidence: "not-checked" as const,
+      rows: [],
+    };
+  });
   const runtime = await startLocalPrivateOAuthRuntime({
+    librarySearch,
     recentlyAdded,
     readHistory,
     libraryTaste,
@@ -804,6 +838,41 @@ test("real local OIDC authorizes separate preference consent and never widens th
     expect(storage).not.toContain('"rows"');
     expect(libraryOverview).toHaveBeenCalledTimes(4);
 
+    for (const name of [
+      "search_library",
+      "list_library_movies",
+      "list_library_series",
+      "export_library",
+    ])
+      expect(await call(basic)).toContain(name);
+    expect(
+      await call(basic, "tools/call", {
+        name: "search_library",
+        arguments: {
+          sources: [source],
+          filters: { genres: ["drama"], yearFrom: 2026 },
+        },
+      }),
+    ).toContain('"genres":["drama"]');
+    expect(
+      await call(basic, "tools/call", {
+        name: "list_library_movies",
+        arguments: { sources: [source] },
+      }),
+    ).toContain('"kind":"film"');
+    expect(
+      await call(basic, "tools/call", {
+        name: "list_library_series",
+        arguments: { sources: [source] },
+      }),
+    ).toContain('"kind":"series"');
+    expect(
+      await call(basic, "tools/call", {
+        name: "export_library",
+        arguments: { sources: [source], pageSize: 100 },
+      }),
+    ).toContain('"pageSize":100');
+    expect(librarySearch).toHaveBeenCalledTimes(4);
     expect(await call(basic)).toContain("get_recently_added");
     expect(await call(basic)).toContain("get_recently_imported");
     expect(

@@ -1,4 +1,8 @@
 import {
+  createPrivateLibrarySearch,
+  privateLibrarySearchInput,
+} from "./private-library-search.js";
+import {
   createPrivateMediaVersions,
   privateMediaVersionsInput,
 } from "./private-library-versions.js";
@@ -520,6 +524,10 @@ export const activeArrInput = z.discriminatedUnion("action", [
     days: privateDiagnosticReportInput.shape.days,
   }),
   z.strictObject({
+    action: z.literal("library-search"),
+    query: privateLibrarySearchInput,
+  }),
+  z.strictObject({
     action: z.literal("library-media-versions"),
     sources: privateMediaVersionsInput.shape.sources,
     kind: privateMediaVersionsInput.shape.kind,
@@ -1033,6 +1041,10 @@ export function createActiveArrConnections(
   };
   const dashboard = createPrivateDashboardLayout(store);
   const recentlyAdded = createPrivateRecentlyAdded({
+    ...options,
+    store: activeArrBindingStore(options),
+  });
+  const librarySearch = createPrivateLibrarySearch({
     ...options,
     store: activeArrBindingStore(options),
   });
@@ -1659,6 +1671,12 @@ export function createActiveArrConnections(
       );
       return result
         ? { state: "library-recently-added" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "library-search") {
+      const result = await librarySearch(actor, input.query, permission);
+      return result
+        ? { state: "library-search" as const, result }
         : { state: "denied" as const };
     }
     if (input.action === "library-media-versions") {

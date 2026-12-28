@@ -1,4 +1,10 @@
 import {
+  privateLibrarySearchInput,
+  privateLibrarySearchOutput,
+  matchesLibrarySearch,
+} from "../application/private-library-search.js";
+import type { createLocalMcpLibrarySearch } from "../application/local-mcp-private-arr.js";
+import {
   privateLibraryMetricsInput,
   privateLibraryMetricsOutput,
   projectLibraryMetrics,
@@ -636,6 +642,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   libraryWatch?: ReturnType<typeof createLocalMcpLibraryWatch>;
   libraryOverview?: ReturnType<typeof createLocalMcpLibraryOverview>;
   mediaVersions?: ReturnType<typeof createLocalMcpMediaVersions>;
+  librarySearch?: ReturnType<typeof createLocalMcpLibrarySearch>;
   recentlyAdded?: ReturnType<typeof createLocalMcpRecentlyAdded>;
   readPersonalPreference?: ReturnType<
     typeof createLocalMcpPersonalPreferenceReader
@@ -752,6 +759,74 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+      const librarySearch = options.librarySearch;
+      if (librarySearch && authInfo?.scopes.includes("library:read")) {
+        for (const name of [
+          "search_library",
+          "list_library_movies",
+          "list_library_series",
+          "export_library",
+        ] as const) {
+          server.registerTool(
+            name,
+            {
+              description:
+                "Read one fresh bounded local-library copy page from one or two currently approved sources. Combinable title/year/genre/rating/monitoring/file state/resolution/native added day/declared byte/series-status filters. Unknown metadata cannot satisfy a known filter; a known mismatch excludes even if another field is unknown. Deterministic sorting and opaque short-lived cursor bound to actor and query, each page is a new observation, not a pinned snapshot. 20 default, up to 100. JSON export of exactly the authorized page; no paths, no writes, no external search or physical file check.",
+              inputSchema:
+                name === "list_library_movies" || name === "list_library_series"
+                  ? privateLibrarySearchInput.omit({ kind: true })
+                  : privateLibrarySearchInput,
+              outputSchema: privateLibrarySearchOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(14000),
+              ]);
+              const q = privateLibrarySearchInput.safeParse({
+                ...input,
+                ...(name === "list_library_movies"
+                  ? { kind: "film" }
+                  : name === "list_library_series"
+                    ? { kind: "series" }
+                    : {}),
+              });
+              if (!q.success)
+                return {
+                  isError: true,
+                  content: [{ type: "text", text: "Invalid search." }],
+                };
+              const raw = await librarySearch(authInfo, q.data, signal).catch(
+                () => null,
+              );
+              const out = privateLibrarySearchOutput.safeParse(raw);
+              if (
+                !out.success ||
+                signal.aborted ||
+                !matchesLibrarySearch(out.data, q.data)
+              )
+                return {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: "Library search unavailable or cursor expired.",
+                    },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(out.data) }],
+                structuredContent: out.data,
+              };
+            },
+          );
+        }
+      }
       const versions = options.mediaVersions;
       if (versions && authInfo?.scopes.includes("library:read"))
         server.registerTool(

@@ -9259,7 +9259,8 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
       b = "arr-00000000-0000-0000-0000-000000000002",
       calls = [];
     const overviewCalls = [],
-      versionCalls = [];
+      versionCalls = [],
+      searchCalls = [];
     await page.route("**/api/v1/demo/instance-drafts", async (route) => {
       const response = await route.fetch(),
         body = await response.json();
@@ -9295,6 +9296,69 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
               truncated: false,
             },
           });
+        if (q.action === "library-search") {
+          searchCalls.push(q.query);
+          expect(q.query.sources).toEqual([a, b]);
+          expect(q.query.filters).toEqual({
+            title: "Série",
+            yearFrom: 2020,
+            genres: ["drama"],
+          });
+          const observedAt = "2026-12-28T15:00:00Z";
+          return route.fulfill({
+            json: {
+              state: "library-search",
+              result: {
+                basis: "fresh-authorized-source-copy-search",
+                observedAt,
+                sources: [
+                  {
+                    source: a,
+                    state: "observed",
+                    kind: "series",
+                    observedAt,
+                    scanned: 2,
+                    matched: 1,
+                    excluded: 0,
+                    unknownFilter: 1,
+                    otherKind: 0,
+                  },
+                  { source: b, state: "unavailable" },
+                ],
+                partial: true,
+                kind: "all",
+                filters: { title: "Série", yearFrom: 2020, genres: ["drama"] },
+                sort: "title",
+                sortDirection: "asc",
+                pageSize: 20,
+                offset: 0,
+                total: 1,
+                nextCursor: null,
+                continuationUnavailable: false,
+                physicalFileEvidence: "not-checked",
+                rows: [
+                  {
+                    source: a,
+                    kind: "series",
+                    nativeId: 71,
+                    canonicalId: 123,
+                    title: "Série fictive",
+                    year: 2026,
+                    monitored: true,
+                    fileState: "reported",
+                    resolution: null,
+                    declaredBytes: 100,
+                    declaredEpisodeFiles: 3,
+                    addedAt: observedAt,
+                    genres: ["drama"],
+                    rating: null,
+                    seriesStatus: null,
+                  },
+                ],
+              },
+            },
+          });
+        }
         if (q.action === "library-media-versions") {
           versionCalls.push(q);
           expect(q).toEqual({
@@ -9514,6 +9578,40 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
       "arrpilot-library-page-1.json",
     );
     await expect(comparison).toBeHidden();
+    await overview
+      .getByText("Recherche avancée dans la bibliothèque", { exact: true })
+      .click();
+    await overview.getByLabel("Titre recherché", { exact: true }).fill("Série");
+    await overview.getByLabel("Année min.", { exact: true }).fill("2020");
+    await overview
+      .getByRole("combobox", { name: "Genre", exact: true })
+      .selectOption("drama");
+    await overview
+      .getByRole("button", { name: "Rechercher", exact: true })
+      .click();
+    await expect(
+      overview.getByText("Résultat partiel · 1 exemplaires correspondants", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      overview.getByText(
+        "Sonarr fictif · 1 correspondances · 1 filtres indéterminés",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    const searchExport = page.waitForEvent("download");
+    await overview
+      .getByRole("button", { name: "Exporter les résultats JSON" })
+      .click();
+    expect((await searchExport).suggestedFilename()).toBe(
+      "arrpilot-library-search.json",
+    );
+    expect(searchCalls).toHaveLength(2);
+    await overview
+      .getByText("Recherche avancée dans la bibliothèque", { exact: true })
+      .click();
+
     await overview.getByLabel("Doublons entre sources seulement").check();
     await overview.getByRole("button", { name: "Lire la médiathèque" }).click();
     await expect(overview.getByRole("status")).toContainText(
