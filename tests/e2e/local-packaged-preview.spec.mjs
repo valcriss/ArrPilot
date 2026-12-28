@@ -5782,7 +5782,11 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                   unread: 1,
                   page: 1,
                   nextPage: null,
-                  preferences: { health: "individual", version: "individual" },
+                  preferences: {
+                    health: "individual",
+                    version: "individual",
+                    downloadEvents: [],
+                  },
                   items: [
                     {
                       id: "f4f3d87c-72d8-4e8d-a572-af977ead97c1",
@@ -6708,6 +6712,17 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await expect(page.getByLabel("Notifications internes")).toContainText(
       "Mise à jour signalée",
     );
+    await page
+      .getByText("Notifications de téléchargement par canal", { exact: true })
+      .click();
+    for (const channel of ["Interne", "SMTP", "WEBHOOK"])
+      await expect(
+        page.getByLabel("Notifications téléchargement " + channel, {
+          exact: true,
+        }),
+      ).toHaveValue("none");
+    expect(actions).not.toContain("download-notification-preference");
+
     await expect(
       page
         .getByLabel("Notifications internes")

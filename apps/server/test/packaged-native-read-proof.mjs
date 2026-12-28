@@ -2981,6 +2981,34 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.equal(webReport.state, "diagnostic-report");
         assert.equal(webReport.result.days, 7);
         assert.equal(webReport.result.downloads.missingSlots, 10080);
+        const downloadPrefs = await activeClient.callTool({
+          name: "get_notification_preferences",
+          arguments: { source: id },
+        });
+        assert.notEqual(downloadPrefs.isError, true);
+        assert.deepEqual(downloadPrefs.structuredContent.downloadEvents, []);
+        const prefSaved = await active({
+          action: "download-notification-preference",
+          draftId: id,
+          channel: "internal",
+          mode: "individual",
+        });
+        assert.equal(prefSaved.state, "notification-saved");
+        const opted = await activeClient.callTool({
+          name: "get_notification_preferences",
+          arguments: { source: id },
+        });
+        assert.notEqual(opted.isError, true);
+        assert.deepEqual(opted.structuredContent.downloadEvents, [
+          { channel: "internal", mode: "individual" },
+        ]);
+        const off = await active({
+          action: "download-notification-preference",
+          draftId: id,
+          channel: "internal",
+          mode: "none",
+        });
+        assert.equal(off.state, "notification-saved");
 
         const incidents = await activeClient.callTool({
           name: "list_source_incidents",

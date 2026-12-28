@@ -1,3 +1,4 @@
+import { recordDownloadConditionNotification } from "./local-notifications.js";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type {
@@ -25,10 +26,21 @@ function open(
       "UPDATE arr_download_incidents SET last_seen_ms=?,last_observed_count=? WHERE instance_id=? AND activation_id=? AND code=? AND closed_at_ms IS NULL AND last_seen_ms<=?",
     )
     .run(at, count, source, activation, code, at);
-  if (n.changes === 0)
+  if (n.changes === 0) {
+    const id = randomUUID();
     db.prepare(
       "INSERT INTO arr_download_incidents(id,instance_id,activation_id,code,opened_at_ms,last_seen_ms,last_observed_count) VALUES(?,?,?,?,?,?,?)",
-    ).run(randomUUID(), source, activation, code, at, at, count);
+    ).run(id, source, activation, code, at, at, count);
+    recordDownloadConditionNotification(
+      db,
+      source,
+      activation,
+      id,
+      code,
+      "opened",
+      at,
+    );
+  }
 }
 function absent(
   db: DatabaseSync,
@@ -37,9 +49,27 @@ function absent(
   code: DownloadIncidentCode,
   at: number,
 ) {
-  db.prepare(
-    "UPDATE arr_download_incidents SET closed_at_ms=?,resolution='condition-not-observed' WHERE instance_id=? AND activation_id=? AND code=? AND closed_at_ms IS NULL AND last_seen_ms<=?",
-  ).run(at, source, activation, code, at);
+  const episode = db
+    .prepare(
+      "SELECT id FROM arr_download_incidents WHERE instance_id=? AND activation_id=? AND code=? AND closed_at_ms IS NULL AND last_seen_ms<=?",
+    )
+    .get(source, activation, code, at);
+  if (typeof episode?.id !== "string") return;
+  const n = db
+    .prepare(
+      "UPDATE arr_download_incidents SET closed_at_ms=?,resolution='condition-not-observed' WHERE id=? AND closed_at_ms IS NULL",
+    )
+    .run(at, episode.id);
+  if (n.changes === 1)
+    recordDownloadConditionNotification(
+      db,
+      source,
+      activation,
+      episode.id,
+      code,
+      "condition-ended",
+      at,
+    );
 }
 /** Only complete aggregate queue observations can change a source-level episode.
  * A disappearance is evidence that the aggregate condition is not observed,

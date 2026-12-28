@@ -408,6 +408,12 @@ export const activeArrInput = z.discriminatedUnion("action", [
     })
     .refine((v) => v.mode !== "inherit" || v.channel === "internal"),
 
+  z.strictObject({
+    action: z.literal("download-notification-preference"),
+    draftId,
+    channel: z.enum(["internal", "smtp", "webhook"]),
+    mode: z.enum(["individual", "daily", "weekly", "none"]),
+  }),
   z.strictObject({ action: z.literal("source-diagnostics"), draftId }),
   z.strictObject({
     action: z.literal("diagnostic-report"),
@@ -1390,7 +1396,8 @@ export function createActiveArrConnections(
     if (
       input.action === "notification-mark" ||
       input.action === "notification-preference" ||
-      input.action === "calendar-notification-preference"
+      input.action === "calendar-notification-preference" ||
+      input.action === "download-notification-preference"
     ) {
       const digest = readWebSessionDigest(sessionToken);
       if (!digest) return { state: "denied" } as const;
@@ -1414,13 +1421,21 @@ export function createActiveArrConnections(
                   input.mode,
                   digest,
                 )
-              : await store.setSourceNotificationPreference(
-                  actor,
-                  input.draftId,
-                  input.category,
-                  input.mode,
-                  digest,
-                );
+              : input.action === "download-notification-preference"
+                ? await store.setDownloadNotificationPreference(
+                    actor,
+                    input.draftId,
+                    input.channel,
+                    input.mode,
+                    digest,
+                  )
+                : await store.setSourceNotificationPreference(
+                    actor,
+                    input.draftId,
+                    input.category,
+                    input.mode,
+                    digest,
+                  );
         return changed &&
           !permission.signal.aborted &&
           (await permission.stillSignedIn())
