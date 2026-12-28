@@ -1,3 +1,7 @@
+import {
+  updateTransferConditionEpisodes,
+  validTransferTracking,
+} from "./arr-transfer-condition-episodes.js";
 import { updateDownloadIncidents } from "./arr-download-incidents.js";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -118,6 +122,7 @@ export function recordDownloadObservationUnderLease(
   b: HealthCollectorBinding,
   sample: unknown,
   tracking?: unknown,
+  transferTracking?: unknown,
 ): HealthRecordResult {
   const now = Date.now();
   if (
@@ -132,6 +137,13 @@ export function recordDownloadObservationUnderLease(
         sample.queue === null ||
         sample.queue.rows !== sample.queue.total ||
         tracking.candidates.length > sample.queue.downloading)) ||
+    (transferTracking !== undefined &&
+      (!sample.queue ||
+        !validTransferTracking(
+          transferTracking,
+          sample.queue,
+          validStagnationInput(tracking) ? tracking : undefined,
+        ))) ||
     !integer(now, 8640000000000000) ||
     sample.observedAtMs > now ||
     sample.observedAtMs < now - 10000
@@ -166,13 +178,14 @@ export function recordDownloadObservationUnderLease(
       : queue !== null || history !== null
         ? "observed"
         : "unavailable";
-    const stagnation = advanceStagnation(
+    const stagnationEvidence = advanceStagnation(
       db,
       b.sourceId,
       b.activationId,
       at,
       maintenance || queue === null ? undefined : tracking,
     );
+    const stagnation = stagnationEvidence?.summary;
     const n = db
       .prepare(
         "INSERT OR IGNORE INTO arr_download_observations(instance_id,activation_id,observed_at_ms,slot,state,queue_json,history_json) VALUES(?,?,?,?,?,?,?)",
@@ -213,7 +226,7 @@ export function recordDownloadObservationUnderLease(
               dated: history.dated,
             }),
       ).changes;
-    if (n === 1)
+    if (n === 1) {
       updateDownloadIncidents(
         db,
         b.sourceId,
@@ -222,6 +235,23 @@ export function recordDownloadObservationUnderLease(
         queue,
         stagnation,
       );
+      updateTransferConditionEpisodes(
+        db,
+        b.sourceId,
+        b.activationId,
+        at,
+        queue,
+        queue &&
+          validTransferTracking(
+            transferTracking,
+            queue,
+            validStagnationInput(tracking) ? tracking : undefined,
+          )
+          ? transferTracking
+          : undefined,
+        stagnationEvidence,
+      );
+    }
     db.prepare(
       "DELETE FROM arr_download_stagnation WHERE observed_at_ms<?",
     ).run(now - 120000);

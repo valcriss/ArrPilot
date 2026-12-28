@@ -611,6 +611,31 @@ export function assertDatabaseSchema(databasePath) {
       "DATABASE_SCHEMA_LAYOUT",
     );
     requireSchema(
+      table.get("arr_transfer_condition_episodes"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT id,instance_id,activation_id,scope_hash,transfer_hash,code,opened_at_ms,last_seen_ms,acknowledged_at_ms,actor_id,closed_at_ms,resolution FROM arr_transfer_condition_episodes LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT count(*) AS n FROM pragma_foreign_key_list('arr_transfer_condition_episodes') WHERE "to"='id' AND on_update='RESTRICT' AND (("from"='instance_id' AND "table"='arr_instances' AND on_delete='CASCADE') OR ("from"='actor_id' AND "table"='user_accounts' AND on_delete='SET NULL'))`,
+        )
+        .get()?.n === 2 &&
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_transfer_condition_open_idx' AND type='index' AND sql LIKE '%WHERE %closed_at_ms% IS NULL%'",
+          )
+          .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_transfer_condition_retention_idx' AND type='index'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
       table.get("arr_mcp_daily_statistics"),
       "DATABASE_SCHEMA_LAYOUT",
     );

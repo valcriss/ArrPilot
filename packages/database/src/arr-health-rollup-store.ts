@@ -1,3 +1,4 @@
+import { pruneTransferConditionEpisodes } from "./arr-transfer-condition-episodes.js";
 import { pruneScheduledDiagnostics } from "./arr-scheduled-diagnostic-retention.js";
 import { pruneDownloadIncidents } from "./arr-download-incidents.js";
 import { pruneLocalNotifications } from "./local-notifications.js";
@@ -76,6 +77,7 @@ export function maintainHealthRollupsUnderLease(
     pruneServiceVersions(db, now);
     pruneLocalNotifications(db, now);
     pruneDownloadIncidents(db, now);
+    pruneTransferConditionEpisodes(db, now);
     pruneScheduledDiagnostics(db, now);
     const candidates = db
       .prepare(

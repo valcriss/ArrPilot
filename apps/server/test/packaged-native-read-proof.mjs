@@ -3094,6 +3094,81 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         });
         assert.notEqual(noOpen.isError, true);
         assert.equal(noOpen.structuredContent.total, 0);
+        // Synthetic masked episode, separate from the aggregate fixture. No
+        // native download, receipt or file evidence is invented here.
+        const transferId = randomUUID();
+        const maskedDb = new DatabaseSync(f.file, { timeout: 500 });
+        try {
+          maskedDb.exec("PRAGMA foreign_keys=ON");
+          const activation = maskedDb
+            .prepare(
+              "SELECT activation_id FROM arr_instance_connections WHERE instance_id=?",
+            )
+            .get(id).activation_id;
+          const at = Date.now();
+          maskedDb
+            .prepare(
+              "INSERT INTO arr_transfer_condition_episodes(id,instance_id,activation_id,scope_hash,transfer_hash,code,opened_at_ms,last_seen_ms) VALUES(?,?,?,?,?,'download-queue-blocked',?,?)",
+            )
+            .run(
+              transferId,
+              id,
+              activation,
+              "a".repeat(64),
+              "b".repeat(64),
+              at,
+              at,
+            );
+        } finally {
+          maskedDb.close();
+        }
+        const transferFilter = { scope: "transfer", status: "open" };
+        const transferReport = await activeClient.callTool({
+          name: "list_source_incidents",
+          arguments: { source: id, days: 1, filter: transferFilter },
+        });
+        assert.notEqual(transferReport.isError, true);
+        assert.equal(transferReport.structuredContent.total, 1);
+        assert.equal(
+          transferReport.structuredContent.incidents[0].id,
+          transferId,
+        );
+        assert.equal(
+          transferReport.structuredContent.incidents[0].scope,
+          "transfer",
+        );
+        assert.doesNotMatch(
+          JSON.stringify(transferReport.structuredContent),
+          /a{64}|b{64}|transfer_hash|scope_hash/,
+        );
+        const transferWeb = await active({
+          action: "source-incidents",
+          draftId: id,
+          days: 1,
+          filter: transferFilter,
+        });
+        assert.equal(transferWeb.state, "source-incidents");
+        assert.equal(transferWeb.result.incidents[0].id, transferId);
+        const transferAck = await active({
+          action: "acknowledge-incident",
+          draftId: id,
+          incidentId: transferId,
+          confirmedByUser: true,
+        });
+        assert.equal(transferAck.state, "incident-acknowledged");
+        const transferAfter = await activeClient.callTool({
+          name: "list_source_incidents",
+          arguments: {
+            source: id,
+            days: 1,
+            filter: { scope: "transfer", status: "acknowledged" },
+          },
+        });
+        assert.notEqual(transferAfter.isError, true);
+        assert.equal(
+          transferAfter.structuredContent.incidents[0].closedAtMs,
+          null,
+        );
 
         const falseAck = await active({
           action: "acknowledge-incident",

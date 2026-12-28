@@ -960,6 +960,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         binding: import("./arr-health-types.js").HealthCollectorBinding,
         sample: import("./arr-download-types.js").DownloadObservationSample,
         tracking?: import("./arr-download-types.js").DownloadStagnationInput,
+        transferTracking?: import("./arr-download-types.js").DownloadTransferTracking,
       ) => Promise<import("./arr-health-types.js").HealthRecordResult>;
       readonly readDownloadObservations: (
         actor: string,

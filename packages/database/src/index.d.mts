@@ -114,3 +114,4 @@ export type {
   CalendarDateKind,
   CalendarObservationStatus,
 } from "./local-calendar-notification-types.js";
+export type { DownloadTransferTracking } from "./arr-download-types.js";

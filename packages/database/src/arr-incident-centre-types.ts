@@ -11,6 +11,7 @@ export type SourceIncident = Readonly<{
   lastSeenMs: number;
   acknowledgedAtMs: number | null;
   lastObservedCount?: number;
+  scope?: "transfer";
   closedAtMs: number | null;
   resolution:
     | "condition-not-observed"
@@ -32,6 +33,7 @@ export type SourceIncidentFilter = Readonly<{
   code?: SourceIncident["code"] | undefined;
   severity?: SourceIncident["severity"] | undefined;
   status?: SourceIncident["status"] | undefined;
+  scope?: "source" | "transfer" | undefined;
 }>;
 export type SourceIncidentReport = Readonly<{
   source: string;

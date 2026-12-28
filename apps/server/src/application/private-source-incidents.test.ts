@@ -114,3 +114,46 @@ test("filter results are exact and mismatch or extra instructions denied", async
     }).success,
   ).toBe(false);
 });
+
+test("masked transfer scope cannot expose HMAC or masquerade as an aggregate count", () => {
+  const transfer = {
+    ...report,
+    filter: { scope: "transfer" },
+    incidents: [
+      {
+        ...report.incidents[0],
+        scope: "transfer",
+        code: "download-queue-blocked",
+        severity: "warning",
+        lastObservedCount: 1,
+      },
+    ],
+    groups: [
+      {
+        code: "download-queue-blocked",
+        episodes: 1,
+        open: 1,
+        acknowledgedOpen: 1,
+      },
+    ],
+  };
+  expect(privateSourceIncidentsOutput.safeParse(transfer).success).toBe(true);
+  expect(
+    privateSourceIncidentsOutput.safeParse({
+      ...transfer,
+      incidents: [{ ...transfer.incidents[0], transferHash: "a".repeat(64) }],
+    }).success,
+  ).toBe(false);
+  expect(
+    privateSourceIncidentsOutput.safeParse({
+      ...transfer,
+      incidents: [{ ...transfer.incidents[0], lastObservedCount: 2 }],
+    }).success,
+  ).toBe(false);
+  expect(
+    privateSourceIncidentsOutput.safeParse({
+      ...transfer,
+      filter: { scope: "source" },
+    }).success,
+  ).toBe(false);
+});

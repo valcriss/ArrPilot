@@ -172,6 +172,13 @@ function hasDownloadIncidents(db) {
     )
     .get();
 }
+function hasTransferConditionEpisodes(db) {
+  return !!db
+    .prepare(
+      "SELECT 1 FROM sqlite_schema WHERE name='arr_transfer_condition_episodes' AND type='table'",
+    )
+    .get();
+}
 function quarantineHealth(db, now) {
   if (!hasHealth(db)) return;
   const t = now();
@@ -186,6 +193,10 @@ function quarantineHealth(db, now) {
   if (hasDownloadIncidents(db))
     db.prepare(
       "UPDATE arr_download_incidents SET closed_at_ms=max(last_seen_ms,?),resolution='restored' WHERE closed_at_ms IS NULL",
+    ).run(t);
+  if (hasTransferConditionEpisodes(db))
+    db.prepare(
+      "UPDATE arr_transfer_condition_episodes SET closed_at_ms=max(last_seen_ms,?),resolution='restored' WHERE closed_at_ms IS NULL",
     ).run(t);
   if (hasHealthAlerts(db)) {
     db.prepare(
@@ -527,10 +538,14 @@ export function previewRestoreImpact(file, archive, format, installationKey) {
           : {}),
         ...(hasDownloadIncidents(db)
           ? {
-              downloadIncidentsQuarantined: count(
-                "arr_download_incidents",
-                "WHERE closed_at_ms IS NULL",
-              ),
+              downloadIncidentsQuarantined:
+                count("arr_download_incidents", "WHERE closed_at_ms IS NULL") +
+                (hasTransferConditionEpisodes(db)
+                  ? count(
+                      "arr_transfer_condition_episodes",
+                      "WHERE closed_at_ms IS NULL",
+                    )
+                  : 0),
             }
           : {}),
         ...(hasHealthAlerts(db)
