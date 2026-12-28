@@ -8870,3 +8870,154 @@ test("deep diagnostic report displays observed coverage and unknowns for the cho
     }
   }
 });
+
+test("incident filters constrain an authorized fresh JSON export and deny mismatched reports", async ({
+  page,
+}) => {
+  const child = spawn(
+    process.execPath,
+    ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const demo = JSON.parse(
+      (await reader[Symbol.asyncIterator]().next()).value,
+    );
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const id = "arr-00000000-0000-0000-0000-000000000001",
+      now = Date.now(),
+      calls = [];
+    let mismatch = false;
+    await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+      const response = await route.fetch(),
+        body = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...body, activeConnectionsAvailable: true, items: [] },
+      });
+    });
+    await page.route("**/api/v1/local/active-arr-connections", (route) => {
+      const q = route.request().postDataJSON();
+      if (q.action === "list")
+        return route.fulfill({
+          json: {
+            state: "listed",
+            items: [
+              {
+                id,
+                kind: "radarr",
+                name: "Radarr fictif",
+                state: "active-read-only",
+                version: "7.0.3.1",
+              },
+            ],
+            truncated: false,
+          },
+        });
+      if (q.action !== "source-incidents")
+        return route.fulfill({ status: 404 });
+      calls.push(q);
+      return route.fulfill({
+        json: {
+          state: "source-incidents",
+          result: {
+            source: id,
+            days: q.days,
+            filter: mismatch ? { severity: "critical" } : q.filter,
+            observedAtMs: now,
+            fromMs: now - q.days * 86400000,
+            total: 1,
+            truncated: false,
+            basis: "retained-alert-episodes-current-activation",
+            incidents: [
+              {
+                id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+                code: "download-queue-blocked",
+                severity: "warning",
+                openedAtMs: now - 1000,
+                lastSeenMs: now - 500,
+                lastObservedCount: 2,
+                acknowledgedAtMs: null,
+                closedAtMs: now,
+                resolution: "condition-not-observed",
+                status: "condition-ended",
+                stale: false,
+                actorId: "should-not-leak",
+              },
+            ],
+            groups: [
+              {
+                code: "download-queue-blocked",
+                episodes: 1,
+                open: 0,
+                acknowledgedOpen: 0,
+              },
+            ],
+          },
+        },
+      });
+    });
+    await page.getByRole("link", { name: "Configurer une instance" }).click();
+    await page
+      .getByLabel("Type d’incident")
+      .selectOption("download-queue-blocked");
+    await page.getByLabel("Gravité de l’incident").selectOption("warning");
+    await page.getByLabel("État de l’incident").selectOption("condition-ended");
+    await page
+      .getByRole("button", { name: "Consulter les incidents", exact: true })
+      .click();
+    await expect(page.getByText(/1 épisodes d’incidents/u)).toBeVisible();
+    const download = page.waitForEvent("download");
+    await page
+      .getByRole("button", {
+        name: "Exporter les incidents (JSON)",
+        exact: true,
+      })
+      .click();
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(
+      /^arrpilot-incidents-\d{4}-\d{2}-\d{2}\.json$/u,
+    );
+    const exported = JSON.parse(await readFile(await file.path(), "utf8"));
+    const filter = {
+      code: "download-queue-blocked",
+      severity: "warning",
+      status: "condition-ended",
+    };
+    expect(exported).toMatchObject({
+      source: id,
+      filter,
+      total: 1,
+      truncated: false,
+      incidents: [{ lastObservedCount: 2, status: "condition-ended" }],
+    });
+    expect(JSON.stringify(exported)).not.toContain("should-not-leak");
+    expect(calls).toEqual([
+      { action: "source-incidents", draftId: id, days: 30, filter },
+      { action: "source-incidents", draftId: id, days: 30, filter },
+    ]);
+    mismatch = true;
+    await page
+      .getByRole("button", {
+        name: "Exporter les incidents (JSON)",
+        exact: true,
+      })
+      .click();
+    await expect(
+      page.getByText("Incidents indisponibles.", { exact: true }),
+    ).toBeVisible();
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});

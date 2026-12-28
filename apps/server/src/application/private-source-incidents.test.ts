@@ -72,3 +72,45 @@ test("current source, day, session and abort are required", async () => {
     await service("owner", { source, days: 1, acknowledge: true }, p),
   ).toBeNull();
 });
+
+test("filter results are exact and mismatch or extra instructions denied", async () => {
+  const filter = { severity: "critical", status: "acknowledged" } as const;
+  const filtered = { ...report, filter };
+  const readSourceIncidents = vi.fn(async () => filtered);
+  const service = createPrivateSourceIncidents({ readSourceIncidents });
+  const p = {
+    signal: new AbortController().signal,
+    stillSignedIn: async () => true,
+  };
+  expect(await service("owner", { source, days: 1, filter }, p)).toEqual(
+    filtered,
+  );
+  expect(readSourceIncidents).toHaveBeenLastCalledWith(
+    "owner",
+    source,
+    1,
+    filter,
+  );
+  expect(
+    await service("owner", { source, days: 1, filter: { status: "open" } }, p),
+  ).toBeNull();
+  expect(
+    await service(
+      "owner",
+      { source, days: 1, filter: { ...filter, secret: true } },
+      p,
+    ),
+  ).toBeNull();
+  expect(
+    privateSourceIncidentsOutput.safeParse({
+      ...filtered,
+      filter: { severity: "warning" },
+    }).success,
+  ).toBe(false);
+  expect(
+    privateSourceIncidentsOutput.safeParse({
+      ...filtered,
+      filter: { status: "resolved" },
+    }).success,
+  ).toBe(false);
+});

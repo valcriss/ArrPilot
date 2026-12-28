@@ -19,6 +19,7 @@ import {
 } from "../application/private-quality-diagnostics.js";
 import {
   privateSourceIncidentsInput,
+  matchesIncidentFilter,
   privateSourceIncidentsOutput,
 } from "../application/private-source-incidents.js";
 import {
@@ -1158,7 +1159,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "list_source_incidents",
           {
             description:
-              "Read retained health alerts and source-level download condition episodes for one currently authorized Arr instance. Open, acknowledged, observed health recovery, severity change, condition not observed and interrupted states are distinct. A download condition ending never proves transfer success or import. Last observed count is an aggregate of queue rows, not transfers. Repeated episodes group by code without carrying acknowledgment into recurrence. Current activation only, bounded 100 recent episodes over 1/7/30/365 days. No native request, acknowledgment, search, download or write.",
+              "Read retained health alerts and source-level download condition episodes for one currently authorized Arr instance. Open, acknowledged, observed health recovery, severity change, condition not observed and interrupted states are distinct. A download condition ending never proves transfer success or import. Last observed count is an aggregate of queue rows, not transfers. Repeated episodes group by code without carrying acknowledgment into recurrence. Current activation only; optional exact code, status and severity filters apply before the 100-episode limit and grouping. Period 1/7/30/365 days. No native request, acknowledgment, search, download or write.",
             inputSchema: privateSourceIncidentsInput,
             outputSchema: privateSourceIncidentsOutput,
             annotations: {
@@ -1184,7 +1185,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               !out.success ||
               signal.aborted ||
               out.data.source !== input.source ||
-              out.data.days !== input.days
+              out.data.days !== input.days ||
+              !matchesIncidentFilter(out.data.filter, input.filter)
             )
               return {
                 isError: true,

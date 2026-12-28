@@ -23,8 +23,35 @@ const code = z.enum([
   "download-queue-failed",
   "download-possible-stagnation",
 ]);
+const severity = z.enum(["warning", "critical"]);
+const status = z.enum([
+  "open",
+  "acknowledged",
+  "resolved",
+  "severity-changed",
+  "interrupted",
+  "condition-ended",
+]);
+export const privateSourceIncidentFilter = z.strictObject({
+  code: code.optional(),
+  severity: severity.optional(),
+  status: status.optional(),
+});
+type Filter = z.infer<typeof privateSourceIncidentFilter>;
+export function matchesIncidentFilter(
+  actual: Filter | undefined,
+  expected: Filter | undefined,
+) {
+  return (
+    (actual === undefined) === (expected === undefined) &&
+    actual?.code === expected?.code &&
+    actual?.severity === expected?.severity &&
+    actual?.status === expected?.status
+  );
+}
 export const privateSourceIncidentsInput = z.strictObject({
   source,
+  filter: privateSourceIncidentFilter.optional(),
   days: z
     .union([z.literal(1), z.literal(7), z.literal(30), z.literal(365)])
     .default(30),
@@ -66,6 +93,7 @@ const group = z.strictObject({
 export const privateSourceIncidentsOutput = z
   .strictObject({
     source,
+    filter: privateSourceIncidentFilter.optional(),
     days: privateSourceIncidentsInput.shape.days.unwrap(),
     observedAtMs: time,
     fromMs: time,
@@ -79,6 +107,23 @@ export const privateSourceIncidentsOutput = z
     const groups = new Map(v.groups.map((g) => [g.code, g]));
     const ids = new Set(v.incidents.map((i) => i.id));
     return (
+      v.incidents.every(
+        (i) =>
+          (!v.filter?.code || v.filter.code === i.code) &&
+          (!v.filter?.severity || v.filter.severity === i.severity) &&
+          (!v.filter?.status || v.filter.status === i.status),
+      ) &&
+      v.groups.every(
+        (g) =>
+          (!v.filter?.code || g.code === v.filter.code) &&
+          (!v.filter?.severity ||
+            (v.filter.severity === "critical") ===
+              [
+                "source-incident",
+                "native-health-error",
+                "storage-critical",
+              ].includes(g.code)),
+      ) &&
       v.fromMs === v.observedAtMs - v.days * 86400000 &&
       ids.size === v.incidents.length &&
       groups.size === v.groups.length &&
@@ -156,11 +201,17 @@ export function createPrivateSourceIncidents(store: Store) {
     try {
       if (!(await p.stillSignedIn()) || p.signal.aborted) return null;
       const out = privateSourceIncidentsOutput.safeParse(
-        await store.readSourceIncidents(actor, q.data.source, q.data.days),
+        await store.readSourceIncidents(
+          actor,
+          q.data.source,
+          q.data.days,
+          q.data.filter,
+        ),
       );
       return out.success &&
         out.data.source === q.data.source &&
         out.data.days === q.data.days &&
+        matchesIncidentFilter(out.data.filter, q.data.filter) &&
         !p.signal.aborted &&
         (await p.stillSignedIn()) &&
         !p.signal.aborted

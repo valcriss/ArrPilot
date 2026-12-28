@@ -28,8 +28,14 @@ export type SourceIncident = Readonly<{
     | "condition-ended";
   stale: boolean;
 }>;
+export type SourceIncidentFilter = Readonly<{
+  code?: SourceIncident["code"] | undefined;
+  severity?: SourceIncident["severity"] | undefined;
+  status?: SourceIncident["status"] | undefined;
+}>;
 export type SourceIncidentReport = Readonly<{
   source: string;
+  filter?: SourceIncidentFilter;
   observedAtMs: number;
   days: 1 | 7 | 30 | 365;
   fromMs: number;

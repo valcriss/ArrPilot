@@ -3064,6 +3064,36 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         );
         assert.equal(readAck.structuredContent.incidents[0].closedAtMs, null);
         assert.equal(readAck.structuredContent.groups[0].acknowledgedOpen, 1);
+        const filter = {
+          code: "download-queue-blocked",
+          severity: "warning",
+          status: "acknowledged",
+        };
+        const exact = await activeClient.callTool({
+          name: "list_source_incidents",
+          arguments: { source: id, days: 1, filter },
+        });
+        assert.notEqual(exact.isError, true);
+        assert.equal(exact.structuredContent.total, 1);
+        assert.deepEqual(exact.structuredContent.filter, filter);
+        const exactWeb = await active({
+          action: "source-incidents",
+          draftId: id,
+          days: 1,
+          filter,
+        });
+        assert.equal(exactWeb.state, "source-incidents");
+        assert.deepEqual(exactWeb.result.filter, filter);
+        assert.deepEqual(
+          exactWeb.result.incidents,
+          exact.structuredContent.incidents,
+        );
+        const noOpen = await activeClient.callTool({
+          name: "list_source_incidents",
+          arguments: { source: id, days: 1, filter: { status: "open" } },
+        });
+        assert.notEqual(noOpen.isError, true);
+        assert.equal(noOpen.structuredContent.total, 0);
 
         const falseAck = await active({
           action: "acknowledge-incident",

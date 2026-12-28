@@ -12,6 +12,7 @@ import type { HealthAlertCode } from "./arr-health-types.js";
 import type {
   SourceIncident,
   SourceIncidentReport,
+  SourceIncidentFilter,
 } from "./arr-incident-centre-types.js";
 const day = 86400000,
   sourcePattern = /^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u,
@@ -25,6 +26,28 @@ const validCode = (x: unknown): x is HealthAlertCode | DownloadIncidentCode =>
   typeof x === "string" &&
   (healthAlertCodes.includes(x as HealthAlertCode) ||
     downloadIncidentCodes.includes(x as DownloadIncidentCode));
+const statuses = [
+  "open",
+  "acknowledged",
+  "resolved",
+  "severity-changed",
+  "interrupted",
+  "condition-ended",
+];
+function validFilter(f: unknown): f is SourceIncidentFilter | undefined {
+  if (f === undefined) return true;
+  if (!f || typeof f !== "object" || Array.isArray(f)) return false;
+  const r = f as Record<string, unknown>;
+  return (
+    Object.keys(r).every((k) => ["code", "severity", "status"].includes(k)) &&
+    (r.code === undefined || validCode(r.code)) &&
+    (r.severity === undefined ||
+      (typeof r.severity === "string" &&
+        ["warning", "critical"].includes(r.severity))) &&
+    (r.status === undefined ||
+      (typeof r.status === "string" && statuses.includes(r.status)))
+  );
+}
 function project(
   r: Record<string, unknown>,
   now: number,
@@ -111,16 +134,18 @@ export function readSourceIncidentsUnderLease(
   actor: string,
   source: string,
   days: 1 | 7 | 30 | 365,
+  filter?: SourceIncidentFilter,
 ): SourceIncidentReport | null {
   if (
     typeof actor !== "string" ||
     typeof source !== "string" ||
     !sourcePattern.test(source) ||
-    ![1, 7, 30, 365].includes(days)
+    ![1, 7, 30, 365].includes(days) ||
+    !validFilter(filter)
   )
     return null;
   return read(file, (db) =>
-    readSourceIncidentsSnapshot(db, actor, source, days, Date.now()),
+    readSourceIncidentsSnapshot(db, actor, source, days, Date.now(), filter),
   );
 }
 /** Read in the caller's existing snapshot. */
@@ -130,13 +155,15 @@ export function readSourceIncidentsSnapshot(
   source: string,
   days: 1 | 7 | 30 | 365,
   now: number,
+  filter?: SourceIncidentFilter,
 ): SourceIncidentReport | null {
   if (
     typeof actor !== "string" ||
     typeof source !== "string" ||
     !sourcePattern.test(source) ||
     ![1, 7, 30, 365].includes(days) ||
-    !time(now)
+    !time(now) ||
+    !validFilter(filter)
   )
     return null;
   const activation = readVisibleActivation(db, actor, source),
@@ -144,12 +171,18 @@ export function readSourceIncidentsSnapshot(
   if (!activation || !time(now) || from <= 0) return null;
   const where =
     "a.instance_id=? AND a.activation_id=? AND a.opened_at_ms<=? AND (a.closed_at_ms IS NULL OR a.closed_at_ms>=?)";
-  const union = `WITH episodes AS (
+  const union = `WITH raw_episodes AS (
     SELECT a.id,a.code,a.opened_at_ms,a.last_seen_ms,a.closed_at_ms,a.resolution,k.acknowledged_at_ms,NULL AS last_observed_count
       FROM arr_health_alerts a LEFT JOIN arr_health_alert_acknowledgements k ON k.alert_id=a.id WHERE ${where}
     UNION ALL
     SELECT a.id,a.code,a.opened_at_ms,a.last_seen_ms,a.closed_at_ms,a.resolution,a.acknowledged_at_ms,a.last_observed_count
       FROM arr_download_incidents a WHERE ${where}
+  ), episodes AS (
+    SELECT * FROM raw_episodes WHERE (? IS NULL OR code=?) AND
+    (? IS NULL OR CASE WHEN code IN ('source-incident','native-health-error','storage-critical') THEN 'critical' ELSE 'warning' END=?) AND
+    (? IS NULL OR CASE WHEN closed_at_ms IS NULL THEN CASE WHEN acknowledged_at_ms IS NULL THEN 'open' ELSE 'acknowledged' END
+      WHEN resolution='condition-not-observed' THEN 'condition-ended' WHEN resolution='observed-recovery' THEN 'resolved'
+      WHEN resolution='observed-severity-change' THEN 'severity-changed' ELSE 'interrupted' END=?)
   )`;
   const args = [
     source,
@@ -160,6 +193,12 @@ export function readSourceIncidentsSnapshot(
     activation,
     now,
     from,
+    filter?.code ?? null,
+    filter?.code ?? null,
+    filter?.severity ?? null,
+    filter?.severity ?? null,
+    filter?.status ?? null,
+    filter?.status ?? null,
   ] as const;
   const rows = db
     .prepare(
@@ -208,6 +247,7 @@ export function readSourceIncidentsSnapshot(
     return null;
   return {
     source,
+    ...(filter !== undefined ? { filter } : {}),
     observedAtMs: now,
     days,
     fromMs: from,

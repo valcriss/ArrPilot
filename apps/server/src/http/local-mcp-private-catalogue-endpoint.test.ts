@@ -1019,7 +1019,10 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
         "no-native-refresh-search-or-write",
       ],
     }),
-    readSourceIncidents: async () => ({
+    readSourceIncidents: async (_auth, input) => ({
+      ...(input && typeof input === "object" && "filter" in input
+        ? { filter: input.filter }
+        : {}),
       source,
       observedAtMs,
       days: 1,
@@ -1366,6 +1369,27 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
         },
       },
     });
+    expect(
+      await call("list_source_incidents", {
+        source,
+        days: 1,
+        filter: { code: "download-queue-blocked", status: "condition-ended" },
+      }),
+    ).toMatchObject({
+      result: {
+        structuredContent: {
+          filter: { code: "download-queue-blocked", status: "condition-ended" },
+          total: 1,
+        },
+      },
+    });
+    expect(
+      await call("list_source_incidents", {
+        source,
+        days: 1,
+        filter: { severity: "critical" },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
     expect(
       await call("list_source_incidents", {
         source,

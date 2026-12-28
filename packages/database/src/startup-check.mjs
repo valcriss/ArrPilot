@@ -1451,7 +1451,7 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
-      readSourceIncidents: (actor, source, days) =>
+      readSourceIncidents: (actor, source, days, filter) =>
         scope
           .run(async () => {
             const { readSourceIncidentsUnderLease } =
@@ -1461,6 +1461,7 @@ export async function acquireStartupDatabase(databasePath) {
               actor,
               source,
               days,
+              filter,
             );
           })
           .catch(() => null),

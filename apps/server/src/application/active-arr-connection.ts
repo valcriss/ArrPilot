@@ -11,7 +11,10 @@ import {
   createPrivateSourceDiagnosticsGroup,
   privateSourceDiagnosticsGroupInput,
 } from "./private-source-diagnostics-group.js";
-import { createPrivateSourceIncidents } from "./private-source-incidents.js";
+import {
+  createPrivateSourceIncidents,
+  privateSourceIncidentFilter,
+} from "./private-source-incidents.js";
 import {
   privateMediaDiagnosticsInput,
   mediaDiagnosticsQuery,
@@ -427,6 +430,7 @@ export const activeArrInput = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("source-incidents"),
     draftId,
+    filter: privateSourceIncidentFilter.optional(),
     days: z
       .union([z.literal(1), z.literal(7), z.literal(30), z.literal(365)])
       .default(30),
@@ -1448,7 +1452,11 @@ export function createActiveArrConnections(
     if (input.action === "source-incidents") {
       const result = await sourceIncidents(
         actor,
-        { source: input.draftId, days: input.days },
+        {
+          source: input.draftId,
+          days: input.days,
+          ...(input.filter ? { filter: input.filter } : {}),
+        },
         permission,
       );
       return result
