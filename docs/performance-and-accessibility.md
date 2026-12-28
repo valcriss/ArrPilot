@@ -348,3 +348,42 @@ and identity tests cover the alternative thread name, multiple child
 processes, inaccessible identity and host/shared PID namespaces. Native
 Docker proof of individual Node HWM remains required. No runtime heap,
 CPU or memory configuration is changed.
+
+### Separate Node measurement in native CI (29 December 2026)
+
+The amended observer in [#728](https://github.com/valcriss/ArrPilot/pull/728)
+received both the individual Node and cgroup counters in all six stages
+of the isolated [AMD64](https://github.com/valcriss/ArrPilot/actions/runs/52405589282/job/162104615383)
+and [ARM64](https://github.com/valcriss/ArrPilot/actions/runs/52405589282/job/162104615807)
+Docker jobs. Rounded peaks (MiB):
+
+| Stage | AMD64 Node HWM | AMD64 cgroup peak | ARM64 Node HWM | ARM64 cgroup peak |
+| ----- | -------------: | ----------------: | -------------: | ----------------: |
+| Setup |            362 |               405 |            324 |               364 |
+| MCP   |            693 |               747 |            682 |               730 |
+| Web   |            647 |               692 |            609 |               648 |
+
+No finite memory or CPU quota was reported; all cgroup OOM kill counters
+were zero. Node alone exceeded 512 MiB at MCP and Web stages in both
+unconstrained trials. These are isolated functional fixture workloads,
+not load tests against a constrained production installation. The
+observations justify controlled resource qualification, not an immediate
+production heap setting or an assertion that the 512 MiB limit is met.
+
+### CI critical-path experiment (no change to test semantics)
+
+The complete existing OAuth fixture suite took about 749 seconds in the
+successful #726 Foundation job. Two local attempts to split the scenarios
+into concurrent processes on one machine were not reliable (25/26 and
+22/26 passed, respectively), despite isolated callback ports and strict
+scenario accounting. A targeted repeat of the first failure passed; no
+production deadline, admission rule or assertion was relaxed, and this
+intra-runner sharding experiment was not adopted.
+
+The proposed alternative moves the **unchanged full serial OAuth suite**
+to an independent runner. The existing pre/post startup commands remain
+in Foundation; the local `test:startup` command still runs all three in
+order. The explicit `ci-gate` requires success from both jobs and retains
+all previous required jobs. Both use a frozen installation and full build.
+Any speed benefit must be measured from the exact resulting CI run; it
+is not established by the local experiment.
