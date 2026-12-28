@@ -1,3 +1,4 @@
+import type { DownloadIncidentCode } from "./arr-incident-centre-types.js";
 import {
   accountSecurityCodes,
   type AccountSecurityCode,
@@ -147,6 +148,39 @@ export function recordHealthNotification(
     candidate: null,
   });
 }
+const downloadCodes: readonly DownloadIncidentCode[] = [
+  "download-queue-blocked",
+  "download-queue-failed",
+  "download-possible-stagnation",
+];
+export function recordDownloadConditionNotification(
+  db: DatabaseSync,
+  source: string,
+  activation: string,
+  episode: string,
+  code: DownloadIncidentCode,
+  transition: "opened" | "condition-ended" | "interrupted",
+  at: number,
+) {
+  if (
+    !sourcePattern.test(source) ||
+    !uuid.test(activation) ||
+    !uuid.test(episode) ||
+    !downloadCodes.includes(code)
+  )
+    return;
+  insert(db, {
+    key: "download-incident:" + episode + ":" + transition,
+    source,
+    activation,
+    category: "download",
+    code,
+    transition,
+    severity: transition === "opened" ? "warning" : "info",
+    at,
+    candidate: null,
+  });
+}
 export function recordVersionUpdateNotification(
   db: DatabaseSync,
   source: string,
@@ -254,6 +288,10 @@ function preferences(
   const fallback: NotificationMode =
     role === "administrator" ? "individual" : "none";
   const out: {
+    downloadEvents?: {
+      channel: CalendarNotificationChannel;
+      mode: NotificationMode;
+    }[];
     health: NotificationMode;
     version: NotificationMode;
     calendar: NotificationMode;
@@ -295,6 +333,28 @@ function preferences(
         mode: row.mode as NotificationMode,
       });
   }
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE name='arr_download_notification_preferences' AND type='table'",
+      )
+      .get()
+  ) {
+    out.downloadEvents = [];
+    for (const row of db
+      .prepare(
+        "SELECT channel,mode FROM arr_download_notification_preferences WHERE user_id=? AND instance_id=? ORDER BY channel",
+      )
+      .all(actor, source))
+      if (
+        ["internal", "smtp", "webhook"].includes(String(row.channel)) &&
+        modes.includes(row.mode as NotificationMode)
+      )
+        out.downloadEvents.push({
+          channel: row.channel as CalendarNotificationChannel,
+          mode: row.mode as NotificationMode,
+        });
+  }
   return out;
 }
 type Filter = { where: string; params: (string | number)[] };
@@ -305,16 +365,18 @@ function sourceFilter(
   from: number,
   now: number,
   prefs: NotificationPreferences,
-  category?: "health" | "version" | "calendar",
+  category?: "health" | "version" | "calendar" | "download",
   severity?: NotificationSeverity,
   unreadOnly = false,
   code?: CalendarNotificationCode,
 ): Filter {
+  const download = prefs.downloadEvents !== undefined;
   return {
     where: `e.instance_id=? AND e.activation_id=? AND e.observed_at_ms BETWEEN ? AND ?
     AND ((e.category='health' AND ?<>'none') OR (e.category='version' AND ?<>'none') OR
       (e.category='calendar' AND EXISTS(SELECT 1 FROM arr_calendar_notification_details cd WHERE cd.event_id=e.id)
-        AND coalesce((SELECT p.mode FROM arr_calendar_notification_preferences p WHERE p.user_id=? AND p.instance_id=e.instance_id AND p.code=e.code AND p.channel='internal'),?)<>'none'))
+        AND coalesce((SELECT p.mode FROM arr_calendar_notification_preferences p WHERE p.user_id=? AND p.instance_id=e.instance_id AND p.code=e.code AND p.channel='internal'),?)<>'none')
+      ${download ? "OR (e.category='download' AND EXISTS(SELECT 1 FROM arr_download_notification_preferences dp WHERE dp.user_id=? AND dp.instance_id=e.instance_id AND dp.channel='internal' AND dp.mode<>'none' AND e.observed_at_ms>dp.updated_at_ms))" : ""})
     AND (?='' OR e.category=?) AND (?='' OR e.severity=?) AND (?='' OR e.code=?)
     ${unreadOnly ? "AND r.read_at_ms IS NULL" : ""}`,
     params: [
@@ -327,6 +389,7 @@ function sourceFilter(
       prefs.version,
       actor,
       prefs.calendar ?? "none",
+      ...(download ? [actor] : []),
       category ?? "",
       category ?? "",
       severity ?? "",
@@ -449,7 +512,8 @@ export function readSourceNotifications(
     (q.category !== undefined &&
       q.category !== "health" &&
       q.category !== "version" &&
-      q.category !== "calendar") ||
+      q.category !== "calendar" &&
+      q.category !== "download") ||
     (q.severity !== undefined && !severities.includes(q.severity)) ||
     (q.code !== undefined && !calendarNotificationCodes.includes(q.code))
   )
@@ -682,7 +746,8 @@ export function markSourceNotificationUnderLease(
       row.observed_at_ms > now ||
       (row.category !== "health" &&
         row.category !== "version" &&
-        row.category !== "calendar") ||
+        row.category !== "calendar" &&
+        row.category !== "download") ||
       (row.category === "calendar"
         ? !db
             .prepare(
@@ -692,7 +757,14 @@ export function markSourceNotificationUnderLease(
           (prefs.calendarEvents.find(
             (p) => p.code === row.code && p.channel === "internal",
           )?.mode ?? prefs.calendar) === "none"
-        : prefs[row.category] === "none")
+        : row.category === "download"
+          ? !prefs.downloadEvents ||
+            !db
+              .prepare(
+                "SELECT 1 FROM arr_download_notification_preferences WHERE user_id=? AND instance_id=? AND channel='internal' AND mode<>'none' AND updated_at_ms<?",
+              )
+              .get(actor, source, row.observed_at_ms)
+          : prefs[row.category] === "none")
     )
       return false;
     if (
@@ -744,6 +816,38 @@ export function setSourceNotificationPreferenceUnderLease(
     db.prepare(
       "INSERT INTO arr_notification_preferences VALUES(?,?,?,?) ON CONFLICT(user_id,instance_id,category) DO UPDATE SET mode=excluded.mode",
     ).run(actor, source, category, mode);
+    return true;
+  });
+}
+/** Independent opt-in per channel; changing a mode never backfills prior events. */
+export function setDownloadNotificationPreferenceUnderLease(
+  file: string,
+  actor: string,
+  source: string,
+  channel: CalendarNotificationChannel,
+  mode: NotificationMode,
+  digest: Uint8Array,
+) {
+  if (
+    typeof actor !== "string" ||
+    !sourcePattern.test(source) ||
+    !["internal", "smtp", "webhook"].includes(channel) ||
+    !modes.includes(mode) ||
+    !(digest instanceof Uint8Array) ||
+    digest.length !== 32
+  )
+    return false;
+  return write(file, (db) => {
+    const now = Date.now();
+    if (
+      !signedInNotificationActor(db, actor, digest, now) ||
+      !visible(db, actor, source)
+    )
+      return false;
+    db.prepare(
+      `INSERT INTO arr_download_notification_preferences(user_id,instance_id,channel,mode,updated_at_ms) VALUES(?,?,?,?,?)
+      ON CONFLICT(user_id,instance_id,channel) DO UPDATE SET mode=excluded.mode,updated_at_ms=excluded.updated_at_ms WHERE mode<>excluded.mode`,
+    ).run(actor, source, channel, mode, now);
     return true;
   });
 }

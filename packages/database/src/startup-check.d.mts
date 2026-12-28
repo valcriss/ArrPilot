@@ -918,6 +918,13 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         mode: import("./local-notification-types.js").NotificationMode,
         digest: Uint8Array,
       ) => Promise<boolean>;
+      readonly setDownloadNotificationPreference: (
+        actor: string,
+        source: string,
+        channel: import("./local-calendar-notification-types.js").CalendarNotificationChannel,
+        mode: import("./local-notification-types.js").NotificationMode,
+        digest: Uint8Array,
+      ) => Promise<boolean>;
       readonly setCalendarNotificationPreference: (
         actor: string,
         source: string,

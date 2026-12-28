@@ -327,3 +327,27 @@ acknowledgement requires exact current administrative MFA and source access,
 with confirmation; MCP `list_source_incidents` is read-only. No raw titles,
 paths, native identities or actor data; closed episodes retained 366 days.
 Configurable separate notifications remain to qualify.
+
+## Notifications de conditions / Download condition notifications
+
+Une notification normalisée est créée une fois à l'ouverture et à la
+disparition **observée de la condition** (« condition-ended », sans preuve de
+succès technique), jamais à chaque échantillon ou acquittement. Les modes
+interne, SMTP et webhook sont indépendants, désactivés par défaut pour
+chaque utilisateur/source. Aucun événement antérieur ou au même instant que
+l'activation d'une préférence n'est repris ; les routes SMTP/webhook
+nécessitent en plus leur approbation existante et les contrôles d'accès
+avant envoi. Le changement de mode ou la restauration retire l'autorisation
+de diffuser les anciens événements. Les messages ne contiennent que
+catégorie/code/transition/gravité/date normalisés, aucun compte, source,
+titre, identifiant de transfert, volume ou chemin.
+
+One normalized event is created when a condition opens and when it is
+observed no longer present (“condition-ended”, not technical success),
+never each sample or acknowledgement. Internal, SMTP and webhook modes
+are independent and off by default for each user/source. No event at or
+before preference activation is backfilled; SMTP/webhook still require
+their approved route and delivery permission checks. Mode change/restore
+prevents delivery of previous events. Payload contains normalized category,
+code, transition, severity and timestamp only, no account, source, title,
+transfer ID, size or path.

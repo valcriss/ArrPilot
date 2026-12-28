@@ -410,6 +410,21 @@ export function resetRestoredAccess(file, now = Date.now) {
     if (
       db
         .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_download_notification_preferences' AND type='table'",
+        )
+        .get()
+    ) {
+      const at = now();
+      if (!Number.isSafeInteger(at) || at < 1)
+        throw Error("RECOVERY_DOWNLOAD_NOTIFICATION_CLOCK_INVALID");
+      db.prepare(
+        "UPDATE arr_download_notification_preferences SET mode='none',updated_at_ms=? WHERE channel IN ('smtp','webhook') AND mode<>'none'",
+      ).run(at);
+    }
+
+    if (
+      db
+        .prepare(
           "SELECT 1 FROM sqlite_schema WHERE name='arr_download_stagnation' AND type='table'",
         )
         .get()
@@ -535,6 +550,18 @@ export function previewRestoreImpact(file, archive, format, installationKey) {
               notificationDeliveriesQuarantined: count(
                 "arr_notification_deliveries",
                 "WHERE state IN ('pending','reserved','dispatching')",
+              ),
+            }
+          : {}),
+        ...(db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_download_notification_preferences' AND type='table'",
+          )
+          .get()
+          ? {
+              downloadExternalPreferencesDisabled: count(
+                "arr_download_notification_preferences",
+                "WHERE channel IN ('smtp','webhook') AND mode<>'none'",
               ),
             }
           : {}),

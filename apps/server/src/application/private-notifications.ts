@@ -15,6 +15,15 @@ export const notificationPreferences = z.strictObject({
   health: notificationMode,
   version: notificationMode,
   calendar: notificationMode.optional(),
+  downloadEvents: z
+    .array(
+      z.strictObject({
+        channel: z.enum(["internal", "smtp", "webhook"]),
+        mode: notificationMode,
+      }),
+    )
+    .max(3)
+    .optional(),
   calendarEvents: z
     .array(
       z.strictObject({
@@ -66,7 +75,7 @@ const calendarDetail = z
 export const notificationEvent = z.strictObject({
   id: z.uuidv4(),
   source: source.nullable(),
-  category: z.enum(["health", "version", "system", "calendar"]),
+  category: z.enum(["health", "version", "system", "calendar", "download"]),
   code: z.enum([
     "source-incident",
     "native-health-warning",
@@ -74,6 +83,9 @@ export const notificationEvent = z.strictObject({
     "storage-warning",
     "storage-critical",
     "latency-warning",
+    "download-queue-blocked",
+    "download-queue-failed",
+    "download-possible-stagnation",
     "version-update",
     "backup-failed",
     "backup-overdue",
@@ -82,7 +94,13 @@ export const notificationEvent = z.strictObject({
     "web-totp-throttled",
     ...calendarNotificationCodes,
   ]),
-  transition: z.enum(["opened", "closed", "interrupted", "available"]),
+  transition: z.enum([
+    "opened",
+    "closed",
+    "interrupted",
+    "available",
+    "condition-ended",
+  ]),
   severity: z.enum(["info", "warning", "critical"]),
   observedAtMs: time,
   candidateVersion: z
@@ -151,6 +169,21 @@ export const notificationQuery = z.strictObject({
 export const notificationSource = z.strictObject({ source });
 function matchesCalendarEvent(i: z.infer<typeof notificationEvent>) {
   const d = i.calendarDetail;
+  if (
+    i.category === "download" ||
+    i.code.startsWith("download-") ||
+    i.transition === "condition-ended"
+  )
+    return (
+      i.category === "download" &&
+      i.code.startsWith("download-") &&
+      i.source !== null &&
+      !d &&
+      i.candidateVersion === null &&
+      ["opened", "condition-ended", "interrupted"].includes(i.transition) &&
+      i.severity === (i.transition === "opened" ? "warning" : "info")
+    );
+
   if (i.code === "web-password-throttled" || i.code === "web-totp-throttled")
     return (
       i.category === "system" &&

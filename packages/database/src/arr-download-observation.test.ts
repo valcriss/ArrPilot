@@ -13,7 +13,7 @@ import {
 } from "./arr-download-observation.js";
 const at = 1800000000000,
   m = 60000;
-function fixture() {
+function fixture(beforeDownloadNotifications = false) {
   const dir = mkdtempSync(join(tmpdir(), "arrpilot-health-vt-"));
   const file = join(dir, "test.db"),
     db = new DatabaseSync(file, { allowExtension: false });
@@ -22,6 +22,11 @@ function fixture() {
   for (const name of readdirSync(root, { withFileTypes: true })
     .filter((x) => x.isDirectory())
     .map((x) => x.name)
+    .filter(
+      (name) =>
+        !beforeDownloadNotifications ||
+        name < "20261228100000_arr_download_notifications",
+    )
     .sort())
     db.exec(readFileSync(new URL(name + "/migration.sql", root), "utf8"));
   let now = at;
@@ -752,6 +757,268 @@ test("stagnation reset, gap and lost candidates do not close a source episode; a
     ).toBe("recorded");
     expect(
       f.db.prepare("SELECT count(*) AS n FROM arr_download_incidents").get()?.n,
+    ).toBe(0);
+  } finally {
+    f.close();
+  }
+});
+
+test("download condition notifications are opt-in independently per channel, deduplicated and never backfilled", async () => {
+  const {
+    setDownloadNotificationPreferenceUnderLease: set,
+    readSourceNotifications,
+    markSourceNotificationUnderLease: mark,
+  } = await import("./local-notifications.js");
+  const {
+    approveNotificationRouteUnderLease: approve,
+    enqueueNotificationDeliveriesUnderLease: enqueue,
+    claimNotificationDeliveryUnderLease: claim,
+    admitNotificationDeliveryUnderLease: admit,
+  } = await import("./local-notification-delivery.js");
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!,
+      token = Buffer.alloc(32, 7);
+    f.db
+      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .run(
+        randomUUID(),
+        "admin",
+        token,
+        f.now() - 1000,
+        f.now() - 100,
+        f.now() + 30 * m,
+      );
+    const route = {
+      id: randomUUID(),
+      digest: "a".repeat(64),
+      actorId: "admin",
+      source: f.source,
+      channel: "webhook" as const,
+      mode: "individual" as const,
+      recipientDigest: null,
+      timeZone: "UTC",
+      hour: 9,
+    };
+    expect(approve(f.file, "admin", token, route)).toBe(true);
+    const zero = {
+      total: 0,
+      rows: 0,
+      waiting: 0,
+      downloading: 0,
+      paused: 0,
+      importing: 0,
+      blocked: 0,
+      failed: 0,
+      other: 0,
+      sizeKnown: 0,
+      sizeBytes: null,
+      remainingKnown: 0,
+      remainingBytes: null,
+    };
+    const blocked = { ...zero, total: 1, rows: 1, blocked: 1 };
+    const sample = (queue: unknown) =>
+      record(f.file, b, { observedAtMs: f.now(), queue, history: page });
+    const inbox = () =>
+      readSourceNotifications(f.db, "admin", {
+        source: f.source,
+        days: 1,
+        page: 1,
+        unreadOnly: false,
+        category: "download",
+      });
+    expect(sample(blocked)).toBe("recorded");
+    expect(inbox()?.items).toEqual([]);
+    expect(enqueue(f.file, [route])).toBe(0);
+    expect(
+      set(
+        f.file,
+        "admin",
+        f.source,
+        "internal",
+        "individual",
+        Buffer.alloc(32, 8),
+      ),
+    ).toBe(false);
+    expect(
+      set(f.file, "admin", f.source, "internal", "individual", token),
+    ).toBe(true);
+    expect(inbox()?.items).toEqual([]); // same-clock old event is not backfilled
+    f.advance(m);
+    expect(sample(blocked)).toBe("recorded");
+    expect(inbox()?.items).toEqual([]);
+    f.advance(m);
+    expect(sample(zero)).toBe("recorded");
+    expect(inbox()?.items).toEqual([
+      expect.objectContaining({
+        category: "download",
+        code: "download-queue-blocked",
+        transition: "condition-ended",
+        severity: "info",
+      }),
+    ]);
+    expect(enqueue(f.file, [route])).toBe(0);
+    expect(set(f.file, "admin", f.source, "webhook", "individual", token)).toBe(
+      true,
+    );
+    expect(enqueue(f.file, [route])).toBe(0);
+    f.advance(m);
+    expect(sample(blocked)).toBe("recorded");
+    expect(enqueue(f.file, [route])).toBe(1);
+    expect(enqueue(f.file, [route])).toBe(0);
+    expect(inbox()?.items).toHaveLength(2);
+    expect(mark(f.file, "admin", f.source, inbox()!.items[0]!.id, token)).toBe(
+      true,
+    );
+    const token2 = Buffer.alloc(32, 1),
+      c = claim(f.file, [route], token2)!;
+    const payload = admit(f.file, route, c.id, token2)!;
+    expect(payload).toMatchObject({
+      items: [
+        {
+          category: "download",
+          code: "download-queue-blocked",
+          transition: "opened",
+          severity: "warning",
+        },
+      ],
+    });
+    expect(JSON.stringify(payload)).not.toMatch(
+      /lastObservedCount|admin@fixture|actorId|instance_id/,
+    );
+    expect(set(f.file, "admin", f.source, "webhook", "none", token)).toBe(true);
+    expect(set(f.file, "admin", f.source, "internal", "none", token)).toBe(
+      true,
+    );
+    expect(inbox()?.items).toEqual([]);
+    f.advance(m);
+    expect(sample(zero)).toBe("recorded");
+    expect(enqueue(f.file, [route])).toBe(0);
+    // Stored normalized events only: two openings and two observed condition endings.
+    expect(
+      f.db
+        .prepare(
+          "SELECT transition,count(*) AS n FROM arr_notification_events WHERE category='download' GROUP BY transition ORDER BY transition",
+        )
+        .all(),
+    ).toEqual([
+      { transition: "condition-ended", n: 2 },
+      { transition: "opened", n: 2 },
+    ]);
+  } finally {
+    f.close();
+  }
+});
+
+test("download notification migration preserves calendar event, read and delivery links", () => {
+  const f = fixture(true);
+  try {
+    const event = randomUUID(),
+      route = randomUUID(),
+      delivery = randomUUID(),
+      t = f.now();
+    f.db
+      .prepare(
+        "INSERT INTO arr_notification_events VALUES(?,?,?,?,?,?,?,?,?,?)",
+      )
+      .run(
+        event,
+        "fixture-calendar",
+        f.source,
+        f.activation,
+        "calendar",
+        "movie-file-available",
+        "available",
+        "info",
+        t,
+        null,
+      );
+    f.db
+      .prepare(
+        "INSERT INTO arr_calendar_notification_details VALUES(?,?,?,?,?,?,?,?,?,?)",
+      )
+      .run(
+        event,
+        "movie",
+        8,
+        null,
+        null,
+        null,
+        "Fictional movie",
+        null,
+        null,
+        null,
+      );
+    f.db
+      .prepare("INSERT INTO arr_notification_reads VALUES(?,?,?)")
+      .run("admin", event, t);
+    f.db
+      .prepare(
+        "INSERT INTO arr_notification_delivery_routes VALUES(?,?,?,?,?,?,?,?,?,?)",
+      )
+      .run(
+        route,
+        "a".repeat(64),
+        "admin",
+        f.source,
+        f.activation,
+        "smtp",
+        "individual",
+        "admin",
+        t,
+        1,
+      );
+    f.db
+      .prepare(
+        "INSERT INTO arr_notification_deliveries VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      )
+      .run(
+        delivery,
+        route,
+        "a".repeat(64),
+        "admin",
+        f.activation,
+        "event:" + event,
+        1,
+        0,
+        "accepted",
+        1,
+        t,
+        t,
+        t,
+        null,
+        "transport-accepted",
+      );
+    f.db
+      .prepare("INSERT INTO arr_notification_delivery_items VALUES(?,?)")
+      .run(delivery, event);
+    const names = [
+      "arr_notification_events",
+      "arr_notification_reads",
+      "arr_calendar_notification_details",
+      "arr_notification_delivery_items",
+      "arr_notification_deliveries",
+    ];
+    const before = names.map((n) => f.db.prepare("SELECT * FROM " + n).all());
+    f.db.exec(
+      readFileSync(
+        new URL(
+          "../prisma/migrations/20261228100000_arr_download_notifications/migration.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    expect(names.map((n) => f.db.prepare("SELECT * FROM " + n).all())).toEqual(
+      before,
+    );
+    expect(f.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    expect(
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM arr_download_notification_preferences",
+        )
+        .get()?.n,
     ).toBe(0);
   } finally {
     f.close();

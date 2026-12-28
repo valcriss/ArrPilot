@@ -566,6 +566,26 @@ export function assertDatabaseSchema(databasePath) {
       "DATABASE_SCHEMA_LAYOUT",
     );
     requireSchema(
+      table.get("arr_download_notification_preferences"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT user_id,instance_id,channel,mode,updated_at_ms FROM arr_download_notification_preferences LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM pragma_table_info('arr_download_notification_preferences') WHERE pk>0",
+        )
+        .get()?.n === 3 &&
+        db
+          .prepare(
+            `SELECT count(*) AS n FROM pragma_foreign_key_list('arr_download_notification_preferences') WHERE "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT' AND (("from"='user_id' AND "table"='user_accounts') OR ("from"='instance_id' AND "table"='arr_instances'))`,
+          )
+          .get()?.n === 2,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
       table.get("arr_mcp_daily_statistics"),
       "DATABASE_SCHEMA_LAYOUT",
     );

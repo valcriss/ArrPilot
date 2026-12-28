@@ -28,6 +28,7 @@ model Role {
 model UserAccount {
   incidentAcknowledgements ArrHealthAlertAcknowledgement[]
   downloadIncidentAcknowledgements ArrDownloadIncident[]
+  downloadNotificationPreferences ArrDownloadNotificationPreference[]
   accountSecurityNotifications ArrAccountSecurityNotification[]
   notificationDeliveryRoutes ArrNotificationDeliveryRoute[] @relation("NotificationDeliveryRecipient")
   notificationDeliveryApprovals ArrNotificationDeliveryRoute[] @relation("NotificationDeliveryApprover")
@@ -142,6 +143,7 @@ model ArrInstance {
   healthObservations ArrHealthObservation[]
   downloadObservations ArrDownloadObservation[]
   downloadIncidents ArrDownloadIncident[]
+  downloadNotificationPreferences ArrDownloadNotificationPreference[]
   downloadStagnation ArrDownloadStagnation?
   healthTrackers ArrHealthTracker[]
   healthIncidents ArrHealthIncident[]
@@ -1256,6 +1258,17 @@ model ArrMonitoringAutomationRevision {
   @@map("arr_monitoring_automation_revisions")
 }
 
+model ArrDownloadNotificationPreference {
+  userId String @map("user_id")
+  instanceId String @map("instance_id")
+  channel String
+  mode String
+  updatedAtMs BigInt @map("updated_at_ms")
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([userId,instanceId,channel])
+  @@map("arr_download_notification_preferences")
+}
 model ArrDownloadIncident {
   id String @id
   instanceId String @map("instance_id")

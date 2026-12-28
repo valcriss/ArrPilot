@@ -1335,6 +1335,27 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => false),
+      setDownloadNotificationPreference: (
+        actor,
+        source,
+        channel,
+        mode,
+        digest,
+      ) =>
+        scope
+          .run(async () => {
+            const { setDownloadNotificationPreferenceUnderLease } =
+              await import("./local-notifications.js");
+            return setDownloadNotificationPreferenceUnderLease(
+              lease.database,
+              actor,
+              source,
+              channel,
+              mode,
+              digest,
+            );
+          })
+          .catch(() => false),
       setCalendarNotificationPreference: (
         actor,
         source,

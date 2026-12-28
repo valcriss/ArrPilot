@@ -505,6 +505,7 @@ node --input-type=module -e '
       healthAlertsQuarantined: 0,
       notificationRoutesDisabled: 0,
       notificationDeliveriesQuarantined: 0,
+      downloadExternalPreferencesDisabled: 0,
       calendarExternalPreferencesDisabled: 0,
       calendarClaimsQuarantined: 0,
       commandsQuarantined: 0,
