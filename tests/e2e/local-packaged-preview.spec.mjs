@@ -7370,7 +7370,9 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     );
     const lists = page.getByRole("region", { name: "Listes personnelles" });
     await lists.getByRole("button", { name: "Lire mes listes" }).click();
-    await expect(lists.getByRole("status")).toHaveText("0 listes accessibles");
+    await expect(lists.getByRole("status").first()).toHaveText(
+      "0 listes accessibles",
+    );
     await lists.getByLabel("Nom de la liste").fill("Ma liste");
     page.once("dialog", (dialog) => dialog.accept());
     await lists.getByRole("button", { name: "Créer la liste" }).click();
@@ -7400,7 +7402,10 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await expect(lists.getByText("1. Film test · TMDB 123")).toBeVisible();
     page.once("dialog", (dialog) => dialog.accept());
     await lists.getByRole("button", { name: "Supprimer cette liste" }).click();
-    await expect(lists.getByRole("status")).toHaveText("0 listes accessibles");
+    await expect(lists.getByRole("status").first()).toHaveText(
+      "0 listes accessibles",
+    );
+    await expect(lists.getByText("1. Film test · TMDB 123")).toHaveCount(0);
     expect(listActions).toEqual([
       "list",
       "create",
