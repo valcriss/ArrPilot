@@ -1,4 +1,12 @@
 import {
+  createPrivateLibraryQualityGoals,
+  qualityGoalCreateInput,
+  qualityGoalListInput,
+  qualityGoalReadInput,
+  qualityGoalRefreshInput,
+  qualityGoalManageInput,
+} from "./private-library-quality-goals.js";
+import {
   createPrivateLibrarySearch,
   privateLibrarySearchInput,
 } from "./private-library-search.js";
@@ -468,6 +476,95 @@ export function createLocalMcpLibraryLists(
       return authorize(auth, q.data.source, signal, (actor, permission) =>
         lists.save(actor, q.data, permission, undefined, guard),
       );
+    },
+  };
+}
+export function createLocalMcpLibraryQualityGoals(
+  options: Parameters<typeof createPrivateLibraryQualityGoals>[0],
+  oauth: FixtureReadOptions["oauth"],
+  approvals: ReturnType<typeof createLocalMcpPrivateConsent>,
+) {
+  const authorize = withPrivateGroupConsent(oauth),
+    goals = createPrivateLibraryQualityGoals(options);
+  function readGuard(auth: AuthInfo, sources: string[], signal: AbortSignal) {
+    const guards = new Map(
+      sources.map((source) => [
+        source,
+        approvals.qualityGoalReadAuthorization(auth, source, signal),
+      ]),
+    );
+    return [...guards.values()].every((g) => g !== null)
+      ? {
+          authorizeRead: (actor: string, source: string, revision: string) =>
+            guards.get(source)?.(actor, source, revision) === true,
+        }
+      : null;
+  }
+  function writeGuard(auth: AuthInfo, sources: string[], signal: AbortSignal) {
+    const guards = new Map(
+      sources.map((source) => [
+        source,
+        approvals.writeAuthorization(auth, source, signal),
+      ]),
+    );
+    return [...guards.values()].every((g) => g !== null)
+      ? {
+          authorize: (actor: string, source: string, revision: string) =>
+            guards.get(source)?.(actor, source, revision) ?? null,
+        }
+      : null;
+  }
+  return {
+    create(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = qualityGoalCreateInput.safeParse(input);
+      if (!q.success) return Promise.resolve(null);
+      const sources = [...new Set(q.data.targets.map((t) => t.source))],
+        guard = writeGuard(auth, sources, signal);
+      return guard
+        ? authorize(auth, sources, signal, (actor, p) =>
+            goals.create(actor, q.data, p, guard),
+          )
+        : Promise.resolve(null);
+    },
+    list(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = qualityGoalListInput.safeParse(input);
+      if (!q.success) return Promise.resolve(null);
+      const guard = readGuard(auth, q.data.sources, signal);
+      return guard
+        ? authorize(auth, q.data.sources, signal, (actor, p) =>
+            goals.list(actor, q.data, p, guard),
+          )
+        : Promise.resolve(null);
+    },
+    read(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = qualityGoalReadInput.safeParse(input);
+      if (!q.success) return Promise.resolve(null);
+      const guard = readGuard(auth, q.data.sources, signal);
+      return guard
+        ? authorize(auth, q.data.sources, signal, (actor, p) =>
+            goals.read(actor, q.data, p, guard),
+          )
+        : Promise.resolve(null);
+    },
+    refresh(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = qualityGoalRefreshInput.safeParse(input);
+      if (!q.success) return Promise.resolve(null);
+      const guard = writeGuard(auth, q.data.sources, signal);
+      return guard
+        ? authorize(auth, q.data.sources, signal, (actor, p) =>
+            goals.refresh(actor, q.data, p, guard),
+          )
+        : Promise.resolve(null);
+    },
+    manage(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = qualityGoalManageInput.safeParse(input);
+      if (!q.success) return Promise.resolve(null);
+      const guard = writeGuard(auth, q.data.sources, signal);
+      return guard
+        ? authorize(auth, q.data.sources, signal, (actor, p) =>
+            goals.manage(actor, q.data, p, guard),
+          )
+        : Promise.resolve(null);
     },
   };
 }

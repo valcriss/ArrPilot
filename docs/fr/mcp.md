@@ -21,3 +21,7 @@ Ces demandes sont à essayer sur une fixture contrôlée ; elles ne constituent 
 Si une recherche interactive de releases est disponible, laissez-la consultative ; la sélection est une opération distincte explicitement autorisée. Ne contournez jamais les droits de source.
 
 [Recette et limites](/fr/acceptance).
+
+## Objectifs personnels de qualité
+
+`get_quality_goals` et `get_quality_goal` exigent `library:read` et `preferences:read`. Fournissez les sources sélectionnées et l'identifiant local pour le détail ; chaque source du but doit être autorisée. `create_quality_goal`, `evaluate_quality_goal` et `manage_quality_goal` exigent en plus `preferences:write`, une confirmation explicite, et la version courante pour les changements d'un objectif existant. L'évaluation est uniquement consultative côté Arr et enregistre localement des compteurs bornés. Aucun accès aux profils en écriture, aucun effet de téléchargement. Les révisions internes du profil et de la source ne sont jamais retournées. En cas de réponse ambiguë, relisez avant de réessayer.

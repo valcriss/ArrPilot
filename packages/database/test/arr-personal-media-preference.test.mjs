@@ -130,6 +130,12 @@ async function fixture(t) {
     tasteOAuth: (actor, q, guard) =>
       lease.runLibraryTastePreference(actor, "save", q, undefined, guard),
 
+    createGoal: (actor, q, auth = { sessionDigest: digests.get(actor) }) =>
+      lease.createLibraryQualityGoal(actor, q, auth),
+    loadGoal: (actor, id, auth = { sessionDigest: digests.get(actor) }) =>
+      lease.loadLibraryQualityGoal(actor, id, auth),
+    recordGoal: (actor, id, q, auth = { sessionDigest: digests.get(actor) }) =>
+      lease.recordLibraryQualityGoalProgress(actor, id, q, auth),
     async restart() {
       await lease.release();
       lease = await acquireStartupDatabase(file);
@@ -1002,5 +1008,81 @@ test("dashboard layout persists across startup lease restart and isolates accoun
   assert.deepEqual(
     await f.dashboard("member", "read", {}, f.digests.get("admin")),
     { state: "not-visible" },
+  );
+});
+
+test("quality goal through the startup lease persists exact selected source state and refuses revoked scope after restart", async (t) => {
+  const f = await fixture(t);
+  const q = {
+    criterion: "configured-quality-cutoff",
+    dueOn: "2027-01-31",
+    preparedAtMs: Date.now(),
+    targets: [
+      {
+        source,
+        activationId: f.activation,
+        sourceRevision: f.scope,
+        target,
+        profileRevision: "a".repeat(64),
+      },
+      {
+        source: other,
+        activationId: f.otherActivation,
+        sourceRevision: f.otherScope,
+        target: { kind: "film", movieId: 9, tmdbId: 402 },
+        profileRevision: "b".repeat(64),
+      },
+    ],
+  };
+  const created = await f.createGoal("member", q);
+  assert.equal(created.state, "created");
+  const id = created.goalId;
+  assert.deepEqual(await f.loadGoal("admin", id), { state: "not-visible" });
+  const loaded = await f.loadGoal("member", id);
+  assert.equal(loaded.state, "loaded");
+  assert.equal(loaded.definition.version, 1);
+  assert.deepEqual(loaded.definition.targets, q.targets);
+  const input = {
+    definitionVersion: 1,
+    evaluatedAtMs: Date.now(),
+    total: 2,
+    met: 1,
+    notMet: 0,
+    unknown: 1,
+    profileChanged: 0,
+  };
+  assert.deepEqual(await f.recordGoal("member", id, input), {
+    state: "recorded",
+    progress: input,
+  });
+  await f.restart();
+  const after = await f.loadGoal("member", id);
+  assert.equal(after.state, "loaded");
+  assert.deepEqual(after.definition.progress, input);
+  assert.deepEqual(await f.recordGoal("member", id, input), {
+    state: "conflict",
+  });
+  f.db
+    .prepare(
+      "DELETE FROM arr_instance_grants WHERE user_id='member' AND instance_id=?",
+    )
+    .run(other);
+  assert.deepEqual(await f.loadGoal("member", id), { state: "not-visible" });
+  assert.deepEqual(await f.recordGoal("member", id, input), {
+    state: "not-visible",
+  });
+  assert.equal(
+    f.db.prepare("SELECT count(*) AS n FROM library_quality_goals").get().n,
+    1,
+  );
+  assert.equal(
+    f.db
+      .prepare("SELECT count(*) AS n FROM library_quality_goal_progress")
+      .get().n,
+    1,
+  );
+  assert.equal(
+    f.db.prepare("SELECT count(*) AS n FROM arr_instance_connections").get().n,
+    2,
   );
 });

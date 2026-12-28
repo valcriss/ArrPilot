@@ -544,6 +544,50 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         input: unknown,
         sessionDigest: Uint8Array,
       ) => Promise<import("./dashboard-layout-types.js").DashboardLayoutResult>;
+      /** Internal goal persistence. Definition includes binding revisions; never expose it directly. */
+      readonly listOwnedLibraryQualityGoalHeaders: (
+        actor: unknown,
+        input: unknown,
+        authorization: { sessionDigest: Uint8Array },
+      ) => Promise<
+        import("./library-quality-goals-types.js").LibraryQualityGoalHeadersResult
+      >;
+      readonly listLibraryQualityGoals: (
+        actor: unknown,
+        input: unknown,
+        authorization: import("./library-quality-goals-types.js").LibraryQualityGoalReadAuthorization,
+      ) => Promise<
+        import("./library-quality-goals-types.js").LibraryQualityGoalListedResult
+      >;
+      readonly manageLibraryQualityGoal: (
+        actor: unknown,
+        input: unknown,
+        authorization: import("./library-quality-goals-types.js").LibraryQualityGoalAuthorization,
+      ) => Promise<
+        import("./library-quality-goals-types.js").LibraryQualityGoalManagedResult
+      >;
+      readonly createLibraryQualityGoal: (
+        actor: unknown,
+        input: unknown,
+        authorization: import("./library-quality-goals-types.js").LibraryQualityGoalAuthorization,
+      ) => Promise<
+        import("./library-quality-goals-types.js").LibraryQualityGoalCreatedResult
+      >;
+      readonly loadLibraryQualityGoal: (
+        actor: unknown,
+        id: unknown,
+        authorization: import("./library-quality-goals-types.js").LibraryQualityGoalReadAuthorization,
+      ) => Promise<
+        import("./library-quality-goals-types.js").LibraryQualityGoalLoadedResult
+      >;
+      readonly recordLibraryQualityGoalProgress: (
+        actor: unknown,
+        id: unknown,
+        input: unknown,
+        authorization: import("./library-quality-goals-types.js").LibraryQualityGoalAuthorization,
+      ) => Promise<
+        import("./library-quality-goals-types.js").LibraryQualityGoalRecordedResult
+      >;
       readonly runLibraryWatchStatus: (
         actor: unknown,
         action: import("./library-watch-status-types.js").LibraryWatchAction,

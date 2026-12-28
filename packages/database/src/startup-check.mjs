@@ -297,6 +297,85 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => ({ state: "unavailable" })),
+      listOwnedLibraryQualityGoalHeaders: (actor, input, authorization) =>
+        scope
+          .run(async () => {
+            const { listOwnedLibraryQualityGoalHeadersUnderLease } =
+              await import("./library-quality-goals.js");
+            return listOwnedLibraryQualityGoalHeadersUnderLease(
+              lease.database,
+              actor,
+              input,
+              authorization,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
+      listLibraryQualityGoals: (actor, input, authorization) =>
+        scope
+          .run(async () => {
+            const { listLibraryQualityGoalsUnderLease } =
+              await import("./library-quality-goals.js");
+            return listLibraryQualityGoalsUnderLease(
+              lease.database,
+              actor,
+              input,
+              authorization,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
+      manageLibraryQualityGoal: (actor, input, authorization) =>
+        scope
+          .run(async () => {
+            const { manageLibraryQualityGoalUnderLease } =
+              await import("./library-quality-goals.js");
+            return manageLibraryQualityGoalUnderLease(
+              lease.database,
+              actor,
+              input,
+              authorization,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
+      createLibraryQualityGoal: (actor, input, authorization) =>
+        scope
+          .run(async () => {
+            const { createLibraryQualityGoalUnderLease } =
+              await import("./library-quality-goals.js");
+            return createLibraryQualityGoalUnderLease(
+              lease.database,
+              actor,
+              input,
+              authorization,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
+      loadLibraryQualityGoal: (actor, id, authorization) =>
+        scope
+          .run(async () => {
+            const { loadLibraryQualityGoalUnderLease } =
+              await import("./library-quality-goals.js");
+            return loadLibraryQualityGoalUnderLease(
+              lease.database,
+              actor,
+              id,
+              authorization,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
+      recordLibraryQualityGoalProgress: (actor, id, input, authorization) =>
+        scope
+          .run(async () => {
+            const { recordLibraryQualityGoalProgressUnderLease } =
+              await import("./library-quality-goals.js");
+            return recordLibraryQualityGoalProgressUnderLease(
+              lease.database,
+              actor,
+              id,
+              input,
+              authorization,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
       runLibraryWatchStatus: (
         actor,
         action,

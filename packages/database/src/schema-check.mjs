@@ -1511,6 +1511,20 @@ export function assertDatabaseSchema(databasePath) {
     );
     for (const [name, columns, pk, index, fks] of [
       [
+        "library_quality_goals",
+        "id,creator_id,criterion,due_on,status,version,created_at_ms,updated_at_ms",
+        ["id"],
+        "library_quality_goals_creator_idx",
+        [["creator_id", "user_accounts"]],
+      ],
+      [
+        "library_quality_goal_targets",
+        "goal_id,ordinal,source_id,activation_id,source_revision,kind,native_id,tmdb_id,series_id,season_number,episode_number,profile_revision",
+        ["goal_id", "ordinal"],
+        "library_quality_goal_targets_identity_idx",
+        [["goal_id", "library_quality_goals"]],
+      ],
+      [
         "library_watch_status",
         "user_id,kind,canonical_id,season_number,episode_number,status,version,updated_at_ms",
         ["user_id", "kind", "canonical_id", "season_number", "episode_number"],
@@ -1577,6 +1591,43 @@ export function assertDatabaseSchema(databasePath) {
           "SELECT 1 FROM sqlite_schema WHERE name='library_personal_lists_builtin_idx' AND type='index' AND sql LIKE '%WHERE %kind% IN%'",
         )
         .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    const qualityGoalTargetIndex = db
+      .prepare(
+        "SELECT name, \"unique\" AS is_unique FROM pragma_index_list('library_quality_goal_targets') WHERE name='library_quality_goal_targets_identity_idx'",
+      )
+      .get();
+    const qualityGoalTargetColumns = db
+      .prepare(
+        "SELECT name FROM pragma_index_info('library_quality_goal_targets_identity_idx') ORDER BY seqno",
+      )
+      .all()
+      .map((row) => row.name);
+    requireSchema(
+      qualityGoalTargetIndex?.is_unique === 1 &&
+        JSON.stringify(qualityGoalTargetColumns) ===
+          JSON.stringify(["goal_id", "source_id", "kind", "native_id"]),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      table.get("library_quality_goal_progress"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT goal_id,definition_version,evaluated_at_ms,total,met,not_met,unknown,profile_changed FROM library_quality_goal_progress LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM pragma_table_info('library_quality_goal_progress') WHERE name='goal_id' AND pk=1",
+        )
+        .get()?.n === 1 &&
+        db
+          .prepare(
+            `SELECT count(*) AS n FROM pragma_foreign_key_list('library_quality_goal_progress') WHERE "from"='goal_id' AND "table"='library_quality_goals' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+          )
+          .get()?.n === 1,
       "DATABASE_SCHEMA_LAYOUT",
     );
     requireSchema(
