@@ -16,6 +16,15 @@ export const historyCountKeys = [
 type QueueCounts = Record<(typeof queueCountKeys)[number], number>;
 type HistoryCounts = Record<(typeof historyCountKeys)[number], number>;
 type Page = { total: number; rows: number };
+export type DownloadStagnationSummary = Readonly<{
+  thresholdMinutes: number;
+  eligible: number;
+  possible: number;
+}>;
+export type DownloadStagnationInput = Readonly<{
+  thresholdMinutes: number;
+  candidates: readonly { key: string; size: number; remaining: number }[];
+}>;
 export type DownloadQueueSnapshot = Readonly<
   Page &
     QueueCounts & {
@@ -23,6 +32,7 @@ export type DownloadQueueSnapshot = Readonly<
       sizeBytes: number | null;
       remainingKnown: number;
       remainingBytes: number | null;
+      stagnation?: DownloadStagnationSummary | undefined;
     }
 >;
 export type DownloadHistorySnapshot = Readonly<

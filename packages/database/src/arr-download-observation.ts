@@ -16,6 +16,11 @@ const activationPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const minute = 60000,
   day = 86400000;
 import {
+  advanceStagnation,
+  validStagnationInput,
+  validStagnationSummary,
+} from "./arr-download-stagnation.js";
+import {
   queueCountKeys,
   historyCountKeys,
   type DownloadQueueSnapshot,
@@ -72,11 +77,17 @@ export function validDownloadQueueSnapshot(
       "sizeBytes",
       "remainingKnown",
       "remainingBytes",
+      ...(v && typeof v === "object" && Object.hasOwn(v, "stagnation")
+        ? ["stagnation"]
+        : []),
     ]) &&
     page(v) &&
     counts(v, queueCountKeys) &&
     bytes(v.sizeKnown, v.sizeBytes, v.rows) &&
-    bytes(v.remainingKnown, v.remainingBytes, v.rows)
+    bytes(v.remainingKnown, v.remainingBytes, v.rows) &&
+    (v.stagnation === undefined ||
+      (v.rows === v.total &&
+        validStagnationSummary(v.stagnation, Number(v.downloading))))
   );
 }
 export function validDownloadHistorySnapshot(
@@ -104,6 +115,7 @@ export function recordDownloadObservationUnderLease(
   file: string,
   b: HealthCollectorBinding,
   sample: unknown,
+  tracking?: unknown,
 ): HealthRecordResult {
   const now = Date.now();
   if (
@@ -112,6 +124,12 @@ export function recordDownloadObservationUnderLease(
     !activationPattern.test(b.activationId) ||
     typeof b.actorId !== "string" ||
     !validSample(sample) ||
+    sample.queue?.stagnation !== undefined ||
+    (tracking !== undefined &&
+      (!validStagnationInput(tracking) ||
+        sample.queue === null ||
+        sample.queue.rows !== sample.queue.total ||
+        tracking.candidates.length > sample.queue.downloading)) ||
     !integer(now, 8640000000000000) ||
     sample.observedAtMs > now ||
     sample.observedAtMs < now - 10000
@@ -123,6 +141,22 @@ export function recordDownloadObservationUnderLease(
       maintenance =
         activeMaintenance(db, b.sourceId, at) ||
         activeMaintenance(db, b.sourceId, now);
+    // Do not advance private continuity on a duplicate or backwards sample.
+    const prior = db
+      .prepare(
+        "SELECT observed_at_ms FROM arr_download_observations WHERE instance_id=? AND activation_id=? ORDER BY slot DESC LIMIT 1",
+      )
+      .get(b.sourceId, b.activationId);
+    if (
+      prior &&
+      Number(prior.observed_at_ms) >= Math.floor(at / minute) * minute
+    ) {
+      if (maintenance || Number(prior.observed_at_ms) > at)
+        db.prepare(
+          "DELETE FROM arr_download_stagnation WHERE instance_id=?",
+        ).run(b.sourceId);
+      return "duplicate";
+    }
     const queue = maintenance ? null : sample.queue,
       history = maintenance ? null : sample.history;
     const state = maintenance
@@ -130,6 +164,13 @@ export function recordDownloadObservationUnderLease(
       : queue !== null || history !== null
         ? "observed"
         : "unavailable";
+    const stagnation = advanceStagnation(
+      db,
+      b.sourceId,
+      b.activationId,
+      at,
+      maintenance || queue === null ? undefined : tracking,
+    );
     const n = db
       .prepare(
         "INSERT OR IGNORE INTO arr_download_observations(instance_id,activation_id,observed_at_ms,slot,state,queue_json,history_json) VALUES(?,?,?,?,?,?,?)",
@@ -156,6 +197,7 @@ export function recordDownloadObservationUnderLease(
               sizeBytes: queue.sizeBytes,
               remainingKnown: queue.remainingKnown,
               remainingBytes: queue.remainingBytes,
+              ...(stagnation ? { stagnation } : {}),
             }),
         history === null
           ? null
@@ -169,6 +211,9 @@ export function recordDownloadObservationUnderLease(
               dated: history.dated,
             }),
       ).changes;
+    db.prepare(
+      "DELETE FROM arr_download_stagnation WHERE observed_at_ms<?",
+    ).run(now - 120000);
     db.prepare(
       "DELETE FROM arr_download_observations WHERE observed_at_ms<?",
     ).run(now - 7 * day);

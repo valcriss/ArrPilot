@@ -750,7 +750,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "get_download_observations",
           {
             description:
-              "Read persisted aggregate samples of a currently authorized Arr instance (1 or 7 days). Includes first-page completeness, missing/maintenance observation slots, latest and up to 20 recent samples. Counts are snapshots, not unique transfers or import success totals; no causal receipt, disk proof, live native request or write.",
+              "Read persisted aggregate samples of a currently authorized Arr instance (1 or 7 days). Includes first-page completeness, missing/maintenance observation slots, latest and up to 20 recent samples. Counts are snapshots, not unique transfers or import success totals. Optional stagnation counts are possible risk among eligible, unambiguous active rows with unchanged remaining bytes across closely spaced observations; missing coverage, pauses and restart reset evidence. No causal receipt, disk proof, live native request or write.",
             inputSchema: privateDownloadObservationsInput,
             outputSchema: privateDownloadObservationsOutput,
             annotations: {

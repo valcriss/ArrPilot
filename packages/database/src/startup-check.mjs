@@ -445,7 +445,7 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
-      recordDownloadObservation: (binding, sample) =>
+      recordDownloadObservation: (binding, sample, tracking) =>
         scope
           .run(async () => {
             const { recordDownloadObservationUnderLease } =
@@ -454,6 +454,7 @@ export async function acquireStartupDatabase(databasePath) {
               lease.database,
               binding,
               sample,
+              tracking,
             );
           })
           .catch(() => "denied"),

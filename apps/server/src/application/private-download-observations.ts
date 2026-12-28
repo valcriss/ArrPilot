@@ -29,6 +29,13 @@ const queue = z
     sizeBytes: bytes,
     remainingKnown: count,
     remainingBytes: bytes,
+    stagnation: z
+      .strictObject({
+        thresholdMinutes: z.int().min(1).max(1440),
+        eligible: count,
+        possible: count,
+      })
+      .optional(),
   })
   .refine(
     (v) =>
@@ -44,7 +51,11 @@ const queue = z
       v.sizeKnown <= v.rows &&
       v.remainingKnown <= v.rows &&
       (v.sizeKnown !== 0 || v.sizeBytes === null) &&
-      (v.remainingKnown !== 0 || v.remainingBytes === null),
+      (v.remainingKnown !== 0 || v.remainingBytes === null) &&
+      (!v.stagnation ||
+        (v.rows === v.total &&
+          v.stagnation.possible <= v.stagnation.eligible &&
+          v.stagnation.eligible <= v.downloading)),
   );
 const history = z
   .strictObject({

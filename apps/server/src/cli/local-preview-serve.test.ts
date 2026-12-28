@@ -297,3 +297,21 @@ test("download monitor rejects opt-in without active pinned local sources, indep
   );
   expect(service.acquire).not.toHaveBeenCalled();
 });
+
+test("invalid configurable stagnation threshold is rejected before opening lease", async () => {
+  const output = capture();
+  expect(
+    await runLocalPreviewServe(
+      "/tmp/fixture.db",
+      {
+        ARRPILOT_DOWNLOAD_MONITOR: "1",
+        ARRPILOT_DOWNLOAD_STAGNATION_MINUTES: "0",
+      },
+      output,
+    ),
+  ).toBe(2);
+  expect(output.stderr).toHaveBeenCalledWith(
+    expect.stringContaining("1–1440 minutes"),
+  );
+  expect(service.acquire).not.toHaveBeenCalled();
+});

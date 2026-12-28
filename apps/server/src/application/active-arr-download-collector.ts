@@ -1,3 +1,5 @@
+import { createHmac, randomBytes } from "node:crypto";
+import { collectNativeTransferKeys } from "./private-arr-native-transfer-identity.js";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
@@ -22,6 +24,76 @@ type Store = Pick<
   | "recordDownloadObservation"
 >;
 type Sample = Parameters<Store["recordDownloadObservation"]>[1];
+type Tracking = NonNullable<Parameters<Store["recordDownloadObservation"]>[2]>;
+export function downloadStagnationCandidates(
+  kind: Kind,
+  raw: unknown,
+  value: unknown,
+  secret: Buffer,
+  scope: readonly string[],
+  thresholdMinutes: number,
+): Tracking | undefined {
+  const p = privateQueueOutput.safeParse(value);
+  if (
+    !p.success ||
+    p.data.state !== "observed" ||
+    p.data.kind !== kind ||
+    p.data.rows.length !== p.data.totalRecords ||
+    p.data.page !== 1 ||
+    p.data.appliedFilters ||
+    p.data.comparison ||
+    !projectDownloadQueue(kind, value)
+  )
+    return undefined;
+  const rows = p.data.rows;
+  const scoped = createHmac("sha256", secret)
+    .update(JSON.stringify(["download-stagnation-v1", ...scope]))
+    .digest();
+  try {
+    const keys = collectNativeTransferKeys(
+      kind === "sonarr" ? "Sonarr" : "Radarr",
+      raw,
+      new Set(rows.map((r) => r.queueId)),
+      scoped,
+    );
+    const counts = new Map<string, number>();
+    for (const key of keys.values())
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    const candidates: Tracking["candidates"][number][] = [];
+    for (const row of rows) {
+      const identity = keys.get(row.queueId),
+        t = row.telemetry;
+      if (
+        !identity ||
+        counts.get(identity) !== 1 ||
+        row.state !== "downloading" ||
+        t?.nativeStatus !== "downloading" ||
+        t.nativeTrackedState !== "downloading" ||
+        t.attention !== "ok" ||
+        t.nativeMessageReported !== false ||
+        !t.addedAt ||
+        Date.parse(t.addedAt) > Date.parse(p.data.observedAt) ||
+        !t.protocol ||
+        row.sizeBytes === null ||
+        row.sizeBytes <= 0 ||
+        row.remainingBytes === null ||
+        row.remainingBytes <= 0 ||
+        row.remainingBytes > row.sizeBytes
+      )
+        continue;
+      candidates.push({
+        key: createHmac("sha256", scoped)
+          .update(JSON.stringify([identity, t.addedAt, t.protocol]))
+          .digest("hex"),
+        size: row.sizeBytes,
+        remaining: row.remainingBytes,
+      });
+    }
+    return { thresholdMinutes, candidates };
+  } finally {
+    scoped.fill(0);
+  }
+}
 type Kind = "sonarr" | "radarr";
 function sumKnown(values: (number | null)[]) {
   let n = 0,
@@ -141,12 +213,22 @@ export function createActiveArrDownloadCollector({
   approval,
   openEnvelope,
   connect,
+  stagnationMinutes = 120,
 }: {
   store: Store;
   approval: ReturnType<typeof parsePrivateArrApproval>;
   openEnvelope: ReturnType<typeof createSecretEnvelope>["open"];
   connect?: VerifiedArrConnect;
+  stagnationMinutes?: number;
 }) {
+  if (
+    !Number.isSafeInteger(stagnationMinutes) ||
+    stagnationMinutes < 1 ||
+    stagnationMinutes > 1440
+  )
+    throw Error("DOWNLOAD_STAGNATION_THRESHOLD");
+  // Deliberately process scoped: restart cannot claim continuous observation.
+  const trackingSecret = randomBytes(32);
   const inFlight = new Set<string>();
   async function observe(source: string, outer: AbortSignal) {
     const pin = approval.find(source);
@@ -210,12 +292,35 @@ export function createActiveArrDownloadCollector({
       if (!(await guard())) return;
       const status = await createVerifiedArrStatus(options)(target, permit);
       if (!(await guard())) return;
+      let tracking: Tracking | undefined;
       let queue: Sample["queue"] = null,
         history: Sample["history"] = null;
       if (status.state === "reachable" && status.version === first.version) {
         queue = projectDownloadQueue(
           first.kind,
-          await createVerifiedPrivateQueueReader(options)(target, permit, 1),
+          await createVerifiedPrivateQueueReader(options)(
+            target,
+            permit,
+            1,
+            undefined,
+            undefined,
+            (raw, value) => {
+              tracking = downloadStagnationCandidates(
+                first.kind,
+                raw,
+                value,
+                trackingSecret,
+                [
+                  source,
+                  first.activationId,
+                  first.actorId,
+                  first.version,
+                  initial.revision,
+                ],
+                stagnationMinutes,
+              );
+            },
+          ),
         );
         if (!(await guard())) return;
         history = projectDownloadHistory(
@@ -233,14 +338,14 @@ export function createActiveArrDownloadCollector({
         ) {
           queue = null;
           history = null;
+          tracking = undefined;
         }
       }
       if (!(await guard())) return;
-      await store.recordDownloadObservation(first, {
-        observedAtMs: Date.now(),
-        queue,
-        history,
-      });
+      const sample = { observedAtMs: Date.now(), queue, history };
+      if (queue && tracking)
+        await store.recordDownloadObservation(first, sample, tracking);
+      else await store.recordDownloadObservation(first, sample);
     } catch {
       /* the missing sample is explicit coverage loss, never an empty queue */
     } finally {

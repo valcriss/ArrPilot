@@ -54,8 +54,7 @@ enregistrement ; lecture filtrée même en l'absence de collecte.
 Les anciens créneaux/activations ne sont pas réattribués au redémarrage,
 à la restauration ou après réactivation. Une reprise du même processus
 avec le même binding peut lire les observations persistées. Les agrégats
-long terme (24 mois), observations individuelles historiques, seuils
-configurables, progression estimée sur plusieurs mesures, alertes et SSE
+long terme (24 mois), observations individuelles historiques, progression estimée sur plusieurs mesures, alertes et SSE
 restent des lots distincts ; rien n'est extrapolé en leur absence.
 
 ### Consultation
@@ -99,3 +98,9 @@ Closed-minute coverage and maxima describe observations, with latest
 plus 20 recent samples including the open minute. Stale after 120 seconds.
 The normal server does not start the collector; no real source or deployment
 is enabled by this change.
+
+### Stagnation possible / Possible stagnation
+
+`ARRPILOT_DOWNLOAD_STAGNATION_MINUTES` (défaut/default 120, 1–1440 minutes) configure le seuil consultatif du collecteur. Seules les lignes natives actives sans avertissement, identité exacte film/épisode + transfert unique, date d'ajout et compteurs cohérents, dans une page complète, sont éligibles. Un compteur restant inchangé sur des créneaux successifs (écart max 90 s) produit un **risque de stagnation**, pas un diagnostic ni une preuve de continuité réseau. Une interruption de plus de 90 s, une pause, un changement de compteur/identité, maintenance observée ou un redémarrage invalident la continuité. Les empreintes HMAC privées, à durée d'un processus, ne sont ni exposées ni rapprochées entre instances ; SQLite conserve seulement le dernier état privé par source et les comptes agrégés de recette. Une restauration efface le suivi privé. Web et MCP affichent nombre éligible/risque et seuil de la mesure. Anciennes mesures sans champ : inconnues. Aucune action, notification, preuve de succès ou accès au client.
+
+Only complete, unambiguous active samples qualify. Gaps exceeding 90 seconds, changes, observed maintenance and process restarts reset continuity. The configured threshold is applied to closely spaced observations, not proof of network continuity. Web and MCP report counts and threshold, not identities; historical samples without the field have unknown coverage. No command, notification or final result is inferred.

@@ -114,6 +114,7 @@ model ArrInstance {
   schedulerMaintenanceWindows ArrSchedulerMaintenanceWindow[]
   healthObservations ArrHealthObservation[]
   downloadObservations ArrDownloadObservation[]
+  downloadStagnation ArrDownloadStagnation?
   healthTrackers ArrHealthTracker[]
   healthIncidents ArrHealthIncident[]
 
@@ -502,4 +503,14 @@ model ArrDownloadObservation {
   @@id([instanceId,activationId,slot])
   @@index([observedAtMs],map:"arr_download_observations_retention_idx")
   @@map("arr_download_observations")
+}
+
+model ArrDownloadStagnation {
+  instanceId String @id @map("instance_id")
+  activationId String @map("activation_id")
+  observedAtMs BigInt @map("observed_at_ms")
+  thresholdMinutes Int @map("threshold_minutes")
+  rowsJson String @map("rows_json")
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@map("arr_download_stagnation")
 }

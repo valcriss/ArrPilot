@@ -274,3 +274,180 @@ test("restore quarantines the active source; preserved snapshot cannot be reused
     f.close();
   }
 });
+
+test("stagnation is a bounded possible risk after two hours of contiguous samples, never a native identity", () => {
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    const q = { ...queue, total: 25 };
+    const tracking = {
+      thresholdMinutes: 120,
+      candidates: [{ key: "a".repeat(64), size: 100, remaining: 50 }],
+    };
+    const sample = () => ({ observedAtMs: f.now(), queue: q, history: page });
+    for (let i = 0; i <= 120; i++) {
+      expect(record(f.file, b, sample(), tracking)).toBe("recorded");
+      if (i < 120)
+        expect(
+          history(f.file, "admin", f.source, 1)?.latest?.queue?.stagnation,
+        ).toEqual({ thresholdMinutes: 120, eligible: 1, possible: 0 });
+      if (i < 120) f.advance(m);
+    }
+    expect(
+      history(f.file, "admin", f.source, 1)?.latest?.queue?.stagnation,
+    ).toEqual({ thresholdMinutes: 120, eligible: 1, possible: 1 });
+    expect(JSON.stringify(history(f.file, "admin", f.source, 1))).not.toContain(
+      tracking.candidates[0]!.key,
+    );
+    expect(
+      record(f.file, b, sample(), { thresholdMinutes: 120, candidates: [] }),
+    ).toBe("duplicate");
+    f.advance(m);
+    expect(
+      record(f.file, b, sample(), {
+        ...tracking,
+        candidates: [{ ...tracking.candidates[0]!, remaining: 40 }],
+      }),
+    ).toBe("recorded");
+    expect(
+      history(f.file, "admin", f.source, 1)?.latest?.queue?.stagnation
+        ?.possible,
+    ).toBe(0);
+    f.advance(m);
+    expect(
+      record(f.file, b, sample(), {
+        ...tracking,
+        candidates: [{ ...tracking.candidates[0]!, downloadId: "PRIVATE" }],
+      }),
+    ).toBe("denied");
+    expect(record(f.file, b, { ...sample(), queue }, tracking)).toBe("denied");
+    expect(
+      record(f.file, b, {
+        ...sample(),
+        queue: {
+          ...q,
+          stagnation: { thresholdMinutes: 1, eligible: 1, possible: 1 },
+        },
+      }),
+    ).toBe("denied");
+    expect(
+      record(f.file, b, sample(), { ...tracking, thresholdMinutes: 1 }),
+    ).toBe("recorded");
+    f.advance(m);
+    expect(
+      record(f.file, b, sample(), { ...tracking, thresholdMinutes: 1 }),
+    ).toBe("recorded");
+    expect(
+      history(f.file, "admin", f.source, 1)?.latest?.queue?.stagnation
+        ?.possible,
+    ).toBe(1);
+    f.advance(2 * m); // even exactly 2 minutes is a missed observation slot
+    expect(
+      record(f.file, b, sample(), { ...tracking, thresholdMinutes: 1 }),
+    ).toBe("recorded");
+    expect(
+      history(f.file, "admin", f.source, 1)?.latest?.queue?.stagnation
+        ?.possible,
+    ).toBe(0);
+    f.advance(m);
+    expect(record(f.file, b, { ...sample(), queue: null })).toBe("recorded");
+    f.advance(m);
+    expect(
+      record(f.file, b, sample(), { ...tracking, thresholdMinutes: 1 }),
+    ).toBe("recorded");
+    expect(
+      history(f.file, "admin", f.source, 1)?.latest?.queue?.stagnation
+        ?.possible,
+    ).toBe(0);
+    f.advance(m);
+    expect(
+      record(f.file, b, sample(), {
+        ...tracking,
+        thresholdMinutes: 1,
+        candidates: [{ ...tracking.candidates[0]!, key: "b".repeat(64) }],
+      }),
+    ).toBe("recorded");
+    expect(
+      history(f.file, "admin", f.source, 1)?.latest?.queue?.stagnation
+        ?.possible,
+    ).toBe(0);
+    resetRestoredAccess(f.file, () => f.now());
+    expect(
+      f.db.prepare("SELECT count(*) AS n FROM arr_download_stagnation").get()
+        ?.n,
+    ).toBe(0);
+  } finally {
+    f.close();
+  }
+});
+
+test("observed maintenance and unavailable candidates invalidate recent continuity", () => {
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    const q = { ...queue, total: 25 };
+    const tracking = {
+      thresholdMinutes: 1,
+      candidates: [{ key: "a".repeat(64), size: 100, remaining: 50 }],
+    };
+    const sample = () => ({ observedAtMs: f.now(), queue: q, history: page });
+    expect(record(f.file, b, sample(), tracking)).toBe("recorded");
+    f.advance(90000);
+    expect(record(f.file, b, sample(), tracking)).toBe("recorded");
+    expect(
+      history(f.file, "admin", f.source, 1)?.latest?.queue?.stagnation
+        ?.possible,
+    ).toBe(1);
+    f.advance(m);
+    f.db
+      .prepare(
+        "INSERT INTO arr_scheduler_maintenance_windows(id,instance_id,creator_id,created_at_ms,starts_at_ms,duration_ms,repeat_ms,ends_at_ms) VALUES(?,?,?,?,?,?,?,?)",
+      )
+      .run(
+        randomUUID(),
+        f.source,
+        "admin",
+        f.now() - 1,
+        f.now() - 1,
+        m,
+        0,
+        f.now() + m - 1,
+      );
+    expect(record(f.file, b, sample(), tracking)).toBe("recorded");
+    expect(history(f.file, "admin", f.source, 1)?.latest).toMatchObject({
+      state: "maintenance",
+      queue: null,
+    });
+    expect(
+      f.db.prepare("SELECT count(*) AS n FROM arr_download_stagnation").get()
+        ?.n,
+    ).toBe(0);
+    f.advance(m);
+    expect(record(f.file, b, sample(), tracking)).toBe("recorded");
+    expect(
+      history(f.file, "admin", f.source, 1)?.latest?.queue?.stagnation
+        ?.possible,
+    ).toBe(0);
+    f.advance(m);
+    expect(
+      record(f.file, b, sample(), { thresholdMinutes: 1, candidates: [] }),
+    ).toBe("recorded");
+    expect(
+      history(f.file, "admin", f.source, 1)?.latest?.queue?.stagnation,
+    ).toEqual({ thresholdMinutes: 1, eligible: 0, possible: 0 });
+    f.advance(m);
+    expect(record(f.file, b, sample(), tracking)).toBe("recorded");
+    expect(
+      history(f.file, "admin", f.source, 1)?.latest?.queue?.stagnation
+        ?.possible,
+    ).toBe(0);
+    f.advance(91000);
+    expect(record(f.file, b, sample(), tracking)).toBe("recorded");
+    expect(
+      history(f.file, "admin", f.source, 1)?.latest?.queue?.stagnation
+        ?.possible,
+    ).toBe(0);
+  } finally {
+    f.close();
+  }
+});

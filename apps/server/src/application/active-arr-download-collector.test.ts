@@ -237,3 +237,110 @@ test("independent collection samples both pages, version mismatch is unknown and
   await f.run();
   expect(f.record).toHaveBeenCalledTimes(4);
 });
+
+test("stagnation candidates require exact native identity, active warning-free coherent row and complete page", async () => {
+  const { downloadStagnationCandidates } =
+    await import("./active-arr-download-collector.js");
+  const { projectPrivateQueue } = await import("./private-arr-queue.js");
+  const added = new Date(Date.now() - 10000).toISOString();
+  const row = {
+    id: 1,
+    movieId: 8,
+    downloadId: "PRIVATE",
+    status: "downloading",
+    trackedDownloadState: "downloading",
+    trackedDownloadStatus: "ok",
+    size: 100,
+    sizeleft: 50,
+    protocol: "torrent",
+    added,
+    statusMessages: [],
+  };
+  const raw = { page: 1, pageSize: 25, totalRecords: 1, records: [row] };
+  const key = Buffer.alloc(32, 7),
+    scope = ["source", "activation", "actor", "version", "revision"];
+  const candidate = (v: unknown, s = scope) =>
+    downloadStagnationCandidates(
+      "radarr",
+      v,
+      projectPrivateQueue("Radarr", 1, v, new Date()),
+      key,
+      s,
+      120,
+    );
+  const a = candidate(raw)!;
+  expect(a.candidates).toHaveLength(1);
+  expect(JSON.stringify(a)).not.toContain("PRIVATE");
+  expect(candidate(raw)).toEqual(a);
+  expect(candidate(raw, [...scope, "changed"])).not.toEqual(a);
+  for (const changed of [
+    { ...row, added: new Date(Date.now() - 20000).toISOString() },
+    { ...row, downloadId: "different" },
+    { ...row, movieId: 9 },
+  ])
+    expect(candidate({ ...raw, records: [changed] })).not.toEqual(a);
+  for (const changed of [
+    { ...row, status: "paused" },
+    { ...row, trackedDownloadStatus: "warning" },
+    { ...row, statusMessages: [{}] },
+    { ...row, downloadId: undefined },
+    { ...row, sizeleft: 110 },
+    { ...row, added: undefined },
+  ])
+    expect(candidate({ ...raw, records: [changed] })?.candidates).toEqual([]);
+  expect(
+    candidate({ ...raw, totalRecords: 2, records: [row, { ...row, id: 2 }] })
+      ?.candidates,
+  ).toEqual([]);
+  expect(
+    candidate({
+      ...raw,
+      totalRecords: 26,
+      records: Array.from({ length: 25 }, (_, i) => ({
+        ...row,
+        id: i + 1,
+        movieId: i + 1,
+      })),
+    }),
+  ).toBeUndefined();
+});
+
+test("Sonarr requires an exact episode and fingerprints never cross process secrets", async () => {
+  const { downloadStagnationCandidates } =
+    await import("./active-arr-download-collector.js");
+  const { projectPrivateQueue } = await import("./private-arr-queue.js");
+  const row = {
+    id: 1,
+    seriesId: 8,
+    episodeId: 3,
+    downloadId: "PRIVATE",
+    status: "downloading",
+    trackedDownloadState: "downloading",
+    trackedDownloadStatus: "ok",
+    size: 100,
+    sizeleft: 50,
+    protocol: "usenet",
+    added: new Date(Date.now() - 10000).toISOString(),
+    statusMessages: [],
+  };
+  const raw = { page: 1, pageSize: 25, totalRecords: 1, records: [row] };
+  const read = (r: unknown, key: Buffer) =>
+    downloadStagnationCandidates(
+      "sonarr",
+      r,
+      projectPrivateQueue("Sonarr", 1, r, new Date()),
+      key,
+      ["source", "activation"],
+      120,
+    );
+  expect(read(raw, Buffer.alloc(32, 7))?.candidates).toHaveLength(1);
+  expect(read(raw, Buffer.alloc(32, 7))).not.toEqual(
+    read(raw, Buffer.alloc(32, 8)),
+  );
+  expect(
+    read(
+      { ...raw, records: [{ ...row, episodeId: undefined }] },
+      Buffer.alloc(32, 7),
+    )?.candidates,
+  ).toEqual([]);
+});

@@ -784,6 +784,11 @@ export async function assertTargetedSearchNativeContract(
             assert.equal(webDownloads.state, "download-observations");
             assert.equal(webDownloads.result.latest.state, "observed");
             assert.ok(webDownloads.result.latest.queue);
+            assert.deepEqual(webDownloads.result.latest.queue.stagnation, {
+              thresholdMinutes: 120,
+              eligible: 0,
+              possible: 0,
+            });
             assert.ok(webDownloads.result.latest.history);
             assert.equal(
               webDownloads.result.basis,

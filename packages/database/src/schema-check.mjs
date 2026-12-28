@@ -431,6 +431,21 @@ export function assertDatabaseSchema(databasePath) {
           .get()?.n === 3,
       "DATABASE_SCHEMA_LAYOUT",
     );
+    requireSchema(
+      table.get("arr_download_stagnation"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT instance_id,activation_id,observed_at_ms,threshold_minutes,rows_json FROM arr_download_stagnation LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_foreign_key_list('arr_download_stagnation') WHERE "from"='instance_id' AND "table"='arr_instances' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     const schedulerForeignKey = db
       .prepare(
         `SELECT 1 FROM pragma_foreign_key_list('arr_command_intents') WHERE "from"='scheduler_run_id' AND "table"='arr_scheduled_search_runs' AND "to"='id' AND on_delete='RESTRICT' AND on_update='RESTRICT'`,

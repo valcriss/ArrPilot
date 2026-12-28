@@ -5395,7 +5395,7 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
           const observedAtMs = 1800000000000,
             toMs = observedAtMs;
           const q = {
-            total: 30,
+            total: input.days === 7 ? 25 : 30,
             rows: 25,
             waiting: 10,
             downloading: 8,
@@ -5408,6 +5408,15 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
             sizeBytes: 1000,
             remainingKnown: 10,
             remainingBytes: 500,
+            ...(input.days === 7
+              ? {
+                  stagnation: {
+                    thresholdMinutes: 120,
+                    eligible: 3,
+                    possible: 1,
+                  },
+                }
+              : {}),
           };
           const h = {
             total: 2,
@@ -5439,10 +5448,10 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                 maintenanceSlots: 0,
                 missingSlots: input.days * 1440 - 1,
                 queue: {
-                  complete: 0,
-                  partial: 1,
+                  complete: input.days === 7 ? 1 : 0,
+                  partial: input.days === 7 ? 0 : 1,
                   unavailable: 0,
-                  peakReportedTotal: 30,
+                  peakReportedTotal: q.total,
                   peakDownloadingInPage: 8,
                 },
                 history: { complete: 1, partial: 0, unavailable: 0 },
@@ -6305,6 +6314,11 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       .getByRole("button", { name: "Consulter les observations" })
       .click();
     await expect(page.getByText(/Créneaux observés : 1\/10080/u)).toBeVisible();
+    await expect(
+      page.getByText(
+        /Stagnation possible \(observations rapprochées\) : 1\/3.*Seuil : 120 min/u,
+      ),
+    ).toBeVisible();
     expect(reviews).toEqual([]);
     const wanted = page.locator("details").filter({
       has: page.getByText("Manquants et qualité cible", { exact: true }),

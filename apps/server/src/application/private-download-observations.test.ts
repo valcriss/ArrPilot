@@ -97,3 +97,40 @@ test("reader is bounded to source/day and current permissions even if revoked mi
     .mockResolvedValueOnce(false);
   expect(await reader("admin", { source }, permission)).toBeNull();
 });
+
+test("stagnation counts are optional, only valid in a complete queue and bounded by active rows", () => {
+  const reportWith = (total: number, stagnation: unknown) => {
+    const sample = { ...latest, queue: { ...queue, total, stagnation } };
+    return {
+      ...report,
+      queue: {
+        ...report.queue,
+        complete: total === 25 ? 1 : 0,
+        partial: total === 25 ? 0 : 1,
+        peakReportedTotal: total,
+      },
+      latest: sample,
+      recent: [sample],
+    };
+  };
+  expect(
+    privateDownloadObservationsOutput.safeParse(
+      reportWith(25, { thresholdMinutes: 120, eligible: 3, possible: 1 }),
+    ).success,
+  ).toBe(true);
+  for (const invalid of [
+    { thresholdMinutes: 0, eligible: 3, possible: 1 },
+    { thresholdMinutes: 120, eligible: 9, possible: 1 },
+    { thresholdMinutes: 120, eligible: 3, possible: 4 },
+    { thresholdMinutes: 120, eligible: 3, possible: 1, key: "private" },
+  ])
+    expect(
+      privateDownloadObservationsOutput.safeParse(reportWith(25, invalid))
+        .success,
+    ).toBe(false);
+  expect(
+    privateDownloadObservationsOutput.safeParse(
+      reportWith(30, { thresholdMinutes: 120, eligible: 3, possible: 1 }),
+    ).success,
+  ).toBe(false);
+});

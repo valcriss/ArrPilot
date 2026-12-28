@@ -110,6 +110,14 @@ export async function runLocalPreviewServe(
       return 2;
     }
     const downloadMonitorEnabled = env.ARRPILOT_DOWNLOAD_MONITOR === "1";
+    const stagnation = env.ARRPILOT_DOWNLOAD_STAGNATION_MINUTES ?? "120";
+    if (
+      downloadMonitorEnabled &&
+      (!/^[1-9][0-9]{0,3}$/u.test(stagnation) || Number(stagnation) > 1440)
+    ) {
+      io.stderr("Download stagnation threshold must be 1–1440 minutes.\n");
+      return 2;
+    }
     if (downloadMonitorEnabled && (!activeSources || !approval)) {
       io.stderr("Download monitoring requires active pinned local sources.\n");
       return 2;
@@ -223,6 +231,7 @@ export async function runLocalPreviewServe(
                 store: lease,
                 approval,
                 openEnvelope: vault.open,
+                stagnationMinutes: Number(stagnation),
               }),
               60000,
             );
