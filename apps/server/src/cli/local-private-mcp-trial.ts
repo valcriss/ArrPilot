@@ -23,6 +23,7 @@ import type { acquireStartupDatabase } from "@arrpilot/database";
 import { Provider, errors } from "oidc-provider";
 import {
   createLocalMcpLibraryTaste,
+  createLocalMcpLibraryLists,
   createLocalMcpPersonalPreferenceReader,
   createLocalMcpPersonalPreferenceWriter,
   createLocalMcpAdminConsentCatalogue,
@@ -373,6 +374,15 @@ export async function startLocalPrivateMcpTrial(
             reconcileMovieMonitoringReceipt:
               catalogue.readPage.reconcileMovieMonitoringReceipt,
             libraryTaste: createLocalMcpLibraryTaste(
+              inspection,
+              {
+                readConsent: catalogue.consent.read,
+                revalidate: ({ token }) =>
+                  runtime?.revalidate(token) ?? Promise.resolve(null),
+              },
+              catalogue.consent,
+            ),
+            libraryLists: createLocalMcpLibraryLists(
               inspection,
               {
                 readConsent: catalogue.consent.read,

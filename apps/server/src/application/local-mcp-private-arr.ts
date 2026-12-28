@@ -1,4 +1,10 @@
 import {
+  createPrivateLibraryLists,
+  libraryListReadInput,
+  libraryListPresenceInput,
+  libraryListWriteInput,
+} from "./private-library-lists.js";
+import {
   createPrivateLibraryTaste,
   privateLibraryTasteInput,
   privateLibraryTasteWriteInput,
@@ -378,6 +384,67 @@ export function createLocalMcpLibraryTaste(
         return Promise.resolve(null);
       return authorize(auth, q.data.source, signal, (actor, permission) =>
         taste.candidates(actor, q.data, permission),
+      );
+    },
+  };
+}
+export function createLocalMcpLibraryLists(
+  options: Parameters<typeof createPrivateLibraryLists>[0],
+  oauth: FixtureReadOptions["oauth"],
+  approvals: ReturnType<typeof createLocalMcpPrivateConsent>,
+) {
+  const authorize = withPrivateConsent(oauth),
+    lists = createPrivateLibraryLists(options);
+  return {
+    read(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = libraryListReadInput.safeParse(input);
+      if (!q.success || !auth.scopes.includes("preferences:read"))
+        return Promise.resolve(null);
+      return authorize(
+        auth,
+        q.data.source,
+        signal,
+        async (actor, permission) => {
+          const value = await lists.read(actor, q.data, permission);
+          const editable = auth.scopes.includes("preferences:write");
+          if (value.state === "listed")
+            return {
+              ...value,
+              canCreate: value.canCreate && editable,
+              lists: value.lists.map((l) => ({
+                ...l,
+                canEdit: l.canEdit && editable,
+              })),
+            };
+          if (value.state === "visible")
+            return {
+              ...value,
+              list: { ...value.list, canEdit: value.list.canEdit && editable },
+            };
+          return null;
+        },
+      );
+    },
+    presence(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = libraryListPresenceInput.safeParse(input);
+      if (!q.success || !auth.scopes.includes("preferences:read"))
+        return Promise.resolve(null);
+      return authorize(auth, q.data.source, signal, (actor, permission) =>
+        lists.presence(actor, q.data, permission),
+      );
+    },
+    save(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = libraryListWriteInput.safeParse(input);
+      if (
+        !q.success ||
+        !auth.scopes.includes("preferences:read") ||
+        !auth.scopes.includes("preferences:write")
+      )
+        return Promise.resolve(null);
+      const guard = approvals.writeAuthorization(auth, q.data.source, signal);
+      if (!guard) return Promise.resolve(null);
+      return authorize(auth, q.data.source, signal, (actor, permission) =>
+        lists.save(actor, q.data, permission, undefined, guard),
       );
     },
   };

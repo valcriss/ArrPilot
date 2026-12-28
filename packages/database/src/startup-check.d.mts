@@ -538,6 +538,19 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         actorId: unknown,
         candidate: unknown,
       ) => Promise<ArrDemoDefaults | null>;
+      readonly runLibraryPersonalList: (
+        actor: unknown,
+        action: import("./library-personal-list-types.js").LibraryListAction,
+        input: unknown,
+        sessionDigest?: Uint8Array,
+        authorizeOAuthWrite?: (
+          actor: string,
+          source: string,
+          revision: string,
+        ) => Uint8Array | null,
+      ) => Promise<
+        import("./library-personal-list-types.js").LibraryListResult
+      >;
       readonly runLibraryTastePreference: (
         actor: unknown,
         action: "read" | "save",

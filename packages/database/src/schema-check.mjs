@@ -1509,6 +1509,69 @@ export function assertDatabaseSchema(databasePath) {
           JSON.stringify(["command_id", "state"]),
       "DATABASE_SCHEMA_LAYOUT",
     );
+    for (const [name, columns, pk, index, fks] of [
+      [
+        "library_personal_lists",
+        "id,owner_id,name,kind,version,created_at_ms,updated_at_ms",
+        ["id"],
+        "library_personal_lists_owner_idx",
+        [["owner_id", "user_accounts"]],
+      ],
+      [
+        "library_personal_list_items",
+        "list_id,kind,canonical_id,title,position,added_at_ms",
+        ["list_id", "kind", "canonical_id"],
+        "library_personal_list_items_order_idx",
+        [["list_id", "library_personal_lists"]],
+      ],
+      [
+        "library_personal_list_shares",
+        "list_id,recipient_id,shared_at_ms",
+        ["list_id", "recipient_id"],
+        "library_personal_list_shares_recipient_idx",
+        [
+          ["list_id", "library_personal_lists"],
+          ["recipient_id", "user_accounts"],
+        ],
+      ],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare(`SELECT ${columns} FROM ${name} LIMIT 0`);
+      const primary = db
+        .prepare(
+          `SELECT name FROM pragma_table_info('${name}') WHERE pk>0 ORDER BY pk`,
+        )
+        .all()
+        .map((row) => row.name);
+      const relations = db
+        .prepare(
+          `SELECT "from" AS column_name,"table" AS target FROM pragma_foreign_key_list('${name}') WHERE "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+        )
+        .all();
+      requireSchema(
+        JSON.stringify(primary) === JSON.stringify(pk) &&
+          relations.length === fks.length &&
+          fks.every(([column, target]) =>
+            relations.some(
+              (r) => r.column_name === column && r.target === target,
+            ),
+          ) &&
+          db
+            .prepare(
+              "SELECT 1 FROM sqlite_schema WHERE name=? AND type='index'",
+            )
+            .get(index),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='library_personal_lists_builtin_idx' AND type='index' AND sql LIKE '%WHERE %kind% IN%'",
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     requireSchema(
       table.get("library_taste_preferences"),
       "DATABASE_SCHEMA_LAYOUT",

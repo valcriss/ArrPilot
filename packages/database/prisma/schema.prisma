@@ -60,6 +60,8 @@ model UserAccount {
   seasonPolicyIntents ArrSeasonPolicyIntent[]
   personalMediaPreferences ArrPersonalMediaPreference[]
   libraryTastePreference LibraryTastePreference?
+  ownedLibraryLists LibraryPersonalList[]
+  sharedLibraryLists LibraryPersonalListShare[]
 
   @@index([roleKey, isActive])
   commandMigrationReviews ArrCommandMigrationReview[]
@@ -1378,4 +1380,41 @@ model LibraryTastePreference {
   updatedAtMs BigInt @map("updated_at_ms")
   user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
   @@map("library_taste_preferences")
+}
+
+model LibraryPersonalList {
+  id String @id
+  ownerId String @map("owner_id")
+  name String
+  kind String
+  version Int
+  createdAtMs BigInt @map("created_at_ms")
+  updatedAtMs BigInt @map("updated_at_ms")
+  owner UserAccount @relation(fields:[ownerId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  items LibraryPersonalListItem[]
+  shares LibraryPersonalListShare[]
+  @@index([ownerId,updatedAtMs,id],map:"library_personal_lists_owner_idx")
+  @@map("library_personal_lists")
+}
+model LibraryPersonalListItem {
+  listId String @map("list_id")
+  kind String
+  canonicalId Int @map("canonical_id")
+  title String?
+  position Int
+  addedAtMs BigInt @map("added_at_ms")
+  list LibraryPersonalList @relation(fields:[listId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([listId,kind,canonicalId])
+  @@index([listId,position,kind,canonicalId],map:"library_personal_list_items_order_idx")
+  @@map("library_personal_list_items")
+}
+model LibraryPersonalListShare {
+  listId String @map("list_id")
+  recipientId String @map("recipient_id")
+  sharedAtMs BigInt @map("shared_at_ms")
+  list LibraryPersonalList @relation(fields:[listId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  recipient UserAccount @relation(fields:[recipientId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([listId,recipientId])
+  @@index([recipientId,listId],map:"library_personal_list_shares_recipient_idx")
+  @@map("library_personal_list_shares")
 }

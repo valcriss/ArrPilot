@@ -2496,6 +2496,75 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         });
         assert.equal(unselectedTaste.isError, true);
 
+        const listBeforeHits = chosen.hits.length + other.hits.length;
+        const createdList = await writer.callTool({
+          name: "update_personal_list",
+          arguments: {
+            source: chosen.saved.id,
+            confirmedByUser: true,
+            operation: {
+              action: "create",
+              kind: "favorites",
+              name: "Fixture favorites",
+            },
+          },
+        });
+        assert.equal(createdList.structuredContent.state, "saved");
+        const listId = createdList.structuredContent.list.id;
+        const addedList = await writer.callTool({
+          name: "update_personal_list",
+          arguments: {
+            source: chosen.saved.id,
+            confirmedByUser: true,
+            operation: {
+              action: "add-item",
+              listId,
+              expectedVersion: 1,
+              reference: { kind: "film", canonicalId: 1234567 },
+              title: null,
+            },
+          },
+        });
+        assert.equal(addedList.structuredContent.state, "saved");
+        const webList = await active({
+          action: "lists-read",
+          draftId: other.saved.id,
+          operation: { action: "read", listId, page: 1 },
+        });
+        assert.equal(webList.state, "lists-read");
+        assert.equal(webList.result.items[0].canonicalId, 1234567);
+        const deniedList = await writer.callTool({
+          name: "read_personal_lists",
+          arguments: {
+            source: other.saved.id,
+            operation: { action: "read", listId, page: 1 },
+          },
+        });
+        assert.equal(deniedList.isError, true);
+        assert.equal(chosen.hits.length + other.hits.length, listBeforeHits);
+        const presence = await writer.callTool({
+          name: "check_personal_list_presence",
+          arguments: { source: chosen.saved.id, listId, page: 1 },
+        });
+        assert.equal(presence.structuredContent.rows[0].state, "other-kind");
+        assert.ok(chosen.hits.length + other.hits.length > listBeforeHits);
+        const afterListPresenceHits = chosen.hits.length + other.hits.length;
+        const deniedPresence = await writer.callTool({
+          name: "check_personal_list_presence",
+          arguments: { source: other.saved.id, listId, page: 1 },
+        });
+        assert.equal(deniedPresence.isError, true);
+        const deletedList = await active({
+          action: "lists-save",
+          draftId: other.saved.id,
+          confirmedByUser: true,
+          operation: { action: "delete", listId, expectedVersion: 2 },
+        });
+        assert.equal(deletedList.result.state, "deleted");
+        assert.equal(
+          chosen.hits.length + other.hits.length,
+          afterListPresenceHits,
+        );
         const beforeSearch = feeds.sonarr.stats().searches;
         const observed = await writer.callTool({
           name: personalTool,

@@ -1,4 +1,14 @@
 import {
+  libraryListReadInput,
+  libraryListPresenceInput,
+  libraryListPresenceOutput,
+  matchesListPresence,
+  libraryListWriteInput,
+  libraryListOutput,
+  matchesLibraryList,
+} from "../application/private-library-lists.js";
+import type { createLocalMcpLibraryLists } from "../application/local-mcp-private-arr.js";
+import {
   privateLibraryTasteInput,
   privateLibraryTasteWriteInput,
   privateLibraryTasteOutput,
@@ -590,6 +600,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
 
   readQueuePair?: ReadQueuePair;
   libraryTaste?: ReturnType<typeof createLocalMcpLibraryTaste>;
+  libraryLists?: ReturnType<typeof createLocalMcpLibraryLists>;
   readPersonalPreference?: ReturnType<
     typeof createLocalMcpPersonalPreferenceReader
   >;
@@ -663,6 +674,148 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+      }
+      const lists = options.libraryLists;
+      if (lists && authInfo?.scopes.includes("preferences:read")) {
+        server.registerTool(
+          "read_personal_lists",
+          {
+            description:
+              "Read own or explicitly shared local personal lists or a page of their external film TMDB/series TVDB references. List sharing never grants access to an Arr source. Requires preferences:read and one currently approved source as an authorization anchor. No native request or proof of media presence. Export structured page content only.",
+            inputSchema: libraryListReadInput,
+            outputSchema: libraryListOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let raw: unknown = null;
+            try {
+              if (!signal.aborted)
+                raw = await lists.read(authInfo, input, signal);
+            } catch {
+              /* redact */
+            }
+            const out = libraryListOutput.safeParse(raw);
+            if (
+              !out.success ||
+              signal.aborted ||
+              !matchesLibraryList(out.data, input) ||
+              (out.data.state !== "visible" && out.data.state !== "listed") ||
+              (!authInfo.scopes.includes("preferences:write") &&
+                (out.data.state === "visible"
+                  ? out.data.list.canEdit
+                  : out.data.canCreate ||
+                    out.data.lists.some((l) => l.canEdit)))
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Personal list not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
+        );
+        server.registerTool(
+          "check_personal_list_presence",
+          {
+            description:
+              "Observe registrations of a visible personal list page in exactly one freshly verified permitted Arr source. External canonical references match only source-local catalogue IDs; missing identity evidence yields unknown, incompatible kinds are other-kind, absence is never global and no physical file or viewing proof. Requires preferences:read. No native writes.",
+            inputSchema: libraryListPresenceInput,
+            outputSchema: libraryListPresenceOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let raw: unknown = null;
+            try {
+              if (!signal.aborted)
+                raw = await lists.presence(authInfo, input, signal);
+            } catch {
+              /* redact */
+            }
+            const out = libraryListPresenceOutput.safeParse(raw);
+            if (
+              !out.success ||
+              signal.aborted ||
+              !matchesListPresence(out.data, input)
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "List presence not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
+        );
+        if (authInfo.scopes.includes("preferences:write"))
+          server.registerTool(
+            "update_personal_list",
+            {
+              description:
+                "Only after the user explicitly confirms this exact local list operation. Create favorites, watch-later or custom lists; rename/delete, add/remove/reorder external references, grant/revoke read-only access for one active recipient account explicitly identified by the user. Requires preferences:read/write and confirmedByUser=true. For existing lists use expectedVersion from a fresh read. Resolve conflicts by rereading. Does not grant Arr source access or change media, downloads or native settings.",
+              inputSchema: libraryListWriteInput,
+              outputSchema: libraryListOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: true,
+                idempotentHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              let raw: unknown = null;
+              try {
+                if (!signal.aborted)
+                  raw = await lists.save(authInfo, input, signal);
+              } catch {
+                /* redact */
+              }
+              const out = libraryListOutput.safeParse(raw);
+              if (
+                !out.success ||
+                signal.aborted ||
+                !matchesLibraryList(out.data, input) ||
+                !(
+                  out.data.state === "saved" ||
+                  out.data.state === "deleted" ||
+                  out.data.state === "conflict" ||
+                  out.data.state === "invalid"
+                )
+              )
+                return {
+                  isError: true,
+                  content: [
+                    { type: "text", text: "Personal list not visible." },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(out.data) }],
+                structuredContent: out.data,
+              };
+            },
+          );
       }
       const taste = options.libraryTaste;
       if (taste && authInfo?.scopes.includes("preferences:read")) {

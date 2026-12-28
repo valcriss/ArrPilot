@@ -5618,6 +5618,10 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       episodeNumber: 3,
     };
     const secondTarget = { ...selectedTarget, episodeId: 4, episodeNumber: 4 };
+    const listId = "11111111-1111-4111-8111-111111111111";
+    let personalList = null,
+      listItems = [];
+    const listActions = [];
     const actions = [];
     await page.route("**/api/v1/demo/instance-drafts", async (route) => {
       const response = await route.fetch();
@@ -5785,6 +5789,129 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                   "no-search-download-or-write",
                 ],
               },
+            },
+          });
+        }
+        if (input.action === "lists-presence") {
+          expect(input).toEqual({
+            action: "lists-presence",
+            draftId: id,
+            listId,
+            page: 1,
+          });
+          return route.fulfill({
+            json: {
+              state: "lists-presence",
+              result: {
+                source: id,
+                listId,
+                page: 1,
+                version: 2,
+                kind: "sonarr",
+                observedAt: "2026-12-28T12:00:00Z",
+                basis: "single-approved-source-catalogue-not-file-proof",
+                rows: [
+                  {
+                    kind: "film",
+                    canonicalId: 123,
+                    position: 1,
+                    state: "other-kind",
+                  },
+                ],
+              },
+            },
+          });
+        }
+        if (input.action === "lists-read" || input.action === "lists-save") {
+          expect(input.draftId).toBe(id);
+          const op = input.operation;
+          listActions.push(op.action);
+          if (input.action === "lists-read") {
+            if (op.action === "list")
+              return route.fulfill({
+                json: {
+                  state: "lists-read",
+                  result: {
+                    state: "listed",
+                    page: 1,
+                    total: personalList ? 1 : 0,
+                    nextPage: null,
+                    lists: personalList ? [personalList] : [],
+                    canCreate: true,
+                  },
+                },
+              });
+            expect(op.listId).toBe(listId);
+            return route.fulfill({
+              json: {
+                state: "lists-read",
+                result: {
+                  state: "visible",
+                  list: personalList,
+                  page: 1,
+                  total: listItems.length,
+                  nextPage: null,
+                  items: listItems,
+                  recipients: [],
+                },
+              },
+            });
+          }
+          expect(input.confirmedByUser).toBe(true);
+          if (op.action === "create") {
+            expect(op).toEqual({
+              action: "create",
+              name: "Ma liste",
+              kind: "favorites",
+            });
+            personalList = {
+              id: listId,
+              name: op.name,
+              kind: op.kind,
+              version: 1,
+              createdAtMs: 1800000000000,
+              updatedAtMs: 1800000000000,
+              owned: true,
+              canEdit: true,
+              itemCount: 0,
+              shared: false,
+            };
+          } else if (op.action === "add-item") {
+            expect(op).toEqual({
+              action: "add-item",
+              listId,
+              expectedVersion: 1,
+              reference: { kind: "film", canonicalId: 123 },
+              title: "Film test",
+            });
+            listItems = [
+              {
+                ...op.reference,
+                title: op.title,
+                position: 1,
+                addedAtMs: 1800000000000,
+              },
+            ];
+            personalList = { ...personalList, version: 2, itemCount: 1 };
+          } else if (op.action === "delete") {
+            expect(op).toEqual({
+              action: "delete",
+              listId,
+              expectedVersion: 2,
+            });
+            personalList = null;
+            listItems = [];
+            return route.fulfill({
+              json: {
+                state: "lists-save",
+                result: { state: "deleted", listId },
+              },
+            });
+          } else throw Error("Unexpected list operation");
+          return route.fulfill({
+            json: {
+              state: "lists-save",
+              result: { state: "saved", list: personalList },
             },
           });
         }
@@ -7132,6 +7259,51 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await expect(taste.getByRole("listitem").first()).toContainText(
       "Note déclarée : 8.2/10",
     );
+    const lists = page.getByRole("region", { name: "Listes personnelles" });
+    await lists.getByRole("button", { name: "Lire mes listes" }).click();
+    await expect(lists.getByRole("status")).toHaveText("0 listes accessibles");
+    await lists.getByLabel("Nom de la liste").fill("Ma liste");
+    page.once("dialog", (dialog) => dialog.accept());
+    await lists.getByRole("button", { name: "Créer la liste" }).click();
+    await expect(
+      lists.getByRole("heading", { name: "Ma liste · Version 1" }),
+    ).toBeVisible();
+    await lists.getByLabel("Identifiant externe (TMDB / TVDB)").fill("123");
+    await lists.getByLabel("Titre facultatif").fill("Film test");
+    page.once("dialog", (dialog) => dialog.accept());
+    await lists.getByRole("button", { name: "Ajouter la référence" }).click();
+    await expect(lists.getByText("1. Film test · TMDB 123")).toBeVisible();
+    await lists
+      .getByRole("button", { name: "Vérifier cette page dans la source" })
+      .click();
+    await expect(
+      lists.getByText("TMDB 123 · Autre type de source"),
+    ).toBeVisible();
+    const listDownload = page.waitForEvent("download");
+    await lists
+      .getByRole("button", { name: "Exporter cette page JSON" })
+      .click();
+    expect((await listDownload).suggestedFilename()).toBe(
+      "arrpilot-list-page-1.json",
+    );
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await lists.getByRole("button", { name: "Supprimer cette liste" }).click();
+    await expect(lists.getByText("1. Film test · TMDB 123")).toBeVisible();
+    page.once("dialog", (dialog) => dialog.accept());
+    await lists.getByRole("button", { name: "Supprimer cette liste" }).click();
+    await expect(lists.getByRole("status")).toHaveText("0 listes accessibles");
+    expect(listActions).toEqual([
+      "list",
+      "create",
+      "list",
+      "read",
+      "add-item",
+      "list",
+      "read",
+      "read",
+      "delete",
+      "list",
+    ]);
     const growth = page.getByRole("region", {
       name: "Historique de la bibliothèque",
     });
@@ -7569,7 +7741,12 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       page.getByText("Aucun fichier déclaré", { exact: true }),
     ).toHaveCount(0);
     expect(fallbackReads).toBe(0);
-    expect(actions.filter((a) => a !== "list")).toEqual([
+    expect(
+      actions.filter(
+        (a) =>
+          !["list", "lists-read", "lists-save", "lists-presence"].includes(a),
+      ),
+    ).toEqual([
       "command-gate",
       "command-gate-prepare",
       "command-gate-confirm",

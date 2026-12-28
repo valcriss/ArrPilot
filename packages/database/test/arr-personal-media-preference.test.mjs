@@ -102,6 +102,15 @@ async function fixture(t) {
       lease.runPersonalMediaPreference(actor, action, q, digest),
     runOAuth: (actor, q, guard) =>
       lease.runPersonalMediaPreference(actor, "save", q, undefined, guard),
+    listRun: (actor, action, q, digest = digests.get(actor)) =>
+      lease.runLibraryPersonalList(
+        actor,
+        action,
+        q,
+        action === "list" || action === "read" ? undefined : digest,
+      ),
+    listOAuth: (actor, action, q, guard) =>
+      lease.runLibraryPersonalList(actor, action, q, undefined, guard),
     tasteRun: (actor, action, q, digest = digests.get(actor)) =>
       lease.runLibraryTastePreference(
         actor,
@@ -543,5 +552,212 @@ test("library taste OAuth capability is checked twice in the write transaction, 
     (await f.tasteRun("member", "read", { source, revision: f.scope }))
       .preference.version,
     1,
+  );
+});
+
+test("personal lists remain account-owned; explicit sharing is read-only and never grants another source; ordered external references survive restart", async (t) => {
+  const f = await fixture(t),
+    q = { source, revision: f.scope },
+    q2 = { source: other, revision: f.otherScope };
+  const created = await f.listRun("member", "create", {
+    ...q,
+    name: "À voir",
+    kind: "watch-later",
+  });
+  assert.equal(created.state, "saved");
+  const listId = created.list.id;
+  const read = (actor, anchor = q) =>
+    f.listRun(actor, "read", { ...anchor, listId, page: 1 });
+  assert.deepEqual(await read("admin"), { state: "not-visible" });
+  assert.deepEqual(
+    await f.listRun("member", "create", {
+      ...q,
+      name: "Duplicate",
+      kind: "watch-later",
+    }),
+    { state: "conflict" },
+  );
+  const movie = { kind: "film", canonicalId: 123 },
+    series = { kind: "series", canonicalId: 456 };
+  const add1 = await f.listRun("member", "add-item", {
+    ...q,
+    listId,
+    expectedVersion: 1,
+    reference: movie,
+    title: "Un film imaginé",
+  });
+  assert.equal(add1.state, "saved");
+  assert.deepEqual(
+    await f.listRun("member", "add-item", {
+      ...q,
+      listId,
+      expectedVersion: 2,
+      reference: movie,
+      title: null,
+    }),
+    { state: "conflict" },
+  );
+  const add2 = await f.listRun("member", "add-item", {
+    ...q,
+    listId,
+    expectedVersion: 2,
+    reference: series,
+    title: null,
+  });
+  assert.equal(add2.state, "saved");
+  const moved = await f.listRun("member", "move-item", {
+    ...q,
+    listId,
+    expectedVersion: 3,
+    reference: series,
+    position: 1,
+  });
+  assert.equal(moved.state, "saved");
+  assert.deepEqual(
+    (await read("member")).items.map((x) => [
+      x.kind,
+      x.canonicalId,
+      x.position,
+    ]),
+    [
+      ["series", 456, 1],
+      ["film", 123, 2],
+    ],
+  );
+  const shared = await f.listRun("member", "share", {
+    ...q,
+    listId,
+    expectedVersion: 4,
+    recipientId: "admin",
+  });
+  assert.equal(shared.state, "saved");
+  const sharedView = await read("admin", q2);
+  assert.equal(sharedView.list.owned, false);
+  assert.equal(sharedView.list.canEdit, false);
+  assert.deepEqual(sharedView.recipients, []);
+  assert.deepEqual(
+    await f.listRun("admin", "remove-item", {
+      ...q,
+      listId,
+      expectedVersion: 5,
+      reference: movie,
+    }),
+    { state: "not-visible" },
+  );
+  f.db
+    .prepare(
+      "DELETE FROM arr_instance_grants WHERE user_id=? AND instance_id=?",
+    )
+    .run("admin", other);
+  assert.deepEqual(await read("admin", q2), { state: "not-visible" });
+  await f.restart();
+  assert.equal((await read("member")).items.length, 2);
+  const removed = await f.listRun("member", "remove-item", {
+    ...q,
+    listId,
+    expectedVersion: 5,
+    reference: series,
+  });
+  assert.equal(removed.state, "saved");
+  assert.equal((await read("member")).items[0].position, 1);
+  assert.equal(
+    (
+      await f.listRun("member", "unshare", {
+        ...q,
+        listId,
+        expectedVersion: 6,
+        recipientId: "admin",
+      })
+    ).state,
+    "saved",
+  );
+  assert.deepEqual(await read("admin"), { state: "not-visible" });
+  assert.equal(
+    (await f.listRun("member", "delete", { ...q, listId, expectedVersion: 7 }))
+      .state,
+    "deleted",
+  );
+  assert.deepEqual(await read("member"), { state: "not-visible" });
+});
+
+test("personal list mutations require the owner, active recipient, exact current CAS, and OAuth guard through commit", async (t) => {
+  const f = await fixture(t),
+    q = { source, revision: f.scope };
+  assert.equal(
+    (await f.listRun("observer", "list", { ...q, page: 1 })).canCreate,
+    false,
+  );
+  assert.deepEqual(
+    await f.listRun("observer", "create", { ...q, name: "No", kind: "custom" }),
+    { state: "not-visible" },
+  );
+  const created = await f.listRun("member", "create", {
+    ...q,
+    name: "Personal",
+    kind: "custom",
+  });
+  assert.equal(created.state, "saved");
+  const listId = created.list.id,
+    edit = { ...q, listId, expectedVersion: 1 },
+    reference = { kind: "film", canonicalId: 123 };
+  assert.deepEqual(
+    await f.listRun("member", "share", { ...edit, recipientId: "missing" }),
+    { state: "not-visible" },
+  );
+  f.db.prepare("UPDATE user_accounts SET is_active=0 WHERE id=?").run("other");
+  assert.deepEqual(
+    await f.listRun("member", "share", { ...edit, recipientId: "other" }),
+    { state: "not-visible" },
+  );
+  assert.deepEqual(
+    await f.listRun("member", "move-item", { ...edit, reference, position: 1 }),
+    { state: "conflict" },
+  );
+  let calls = 0;
+  assert.deepEqual(
+    await f.listOAuth(
+      "member",
+      "add-item",
+      { ...edit, reference, title: null },
+      () => (++calls === 1 ? Buffer.from(f.digests.get("member")) : null),
+    ),
+    { state: "not-visible" },
+  );
+  assert.equal(calls, 2);
+  assert.equal(
+    (await f.listRun("member", "read", { ...q, listId, page: 1 })).total,
+    0,
+  );
+  assert.equal(
+    (
+      await f.listOAuth(
+        "member",
+        "add-item",
+        { ...edit, reference, title: null },
+        () => Buffer.from(f.digests.get("member")),
+      )
+    ).state,
+    "saved",
+  );
+  assert.deepEqual(
+    await f.listRun("member", "rename", { ...edit, name: "Stale" }),
+    { state: "conflict" },
+  );
+  assert.deepEqual(
+    await f.listRun("member", "move-item", {
+      ...edit,
+      expectedVersion: 2,
+      reference,
+      position: 2,
+    }),
+    { state: "invalid" },
+  );
+  assert.equal(
+    (await f.listRun("member", "read", { ...q, listId, page: 1 })).list.name,
+    "Personal",
+  );
+  assert.equal(
+    (await f.listRun("member", "list", { ...q, page: 1 })).canCreate,
+    true,
   );
 });
