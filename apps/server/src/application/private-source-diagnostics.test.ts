@@ -1,0 +1,221 @@
+import { expect, test, vi } from "vitest";
+import {
+  createPrivateSourceDiagnostics,
+  projectPrivateSourceDiagnostics as project,
+} from "./private-source-diagnostics.js";
+const source = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1",
+  now = 1800000000000,
+  at = now;
+const health = {
+  source,
+  observedAtMs: now,
+  days: 1 as const,
+  statistics: {
+    fromMs: now - 86400000,
+    toMs: now,
+    duration: {
+      operational: 0,
+      degraded: 0,
+      unavailable: 0,
+      "auth-rejected": 0,
+      incompatible: 0,
+      maintenance: 0,
+      unknown: 86400000,
+    },
+    coverageRatio: 0,
+    availableRatio: null,
+    operationalRatio: null,
+    eligibleObservedMs: 0,
+    observedChecks: 0,
+    errorRatio: null,
+    latency: null,
+  },
+  latest: null,
+  incidents: [],
+  incidentsTruncated: false,
+};
+const queue = {
+  total: 30,
+  rows: 25,
+  waiting: 10,
+  downloading: 8,
+  paused: 2,
+  importing: 1,
+  blocked: 1,
+  failed: 1,
+  other: 2,
+  sizeKnown: 20,
+  sizeBytes: 1000,
+  remainingKnown: 10,
+  remainingBytes: 500,
+};
+const latest = {
+  observedAtMs: at - 60000,
+  state: "observed",
+  queue,
+  history: null,
+};
+const report = {
+  source,
+  observedAtMs: at,
+  days: 1,
+  intervalMs: 60000,
+  fromMs: at - 86400000,
+  toMs: at,
+  expectedSlots: 1440,
+  recordedSlots: 1,
+  maintenanceSlots: 0,
+  missingSlots: 1439,
+  queue: {
+    complete: 0,
+    partial: 1,
+    unavailable: 0,
+    peakReportedTotal: 30,
+    peakDownloadingInPage: 8,
+  },
+  history: { complete: 0, partial: 0, unavailable: 1 },
+  latest,
+  latestStale: false,
+  recent: [latest],
+  basis: "sampled-page-counts-not-transfer-totals",
+};
+const evidence = { health, downloads: report };
+test("partial evidence is explicit; blocked rows are facts, not causes", () => {
+  const v = project({ source }, evidence, now)!;
+  expect(v.evidenceState).toBe("partial");
+  expect(v.findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ code: "health-missing", certainty: "unknown" }),
+      expect.objectContaining({
+        code: "queue-incomplete",
+        certainty: "unknown",
+      }),
+      expect.objectContaining({
+        code: "queue-blocked",
+        certainty: "reported",
+        count: 1,
+      }),
+    ]),
+  );
+  expect(JSON.stringify(v)).not.toContain("sizeBytes");
+  expect(project({ source }, evidence, now + 180001)?.findings).not.toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ code: "queue-blocked" }),
+    ]),
+  );
+});
+test("rejects foreign source, future or mismatched snapshot, private/extra fields", () => {
+  expect(project({ source }, null, now)).toBeNull();
+  expect(project({ source }, evidence, now - 1)).toBeNull();
+  expect(
+    project(
+      { source },
+      {
+        ...evidence,
+        downloads: {
+          ...report,
+          source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
+        },
+      },
+      now,
+    ),
+  ).toBeNull();
+  expect(project({ source, action: "search" }, evidence, now)).toBeNull();
+  expect(
+    project({ source }, { ...evidence, secret: "private" }, now),
+  ).toBeNull();
+  expect(
+    project(
+      { source },
+      { ...evidence, health: { ...health, observedAtMs: now - 1 } },
+      now,
+    ),
+  ).toBeNull();
+});
+test("reader denies revoked or aborted requests even with stored observations", async () => {
+  const readSourceDiagnosticEvidence = vi.fn(async () => null);
+  const service = createPrivateSourceDiagnostics({
+    readSourceDiagnosticEvidence,
+  });
+  const p = {
+    signal: new AbortController().signal,
+    stillSignedIn: vi.fn(async () => true),
+  };
+  expect(await service("owner", { source }, p)).toBeNull();
+  expect(readSourceDiagnosticEvidence).toHaveBeenCalledWith("owner", source);
+  p.stillSignedIn.mockResolvedValueOnce(false);
+  await service("owner", { source }, p);
+  expect(readSourceDiagnosticEvidence).toHaveBeenCalledTimes(1);
+  const controller = new AbortController();
+  controller.abort();
+  expect(
+    await service("owner", { source }, { ...p, signal: controller.signal }),
+  ).toBeNull();
+  expect(readSourceDiagnosticEvidence).toHaveBeenCalledTimes(1);
+});
+
+test("complete queue yields only possible stagnation, and no fabricated causal claim", () => {
+  const sample = {
+    ...latest,
+    queue: {
+      ...queue,
+      total: 25,
+      stagnation: { thresholdMinutes: 120, eligible: 2, possible: 1 },
+    },
+    history: {
+      total: 0,
+      rows: 0,
+      grabs: 0,
+      imports: 0,
+      failures: 0,
+      other: 0,
+      dated: 0,
+    },
+  };
+  const full = {
+    health: {
+      ...health,
+      latest: {
+        state: "operational",
+        observedAtMs: now,
+        latencyMs: 4,
+        stale: false,
+      },
+    },
+    downloads: {
+      ...report,
+      latest: sample,
+      recent: [sample],
+      queue: {
+        ...report.queue,
+        complete: 1,
+        partial: 0,
+        peakReportedTotal: 25,
+      },
+      history: { complete: 1, partial: 0, unavailable: 0 },
+    },
+  };
+  const value = project({ source }, full, now)!;
+  expect(value.evidenceState).toBe("observed");
+  expect(value.findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        code: "source-operational",
+        certainty: "reported",
+      }),
+      expect.objectContaining({
+        code: "possible-stagnation",
+        certainty: "possible",
+        count: 1,
+        thresholdMinutes: 120,
+      }),
+    ]),
+  );
+  expect(value.limitations).toContain("no-disk-or-causal-proof");
+  const stale = project({ source }, full, now + 120001)!;
+  expect(stale.evidenceState).toBe("partial");
+  expect(stale.findings.map((x) => x.code)).toEqual([
+    "health-stale",
+    "downloads-stale",
+  ]);
+});

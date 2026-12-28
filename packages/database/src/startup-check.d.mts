@@ -957,6 +957,13 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       ) => Promise<
         import("./arr-download-types.js").DownloadObservationReport | null
       >;
+      readonly readSourceDiagnosticEvidence: (
+        actor: string,
+        source: string,
+      ) => Promise<{
+        health: import("./arr-health-types.js").HealthHistory;
+        downloads: import("./arr-download-types.js").DownloadObservationReport;
+      } | null>;
       readonly readSchedulerInventory: (
         actor: string,
         source: string,

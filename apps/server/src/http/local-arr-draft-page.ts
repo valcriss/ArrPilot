@@ -7824,6 +7824,70 @@ async function renderActiveSources() {
       }catch{downloadSamples.replaceChildren();downloadNote.textContent=healthLabel("Historique des téléchargements indisponible.","Download observations unavailable.");}finally{downloadRead.disabled=downloadDays.disabled=false;}
     });
     downloadPanel.append(downloadTitle,downloadDays,downloadRead,downloadNote,downloadSamples);
+    const diagnosticsPanel=document.createElement("section"),diagnosticsTitle=document.createElement("h3"),diagnosticsRead=document.createElement("button"),diagnosticsStatus=document.createElement("p"),diagnosticsRows=document.createElement("ul");
+    diagnosticsTitle.textContent=healthLabel("Diagnostic rapide de l’instance","Quick instance diagnosis");
+    diagnosticsRead.type="button";diagnosticsRead.textContent=healthLabel("Consulter le diagnostic","Read diagnosis");
+    diagnosticsStatus.setAttribute("role","status");
+    const diagnosticLabels={
+      "source-operational":["Instance opérationnelle","Instance operational"],
+      "source-degraded":["Instance dégradée","Instance degraded"],
+      "source-unavailable":["Instance inaccessible","Instance unavailable"],
+      "source-auth-rejected":["Authentification refusée","Authentication rejected"],
+      "source-incompatible":["Version incompatible","Incompatible version"],
+      "source-maintenance":["Maintenance","Maintenance"],
+      "health-missing":["Aucune observation de santé","No health observation"],
+      "health-stale":["Observation de santé périmée","Stale health observation"],
+      "health-unknown":["État de santé inconnu","Unknown health state"],
+      "version-changed":["Version modifiée depuis activation","Version changed since activation"],
+      "source-incident":["Incident de disponibilité","Availability incident"],
+      "native-health-warning":["Avertissement natif","Native health warning"],
+      "native-health-error":["Erreur native","Native health error"],
+      "storage-warning":["Avertissement stockage","Storage warning"],
+      "storage-critical":["Stockage critique","Critical storage"],
+      "latency-warning":["Latence élevée","High latency"],
+      "downloads-missing":["Aucune observation des téléchargements","No download observation"],
+      "downloads-stale":["Observation des téléchargements périmée","Stale download observation"],
+      "downloads-unavailable":["Observation des téléchargements indisponible","Download observation unavailable"],
+      "downloads-maintenance":["Téléchargements en maintenance","Downloads in maintenance"],
+      "queue-incomplete":["File partielle ou inconnue","Partial or unknown queue"],
+      "history-incomplete":["Historique partiel ou inconnu","Partial or unknown history"],
+      "queue-blocked":["Éléments bloqués dans la file observée","Blocked items in observed queue"],
+      "queue-failed":["Éléments en échec dans la file observée","Failed items in observed queue"],
+      "history-failures":["Échecs dans la page d’historique observée","Failures in observed history page"],
+      "possible-stagnation":["Stagnation possible","Possible stagnation"]
+    };
+    const diagnosticSeverity={information:["Information","Information"],warning:["Avertissement","Warning"],error:["Erreur","Error"],critical:["Critique","Critical"]},diagnosticCertainty={reported:["Fait remonté","Reported fact"],derived:["Dérivé","Derived"],possible:["Possible","Possible"],unknown:["Inconnu","Unknown"]};
+    const diagnosticAdvice={
+      none:["Aucune action proposée","No action proposed"],
+      "check-source":["Vérifier la disponibilité dans Arr","Check availability in Arr"],
+      "check-credentials":["Vérifier les droits et identifiants dans Arr","Check credentials and access in Arr"],
+      "check-version":["Vérifier la version dans Arr","Check version in Arr"],
+      "check-arr-health":["Consulter la santé dans Arr","Check health in Arr"],
+      "check-storage":["Vérifier le stockage dans Arr","Check storage in Arr"],
+      "check-arr-queue":["Consulter la file dans Arr","Check queue in Arr"],
+      "check-arr-history":["Consulter l’historique dans Arr","Check history in Arr"],
+      "wait-for-observation":["Attendre une observation récente","Wait for a recent observation"]
+    };
+    diagnosticsRead.addEventListener("click",async()=>{
+      diagnosticsRead.disabled=true;diagnosticsRows.replaceChildren();diagnosticsStatus.textContent=healthLabel("Lecture…","Reading…");
+      try{
+        const response=await fetch("${activeArrConnectionsPath}",{method:"POST",headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({action:"source-diagnostics",draftId:item.id})});
+        if(!response.ok)throw Error("unavailable");
+        const data=await response.json(),r=data.result;
+        if(!diagnosticsPanel.isConnected)return;
+        if(data.state!=="source-diagnostics"||!r||r.source!==item.id||r.basis!=="stored-observations-only"||!["observed","partial"].includes(r.evidenceState)||!Array.isArray(r.findings)||r.findings.length>32)throw Error("unavailable");
+        for(const f of r.findings){
+          const label=Object.hasOwn(diagnosticLabels,f.code)?diagnosticLabels[f.code]:null,severity=Object.hasOwn(diagnosticSeverity,f.severity)?diagnosticSeverity[f.severity]:null,certainty=Object.hasOwn(diagnosticCertainty,f.certainty)?diagnosticCertainty[f.certainty]:null,advice=Object.hasOwn(diagnosticAdvice,f.recommendation)?diagnosticAdvice[f.recommendation]:null;
+          if(!label||!severity||!certainty||!advice)throw Error("unavailable");
+          const line=document.createElement("li"),when=Number.isSafeInteger(f.observedAtMs)&&f.observedAtMs>0?new Date(f.observedAtMs).toLocaleString():healthLabel("Date inconnue","Unknown date");
+          const count=Number.isSafeInteger(f.count)&&f.count>=0?" ("+f.count+")":"",threshold=Number.isSafeInteger(f.thresholdMinutes)&&f.thresholdMinutes>0?" / "+f.thresholdMinutes+" min":"";
+          line.textContent=healthLabel(...severity)+" · "+healthLabel(...label)+count+threshold+" · "+healthLabel(...certainty)+" · "+when+" · "+healthLabel(...advice);
+          diagnosticsRows.append(line);
+        }
+        diagnosticsStatus.textContent=(r.evidenceState==="observed"?healthLabel("Observations disponibles","Observations available"):healthLabel("Preuves partielles","Partial evidence"))+" — "+healthLabel("Observations stockées uniquement : aucune preuve disque ou causalité, aucune recherche, aucun téléchargement ni modification.","Stored observations only: no disk or causal proof, search, download or change.");
+      }catch{diagnosticsRows.replaceChildren();diagnosticsStatus.textContent=healthLabel("Diagnostic indisponible.","Diagnosis unavailable.");}finally{diagnosticsRead.disabled=false;}
+    });
+    diagnosticsPanel.append(diagnosticsTitle,diagnosticsRead,diagnosticsStatus,diagnosticsRows);
     const journal=document.createElement("button"),journalNext=document.createElement("button"),journalRows=document.createElement("ol"),journalStatus=document.createElement("p");
     const journalOperation=document.createElement("select"),journalDays=document.createElement("select"),operationLabel=document.createElement("label"),daysLabel=document.createElement("label"),journalStats=document.createElement("section");
     journalOperation.add(new Option("Toutes les opérations",""));journalOperation.add(new Option("Recherches ciblées","targeted-search"));journalOperation.add(new Option("Sélections de release","release-grab"));
@@ -7986,7 +8050,7 @@ async function renderActiveSources() {
       }catch{accessNote.textContent="Changement non confirmé. Recharge la page.";}finally{accessPrepare.disabled=false;}
     });
     accessPanel.append(accessPrepare,accessConfirm,accessCancel,accessNote);
-    row.append(label,button,disable,output,accessPanel,healthPanel,downloadPanel,operationLabel,daysLabel,journal,journalStatus,journalStats,journalRows,journalNext);
+    row.append(label,button,disable,output,accessPanel,healthPanel,downloadPanel,diagnosticsPanel,operationLabel,daysLabel,journal,journalStatus,journalStats,journalRows,journalNext);
     if(item.kind==="radarr"||item.kind==="sonarr")attachMediaAdditionAccess(row,item);
     if(item.kind==="sonarr"||item.kind==="radarr")attachMediaAdditionAccess(row,item,true);
     if(item.kind==="sonarr"){attachSeriesPolicyAccess(row,item);attachSeasonPolicyAccess(row,item);}

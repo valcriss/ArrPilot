@@ -373,65 +373,83 @@ export function readHealthHistoryUnderLease(
       (!Number.isSafeInteger(trendPage) || trendPage < 1 || trendPage > 13))
   )
     return null;
-  return read(file, (db) => {
-    const activation = readVisibleActivation(db, actor, source);
-    if (!activation) return null;
-    const now = Date.now();
-    const long = days === 30 || days === 365;
-    const statistics = long
-      ? readLongHealthHistory(db, source, activation, days, now)
-      : aggregateObservedHealth(
-          readHealthSamples(db, source, activation, now - days * day, now),
-          now - days * day,
-          now,
-        );
-    if (!statistics) return null;
-    const from = statistics.fromMs;
-    const incidentRows = db
-      .prepare(
-        `SELECT id,suspected_at_ms,opened_at_ms,closed_at_ms,reason,resolution FROM arr_health_incidents
+  return read(file, (db) =>
+    readHealthHistorySnapshot(db, actor, source, days, Date.now(), trendPage),
+  );
+}
+/** Internal read-only projection in the caller's SQLite snapshot. */
+export function readHealthHistorySnapshot(
+  db: DatabaseSync,
+  actor: string,
+  source: string,
+  days: HealthHistoryDays,
+  now: number,
+  trendPage?: number,
+): HealthHistory | null {
+  if (
+    typeof actor !== "string" ||
+    typeof source !== "string" ||
+    !sourcePattern.test(source) ||
+    (days !== 1 && days !== 7 && days !== 30 && days !== 365) ||
+    (trendPage !== undefined &&
+      (!Number.isSafeInteger(trendPage) || trendPage < 1 || trendPage > 13))
+  )
+    return null;
+  const activation = readVisibleActivation(db, actor, source);
+  if (!activation) return null;
+  const long = days === 30 || days === 365;
+  const statistics = long
+    ? readLongHealthHistory(db, source, activation, days, now)
+    : aggregateObservedHealth(
+        readHealthSamples(db, source, activation, now - days * day, now),
+        now - days * day,
+        now,
+      );
+  if (!statistics) return null;
+  const from = statistics.fromMs;
+  const incidentRows = db
+    .prepare(
+      `SELECT id,suspected_at_ms,opened_at_ms,closed_at_ms,reason,resolution FROM arr_health_incidents
       WHERE instance_id=? AND activation_id=? AND (closed_at_ms IS NULL OR closed_at_ms>=?) ORDER BY opened_at_ms DESC,id LIMIT 101`,
+    )
+    .all(source, activation, from);
+  const incidents: HealthIncident[] = incidentRows
+    .slice(0, 100)
+    .flatMap((row) => {
+      if (
+        typeof row.id !== "string" ||
+        !activationPattern.test(row.id) ||
+        typeof row.suspected_at_ms !== "number" ||
+        typeof row.opened_at_ms !== "number" ||
+        !(row.closed_at_ms === null || typeof row.closed_at_ms === "number") ||
+        (row.reason !== "unavailable" &&
+          row.reason !== "auth-rejected" &&
+          row.reason !== "incompatible") ||
+        (row.resolution !== null &&
+          row.resolution !== "observed-recovery" &&
+          row.resolution !== "activation-ended" &&
+          row.resolution !== "restored")
       )
-      .all(source, activation, from);
-    const incidents: HealthIncident[] = incidentRows
-      .slice(0, 100)
-      .flatMap((row) => {
-        if (
-          typeof row.id !== "string" ||
-          !activationPattern.test(row.id) ||
-          typeof row.suspected_at_ms !== "number" ||
-          typeof row.opened_at_ms !== "number" ||
-          !(
-            row.closed_at_ms === null || typeof row.closed_at_ms === "number"
-          ) ||
-          (row.reason !== "unavailable" &&
-            row.reason !== "auth-rejected" &&
-            row.reason !== "incompatible") ||
-          (row.resolution !== null &&
-            row.resolution !== "observed-recovery" &&
-            row.resolution !== "activation-ended" &&
-            row.resolution !== "restored")
-        )
-          return [];
-        return [
-          {
-            id: row.id,
-            suspectedAtMs: row.suspected_at_ms,
-            openedAtMs: row.opened_at_ms,
-            closedAtMs: row.closed_at_ms,
-            reason: row.reason,
-            resolution: row.resolution,
-          },
-        ];
-      });
-    const trend =
-      trendPage === undefined
-        ? undefined
-        : readHealthTrend(db, source, activation, days, from, now, trendPage);
-    if (trendPage !== undefined && !trend) return null;
-    const sums = db
-      .prepare(
-        `SELECT count(*) AS count,
+        return [];
+      return [
+        {
+          id: row.id,
+          suspectedAtMs: row.suspected_at_ms,
+          openedAtMs: row.opened_at_ms,
+          closedAtMs: row.closed_at_ms,
+          reason: row.reason,
+          resolution: row.resolution,
+        },
+      ];
+    });
+  const trend =
+    trendPage === undefined
+      ? undefined
+      : readHealthTrend(db, source, activation, days, from, now, trendPage);
+  if (trendPage !== undefined && !trend) return null;
+  const sums = db
+    .prepare(
+      `SELECT count(*) AS count,
       coalesce(sum(CASE WHEN closed_at_ms IS NULL THEN 1 ELSE 0 END),0) AS open,
       coalesce(sum(CASE WHEN resolution='observed-recovery' THEN 1 ELSE 0 END),0) AS recovered,
       coalesce(sum(CASE WHEN resolution IN ('activation-ended','restored') THEN 1 ELSE 0 END),0) AS interrupted,
@@ -439,88 +457,87 @@ export function readHealthHistoryUnderLease(
       max(max(0,min(coalesce(closed_at_ms,?),?)-max(suspected_at_ms,?))) AS longest,
       max(opened_at_ms) AS lastOpened
       FROM arr_health_incidents WHERE instance_id=? AND activation_id=? AND opened_at_ms<=? AND (closed_at_ms IS NULL OR closed_at_ms>=?)`,
-      )
-      .get(now, now, from, now, now, from, source, activation, now, from);
-    const incidentCount = Number(sums?.count ?? 0),
-      elapsed = Number(sums?.elapsed ?? 0);
-    const incidentTotals = {
-      count: incidentCount,
-      open: Number(sums?.open ?? 0),
-      observedRecoveries: Number(sums?.recovered ?? 0),
-      interrupted: Number(sums?.interrupted ?? 0),
-      elapsedMs: elapsed,
-      meanElapsedMs: incidentCount === 0 ? null : elapsed / incidentCount,
-      maxElapsedMs:
-        sums?.longest === null || sums?.longest === undefined
-          ? null
-          : Number(sums.longest),
-      lastOpenedAtMs:
-        sums?.lastOpened === null || sums?.lastOpened === undefined
-          ? null
-          : Number(sums.lastOpened),
-      observedUnavailableMs:
-        statistics.duration.unavailable +
-        statistics.duration["auth-rejected"] +
-        statistics.duration.incompatible,
-    };
-    const latest = db
-      .prepare(
-        "SELECT state,observed_at_ms,latency_ms FROM arr_health_observations WHERE instance_id=? AND activation_id=? ORDER BY slot DESC LIMIT 1",
-      )
-      .get(source, activation);
-    const versions = readServiceVersionSummary(
-      db,
-      source,
-      activation,
-      now,
-      latest ? Number(latest.observed_at_ms) : null,
-    );
-    const notifications = readSourceNotifications(db, actor, {
-      source,
-      days,
-      page: 1,
-      unreadOnly: false,
-    });
-    const calendarChanges = readSourceNotifications(db, actor, {
-      source,
-      days,
-      page: 1,
-      unreadOnly: false,
-      category: "calendar",
-      code: "calendar-date-changed",
-    });
-    const dailyDigest = readSourceDigest(db, actor, source, "daily");
-    const weeklyDigest = readSourceDigest(db, actor, source, "weekly");
-    return {
-      source,
-      observedAtMs: now,
-      ...(versions ? { versions } : {}),
-      ...(notifications ? { notifications } : {}),
-      ...(calendarChanges ? { calendarChanges } : {}),
-      ...(dailyDigest ? { dailyDigest } : {}),
-      ...(weeklyDigest ? { weeklyDigest } : {}),
-      days,
-      ...(long
-        ? {
-            windowBasis: "utc-calendar-days" as const,
-            quantilePrecisionMs: 100 as const,
-          }
-        : {}),
-      statistics,
-      incidents,
-      incidentsTruncated: incidentRows.length > 100,
-      incidentTotals,
-      alerts: readActiveHealthAlerts(db, source, activation, now),
-      ...(trend ? { trend } : {}),
-      latest: latest
-        ? {
-            state: latest.state as ObservedHealthState,
-            observedAtMs: Number(latest.observed_at_ms),
-            latencyMs:
-              latest.latency_ms === null ? null : Number(latest.latency_ms),
-            stale: now - Number(latest.observed_at_ms) > minute,
-          }
-        : null,
-    };
+    )
+    .get(now, now, from, now, now, from, source, activation, now, from);
+  const incidentCount = Number(sums?.count ?? 0),
+    elapsed = Number(sums?.elapsed ?? 0);
+  const incidentTotals = {
+    count: incidentCount,
+    open: Number(sums?.open ?? 0),
+    observedRecoveries: Number(sums?.recovered ?? 0),
+    interrupted: Number(sums?.interrupted ?? 0),
+    elapsedMs: elapsed,
+    meanElapsedMs: incidentCount === 0 ? null : elapsed / incidentCount,
+    maxElapsedMs:
+      sums?.longest === null || sums?.longest === undefined
+        ? null
+        : Number(sums.longest),
+    lastOpenedAtMs:
+      sums?.lastOpened === null || sums?.lastOpened === undefined
+        ? null
+        : Number(sums.lastOpened),
+    observedUnavailableMs:
+      statistics.duration.unavailable +
+      statistics.duration["auth-rejected"] +
+      statistics.duration.incompatible,
+  };
+  const latest = db
+    .prepare(
+      "SELECT state,observed_at_ms,latency_ms FROM arr_health_observations WHERE instance_id=? AND activation_id=? ORDER BY slot DESC LIMIT 1",
+    )
+    .get(source, activation);
+  const versions = readServiceVersionSummary(
+    db,
+    source,
+    activation,
+    now,
+    latest ? Number(latest.observed_at_ms) : null,
+  );
+  const notifications = readSourceNotifications(db, actor, {
+    source,
+    days,
+    page: 1,
+    unreadOnly: false,
   });
+  const calendarChanges = readSourceNotifications(db, actor, {
+    source,
+    days,
+    page: 1,
+    unreadOnly: false,
+    category: "calendar",
+    code: "calendar-date-changed",
+  });
+  const dailyDigest = readSourceDigest(db, actor, source, "daily");
+  const weeklyDigest = readSourceDigest(db, actor, source, "weekly");
+  return {
+    source,
+    observedAtMs: now,
+    ...(versions ? { versions } : {}),
+    ...(notifications ? { notifications } : {}),
+    ...(calendarChanges ? { calendarChanges } : {}),
+    ...(dailyDigest ? { dailyDigest } : {}),
+    ...(weeklyDigest ? { weeklyDigest } : {}),
+    days,
+    ...(long
+      ? {
+          windowBasis: "utc-calendar-days" as const,
+          quantilePrecisionMs: 100 as const,
+        }
+      : {}),
+    statistics,
+    incidents,
+    incidentsTruncated: incidentRows.length > 100,
+    incidentTotals,
+    alerts: readActiveHealthAlerts(db, source, activation, now),
+    ...(trend ? { trend } : {}),
+    latest: latest
+      ? {
+          state: latest.state as ObservedHealthState,
+          observedAtMs: Number(latest.observed_at_ms),
+          latencyMs:
+            latest.latency_ms === null ? null : Number(latest.latency_ms),
+          stale: now - Number(latest.observed_at_ms) > minute,
+        }
+      : null,
+  };
 }
