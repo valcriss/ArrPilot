@@ -1,3 +1,4 @@
+import { createPrivateReadAdmission } from "./private-read-admission.js";
 import {
   createPrivateDiagnosticReport,
   privateDiagnosticReportInput,
@@ -734,7 +735,7 @@ export function createLocalMcpApprovedCataloguePage(
       expiresAt: number;
     }
   >();
-  const activeScopes = new Set<string>();
+  const activeScopes = createPrivateReadAdmission();
   const clock = () => performance.now();
   function scopeFor(auth: AuthInfo) {
     return createHash("sha256")
@@ -783,40 +784,52 @@ export function createLocalMcpApprovedCataloguePage(
       query.data.source,
       signal,
       async (actor, permission) => {
-        const { extendedRadarr } = query.data;
-        const read = extendedRadarr ? inspectPaged : inspect;
-        const result = await read(
-          actor,
-          query.data.source,
-          { ...permission, ...(scope ? { selectionScope: scope } : {}) },
-          extendedRadarr ? "Radarr" : undefined,
-        );
-        if (result.state === "available")
-          return projectPrivateCataloguePage(
-            result,
-            {
-              ...query.data,
-              includeReportedResolution: Boolean(
-                extendedRadarr &&
-                (query.data.includeResolution ||
-                  query.data.resolution !== undefined),
-              ),
-            },
-            (id) => {
-              const selection = result.episodeSelections?.[id];
-              return scope && selection
-                ? issue(scope, query.data.source, id, selection)
-                : undefined;
-            },
+        // A fresh catalogue can materialize up to 10,000 rows. Share the
+        // existing per-actor / global private-read admission with episode and
+        // diagnostic tools. A bounded FIFO waits only within the original
+        // request deadline, and there is no source read before revalidation.
+        if (!(await activeScopes.acquire(actor, permission.signal)))
+          return null;
+        try {
+          if (!(await permission.stillSignedIn())) return null;
+          const { extendedRadarr } = query.data;
+          const read = extendedRadarr ? inspectPaged : inspect;
+          const result = await read(
+            actor,
+            query.data.source,
+            { ...permission, ...(scope ? { selectionScope: scope } : {}) },
+            extendedRadarr ? "Radarr" : undefined,
           );
-        return result.state === "unavailable"
-          ? {
-              state: "unavailable" as const,
-              ...("reason" in result && result.reason === "catalogue-too-large"
-                ? { reason: result.reason }
-                : {}),
-            }
-          : null;
+          if (result.state === "available")
+            return projectPrivateCataloguePage(
+              result,
+              {
+                ...query.data,
+                includeReportedResolution: Boolean(
+                  extendedRadarr &&
+                  (query.data.includeResolution ||
+                    query.data.resolution !== undefined),
+                ),
+              },
+              (id) => {
+                const selection = result.episodeSelections?.[id];
+                return scope && selection
+                  ? issue(scope, query.data.source, id, selection)
+                  : undefined;
+              },
+            );
+          return result.state === "unavailable"
+            ? {
+                state: "unavailable" as const,
+                ...("reason" in result &&
+                result.reason === "catalogue-too-large"
+                  ? { reason: result.reason }
+                  : {}),
+              }
+            : null;
+        } finally {
+          activeScopes.delete(actor);
+        }
       },
     );
   };
