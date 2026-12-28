@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import {
   parseLibraryGenres,
   readLibraryRowMetadata,
+  projectDeclaredSeriesCoverage,
 } from "./private-library-metadata.js";
 test("genres are closed, deduplicated and never return arbitrary source labels", () => {
   expect(
@@ -74,4 +75,89 @@ test("Sonarr size is a declared exact integer with compatible file count; unknow
       "radarr",
     ),
   ).toEqual({});
+});
+
+test("explicit positive integer runtime is distinct from file or series statistics", () => {
+  expect(readLibraryRowMetadata({ runtime: 42 }, "sonarr")).toEqual({
+    runtimeMinutes: 42,
+  });
+  expect(readLibraryRowMetadata({ runtime: 90 }, "radarr")).toEqual({
+    runtimeMinutes: 90,
+  });
+  for (const runtime of [null, 0, -1, 0.5, 1441, "90", Infinity])
+    expect(
+      readLibraryRowMetadata({ runtime, movieFile: { runtime: 90 } }, "radarr"),
+    ).toEqual({});
+});
+
+test("optional native director, cast and tag/profile IDs reject non-metadata labels", () => {
+  expect(
+    readLibraryRowMetadata(
+      {
+        director: "Jeanne Durand",
+        cast: ["Marie A"],
+        tags: [1, 2],
+        qualityProfileId: 3,
+      },
+      "radarr",
+    ),
+  ).toEqual({
+    director: "Jeanne Durand",
+    cast: ["Marie A"],
+    tagIds: [1, 2],
+    qualityProfileId: 3,
+  });
+  expect(
+    readLibraryRowMetadata(
+      {
+        director: "/mnt/private",
+        cast: ["https://private"],
+        tags: [1, 1],
+        qualityProfileId: 0,
+      },
+      "radarr",
+    ),
+  ).toEqual({});
+});
+
+test("Sonarr structure retains only bounded explicit season numbers and total episode declarations", () => {
+  const raw = {
+    statistics: { totalEpisodeCount: 20, episodeFileCount: 17 },
+    seasons: [
+      { seasonNumber: 2, monitored: false },
+      { seasonNumber: 0 },
+      { seasonNumber: 1 },
+    ],
+  };
+  expect(readLibraryRowMetadata(raw, "sonarr").seriesStructure).toEqual({
+    declaredTotalEpisodes: 20,
+    seasonNumbers: [0, 1, 2],
+  });
+  expect(readLibraryRowMetadata(raw, "radarr").seriesStructure).toBeUndefined();
+  expect(
+    readLibraryRowMetadata(
+      { ...raw, seasons: [{ seasonNumber: 1 }, { seasonNumber: 1 }] },
+      "sonarr",
+    ).seriesStructure,
+  ).toEqual({ declaredTotalEpisodes: 20, seasonNumbers: null });
+  expect(
+    readLibraryRowMetadata(
+      {
+        statistics: { totalEpisodeCount: -1 },
+        seasons: [{ seasonNumber: -1 }],
+      },
+      "sonarr",
+    ).seriesStructure,
+  ).toBeUndefined();
+  expect(
+    readLibraryRowMetadata({ seasons: [] }, "sonarr").seriesStructure,
+  ).toEqual({ declaredTotalEpisodes: null, seasonNumbers: [] });
+  expect([
+    projectDeclaredSeriesCoverage(20, 17),
+    projectDeclaredSeriesCoverage(20, 20),
+    projectDeclaredSeriesCoverage(0, 0),
+    projectDeclaredSeriesCoverage(20, 21),
+    projectDeclaredSeriesCoverage(null, 17),
+    projectDeclaredSeriesCoverage(20, null),
+  ]).toEqual(["below", "equal", "empty", "unknown", "unknown", "unknown"]);
 });

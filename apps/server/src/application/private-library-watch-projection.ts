@@ -69,17 +69,33 @@ const episode = z.strictObject({
 });
 const count = z.int().min(0).max(50000),
   page = z.int().min(1).max(2500);
+const episodeFilter = z
+  .strictObject({
+    seasonNumber: seasonNumber.optional(),
+    episodeNumber: episodeNumber.optional(),
+    fileState: episode.shape.fileState.optional(),
+  })
+  .refine((f) => f.episodeNumber === undefined || f.seasonNumber !== undefined);
 export const watchSeriesInput = z.strictObject({
   source,
   canonicalId: positive,
   includeSpecials: z.boolean().default(false),
   page: page.default(1),
+  episodeFilter: episodeFilter.optional(),
 });
 const row = episode
   .extend({ status, declared: z.boolean() })
   .refine((v) => v.declared || v.status === "unknown");
 const ordered = (a: z.infer<typeof episode>, b: z.infer<typeof episode>) =>
   a.seasonNumber - b.seasonNumber || a.episodeNumber - b.episodeNumber;
+const matchesEpisode = (
+  e: z.infer<typeof episode>,
+  f?: z.infer<typeof episodeFilter>,
+) =>
+  !f ||
+  ((f.seasonNumber === undefined || e.seasonNumber === f.seasonNumber) &&
+    (f.episodeNumber === undefined || e.episodeNumber === f.episodeNumber) &&
+    (f.fileState === undefined || e.fileState === f.fileState));
 const eligible = (r: z.infer<typeof row>) =>
   ["unknown", "to-watch", "in-progress"].includes(r.status);
 export const watchSeriesOutput = z
@@ -87,6 +103,10 @@ export const watchSeriesOutput = z
     source,
     canonicalId: positive,
     includeSpecials: z.boolean(),
+    episodeFilter: episodeFilter.optional(),
+    fileCoverage: z
+      .strictObject({ reported: count, none: count, unknown: count })
+      .optional(),
     page,
     observedAt: z.iso.datetime(),
     basis: z.literal(
@@ -117,16 +137,24 @@ export const watchSeriesOutput = z
           v.coverage.abandoned +
           v.coverage.rewatch &&
       v.coverage.explicit <= v.total &&
+      (!v.episodeFilter || v.fileCoverage !== undefined) &&
+      (!v.fileCoverage ||
+        v.fileCoverage.reported +
+          v.fileCoverage.none +
+          v.fileCoverage.unknown ===
+          v.total) &&
       v.rows.length ===
         Math.max(0, Math.min(20, v.total - (v.page - 1) * 20)) &&
       v.nextPage === (v.page * 20 < v.total ? v.page + 1 : null) &&
       v.rows.every(
         (r, i) =>
           (v.includeSpecials || r.seasonNumber !== 0) &&
+          matchesEpisode(r, v.episodeFilter) &&
           (i === 0 || ordered(v.rows[i - 1]!, r) < 0),
       ) &&
       (!v.next ||
         (eligible(v.next) &&
+          matchesEpisode(v.next, v.episodeFilter) &&
           (v.includeSpecials || v.next.seasonNumber !== 0))) &&
       (v.page !== 1 ||
         !v.rows.some(eligible) ||
@@ -145,6 +173,7 @@ export function projectWatchSeries(
   rawEntries: unknown,
   observedAt: string,
 ) {
+  if (q.episodeFilter?.seasonNumber === 0 && !q.includeSpecials) return null;
   const eps = z.array(episode).max(50000).safeParse(rawEpisodes),
     entries = z.array(watchEntry).max(50000).safeParse(rawEntries);
   if (!eps.success || !entries.success) return null;
@@ -186,12 +215,15 @@ export function projectWatchSeries(
       rewatch: 0,
       explicit: 0,
     },
-    rows: z.infer<typeof row>[] = [];
+    rows: z.infer<typeof row>[] = [],
+    fileCoverage = { reported: 0, none: 0, unknown: 0 };
   for (const e of eps.data) {
     const k = key(e.seasonNumber, e.episodeNumber);
     if (seen.has(k)) return null;
     seen.add(k);
     if (!q.includeSpecials && e.seasonNumber === 0) continue;
+    if (!matchesEpisode(e, q.episodeFilter)) continue;
+    fileCoverage[e.fileState]++;
     const d = declared.get(k),
       s = d?.status ?? "unknown";
     if (d) coverage.explicit++;
@@ -228,6 +260,7 @@ export function projectWatchSeries(
     total: rows.length,
     nextPage: q.page * 20 < rows.length ? q.page + 1 : null,
     coverage,
+    fileCoverage,
     seriesStatus,
     next:
       rows.find((r) =>

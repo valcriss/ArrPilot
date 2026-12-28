@@ -20,4 +20,4 @@ Les candidats sont uniquement des copies **observées fraîchement** dans cette 
 - Tri des copies qui satisfont les filtres : nombre de genres aimés correspondants décroissant, note déclarée décroissante (connue avant inconnue), titre puis identifiant canonique. Les genres indisponibles n'obtiennent pas de points inventés. Les genres aimés classent, ne sont pas une obligation de correspondance.
 - Pages de 20, statistiques de couverture et d'écartements exclusifs. Une nouvelle page est une nouvelle observation (pas de promesse de gel des données entre requêtes).
 
-Aucun appel d'écriture Arr, recherche d'indexeur, ajout, téléchargement ou moteur de recommandation externe. Les listes, le visionnage déclaratif et le prochain épisode relèvent des autres critères LIB-006/LIB-007, qui restent à implémenter.
+Aucun appel d'écriture Arr, recherche d'indexeur, ajout, téléchargement ou moteur de recommandation externe. Les listes, le visionnage déclaratif et le prochain épisode sont indépendants ; voir [Listes personnelles](private-personal-lists.md) (LIB-006) et [Visionnage déclaratif](private-watch-status.md) (LIB-007).

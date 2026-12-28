@@ -327,11 +327,33 @@ test("real local OIDC authorizes separate preference consent and never widens th
       },
       canEdit: true,
     })),
-    series: vi.fn(async () => ({
+    series: vi.fn(async (_auth: unknown, input: unknown) => ({
       source,
       canonicalId: 42,
       includeSpecials: false,
       page: 1,
+      ...((
+        input as {
+          episodeFilter?: {
+            seasonNumber?: number;
+            episodeNumber?: number;
+            fileState?: "reported" | "none" | "unknown";
+          };
+        }
+      ).episodeFilter
+        ? {
+            episodeFilter: (
+              input as {
+                episodeFilter?: {
+                  seasonNumber?: number;
+                  episodeNumber?: number;
+                  fileState?: "reported" | "none" | "unknown";
+                };
+              }
+            ).episodeFilter,
+            fileCoverage: { reported: 0, none: 0, unknown: 0 },
+          }
+        : {}),
       observedAt: "2026-12-28T12:00:00.000Z",
       basis:
         "observed-source-episode-catalogue-independent-declarations" as const,
@@ -492,6 +514,7 @@ test("real local OIDC authorizes separate preference consent and never widens th
       total: 0,
       nextCursor: null,
       continuationUnavailable: false,
+      responseLimited: false,
       physicalFileEvidence: "not-checked" as const,
       rows: [],
     };
@@ -799,6 +822,24 @@ test("real local OIDC authorizes separate preference consent and never widens th
       '"basis":"observed-source-episode-catalogue-independent-declarations"',
     );
     expect(libraryWatch.series).toHaveBeenCalledOnce();
+    expect(
+      await call(extended, "tools/call", {
+        name: "get_watch_progress",
+        arguments: {
+          source,
+          canonicalId: 42,
+          episodeFilter: {
+            seasonNumber: 1,
+            episodeNumber: 2,
+            fileState: "unknown",
+          },
+        },
+      }),
+    ).toContain(
+      '"episodeFilter":{"seasonNumber":1,"episodeNumber":2,"fileState":"unknown"}',
+    );
+    expect(libraryWatch.series).toHaveBeenCalledTimes(2);
+
     expect(await call(basic)).toContain("get_library_summary");
     expect(
       await call(basic, "tools/call", {
@@ -850,10 +891,10 @@ test("real local OIDC authorizes separate preference consent and never widens th
         name: "search_library",
         arguments: {
           sources: [source],
-          filters: { genres: ["drama"], yearFrom: 2026 },
+          filters: { genres: ["drama"], yearFrom: 2026, minRuntimeMinutes: 45 },
         },
       }),
-    ).toContain('"genres":["drama"]');
+    ).toContain('"minRuntimeMinutes":45');
     expect(
       await call(basic, "tools/call", {
         name: "list_library_movies",

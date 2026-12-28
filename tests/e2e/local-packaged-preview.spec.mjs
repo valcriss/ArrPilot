@@ -472,6 +472,68 @@ test("the private setup saves disabled drafts after two factors and never reveal
                     scope: "filtered-source-copies",
                     kind: "radarr",
                     titles: 10000,
+                    runtime: {
+                      basis: "source-declared-title-runtime-minutes",
+                      buckets: [
+                        "1-30",
+                        "31-60",
+                        "61-90",
+                        "91-120",
+                        "121-180",
+                        "181-1440",
+                      ].map((band) => ({
+                        band,
+                        count: band === "91-120" ? 4000 : 0,
+                      })),
+                      unknownTitles: 6000,
+                    },
+                    technical: {
+                      basis:
+                        "reported-movie-file-memberships-not-physical-or-track-counts",
+                      ...Object.fromEntries(
+                        [
+                          ["videoCodecs", "hevc"],
+                          ["dynamicRanges", "hdr10"],
+                          ["audioCodecs", "dts"],
+                          ["audioLanguages", "fra"],
+                          ["subtitleLanguages", "fra"],
+                        ].map(([key, value]) => [
+                          key,
+                          {
+                            buckets: [{ value, count: 400 }],
+                            taggedFiles: 400,
+                            emptyFiles: 0,
+                            unknownFiles: 400,
+                            partialFiles: 0,
+                            omittedMemberships: 0,
+                          },
+                        ]),
+                      ),
+                    },
+                    quality: {
+                      basis:
+                        "source-local-reported-movie-file-quality-not-cross-profile",
+                      qualityIds: {
+                        buckets: [{ id: 5, count: 400 }],
+                        taggedFiles: 400,
+                        emptyFiles: 0,
+                        unknownFiles: 400,
+                        omittedMemberships: 0,
+                      },
+                      customFormatIds: {
+                        buckets: [{ id: 17, count: 300 }],
+                        taggedFiles: 300,
+                        emptyFiles: 100,
+                        unknownFiles: 400,
+                        omittedMemberships: 0,
+                      },
+                      scoreSigns: {
+                        negative: 100,
+                        zero: 100,
+                        positive: 200,
+                        unknown: 400,
+                      },
+                    },
                     monitoring: { monitored: 7000, unmonitored: 3000 },
                     files: { reported: 800, none: 8000, unknown: 1200 },
                     genres: {
@@ -679,6 +741,30 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       radarrPage.getByText("Genres (plusieurs par titre) :", { exact: false }),
     ).toContainText("drama : 400");
+    await expect(
+      radarrPage.getByText("Durée déclarée (minutes) :", { exact: false }),
+    ).toContainText("91-120 : 4000");
+    await expect(
+      radarrPage.getByText("Codecs vidéo (fichiers avec déclaration", {
+        exact: false,
+      }),
+    ).toContainText("hevc : 400");
+    await expect(
+      radarrPage.getByText("Langues audio (fichiers avec déclaration", {
+        exact: false,
+      }),
+    ).toContainText("inconnus : 400");
+    await expect(
+      radarrPage.getByText("Qualités déclarées (ID local)", { exact: false }),
+    ).toContainText("5 : 400");
+    await expect(
+      radarrPage.getByText("Formats personnalisés (ID local)", {
+        exact: false,
+      }),
+    ).toContainText("17 : 300");
+    await expect(
+      radarrPage.getByText("Scores de formats déclarés", { exact: false }),
+    ).toContainText("Non comparables entre profils");
     expect(pageRequests.at(-1)).toMatchObject({
       page: 1,
       includeStatistics: true,
@@ -5841,6 +5927,58 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
               },
             });
           }
+          if (input.episodeFilter) {
+            expect(input).toEqual({
+              action: "watch-series",
+              draftId: id,
+              canonicalId: 42,
+              includeSpecials: false,
+              page: 1,
+              episodeFilter: {
+                seasonNumber: 1,
+                episodeNumber: 2,
+                fileState: "reported",
+              },
+            });
+            const exact = {
+              seasonNumber: 1,
+              episodeNumber: 2,
+              title: "Second épisode",
+              fileState: "reported",
+              status: "unknown",
+              declared: false,
+            };
+            return route.fulfill({
+              json: {
+                state: "watch-series",
+                result: {
+                  source: id,
+                  canonicalId: 42,
+                  includeSpecials: false,
+                  page: 1,
+                  episodeFilter: input.episodeFilter,
+                  fileCoverage: { reported: 1, none: 0, unknown: 0 },
+                  basis:
+                    "observed-source-episode-catalogue-independent-declarations",
+                  observedAt: "2026-12-28T15:00:00Z",
+                  total: 1,
+                  nextPage: null,
+                  coverage: {
+                    watched: 0,
+                    unknown: 1,
+                    toWatch: 0,
+                    inProgress: 0,
+                    abandoned: 0,
+                    rewatch: 0,
+                    explicit: 0,
+                  },
+                  seriesStatus: "unknown",
+                  next: exact,
+                  rows: [exact],
+                },
+              },
+            });
+          }
           expect(input).toEqual({
             action: "watch-series",
             draftId: id,
@@ -6202,6 +6340,39 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                 scope: "filtered-source-copies",
                 kind: "sonarr",
                 titles: 4,
+                runtime: {
+                  basis: "source-declared-title-runtime-minutes",
+                  buckets: [
+                    "1-30",
+                    "31-60",
+                    "61-90",
+                    "91-120",
+                    "121-180",
+                    "181-1440",
+                  ].map((band) => ({ band, count: band === "31-60" ? 3 : 0 })),
+                  unknownTitles: 1,
+                },
+                seriesStructure: {
+                  basis:
+                    "source-declared-series-structure-not-unique-or-physical",
+                  seasonDeclarations: {
+                    knownSeries: 3,
+                    unknownSeries: 1,
+                    declaredCount: "9",
+                    seriesWithSpecials: 1,
+                  },
+                  episodeDeclarations: {
+                    knownSeries: 3,
+                    unknownSeries: 1,
+                    declaredCount: "250",
+                  },
+                  declaredCoverage: {
+                    equal: 1,
+                    below: 1,
+                    empty: 1,
+                    unknown: 1,
+                  },
+                },
                 monitoring: { monitored: 3, unmonitored: 1 },
                 files: { reported: 2, none: 1, unknown: 1 },
                 genres: {
@@ -7409,6 +7580,21 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
         exact: false,
       }),
     ).toBeVisible();
+    await expect(
+      activeStats.getByText("Saisons déclarées (sous-total par exemplaire)", {
+        exact: false,
+      }),
+    ).toContainText("9 · séries renseignées : 3/4");
+    await expect(
+      activeStats.getByText("Épisodes déclarés (sous-total par exemplaire)", {
+        exact: false,
+      }),
+    ).toContainText("250");
+    await expect(
+      activeStats.getByText("Comparaison des comptes déclarés", {
+        exact: false,
+      }),
+    ).toContainText("Ne prouve pas la complétude physique");
     const recentAdded = activeStats.getByRole("region", {
       name: "Ajouts récents",
     });
@@ -7555,7 +7741,32 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
         exact: true,
       }),
     ).toBeVisible();
-    expect(watchActions).toEqual(["watch-read", "watch-save", "watch-series"]);
+    await watch.getByLabel("Filtre épisode (facultatif)").fill("2");
+    await expect(
+      watch.getByRole("button", { name: "Consulter la progression" }),
+    ).toBeDisabled();
+    await watch.getByLabel("Filtre saison (facultatif)").fill("1");
+    await watch.getByLabel("Filtre disponibilité").selectOption("reported");
+    await watch
+      .getByRole("button", { name: "Consulter la progression" })
+      .click();
+    await expect(watch.getByRole("status").last()).toContainText(
+      "Résultats filtrés (pas toute la série).",
+    );
+    await expect(watch.getByRole("status").last()).toContainText(
+      "Fichiers déclarés / absents / inconnus : 1 / 0 / 0",
+    );
+    await expect(
+      watch.getByText("S1E1 · Premier épisode · Vu · Aucun fichier déclaré", {
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    expect(watchActions).toEqual([
+      "watch-read",
+      "watch-save",
+      "watch-series",
+      "watch-series",
+    ]);
     const growth = page.getByRole("region", {
       name: "Historique de la bibliothèque",
     });
@@ -9298,16 +9509,117 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
           });
         if (q.action === "library-search") {
           searchCalls.push(q.query);
+          if (q.query.sources.length === 1 && q.query.sources[0] === b) {
+            expect(q.query.filters).toEqual({
+              fileQualityId: 5,
+              customFormatId: 17,
+              minCustomFormatScore: -5,
+              maxCustomFormatScore: 0,
+            });
+            const observedAt = "2026-12-28T15:00:00Z";
+            return route.fulfill({
+              json: {
+                state: "library-search",
+                result: {
+                  basis: "fresh-authorized-source-copy-search",
+                  observedAt,
+                  sources: [
+                    {
+                      source: b,
+                      state: "observed",
+                      kind: "film",
+                      observedAt,
+                      scanned: 1,
+                      matched: 1,
+                      excluded: 0,
+                      unknownFilter: 0,
+                      otherKind: 0,
+                    },
+                  ],
+                  partial: false,
+                  kind: "all",
+                  filters: q.query.filters,
+                  sort: "title",
+                  sortDirection: "asc",
+                  pageSize: 20,
+                  offset: 0,
+                  total: 1,
+                  nextCursor: null,
+                  continuationUnavailable: false,
+                  responseLimited: false,
+                  physicalFileEvidence: "not-checked",
+                  rows: [
+                    {
+                      source: b,
+                      kind: "film",
+                      nativeId: 12,
+                      canonicalId: 111,
+                      title: "Film qualité fictif",
+                      year: 2026,
+                      runtimeMinutes: 100,
+                      director: null,
+                      cast: null,
+                      tagIds: null,
+                      qualityProfileId: 1,
+                      configuredCutoffId: null,
+                      fileMetadata: null,
+                      fileQualityMetadata: {
+                        qualityId: 5,
+                        customFormatIds: [17, 22],
+                        customFormatScore: -5,
+                      },
+                      monitored: true,
+                      fileState: "reported",
+                      resolution: 1080,
+                      declaredBytes: 100,
+                      declaredEpisodeFiles: null,
+                      addedAt: observedAt,
+                      genres: [],
+                      rating: null,
+                      seriesStatus: null,
+                    },
+                  ],
+                },
+              },
+            });
+          }
+          const requestedStructure =
+            q.query.filters.seasonNumber === undefined
+              ? {}
+              : {
+                  seasonNumber: 0,
+                  declaredSeriesCoverage: "below",
+                };
           expect(q.query.sources).toEqual([a, b]);
           expect(q.query.filters).toEqual({
             title: "Série",
             yearFrom: 2020,
+            minRuntimeMinutes: 30,
             genres: ["drama"],
+            ...requestedStructure,
           });
           const observedAt = "2026-12-28T15:00:00Z";
           return route.fulfill({
             json: {
               state: "library-search",
+              ...(q.exportFormat === "csv"
+                ? {
+                    exported: {
+                      format: "csv",
+                      fileName: "arrpilot-library-search.csv",
+                      mimeType: "text/csv;charset=utf-8",
+                      basis: "fresh-authorized-source-copy-search",
+                      observedAt,
+                      partial: true,
+                      offset: 0,
+                      total: 1,
+                      rowCount: 1,
+                      nextCursor: null,
+                      physicalFileEvidence: "not-checked",
+                      csv: '"record_type","title"\r\n"summary",""\r\n"copy","Série fictive"\r\n',
+                    },
+                  }
+                : {}),
               result: {
                 basis: "fresh-authorized-source-copy-search",
                 observedAt,
@@ -9327,7 +9639,13 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
                 ],
                 partial: true,
                 kind: "all",
-                filters: { title: "Série", yearFrom: 2020, genres: ["drama"] },
+                filters: {
+                  title: "Série",
+                  yearFrom: 2020,
+                  minRuntimeMinutes: 30,
+                  genres: ["drama"],
+                  ...requestedStructure,
+                },
                 sort: "title",
                 sortDirection: "asc",
                 pageSize: 20,
@@ -9335,6 +9653,7 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
                 total: 1,
                 nextCursor: null,
                 continuationUnavailable: false,
+                responseLimited: false,
                 physicalFileEvidence: "not-checked",
                 rows: [
                   {
@@ -9344,11 +9663,23 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
                     canonicalId: 123,
                     title: "Série fictive",
                     year: 2026,
+                    runtimeMinutes: 42,
+                    director: null,
+                    cast: null,
+                    tagIds: null,
+                    qualityProfileId: null,
+                    configuredCutoffId: null,
+                    fileMetadata: null,
                     monitored: true,
                     fileState: "reported",
                     resolution: null,
                     declaredBytes: 100,
                     declaredEpisodeFiles: 3,
+                    seriesStructure: {
+                      declaredTotalEpisodes: 5,
+                      seasonNumbers: [0, 1, 2],
+                    },
+                    declaredSeriesCoverage: "below",
                     addedAt: observedAt,
                     genres: ["drama"],
                     rating: null,
@@ -9584,6 +9915,9 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
     await overview.getByLabel("Titre recherché", { exact: true }).fill("Série");
     await overview.getByLabel("Année min.", { exact: true }).fill("2020");
     await overview
+      .getByLabel("Durée déclarée min. (min)", { exact: true })
+      .fill("30");
+    await overview
       .getByRole("combobox", { name: "Genre", exact: true })
       .selectOption("drama");
     await overview
@@ -9608,6 +9942,93 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
       "arrpilot-library-search.json",
     );
     expect(searchCalls).toHaveLength(2);
+    const csvDownload = page.waitForEvent("download");
+    await overview
+      .getByRole("button", { name: "Exporter les résultats CSV" })
+      .click();
+    const csv = await csvDownload;
+    expect(csv.suggestedFilename()).toBe("arrpilot-library-search.csv");
+    expect(await readFile(await csv.path(), "utf8")).toContain(
+      '"copy","Série fictive"',
+    );
+    expect(searchCalls).toHaveLength(3);
+    await overview
+      .getByLabel("Saison déclarée (numéro)", { exact: true })
+      .fill("0");
+    await overview
+      .getByRole("combobox", {
+        name: "Couverture de série déclarée",
+        exact: true,
+      })
+      .selectOption("below");
+    await overview
+      .getByRole("button", { name: "Rechercher", exact: true })
+      .click();
+    await expect(
+      overview.getByText("Fichiers/épisodes déclarés : 3/5", { exact: false }),
+    ).toBeVisible();
+    expect(searchCalls).toHaveLength(4);
+    const formatField = overview.getByLabel(
+      "ID format personnalisé (une source)",
+      { exact: true },
+    );
+    await formatField.fill("17");
+    await overview
+      .getByRole("button", { name: "Rechercher", exact: true })
+      .click();
+    await expect(
+      overview.getByText("Recherche indisponible ou curseur expiré.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    expect(searchCalls).toHaveLength(4); // no cross-source ID comparison
+    await overview
+      .getByLabel("Deuxième source de bibliothèque (facultative)")
+      .selectOption("");
+    await overview
+      .getByLabel("Première source de bibliothèque")
+      .selectOption(b);
+    await overview.getByLabel("Titre recherché", { exact: true }).fill("");
+    await overview.getByLabel("Année min.", { exact: true }).fill("");
+    await overview
+      .getByLabel("Durée déclarée min. (min)", { exact: true })
+      .fill("");
+    await overview
+      .getByRole("combobox", { name: "Genre", exact: true })
+      .selectOption("");
+    await overview
+      .getByLabel("Saison déclarée (numéro)", { exact: true })
+      .fill("");
+    await overview
+      .getByRole("combobox", {
+        name: "Couverture de série déclarée",
+        exact: true,
+      })
+      .selectOption("");
+    await overview
+      .getByLabel("ID qualité fichier déclarée (une source)", { exact: true })
+      .fill("5");
+    await overview
+      .getByLabel("Score de formats min. (une source)", { exact: true })
+      .fill("-5");
+    await overview
+      .getByLabel("Score de formats max. (une source)", { exact: true })
+      .fill("0");
+    await overview
+      .getByRole("button", { name: "Rechercher", exact: true })
+      .click();
+    await expect(
+      overview.getByText(
+        /Film qualité fictif.*Qualité fichier locale : 5.*Formats locaux : 17, 22.*Score déclaré : -5/u,
+      ),
+    ).toBeVisible();
+    expect(searchCalls).toHaveLength(5);
+    await overview
+      .getByLabel("Première source de bibliothèque")
+      .selectOption(a);
+    await overview
+      .getByLabel("Deuxième source de bibliothèque (facultative)")
+      .selectOption(b);
     await overview
       .getByText("Recherche avancée dans la bibliothèque", { exact: true })
       .click();

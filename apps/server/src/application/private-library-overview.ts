@@ -1,13 +1,24 @@
 import {
   libraryGenreKeys,
+  libraryRuntime,
+  librarySeriesStructure,
+  libraryTagIds,
+  libraryProfileId,
+  libraryPersonName,
+  libraryCastNames,
   type LibraryRowMetadata,
 } from "./private-library-metadata.js";
 import { z } from "zod";
+import {
+  libraryFileMetadata,
+  libraryFileQualityMetadata,
+} from "./private-library-file-metadata.js";
 import { createPrivateRead } from "./private-arr-draft-inspection.js";
 import {
   createVerifiedArrStatus,
   createVerifiedPrivateWebCatalogue,
   createVerifiedRadarrStreamProbe,
+  createVerifiedPrivateQualityProfileReader,
 } from "./verified-arr-status.js";
 import {
   privateLibraryStatistics,
@@ -23,6 +34,14 @@ const kind = z.literal(["film", "series"]),
   files = z.strictObject({ reported: count, none: count, unknown: count }),
   monitoring = z.strictObject({ monitored: count, unmonitored: count });
 const resolution = z.literal([480, 576, 720, 1080, 2160]);
+const nativeGenres = z
+  .array(z.enum(libraryGenreKeys))
+  .max(libraryGenreKeys.length);
+const nativeRating = z.strictObject({
+  provider: z.literal(["tmdb", "sonarr-reported"]),
+  tenths: z.int().min(0).max(100),
+});
+const nativeAddedAt = z.iso.datetime();
 export const privateLibraryOverviewInput = z.strictObject({
   sources: z
     .array(source)
@@ -168,12 +187,26 @@ export type LibrarySourceData = {
   versionRows?: NativeLibraryVersion[];
 };
 export type NativeLibraryVersion = Compact &
-  Pick<LibraryRowMetadata, "genreKeys" | "rating" | "endedSeries"> & {
+  Pick<
+    LibraryRowMetadata,
+    | "genreKeys"
+    | "rating"
+    | "endedSeries"
+    | "runtimeMinutes"
+    | "tagIds"
+    | "qualityProfileId"
+    | "director"
+    | "cast"
+    | "fileMetadata"
+    | "fileQualityMetadata"
+    | "seriesStructure"
+  > & {
     nativeId: number;
     year: number;
     declaredBytes: number | null;
     declaredEpisodeFiles: number | null;
     addedAt: string | null;
+    configuredCutoffId?: number;
   };
 type Query = z.infer<typeof privateLibraryOverviewInput>;
 type Output = z.infer<typeof privateLibraryOverviewOutput>;
@@ -347,6 +380,7 @@ export function createPrivateLibraryGroupRead(options: Options) {
       observedAt: string,
     ) => T | null,
     includeVersions = false,
+    includeConfiguredCutoff = false,
   ) => {
     const checked =
       privateLibraryOverviewInput.shape.sources.safeParse(sources);
@@ -391,6 +425,14 @@ export function createPrivateLibraryGroupRead(options: Options) {
             const status = await createVerifiedArrStatus(read)(target, permit);
             if (status.state !== "reachable" || !(await permit.canContinue()))
               return null;
+            // Opt-in source-local configured target only, never per-file compliance.
+            const readProfiles = includeConfiguredCutoff
+              ? createVerifiedPrivateQualityProfileReader(read)
+              : null;
+            const firstProfiles = readProfiles
+              ? await readProfiles(target, permit, { source })
+              : null;
+            if (!(await permit.canContinue())) return null;
             const stream =
               target.kind === "Radarr"
                 ? await createVerifiedRadarrStreamProbe(read, true)(
@@ -416,6 +458,27 @@ export function createPrivateLibraryGroupRead(options: Options) {
               !(await permit.canContinue())
             )
               return null;
+            const lastProfiles = readProfiles
+              ? await readProfiles(target, permit, { source })
+              : null;
+            if (!(await permit.canContinue())) return null;
+            const stableCutoffs =
+              firstProfiles?.state === "observed" &&
+              lastProfiles?.state === "observed" &&
+              firstProfiles.kind === lastProfiles.kind &&
+              JSON.stringify(
+                [...firstProfiles.profiles].sort((a, b) => a.id - b.id),
+              ) ===
+                JSON.stringify(
+                  [...lastProfiles.profiles].sort((a, b) => a.id - b.id),
+                )
+                ? new Map(
+                    lastProfiles.profiles.map((profile) => [
+                      profile.id,
+                      profile.cutoffId,
+                    ]),
+                  )
+                : new Map<number, number>();
             const observedAt = new Date().toISOString();
             const native =
               catalogue.kind === "radarr"
@@ -475,16 +538,43 @@ export function createPrivateLibraryGroupRead(options: Options) {
                         ? r.reportedEpisodeFiles
                         : null;
                     const added = "nativeAddedAt" in r ? r.nativeAddedAt : null;
-                    const genres = z
-                      .array(z.enum(libraryGenreKeys))
-                      .max(libraryGenreKeys.length)
-                      .safeParse("genreKeys" in r ? r.genreKeys : undefined);
-                    const rating = z
-                      .strictObject({
-                        provider: z.literal(["tmdb", "sonarr-reported"]),
-                        tenths: z.int().min(0).max(100),
-                      })
-                      .safeParse("rating" in r ? r.rating : undefined);
+                    const genres = nativeGenres.safeParse(
+                      "genreKeys" in r ? r.genreKeys : undefined,
+                    );
+                    const rating = nativeRating.safeParse(
+                      "rating" in r ? r.rating : undefined,
+                    );
+                    const runtime = libraryRuntime.safeParse(
+                      "runtimeMinutes" in r ? r.runtimeMinutes : undefined,
+                    );
+                    const tags = libraryTagIds.safeParse(
+                      "tagIds" in r ? r.tagIds : undefined,
+                    );
+                    const profile = libraryProfileId.safeParse(
+                      "qualityProfileId" in r ? r.qualityProfileId : undefined,
+                    );
+                    const configuredCutoff = profile.success
+                      ? libraryProfileId.safeParse(
+                          stableCutoffs.get(profile.data),
+                        )
+                      : null;
+                    const director = libraryPersonName.safeParse(
+                      "director" in r ? r.director : undefined,
+                    );
+                    const cast = libraryCastNames.safeParse(
+                      "cast" in r ? r.cast : undefined,
+                    );
+                    const technical = libraryFileMetadata.safeParse(
+                      "fileMetadata" in r ? r.fileMetadata : undefined,
+                    );
+                    const fileQuality = libraryFileQualityMetadata.safeParse(
+                      "fileQualityMetadata" in r
+                        ? r.fileQualityMetadata
+                        : undefined,
+                    );
+                    const structure = librarySeriesStructure.safeParse(
+                      "seriesStructure" in r ? r.seriesStructure : undefined,
+                    );
 
                     return {
                       ...base,
@@ -501,11 +591,36 @@ export function createPrivateLibraryGroupRead(options: Options) {
                         : null,
                       addedAt:
                         typeof added === "string" &&
-                        z.iso.datetime().safeParse(added).success
+                        nativeAddedAt.safeParse(added).success
                           ? added
                           : null,
                       ...(genres.success ? { genreKeys: genres.data } : {}),
                       ...(rating.success ? { rating: rating.data } : {}),
+                      ...(runtime.success
+                        ? { runtimeMinutes: runtime.data }
+                        : {}),
+                      ...(tags.success ? { tagIds: tags.data } : {}),
+                      ...(profile.success
+                        ? { qualityProfileId: profile.data }
+                        : {}),
+                      ...(configuredCutoff?.success
+                        ? { configuredCutoffId: configuredCutoff.data }
+                        : {}),
+                      ...(director.success ? { director: director.data } : {}),
+                      ...(cast.success ? { cast: cast.data } : {}),
+                      ...(catalogue.kind === "radarr" &&
+                      base.fileState === "reported" &&
+                      technical.success
+                        ? { fileMetadata: technical.data }
+                        : {}),
+                      ...(catalogue.kind === "radarr" &&
+                      base.fileState === "reported" &&
+                      fileQuality.success
+                        ? { fileQualityMetadata: fileQuality.data }
+                        : {}),
+                      ...(catalogue.kind === "sonarr" && structure.success
+                        ? { seriesStructure: structure.data }
+                        : {}),
                       ...("endedSeries" in r &&
                       typeof r.endedSeries === "boolean"
                         ? { endedSeries: r.endedSeries }

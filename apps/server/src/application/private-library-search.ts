@@ -1,6 +1,28 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { libraryGenreKeys } from "./private-library-metadata.js";
+import {
+  audioChannels,
+  audioCodec,
+  dynamicRange,
+  videoCodec,
+  trackLanguage,
+  libraryFileMetadata,
+  libraryFileQualityMetadata,
+  libraryLocalFileId,
+  libraryCustomFormatScore,
+} from "./private-library-file-metadata.js";
+import {
+  libraryGenreKeys,
+  libraryRuntime,
+  librarySeasonNumber,
+  librarySeriesStructure,
+  declaredSeriesCoverage,
+  projectDeclaredSeriesCoverage,
+  libraryTagIds,
+  libraryProfileId,
+  libraryPersonName,
+  libraryCastNames,
+} from "./private-library-metadata.js";
 import {
   createPrivateLibraryGroupRead,
   privateLibraryOverviewInput,
@@ -23,6 +45,23 @@ const filter = z
     title: z.string().trim().min(1).max(100).optional(),
     yearFrom: z.int().min(1800).max(9999).optional(),
     yearTo: z.int().min(1800).max(9999).optional(),
+    minRuntimeMinutes: libraryRuntime.optional(),
+    maxRuntimeMinutes: libraryRuntime.optional(),
+    director: libraryPersonName.optional(),
+    cast: libraryPersonName.optional(),
+    tagId: libraryProfileId.optional(),
+    qualityProfileId: libraryProfileId.optional(),
+    configuredCutoffId: libraryProfileId.optional(),
+    fileQualityId: libraryLocalFileId.optional(),
+    customFormatId: libraryLocalFileId.optional(),
+    minCustomFormatScore: libraryCustomFormatScore.optional(),
+    maxCustomFormatScore: libraryCustomFormatScore.optional(),
+    videoCodec: videoCodec.optional(),
+    dynamicRange: dynamicRange.optional(),
+    audioCodec: audioCodec.optional(),
+    audioLanguage: trackLanguage.optional(),
+    audioChannels: audioChannels.optional(),
+    subtitleLanguage: trackLanguage.optional(),
     genres: z
       .array(genre)
       .min(1)
@@ -38,18 +77,26 @@ const filter = z
     minDeclaredBytes: bytes.optional(),
     maxDeclaredBytes: bytes.optional(),
     seriesStatus: z.literal(["ended", "continuing"]).optional(),
+    seasonNumber: librarySeasonNumber.optional(),
+    declaredSeriesCoverage: declaredSeriesCoverage.optional(),
   })
   .refine(
     (f) =>
       (f.yearFrom === undefined ||
         f.yearTo === undefined ||
         f.yearFrom <= f.yearTo) &&
+      (f.minRuntimeMinutes === undefined ||
+        f.maxRuntimeMinutes === undefined ||
+        f.minRuntimeMinutes <= f.maxRuntimeMinutes) &&
       (f.addedFrom === undefined ||
         f.addedTo === undefined ||
         f.addedFrom <= f.addedTo) &&
       (f.minDeclaredBytes === undefined ||
         f.maxDeclaredBytes === undefined ||
-        f.minDeclaredBytes <= f.maxDeclaredBytes),
+        f.minDeclaredBytes <= f.maxDeclaredBytes) &&
+      (f.minCustomFormatScore === undefined ||
+        f.maxCustomFormatScore === undefined ||
+        f.minCustomFormatScore <= f.maxCustomFormatScore),
   );
 export const privateLibrarySearchInput = z.strictObject({
   sources: privateLibraryOverviewInput.shape.sources,
@@ -60,7 +107,25 @@ export const privateLibrarySearchInput = z.strictObject({
   pageSize: z.int().min(1).max(100).default(20),
   cursor: cursor.optional(),
 });
+export const privateLibrarySearchExportInput = privateLibrarySearchInput.extend(
+  {
+    format: z.enum(["json", "csv"]).default("json"),
+  },
+);
 type Query = z.infer<typeof privateLibrarySearchInput>;
+function scopedIds(q: Query) {
+  return (
+    q.sources.length === 1 ||
+    (q.filters.tagId === undefined &&
+      q.filters.qualityProfileId === undefined &&
+      q.filters.configuredCutoffId === undefined &&
+      q.filters.fileQualityId === undefined &&
+      q.filters.customFormatId === undefined &&
+      q.filters.minCustomFormatScore === undefined &&
+      q.filters.maxCustomFormatScore === undefined)
+  );
+}
+const responseMaxBytes = 512 * 1024;
 const rating = z.strictObject({
   provider: z.literal(["tmdb", "sonarr-reported"]),
   tenths: z.int().min(0).max(100),
@@ -72,6 +137,14 @@ const row = z.strictObject({
   canonicalId: id.nullable(),
   title: z.string().min(1).max(160),
   year: z.int().min(0).max(9999),
+  runtimeMinutes: libraryRuntime.nullable(),
+  director: libraryPersonName.nullable(),
+  cast: libraryCastNames.nullable(),
+  tagIds: libraryTagIds.nullable(),
+  qualityProfileId: libraryProfileId.nullable(),
+  configuredCutoffId: libraryProfileId.nullable(),
+  fileMetadata: libraryFileMetadata.nullable(),
+  fileQualityMetadata: libraryFileQualityMetadata.optional(),
   monitored: z.boolean(),
   fileState,
   resolution: resolution.nullable(),
@@ -81,6 +154,8 @@ const row = z.strictObject({
   genres: z.array(genre).max(libraryGenreKeys.length).nullable(),
   rating: rating.nullable(),
   seriesStatus: z.literal(["ended", "continuing"]).nullable(),
+  seriesStructure: librarySeriesStructure.optional(),
+  declaredSeriesCoverage: declaredSeriesCoverage.optional(),
 });
 const entry = z.discriminatedUnion("state", [
   z.strictObject({ source, state: z.literal("unavailable") }),
@@ -116,6 +191,7 @@ export const privateLibrarySearchOutput = z
     total: count,
     nextCursor: cursor.nullable(),
     continuationUnavailable: z.boolean(),
+    responseLimited: z.boolean(),
     physicalFileEvidence: z.literal("not-checked"),
     rows: z.array(row).max(100),
   })
@@ -130,14 +206,20 @@ export const privateLibrarySearchOutput = z
       pageSize: v.pageSize,
     };
     return (
+      scopedIds(q) &&
       observed.length > 0 &&
       new Set(v.sources.map((s) => s.source)).size === v.sources.length &&
       v.partial ===
         (observed.length !== v.sources.length ||
           observed.some((s) => s.unknownFilter > 0)) &&
       v.total === observed.reduce((n, s) => n + s.matched, 0) &&
-      v.rows.length === Math.max(0, Math.min(v.pageSize, v.total - v.offset)) &&
-      (v.offset + v.pageSize < v.total
+      Buffer.byteLength(JSON.stringify(v)) <= responseMaxBytes &&
+      (v.responseLimited
+        ? v.rows.length > 0 &&
+          v.rows.length < Math.max(0, Math.min(v.pageSize, v.total - v.offset))
+        : v.rows.length ===
+          Math.max(0, Math.min(v.pageSize, v.total - v.offset))) &&
+      (v.offset + v.rows.length < v.total
         ? (v.nextCursor !== null) !== v.continuationUnavailable
         : v.nextCursor === null && !v.continuationUnavailable) &&
       new Set(v.rows.map((r) => r.source + ":" + r.nativeId)).size ===
@@ -148,11 +230,178 @@ export const privateLibrarySearchOutput = z
             (s) => s.source === r.source && s.kind === r.kind && s.matched > 0,
           ) &&
           (v.kind === "all" || r.kind === v.kind) &&
+          (r.configuredCutoffId === null || r.qualityProfileId !== null) &&
+          (r.fileMetadata === null ||
+            (r.kind === "film" && r.fileState === "reported")) &&
+          (r.fileQualityMetadata === undefined ||
+            (r.kind === "film" && r.fileState === "reported")) &&
+          (r.seriesStructure === undefined
+            ? r.declaredSeriesCoverage === undefined
+            : r.kind === "series" &&
+              r.declaredSeriesCoverage ===
+                projectDeclaredSeriesCoverage(
+                  r.seriesStructure.declaredTotalEpisodes,
+                  r.declaredEpisodeFiles,
+                )) &&
           criterion(r, v.filters) === true &&
           (i === 0 || compare(v.rows[i - 1]!, r, q) < 0),
       )
     );
   });
+// The CSV page has an explicit summary record even when it contains zero copies.
+const csvMaxBytes = 1024 * 1024;
+export const privateLibrarySearchCsvOutput = z.strictObject({
+  format: z.literal("csv"),
+  fileName: z.literal("arrpilot-library-search.csv"),
+  mimeType: z.literal("text/csv;charset=utf-8"),
+  basis: z.literal("fresh-authorized-source-copy-search"),
+  observedAt: z.iso.datetime(),
+  sources: z.array(entry).min(1).max(2),
+  partial: z.boolean(),
+  kind,
+  filters: filter,
+  sort: privateLibrarySearchInput.shape.sort.unwrap(),
+  sortDirection: privateLibrarySearchInput.shape.sortDirection.unwrap(),
+  pageSize: z.int().min(1).max(100),
+  offset: count,
+  total: count,
+  rowCount: z.int().min(0).max(100),
+  nextCursor: cursor.nullable(),
+  continuationUnavailable: z.boolean(),
+  responseLimited: z.boolean(),
+  physicalFileEvidence: z.literal("not-checked"),
+  csv: z.string().refine((value) => Buffer.byteLength(value) <= csvMaxBytes),
+});
+type SearchPage = z.infer<typeof privateLibrarySearchOutput>;
+
+/** Export only one freshly observed, validated page. Never export internal paths
+ * or opaque continuation handles in the file; the SDK response retains them. */
+export function projectLibrarySearchCsv(raw: SearchPage) {
+  const validated = privateLibrarySearchOutput.safeParse(raw);
+  if (!validated.success) return null;
+  const { rows, ...page } = validated.data;
+  const meta = [
+    "record_type",
+    "basis",
+    "observed_at",
+    "partial",
+    "total_matches",
+    "offset",
+    "page_size",
+    "page_copies",
+    "has_next_page",
+    "continuation_unavailable",
+    "response_limited",
+    "physical_file_evidence",
+    "search_kind",
+    "filters",
+    "sort",
+    "sort_direction",
+    "source_coverage",
+  ];
+  const fields = [
+    "source",
+    "kind",
+    "native_id",
+    "canonical_id",
+    "title",
+    "year",
+    "runtime_minutes",
+    "director",
+    "cast",
+    "tag_ids",
+    "quality_profile_id",
+    "configured_cutoff_id",
+    "file_metadata",
+    "file_quality_metadata",
+    "monitored",
+    "file_state",
+    "resolution",
+    "declared_bytes",
+    "declared_episode_files",
+    "added_at",
+    "genres",
+    "rating",
+    "series_status",
+    "series_structure",
+    "declared_series_coverage",
+  ];
+  const encode = (value: string | number | boolean | null) => {
+    let str = value === null ? "" : String(value);
+    // Escape formula-like strings even behind whitespace/control characters.
+    // Always double internal quotes and quote the entire cell (RFC 4180).
+    if (
+      typeof value === "string" &&
+      (/^[\s\p{Cc}\p{Cf}]*[=+\-@＝＋－＠]/u.test(str) || /^[\t\r\n]/u.test(str))
+    )
+      str = "'" + str;
+    return '"' + str.replace(/"/gu, '""') + '"';
+  };
+  const json = (value: unknown) =>
+    value === null ? null : JSON.stringify(value);
+  const summary = [
+    "summary",
+    page.basis,
+    page.observedAt,
+    page.partial,
+    page.total,
+    page.offset,
+    page.pageSize,
+    rows.length,
+    page.nextCursor !== null,
+    page.continuationUnavailable,
+    page.responseLimited,
+    page.physicalFileEvidence,
+    page.kind,
+    json(page.filters),
+    page.sort,
+    page.sortDirection,
+    json(page.sources),
+    ...fields.map(() => null),
+  ];
+  const copies = rows.map((r) => [
+    "copy",
+    ...meta.slice(1).map(() => null),
+    r.source,
+    r.kind,
+    r.nativeId,
+    r.canonicalId,
+    r.title,
+    r.year,
+    r.runtimeMinutes,
+    r.director,
+    json(r.cast),
+    json(r.tagIds),
+    r.qualityProfileId,
+    r.configuredCutoffId,
+    json(r.fileMetadata),
+    json(r.fileQualityMetadata ?? null),
+    r.monitored,
+    r.fileState,
+    r.resolution,
+    r.declaredBytes,
+    r.declaredEpisodeFiles,
+    r.addedAt,
+    json(r.genres),
+    json(r.rating),
+    r.seriesStatus,
+    json(r.seriesStructure ?? null),
+    r.declaredSeriesCoverage ?? null,
+  ]);
+  const csv =
+    [[...meta, ...fields], summary, ...copies]
+      .map((record) => record.map(encode).join(","))
+      .join("\r\n") + "\r\n";
+  const result = privateLibrarySearchCsvOutput.safeParse({
+    ...page,
+    format: "csv",
+    fileName: "arrpilot-library-search.csv",
+    mimeType: "text/csv;charset=utf-8",
+    rowCount: rows.length,
+    csv,
+  });
+  return result.success ? result.data : null;
+}
 type SearchRow = z.infer<typeof row>;
 type Criterion = true | false | null;
 function criterion(r: SearchRow, f: Query["filters"]): Criterion {
@@ -164,6 +413,136 @@ function criterion(r: SearchRow, f: Query["filters"]): Criterion {
   if (f.yearFrom !== undefined)
     c.push(r.year === 0 ? null : r.year >= f.yearFrom);
   if (f.yearTo !== undefined) c.push(r.year === 0 ? null : r.year <= f.yearTo);
+  if (f.minRuntimeMinutes !== undefined)
+    c.push(
+      r.runtimeMinutes === null
+        ? null
+        : r.runtimeMinutes >= f.minRuntimeMinutes,
+    );
+  if (f.maxRuntimeMinutes !== undefined)
+    c.push(
+      r.runtimeMinutes === null
+        ? null
+        : r.runtimeMinutes <= f.maxRuntimeMinutes,
+    );
+  const nameMatches = (name: string, query: string) =>
+    name.toLocaleLowerCase("en").includes(query.toLocaleLowerCase("en"));
+  if (f.director !== undefined)
+    c.push(r.director === null ? null : nameMatches(r.director, f.director));
+  if (f.cast !== undefined)
+    c.push(
+      r.cast === null
+        ? null
+        : r.cast.some((name) => nameMatches(name, f.cast!)),
+    );
+  if (f.tagId !== undefined)
+    c.push(r.tagIds === null ? null : r.tagIds.includes(f.tagId));
+  if (f.qualityProfileId !== undefined)
+    c.push(
+      r.qualityProfileId === null
+        ? null
+        : r.qualityProfileId === f.qualityProfileId,
+    );
+  if (f.configuredCutoffId !== undefined)
+    c.push(
+      r.configuredCutoffId === null
+        ? null
+        : r.configuredCutoffId === f.configuredCutoffId,
+    );
+  const fq = r.fileQualityMetadata;
+  if (f.fileQualityId !== undefined)
+    c.push(
+      r.fileState === "none"
+        ? false
+        : fq?.qualityId == null
+          ? null
+          : fq.qualityId === f.fileQualityId,
+    );
+  if (f.customFormatId !== undefined)
+    c.push(
+      r.fileState === "none"
+        ? false
+        : fq?.customFormatIds == null
+          ? null
+          : fq.customFormatIds.includes(f.customFormatId),
+    );
+  if (f.minCustomFormatScore !== undefined)
+    c.push(
+      r.fileState === "none"
+        ? false
+        : fq?.customFormatScore == null
+          ? null
+          : fq.customFormatScore >= f.minCustomFormatScore,
+    );
+  if (f.maxCustomFormatScore !== undefined)
+    c.push(
+      r.fileState === "none"
+        ? false
+        : fq?.customFormatScore == null
+          ? null
+          : fq.customFormatScore <= f.maxCustomFormatScore,
+    );
+  const technical = r.fileMetadata;
+  const valueMatches = <T>(
+    value: T | null | undefined,
+    filter: T | undefined,
+  ): Criterion =>
+    filter === undefined
+      ? true
+      : value === null || value === undefined
+        ? null
+        : value === filter;
+  const combine = (values: Criterion[]): Criterion =>
+    values.includes(false) ? false : values.includes(null) ? null : true;
+  const any = (values: Criterion[]): Criterion =>
+    values.includes(true) ? true : values.includes(null) ? null : false;
+  // When a file is explicitly absent the criterion is false. Aggregate series and
+  // unknown embedded film metadata are unknown, not invented or inferred.
+  const hasTechnicalFilter =
+    f.videoCodec !== undefined ||
+    f.dynamicRange !== undefined ||
+    f.audioCodec !== undefined ||
+    f.audioLanguage !== undefined ||
+    f.audioChannels !== undefined ||
+    f.subtitleLanguage !== undefined;
+  if (hasTechnicalFilter) {
+    if (r.fileState === "none") c.push(false);
+    else if (technical === null) c.push(null);
+    else {
+      c.push(
+        valueMatches(technical.videoCodec, f.videoCodec),
+        valueMatches(technical.dynamicRange, f.dynamicRange),
+      );
+      if (
+        f.audioCodec !== undefined ||
+        f.audioLanguage !== undefined ||
+        f.audioChannels !== undefined
+      )
+        c.push(
+          technical.audioTracks === null
+            ? null
+            : any(
+                technical.audioTracks.map((track) =>
+                  combine([
+                    valueMatches(track.codec, f.audioCodec),
+                    valueMatches(track.language, f.audioLanguage),
+                    valueMatches(track.channels, f.audioChannels),
+                  ]),
+                ),
+              ),
+        );
+      if (f.subtitleLanguage !== undefined)
+        c.push(
+          technical.subtitleLanguages === null
+            ? null
+            : any(
+                technical.subtitleLanguages.map((lang) =>
+                  valueMatches(lang, f.subtitleLanguage),
+                ),
+              ),
+        );
+    }
+  }
   if (f.genres !== undefined)
     c.push(
       r.genres === null ? null : f.genres.every((g) => r.genres!.includes(g)),
@@ -200,6 +579,26 @@ function criterion(r: SearchRow, f: Query["filters"]): Criterion {
           ? null
           : r.seriesStatus === f.seriesStatus,
     );
+  if (f.seasonNumber !== undefined)
+    c.push(
+      r.kind !== "series"
+        ? false
+        : r.seriesStructure?.seasonNumbers == null
+          ? null
+          : r.seriesStructure.seasonNumbers.includes(f.seasonNumber),
+    );
+  if (f.declaredSeriesCoverage !== undefined) {
+    const coverage = r.declaredSeriesCoverage ?? "unknown";
+    c.push(
+      r.kind !== "series"
+        ? false
+        : f.declaredSeriesCoverage === "unknown"
+          ? coverage === "unknown"
+          : coverage === "unknown"
+            ? null
+            : coverage === f.declaredSeriesCoverage,
+    );
+  }
   return c.includes(false) ? false : c.includes(null) ? null : true;
 }
 function toRow(
@@ -214,6 +613,20 @@ function toRow(
     canonicalId: r.canonicalId,
     title: r.title,
     year: r.year,
+    runtimeMinutes: r.runtimeMinutes ?? null,
+    director: r.director ?? null,
+    cast: r.cast ?? null,
+    tagIds: r.tagIds ?? null,
+    qualityProfileId: r.qualityProfileId ?? null,
+    configuredCutoffId:
+      r.qualityProfileId === undefined ? null : (r.configuredCutoffId ?? null),
+    fileMetadata:
+      kind === "film" && r.fileState === "reported"
+        ? (r.fileMetadata ?? null)
+        : null,
+    ...(kind === "film" && r.fileState === "reported" && r.fileQualityMetadata
+      ? { fileQualityMetadata: r.fileQualityMetadata }
+      : {}),
     monitored: r.monitored,
     fileState: r.fileState,
     resolution: r.resolution,
@@ -228,6 +641,15 @@ function toRow(
         : r.endedSeries
           ? "ended"
           : "continuing",
+    ...(kind === "series" && r.seriesStructure
+      ? {
+          seriesStructure: r.seriesStructure,
+          declaredSeriesCoverage: projectDeclaredSeriesCoverage(
+            r.seriesStructure.declaredTotalEpisodes,
+            r.declaredEpisodeFiles,
+          ),
+        }
+      : {}),
   });
 }
 function compare(a: SearchRow, b: SearchRow, q: Query) {
@@ -269,6 +691,7 @@ export function projectLibrarySearch(
   issue: (offset: number) => string | null,
 ) {
   if (
+    !scopedIds(q) ||
     observations.length !== q.sources.length ||
     !count.safeParse(offset).success
   )
@@ -324,9 +747,8 @@ export function projectLibrarySearch(
   }
   if (!sources.some((s) => s.state === "observed")) return null;
   rows.sort((a, b) => compare(a, b, q));
-  const hasMore = offset + q.pageSize < rows.length,
-    nextCursor = hasMore ? issue(offset + q.pageSize) : null;
-  const out = privateLibrarySearchOutput.safeParse({
+  const page = rows.slice(offset, offset + q.pageSize);
+  const base = {
     basis: "fresh-authorized-source-copy-search",
     observedAt,
     sources,
@@ -342,10 +764,37 @@ export function projectLibrarySearch(
     pageSize: q.pageSize,
     offset,
     total: rows.length,
+    physicalFileEvidence: "not-checked" as const,
+  };
+  const desired = page.length;
+  // Count the longest possible envelope and cursor before allocating a real one.
+  let used = Buffer.byteLength(
+    JSON.stringify({
+      ...base,
+      rows: [],
+      nextCursor: "0".repeat(32),
+      continuationUnavailable: false,
+      responseLimited: false,
+    }),
+  );
+  let fit = 0;
+  for (const entry of page) {
+    const added =
+      Buffer.byteLength(JSON.stringify(entry)) + (fit === 0 ? 0 : 1);
+    if (used + added > responseMaxBytes) break;
+    used += added;
+    fit++;
+  }
+  page.length = fit;
+  if (desired > 0 && page.length === 0) return null;
+  const hasMore = offset + page.length < rows.length;
+  const nextCursor = hasMore ? issue(offset + page.length) : null;
+  const out = privateLibrarySearchOutput.safeParse({
+    ...base,
+    rows: page,
     nextCursor,
     continuationUnavailable: hasMore && nextCursor === null,
-    physicalFileEvidence: "not-checked",
-    rows: rows.slice(offset, offset + q.pageSize),
+    responseLimited: page.length < desired,
   });
   return out.success ? out.data : null;
 }
@@ -420,7 +869,7 @@ export function createPrivateLibrarySearch(
     p: Parameters<ReturnType<typeof createPrivateLibraryGroupRead>>[2],
   ) => {
     const checked = privateLibrarySearchInput.safeParse(input);
-    if (!checked.success) return null;
+    if (!checked.success || !scopedIds(checked.data)) return null;
     const q = checked.data,
       fingerprint = JSON.stringify({ ...q, cursor: undefined });
     const offset = q.cursor ? cursors.read(actor, fingerprint, q.cursor) : 0;
@@ -434,6 +883,7 @@ export function createPrivateLibrarySearch(
           cursors.issue(actor, fingerprint, n),
         ),
       true,
+      q.filters.configuredCutoffId !== undefined,
     );
   };
 }

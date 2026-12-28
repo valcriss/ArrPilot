@@ -75,11 +75,59 @@ export async function startArrHttpsDraftFixture(
     movieMonitoringUndo = false,
     movieMonitoringBatch = false,
     movieMonitoringCutoff = false,
+    detailedLibrary = false,
   } = {},
 ) {
   const vendor = vendors.get(kind);
   if (!vendor) throw new Error("Unapproved fixture vendor");
-  const { product, version, path, rows } = vendor;
+  const { product, version, path } = vendor;
+  const rows = detailedLibrary
+    ? vendor.rows.map((row) =>
+        kind === "radarr"
+          ? {
+              ...row,
+              runtime: 102,
+              hasFile: true,
+              movieFileId: 71,
+              movieFile: {
+                id: 71,
+                movieId: row.id,
+                size: 345_678_901,
+                quality: { quality: { id: 5, resolution: 1080 } },
+                customFormats: [
+                  { id: 17, name: "private format name" },
+                  { id: 22 },
+                ],
+                customFormatScore: -5,
+                mediaInfo: {
+                  videoCodec: "HEVC",
+                  videoDynamicRangeType: "HDR10",
+                  audioStreams: [
+                    { codec: "DTS", language: "fra", channels: 5.1 },
+                    { codec: "DTS", language: "fra", channels: 2 },
+                    { codec: "AAC", language: null, channels: 2 },
+                  ],
+                  subtitleStreams: [{ language: "fra" }],
+                },
+                path: "/fixture/private-stats-file",
+              },
+            }
+          : {
+              ...row,
+              runtime: 42,
+              seasons: [
+                { seasonNumber: 0 },
+                { seasonNumber: 1 },
+                { seasonNumber: 2 },
+              ],
+              statistics: {
+                episodeFileCount: 2,
+                totalEpisodeCount: 5,
+                sizeOnDisk: 123456,
+              },
+            },
+      )
+    : vendor.rows;
   const identity = kind + "-draft.fixture.invalid";
   const basePath = "/fixture/" + kind + "-draft";
   const { key, cert, ca } =

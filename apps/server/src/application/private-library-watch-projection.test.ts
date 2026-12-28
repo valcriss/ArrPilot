@@ -90,3 +90,66 @@ test("progress uses declarations independently of file state, special filter and
     }).success,
   ).toBe(false);
 });
+
+test("exact season, episode and file criteria preserve unknowns and distinguish filtered progress", () => {
+  const episodes = [
+    episode(0, 1, "reported"),
+    episode(1, 1, "reported"),
+    episode(1, 2, "none"),
+    episode(1, 3, "unknown"),
+    episode(2, 1, "none"),
+  ];
+  const entries = [
+    declaration({ kind: "series", canonicalId: 42 }, "watched"),
+    declaration(
+      { kind: "episode", canonicalId: 42, seasonNumber: 1, episodeNumber: 1 },
+      "watched",
+    ),
+  ];
+  const season = projectWatchSeries(
+    { ...q, episodeFilter: { seasonNumber: 1 } },
+    episodes,
+    entries,
+    now,
+  );
+  expect(season).toMatchObject({
+    total: 3,
+    fileCoverage: { reported: 1, none: 1, unknown: 1 },
+    coverage: { watched: 1, unknown: 2 },
+    next: { episodeNumber: 2 },
+  });
+  const unknown = projectWatchSeries(
+    { ...q, episodeFilter: { seasonNumber: 1, fileState: "unknown" } },
+    episodes,
+    entries,
+    now,
+  );
+  expect(unknown).toMatchObject({
+    total: 1,
+    fileCoverage: { reported: 0, none: 0, unknown: 1 },
+    rows: [{ episodeNumber: 3 }],
+  });
+  expect(
+    projectWatchSeries(
+      {
+        ...q,
+        episodeFilter: {
+          seasonNumber: 1,
+          episodeNumber: 2,
+          fileState: "reported",
+        },
+      },
+      episodes,
+      entries,
+      now,
+    ),
+  ).toMatchObject({ total: 0, next: null });
+  expect(
+    projectWatchSeries(
+      { ...q, episodeFilter: { seasonNumber: 0 } },
+      episodes,
+      entries,
+      now,
+    ),
+  ).toBeNull();
+});

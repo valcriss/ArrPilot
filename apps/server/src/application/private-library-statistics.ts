@@ -4,6 +4,20 @@ import {
   type LibraryGenre,
 } from "./private-library-metadata.js";
 import { z } from "zod";
+import {
+  libraryDetailAccumulator,
+  libraryRuntimeStatistics,
+  libraryTechnicalStatistics,
+  librarySeriesStructureStatistics,
+  validRuntimeStatistics,
+  validTechnicalStatistics,
+  validSeriesStructureStatistics,
+} from "./private-library-detail-statistics.js";
+import {
+  libraryQualityAccumulator,
+  libraryQualityStatistics,
+  validQualityStatistics,
+} from "./private-library-quality-statistics.js";
 import { maxStreamedRadarrCatalogueRows } from "./private-arr-catalogue-limits.js";
 
 const count = z.int().min(0).max(maxStreamedRadarrCatalogueRows);
@@ -18,6 +32,7 @@ const common = {
   observedAt: z.iso.datetime(),
   scope: z.literal("filtered-source-copies"),
   titles: count,
+  runtime: libraryRuntimeStatistics,
   monitoring: z.strictObject({ monitored: count, unmonitored: count }),
   files: z.strictObject({ reported: count, none: count, unknown: count }),
   genres: z.strictObject({
@@ -37,42 +52,58 @@ const common = {
     omittedTitles: count,
   }),
 };
-export const privateLibraryStatistics = z.discriminatedUnion("kind", [
-  z.strictObject({
-    ...common,
-    kind: z.literal("radarr"),
-    resolution: z.strictObject({
-      buckets: z
-        .array(z.strictObject({ resolution: z.literal(resolutions), count }))
-        .length(resolutions.length),
-      unknownReportedFiles: count,
+export const privateLibraryStatistics = z
+  .discriminatedUnion("kind", [
+    z.strictObject({
+      ...common,
+      kind: z.literal("radarr"),
+      technical: libraryTechnicalStatistics,
+      quality: libraryQualityStatistics,
+      resolution: z.strictObject({
+        buckets: z
+          .array(z.strictObject({ resolution: z.literal(resolutions), count }))
+          .length(resolutions.length),
+        unknownReportedFiles: count,
+      }),
+      storage: z.strictObject({
+        knownReportedFiles: count,
+        unknownReportedFiles: count,
+        declaredBytes: decimal.nullable(),
+        basis: z.literal("source-declared-not-physical-or-deduplicated"),
+      }),
     }),
-    storage: z.strictObject({
-      knownReportedFiles: count,
-      unknownReportedFiles: count,
-      declaredBytes: decimal.nullable(),
-      basis: z.literal("source-declared-not-physical-or-deduplicated"),
+    z.strictObject({
+      ...common,
+      kind: z.literal("sonarr"),
+      seriesStructure: librarySeriesStructureStatistics,
+      seriesStorage: z.strictObject({
+        knownSeries: count,
+        unknownSeries: count,
+        declaredBytes: decimal.nullable(),
+        basis: z.literal("source-declared-not-physical-or-deduplicated"),
+      }),
+      episodeFiles: z.strictObject({
+        knownSeries: count,
+        unknownSeries: count,
+        declaredCount: decimal.nullable(),
+        basis: z.literal(
+          "source-reported-series-file-count-not-episode-completeness",
+        ),
+      }),
     }),
-  }),
-  z.strictObject({
-    ...common,
-    kind: z.literal("sonarr"),
-    seriesStorage: z.strictObject({
-      knownSeries: count,
-      unknownSeries: count,
-      declaredBytes: decimal.nullable(),
-      basis: z.literal("source-declared-not-physical-or-deduplicated"),
-    }),
-    episodeFiles: z.strictObject({
-      knownSeries: count,
-      unknownSeries: count,
-      declaredCount: decimal.nullable(),
-      basis: z.literal(
-        "source-reported-series-file-count-not-episode-completeness",
-      ),
-    }),
-  }),
-]);
+  ])
+  .refine(
+    (s) =>
+      validRuntimeStatistics(s.runtime, s.titles) &&
+      (s.kind === "radarr"
+        ? validTechnicalStatistics(s.technical, s.files.reported) &&
+          validQualityStatistics(s.quality, s.files.reported)
+        : validSeriesStructureStatistics(
+            s.seriesStructure,
+            s.titles,
+            s.files.reported + s.files.none,
+          )),
+  );
 type StatisticsRow = LibraryRowMetadata & {
   year: number;
   monitored: boolean;
@@ -113,7 +144,10 @@ export function projectPrivateLibraryStatistics(
     unknownSeriesSizes = 0,
     seriesBytes = 0n;
 
+  const detail = libraryDetailAccumulator(kind),
+    quality = libraryQualityAccumulator();
   for (const row of rows) {
+    detail.add(row);
     titles++;
     const genres = row.genreKeys;
     if (
@@ -135,6 +169,7 @@ export function projectPrivateLibraryStatistics(
       years.set(row.year, (years.get(row.year) ?? 0) + 1);
     else unknownYear++;
     if (kind === "radarr" && row.files === "reported") {
+      quality.add(row.fileQualityMetadata);
       const r = row.reportedResolution;
       if (r !== undefined && resolutionCounts.has(r))
         resolutionCounts.set(r, resolutionCounts.get(r)! + 1);
@@ -178,6 +213,7 @@ export function projectPrivateLibraryStatistics(
     observedAt,
     scope: "filtered-source-copies" as const,
     titles,
+    runtime: detail.runtime(),
     monitoring,
     files,
     genres: {
@@ -203,6 +239,8 @@ export function projectPrivateLibraryStatistics(
     ? {
         ...commonResult,
         kind,
+        technical: detail.technical(),
+        quality: quality.result(),
         resolution: {
           buckets: [...resolutionCounts].map(([resolution, count]) => ({
             resolution,
@@ -221,6 +259,7 @@ export function projectPrivateLibraryStatistics(
     : {
         ...commonResult,
         kind,
+        seriesStructure: detail.series(),
         seriesStorage: {
           knownSeries: knownSeriesSizes,
           unknownSeries: unknownSeriesSizes,
@@ -266,6 +305,7 @@ export function matchesPrivateCatalogueStatistics(
   const { titles, files, monitoring, years, genres } = stats;
   const sum = (values: number[]) => values.reduce((total, n) => total + n, 0);
   if (
+    !validRuntimeStatistics(stats.runtime, titles) ||
     genres.taggedTitles + genres.emptyTitles + genres.unknownTitles !==
       titles ||
     new Set(genres.buckets.map((b) => b.genre)).size !==
@@ -290,6 +330,8 @@ export function matchesPrivateCatalogueStatistics(
   if (stats.kind === "radarr") {
     const { resolution, storage } = stats;
     return (
+      validTechnicalStatistics(stats.technical, files.reported) &&
+      validQualityStatistics(stats.quality, files.reported) &&
       new Set(resolution.buckets.map((row) => row.resolution)).size ===
         resolutions.length &&
       sum(resolution.buckets.map((row) => row.count)) +
@@ -304,6 +346,11 @@ export function matchesPrivateCatalogueStatistics(
   }
   const { episodeFiles, seriesStorage } = stats;
   return (
+    validSeriesStructureStatistics(
+      stats.seriesStructure,
+      titles,
+      episodeFiles.knownSeries,
+    ) &&
     seriesStorage.knownSeries + seriesStorage.unknownSeries === titles &&
     seriesStorage.knownSeries <= episodeFiles.knownSeries &&
     (seriesStorage.knownSeries === 0 && titles > 0

@@ -1,5 +1,8 @@
 import {
   privateLibrarySearchInput,
+  privateLibrarySearchExportInput,
+  privateLibrarySearchCsvOutput,
+  projectLibrarySearchCsv,
   privateLibrarySearchOutput,
   matchesLibrarySearch,
 } from "../application/private-library-search.js";
@@ -437,7 +440,7 @@ export function registerLocalPrivateCataloguePageTool(
     "read_local_arr_catalogue_page",
     {
       description:
-        "Read a fresh page of up to 20 titles from one explicitly approved source. Filter title by text or exact tvdb:123 (Sonarr) or tmdb:123 (Radarr) identity. Optional year, monitoring (monitored/unmonitored), and fileState (reported/none/unknown) narrow the same approved source before paging. Pages do not pin a snapshot by default. Only with extendedRadarr=true, set reuseObservation=true to allow a prior exact authorized page for up to 60 seconds; the observation timestamp, reuse mode and not-current-state-proof warning are returned. This never substitutes for a fresh read before an action. A mutation invalidates this local process cache; observation reuse can be refused during a mutation or a revoked/changed grant. Omit reuseObservation for a fresh read. Fresh catalogue reads share two active private-read permits, one per actor; at most eight distinct actors may wait within the original request deadline. A refused or expired request returns no partial page. Set extendedRadarr=true only for an approved Radarr source in the local administrator trial to page a bounded library of up to 10,000 films; it does not increase the 20-title response size. With extendedRadarr, filter resolution by 480, 576, 720, 1080, 2160 or unknown, only on source-reported files. A resolution filter returns the matching declared resolution when known; otherwise use includeResolution=true to request the reported resolution on all rows. Missing resolution remains unknown, and a title without a reported file cannot match a resolution filter. No disk inspection. Set includeNativeIds=true for source-local media IDs usable by the media download evidence tool, never cross-source IDs. Set includeFileCounts for counts across all matching rows from that single approved read, not just the requested page. Set includeStatistics=true for fresh filtered-source copy aggregates: monitoring, files, bounded years and closed-vocabulary multiple-genre memberships (empty/unknown separate), Radarr resolution/declared byte coverage or Sonarr declared episode-file and series-byte coverage. Decimal totals are exact strings; unknown data remains unknown; not physical, deduplicated storage, completeness, or history. Cannot combine statistics with reuseObservation. File states come from the source, not a disk check. Set includeReleaseDates to return known Radarr cinema, digital and physical calendar days separately, not proof of file or availability. Set releaseWindow (inclusive ISO from/to, optional kind) to list Radarr titles by earliest matching date and return only matching dates. With a Radarr releaseWindow, set includeReleaseCoverage to count films with no applicable date separately from those outside the period. No activation or writes.",
+        "Read a fresh page of up to 20 titles from one explicitly approved source. Filter title by text or exact tvdb:123 (Sonarr) or tmdb:123 (Radarr) identity. Optional year, monitoring (monitored/unmonitored), and fileState (reported/none/unknown) narrow the same approved source before paging. Pages do not pin a snapshot by default. Only with extendedRadarr=true, set reuseObservation=true to allow a prior exact authorized page for up to 60 seconds; the observation timestamp, reuse mode and not-current-state-proof warning are returned. This never substitutes for a fresh read before an action. A mutation invalidates this local process cache; observation reuse can be refused during a mutation or a revoked/changed grant. Omit reuseObservation for a fresh read. Fresh catalogue reads share two active private-read permits, one per actor; at most eight distinct actors may wait within the original request deadline. A refused or expired request returns no partial page. Set extendedRadarr=true only for an approved Radarr source in the local administrator trial to page a bounded library of up to 10,000 films; it does not increase the 20-title response size. With extendedRadarr, filter resolution by 480, 576, 720, 1080, 2160 or unknown, only on source-reported files. A resolution filter returns the matching declared resolution when known; otherwise use includeResolution=true to request the reported resolution on all rows. Missing resolution remains unknown, and a title without a reported file cannot match a resolution filter. No disk inspection. Set includeNativeIds=true for source-local media IDs usable by the media download evidence tool, never cross-source IDs. Set includeFileCounts for counts across all matching rows from that single approved read, not just the requested page. Set includeStatistics=true for fresh filtered-source copy aggregates: monitoring, files, bounded years and closed-vocabulary multiple-genre memberships (empty/unknown separate), declared title runtime distributions, Radarr resolution/declared byte and exact embedded file codec/HDR/language memberships or Sonarr declared episode-file, series-byte, season and episode subtotals and count comparison. Decimal totals are exact strings; unknown data remains unknown; not physical, deduplicated storage, completeness, or history. Cannot combine statistics with reuseObservation. File states come from the source, not a disk check. Set includeReleaseDates to return known Radarr cinema, digital and physical calendar days separately, not proof of file or availability. Set releaseWindow (inclusive ISO from/to, optional kind) to list Radarr titles by earliest matching date and return only matching dates. With a Radarr releaseWindow, set includeReleaseCoverage to count films with no applicable date separately from those outside the period. No activation or writes.",
       inputSchema: privateSingleCataloguePageInput,
       outputSchema: privateSingleCataloguePageOutput,
       annotations: {
@@ -771,12 +774,20 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             name,
             {
               description:
-                "Read one fresh bounded local-library copy page from one or two currently approved sources. Combinable title/year/genre/rating/monitoring/file state/resolution/native added day/declared byte/series-status filters. Unknown metadata cannot satisfy a known filter; a known mismatch excludes even if another field is unknown. Deterministic sorting and opaque short-lived cursor bound to actor and query, each page is a new observation, not a pinned snapshot. 20 default, up to 100. JSON export of exactly the authorized page; no paths, no writes, no external search or physical file check.",
+                "Read one fresh bounded local-library copy page from one or two currently approved sources. Combinable title/year/genre/rating/runtime/director/cast, monitoring/file state/resolution, explicit file codecs/HDR/audio/subtitles, native added day/declared bytes, source-local tag/profile/cutoff, exact embedded Radarr file quality/custom-format IDs and signed score bounds (single source only; no comparison across profiles), series-status/declared season and file-to-total-count coverage filters. Series coverage is declared count comparison, not physical availability; exact episodes use the series detail. Unknown metadata cannot satisfy a known filter; a known mismatch excludes even if another field is unknown. Deterministic sorting and opaque short-lived cursor bound to actor and query, each page is a new observation, not a pinned snapshot. 20 default, up to 100. Export of exactly the authorized page: export_library defaults to JSON, optionally format=csv with a summary record and formula-safe cells. No paths, writes, external search or physical file check.",
               inputSchema:
                 name === "list_library_movies" || name === "list_library_series"
                   ? privateLibrarySearchInput.omit({ kind: true })
-                  : privateLibrarySearchInput,
-              outputSchema: privateLibrarySearchOutput,
+                  : name === "export_library"
+                    ? privateLibrarySearchExportInput
+                    : privateLibrarySearchInput,
+              outputSchema:
+                name === "export_library"
+                  ? z.union([
+                      privateLibrarySearchOutput,
+                      privateLibrarySearchCsvOutput,
+                    ])
+                  : privateLibrarySearchOutput,
               annotations: {
                 readOnlyHint: true,
                 destructiveHint: false,
@@ -788,8 +799,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 ctx.mcpReq.signal,
                 AbortSignal.timeout(14000),
               ]);
+              const { format, ...searchInput } = input as z.infer<
+                typeof privateLibrarySearchExportInput
+              >;
               const q = privateLibrarySearchInput.safeParse({
-                ...input,
+                ...searchInput,
                 ...(name === "list_library_movies"
                   ? { kind: "film" }
                   : name === "list_library_series"
@@ -819,6 +833,20 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                     },
                   ],
                 };
+              if (name === "export_library" && format === "csv") {
+                const exported = projectLibrarySearchCsv(out.data);
+                if (!exported || signal.aborted)
+                  return {
+                    isError: true,
+                    content: [
+                      { type: "text", text: "CSV export unavailable." },
+                    ],
+                  };
+                return {
+                  content: [{ type: "text", text: exported.csv }],
+                  structuredContent: exported,
+                };
+              }
               return {
                 content: [{ type: "text", text: JSON.stringify(out.data) }],
                 structuredContent: out.data,
@@ -939,7 +967,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             {
               description:
                 view === "statistics"
-                  ? "Read declared catalogue counts and distributions for one or two currently approved sources. Unknown file and metadata values are not manufactured. Source aggregates only; no physical total, no media title rows."
+                  ? "Read declared catalogue counts and distributions for one or two currently approved sources: title runtime, Radarr reported file codec/HDR/language and source-local quality/format memberships and score signs, Sonarr declared season/episode subtotals and comparison of declared counts. Unknown file and metadata values are not manufactured. Source aggregates only; no physical total or proof of completeness, no media title rows."
                   : "Read source-declared byte counts and known/unknown coverage for one or two approved sources. Shared volumes and hard links are not established; no physical or cross-source total, no file paths.",
               inputSchema: privateLibraryMetricsInput,
               outputSchema: privateLibraryMetricsOutput,
@@ -1040,7 +1068,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             name,
             {
               description:
-                "Read fresh exact TVDB series episode catalogue in one approved Sonarr source and combine with your explicit per-episode statuses. Returns coverage and a candidate first episode not declared watched/abandoned/rewatch (unknown is not proof of unwatched), bounded page and independent declared file states. Series/season status does not cascade. No native write or playback access. Requires preferences:read.",
+                "Read fresh exact TVDB series episode catalogue in one approved Sonarr source and combine with your explicit per-episode statuses. Returns coverage and a candidate first episode not declared watched/abandoned/rewatch (unknown is not proof of unwatched), bounded page and independent declared file states. Optional episodeFilter selects season, exact episode or file state; coverage and candidate are within that selected set, not whole-series completion. Series/season status does not cascade. No native write or playback access. Requires preferences:read.",
               inputSchema: watchSeriesInput,
               outputSchema: watchSeriesOutput,
               annotations: {
@@ -1068,6 +1096,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 out.data.source !== input.source ||
                 out.data.canonicalId !== input.canonicalId ||
                 out.data.includeSpecials !== input.includeSpecials ||
+                JSON.stringify(out.data.episodeFilter) !==
+                  JSON.stringify(input.episodeFilter) ||
                 out.data.page !== input.page
               )
                 return {

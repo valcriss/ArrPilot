@@ -2360,6 +2360,65 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       });
       assert.equal(webSearch.state, "library-search");
       assert.deepEqual(webSearch.result.rows, search.structuredContent.rows);
+      const nativeCsv = await activeClient.callTool({
+        name: "export_library",
+        arguments: { ...searchQuery, format: "csv" },
+      });
+      assert.notEqual(nativeCsv.isError, true);
+      assert.equal(nativeCsv.structuredContent.format, "csv");
+      assert.equal(nativeCsv.structuredContent.rowCount, 1);
+      assert.ok(
+        nativeCsv.structuredContent.csv.includes(
+          other.expected.movies[0].title,
+        ),
+      );
+      const webCsv = await active({
+        action: "library-search",
+        query: searchQuery,
+        exportFormat: "csv",
+      });
+      assert.equal(webCsv.state, "library-search");
+      assert.equal(webCsv.exported.rowCount, 1);
+      assert.ok(webCsv.exported.csv.includes(other.expected.movies[0].title));
+      assert.deepEqual(webCsv.result.rows, search.structuredContent.rows);
+      const seriesQuery = {
+        sources: [chosen.saved.id],
+        kind: "series",
+        filters: { title: chosen.expected.series[0].title },
+      };
+      const nativeSeries = await activeClient.callTool({
+        name: "search_library",
+        arguments: seriesQuery,
+      });
+      assert.notEqual(nativeSeries.isError, true);
+      assert.equal(nativeSeries.structuredContent.total, 1);
+      const seriesRow = nativeSeries.structuredContent.rows[0];
+      // The pinned fixture's native statistics/season declarations may be
+      // incomplete; compare only the explicit count evidence, never infer a season.
+      const total = seriesRow.seriesStructure?.declaredTotalEpisodes ?? null;
+      const files = seriesRow.declaredEpisodeFiles;
+      const coverage =
+        total === null || files === null || files > total
+          ? "unknown"
+          : total === 0
+            ? "empty"
+            : total === files
+              ? "equal"
+              : "below";
+      assert.equal(seriesRow.declaredSeriesCoverage ?? "unknown", coverage);
+      const filteredSeries = await activeClient.callTool({
+        name: "search_library",
+        arguments: {
+          ...seriesQuery,
+          filters: { ...seriesQuery.filters, declaredSeriesCoverage: coverage },
+        },
+      });
+      assert.notEqual(filteredSeries.isError, true);
+      assert.equal(filteredSeries.structuredContent.total, 1);
+      assert.equal(
+        filteredSeries.structuredContent.rows[0].nativeId,
+        seriesRow.nativeId,
+      );
       const overviewWeb = await active({
         action: "library-overview",
         sources: diagnosticSources,
@@ -2369,6 +2428,63 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       });
       assert.equal(overviewWeb.result.total, 0);
       assert.equal(overviewWeb.result.knownDistinctWorks, 2);
+      // Compare fresh per-source declared distributions, no real file inspection.
+      token = await obtainToken(activeSourceIds);
+      const nativeMetrics = await activeClient.callTool({
+        name: "get_library_statistics",
+        arguments: { sources: diagnosticSources },
+      });
+      assert.notEqual(nativeMetrics.isError, true);
+      assert.equal(nativeMetrics.structuredContent.physicalStorageTotal, null);
+      for (const entry of nativeMetrics.structuredContent.sources) {
+        assert.equal(entry.state, "observed");
+        const stats = entry.statistics;
+        assert.equal(
+          stats.runtime.buckets.reduce(
+            (n, b) => n + b.count,
+            stats.runtime.unknownTitles,
+          ),
+          stats.titles,
+        );
+        if (stats.kind === "sonarr") {
+          assert.equal(stats.seriesStructure.declaredCoverage[coverage], 1);
+          assert.equal(
+            stats.seriesStructure.episodeDeclarations.declaredCount,
+            total === null ? null : String(total),
+          );
+        } else {
+          assert.equal(
+            Object.values(stats.quality.scoreSigns).reduce((a, b) => a + b, 0),
+            stats.files.reported,
+          );
+          assert.equal(
+            stats.quality.qualityIds.taggedFiles +
+              stats.quality.qualityIds.unknownFiles,
+            stats.files.reported,
+          );
+          for (const [key, d] of Object.entries(stats.technical)) {
+            if (key !== "basis")
+              assert.equal(
+                d.taggedFiles + d.emptyFiles + d.unknownFiles,
+                stats.files.reported,
+              );
+          }
+        }
+        const webStats = await active({
+          action: "library-statistics",
+          draftId: entry.source,
+        });
+        assert.equal(webStats.state, "library-statistics");
+        assert.deepEqual(webStats.result.runtime, stats.runtime);
+        if (stats.kind === "radarr") {
+          assert.deepEqual(webStats.result.technical, stats.technical);
+          assert.deepEqual(webStats.result.quality, stats.quality);
+        } else
+          assert.deepEqual(
+            webStats.result.seriesStructure,
+            stats.seriesStructure,
+          );
+      }
       // Fresh native catalogues: addition dates are distinct from the native history pages.
       token = await obtainToken(activeSourceIds);
       for (const kind of ["sonarr", "radarr"]) {
@@ -2879,6 +2995,39 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           includeSpecials: false,
         });
         assert.equal(webProgress.result.coverage.watched, 1);
+        const episodeFilter = {
+          seasonNumber: 1,
+          episodeNumber: 1,
+          fileState: "reported",
+        };
+        const filteredProgress = await writer.callTool({
+          name: "get_watch_progress",
+          arguments: {
+            source: chosen.saved.id,
+            canonicalId: 2_000_000_001,
+            episodeFilter,
+          },
+        });
+        assert.notEqual(filteredProgress.isError, true);
+        assert.equal(filteredProgress.structuredContent.total, 1);
+        assert.deepEqual(filteredProgress.structuredContent.fileCoverage, {
+          reported: 1,
+          none: 0,
+          unknown: 0,
+        });
+        const webFilteredProgress = await active({
+          action: "watch-series",
+          draftId: chosen.saved.id,
+          canonicalId: 2_000_000_001,
+          page: 1,
+          includeSpecials: false,
+          episodeFilter,
+        });
+        assert.equal(webFilteredProgress.state, "watch-series");
+        assert.deepEqual(
+          webFilteredProgress.result.rows,
+          filteredProgress.structuredContent.rows,
+        );
         const resetWatch = await active({
           action: "watch-save",
           draftId: other.saved.id,

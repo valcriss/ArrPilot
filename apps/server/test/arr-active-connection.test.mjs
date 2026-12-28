@@ -1,7 +1,10 @@
 /** Real loopback TLS, verified SQLite and the local HTTP entry point. */
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { randomBytes } from "node:crypto";
+import { readWebSessionDigest } from "@arrpilot/security";
 import { createServer } from "node:http";
+import { URL } from "node:url";
 import { test } from "node:test";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { localPreviewFixture } from "./local-preview-fixture.mjs";
@@ -12,7 +15,19 @@ import {
   createActiveArrConnections,
   activeArrBindingStore,
 } from "../dist/application/active-arr-connection.js";
-import { createLocalMcpAdminConsentCatalogue } from "../dist/application/local-mcp-private-arr.js";
+import {
+  createLocalMcpAdminConsentCatalogue,
+  createLocalMcpLibraryLists,
+  createLocalMcpLibraryOverview,
+  createLocalMcpLibraryWatch,
+} from "../dist/application/local-mcp-private-arr.js";
+import { createLocalMcpPrivateCatalogueEndpoint } from "../dist/http/local-mcp-private-catalogue-endpoint.js";
+import { startLocalMcpPrivateCatalogueListener } from "../dist/http/local-mcp-private-catalogue-listener.js";
+import {
+  Client,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
+import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
 import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
 import { resolveWebSession } from "../dist/application/resolve-web-session.js";
 
@@ -21,7 +36,10 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   t.after(async () => {
     for (const work of cleanup.reverse()) await work();
   });
-  const f = await localPreviewFixture({ after: (fn) => cleanup.push(fn) });
+  const f = await localPreviewFixture(
+    { after: (fn) => cleanup.push(fn) },
+    { previousSessionLifetimeMs: 300_000 },
+  );
   const vault = await loadExternalSecretEnvelope(f.env, "installation-v1", {
     privateFile: true,
   });
@@ -30,7 +48,9 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   cleanup.push(() => lease.release());
   const fixtures = new Map();
   for (const kind of ["sonarr", "radarr"]) {
-    const fixture = await startArrHttpsDraftFixture(kind);
+    const fixture = await startArrHttpsDraftFixture(kind, {
+      detailedLibrary: true,
+    });
     cleanup.push(fixture.close);
     const draft = await lease.createArrDraft(
       f.adminId,
@@ -179,6 +199,7 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   );
   cleanup.push(() => catalogue.consent.close());
   assert.deepEqual(await catalogue.readScope(f.adminId), new Set());
+  const baselineLibraries = new Map();
   for (const [id, { fixture, draft }] of fixtures) {
     assert.equal(
       (await run({ action: "read", draftId: id })).state,
@@ -212,10 +233,507 @@ test("local Web activation and current grant bind real TLS reads and separate MC
     assert.equal(observed.state, "available");
     assert.equal(observed.kind, draft.kind);
     assert.equal(Object.values(observed.library)[0].length, 1);
+    baselineLibraries.set(id, observed.library);
   }
   assert.deepEqual(await catalogue.readScope(f.adminId), new Set(ids));
   assert.equal((await run({ action: "list" })).items.length, 2);
   assert.deepEqual((await lease.listArrDrafts(f.adminId)).items, []);
+  // The actual HTTP route resolves two different persisted Web sessions.
+  // Both are local fixture administrators, but only one has both source grants.
+  const secondId = "fixture-second-admin";
+  const secondToken = "ws1_" + randomBytes(32).toString("base64url");
+  const secondDigest = readWebSessionDigest(secondToken);
+  const radarrId = ids.find((id) => fixtures.get(id).draft.kind === "radarr");
+  const sonarrId = ids.find((id) => fixtures.get(id).draft.kind === "sonarr");
+  assert.ok(radarrId && sonarrId);
+  try {
+    f.withDb((db) => {
+      const now = Date.now();
+      db.prepare(
+        "INSERT INTO user_accounts VALUES (?,?,1,'administrator',CURRENT_TIMESTAMP)",
+      ).run(secondId, "second@example.invalid");
+      db.prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)").run(
+        "fixture-second-session",
+        secondId,
+        secondDigest,
+        now,
+        now,
+        now + 300_000,
+      );
+      db.prepare("INSERT INTO arr_instance_grants VALUES (?,?,'read')").run(
+        secondId,
+        radarrId,
+      );
+    });
+  } finally {
+    secondDigest.fill(0);
+  }
+  const secondCookie = "arrpilot-dev-session=" + secondToken;
+  const secondPage = await globalThis.fetch(
+    origin + "/api/v1/demo/instance-drafts",
+    {
+      headers: { cookie: secondCookie },
+    },
+  );
+  assert.equal(secondPage.status, 200);
+  const secondCsrf = (await secondPage.json()).csrf;
+  assert.notEqual(secondCsrf, list.csrf);
+  assert.equal(
+    (
+      await send(
+        { action: "list" },
+        { cookie: secondCookie, "x-arrpilot-csrf": list.csrf },
+      )
+    ).status,
+    403,
+  );
+  const secondRun = async (input) => {
+    const response = await send(input, {
+      cookie: secondCookie,
+      "x-arrpilot-csrf": secondCsrf,
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  // Run the real SDK/HTTP tool boundary with isolated synthetic bearer
+  // identities; this deliberately does not claim multi-account OIDC login.
+  const tokens = new Map();
+  const actors = [
+    { id: f.adminId, session: f.previous, sources: ids },
+    { id: secondId, session: secondToken, sources: [radarrId] },
+  ].map((actor, index) => ({
+    ...actor,
+    token: randomBytes(32).toString("base64url"),
+    clientId: "fixture-sdk-" + index,
+    consentId: "fixture-consent-" + index,
+  }));
+  const oauth = {
+    readConsent: catalogue.consent.read,
+    revalidate: async ({ token }) => tokens.get(token) ?? null,
+  };
+  const mcpOptions = { ...options, store: activeArrBindingStore(options) };
+  const listener = await startLocalMcpPrivateCatalogueListener(
+    (resourceOrigin) => {
+      for (const actor of actors) {
+        tokens.set(actor.token, {
+          token: actor.token,
+          clientId: actor.clientId,
+          resource: new URL("/mcp", resourceOrigin),
+          scopes: ["library:read", "preferences:read", "preferences:write"],
+          expiresAt: Math.floor(Date.now() / 1000) + 240,
+          extra: { accountId: actor.id, consentId: actor.consentId },
+        });
+      }
+      return createLocalMcpPrivateCatalogueEndpoint({
+        resourceOrigin,
+        issuer: resourceOrigin,
+        verifier: {
+          async verifyAccessToken(token) {
+            const auth = tokens.get(token);
+            if (!auth)
+              throw new OAuthError(
+                OAuthErrorCode.InvalidToken,
+                "Invalid fixture token",
+              );
+            return auth;
+          },
+        },
+        readPage: catalogue.readPage,
+        libraryOverview: createLocalMcpLibraryOverview(mcpOptions, oauth),
+        libraryLists: createLocalMcpLibraryLists(
+          mcpOptions,
+          oauth,
+          catalogue.consent,
+        ),
+        libraryWatch: createLocalMcpLibraryWatch(
+          mcpOptions,
+          oauth,
+          catalogue.consent,
+        ),
+      });
+    },
+  );
+  cleanup.push(listener.close);
+  const clients = [];
+  for (const actor of actors) {
+    assert.equal(
+      await catalogue.consent.activate({
+        id: actor.consentId,
+        accountId: actor.id,
+        clientId: actor.clientId,
+        sources: actor.sources,
+        preferencesRead: true,
+        preferencesWrite: true,
+        sessionDigest: () => readWebSessionDigest(actor.session),
+        stillSignedIn: async () => true,
+      }),
+      true,
+    );
+    const client = new Client({ name: actor.clientId, version: "1.0.0" });
+    clients.push(client);
+    cleanup.push(() => client.close());
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL("/mcp", listener.origin), {
+        authProvider: { token: async () => actor.token },
+      }),
+    );
+  }
+  const [ownerSdk, recipientSdk] = clients;
+  const sdkReadList = (client, source, listId) =>
+    client.callTool({
+      name: "read_personal_lists",
+      arguments: { source, operation: { action: "read", listId, page: 1 } },
+    });
+  const sdkReadWatch = (client, source, target) =>
+    client.callTool({
+      name: "get_watch_status",
+      arguments: { source, target },
+    });
+  const film = { kind: "film", canonicalId: 401 };
+  const totalReads = () =>
+    [...fixtures.values()].reduce(
+      (sum, { fixture }) => sum + fixture.countReads().received,
+      0,
+    );
+  const webQuery = {
+    action: "library-search",
+    query: { sources: [radarrId] },
+    exportFormat: "csv",
+  };
+  const authorizedExport = await secondRun(webQuery);
+  assert.equal(authorizedExport.state, "library-search");
+  assert.equal(authorizedExport.exported.format, "csv");
+  assert.equal(
+    authorizedExport.exported.rowCount,
+    authorizedExport.result.rows.length,
+  );
+  assert.equal(authorizedExport.exported.rowCount, 1);
+  assert.ok(authorizedExport.exported.csv.includes('"summary"'));
+  const beforeDeniedExport = totalReads();
+  assert.deepEqual(
+    await secondRun({ ...webQuery, query: { sources: [sonarrId] } }),
+    { state: "denied" },
+  );
+  assert.equal(totalReads(), beforeDeniedExport);
+  const movieStats = await secondRun({
+    action: "library-statistics",
+    draftId: radarrId,
+  });
+  assert.equal(movieStats.state, "library-statistics");
+  assert.equal(
+    movieStats.result.runtime.buckets.find((b) => b.band === "91-120").count,
+    1,
+  );
+  assert.deepEqual(movieStats.result.technical.videoCodecs.buckets, [
+    { value: "hevc", count: 1 },
+  ]);
+  assert.deepEqual(movieStats.result.technical.audioLanguages.buckets, [
+    { value: "fra", count: 1 },
+  ]);
+  assert.equal(movieStats.result.technical.audioLanguages.partialFiles, 1);
+  assert.equal(movieStats.result.technical.audioCodecs.taggedFiles, 1);
+  assert.ok(!JSON.stringify(movieStats).includes("private-stats-file"));
+  assert.deepEqual(movieStats.result.quality.qualityIds.buckets, [
+    { id: 5, count: 1 },
+  ]);
+  assert.deepEqual(movieStats.result.quality.customFormatIds.buckets, [
+    { id: 17, count: 1 },
+    { id: 22, count: 1 },
+  ]);
+  assert.deepEqual(movieStats.result.quality.scoreSigns, {
+    negative: 1,
+    zero: 0,
+    positive: 0,
+    unknown: 0,
+  });
+  assert.ok(!JSON.stringify(movieStats).includes("private format name"));
+  const qualitySearch = await secondRun({
+    action: "library-search",
+    query: {
+      sources: [radarrId],
+      filters: {
+        fileQualityId: 5,
+        customFormatId: 17,
+        maxCustomFormatScore: 0,
+      },
+    },
+    exportFormat: "csv",
+  });
+  assert.equal(qualitySearch.state, "library-search");
+  assert.equal(qualitySearch.result.total, 1);
+  assert.deepEqual(qualitySearch.result.rows[0].fileQualityMetadata, {
+    qualityId: 5,
+    customFormatIds: [17, 22],
+    customFormatScore: -5,
+  });
+  assert.ok(qualitySearch.exported.csv.includes('"file_quality_metadata"'));
+
+  const mcpMovieStats = await recipientSdk.callTool({
+    name: "get_library_statistics",
+    arguments: { sources: [radarrId] },
+  });
+  assert.notEqual(mcpMovieStats.isError, true);
+  assert.deepEqual(
+    mcpMovieStats.structuredContent.sources[0].statistics.technical,
+    movieStats.result.technical,
+  );
+  assert.deepEqual(
+    mcpMovieStats.structuredContent.sources[0].statistics.quality,
+    movieStats.result.quality,
+  );
+  assert.deepEqual(
+    mcpMovieStats.structuredContent.sources[0].statistics.runtime,
+    movieStats.result.runtime,
+  );
+  const webSeriesStats = await run({
+    action: "library-statistics",
+    draftId: sonarrId,
+  });
+  assert.equal(webSeriesStats.state, "library-statistics");
+  assert.deepEqual(webSeriesStats.result.seriesStructure.seasonDeclarations, {
+    knownSeries: 1,
+    unknownSeries: 0,
+    declaredCount: "3",
+    seriesWithSpecials: 1,
+  });
+  assert.deepEqual(webSeriesStats.result.seriesStructure.episodeDeclarations, {
+    knownSeries: 1,
+    unknownSeries: 0,
+    declaredCount: "5",
+  });
+  assert.deepEqual(webSeriesStats.result.seriesStructure.declaredCoverage, {
+    equal: 0,
+    below: 1,
+    empty: 0,
+    unknown: 0,
+  });
+  const ownerMetrics = await ownerSdk.callTool({
+    name: "get_library_statistics",
+    arguments: { sources: [sonarrId, radarrId] },
+  });
+  assert.notEqual(ownerMetrics.isError, true);
+  assert.deepEqual(
+    ownerMetrics.structuredContent.sources.find((s) => s.source === sonarrId)
+      .statistics.seriesStructure,
+    webSeriesStats.result.seriesStructure,
+  );
+  const beforeDeniedMetrics = totalReads();
+  assert.deepEqual(
+    await secondRun({ action: "library-statistics", draftId: sonarrId }),
+    { state: "denied" },
+  );
+  assert.equal(
+    (
+      await recipientSdk.callTool({
+        name: "get_library_statistics",
+        arguments: { sources: [sonarrId] },
+      })
+    ).isError,
+    true,
+  );
+  assert.equal(totalReads(), beforeDeniedMetrics);
+  const beforeList = totalReads();
+  const writeList = (operation) =>
+    run({
+      action: "lists-save",
+      draftId: radarrId,
+      confirmedByUser: true,
+      operation,
+    });
+  const created = await writeList({
+    action: "create",
+    name: "Shared fixture",
+    kind: "custom",
+  });
+  assert.equal(created.result.state, "saved");
+  const listId = created.result.list.id;
+  const readList = {
+    action: "lists-read",
+    draftId: radarrId,
+    operation: { action: "read", listId, page: 1 },
+  };
+  assert.deepEqual(await secondRun(readList), { state: "denied" });
+  assert.equal(
+    (await sdkReadList(recipientSdk, radarrId, listId)).isError,
+    true,
+  );
+  assert.equal(
+    (await sdkReadList(ownerSdk, radarrId, listId)).structuredContent.list
+      .owned,
+    true,
+  );
+  const added = await writeList({
+    action: "add-item",
+    listId,
+    expectedVersion: 1,
+    reference: film,
+    title: null,
+  });
+  assert.equal(added.result.state, "saved");
+  const shared = await writeList({
+    action: "share",
+    listId,
+    expectedVersion: 2,
+    recipientId: secondId,
+  });
+  assert.equal(shared.result.state, "saved");
+  const sharedView = await secondRun(readList);
+  assert.equal(sharedView.result.list.canEdit, false);
+  assert.deepEqual(sharedView.result.recipients, []);
+  assert.equal(sharedView.result.items[0].canonicalId, 401);
+  const sdkShared = await sdkReadList(recipientSdk, radarrId, listId);
+  assert.equal(sdkShared.structuredContent.list.canEdit, false);
+  assert.deepEqual(sdkShared.structuredContent.recipients, []);
+  assert.equal(sdkShared.structuredContent.items[0].canonicalId, 401);
+  assert.equal(
+    (await sdkReadList(recipientSdk, sonarrId, listId)).isError,
+    true,
+  );
+  assert.deepEqual(await secondRun({ ...readList, draftId: sonarrId }), {
+    state: "denied",
+  });
+  const watchRead = { action: "watch-read", draftId: radarrId, target: film };
+  const watchSave = {
+    action: "watch-save",
+    draftId: radarrId,
+    target: film,
+    confirmedByUser: true,
+    expectedVersion: 0,
+  };
+  assert.equal((await secondRun(watchRead)).result.entry.status, "unknown");
+  assert.equal(
+    (await run({ ...watchSave, status: "watched" })).result.entry.status,
+    "watched",
+  );
+  assert.equal((await secondRun(watchRead)).result.entry.status, "unknown");
+  assert.equal(
+    (await secondRun({ ...watchSave, status: "in-progress" })).result.entry
+      .status,
+    "in-progress",
+  );
+  assert.equal((await run(watchRead)).result.entry.status, "watched");
+  assert.equal(
+    (await sdkReadWatch(ownerSdk, radarrId, film)).structuredContent.entry
+      .status,
+    "watched",
+  );
+  assert.equal(
+    (await sdkReadWatch(recipientSdk, radarrId, film)).structuredContent.entry
+      .status,
+    "in-progress",
+  );
+  assert.equal(
+    (await sdkReadWatch(recipientSdk, sonarrId, film)).isError,
+    true,
+  );
+  // A separate SDK writer updates only its own persisted watch declaration.
+  const sdkSaved = await recipientSdk.callTool({
+    name: "set_watch_status",
+    arguments: {
+      source: radarrId,
+      target: film,
+      status: "abandoned",
+      expectedVersion: 1,
+      confirmedByUser: true,
+    },
+  });
+  assert.equal(sdkSaved.structuredContent.entry.status, "abandoned");
+  assert.equal((await secondRun(watchRead)).result.entry.status, "abandoned");
+  assert.equal(
+    (await sdkReadWatch(ownerSdk, radarrId, film)).structuredContent.entry
+      .status,
+    "watched",
+  );
+  assert.equal(totalReads(), beforeList);
+  const presence = await secondRun({
+    action: "lists-presence",
+    draftId: radarrId,
+    listId,
+    page: 1,
+  });
+  assert.equal(presence.result.rows[0].state, "registered");
+  const sdkPresence = await recipientSdk.callTool({
+    name: "check_personal_list_presence",
+    arguments: { source: radarrId, listId, page: 1 },
+  });
+  assert.equal(sdkPresence.structuredContent.rows[0].state, "registered");
+  assert.ok(totalReads() > beforeList);
+  const afterPresence = totalReads();
+  const sdkForbiddenEdit = await recipientSdk.callTool({
+    name: "update_personal_list",
+    arguments: {
+      source: radarrId,
+      confirmedByUser: true,
+      operation: {
+        action: "remove-item",
+        listId,
+        expectedVersion: 3,
+        reference: film,
+      },
+    },
+  });
+  assert.equal(sdkForbiddenEdit.isError, true);
+  assert.deepEqual(
+    await secondRun({
+      action: "lists-save",
+      draftId: radarrId,
+      confirmedByUser: true,
+      operation: {
+        action: "remove-item",
+        listId,
+        expectedVersion: 3,
+        reference: film,
+      },
+    }),
+    { state: "denied" },
+  );
+  assert.equal(
+    (
+      await writeList({
+        action: "remove-item",
+        listId,
+        expectedVersion: 3,
+        reference: film,
+      })
+    ).result.state,
+    "saved",
+  );
+  assert.deepEqual((await secondRun(readList)).result.items, []);
+  assert.equal((await run(watchRead)).result.entry.status, "watched");
+  assert.equal((await secondRun(watchRead)).result.entry.status, "abandoned");
+  assert.deepEqual(
+    (await sdkReadList(recipientSdk, radarrId, listId)).structuredContent.items,
+    [],
+  );
+  assert.equal(totalReads(), afterPresence);
+  // A grant revoked independently of list sharing blocks the next HTTP read.
+  f.withDb((db) =>
+    db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id=? AND instance_id=?",
+      )
+      .run(secondId, radarrId),
+  );
+  assert.deepEqual(await secondRun(readList), { state: "denied" });
+  assert.deepEqual(await secondRun(watchRead), { state: "denied" });
+  assert.equal(
+    (await sdkReadList(recipientSdk, radarrId, listId)).isError,
+    true,
+  );
+  assert.equal(
+    (await sdkReadWatch(recipientSdk, radarrId, film)).isError,
+    true,
+  );
+  assert.equal(
+    (await sdkReadList(ownerSdk, radarrId, listId)).structuredContent.items
+      .length,
+    0,
+  );
+  assert.equal(totalReads(), afterPresence);
+  const ownerAfterRemoval = await run({ action: "read", draftId: radarrId });
+  assert.equal(ownerAfterRemoval.state, "available");
+  assert.deepEqual(ownerAfterRemoval.library, baselineLibraries.get(radarrId));
+
   for (const [id, { fixture }] of fixtures) {
     assert.equal(
       (await run({ action: "disable", draftId: id })).state,
