@@ -376,3 +376,17 @@ The daily summary aggregates the preceding 24 hours of observed evidence.
 Web and MCP reports display up to 24 hourly and 7 daily actual captures; missing
 slots remain missing. Retention: 90/730 days, global bound, local maintenance
 even when collection is disabled. Historical archive data is not a new observation.
+
+### Filtres et export d’incidents / Incident filters and export
+
+Le centre Web et `list_source_incidents` acceptent des filtres exacts combinables
+`code`, `severity` et `status`, en plus de la période. Le comptage, les groupes
+et les 100 lignes récentes portent tous sur les épisodes filtrés avant limites.
+L’export JSON Web relit le rapport autorisé avec les filtres choisis et télécharge
+localement les champs normalisés, le total et l’indicateur de troncature ; il ne
+contient pas les acteurs, titres ou données natives. Aucun contact externe.
+
+Web and MCP filter the authorized activation before counting, grouping and the
+100-row cap. Web JSON export performs a fresh authorized read and includes the
+exact filters, total and truncation marker. It does not imply a complete
+export when the cap is reached.

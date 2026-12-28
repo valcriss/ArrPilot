@@ -972,6 +972,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         actor: string,
         source: string,
         days: 1 | 7 | 30 | 365,
+        filter?: import("./arr-incident-centre-types.js").SourceIncidentFilter,
       ) => Promise<
         import("./arr-incident-centre-types.js").SourceIncidentReport | null
       >;

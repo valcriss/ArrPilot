@@ -1148,3 +1148,72 @@ test("scheduled summaries expire with local retention even without collector, ar
     f.close();
   }
 });
+
+test("incident filters constrain SQL before bounded rows and groups, not just the visible recent slice", async () => {
+  const { readSourceIncidentsUnderLease: incidents } =
+    await import("./arr-incident-centre.js");
+  const f = fixture();
+  try {
+    const insert = f.db.prepare(
+      "INSERT INTO arr_download_incidents(id,instance_id,activation_id,code,opened_at_ms,last_seen_ms,last_observed_count,closed_at_ms,resolution) VALUES(?,?,?,?,?,?,1,?,'condition-not-observed')",
+    );
+    const rare = randomUUID();
+    insert.run(
+      rare,
+      f.source,
+      f.activation,
+      "download-queue-failed",
+      f.now() - 10000,
+      f.now() - 9999,
+      f.now() - 9998,
+    );
+    for (let i = 0; i < 105; i++)
+      insert.run(
+        randomUUID(),
+        f.source,
+        f.activation,
+        "download-queue-blocked",
+        f.now() - 1000 - i,
+        f.now() - 999 - i,
+        f.now() - 998 - i,
+      );
+    const all = incidents(f.file, "observer", f.source, 1)!;
+    expect(all.total).toBe(106);
+    expect(all.truncated).toBe(true);
+    expect(all.incidents.some((r) => r.id === rare)).toBe(false);
+    const filter = {
+      code: "download-queue-failed",
+      severity: "warning",
+      status: "condition-ended",
+    } as const;
+    const exact = incidents(f.file, "observer", f.source, 1, filter)!;
+    expect(exact).toMatchObject({
+      filter,
+      total: 1,
+      truncated: false,
+      incidents: [{ id: rare }],
+      groups: [{ code: filter.code, episodes: 1, open: 0 }],
+    });
+    expect(
+      incidents(f.file, "observer", f.source, 1, { severity: "critical" })
+        ?.total,
+    ).toBe(0);
+    expect(
+      incidents(f.file, "observer", f.source, 1, { status: "open" })?.total,
+    ).toBe(0);
+    expect(
+      incidents(f.file, "observer", f.source, 1, { status: "acknowledged" })
+        ?.total,
+    ).toBe(0);
+    expect(
+      incidents(f.file, "observer", f.source, 1, { status: "condition-ended" })
+        ?.total,
+    ).toBe(106);
+    expect(incidents(f.file, "stranger", f.source, 1, filter)).toBeNull();
+    expect(
+      incidents(f.file, "observer", f.source, 1, { code: "bad" } as never),
+    ).toBeNull();
+  } finally {
+    f.close();
+  }
+});
