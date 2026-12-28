@@ -111,6 +111,13 @@ async function fixture(t) {
       ),
     listOAuth: (actor, action, q, guard) =>
       lease.runLibraryPersonalList(actor, action, q, undefined, guard),
+    watch: (actor, action, q, digest = digests.get(actor)) =>
+      lease.runLibraryWatchStatus(
+        actor,
+        action,
+        q,
+        action === "save" ? digest : undefined,
+      ),
     tasteRun: (actor, action, q, digest = digests.get(actor)) =>
       lease.runLibraryTastePreference(
         actor,
@@ -759,5 +766,89 @@ test("personal list mutations require the owner, active recipient, exact current
   assert.equal(
     (await f.listRun("member", "list", { ...q, page: 1 })).canCreate,
     true,
+  );
+});
+
+test("declarative watch status survives restart without any cross-account, series or file inference", async (t) => {
+  const f = await fixture(t),
+    q = { source, revision: f.scope },
+    q2 = { source: other, revision: f.otherScope };
+  const film = { kind: "film", canonicalId: 123 },
+    series = { kind: "series", canonicalId: 123 },
+    season = { kind: "season", canonicalId: 123, seasonNumber: 0 },
+    episode = {
+      kind: "episode",
+      canonicalId: 123,
+      seasonNumber: 0,
+      episodeNumber: 1,
+    };
+  assert.equal(
+    (await f.watch("member", "read", { ...q, target: film })).entry.version,
+    0,
+  );
+  assert.equal(
+    (
+      await f.watch("member", "save", {
+        ...q,
+        target: film,
+        status: "watched",
+        expectedVersion: 0,
+      })
+    ).state,
+    "saved",
+  );
+  assert.equal(
+    (await f.watch("member", "read", { ...q, target: series })).entry.status,
+    "unknown",
+  );
+  assert.equal(
+    (await f.watch("admin", "read", { ...q, target: film })).entry.status,
+    "unknown",
+  );
+  assert.equal(
+    (
+      await f.watch("member", "save", {
+        ...q,
+        target: episode,
+        status: "in-progress",
+        expectedVersion: 0,
+      })
+    ).state,
+    "saved",
+  );
+  assert.equal(
+    (await f.watch("member", "read", { ...q, target: season })).entry.status,
+    "unknown",
+  );
+  await f.restart();
+  assert.equal(
+    (await f.watch("member", "read", { ...q2, target: episode })).entry.status,
+    "in-progress",
+  );
+  assert.deepEqual(
+    (
+      await f.watch("member", "read-series", { ...q2, canonicalId: 123 })
+    ).entries.map((v) => v.target),
+    [episode],
+  );
+  assert.deepEqual(
+    await f.watch("member", "save", {
+      ...q,
+      target: episode,
+      status: "rewatch",
+      expectedVersion: 0,
+    }),
+    { state: "conflict" },
+  );
+  assert.equal(
+    (
+      await f.watch("member", "save", {
+        ...q,
+        target: episode,
+        status: "unknown",
+        expectedVersion: 1,
+      })
+    ).entry.version,
+    2,
   );
 });

@@ -101,6 +101,16 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
       "DATABASE_SCHEMA_LAYOUT",
     ],
     [
+      "missing watch status table",
+      "DROP TABLE library_watch_status",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing watch series index",
+      "DROP INDEX library_watch_status_series_idx",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
       "missing personal list shares table",
       "DROP TABLE library_personal_list_shares",
       "DATABASE_SCHEMA_LAYOUT",

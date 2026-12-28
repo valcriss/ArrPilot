@@ -9,6 +9,7 @@ import {
   runLibraryTastePreferenceUnderLease as taste,
   normalizeLibraryTasteFields,
 } from "./library-taste-preference.js";
+import { runLibraryWatchStatusUnderLease as watch } from "./library-watch-status.js";
 const source = "arr-00000000-0000-0000-0000-000000000001";
 const migrations = [
   "20261207164000_accounts_roles",
@@ -18,6 +19,7 @@ const migrations = [
   "20261222125000_arr_active_connections",
   "20261228132000_library_taste_preferences",
   "20261228134000_library_personal_lists",
+  "20261228140700_library_watch_status",
 ];
 test("SQLite local list lifetime, owner/recipient isolation, CAS, invalid requests and revocation without native records", () => {
   const dir = mkdtempSync(join(tmpdir(), "arrpilot-list-vt-")),
@@ -341,6 +343,123 @@ test("SQLite local list lifetime, owner/recipient isolation, CAS, invalid reques
       "UPDATE library_taste_preferences SET liked_genres=? WHERE user_id=?",
     ).run('["drama","action"]', "owner");
     expect(taste(file, "owner", "read", q)).toEqual({ state: "unavailable" });
+
+    const movie = { kind: "film", canonicalId: 22 };
+    const show = { kind: "series", canonicalId: 22 };
+    const season = { kind: "season", canonicalId: 22, seasonNumber: 1 };
+    const ep = {
+      kind: "episode",
+      canonicalId: 22,
+      seasonNumber: 1,
+      episodeNumber: 3,
+    };
+    const w = (actor: string, operation: string, params: object) =>
+      watch(
+        file,
+        actor,
+        operation,
+        { ...q, ...params },
+        operation === "save" ? sessions.get(actor) : undefined,
+      );
+    expect(w("owner", "read", { target: movie })).toMatchObject({
+      state: "visible",
+      entry: { status: "unknown", version: 0 },
+    });
+    expect(
+      w("observer", "save", {
+        target: movie,
+        status: "watched",
+        expectedVersion: 0,
+      }),
+    ).toEqual(denied);
+    expect(
+      w("owner", "save", {
+        target: movie,
+        status: "watched",
+        expectedVersion: 0,
+      }),
+    ).toMatchObject({
+      state: "saved",
+      entry: { target: movie, status: "watched", version: 1 },
+    });
+    expect(w("owner", "read", { target: show })).toMatchObject({
+      entry: { status: "unknown", version: 0 },
+    });
+    expect(w("recipient", "read", { target: movie })).toMatchObject({
+      entry: { status: "unknown" },
+    });
+    expect(
+      w("owner", "save", {
+        target: show,
+        status: "in-progress",
+        expectedVersion: 0,
+      }),
+    ).toMatchObject({ state: "saved" });
+    expect(
+      w("owner", "save", {
+        target: season,
+        status: "to-watch",
+        expectedVersion: 0,
+      }),
+    ).toMatchObject({ state: "saved" });
+    expect(
+      w("owner", "save", { target: ep, status: "watched", expectedVersion: 0 }),
+    ).toMatchObject({ state: "saved" });
+    expect(w("owner", "read-series", { canonicalId: 22 })).toMatchObject({
+      state: "series",
+      entries: [
+        { target: ep, status: "watched" },
+        { target: season, status: "to-watch" },
+        { target: show, status: "in-progress" },
+      ],
+    });
+    expect(
+      w("owner", "save", {
+        target: ep,
+        status: "abandoned",
+        expectedVersion: 0,
+      }),
+    ).toEqual(conflict);
+    expect(
+      w("owner", "save", {
+        target: { ...ep, episodeNumber: 0 },
+        status: "watched",
+        expectedVersion: 0,
+      }),
+    ).toEqual(invalid);
+    expect(
+      w("owner", "save", {
+        target: { ...ep, nativeId: 3 },
+        status: "watched",
+        expectedVersion: 1,
+      }),
+    ).toEqual(invalid);
+    let watchCalls = 0;
+    expect(
+      watch(
+        file,
+        "owner",
+        "save",
+        { ...q, target: ep, status: "rewatch", expectedVersion: 1 },
+        undefined,
+        () =>
+          ++watchCalls === 1 ? Uint8Array.from(sessions.get("owner")!) : null,
+      ),
+    ).toEqual(denied);
+    expect(watchCalls).toBe(2);
+    expect(w("owner", "read", { target: ep })).toMatchObject({
+      entry: { status: "watched", version: 1 },
+    });
+    expect(
+      w("owner", "save", { target: ep, status: "unknown", expectedVersion: 1 }),
+    ).toMatchObject({ entry: { status: "unknown", version: 2 } });
+    expect(w("owner", "read", { target: season })).toMatchObject({
+      entry: { status: "to-watch", version: 1 },
+    });
+    db.prepare(
+      "DELETE FROM arr_instance_grants WHERE user_id=? AND instance_id=?",
+    ).run("recipient", source);
+    expect(w("recipient", "read-series", { canonicalId: 22 })).toEqual(denied);
   } finally {
     db.close();
     rmSync(dir, { recursive: true, force: true });

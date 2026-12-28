@@ -243,6 +243,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readQueuePair?: NonNullable<Endpoint["readQueuePair"]>;
   libraryTaste?: NonNullable<Endpoint["libraryTaste"]>;
   libraryLists?: NonNullable<Endpoint["libraryLists"]>;
+  libraryWatch?: NonNullable<Endpoint["libraryWatch"]>;
   readPersonalPreference?: NonNullable<Endpoint["readPersonalPreference"]>;
   writePersonalPreference?: NonNullable<Endpoint["writePersonalPreference"]>;
   executeTargetedSearch?: NonNullable<Endpoint["executeTargetedSearch"]>;
@@ -355,6 +356,7 @@ export async function startLocalPrivateOAuthRuntime(
       options.recordToolObservation ||
       options.libraryTaste ||
       options.libraryLists ||
+      options.libraryWatch ||
       options.readPersonalPreference ||
       options.writePersonalPreference ||
       options.executeTargetedSearch ||
@@ -363,7 +365,7 @@ export async function startLocalPrivateOAuthRuntime(
   )
     throw new Error("Personal preference scope is local only");
   if (
-    (options.libraryTaste || options.libraryLists) &&
+    (options.libraryTaste || options.libraryLists || options.libraryWatch) &&
     !options.readPersonalPreference
   )
     throw new Error(
@@ -920,6 +922,9 @@ export async function startLocalPrivateOAuthRuntime(
               : {}),
             ...(options.readSystemHealth
               ? { readSystemHealth: options.readSystemHealth }
+              : {}),
+            ...(options.libraryWatch
+              ? { libraryWatch: options.libraryWatch }
               : {}),
             ...(options.libraryLists
               ? { libraryLists: options.libraryLists }
