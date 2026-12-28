@@ -101,6 +101,11 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
       "DATABASE_SCHEMA_LAYOUT",
     ],
     [
+      "missing library taste preferences table",
+      "DROP TABLE library_taste_preferences",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
       "missing library daily observations table",
       "DROP TABLE arr_library_daily_observations",
       "DATABASE_SCHEMA_LAYOUT",

@@ -63,6 +63,8 @@ export function parseLibraryGenres(raw: unknown): LibraryGenre[] | undefined {
 }
 /** Only explicitly requested internal metadata; no path or raw label. */
 export type LibraryRowMetadata = {
+  rating?: { provider: "tmdb" | "sonarr-reported"; tenths: number };
+  endedSeries?: boolean;
   genreKeys?: LibraryGenre[];
   reportedSeriesBytes?: number;
 };
@@ -95,5 +97,35 @@ export function readLibraryRowMetadata(
     )
       fields.reportedSeriesBytes = size;
   }
+  const ratings = raw && (raw as Record<string, unknown>).ratings;
+  const rating =
+    ratings && typeof ratings === "object" && !Array.isArray(ratings)
+      ? kind === "radarr"
+        ? (ratings as Record<string, unknown>).tmdb
+        : ratings
+      : null;
+  if (rating && typeof rating === "object" && !Array.isArray(rating)) {
+    const row = rating as Record<string, unknown>,
+      n = row.value,
+      votes = row.votes;
+    if (
+      typeof n === "number" &&
+      Number.isFinite(n) &&
+      n >= 0 &&
+      n <= 10 &&
+      typeof votes === "number" &&
+      Number.isSafeInteger(votes) &&
+      votes > 0
+    )
+      fields.rating = {
+        provider: kind === "radarr" ? "tmdb" : "sonarr-reported",
+        tenths: Math.floor(n * 10),
+      };
+  }
+  if (
+    kind === "sonarr" &&
+    (data.status === "ended" || data.status === "continuing")
+  )
+    fields.endedSeries = data.status === "ended";
   return fields;
 }

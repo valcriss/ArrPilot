@@ -1,3 +1,8 @@
+import {
+  createPrivateLibraryTaste,
+  privateLibraryTasteWriteInput,
+  privateLibraryCandidatesInput,
+} from "./private-library-taste.js";
 import { matchesPrivateCatalogueStatistics } from "./private-library-statistics.js";
 import { projectPrivateCataloguePage } from "./local-mcp-private-catalogue-page.js";
 import { createPrivateLibraryGrowth } from "./private-library-growth.js";
@@ -376,6 +381,21 @@ export const activeArrInput = z.discriminatedUnion("action", [
     proof: z.string().regex(/^\d{13}\.[0-9a-f]{64}$/u),
   }),
   z.strictObject({ action: z.literal("read"), draftId }),
+  z.strictObject({ action: z.literal("taste-read"), draftId }),
+  z.strictObject({
+    action: z.literal("taste-save"),
+    draftId,
+    expectedVersion: privateLibraryTasteWriteInput.shape.expectedVersion,
+    preference: privateLibraryTasteWriteInput.shape.preference,
+    confirmedByUser: z.literal(true),
+  }),
+  z.strictObject({
+    action: z.literal("taste-candidates"),
+    draftId,
+    fileState: privateLibraryCandidatesInput.shape.fileState,
+    page: privateLibraryCandidatesInput.shape.page,
+  }),
+
   z.strictObject({ action: z.literal("library-statistics"), draftId }),
   z.strictObject({ action: z.literal("notification-delivery-list") }),
   z.strictObject({
@@ -925,6 +945,10 @@ export function createActiveArrConnections(
     for (const [token, value] of proofs)
       if (value.id === id) proofs.delete(token);
   };
+  const taste = createPrivateLibraryTaste({
+    ...options,
+    store: activeArrBindingStore(options),
+  });
   const preference = createPrivatePersonalMediaPreference({
     ...options,
     store: activeArrBindingStore(options),
@@ -1545,6 +1569,42 @@ export function createActiveArrConnections(
       );
       return value
         ? { state: "library-growth" as const, result: value }
+        : { state: "denied" as const };
+    }
+    if (input.action === "taste-read") {
+      const result = await taste.read(
+        actor,
+        { source: input.draftId },
+        permission,
+      );
+      return result.state === "visible"
+        ? { state: "taste-read" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "taste-save") {
+      const result = await taste.save(
+        actor,
+        {
+          source: input.draftId,
+          expectedVersion: input.expectedVersion,
+          preference: input.preference,
+          confirmedByUser: input.confirmedByUser,
+        },
+        permission,
+        sessionToken,
+      );
+      return result.state === "unavailable"
+        ? { state: "denied" as const }
+        : { state: "taste-save" as const, result };
+    }
+    if (input.action === "taste-candidates") {
+      const result = await taste.candidates(
+        actor,
+        { source: input.draftId, fileState: input.fileState, page: input.page },
+        permission,
+      );
+      return result
+        ? { state: "taste-candidates" as const, result }
         : { state: "denied" as const };
     }
     if (input.action === "health-history") {

@@ -241,6 +241,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
     Endpoint["reconcileMovieMonitoringReceipt"]
   >;
   readQueuePair?: NonNullable<Endpoint["readQueuePair"]>;
+  libraryTaste?: NonNullable<Endpoint["libraryTaste"]>;
   readPersonalPreference?: NonNullable<Endpoint["readPersonalPreference"]>;
   writePersonalPreference?: NonNullable<Endpoint["writePersonalPreference"]>;
   executeTargetedSearch?: NonNullable<Endpoint["executeTargetedSearch"]>;
@@ -351,6 +352,7 @@ export async function startLocalPrivateOAuthRuntime(
       options.readSystemHealth ||
       options.readMcpStatistics ||
       options.recordToolObservation ||
+      options.libraryTaste ||
       options.readPersonalPreference ||
       options.writePersonalPreference ||
       options.executeTargetedSearch ||
@@ -358,6 +360,10 @@ export async function startLocalPrivateOAuthRuntime(
       options.executeTargetedBatch)
   )
     throw new Error("Personal preference scope is local only");
+  if (options.libraryTaste && !options.readPersonalPreference)
+    throw new Error(
+      "Personal taste requires explicit local preference consent",
+    );
   const enablePreferences = options.readPersonalPreference !== undefined;
   const enablePreferenceWrite = options.writePersonalPreference !== undefined;
   const enableTargetedSearch = options.executeTargetedSearch !== undefined;
@@ -909,6 +915,9 @@ export async function startLocalPrivateOAuthRuntime(
               : {}),
             ...(options.readSystemHealth
               ? { readSystemHealth: options.readSystemHealth }
+              : {}),
+            ...(options.libraryTaste
+              ? { libraryTaste: options.libraryTaste }
               : {}),
             ...(options.readPersonalPreference
               ? { readPersonalPreference: options.readPersonalPreference }

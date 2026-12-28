@@ -59,6 +59,7 @@ model UserAccount {
   seriesPolicyIntents ArrSeriesPolicyIntent[]
   seasonPolicyIntents ArrSeasonPolicyIntent[]
   personalMediaPreferences ArrPersonalMediaPreference[]
+  libraryTastePreference LibraryTastePreference?
 
   @@index([roleKey, isActive])
   commandMigrationReviews ArrCommandMigrationReview[]
@@ -1365,4 +1366,16 @@ model ArrLibraryDailyObservation {
   @@id([instanceId,activationId,dayStartMs])
   @@index([dayStartMs],map:"arr_library_daily_retention_idx")
   @@map("arr_library_daily_observations")
+}
+
+model LibraryTastePreference {
+  userId String @id @map("user_id")
+  likedGenres String @map("liked_genres")
+  excludedGenres String @map("excluded_genres")
+  minimumRatingTenths Int? @map("minimum_rating_tenths")
+  endedSeriesOnly Boolean @map("ended_series_only")
+  version Int
+  updatedAtMs BigInt @map("updated_at_ms")
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@map("library_taste_preferences")
 }

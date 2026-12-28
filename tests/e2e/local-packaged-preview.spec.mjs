@@ -5788,6 +5788,103 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
             },
           });
         }
+        if (input.action === "taste-read") {
+          expect(input.draftId).toBe(id);
+          return route.fulfill({
+            json: {
+              state: "taste-read",
+              result: {
+                state: "visible",
+                source: id,
+                preference: {
+                  likedGenres: [],
+                  excludedGenres: [],
+                  minimumRatingTenths: null,
+                  endedSeriesOnly: false,
+                  version: 0,
+                  updatedAtMs: null,
+                },
+                canEdit: true,
+                effect: "own-account-local-only",
+              },
+            },
+          });
+        }
+        if (input.action === "taste-save") {
+          expect(input).toMatchObject({
+            draftId: id,
+            expectedVersion: 0,
+            confirmedByUser: true,
+            preference: {
+              likedGenres: ["drama"],
+              excludedGenres: ["horror"],
+              minimumRatingTenths: 75,
+              endedSeriesOnly: true,
+            },
+          });
+          return route.fulfill({
+            json: {
+              state: "taste-save",
+              result: {
+                state: "saved",
+                source: id,
+                preference: {
+                  ...input.preference,
+                  version: 1,
+                  updatedAtMs: 1800000000000,
+                },
+                canEdit: true,
+                effect: "own-account-local-only",
+              },
+            },
+          });
+        }
+        if (input.action === "taste-candidates") {
+          expect(input).toMatchObject({
+            draftId: id,
+            fileState: "reported",
+            page: 1,
+          });
+          return route.fulfill({
+            json: {
+              state: "taste-candidates",
+              result: {
+                source: id,
+                kind: "sonarr",
+                scope: "observed-source-copies-only",
+                observedAt: "2026-12-28T12:00:00.000Z",
+                preferenceVersion: 1,
+                fileState: "reported",
+                page: 1,
+                total: 1,
+                nextPage: null,
+                coverage: {
+                  observed: 2,
+                  excludedFileState: 0,
+                  excludedGenre: 1,
+                  unknownGenre: 0,
+                  belowRating: 0,
+                  unknownRating: 0,
+                  notEnded: 0,
+                  unknownSeriesStatus: 0,
+                },
+                rows: [
+                  {
+                    kind: "sonarr",
+                    title: "Série terminée fictive",
+                    year: 2026,
+                    canonicalId: 42,
+                    fileState: "reported",
+                    genreKeys: ["drama"],
+                    matchedLikedGenres: ["drama"],
+                    rating: { provider: "sonarr-reported", tenths: 82 },
+                    endedSeries: true,
+                  },
+                ],
+              },
+            },
+          });
+        }
         if (input.action === "library-statistics") {
           expect(input.draftId).toBe(id);
           return route.fulfill({
@@ -7006,6 +7103,35 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
         exact: false,
       }),
     ).toBeVisible();
+    const taste = page.getByRole("region", {
+      name: "Préférences et recommandations",
+    });
+    await taste.getByRole("button", { name: "Lire mes préférences" }).click();
+    await expect(taste.getByRole("status").first()).toHaveText(
+      "Préférences personnelles lues.",
+    );
+    await taste.getByLabel("Genres aimés").selectOption(["drama"]);
+    await taste.getByLabel("Genres exclus").selectOption(["horror"]);
+    await taste.getByLabel("Note minimale sur 10 (facultative)").fill("7.5");
+    await taste.getByLabel("Séries terminées uniquement").check();
+    await taste
+      .getByRole("button", { name: "Enregistrer mes préférences" })
+      .click();
+    await expect(taste.getByRole("status").first()).toContainText(
+      "Aucun changement dans Arr",
+    );
+    await taste
+      .getByRole("button", { name: "Proposer des candidats locaux" })
+      .click();
+    await expect(
+      taste.getByText("1 candidats locaux / 2", { exact: false }),
+    ).toBeVisible();
+    await expect(taste.getByRole("listitem").first()).toContainText(
+      "Série terminée fictive (2026) · Fichier déclaré",
+    );
+    await expect(taste.getByRole("listitem").first()).toContainText(
+      "Note déclarée : 8.2/10",
+    );
     const growth = page.getByRole("region", {
       name: "Historique de la bibliothèque",
     });
@@ -7461,6 +7587,9 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "download-observations",
       "download-observations",
       "library-statistics",
+      "taste-read",
+      "taste-save",
+      "taste-candidates",
       "library-growth",
       "library-growth",
       "library-growth",

@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { setTimeout } from "node:timers";
 import { URL } from "node:url";
 import assert from "node:assert/strict";
@@ -101,6 +102,16 @@ async function fixture(t) {
       lease.runPersonalMediaPreference(actor, action, q, digest),
     runOAuth: (actor, q, guard) =>
       lease.runPersonalMediaPreference(actor, "save", q, undefined, guard),
+    tasteRun: (actor, action, q, digest = digests.get(actor)) =>
+      lease.runLibraryTastePreference(
+        actor,
+        action,
+        q,
+        action === "save" ? digest : undefined,
+      ),
+    tasteOAuth: (actor, q, guard) =>
+      lease.runLibraryTastePreference(actor, "save", q, undefined, guard),
+
     async restart() {
       await lease.release();
       lease = await acquireStartupDatabase(file);
@@ -390,4 +401,147 @@ test("local OAuth write capability is checked inside the startup lease and at co
     { state: "not-visible" },
   );
   assert.equal((await f.run("member", "read", q)).preference.version, 1);
+});
+
+test("library taste is account-wide but source-gated; compare and set is durable and never grants another account access", async (t) => {
+  const f = await fixture(t),
+    q = { source, revision: f.scope },
+    q2 = { source: other, revision: f.otherScope };
+  const fields = {
+    likedGenres: ["drama", "comedy"],
+    excludedGenres: ["horror"],
+    minimumRatingTenths: 75,
+    endedSeriesOnly: true,
+  };
+  const initial = await f.tasteRun("member", "read", q);
+  assert.deepEqual(initial, {
+    state: "visible",
+    canEdit: true,
+    preference: {
+      likedGenres: [],
+      excludedGenres: [],
+      minimumRatingTenths: null,
+      endedSeriesOnly: false,
+      version: 0,
+      updatedAtMs: null,
+    },
+  });
+  const save = { ...q, expectedVersion: 0, preference: fields };
+  const result = await f.tasteRun("member", "save", save);
+  assert.equal(result.state, "saved");
+  assert.deepEqual(result.preference.likedGenres, ["comedy", "drama"]);
+  assert.deepEqual(await f.tasteRun("member", "save", save), {
+    state: "conflict",
+  });
+  assert.deepEqual(
+    (await f.tasteRun("member", "read", q2)).preference,
+    result.preference,
+  );
+  assert.equal((await f.tasteRun("admin", "read", q)).preference.version, 0);
+  assert.equal((await f.tasteRun("observer", "read", q)).canEdit, false);
+  assert.deepEqual(await f.tasteRun("observer", "save", save), {
+    state: "not-visible",
+  });
+  assert.deepEqual(await f.tasteRun("other", "read", q), {
+    state: "not-visible",
+  });
+  assert.deepEqual(
+    await f.tasteRun("member", "save", {
+      ...save,
+      expectedVersion: 1,
+      preference: { ...fields, excludedGenres: ["drama"] },
+    }),
+    { state: "invalid" },
+  );
+  assert.deepEqual(
+    await f.tasteRun("member", "save", {
+      ...save,
+      expectedVersion: 1,
+      preference: { ...fields, likedGenres: ["/raw/private"] },
+    }),
+    { state: "invalid" },
+  );
+  f.db
+    .prepare(
+      "DELETE FROM arr_instance_grants WHERE user_id=? AND instance_id=?",
+    )
+    .run("member", source);
+  assert.deepEqual(await f.tasteRun("member", "read", q), {
+    state: "not-visible",
+  });
+  await f.restart();
+  assert.deepEqual(
+    (await f.tasteRun("member", "read", q2)).preference,
+    result.preference,
+  );
+  const newActivation = randomUUID();
+  f.db
+    .prepare(
+      "UPDATE arr_instance_connections SET activation_id=? WHERE instance_id=?",
+    )
+    .run(newActivation, other);
+  assert.deepEqual(await f.tasteRun("member", "read", q2), {
+    state: "not-visible",
+  });
+  assert.deepEqual(
+    (
+      await f.tasteRun("member", "read", {
+        source: other,
+        revision: scope(other, newActivation, f.now),
+      })
+    ).preference,
+    result.preference,
+  );
+});
+test("library taste OAuth capability is checked twice in the write transaction, revoked session or different digest rolls back", async (t) => {
+  const f = await fixture(t),
+    q = {
+      source,
+      revision: f.scope,
+      expectedVersion: 0,
+      preference: {
+        likedGenres: ["action"],
+        excludedGenres: [],
+        minimumRatingTenths: null,
+        endedSeriesOnly: false,
+      },
+    };
+  let calls = 0;
+  assert.deepEqual(
+    await f.tasteOAuth("member", q, () =>
+      ++calls === 1 ? Buffer.from(f.digests.get("member")) : null,
+    ),
+    { state: "not-visible" },
+  );
+  assert.equal(
+    (await f.tasteRun("member", "read", { source, revision: f.scope }))
+      .preference.version,
+    0,
+  );
+  calls = 0;
+  const result = await f.tasteOAuth(
+    "member",
+    q,
+    (actor, sourceId, revision) => {
+      assert.equal(actor, "member");
+      assert.equal(sourceId, source);
+      assert.equal(revision, f.scope);
+      calls++;
+      return Buffer.from(f.digests.get("member"));
+    },
+  );
+  assert.equal(calls, 2);
+  assert.equal(result.state, "saved");
+  f.db
+    .prepare("UPDATE web_sessions SET revoked_at_ms=? WHERE user_id=?")
+    .run(Date.now(), "member");
+  assert.deepEqual(
+    await f.tasteRun("member", "save", { ...q, expectedVersion: 1 }),
+    { state: "not-visible" },
+  );
+  assert.equal(
+    (await f.tasteRun("member", "read", { source, revision: f.scope }))
+      .preference.version,
+    1,
+  );
 });
