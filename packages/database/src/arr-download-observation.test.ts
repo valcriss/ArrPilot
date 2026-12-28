@@ -1217,3 +1217,234 @@ test("incident filters constrain SQL before bounded rows and groups, not just th
     f.close();
   }
 });
+
+test("exact masked transfer conditions deduplicate independently, distinguish absence and recurrence, never leak fingerprints", async () => {
+  const {
+    readSourceIncidentsUnderLease: incidents,
+    acknowledgeSourceIncidentUnderLease: ack,
+  } = await import("./arr-incident-centre.js");
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!,
+      token = Buffer.alloc(32, 7);
+    f.db
+      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .run(
+        randomUUID(),
+        "admin",
+        token,
+        f.now() - 1000,
+        f.now() - 100,
+        f.now() + 30 * m,
+      );
+    const zero = {
+      ...queue,
+      total: 0,
+      rows: 0,
+      waiting: 0,
+      downloading: 0,
+      paused: 0,
+      importing: 0,
+      blocked: 0,
+      failed: 0,
+      other: 0,
+      sizeKnown: 0,
+      sizeBytes: null,
+      remainingKnown: 0,
+      remainingBytes: null,
+    };
+    const blocked = { ...zero, total: 2, rows: 2, blocked: 2 };
+    const scope = "a".repeat(64),
+      k1 = "b".repeat(64),
+      k2 = "c".repeat(64);
+    const rows = [
+      { key: k1, state: "blocked" },
+      { key: k2, state: "blocked" },
+    ] as const;
+    const observe = (q: typeof zero | null, input?: unknown) =>
+      record(
+        f.file,
+        b,
+        { observedAtMs: f.now(), queue: q, history: page },
+        undefined,
+        input,
+      );
+    const byTransfer = () =>
+      incidents(f.file, "observer", f.source, 1, { scope: "transfer" })!;
+    expect(observe(blocked, { scope, rows })).toBe("recorded");
+    const first = byTransfer();
+    expect(first.total).toBe(2);
+    expect(
+      first.incidents.every(
+        (i) => i.scope === "transfer" && i.lastObservedCount === 1,
+      ),
+    ).toBe(true);
+    expect(
+      incidents(f.file, "observer", f.source, 1, { scope: "source" })?.total,
+    ).toBe(1);
+    expect(JSON.stringify(first)).not.toContain(k1);
+    expect(JSON.stringify(first)).not.toContain(scope);
+    expect(observe(blocked, { scope, rows })).toBe("duplicate");
+    const id = first.incidents[0]!.id;
+    expect(ack(f.file, "observer", f.source, id, token)).toBe(false);
+    expect(ack(f.file, "admin", f.source, id, token)).toBe(true);
+    f.advance(m);
+    expect(observe(blocked, { scope, rows })).toBe("recorded");
+    expect(byTransfer().total).toBe(2);
+    expect(byTransfer().incidents.find((i) => i.id === id)?.status).toBe(
+      "acknowledged",
+    );
+    f.advance(m);
+    expect(observe(blocked, { scope, rows: [rows[0]] })).toBe("recorded"); // missing identity cannot resolve neighbor
+    expect(byTransfer().incidents.every((i) => i.closedAtMs === null)).toBe(
+      true,
+    );
+    f.advance(3 * m);
+    expect(observe(null)).toBe("recorded");
+    expect(
+      byTransfer().incidents.every((i) => i.stale && i.closedAtMs === null),
+    ).toBe(true);
+    f.advance(m);
+    expect(
+      observe(
+        { ...zero, total: 1, rows: 1, blocked: 1 },
+        { scope, rows: [rows[0]] },
+      ),
+    ).toBe("recorded");
+    expect(
+      byTransfer().incidents.filter((i) => i.status === "condition-ended"),
+    ).toHaveLength(1);
+    f.advance(m);
+    expect(observe(blocked, { scope, rows })).toBe("recorded");
+    expect(byTransfer().total).toBe(3);
+    expect(
+      byTransfer().incidents.filter((i) => i.closedAtMs === null),
+    ).toHaveLength(2);
+    expect(
+      byTransfer().incidents.filter((i) => i.status === "open").length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(
+      incidents(f.file, "stranger", f.source, 1, { scope: "transfer" }),
+    ).toBeNull();
+    const { previewRestoreImpact } =
+      await import("./local-recovery-impact.mjs");
+    expect(
+      previewRestoreImpact(
+        f.file,
+        "synthetic.arrpilot",
+        "plain",
+        "keys-verified",
+      ).reset.downloadIncidentsQuarantined,
+    ).toBe(3);
+    resetRestoredAccess(f.file, f.now);
+    expect(
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM arr_transfer_condition_episodes WHERE closed_at_ms IS NULL",
+        )
+        .get()?.n,
+    ).toBe(0);
+    expect(
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM arr_transfer_condition_episodes WHERE resolution='restored'",
+        )
+        .get()?.n,
+    ).toBe(2);
+  } finally {
+    f.close();
+  }
+});
+
+test("per-transfer stagnation requires continuous observations; restart/gap not recovery, observed progress ends condition", async () => {
+  const { readSourceIncidentsUnderLease: incidents } =
+    await import("./arr-incident-centre.js");
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    const q = {
+      ...queue,
+      total: 1,
+      rows: 1,
+      waiting: 0,
+      downloading: 1,
+      paused: 0,
+      importing: 0,
+      blocked: 0,
+      failed: 0,
+      other: 0,
+      sizeKnown: 1,
+      sizeBytes: 100,
+      remainingKnown: 1,
+      remainingBytes: 50,
+    };
+    const scope = "a".repeat(64),
+      key = "b".repeat(64),
+      e1 = "c".repeat(64),
+      e2 = "d".repeat(64);
+    const observe = (e: string, remaining: number) =>
+      record(
+        f.file,
+        b,
+        {
+          observedAtMs: f.now(),
+          queue: { ...q, remainingBytes: remaining },
+          history: page,
+        },
+        { thresholdMinutes: 2, candidates: [{ key: e, size: 100, remaining }] },
+        { scope, rows: [{ key, state: "downloading", stagnationKey: e }] },
+      );
+    const read = () =>
+      incidents(f.file, "observer", f.source, 1, {
+        scope: "transfer",
+        code: "download-possible-stagnation",
+      })!;
+    expect(observe(e1, 50)).toBe("recorded");
+    f.advance(m);
+    expect(observe(e1, 50)).toBe("recorded");
+    f.advance(m);
+    expect(observe(e1, 50)).toBe("recorded");
+    expect(read().total).toBe(1);
+    const id = read().incidents[0]!.id;
+    f.advance(3 * m);
+    expect(observe(e2, 50)).toBe("recorded");
+    expect(read().incidents[0]?.closedAtMs).toBeNull();
+    f.advance(m);
+    expect(observe(e2, 49)).toBe("recorded");
+    expect(read().incidents[0]).toMatchObject({
+      id,
+      status: "condition-ended",
+      resolution: "condition-not-observed",
+    });
+    f.advance(m);
+    expect(observe(e2, 49)).toBe("recorded");
+    f.advance(m);
+    expect(observe(e2, 49)).toBe("recorded");
+    expect(read().total).toBe(2);
+    f.advance(m);
+    expect(
+      record(
+        f.file,
+        b,
+        { observedAtMs: f.now(), queue: q, history: page },
+        undefined,
+        { scope: "f".repeat(64), rows: [{ key, state: "downloading" }] },
+      ),
+    ).toBe("recorded");
+    expect(
+      read().incidents.some((i) => i.resolution === "activation-ended"),
+    ).toBe(true);
+    expect(read().incidents.every((i) => i.closedAtMs !== null)).toBe(true);
+    f.advance(367 * 86400000);
+    const { maintainNotificationRetentionUnderLease: retain } =
+      await import("./local-notification-retention.js");
+    expect(retain(f.file)).not.toBeNull();
+    expect(
+      f.db
+        .prepare("SELECT count(*) AS n FROM arr_transfer_condition_episodes")
+        .get()?.n,
+    ).toBe(0);
+  } finally {
+    f.close();
+  }
+});

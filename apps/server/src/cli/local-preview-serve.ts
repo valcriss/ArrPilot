@@ -511,6 +511,7 @@ export async function runLocalPreviewServe(
                 approval,
                 openEnvelope: vault.open,
                 stagnationMinutes: Number(stagnation),
+                transferFingerprints: vault.transferIncidentFingerprints,
               }),
               60000,
             );

@@ -8942,7 +8942,8 @@ test("incident filters constrain an authorized fresh JSON export and deny mismat
                 severity: "warning",
                 openedAtMs: now - 1000,
                 lastSeenMs: now - 500,
-                lastObservedCount: 2,
+                lastObservedCount: 1,
+                scope: "transfer",
                 acknowledgedAtMs: null,
                 closedAtMs: now,
                 resolution: "condition-not-observed",
@@ -8969,6 +8970,7 @@ test("incident filters constrain an authorized fresh JSON export and deny mismat
       .selectOption("download-queue-blocked");
     await page.getByLabel("Gravité de l’incident").selectOption("warning");
     await page.getByLabel("État de l’incident").selectOption("condition-ended");
+    await page.getByLabel("Périmètre de l’incident").selectOption("transfer");
     await page
       .getByRole("button", { name: "Consulter les incidents", exact: true })
       .click();
@@ -8989,13 +8991,16 @@ test("incident filters constrain an authorized fresh JSON export and deny mismat
       code: "download-queue-blocked",
       severity: "warning",
       status: "condition-ended",
+      scope: "transfer",
     };
     expect(exported).toMatchObject({
       source: id,
       filter,
       total: 1,
       truncated: false,
-      incidents: [{ lastObservedCount: 2, status: "condition-ended" }],
+      incidents: [
+        { lastObservedCount: 1, status: "condition-ended", scope: "transfer" },
+      ],
     });
     expect(JSON.stringify(exported)).not.toContain("should-not-leak");
     expect(calls).toEqual([

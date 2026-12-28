@@ -390,3 +390,32 @@ Web and MCP filter the authorized activation before counting, grouping and the
 100-row cap. Web JSON export performs a fresh authorized read and includes the
 exact filters, total and truncation marker. It does not imply a complete
 export when the cap is reached.
+
+### Incidents par transfert masqué / Masked per-transfer conditions
+
+Quand le collecteur autorisé voit une première page complète non filtrée, les
+identités natives strictement vérifiables (film ou épisode exact + identifiant
+de téléchargement + date d'ajout et protocole) sont transformées par HMAC dédié
+à l'installation, la source et son activation. Seules les empreintes privées
+et l'état normalisé permettent de dédupliquer les épisodes blocage, échec et
+stagnation possible. Aucun identifiant natif, titre, chemin ou empreinte n'est
+exposé dans les rapports ou exports. Les observations partielles, identités
+ambiguës et arrêts n'inventent pas de résolution. La disparition dans une file
+complète avec toutes les identités établies ou la disparition observée de la
+condition clôt uniquement « condition non observée », pas un transfert réussi.
+La stagnation ne peut être écartée sur une simple rupture de continuité : il
+faut constater la progression exacte, le changement d'état ou l'absence vérifiée.
+Le filtre `scope: "transfer"` distingue ces épisodes des agrégats source
+(`scope: "source"`), notamment dans `list_source_incidents` et le Web. Les
+comptages d'épisodes ne représentent pas un nombre de téléchargements distincts.
+Réactivation, changement de portée/clé et restauration interrompent les épisodes
+ouverts; 366 jours de rétention des épisodes clos, cap local (64 ouverts par
+source et 200 000 au total), données non exhaustives. L'acquittement est local,
+MFA et grant exact, sans effet sur le transfert. Les notifications agrégées
+existantes restent seules envoyées, pas de duplication par transfert.
+
+Exact per-transfer condition identities are installation/activation-scoped
+HMACs; only masked episodes are exposed. A missing or ambiguous identity,
+partial page or gap cannot establish recovery. Scope filters separate source
+aggregate and transfer episodes, without claiming native completion or import.
+Closed episodes retain 366 days, with bounded open and global counts.

@@ -1,3 +1,4 @@
+import { hasTransferConditionEpisodes } from "./arr-transfer-condition-episodes.js";
 import { downloadIncidentCodes } from "./arr-download-incidents.js";
 import type { DownloadIncidentCode } from "./arr-incident-centre-types.js";
 import type { DatabaseSync } from "node:sqlite";
@@ -39,13 +40,16 @@ function validFilter(f: unknown): f is SourceIncidentFilter | undefined {
   if (!f || typeof f !== "object" || Array.isArray(f)) return false;
   const r = f as Record<string, unknown>;
   return (
-    Object.keys(r).every((k) => ["code", "severity", "status"].includes(k)) &&
+    Object.keys(r).every((k) =>
+      ["code", "severity", "status", "scope"].includes(k),
+    ) &&
     (r.code === undefined || validCode(r.code)) &&
     (r.severity === undefined ||
       (typeof r.severity === "string" &&
         ["warning", "critical"].includes(r.severity))) &&
     (r.status === undefined ||
-      (typeof r.status === "string" && statuses.includes(r.status)))
+      (typeof r.status === "string" && statuses.includes(r.status))) &&
+    (r.scope === undefined || r.scope === "source" || r.scope === "transfer")
   );
 }
 function project(
@@ -61,6 +65,7 @@ function project(
     closed_at_ms: closed,
     resolution,
     last_observed_count: lastCount,
+    incident_scope: scope,
   } = r;
   const download =
     typeof code === "string" &&
@@ -69,6 +74,8 @@ function project(
     typeof id !== "string" ||
     !uuid.test(id) ||
     !validCode(code) ||
+    (scope !== "source" && scope !== "transfer") ||
+    (scope === "transfer" && (!download || lastCount !== 1)) ||
     (download
       ? !(
           typeof lastCount === "number" &&
@@ -110,6 +117,7 @@ function project(
     lastSeenMs: last,
     acknowledgedAtMs: ack,
     ...(download ? { lastObservedCount: lastCount as number } : {}),
+    ...(scope === "transfer" ? { scope: "transfer" as const } : {}),
     closedAtMs: closed,
     resolution: resolution as SourceIncident["resolution"],
     status:
@@ -171,14 +179,16 @@ export function readSourceIncidentsSnapshot(
   if (!activation || !time(now) || from <= 0) return null;
   const where =
     "a.instance_id=? AND a.activation_id=? AND a.opened_at_ms<=? AND (a.closed_at_ms IS NULL OR a.closed_at_ms>=?)";
+  const transfer = hasTransferConditionEpisodes(db);
   const union = `WITH raw_episodes AS (
-    SELECT a.id,a.code,a.opened_at_ms,a.last_seen_ms,a.closed_at_ms,a.resolution,k.acknowledged_at_ms,NULL AS last_observed_count
+    SELECT a.id,a.code,a.opened_at_ms,a.last_seen_ms,a.closed_at_ms,a.resolution,k.acknowledged_at_ms,NULL AS last_observed_count,'source' AS incident_scope
       FROM arr_health_alerts a LEFT JOIN arr_health_alert_acknowledgements k ON k.alert_id=a.id WHERE ${where}
     UNION ALL
-    SELECT a.id,a.code,a.opened_at_ms,a.last_seen_ms,a.closed_at_ms,a.resolution,a.acknowledged_at_ms,a.last_observed_count
+    SELECT a.id,a.code,a.opened_at_ms,a.last_seen_ms,a.closed_at_ms,a.resolution,a.acknowledged_at_ms,a.last_observed_count,'source' AS incident_scope
       FROM arr_download_incidents a WHERE ${where}
+    ${transfer ? `UNION ALL SELECT a.id,a.code,a.opened_at_ms,a.last_seen_ms,a.closed_at_ms,a.resolution,a.acknowledged_at_ms,1 AS last_observed_count,'transfer' AS incident_scope FROM arr_transfer_condition_episodes a WHERE ${where}` : ""}
   ), episodes AS (
-    SELECT * FROM raw_episodes WHERE (? IS NULL OR code=?) AND
+    SELECT * FROM raw_episodes WHERE (? IS NULL OR incident_scope=?) AND (? IS NULL OR code=?) AND
     (? IS NULL OR CASE WHEN code IN ('source-incident','native-health-error','storage-critical') THEN 'critical' ELSE 'warning' END=?) AND
     (? IS NULL OR CASE WHEN closed_at_ms IS NULL THEN CASE WHEN acknowledged_at_ms IS NULL THEN 'open' ELSE 'acknowledged' END
       WHEN resolution='condition-not-observed' THEN 'condition-ended' WHEN resolution='observed-recovery' THEN 'resolved'
@@ -193,6 +203,9 @@ export function readSourceIncidentsSnapshot(
     activation,
     now,
     from,
+    ...(transfer ? [source, activation, now, from] : []),
+    filter?.scope ?? null,
+    filter?.scope ?? null,
     filter?.code ?? null,
     filter?.code ?? null,
     filter?.severity ?? null,
@@ -287,9 +300,18 @@ export function acknowledgeSourceIncidentUnderLease(
     const rows = db
       .prepare(
         `SELECT opened_at_ms,last_seen_ms,'health' AS type FROM arr_health_alerts WHERE id=? AND instance_id=? AND activation_id=? AND closed_at_ms IS NULL
-      UNION ALL SELECT opened_at_ms,last_seen_ms,'download' AS type FROM arr_download_incidents WHERE id=? AND instance_id=? AND activation_id=? AND closed_at_ms IS NULL`,
+      UNION ALL SELECT opened_at_ms,last_seen_ms,'download' AS type FROM arr_download_incidents WHERE id=? AND instance_id=? AND activation_id=? AND closed_at_ms IS NULL
+      ${hasTransferConditionEpisodes(db) ? "UNION ALL SELECT opened_at_ms,last_seen_ms,'transfer' AS type FROM arr_transfer_condition_episodes WHERE id=? AND instance_id=? AND activation_id=? AND closed_at_ms IS NULL" : ""}`,
       )
-      .all(id, source, activation, id, source, activation);
+      .all(
+        id,
+        source,
+        activation,
+        id,
+        source,
+        activation,
+        ...(hasTransferConditionEpisodes(db) ? [id, source, activation] : []),
+      );
     if (rows.length !== 1) return false;
     const row = rows[0];
     if (
@@ -300,7 +322,11 @@ export function acknowledgeSourceIncidentUnderLease(
       row.last_seen_ms > now
     )
       return false;
-    if (row.type === "download") {
+    if (row.type === "transfer") {
+      db.prepare(
+        "UPDATE arr_transfer_condition_episodes SET acknowledged_at_ms=?,actor_id=? WHERE id=? AND acknowledged_at_ms IS NULL AND closed_at_ms IS NULL",
+      ).run(now, actor, id);
+    } else if (row.type === "download") {
       db.prepare(
         "UPDATE arr_download_incidents SET acknowledged_at_ms=?,actor_id=? WHERE id=? AND acknowledged_at_ms IS NULL AND closed_at_ms IS NULL",
       ).run(now, actor, id);
@@ -310,17 +336,23 @@ export function acknowledgeSourceIncidentUnderLease(
       ).run(id, actor, now);
     }
     const stored =
-      row.type === "download"
+      row.type === "transfer"
         ? db
             .prepare(
-              "SELECT acknowledged_at_ms FROM arr_download_incidents WHERE id=?",
+              "SELECT acknowledged_at_ms FROM arr_transfer_condition_episodes WHERE id=?",
             )
             .get(id)
-        : db
-            .prepare(
-              "SELECT acknowledged_at_ms FROM arr_health_alert_acknowledgements WHERE alert_id=?",
-            )
-            .get(id);
+        : row.type === "download"
+          ? db
+              .prepare(
+                "SELECT acknowledged_at_ms FROM arr_download_incidents WHERE id=?",
+              )
+              .get(id)
+          : db
+              .prepare(
+                "SELECT acknowledged_at_ms FROM arr_health_alert_acknowledgements WHERE alert_id=?",
+              )
+              .get(id);
     return (
       time(stored?.acknowledged_at_ms) &&
       stored.acknowledged_at_ms >= row.opened_at_ms &&

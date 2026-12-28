@@ -36,6 +36,7 @@ export const privateSourceIncidentFilter = z.strictObject({
   code: code.optional(),
   severity: severity.optional(),
   status: status.optional(),
+  scope: z.enum(["source", "transfer"]).optional(),
 });
 type Filter = z.infer<typeof privateSourceIncidentFilter>;
 export function matchesIncidentFilter(
@@ -46,7 +47,8 @@ export function matchesIncidentFilter(
     (actual === undefined) === (expected === undefined) &&
     actual?.code === expected?.code &&
     actual?.severity === expected?.severity &&
-    actual?.status === expected?.status
+    actual?.status === expected?.status &&
+    actual?.scope === expected?.scope
   );
 }
 export const privateSourceIncidentsInput = z.strictObject({
@@ -64,6 +66,7 @@ const incident = z.strictObject({
   lastSeenMs: time,
   acknowledgedAtMs: time.nullable(),
   lastObservedCount: z.int().min(1).max(25).optional(),
+  scope: z.literal("transfer").optional(),
   closedAtMs: time.nullable(),
   resolution: z
     .enum([
@@ -111,7 +114,8 @@ export const privateSourceIncidentsOutput = z
         (i) =>
           (!v.filter?.code || v.filter.code === i.code) &&
           (!v.filter?.severity || v.filter.severity === i.severity) &&
-          (!v.filter?.status || v.filter.status === i.status),
+          (!v.filter?.status || v.filter.status === i.status) &&
+          (!v.filter?.scope || v.filter.scope === (i.scope ?? "source")),
       ) &&
       v.groups.every(
         (g) =>
@@ -135,6 +139,8 @@ export const privateSourceIncidentsOutput = z
       v.truncated === v.total > v.incidents.length &&
       v.incidents.every(
         (i) =>
+          (i.scope !== "transfer" ||
+            (i.code.startsWith("download-") && i.lastObservedCount === 1)) &&
           (i.code.startsWith("download-")
             ? i.lastObservedCount !== undefined &&
               !["observed-recovery", "observed-severity-change"].includes(

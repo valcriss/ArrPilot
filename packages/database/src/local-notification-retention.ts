@@ -1,4 +1,8 @@
 import {
+  expiredTransferConditionEpisodes,
+  pruneTransferConditionEpisodes,
+} from "./arr-transfer-condition-episodes.js";
+import {
   hasExpiredScheduledDiagnostics,
   pruneScheduledDiagnostics,
 } from "./arr-scheduled-diagnostic-retention.js";
@@ -43,6 +47,7 @@ export function maintainNotificationRetentionUnderLease(file: string) {
     file,
     (db) =>
       hasExpiredScheduledDiagnostics(db, now) ||
+      expiredTransferConditionEpisodes(db, now) ||
       predicates.some(([table, predicate]) =>
         db
           .prepare(`SELECT 1 FROM ${table} WHERE ${predicate} LIMIT 1`)
@@ -56,7 +61,9 @@ export function maintainNotificationRetentionUnderLease(file: string) {
   );
   if (!pending) return 0;
   return write(file, (db) => {
-    let removed = pruneScheduledDiagnostics(db, now);
+    let removed =
+      pruneScheduledDiagnostics(db, now) +
+      pruneTransferConditionEpisodes(db, now);
     for (const [table, predicate] of predicates)
       removed += Number(
         db.prepare(`DELETE FROM ${table} WHERE ${predicate}`).run(cutoff)

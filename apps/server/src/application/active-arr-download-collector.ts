@@ -1,3 +1,4 @@
+import type { TransferIncidentFingerprints } from "./private-transfer-incident-fingerprints.js";
 import { createHmac, randomBytes } from "node:crypto";
 import { collectNativeTransferKeys } from "./private-arr-native-transfer-identity.js";
 import type { acquireStartupDatabase } from "@arrpilot/database";
@@ -32,6 +33,7 @@ export function downloadStagnationCandidates(
   secret: Buffer,
   scope: readonly string[],
   thresholdMinutes: number,
+  candidateKeys?: Map<number, string>,
 ): Tracking | undefined {
   const p = privateQueueOutput.safeParse(value);
   if (
@@ -81,10 +83,12 @@ export function downloadStagnationCandidates(
         row.remainingBytes > row.sizeBytes
       )
         continue;
+      const key = createHmac("sha256", scoped)
+        .update(JSON.stringify([identity, t.addedAt, t.protocol]))
+        .digest("hex");
+      candidateKeys?.set(row.queueId, key);
       candidates.push({
-        key: createHmac("sha256", scoped)
-          .update(JSON.stringify([identity, t.addedAt, t.protocol]))
-          .digest("hex"),
+        key,
         size: row.sizeBytes,
         remaining: row.remainingBytes,
       });
@@ -214,12 +218,14 @@ export function createActiveArrDownloadCollector({
   openEnvelope,
   connect,
   stagnationMinutes = 120,
+  transferFingerprints,
 }: {
   store: Store;
   approval: ReturnType<typeof parsePrivateArrApproval>;
   openEnvelope: ReturnType<typeof createSecretEnvelope>["open"];
   connect?: VerifiedArrConnect;
   stagnationMinutes?: number;
+  transferFingerprints?: TransferIncidentFingerprints;
 }) {
   if (
     !Number.isSafeInteger(stagnationMinutes) ||
@@ -293,6 +299,9 @@ export function createActiveArrDownloadCollector({
       const status = await createVerifiedArrStatus(options)(target, permit);
       if (!(await guard())) return;
       let tracking: Tracking | undefined;
+      let transferTracking:
+        | NonNullable<Parameters<Store["recordDownloadObservation"]>[3]>
+        | undefined;
       let queue: Sample["queue"] = null,
         history: Sample["history"] = null;
       if (status.state === "reachable" && status.version === first.version) {
@@ -305,6 +314,7 @@ export function createActiveArrDownloadCollector({
             undefined,
             undefined,
             (raw, value) => {
+              const candidateKeys = new Map<number, string>();
               tracking = downloadStagnationCandidates(
                 first.kind,
                 raw,
@@ -318,6 +328,20 @@ export function createActiveArrDownloadCollector({
                   initial.revision,
                 ],
                 stagnationMinutes,
+                candidateKeys,
+              );
+              transferTracking = transferFingerprints?.(
+                first.kind,
+                raw,
+                value,
+                [
+                  source,
+                  first.activationId,
+                  first.actorId,
+                  first.version,
+                  initial.revision,
+                ],
+                candidateKeys,
               );
             },
           ),
@@ -339,11 +363,19 @@ export function createActiveArrDownloadCollector({
           queue = null;
           history = null;
           tracking = undefined;
+          transferTracking = undefined;
         }
       }
       if (!(await guard())) return;
       const sample = { observedAtMs: Date.now(), queue, history };
-      if (queue && tracking)
+      if (queue && transferTracking)
+        await store.recordDownloadObservation(
+          first,
+          sample,
+          tracking,
+          transferTracking,
+        );
+      else if (queue && tracking)
         await store.recordDownloadObservation(first, sample, tracking);
       else await store.recordDownloadObservation(first, sample);
     } catch {
