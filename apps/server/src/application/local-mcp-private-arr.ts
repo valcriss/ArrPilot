@@ -1,3 +1,7 @@
+import {
+  createPrivateLibraryOverview,
+  privateLibraryOverviewInput,
+} from "./private-library-overview.js";
 import { createPrivateLibraryWatch } from "./private-library-watch.js";
 import {
   watchReadInput,
@@ -505,6 +509,42 @@ export function createLocalMcpLibraryWatch(
         watch.save(actor, q.data, permission, undefined, guard),
       );
     },
+  };
+}
+export function createLocalMcpLibraryOverview(
+  options: Parameters<typeof createPrivateLibraryOverview>[0],
+  oauth: FixtureReadOptions["oauth"],
+) {
+  const bind = createLocalMcpOAuthReadBinding(oauth),
+    read = createPrivateLibraryOverview(options);
+  return async (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+    const q = privateLibraryOverviewInput.safeParse(input);
+    if (!q.success || signal.aborted || !auth.scopes.includes("library:read"))
+      return null;
+    try {
+      const current = bind(auth);
+      if (!current) return null;
+      const restricted = () => current.readRestriction();
+      const stillSignedIn = async () =>
+        !signal.aborted &&
+        q.data.sources.every((s) => allowed?.has(s) === true) &&
+        !signal.aborted;
+      // Re-read consent on every admission check, not just before the group.
+      let allowed = await restricted();
+      const fresh = async () => {
+        allowed = await restricted();
+        return stillSignedIn();
+      };
+      if (!(await fresh())) return null;
+      const result = await read(current.accountId, q.data, {
+        signal,
+        stillSignedIn: fresh,
+        readRestriction: restricted,
+      });
+      return (await fresh()) ? result : null;
+    } catch {
+      return null;
+    }
   };
 }
 type Store = Pick<

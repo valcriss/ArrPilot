@@ -9154,6 +9154,7 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
     const a = "arr-00000000-0000-0000-0000-000000000001",
       b = "arr-00000000-0000-0000-0000-000000000002",
       calls = [];
+    const overviewCalls = [];
     await page.route("**/api/v1/demo/instance-drafts", async (route) => {
       const response = await route.fetch(),
         body = await response.json();
@@ -9189,6 +9190,83 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
               truncated: false,
             },
           });
+        if (q.action === "library-overview") {
+          overviewCalls.push(q);
+          const observedAt = "2026-12-28T15:00:00Z";
+          if (q.sources[0] !== a) return route.fulfill({ status: 404 });
+          const sources = [
+            {
+              source: a,
+              state: "observed",
+              kind: "sonarr",
+              observedAt,
+              copies: 2,
+              unknownIdentityCopies: 1,
+              statistics: {
+                source: a,
+                kind: "sonarr",
+                observedAt,
+                titles: 2,
+                files: { reported: 1, none: 0, unknown: 1 },
+                monitoring: { monitored: 2, unmonitored: 0 },
+                seriesStorage: {
+                  basis: "source-declared-not-physical-or-deduplicated",
+                  declaredBytes: "100",
+                },
+              },
+            },
+            ...(q.sources.length === 2
+              ? [{ source: b, state: "unavailable" }]
+              : []),
+          ];
+          const groups = q.duplicatesOnly
+            ? []
+            : [
+                {
+                  kind: "series",
+                  canonicalId: 123,
+                  sourceCount: 1,
+                  copyCount: 1,
+                  copies: [
+                    {
+                      source: a,
+                      copyCount: 1,
+                      titleVariants: ["Série fictive"],
+                      otherTitleVariants: 0,
+                      files: { reported: 1, none: 0, unknown: 0 },
+                      monitoring: { monitored: 1, unmonitored: 0 },
+                      resolutions: [],
+                    },
+                  ],
+                },
+              ];
+          return route.fulfill({
+            json: {
+              state: "library-overview",
+              result: {
+                basis:
+                  "selected-source-catalogues-known-external-identities-only",
+                observedAt,
+                sources,
+                partial: q.sources.length === 2,
+                observedSources: 1,
+                observedCopies: 2,
+                knownIdentityCopies: 1,
+                unknownIdentityCopies: 1,
+                knownDistinctWorks: 1,
+                multiSourceDuplicateWorks: 0,
+                multiSourceDuplicateCopies: 0,
+                physicalStorageTotal: null,
+                page: q.page,
+                filterKind: q.filterKind,
+                duplicatesOnly: q.duplicatesOnly,
+                total: groups.length,
+                nextPage: null,
+                rows: groups,
+              },
+            },
+          });
+        }
         if (q.action !== "source-diagnostics-group")
           return route.fulfill({ status: 404 });
         calls.push(q);
@@ -9236,6 +9314,44 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
     ).toBeVisible();
     expect(calls).toEqual([
       { action: "source-diagnostics-group", sources: [a, b] },
+    ]);
+    const overview = page.getByRole("region", { name: "Médiathèque unifiée" });
+    await overview
+      .getByLabel("Deuxième source de bibliothèque (facultative)")
+      .selectOption(b);
+    await overview.getByRole("button", { name: "Lire la médiathèque" }).click();
+    await expect(overview.getByRole("status")).toContainText(
+      "Résultat partiel · 1/2 sources observées · 1 œuvres identifiées distinctes",
+    );
+    await expect(
+      overview.getByText("Radarr fictif · Indisponible (aucun décompte)"),
+    ).toBeVisible();
+    await expect(
+      overview.getByText("TVDB 123 · 1 exemplaires · 1 sources"),
+    ).toBeVisible();
+    const exported = page.waitForEvent("download");
+    await overview
+      .getByRole("button", { name: "Exporter la page JSON" })
+      .click();
+    expect((await exported).suggestedFilename()).toBe(
+      "arrpilot-library-page-1.json",
+    );
+    await overview.getByLabel("Doublons entre sources seulement").check();
+    await overview.getByRole("button", { name: "Lire la médiathèque" }).click();
+    await expect(overview.getByRole("status")).toContainText(
+      "0 résultats du filtre",
+    );
+    await overview
+      .getByLabel("Deuxième source de bibliothèque (facultative)")
+      .selectOption(a);
+    await expect(
+      overview.getByRole("button", { name: "Lire la médiathèque" }),
+    ).toBeDisabled();
+    await expect(overview.getByRole("status")).toHaveText("");
+    expect(overviewCalls.map((q) => q.duplicatesOnly)).toEqual([
+      false,
+      false,
+      true,
     ]);
     await page.getByLabel("Deuxième instance de diagnostic").selectOption(a);
     await expect(read).toBeDisabled();

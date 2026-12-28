@@ -1,3 +1,7 @@
+import {
+  createPrivateLibraryOverview,
+  privateLibraryOverviewInput,
+} from "./private-library-overview.js";
 import { createPrivateLibraryWatch } from "./private-library-watch.js";
 import {
   watchReadInput,
@@ -497,6 +501,13 @@ export const activeArrInput = z.discriminatedUnion("action", [
     days: privateDiagnosticReportInput.shape.days,
   }),
   z.strictObject({
+    action: z.literal("library-overview"),
+    sources: privateLibraryOverviewInput.shape.sources,
+    page: privateLibraryOverviewInput.shape.page,
+    filterKind: privateLibraryOverviewInput.shape.filterKind,
+    duplicatesOnly: privateLibraryOverviewInput.shape.duplicatesOnly,
+  }),
+  z.strictObject({
     action: z.literal("source-diagnostics-group"),
     sources: privateSourceDiagnosticsGroupInput.shape.sources,
   }),
@@ -994,6 +1005,10 @@ export function createActiveArrConnections(
     for (const [token, value] of proofs)
       if (value.id === id) proofs.delete(token);
   };
+  const overview = createPrivateLibraryOverview({
+    ...options,
+    store: activeArrBindingStore(options),
+  });
   const watch = createPrivateLibraryWatch({
     ...options,
     store: activeArrBindingStore(options),
@@ -1586,6 +1601,21 @@ export function createActiveArrConnections(
       );
       return result
         ? { state: "diagnostic-report" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "library-overview") {
+      const result = await overview(
+        actor,
+        {
+          sources: input.sources,
+          page: input.page,
+          filterKind: input.filterKind,
+          duplicatesOnly: input.duplicatesOnly,
+        },
+        permission,
+      );
+      return result
+        ? { state: "library-overview" as const, result }
         : { state: "denied" as const };
     }
     if (input.action === "source-diagnostics-group") {

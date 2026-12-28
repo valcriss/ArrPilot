@@ -244,6 +244,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   libraryTaste?: NonNullable<Endpoint["libraryTaste"]>;
   libraryLists?: NonNullable<Endpoint["libraryLists"]>;
   libraryWatch?: NonNullable<Endpoint["libraryWatch"]>;
+  libraryOverview?: NonNullable<Endpoint["libraryOverview"]>;
   readPersonalPreference?: NonNullable<Endpoint["readPersonalPreference"]>;
   writePersonalPreference?: NonNullable<Endpoint["writePersonalPreference"]>;
   executeTargetedSearch?: NonNullable<Endpoint["executeTargetedSearch"]>;
@@ -357,6 +358,7 @@ export async function startLocalPrivateOAuthRuntime(
       options.libraryTaste ||
       options.libraryLists ||
       options.libraryWatch ||
+      options.libraryOverview ||
       options.readPersonalPreference ||
       options.writePersonalPreference ||
       options.executeTargetedSearch ||
@@ -922,6 +924,9 @@ export async function startLocalPrivateOAuthRuntime(
               : {}),
             ...(options.readSystemHealth
               ? { readSystemHealth: options.readSystemHealth }
+              : {}),
+            ...(options.libraryOverview
+              ? { libraryOverview: options.libraryOverview }
               : {}),
             ...(options.libraryWatch
               ? { libraryWatch: options.libraryWatch }

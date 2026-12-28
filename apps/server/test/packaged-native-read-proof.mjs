@@ -2215,6 +2215,24 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         [chosen.hits.length, other.hits.length],
         hitsBeforeGroup,
       );
+      const overview = await activeClient.callTool({
+        name: "get_library_summary",
+        arguments: { sources: diagnosticSources },
+      });
+      assert.equal(overview.structuredContent.observedSources, 2);
+      assert.equal(overview.structuredContent.observedCopies, 2);
+      assert.equal(overview.structuredContent.knownDistinctWorks, 2);
+      assert.equal(overview.structuredContent.multiSourceDuplicateWorks, 0);
+      assert.equal(overview.structuredContent.physicalStorageTotal, null);
+      const overviewWeb = await active({
+        action: "library-overview",
+        sources: diagnosticSources,
+        page: 1,
+        filterKind: "all",
+        duplicatesOnly: true,
+      });
+      assert.equal(overviewWeb.result.total, 0);
+      assert.equal(overviewWeb.result.knownDistinctWorks, 2);
       const supervisedToken = await obtainToken(
         [chosen.saved.id],
         false,
@@ -2450,6 +2468,16 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.ok(tools.tools.some((t) => t.name === writeTool));
         assert.ok(
           tools.tools.some((t) => t.name === "update_media_preferences"),
+        );
+        const beforeDeniedOverview = chosen.hits.length + other.hits.length;
+        const deniedOverview = await writer.callTool({
+          name: "get_library_summary",
+          arguments: { sources: diagnosticSources },
+        });
+        assert.equal(deniedOverview.isError, true);
+        assert.equal(
+          chosen.hits.length + other.hits.length,
+          beforeDeniedOverview,
         );
         const tasteChange = {
           source: chosen.saved.id,
