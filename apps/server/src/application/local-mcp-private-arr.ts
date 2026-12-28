@@ -2,6 +2,8 @@ import {
   privateCatalogueObservationAvailable,
   privateCatalogueObservationEpoch,
   readPrivateCatalogueObservation,
+  readPrivateQualityObservation,
+  readPrivateCalendarObservation,
 } from "./private-catalogue-observation-cache.js";
 import { createPrivateReadAdmission } from "./private-read-admission.js";
 import {
@@ -146,7 +148,7 @@ import {
   privateSchedulerInventoryInput,
 } from "./private-scheduler-inventory.js";
 import {
-  privateQualityProfileInput,
+  privateQualityProfileMcpInput,
   privateQualityProfileOutput,
   matchesPrivateQualityProfile,
 } from "./private-arr-quality-profile.js";
@@ -202,7 +204,7 @@ import {
 } from "./private-mixed-catalogue.js";
 import { privateMixedAgendaRequest } from "./private-mixed-agenda.js";
 import {
-  privateSonarrCalendarInput,
+  privateSonarrCalendarMcpInput,
   projectPrivateSonarrCalendarPage,
 } from "./local-mcp-private-sonarr-calendar.js";
 import {
@@ -977,36 +979,68 @@ export function createLocalMcpApprovedCataloguePage(
     input: unknown,
     signal: AbortSignal,
   ) {
-    const query = privateSonarrCalendarInput.safeParse(input);
+    const query = privateSonarrCalendarMcpInput.safeParse(input);
     if (!query.success) return null;
-    return authorize(
+    const generation = privateCatalogueObservationEpoch();
+    const result = await authorize(
       auth,
       query.data.source,
       signal,
       async (actor, permission) => {
-        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
-        activeScopes.add(actor);
-        try {
-          const result = await inspect.inspectSonarrCalendar(
-            actor,
-            query.data.source,
-            query.data.window,
-            permission,
-          );
-          if (result.state === "available")
-            return projectPrivateSonarrCalendarPage(
-              result.rows,
-              query.data.page,
-              result.observedAt,
+        const observe = async () => {
+          if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+          activeScopes.add(actor);
+          try {
+            const result = await inspect.inspectSonarrCalendar(
+              actor,
+              query.data.source,
+              query.data.window,
+              permission,
             );
-          return result.state === "unavailable"
-            ? { state: "unavailable" as const }
-            : null;
-        } finally {
-          activeScopes.delete(actor);
-        }
+            if (result.state === "available")
+              return projectPrivateSonarrCalendarPage(
+                result.rows,
+                query.data.page,
+                result.observedAt,
+              );
+            return result.state === "unavailable"
+              ? { state: "unavailable" as const }
+              : null;
+          } finally {
+            activeScopes.delete(actor);
+          }
+        };
+        if (!query.data.reuseObservation) return observe();
+        if (
+          !privateCatalogueObservationAvailable() ||
+          !(await permission.stillSignedIn())
+        )
+          return null;
+        const cached = await readPrivateCalendarObservation(
+          [
+            observationNamespace,
+            scopeFor(auth),
+            [...auth.scopes].sort(),
+            query.data,
+          ],
+          observe,
+        );
+        if (!cached || !(await permission.stillSignedIn())) return null;
+        if (cached.value?.state !== "observed") return cached.value;
+        return {
+          ...cached.value,
+          observation: {
+            observedAt: cached.value.observedAt,
+            reuse: cached.reuse,
+            warning: "not-current-state-proof" as const,
+          },
+        };
       },
     );
+    return query.data.reuseObservation &&
+      generation !== privateCatalogueObservationEpoch()
+      ? null
+      : result;
   }
   const bindAgenda = createLocalMcpOAuthReadBinding(options.oauth);
   async function readMixedAgenda(
@@ -1535,28 +1569,60 @@ export function createLocalMcpApprovedCataloguePage(
     input: unknown,
     signal: AbortSignal,
   ) {
-    const query = privateQualityProfileInput.safeParse(input);
+    const query = privateQualityProfileMcpInput.safeParse(input);
     if (!query.success) return null;
-    return authorize(
+    const { reuseObservation, ...request } = query.data;
+    const generation = privateCatalogueObservationEpoch();
+    const result = await authorize(
       auth,
       query.data.source,
       signal,
       async (actor, permission) => {
-        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
-        activeScopes.add(actor);
-        try {
-          const output = privateQualityProfileOutput.safeParse(
-            await inspect.inspectQualityProfiles(actor, query.data, permission),
-          );
-          return output.success &&
-            matchesPrivateQualityProfile(output.data, query.data)
-            ? output.data
-            : null;
-        } finally {
-          activeScopes.delete(actor);
-        }
+        const observe = async () => {
+          if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+          activeScopes.add(actor);
+          try {
+            const output = privateQualityProfileOutput.safeParse(
+              await inspect.inspectQualityProfiles(actor, request, permission),
+            );
+            return output.success &&
+              matchesPrivateQualityProfile(output.data, request)
+              ? output.data
+              : null;
+          } finally {
+            activeScopes.delete(actor);
+          }
+        };
+        if (!reuseObservation) return observe();
+        if (
+          !privateCatalogueObservationAvailable() ||
+          !(await permission.stillSignedIn())
+        )
+          return null;
+        const cached = await readPrivateQualityObservation(
+          [
+            observationNamespace,
+            scopeFor(auth),
+            [...auth.scopes].sort(),
+            request,
+          ],
+          observe,
+        );
+        if (!cached || !(await permission.stillSignedIn())) return null;
+        if (cached.value?.state !== "observed") return cached.value;
+        return {
+          ...cached.value,
+          observation: {
+            observedAt: cached.value.observedAt,
+            reuse: cached.reuse,
+            warning: "not-current-state-proof" as const,
+          },
+        };
       },
     );
+    return reuseObservation && generation !== privateCatalogueObservationEpoch()
+      ? null
+      : result;
   }
   async function readWanted(
     auth: AuthInfo,

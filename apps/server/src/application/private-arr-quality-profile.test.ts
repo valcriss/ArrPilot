@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
   privateQualityProfileInput,
+  privateQualityProfileMcpInput,
   privateQualityProfileOutput,
   projectPrivateQualityProfiles,
   matchesPrivateQualityProfile,
@@ -542,4 +543,59 @@ test("quality diagnosis separates configured vs effective targets and format sco
   expect(report.diagnosis.limitations).toContain(
     "no-candidate-compatibility-or-upgrade-eligibility",
   );
+});
+
+test("only explicit MCP profile metadata accepts observation reuse, never target or Web input", () => {
+  expect(
+    privateQualityProfileInput.safeParse({ source, reuseObservation: true })
+      .success,
+  ).toBe(false);
+  expect(
+    privateQualityProfileMcpInput.safeParse({ source, reuseObservation: true })
+      .success,
+  ).toBe(true);
+  expect(
+    privateQualityProfileMcpInput.safeParse({
+      source,
+      profileId: 7,
+      reuseObservation: true,
+    }).success,
+  ).toBe(true);
+  expect(
+    privateQualityProfileMcpInput.safeParse({
+      source,
+      target: { kind: "film", movieId: 1 },
+      reuseObservation: true,
+    }).success,
+  ).toBe(false);
+  expect(
+    privateQualityProfileMcpInput.safeParse({ source, reuseObservation: false })
+      .success,
+  ).toBe(false);
+  const fresh = projectPrivateQualityProfiles("Radarr", { source }, [profile]);
+  if (fresh.state !== "observed") throw Error("Expected fictional profile");
+  const observed = {
+    ...fresh,
+    observation: {
+      observedAt: fresh.observedAt,
+      reuse: "cached" as const,
+      warning: "not-current-state-proof" as const,
+    },
+  };
+  expect(
+    matchesPrivateQualityProfile(observed, { source, reuseObservation: true }),
+  ).toBe(true);
+  expect(matchesPrivateQualityProfile(observed, { source })).toBe(false);
+  expect(
+    matchesPrivateQualityProfile(fresh, { source, reuseObservation: true }),
+  ).toBe(false);
+  expect(
+    privateQualityProfileOutput.safeParse({
+      ...observed,
+      observation: {
+        ...observed.observation,
+        observedAt: "2026-01-01T00:00:00.000Z",
+      },
+    }).success,
+  ).toBe(false);
 });

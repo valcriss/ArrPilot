@@ -252,7 +252,7 @@ import { privateCommandReconciliationOutput } from "../application/private-comma
 import { privateCommandReceipt } from "../application/private-command-journal.js";
 import { wantedTargetKey } from "../application/private-targeted-search-plan.js";
 import {
-  privateQualityProfileInput,
+  privateQualityProfileMcpInput,
   privateQualityProfileOutput,
   matchesPrivateQualityProfile,
 } from "../application/private-arr-quality-profile.js";
@@ -306,7 +306,7 @@ import {
   privateMixedAgendaRequest,
 } from "../application/private-mixed-agenda.js";
 import {
-  privateSonarrCalendarInput,
+  privateSonarrCalendarMcpInput,
   privateSonarrCalendarOutput,
 } from "../application/local-mcp-private-sonarr-calendar.js";
 import {
@@ -822,8 +822,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "read_local_sonarr_calendar",
           {
             description:
-              "Read a fresh page of up to 20 scheduled episodes from one approved Sonarr source. Supply an inclusive UTC date window of at most 31 days. By default only monitored episodes of monitored series are included. Dates and file states are reported by the source, not a confirmed broadcast or disk check. No activation or writes. Pages do not pin a snapshot.",
-            inputSchema: privateSonarrCalendarInput,
+              "Read a fresh page of up to 20 scheduled episodes from one approved Sonarr source. Supply an inclusive UTC date window of at most 31 days. By default only monitored episodes of monitored series are included. Dates and file states are reported by the source, not a confirmed broadcast or disk check. No activation or writes. Pages do not pin a snapshot by default. Explicit reuseObservation=true permits a previous exact authorized UTC-window page for up to five minutes, with observation time and not-current-state-proof warning. Omit for a fresh read; never treat a cached date or file state as current proof.",
+            inputSchema: privateSonarrCalendarMcpInput,
             outputSchema: privateSonarrCalendarOutput,
             annotations: {
               readOnlyHint: true,
@@ -844,7 +844,14 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               // No upstream data or errors are relayed through failures.
             }
             const output = privateSonarrCalendarOutput.safeParse(result);
-            if (!output.success || signal.aborted)
+            if (
+              !output.success ||
+              signal.aborted ||
+              (output.data.state === "observed" &&
+                (output.data.page !== input.page ||
+                  (input.reuseObservation === true) !==
+                    (output.data.observation !== undefined)))
+            )
               return {
                 isError: true,
                 content: [{ type: "text", text: "Sonarr source not visible." }],
@@ -2038,8 +2045,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "read_local_arr_quality_profiles",
           {
             description:
-              "Read native Sonarr/Radarr quality profile descriptions for one approved source. Without profileId lists bounded profile summaries; with an exact ID includes native quality/group order, allowed flags, cutoff identity and custom-format score targets where validated. With target instead of profileId, read the exact native assigned profile, monitoring and declared file, report separate quality and score axes including configured/effective cutoffs. No physical file check, search, download eligibility or profile modification.",
-            inputSchema: privateQualityProfileInput,
+              "Read native Sonarr/Radarr quality profile descriptions for one approved source. Without profileId lists bounded profile summaries; with an exact ID includes native quality/group order, allowed flags, cutoff identity and custom-format score targets where validated. With target instead of profileId, read the exact native assigned profile, monitoring and declared file, report separate quality and score axes including configured/effective cutoffs. No physical file check, search, download eligibility or profile modification. Explicit reuseObservation=true is available only for profile list/detail (never target assessment): prior exact authorized metadata for up to five minutes with timestamp and not-current-state-proof warning. Omit for a fresh read. Target always reads fresh.",
+            inputSchema: privateQualityProfileMcpInput,
             outputSchema: privateQualityProfileOutput,
             annotations: {
               readOnlyHint: true,

@@ -104,6 +104,12 @@ export function createLocalMcpPrivateConsent({
 }) {
   const grants = new Map<string, Grant>();
   const pending = new Set<string>();
+  const inactiveObservationGrants = new WeakSet<Grant>();
+  function invalidateInactiveGrant(grant: Grant) {
+    if (inactiveObservationGrants.has(grant)) return;
+    inactiveObservationGrants.add(grant);
+    invalidatePrivateCatalogueObservations();
+  }
   let highWater = 0;
   let closed = false;
   function now() {
@@ -491,7 +497,7 @@ export function createLocalMcpPrivateConsent({
     try {
       if (!grant) return null;
       if (!live(id, grant) || !(await grant.stillSignedIn())) {
-        invalidatePrivateCatalogueObservations();
+        invalidateInactiveGrant(grant);
         return null;
       }
       const observed: string[] = [];
@@ -572,11 +578,12 @@ export function createLocalMcpPrivateConsent({
           invalidatePrivateCatalogueObservations();
       }
       if (!(await grant.stillSignedIn()) || !live(id, grant)) {
-        invalidatePrivateCatalogueObservations();
+        invalidateInactiveGrant(grant);
         return null;
       }
       const sources = observed.filter((source) => grant.sources.has(source));
       if (!sources.length) return null;
+      inactiveObservationGrants.delete(grant);
       return {
         id,
         accountId: grant.accountId,
