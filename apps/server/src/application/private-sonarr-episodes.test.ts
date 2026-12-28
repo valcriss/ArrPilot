@@ -338,3 +338,34 @@ test("projects the pinned native Sonarr flat audio and subtitle declaration with
       ?.languages,
   ).toBeNull();
 });
+
+test("projects the packaged pinned Sonarr file quality, explicit empty formats and zero score only upon opt-in", () => {
+  const entry = {
+    ...example,
+    episodeNumber: 2,
+    episodeFileId: 502,
+    episodeFile: {
+      id: 502,
+      seriesId: 7,
+      size: 345678901,
+      mediaInfo: { resolution: "1920x1080" },
+      quality: { quality: { id: 3 } },
+      customFormats: [],
+      customFormatScore: 0,
+      path: "/synthetic/fictional-sonarr-copy.mkv",
+    },
+  };
+  const expected = {
+    sizeBytes: 345678901,
+    resolution: "1920x1080",
+    quality: { qualityId: 3, customFormatIds: [], customFormatScore: 0 },
+  };
+  const observed = projectPrivateSonarrEpisodes(7, [entry], true)!;
+  expect(observed[0]?.declaredFile).toEqual(expected);
+  expect(JSON.stringify(observed)).not.toMatch(
+    /fictional-sonarr-copy|episodeFileId/u,
+  );
+  expect(
+    projectPrivateSonarrEpisodes(7, [entry], false)?.[0],
+  ).not.toHaveProperty("declaredFile");
+});

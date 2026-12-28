@@ -1064,6 +1064,11 @@ async function privateDockerWeb(stage) {
           assert.deepEqual(detail.episodes[1].declaredFile, {
             sizeBytes: 345678901,
             resolution: "1920x1080",
+            quality: {
+              qualityId: 3,
+              customFormatIds: [],
+              customFormatScore: 0,
+            },
           });
           assert.doesNotMatch(
             JSON.stringify(detail),
@@ -1652,6 +1657,7 @@ async function privateDockerMcp() {
         assert.deepEqual(enriched.structuredContent?.rows?.[1]?.declaredFile, {
           sizeBytes: 345678901,
           resolution: "1920x1080",
+          quality: { qualityId: 3, customFormatIds: [], customFormatScore: 0 },
         });
         assert.doesNotMatch(
           JSON.stringify(enriched),
