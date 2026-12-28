@@ -5595,7 +5595,7 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                 days: input.days,
                 observedAtMs: 1800000000000,
                 fromMs: 1800000000000 - input.days * 86400000,
-                total: 1,
+                total: 2,
                 truncated: false,
                 incidents: [
                   {
@@ -5610,6 +5610,19 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                     status: acknowledged ? "acknowledged" : "open",
                     stale: false,
                   },
+                  {
+                    id: "bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+                    code: "download-queue-blocked",
+                    severity: "warning",
+                    openedAtMs: 1799999700000,
+                    lastSeenMs: 1799999760000,
+                    lastObservedCount: 2,
+                    acknowledgedAtMs: null,
+                    closedAtMs: 1799999820000,
+                    resolution: "condition-not-observed",
+                    status: "condition-ended",
+                    stale: false,
+                  },
                 ],
                 groups: [
                   {
@@ -5617,6 +5630,12 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                     episodes: 1,
                     open: 1,
                     acknowledgedOpen: acknowledged ? 1 : 0,
+                  },
+                  {
+                    code: "download-queue-blocked",
+                    episodes: 1,
+                    open: 0,
+                    acknowledgedOpen: 0,
                   },
                 ],
                 basis: "retained-alert-episodes-current-activation",
@@ -6770,6 +6789,12 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await expect(
       page.getByText(/Incident de disponibilité · Ouvert/u),
     ).toBeVisible();
+    await expect(
+      page.getByText(
+        /Condition de file : blocages observés · Condition non observée \(pas une preuve de résolution\) · Dernier compte observé : 2/u,
+      ),
+    ).toBeVisible();
+
     await page.getByRole("button", { name: "Acquitter cet incident" }).click();
     expect(actions).not.toContain("acknowledge-incident");
     await page

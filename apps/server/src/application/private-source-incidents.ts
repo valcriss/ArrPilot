@@ -19,6 +19,9 @@ const code = z.enum([
   "storage-warning",
   "storage-critical",
   "latency-warning",
+  "download-queue-blocked",
+  "download-queue-failed",
+  "download-possible-stagnation",
 ]);
 export const privateSourceIncidentsInput = z.strictObject({
   source,
@@ -33,9 +36,11 @@ const incident = z.strictObject({
   openedAtMs: time,
   lastSeenMs: time,
   acknowledgedAtMs: time.nullable(),
+  lastObservedCount: z.int().min(1).max(25).optional(),
   closedAtMs: time.nullable(),
   resolution: z
     .enum([
+      "condition-not-observed",
       "observed-recovery",
       "observed-severity-change",
       "activation-ended",
@@ -48,6 +53,7 @@ const incident = z.strictObject({
     "resolved",
     "severity-changed",
     "interrupted",
+    "condition-ended",
   ]),
   stale: z.boolean(),
 });
@@ -66,7 +72,7 @@ export const privateSourceIncidentsOutput = z
     total: count,
     truncated: z.boolean(),
     incidents: z.array(incident).max(100),
-    groups: z.array(group).max(6),
+    groups: z.array(group).max(9),
     basis: z.literal("retained-alert-episodes-current-activation"),
   })
   .refine((v) => {
@@ -84,6 +90,13 @@ export const privateSourceIncidentsOutput = z
       v.truncated === v.total > v.incidents.length &&
       v.incidents.every(
         (i) =>
+          (i.code.startsWith("download-")
+            ? i.lastObservedCount !== undefined &&
+              !["observed-recovery", "observed-severity-change"].includes(
+                i.resolution ?? "",
+              )
+            : i.lastObservedCount === undefined &&
+              i.resolution !== "condition-not-observed") &&
           i.openedAtMs <= i.lastSeenMs &&
           i.lastSeenMs <= v.observedAtMs &&
           (i.acknowledgedAtMs === null ||
@@ -100,11 +113,13 @@ export const privateSourceIncidentsOutput = z
               ? i.acknowledgedAtMs === null
                 ? "open"
                 : "acknowledged"
-              : i.resolution === "observed-recovery"
-                ? "resolved"
-                : i.resolution === "observed-severity-change"
-                  ? "severity-changed"
-                  : "interrupted") &&
+              : i.resolution === "condition-not-observed"
+                ? "condition-ended"
+                : i.resolution === "observed-recovery"
+                  ? "resolved"
+                  : i.resolution === "observed-severity-change"
+                    ? "severity-changed"
+                    : "interrupted") &&
           i.stale ===
             (i.closedAtMs === null && v.observedAtMs - i.lastSeenMs > 120000) &&
           i.severity ===

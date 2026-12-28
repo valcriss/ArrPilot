@@ -1,20 +1,31 @@
+export type DownloadIncidentCode =
+  | "download-queue-blocked"
+  | "download-queue-failed"
+  | "download-possible-stagnation";
 import type { HealthAlertCode } from "./arr-health-types.js";
 export type SourceIncident = Readonly<{
   id: string;
-  code: HealthAlertCode;
+  code: HealthAlertCode | DownloadIncidentCode;
   severity: "warning" | "critical";
   openedAtMs: number;
   lastSeenMs: number;
   acknowledgedAtMs: number | null;
+  lastObservedCount?: number;
   closedAtMs: number | null;
   resolution:
+    | "condition-not-observed"
     | "observed-recovery"
     | "observed-severity-change"
     | "activation-ended"
     | "restored"
     | null;
   status:
-    "open" | "acknowledged" | "resolved" | "severity-changed" | "interrupted";
+    | "open"
+    | "acknowledged"
+    | "resolved"
+    | "severity-changed"
+    | "interrupted"
+    | "condition-ended";
   stale: boolean;
 }>;
 export type SourceIncidentReport = Readonly<{
@@ -26,7 +37,7 @@ export type SourceIncidentReport = Readonly<{
   truncated: boolean;
   incidents: readonly SourceIncident[];
   groups: readonly Readonly<{
-    code: HealthAlertCode;
+    code: HealthAlertCode | DownloadIncidentCode;
     episodes: number;
     open: number;
     acknowledgedOpen: number;

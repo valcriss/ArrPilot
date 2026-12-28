@@ -1024,10 +1024,31 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
       observedAtMs,
       days: 1,
       fromMs: observedAtMs - 86400000,
-      total: 0,
+      total: 1,
       truncated: false,
-      incidents: [],
-      groups: [],
+      incidents: [
+        {
+          id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          code: "download-queue-blocked",
+          severity: "warning",
+          openedAtMs: observedAtMs - 2000,
+          lastSeenMs: observedAtMs - 1000,
+          lastObservedCount: 2,
+          acknowledgedAtMs: null,
+          closedAtMs: observedAtMs,
+          resolution: "condition-not-observed",
+          status: "condition-ended",
+          stale: false,
+        },
+      ],
+      groups: [
+        {
+          code: "download-queue-blocked",
+          episodes: 1,
+          open: 0,
+          acknowledgedOpen: 0,
+        },
+      ],
       basis: "retained-alert-episodes-current-activation",
     }),
     readSourceDiagnostics: async () => ({
@@ -1333,7 +1354,14 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
       result: {
         structuredContent: {
           source,
-          total: 0,
+          total: 1,
+          incidents: [
+            {
+              code: "download-queue-blocked",
+              status: "condition-ended",
+              lastObservedCount: 2,
+            },
+          ],
           basis: "retained-alert-episodes-current-activation",
         },
       },

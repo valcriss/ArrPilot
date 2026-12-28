@@ -2058,7 +2058,8 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
     child = undefined;
     // Seed fictional, terminal receipts only in the isolated local fixture
     // while no process owns its startup lease. No native command is sent.
-    const fixtureReceipts = new Map();
+    const fixtureReceipts = new Map(),
+      fixtureDownloadIncidents = new Map();
     const ledgerDb = new DatabaseSync(f.file);
     try {
       ledgerDb.exec("PRAGMA foreign_keys=ON; BEGIN IMMEDIATE");
@@ -2106,6 +2107,20 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             )
             .run(id, t + offset, state, reason, origin);
         fixtureReceipts.set(source.saved.id, id);
+        // Synthetic aggregate condition episode only: no native transfer or
+        // health/download observation is fabricated by the adapter.
+        const incidentId = randomUUID();
+        const activation = ledgerDb
+          .prepare(
+            "SELECT activation_id FROM arr_instance_connections WHERE instance_id=?",
+          )
+          .get(source.saved.id).activation_id;
+        ledgerDb
+          .prepare(
+            "INSERT INTO arr_download_incidents(id,instance_id,activation_id,code,opened_at_ms,last_seen_ms,last_observed_count) VALUES(?,?,?,'download-queue-blocked',?,?,2)",
+          )
+          .run(incidentId, source.saved.id, activation, t, t);
+        fixtureDownloadIncidents.set(source.saved.id, incidentId);
       }
       ledgerDb.exec("COMMIT");
     } finally {
@@ -2953,6 +2968,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.equal(deep.structuredContent.days, 7);
         assert.equal(deep.structuredContent.evidenceState, "partial");
         assert.equal(deep.structuredContent.downloads.missingSlots, 10080);
+        assert.equal(deep.structuredContent.incidents.total, 1);
         assert.equal(
           deep.structuredContent.current.observedAtMs,
           deep.structuredContent.observedAtMs,
@@ -2972,14 +2988,46 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         });
         assert.notEqual(incidents.isError, true);
         assert.equal(incidents.structuredContent.source, id);
-        assert.equal(incidents.structuredContent.total, 0);
+        assert.equal(incidents.structuredContent.total, 1);
+        assert.equal(
+          incidents.structuredContent.incidents[0].id,
+          fixtureDownloadIncidents.get(id),
+        );
+        assert.equal(
+          incidents.structuredContent.incidents[0].code,
+          "download-queue-blocked",
+        );
+        assert.equal(
+          incidents.structuredContent.incidents[0].lastObservedCount,
+          2,
+        );
         const webIncidents = await active({
           action: "source-incidents",
           draftId: id,
           days: 1,
         });
         assert.equal(webIncidents.state, "source-incidents");
-        assert.equal(webIncidents.result.total, 0);
+        assert.equal(webIncidents.result.total, 1);
+        assert.equal(webIncidents.result.incidents[0].status, "open");
+        const acknowledged = await active({
+          action: "acknowledge-incident",
+          draftId: id,
+          incidentId: fixtureDownloadIncidents.get(id),
+          confirmedByUser: true,
+        });
+        assert.equal(acknowledged.state, "incident-acknowledged");
+        const readAck = await activeClient.callTool({
+          name: "list_source_incidents",
+          arguments: { source: id, days: 1 },
+        });
+        assert.notEqual(readAck.isError, true);
+        assert.equal(
+          readAck.structuredContent.incidents[0].status,
+          "acknowledged",
+        );
+        assert.equal(readAck.structuredContent.incidents[0].closedAtMs, null);
+        assert.equal(readAck.structuredContent.groups[0].acknowledgedOpen, 1);
+
         const falseAck = await active({
           action: "acknowledge-incident",
           draftId: id,

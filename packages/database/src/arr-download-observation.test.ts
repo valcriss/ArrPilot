@@ -483,3 +483,277 @@ test("source diagnostic evidence shares a snapshot and fails closed on revoked a
     f.close();
   }
 });
+
+test("complete queue conditions become durable source episodes, deduplicated and ack does not imply resolution", async () => {
+  const {
+    readSourceIncidentsUnderLease: incidents,
+    acknowledgeSourceIncidentUnderLease: ack,
+  } = await import("./arr-incident-centre.js");
+  const { readSourceDiagnosticReportUnderLease: report } =
+    await import("./arr-source-diagnostics.js");
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!,
+      token = Buffer.alloc(32, 7);
+    f.db
+      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .run(
+        randomUUID(),
+        "admin",
+        token,
+        f.now() - 1000,
+        f.now() - 100,
+        f.now() + 30 * m,
+      );
+    const zero = {
+      total: 0,
+      rows: 0,
+      waiting: 0,
+      downloading: 0,
+      paused: 0,
+      importing: 0,
+      blocked: 0,
+      failed: 0,
+      other: 0,
+      sizeKnown: 0,
+      sizeBytes: null,
+      remainingKnown: 0,
+      remainingBytes: null,
+    };
+    const complete = { ...zero, total: 2, rows: 2, blocked: 1, failed: 1 };
+    const observe = (q: unknown) =>
+      record(f.file, b, { observedAtMs: f.now(), queue: q, history: page });
+    expect(observe(queue)).toBe("recorded");
+    expect(incidents(f.file, "observer", f.source, 1)?.total).toBe(0);
+    f.advance(m);
+    expect(observe(complete)).toBe("recorded");
+    const opened = incidents(f.file, "observer", f.source, 1)!;
+    expect(opened.total).toBe(2);
+    expect(opened.groups.map((x) => x.code)).toEqual([
+      "download-queue-blocked",
+      "download-queue-failed",
+    ]);
+    expect(
+      opened.incidents.every(
+        (x) =>
+          x.lastObservedCount === 1 &&
+          x.status === "open" &&
+          x.severity === "warning",
+      ),
+    ).toBe(true);
+    const id = opened.incidents.find(
+      (i) => i.code === "download-queue-blocked",
+    )!.id;
+    expect(ack(f.file, "observer", f.source, id, token)).toBe(false);
+    expect(ack(f.file, "admin", f.source, id, Buffer.alloc(32, 8))).toBe(false);
+    expect(ack(f.file, "admin", f.source, id, token)).toBe(true);
+    const ackAt = f.now();
+    expect(observe(complete)).toBe("duplicate");
+    f.advance(m);
+    expect(observe({ ...complete, total: 3, rows: 3, blocked: 2 })).toBe(
+      "recorded",
+    );
+    expect(ack(f.file, "admin", f.source, id, token)).toBe(true);
+    expect(
+      incidents(f.file, "observer", f.source, 1)?.incidents.find(
+        (i) => i.id === id,
+      ),
+    ).toMatchObject({
+      id,
+      acknowledgedAtMs: ackAt,
+      closedAtMs: null,
+      status: "acknowledged",
+      lastObservedCount: 2,
+    });
+    expect(incidents(f.file, "observer", f.source, 1)?.total).toBe(2);
+    // Missing, partial, maintenance and unknown 'other' rows cannot clear the aggregate.
+    f.advance(m);
+    expect(observe(null)).toBe("recorded");
+    f.advance(m);
+    expect(observe(queue)).toBe("recorded");
+    f.advance(m);
+    f.db
+      .prepare(
+        "INSERT INTO arr_scheduler_maintenance_windows(id,instance_id,creator_id,created_at_ms,starts_at_ms,duration_ms,repeat_ms,ends_at_ms) VALUES(?,?,?,?,?,?,?,?)",
+      )
+      .run(
+        randomUUID(),
+        f.source,
+        "admin",
+        f.now() - 1,
+        f.now() - 1,
+        m,
+        0,
+        f.now() + m - 1,
+      );
+    expect(observe(zero)).toBe("recorded");
+    f.advance(m);
+    expect(observe({ ...zero, total: 1, rows: 1, other: 1 })).toBe("recorded");
+    expect(
+      incidents(f.file, "observer", f.source, 1)?.incidents.find(
+        (i) => i.id === id,
+      ),
+    ).toMatchObject({ closedAtMs: null, stale: true });
+    f.advance(m);
+    expect(observe(zero)).toBe("recorded");
+    const ended = incidents(f.file, "observer", f.source, 1)!;
+    expect(
+      ended.incidents.every(
+        (i) =>
+          i.status === "condition-ended" &&
+          i.resolution === "condition-not-observed",
+      ),
+    ).toBe(true);
+    expect(ack(f.file, "admin", f.source, id, token)).toBe(false);
+    f.advance(m);
+    expect(observe(complete)).toBe("recorded");
+    const recur = incidents(f.file, "observer", f.source, 1)!;
+    expect(recur.groups).toEqual([
+      {
+        code: "download-queue-blocked",
+        episodes: 2,
+        open: 1,
+        acknowledgedOpen: 0,
+      },
+      {
+        code: "download-queue-failed",
+        episodes: 2,
+        open: 1,
+        acknowledgedOpen: 0,
+      },
+    ]);
+    expect(recur.incidents[0]!.id).not.toBe(id);
+    expect(report(f.file, "observer", f.source, 1)?.incidents.groups).toEqual(
+      recur.groups,
+    );
+    expect(JSON.stringify(recur)).not.toMatch(
+      /actor_id|actorId|admin@fixture|downloadId/,
+    );
+    f.db
+      .prepare("DELETE FROM arr_instance_grants WHERE user_id='observer'")
+      .run();
+    expect(incidents(f.file, "observer", f.source, 1)).toBeNull();
+    f.db
+      .prepare("UPDATE web_sessions SET revoked_at_ms=? WHERE user_id='admin'")
+      .run(f.now());
+    expect(ack(f.file, "admin", f.source, recur.incidents[0]!.id, token)).toBe(
+      false,
+    );
+    // Restore explicitly interrupts current episodes, not as observed success.
+    resetRestoredAccess(f.file, f.now);
+    expect(
+      f.db
+        .prepare("SELECT resolution FROM arr_download_incidents WHERE id=?")
+        .get(recur.incidents[0]!.id),
+    ).toMatchObject({ resolution: "restored" });
+    expect(incidents(f.file, "admin", f.source, 1)).toBeNull();
+    expect(f.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  } finally {
+    f.close();
+  }
+});
+
+test("stagnation reset, gap and lost candidates do not close a source episode; activation and retention explicit", async () => {
+  const { readSourceIncidentsUnderLease: incidents } =
+    await import("./arr-incident-centre.js");
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    const zero = {
+      total: 0,
+      rows: 0,
+      waiting: 0,
+      downloading: 0,
+      paused: 0,
+      importing: 0,
+      blocked: 0,
+      failed: 0,
+      other: 0,
+      sizeKnown: 0,
+      sizeBytes: null,
+      remainingKnown: 0,
+      remainingBytes: null,
+    };
+    const active = { ...zero, total: 1, rows: 1, downloading: 1 };
+    const track = {
+      thresholdMinutes: 1,
+      candidates: [{ key: "a".repeat(64), size: 100, remaining: 50 }],
+    };
+    const sample = (queue: unknown, tracking?: unknown) =>
+      record(
+        f.file,
+        b,
+        { observedAtMs: f.now(), queue, history: page },
+        tracking,
+      );
+    expect(sample(active, track)).toBe("recorded");
+    f.advance(m);
+    expect(sample(active, track)).toBe("recorded");
+    const risk = incidents(f.file, "observer", f.source, 1)!.incidents[0]!;
+    expect(risk).toMatchObject({
+      code: "download-possible-stagnation",
+      status: "open",
+      lastObservedCount: 1,
+    });
+    f.advance(2 * m);
+    expect(sample(active, track)).toBe("recorded");
+    f.advance(m);
+    expect(sample(active, { ...track, candidates: [] })).toBe("recorded");
+    expect(
+      incidents(f.file, "observer", f.source, 1)?.incidents[0],
+    ).toMatchObject({ id: risk.id, closedAtMs: null, stale: true });
+    f.advance(m);
+    expect(sample(zero)).toBe("recorded");
+    expect(
+      incidents(f.file, "observer", f.source, 1)?.incidents[0],
+    ).toMatchObject({ id: risk.id, status: "condition-ended" });
+    // New observed condition in a new activation cannot complete an old episode.
+    f.advance(m);
+    expect(sample(active, track)).toBe("recorded");
+    f.advance(m);
+    expect(sample(active, track)).toBe("recorded");
+    const reopened = incidents(f.file, "observer", f.source, 1)!.incidents.find(
+      (i) => i.status === "open",
+    )!;
+    expect(reopened.id).not.toBe(risk.id);
+    f.db
+      .prepare(
+        "UPDATE arr_instance_connections SET activation_id=? WHERE instance_id=?",
+      )
+      .run(randomUUID(), f.source);
+    f.advance(m);
+    expect(
+      record(f.file, bind(f.file, f.source)!, {
+        observedAtMs: f.now(),
+        queue: zero,
+        history: page,
+      }),
+    ).toBe("recorded");
+    expect(
+      f.db
+        .prepare("SELECT resolution FROM arr_download_incidents WHERE id=?")
+        .get(reopened.id),
+    ).toMatchObject({ resolution: "activation-ended" });
+    expect(incidents(f.file, "observer", f.source, 1)?.total).toBe(0);
+    f.advance(366 * 86400000 + 1);
+    const { maintainHealthRollupsUnderLease } =
+      await import("./arr-health-rollup-store.js");
+    expect(maintainHealthRollupsUnderLease(f.file)).not.toBeNull();
+    expect(
+      f.db.prepare("SELECT count(*) AS n FROM arr_download_incidents").get()?.n,
+    ).toBe(0);
+
+    expect(
+      record(f.file, bind(f.file, f.source)!, {
+        observedAtMs: f.now(),
+        queue: zero,
+        history: page,
+      }),
+    ).toBe("recorded");
+    expect(
+      f.db.prepare("SELECT count(*) AS n FROM arr_download_incidents").get()?.n,
+    ).toBe(0);
+  } finally {
+    f.close();
+  }
+});

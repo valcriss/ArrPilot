@@ -541,6 +541,31 @@ export function assertDatabaseSchema(databasePath) {
       "DATABASE_SCHEMA_LAYOUT",
     );
     requireSchema(
+      table.get("arr_download_incidents"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT id,instance_id,activation_id,code,opened_at_ms,last_seen_ms,last_observed_count,acknowledged_at_ms,actor_id,closed_at_ms,resolution FROM arr_download_incidents LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT count(*) AS n FROM pragma_foreign_key_list('arr_download_incidents') WHERE "to"='id' AND on_update='RESTRICT' AND (("from"='instance_id' AND "table"='arr_instances' AND on_delete='CASCADE') OR ("from"='actor_id' AND "table"='user_accounts' AND on_delete='SET NULL'))`,
+        )
+        .get()?.n === 2 &&
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_download_incidents_open_idx' AND type='index' AND sql LIKE '%WHERE %closed_at_ms% IS NULL%'",
+          )
+          .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_download_incidents_retention_idx' AND type='index'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
       table.get("arr_mcp_daily_statistics"),
       "DATABASE_SCHEMA_LAYOUT",
     );
