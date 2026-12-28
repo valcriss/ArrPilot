@@ -2222,6 +2222,9 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         "get_library_growth",
         "get_recently_added",
         "get_recently_imported",
+        "get_media_versions",
+        "get_library_statistics",
+        "get_library_storage",
         "diagnose_instance",
         "list_source_incidents",
         "diagnose_media",
@@ -2279,6 +2282,51 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       assert.equal(overview.structuredContent.knownDistinctWorks, 2);
       assert.equal(overview.structuredContent.multiSourceDuplicateWorks, 0);
       assert.equal(overview.structuredContent.physicalStorageTotal, null);
+      token = await obtainToken(activeSourceIds);
+      const filmCopy = await activeClient.callTool({
+        name: "get_media_versions",
+        arguments: {
+          sources: diagnosticSources,
+          kind: "film",
+          canonicalId: other.target.tmdbId,
+          page: 1,
+        },
+      });
+      assert.notEqual(filmCopy.isError, true);
+      assert.equal(filmCopy.structuredContent.total, 1);
+      assert.equal(filmCopy.structuredContent.rows[0].source, other.saved.id);
+      assert.equal(
+        filmCopy.structuredContent.rows[0].nativeId,
+        other.target.movieId,
+      );
+      assert.equal(
+        filmCopy.structuredContent.sources[0].state,
+        "not-applicable",
+      );
+      assert.equal(
+        filmCopy.structuredContent.physicalFileEvidence,
+        "not-checked",
+      );
+      const webCopies = await active({
+        action: "library-media-versions",
+        sources: diagnosticSources,
+        kind: "film",
+        canonicalId: other.target.tmdbId,
+        page: 1,
+      });
+      assert.equal(webCopies.state, "library-media-versions");
+      assert.equal(
+        webCopies.result.rows[0].nativeId,
+        filmCopy.structuredContent.rows[0].nativeId,
+      );
+      const metrics = await activeClient.callTool({
+        name: "get_library_storage",
+        arguments: { sources: diagnosticSources },
+      });
+      assert.notEqual(metrics.isError, true);
+      assert.equal(metrics.structuredContent.view, "storage");
+      assert.equal(metrics.structuredContent.physicalStorageTotal, null);
+      assert.equal(metrics.structuredContent.sources.length, 2);
       const overviewWeb = await active({
         action: "library-overview",
         sources: diagnosticSources,
@@ -2289,6 +2337,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       assert.equal(overviewWeb.result.total, 0);
       assert.equal(overviewWeb.result.knownDistinctWorks, 2);
       // Fresh native catalogues: addition dates are distinct from the native history pages.
+      token = await obtainToken(activeSourceIds);
       for (const kind of ["sonarr", "radarr"]) {
         const source = sources[kind];
         const id = source.saved.id;
@@ -2584,6 +2633,25 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.equal(
           chosen.hits.length + other.hits.length,
           beforeDeniedOverview,
+        );
+        const beforeDeniedVersions = chosen.hits.length + other.hits.length;
+        const deniedVersions = await writer.callTool({
+          name: "get_media_versions",
+          arguments: {
+            sources: diagnosticSources,
+            kind: "film",
+            canonicalId: other.target.tmdbId,
+          },
+        });
+        assert.equal(deniedVersions.isError, true);
+        const deniedStorage = await writer.callTool({
+          name: "get_library_storage",
+          arguments: { sources: diagnosticSources },
+        });
+        assert.equal(deniedStorage.isError, true);
+        assert.equal(
+          chosen.hits.length + other.hits.length,
+          beforeDeniedVersions,
         );
         const beforeDeniedRecent = chosen.hits.length + other.hits.length;
         for (const name of ["get_recently_added", "get_recently_imported"]) {

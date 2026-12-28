@@ -1,4 +1,15 @@
 import {
+  privateLibraryMetricsInput,
+  privateLibraryMetricsOutput,
+  projectLibraryMetrics,
+} from "../application/private-library-metrics.js";
+import {
+  privateMediaVersionsInput,
+  privateMediaVersionsOutput,
+  matchesMediaVersions,
+} from "../application/private-library-versions.js";
+import type { createLocalMcpMediaVersions } from "../application/local-mcp-private-arr.js";
+import {
   privateRecentlyAddedInput,
   privateRecentlyAddedOutput,
   matchesRecentlyAdded,
@@ -624,6 +635,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   libraryLists?: ReturnType<typeof createLocalMcpLibraryLists>;
   libraryWatch?: ReturnType<typeof createLocalMcpLibraryWatch>;
   libraryOverview?: ReturnType<typeof createLocalMcpLibraryOverview>;
+  mediaVersions?: ReturnType<typeof createLocalMcpMediaVersions>;
   recentlyAdded?: ReturnType<typeof createLocalMcpRecentlyAdded>;
   readPersonalPreference?: ReturnType<
     typeof createLocalMcpPersonalPreferenceReader
@@ -740,6 +752,50 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+      const versions = options.mediaVersions;
+      if (versions && authInfo?.scopes.includes("library:read"))
+        server.registerTool(
+          "get_media_versions",
+          {
+            description:
+              "Compare declared copies of one exact TMDB film or TVDB series across one or two currently approved sources. Source-local IDs, registration date, actual declared file state, resolution and size where available; series declared file counts and storage are aggregate only. Same external work is not proof of equal physical files, file availability, missing files, versions within a single file or deletion advice; unknown identity and unavailable sources remain distinct. No paths or native writes.",
+            inputSchema: privateMediaVersionsInput,
+            outputSchema: privateMediaVersionsOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(14000),
+            ]);
+            const raw = await versions(authInfo, input, signal).catch(
+              () => null,
+            );
+            const out = privateMediaVersionsOutput.safeParse(raw);
+            if (
+              !out.success ||
+              signal.aborted ||
+              !matchesMediaVersions(out.data, input)
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Media versions not visible or unavailable.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
+        );
       const overview = options.libraryOverview;
       if (overview && authInfo?.scopes.includes("library:read")) {
         for (const name of [
@@ -794,6 +850,62 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               return {
                 content: [{ type: "text", text: JSON.stringify(out.data) }],
                 structuredContent: out.data,
+              };
+            },
+          );
+        }
+      }
+      if (overview && authInfo?.scopes.includes("library:read")) {
+        for (const view of ["statistics", "storage"] as const) {
+          server.registerTool(
+            view === "statistics"
+              ? "get_library_statistics"
+              : "get_library_storage",
+            {
+              description:
+                view === "statistics"
+                  ? "Read declared catalogue counts and distributions for one or two currently approved sources. Unknown file and metadata values are not manufactured. Source aggregates only; no physical total, no media title rows."
+                  : "Read source-declared byte counts and known/unknown coverage for one or two approved sources. Shared volumes and hard links are not established; no physical or cross-source total, no file paths.",
+              inputSchema: privateLibraryMetricsInput,
+              outputSchema: privateLibraryMetricsOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(14000),
+              ]);
+              const q = {
+                sources: input.sources,
+                page: 1,
+                filterKind: "all" as const,
+                duplicatesOnly: false,
+              };
+              const raw = await overview(authInfo, q, signal).catch(() => null);
+              const out = privateLibraryOverviewOutput.safeParse(raw);
+              const result =
+                out.success &&
+                !signal.aborted &&
+                matchesLibraryOverview(out.data, q)
+                  ? projectLibraryMetrics(out.data, view)
+                  : null;
+              if (!result || signal.aborted)
+                return {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: "Library metrics not visible or unavailable.",
+                    },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(result) }],
+                structuredContent: result,
               };
             },
           );

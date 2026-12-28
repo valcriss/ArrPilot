@@ -26,6 +26,7 @@ import {
   createLocalMcpLibraryLists,
   createLocalMcpLibraryWatch,
   createLocalMcpLibraryOverview,
+  createLocalMcpMediaVersions,
   createLocalMcpRecentlyAdded,
   createLocalMcpPersonalPreferenceReader,
   createLocalMcpPersonalPreferenceWriter,
@@ -395,6 +396,11 @@ export async function startLocalPrivateMcpTrial(
               catalogue.consent,
             ),
             recentlyAdded: createLocalMcpRecentlyAdded(inspection, {
+              readConsent: catalogue.consent.read,
+              revalidate: ({ token }) =>
+                runtime?.revalidate(token) ?? Promise.resolve(null),
+            }),
+            mediaVersions: createLocalMcpMediaVersions(inspection, {
               readConsent: catalogue.consent.read,
               revalidate: ({ token }) =>
                 runtime?.revalidate(token) ?? Promise.resolve(null),

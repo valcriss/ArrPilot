@@ -395,6 +395,39 @@ test("real local OIDC authorizes separate preference consent and never widens th
       rows: [],
     };
   });
+  const mediaVersions = vi.fn(async (_auth: unknown, input: unknown) => {
+    const q = input as {
+      sources: string[];
+      kind: "film" | "series";
+      canonicalId: number;
+      page: number;
+    };
+    const observedAt = "2026-12-28T12:00:00.000Z";
+    return {
+      basis: "exact-external-identity-observed-source-copies" as const,
+      kind: q.kind,
+      canonicalId: q.canonicalId,
+      observedAt,
+      sources: [
+        {
+          source,
+          kind: "radarr" as const,
+          state: "observed" as const,
+          observedAt,
+          observedCopies: 0,
+          unknownIdentityCopies: 0,
+          matchingCopies: 0,
+        },
+      ],
+      partial: false,
+      page: q.page,
+      total: 0,
+      nextPage: null,
+      physicalFileEvidence: "not-checked" as const,
+      physicalStorageTotal: null,
+      rows: [],
+    };
+  });
   const recentlyAdded = vi.fn(async (_auth: unknown, input: unknown) =>
     projectRecentlyAdded(
       privateRecentlyAddedInput.parse(input),
@@ -436,6 +469,7 @@ test("real local OIDC authorizes separate preference consent and never widens th
     libraryTaste,
     libraryLists,
     libraryWatch,
+    mediaVersions,
     libraryOverview,
     readLibraryGrowth,
     executeTargetedSearch,
@@ -745,6 +779,31 @@ test("real local OIDC authorizes separate preference consent and never widens th
       }),
     ).toContain('"duplicatesOnly":true');
     expect(libraryOverview).toHaveBeenCalledTimes(2);
+    expect(await call(basic)).toContain("get_media_versions");
+    expect(await call(basic)).toContain("get_library_statistics");
+    expect(await call(basic)).toContain("get_library_storage");
+    expect(
+      await call(basic, "tools/call", {
+        name: "get_media_versions",
+        arguments: { sources: [source], kind: "film", canonicalId: 42 },
+      }),
+    ).toContain('"canonicalId":42');
+    expect(mediaVersions).toHaveBeenCalledOnce();
+    expect(
+      await call(basic, "tools/call", {
+        name: "get_library_statistics",
+        arguments: { sources: [source] },
+      }),
+    ).toContain('"view":"statistics"');
+    const storage = await call(basic, "tools/call", {
+      name: "get_library_storage",
+      arguments: { sources: [source] },
+    });
+    expect(storage).toContain('"view":"storage"');
+    expect(storage).toContain('"physicalStorageTotal":null');
+    expect(storage).not.toContain('"rows"');
+    expect(libraryOverview).toHaveBeenCalledTimes(4);
+
     expect(await call(basic)).toContain("get_recently_added");
     expect(await call(basic)).toContain("get_recently_imported");
     expect(

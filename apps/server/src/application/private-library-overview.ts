@@ -155,12 +155,20 @@ const compact = z.strictObject({
 });
 type Compact = z.infer<typeof compact>;
 type Stat = z.infer<typeof privateLibraryStatistics>;
-type SourceData = {
+export type LibrarySourceData = {
   source: string;
   kind: "radarr" | "sonarr";
   observedAt: string;
   rows: Compact[];
   statistics: Stat;
+  versionRows?: NativeLibraryVersion[];
+};
+export type NativeLibraryVersion = Compact & {
+  nativeId: number;
+  year: number;
+  declaredBytes: number | null;
+  declaredEpisodeFiles: number | null;
+  addedAt: string | null;
 };
 type Query = z.infer<typeof privateLibraryOverviewInput>;
 type Output = z.infer<typeof privateLibraryOverviewOutput>;
@@ -182,7 +190,7 @@ type Bucket = {
 };
 export function projectLibraryOverview(
   q: Query,
-  observations: (SourceData | null)[],
+  observations: (LibrarySourceData | null)[],
   observedAt: string,
 ) {
   if (observations.length !== q.sources.length) return null;
@@ -323,13 +331,23 @@ type Permission = {
   readRestriction?: () => Promise<ReadonlySet<string> | null>;
 };
 let overviewBusy = false;
-export function createPrivateLibraryOverview(options: Options) {
+export function createPrivateLibraryGroupRead(options: Options) {
   const active = createPrivateRead(options);
-  return async (actor: string, input: unknown, p: Permission) => {
-    const checked = privateLibraryOverviewInput.safeParse(input);
+  return async <T>(
+    actor: string,
+    sources: string[],
+    p: Permission,
+    project: (
+      observations: (LibrarySourceData | null)[],
+      observedAt: string,
+    ) => T | null,
+    includeVersions = false,
+  ) => {
+    const checked =
+      privateLibraryOverviewInput.shape.sources.safeParse(sources);
     if (!checked.success || p.signal.aborted || overviewBusy) return null;
     overviewBusy = true;
-    const q = checked.data,
+    const q = { sources: checked.data },
       authorized = async () =>
         !p.signal.aborted &&
         (await p.stillSignedIn()) &&
@@ -342,7 +360,7 @@ export function createPrivateLibraryOverview(options: Options) {
         : new Set(q.sources);
       if (!(await authorized())) return null;
       const snapshots = new Map<string, string>(),
-        observations: (SourceData | null)[] = [];
+        observations: (LibrarySourceData | null)[] = [];
       for (const source of q.sources) {
         const stamp = await active(
           actor,
@@ -432,12 +450,54 @@ export function createPrivateLibraryOverview(options: Options) {
               native,
               observedAt,
             );
+            const validCount = (value: unknown): value is number =>
+              typeof value === "number" &&
+              Number.isSafeInteger(value) &&
+              value >= 0;
+            const versionRows: NativeLibraryVersion[] | undefined =
+              includeVersions
+                ? native.map((r, i) => {
+                    const base = rows[i]!;
+                    const size =
+                      catalogue.kind === "radarr" && "reportedFileBytes" in r
+                        ? r.reportedFileBytes
+                        : catalogue.kind === "sonarr" &&
+                            "reportedSeriesBytes" in r
+                          ? r.reportedSeriesBytes
+                          : null;
+                    const episodeFiles =
+                      catalogue.kind === "sonarr" && "reportedEpisodeFiles" in r
+                        ? r.reportedEpisodeFiles
+                        : null;
+                    const added = "nativeAddedAt" in r ? r.nativeAddedAt : null;
+                    return {
+                      ...base,
+                      nativeId: r.id,
+                      year: r.year,
+                      declaredBytes:
+                        validCount(size) &&
+                        (catalogue.kind === "sonarr" ||
+                          (base.fileState === "reported" && size > 0))
+                          ? size
+                          : null,
+                      declaredEpisodeFiles: validCount(episodeFiles)
+                        ? episodeFiles
+                        : null,
+                      addedAt:
+                        typeof added === "string" &&
+                        z.iso.datetime().safeParse(added).success
+                          ? added
+                          : null,
+                    };
+                  })
+                : undefined;
             return {
               source,
               kind: catalogue.kind,
               observedAt,
               rows,
               statistics,
+              ...(versionRows ? { versionRows } : {}),
             };
           },
         );
@@ -470,9 +530,21 @@ export function createPrivateLibraryOverview(options: Options) {
         ? await p.readRestriction()
         : new Set(q.sources);
       if (!(await authorized())) return null;
-      return projectLibraryOverview(q, observations, new Date().toISOString());
+      return project(observations, new Date().toISOString());
     } finally {
       overviewBusy = false;
     }
+  };
+}
+
+export function createPrivateLibraryOverview(options: Options) {
+  const read = createPrivateLibraryGroupRead(options);
+  return async (actor: string, input: unknown, p: Permission) => {
+    const checked = privateLibraryOverviewInput.safeParse(input);
+    if (!checked.success) return null;
+    const q = checked.data;
+    return read(actor, q.sources, p, (observations, at) =>
+      projectLibraryOverview(q, observations, at),
+    );
   };
 }

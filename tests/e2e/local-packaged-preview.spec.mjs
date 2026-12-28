@@ -9258,7 +9258,8 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
     const a = "arr-00000000-0000-0000-0000-000000000001",
       b = "arr-00000000-0000-0000-0000-000000000002",
       calls = [];
-    const overviewCalls = [];
+    const overviewCalls = [],
+      versionCalls = [];
     await page.route("**/api/v1/demo/instance-drafts", async (route) => {
       const response = await route.fetch(),
         body = await response.json();
@@ -9294,6 +9295,60 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
               truncated: false,
             },
           });
+        if (q.action === "library-media-versions") {
+          versionCalls.push(q);
+          expect(q).toEqual({
+            action: "library-media-versions",
+            sources: [a, b],
+            kind: "series",
+            canonicalId: 123,
+            page: 1,
+          });
+          const observedAt = "2026-12-28T15:00:00Z";
+          return route.fulfill({
+            json: {
+              state: "library-media-versions",
+              result: {
+                basis: "exact-external-identity-observed-source-copies",
+                kind: "series",
+                canonicalId: 123,
+                observedAt,
+                sources: [
+                  {
+                    source: a,
+                    state: "observed",
+                    kind: "sonarr",
+                    observedAt,
+                    observedCopies: 2,
+                    unknownIdentityCopies: 1,
+                    matchingCopies: 1,
+                  },
+                  { source: b, state: "unavailable" },
+                ],
+                partial: true,
+                page: 1,
+                total: 1,
+                nextPage: null,
+                physicalFileEvidence: "not-checked",
+                physicalStorageTotal: null,
+                rows: [
+                  {
+                    source: a,
+                    nativeId: 71,
+                    title: "Série fictive",
+                    year: 2026,
+                    monitored: true,
+                    fileState: "reported",
+                    resolution: null,
+                    declaredBytes: 100,
+                    declaredEpisodeFiles: 3,
+                    addedAt: observedAt,
+                  },
+                ],
+              },
+            },
+          });
+        }
         if (q.action === "library-overview") {
           overviewCalls.push(q);
           const observedAt = "2026-12-28T15:00:00Z";
@@ -9433,6 +9488,24 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
     await expect(
       overview.getByText("TVDB 123 · 1 exemplaires · 1 sources"),
     ).toBeVisible();
+    await overview
+      .getByRole("button", { name: "Comparer les exemplaires TVDB 123" })
+      .click();
+    const comparison = overview.getByRole("region", {
+      name: "Comparaison des exemplaires",
+    });
+    await expect(comparison.getByRole("status")).toContainText(
+      "Fichiers non vérifiés, aucun total physique",
+    );
+    await expect(
+      comparison.getByText("Radarr fictif · Indisponible", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      comparison.getByText(
+        /Série fictive.*ID local 71.*Octets déclarés 100.*Fichiers épisodes déclarés 3/u,
+      ),
+    ).toBeVisible();
+    expect(versionCalls).toHaveLength(1);
     const exported = page.waitForEvent("download");
     await overview
       .getByRole("button", { name: "Exporter la page JSON" })
@@ -9440,6 +9513,7 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
     expect((await exported).suggestedFilename()).toBe(
       "arrpilot-library-page-1.json",
     );
+    await expect(comparison).toBeHidden();
     await overview.getByLabel("Doublons entre sources seulement").check();
     await overview.getByRole("button", { name: "Lire la médiathèque" }).click();
     await expect(overview.getByRole("status")).toContainText(
