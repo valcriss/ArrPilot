@@ -1,3 +1,7 @@
+import {
+  dashboardGlobalWidgets,
+  dashboardSourceWidgets,
+} from "@arrpilot/database";
 import { libraryGenreKeys } from "../application/private-library-metadata.js";
 import {
   maxPrivateSonarrCalendarDays,
@@ -7828,7 +7832,8 @@ function attachSystemHealth(){
     }catch{deliveryStatus.textContent=label("Diffusion non configurée ou autorisation retirée.","Delivery not configured or authorization withdrawn.");}finally{deliveryRead.disabled=false;}
   }
   deliveryRead.addEventListener("click",reviewDelivery);
-  section.append(title,read,status,jobs,statsDays,statsRead,statsStatus,statsRows,deliveryTitle,deliveryRead,deliveryStatus,deliveryRows);rows.before(section);
+  section.append(title,read,status,jobs,deliveryTitle,deliveryRead,deliveryStatus,deliveryRows);rows.before(section);
+  const statsWidget=document.createElement("li"),statsTitle=document.createElement("h3");statsTitle.textContent=label("Statistiques MCP","MCP statistics");statsWidget.append(statsTitle,statsDays,statsRead,statsStatus,statsRows);return statsWidget;
 }
 function attachMediaAdditionAccess(row,item,monitor=false){
   const series=item.kind==="sonarr",prefix=monitor?(series?"episode-monitoring":"movie-monitoring"):series?"series-addition":"movie-addition";
@@ -7865,6 +7870,61 @@ function attachSeasonPolicyAccess(row,item){
   prepare.addEventListener("click",async()=>{if(enabled===null||!enabled&&held)return;clear();prepare.disabled=read.disabled=true;try{const r=await activeSourceRequest(prefix+"-access-prepare",item.id,undefined,undefined,undefined,undefined,!enabled);if(!row.isConnected||r.state!==prefix+"-access-preview"||r.enable===enabled||typeof r.proof!=="string"||r.expiresInMs!==120000)throw Error("unavailable");proof=r.proof;deadline=performance.now()+r.expiresInMs;status.textContent=enabled?l("Retirer ce droit ne modifie aucune série.","Revocation changes no series."):l("Autoriser les changements explicites des drapeaux de saisons existantes, sans modifier les épisodes existants ni rechercher ou déplacer de fichiers. Aucun changement maintenant.","Allow explicit existing season flag changes without changing existing episodes, searching or moving files. No change now.");confirm.hidden=cancel.hidden=false;}catch{status.textContent=l("Autorisation indisponible.","Access unavailable.");}finally{read.disabled=false;sync();}});
   confirm.addEventListener("click",async()=>{if(!proof||performance.now()>=deadline||enabled===null){clear();status.textContent=l("Revue expirée, recommence.","Review expired; start again.");return;}const ref=proof,target=!enabled;clear();prepare.disabled=read.disabled=true;try{const r=await activeSourceRequest(prefix+"-access-confirm",item.id,ref,undefined,undefined,undefined,target);if(r.state!==prefix+"-access-changed"||r.enabled!==target)throw Error("unavailable");await load();}catch{reset();status.textContent=l("Changement non confirmé, vérifie à nouveau.","Change unconfirmed; check again.");}finally{read.disabled=false;sync();}});
   section.append(read,prepare,confirm,cancel,status);row.append(section);
+}
+function makeDashboardLayoutController(initial){
+ const l=(fr,en)=>fixtureLocale()==="fr"?fr:en,host=document.createElement("section"),title=document.createElement("h2"),help=document.createElement("p"),editor=document.createElement("details"),editorTitle=document.createElement("summary"),editorNote=document.createElement("p"),controls=document.createElement("div"),globalHost=document.createElement("ul");
+ host.id="dashboard-layout-preferences";title.textContent=l("Tableau de bord personnel","Personal dashboard");host.setAttribute("aria-label",title.textContent);
+ help.textContent=l("Personnalisez les widgets de vos sources actives. Les réglages de sécurité, droits et commandes restent toujours accessibles. Aucun accès Arr supplémentaire n’est accordé.","Customize the widgets of your active sources. Security, grants and command controls always remain accessible. No additional Arr access is granted.");
+ editorTitle.textContent=l("Personnaliser les widgets","Customize widgets");editorNote.setAttribute("role","status");globalHost.setAttribute("aria-label",l("Widgets globaux","Global widgets"));
+ const keysGlobal=${JSON.stringify(dashboardGlobalWidgets)},keysSource=${JSON.stringify(dashboardSourceWidgets)},keys=[...keysGlobal,...keysSource];
+ const names={"library-overview":l("Médiathèque unifiée","Unified library"),"source-diagnostics-group":l("Diagnostic comparé","Compared diagnosis"),"mcp-statistics":l("Statistiques MCP","MCP statistics"),"source-health":l("Santé et notifications","Health and notifications"),downloads:l("Téléchargements","Downloads"),"library-statistics":l("Statistiques de bibliothèque","Library statistics"),"library-growth":l("Historique de bibliothèque","Library growth"),taste:l("Préférences et recommandations","Preferences and recommendations"),lists:l("Listes personnelles","Personal lists"),watch:l("Visionnage déclaré","Declared viewing"),diagnostics:l("Diagnostic de la source","Source diagnosis"),reports:l("Rapports de diagnostic","Diagnostic reports"),incidents:l("Incidents","Incidents")};
+ const defaults=()=>keys.map(key=>({key,visible:true})),clone=widgets=>widgets.map(w=>({...w}));
+ const validWidgets=widgets=>Array.isArray(widgets)&&widgets.length===keys.length&&new Set(widgets.map(w=>w?.key)).size===keys.length&&widgets.every((w,i)=>w&&Object.keys(w).length===2&&keys.includes(w.key)&&typeof w.visible==="boolean"&&(i<keysGlobal.length)===keysGlobal.includes(w.key));
+ const validLayout=x=>x&&validWidgets(x.widgets)&&Number.isSafeInteger(x.version)&&x.version>=0&&x.version<=2147483647&&(x.version===0?x.updatedAtMs===null&&JSON.stringify(x.widgets)===JSON.stringify(defaults()):Number.isSafeInteger(x.updatedAtMs)&&x.updatedAtMs>0);
+ let saved=validLayout(initial)?{version:initial.version,widgets:clone(initial.widgets)}:null,draft=clone(saved?.widgets??defaults()),busy=false;
+ const registrations=[];
+ const button=(caption,run)=>{const b=document.createElement("button");b.type="button";b.textContent=caption;b.addEventListener("click",run);return b;};
+ const refresh=button(l("Relire la disposition","Read layout"),()=>void request("dashboard-layout-read"));
+ const save=button(l("Enregistrer la disposition","Save layout"),()=>void request("dashboard-layout-save"));
+ const reset=button(l("Réinitialiser la disposition","Reset layout"),()=>void request("dashboard-layout-reset"));
+ const cancel=button(l("Annuler les changements","Cancel changes"),()=>{draft=clone(saved?.widgets??defaults());apply();editorNote.textContent=l("Changements annulés.","Changes canceled.");render();});
+ function changed(){return !!saved&&JSON.stringify(saved.widgets)!==JSON.stringify(draft);}
+ function apply(){for(const r of registrations){for(const widget of draft){const panel=r.nodes[widget.key];if(!panel)continue;panel.hidden=!widget.visible;r.container.append(panel);}}}
+ function syncButtons(){refresh.disabled=busy;save.disabled=busy||!saved||!changed()||saved.version>=2147483647;reset.disabled=busy||!saved||saved.version>=2147483647;cancel.disabled=busy||!changed();}
+ function render(focusKey,focusAction){
+  controls.replaceChildren();
+  for(const [caption,scope] of [[l("Globaux","Global"),keysGlobal],[l("Par source","Per source"),keysSource]]){
+   const heading=document.createElement("h4"),ordered=document.createElement("ol");heading.textContent=caption;controls.append(heading,ordered);
+   const scoped=draft.filter(w=>scope.includes(w.key));
+   for(const [index,w] of scoped.entries()){
+    const item=document.createElement("li"),label=document.createElement("label"),box=document.createElement("input"),up=button(l("Monter","Move up")+" "+names[w.key],()=>move(w.key,-1)),down=button(l("Descendre","Move down")+" "+names[w.key],()=>move(w.key,1));
+    up.setAttribute("aria-label",l("Monter","Move up")+" "+names[w.key]);up.textContent=l("Monter","Move up");down.setAttribute("aria-label",l("Descendre","Move down")+" "+names[w.key]);down.textContent=l("Descendre","Move down");
+    box.type="checkbox";box.checked=w.visible;label.append(box," "+names[w.key]);box.disabled=up.disabled=down.disabled=busy||!saved;up.disabled=up.disabled||index===0;down.disabled=down.disabled||index===scoped.length-1;
+    box.addEventListener("change",()=>{const v=draft.find(v=>v.key===w.key);if(v&&saved&&!busy){v.visible=box.checked;apply();syncButtons();editorNote.textContent=l("Aperçu non enregistré.","Unsaved preview.");}});
+    item.append(label," ",up," ",down);ordered.append(item);
+    if(w.key===focusKey){const target=focusAction==="up"?up:down;queueMicrotask(()=>{if(host.isConnected)(target.disabled?box:target).focus();});}
+   }
+  }
+  syncButtons();
+ }
+ function move(key,delta){if(busy||!saved)return;const i=draft.findIndex(w=>w.key===key),j=i+delta;if(i<0||j<0||j>=draft.length||keysGlobal.includes(draft[i].key)!==keysGlobal.includes(draft[j].key))return;[draft[i],draft[j]]=[draft[j],draft[i]];apply();editorNote.textContent=l("Aperçu non enregistré.","Unsaved preview.");render(key,delta<0?"up":"down");}
+ async function request(action){
+  if(busy||action!=="dashboard-layout-read"&&!saved)return;
+  const previous=saved,requested=clone(draft),expectedVersion=saved?.version;
+  const body=action==="dashboard-layout-read"?{action}:action==="dashboard-layout-reset"?{action,expectedVersion}:{action,expectedVersion,widgets:requested};
+  busy=true;render();editorNote.textContent=l("Lecture ou enregistrement…","Reading or saving…");
+  try{
+   const response=await fetch("${activeArrConnectionsPath}",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify(body)});
+   if(!response.ok)throw Error("unavailable");const data=await response.json(),r=data.result;if(!host.isConnected)return;if(data.state!=="dashboard-layout")throw Error("unavailable");
+   if(r?.state==="conflict"){saved=null;draft=clone(previous?.widgets??defaults());apply();editorNote.textContent=l("Préférence modifiée ailleurs. Relisez avant de modifier.","Layout changed elsewhere. Read again before editing.");return;}
+   if(!validLayout(r?.layout)||action==="dashboard-layout-read"&&r.state!=="visible"||action!=="dashboard-layout-read"&&(r.state!=="saved"||r.layout.version!==expectedVersion+1||JSON.stringify(r.layout.widgets)!==JSON.stringify(action==="dashboard-layout-reset"?defaults():requested)))throw Error("invalid");
+   saved={version:r.layout.version,widgets:clone(r.layout.widgets)};draft=clone(saved.widgets);apply();editorNote.textContent=action==="dashboard-layout-read"?l("Disposition lue.","Layout read."):l("Disposition enregistrée.","Layout saved.");
+  }catch{if(host.isConnected){saved=null;draft=clone(previous?.widgets??defaults());apply();editorNote.textContent=l("Disposition indisponible ou enregistrement non confirmé. Relisez.","Layout unavailable or save unconfirmed. Read again.");}}
+  finally{busy=false;if(host.isConnected)render();}
+ }
+ editor.append(editorTitle,controls,refresh,save,reset,cancel,editorNote);host.append(title,help,editor,globalHost);rows.before(host);
+ editorNote.textContent=saved?"":l("Relisez vos préférences pour personnaliser la disposition.","Read your preferences to customize layout.");render();
+ return{globalHost,register(container,nodes){registrations.push({container,nodes});apply();}};
 }
 function makeLibraryOverviewPanel(items){
  const l=(fr,en)=>fixtureLocale()==="fr"?fr:en,host=document.createElement("li"),panel=document.createElement("section"),title=document.createElement("h3"),help=document.createElement("p"),first=document.createElement("select"),second=document.createElement("select"),filter=document.createElement("select"),duplicate=document.createElement("input"),duplicateLabel=document.createElement("label"),read=document.createElement("button"),exportPage=document.createElement("button"),status=document.createElement("p"),sourceRows=document.createElement("ul"),workRows=document.createElement("ul"),previous=document.createElement("button"),next=document.createElement("button");
@@ -7936,9 +7996,12 @@ async function renderActiveSources() {
   const result=await activeSourceRequest("list");
   if(result.state!=="listed") throw new Error("unavailable");
   attachCommandGateReview();
-  attachSystemHealth();
-  if(result.items.length)rows.append(makeLibraryOverviewPanel(result.items));
-  if(result.items.length>=2)rows.append(makeActiveSourceDiagnosticsGroup(result.items));
+  const statsWidget=attachSystemHealth();
+  const dashboard=makeDashboardLayoutController(result.dashboardLayout);
+  const globalNodes={"mcp-statistics":statsWidget};
+  if(result.items.length)globalNodes["library-overview"]=makeLibraryOverviewPanel(result.items);
+  if(result.items.length>=2)globalNodes["source-diagnostics-group"]=makeActiveSourceDiagnosticsGroup(result.items);
+  dashboard.register(dashboard.globalHost,globalNodes);
   if(result.items.some(item=>item.kind==="radarr")){activeMovieBatch=makeActiveMovieBatchPanel();activeMovieMonitoringBatch=makeActiveMovieMonitoringBatchPanel();rows.append(activeMovieBatch.host,activeMovieMonitoringBatch.host);}
   if(result.items.some(item=>item.kind==="sonarr")){activeEpisodeMonitoringBatch=makeActiveEpisodeMonitoringBatchPanel();rows.append(activeEpisodeMonitoringBatch.host);}
   for(const item of result.items) {
@@ -8634,7 +8697,9 @@ async function renderActiveSources() {
       }catch{accessNote.textContent="Changement non confirmé. Recharge la page.";}finally{accessPrepare.disabled=false;}
     });
     accessPanel.append(accessPrepare,accessConfirm,accessCancel,accessNote);
-    row.append(label,button,disable,output,accessPanel,healthPanel,downloadPanel,libraryStatsPanel,growthPanel,tastePanel,personalListsPanel,watchPanel,diagnosticsPanel,reportPanel,incidentPanel,operationLabel,daysLabel,journal,journalStatus,journalStats,journalRows,journalNext);
+    const sourceWidgets=document.createElement("div");sourceWidgets.setAttribute("role","group");sourceWidgets.setAttribute("aria-label",healthLabel("Widgets de cette source","Widgets for this source"));
+    dashboard.register(sourceWidgets,{"source-health":healthPanel,downloads:downloadPanel,"library-statistics":libraryStatsPanel,"library-growth":growthPanel,taste:tastePanel,lists:personalListsPanel,watch:watchPanel,diagnostics:diagnosticsPanel,reports:reportPanel,incidents:incidentPanel});
+    row.append(label,button,disable,output,accessPanel,sourceWidgets,operationLabel,daysLabel,journal,journalStatus,journalStats,journalRows,journalNext);
     if(item.kind==="radarr"||item.kind==="sonarr")attachMediaAdditionAccess(row,item);
     if(item.kind==="sonarr"||item.kind==="radarr")attachMediaAdditionAccess(row,item,true);
     if(item.kind==="sonarr"){attachSeriesPolicyAccess(row,item);attachSeasonPolicyAccess(row,item);}
@@ -8680,6 +8745,7 @@ async function load() {
   updateTargets();
   document.querySelector("#command-gate-review")?.remove();
   document.querySelector("#system-health-summary")?.remove();
+  document.querySelector("#dashboard-layout-preferences")?.remove();
   rows.replaceChildren();
   privateReadGroupHost.replaceChildren();
   const privateReadGroup = payload.privateReadAvailable &&

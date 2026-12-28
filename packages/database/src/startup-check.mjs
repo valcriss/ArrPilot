@@ -283,6 +283,20 @@ export async function acquireStartupDatabase(databasePath) {
           })
           .catch(() => null);
       },
+      runDashboardLayout: (actor, action, input, sessionDigest) =>
+        scope
+          .run(async () => {
+            const { runDashboardLayoutUnderLease } =
+              await import("./dashboard-layout.js");
+            return runDashboardLayoutUnderLease(
+              lease.database,
+              actor,
+              action,
+              input,
+              sessionDigest,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
       runLibraryWatchStatus: (
         actor,
         action,

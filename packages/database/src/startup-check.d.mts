@@ -538,6 +538,12 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         actorId: unknown,
         candidate: unknown,
       ) => Promise<ArrDemoDefaults | null>;
+      readonly runDashboardLayout: (
+        actor: unknown,
+        action: import("./dashboard-layout-types.js").DashboardLayoutAction,
+        input: unknown,
+        sessionDigest: Uint8Array,
+      ) => Promise<import("./dashboard-layout-types.js").DashboardLayoutResult>;
       readonly runLibraryWatchStatus: (
         actor: unknown,
         action: import("./library-watch-status-types.js").LibraryWatchAction,
