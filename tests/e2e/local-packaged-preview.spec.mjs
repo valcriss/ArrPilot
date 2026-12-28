@@ -8618,6 +8618,7 @@ test("active queue diagnosis is an explicit exact read with partial evidence and
       name: "Diagnostiquer ce transfert",
     });
     await expect(diagnose).toBeVisible();
+    await expect(panel.getByRole("status")).toHaveCount(1);
     expect(calls.map((q) => q.review)).toEqual(["queue"]);
     await diagnose.click();
     await expect(

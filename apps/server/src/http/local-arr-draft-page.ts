@@ -4732,7 +4732,7 @@ function makePrivateQueuePanel(row, item, group, showHistory, fetchRead=fetch, e
   let active, expiration, page = 1, nextPage = null, baseline, activeDiagnosis;
   const diagnosisStatus=document.createElement("p"), diagnosisList=document.createElement("ul");
   diagnosisStatus.setAttribute("role","status");diagnosisList.setAttribute("aria-label",label("Constats du transfert","Transfer findings"));
-  function clearDiagnosis(){activeDiagnosis?.abort();activeDiagnosis=undefined;diagnosisStatus.textContent="";diagnosisList.replaceChildren();}
+  function clearDiagnosis(){activeDiagnosis?.abort();activeDiagnosis=undefined;diagnosisStatus.textContent="";diagnosisList.replaceChildren();diagnosisStatus.remove();diagnosisList.remove();}
   function showBaseline(){
     const blocked=group?.blocked()??false;
     baselineStatus.textContent=baseline?label("Référence conservée pour cette page : ","Baseline retained for this page: ")+baseline.observedAt+label(" · comparaison manuelle"," · manual comparison"):"";
@@ -4788,14 +4788,14 @@ function makePrivateQueuePanel(row, item, group, showHistory, fetchRead=fetch, e
   }
   async function diagnose(anchor,button){
     if(!csrf||!row.isConnected||!panel.open||group?.blocked()||active)return;
-    clearDiagnosis();const controller=new AbortController();activeDiagnosis=controller;button.disabled=true;
+    clearDiagnosis();panel.append(diagnosisStatus,diagnosisList);const controller=new AbortController();activeDiagnosis=controller;button.disabled=true;
     const current=()=>activeDiagnosis===controller&&!controller.signal.aborted&&row.isConnected&&button.isConnected&&panel.open&&!group?.blocked();
     diagnosisStatus.textContent=label("Diagnostic du transfert en cours…","Diagnosing transfer…");
     const states=privateQueueStateLabels(label),events=privateHistoryEventLabels(label),recommendations={"none":"","check-arr-queue":label("Vérifier la file dans Arr","Review the queue in Arr"),"check-arr-history":label("Consulter l’historique dans Arr","Review history in Arr"),"check-arr-client":label("Vérifier le client signalé par Arr","Review the client reported by Arr"),"wait-for-observation":label("Attendre une observation","Wait for an observation")};
     const captions={"queue-native-attention":label("Alerte native signalée","Native attention reported"),"queue-message-reported":label("Message natif signalé (détail non exposé)","Native message reported (detail not exposed)"),"queue-progress-unknown":label("Progression inconnue","Progress unknown"),"history-unavailable":label("Historique lié indisponible","Linked history unavailable"),"history-empty":label("Aucun événement lié signalé","No linked event reported"),"history-page-limited":label("Historique : première page limitée","History: bounded first page")};
     try {
       const response=await fetchRead("/local/private-download-diagnostics",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({source:item.id,anchor})});
-      if(!current())return;if(response.status===401||response.status===403){group?.sessionUnavailable();clearDiagnosis();diagnosisStatus.textContent=label("Accès à vérifier de nouveau.","Check access again.");return;}if(!response.ok)throw Error("unavailable");const d=await response.json();if(!current())return;
+      if(!current())return;if(response.status===401||response.status===403){group?.sessionUnavailable();clearDiagnosis();status.textContent=label("Accès à vérifier de nouveau.","Check access again.");return;}if(!response.ok)throw Error("unavailable");const d=await response.json();if(!current())return;
       if(d.source!==item.id||d.kind!==item.kind||d.anchor?.page!==anchor.page||d.anchor?.queueId!==anchor.queueId||d.anchor?.filters?.nativeStatus!==anchor.filters?.nativeStatus||d.anchor?.filters?.protocol!==anchor.filters?.protocol||d.basis!=="fresh-queue-anchor-and-exact-native-history-page"||!["observed","partial"].includes(d.evidenceState)||!["linked-page","unavailable"].includes(d.history)||!Array.isArray(d.findings)||!d.findings.length||d.findings.length>16||!Number.isFinite(Date.parse(d.observedAt)))throw Error("unavailable");
       for(const f of d.findings){
         if(!["information","warning","error"].includes(f.severity)||!["reported","derived","unknown"].includes(f.certainty)||!Object.hasOwn(recommendations,f.recommendation))throw Error("unavailable");
@@ -4904,7 +4904,7 @@ function makePrivateQueuePanel(row, item, group, showHistory, fetchRead=fetch, e
   previous.addEventListener("click", () => { if (page > 1) void load(page - 1); });
   next.addEventListener("click", () => { if (nextPage !== null) void load(nextPage); });
   panel.addEventListener("toggle", () => { if (!panel.open) reset(); });
-  panel.append(summary, hint, ...filters.nodes, " ", search," ",capture," ",compare," ",forget,baselineStatus,comparisonStatus,status, pageSummary, list, previous, " ", next,diagnosisStatus,diagnosisList);
+  panel.append(summary, hint, ...filters.nodes, " ", search," ",capture," ",compare," ",forget,baselineStatus,comparisonStatus,status, pageSummary, list, previous, " ", next);
   reset();
   return { panel, reset };
 }
