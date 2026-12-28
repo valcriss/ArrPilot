@@ -1,3 +1,4 @@
+import { projectPrivateLibraryStatistics } from "../application/private-library-statistics.js";
 import { createHash, randomBytes } from "node:crypto";
 import { get } from "node:http";
 import type { IncomingHttpHeaders } from "node:http";
@@ -345,10 +346,56 @@ test("real local OIDC authorizes separate preference consent and never widens th
       rows: [],
     })),
   };
+  const libraryOverview = vi.fn(async (_auth: unknown, input: unknown) => {
+    const q = input as {
+      sources: string[];
+      page: number;
+      filterKind: "all" | "film" | "series";
+      duplicatesOnly: boolean;
+    };
+    const observedAt = "2026-12-28T12:00:00.000Z";
+    return {
+      basis:
+        "selected-source-catalogues-known-external-identities-only" as const,
+      observedAt,
+      sources: [
+        {
+          source,
+          kind: "radarr" as const,
+          state: "observed" as const,
+          observedAt,
+          copies: 0,
+          unknownIdentityCopies: 0,
+          statistics: projectPrivateLibraryStatistics(
+            "radarr",
+            source,
+            [],
+            observedAt,
+          ),
+        },
+      ],
+      partial: false,
+      observedSources: 1,
+      observedCopies: 0,
+      knownIdentityCopies: 0,
+      unknownIdentityCopies: 0,
+      knownDistinctWorks: 0,
+      multiSourceDuplicateWorks: 0,
+      multiSourceDuplicateCopies: 0,
+      physicalStorageTotal: null,
+      page: q.page,
+      filterKind: q.filterKind,
+      duplicatesOnly: q.duplicatesOnly,
+      total: 0,
+      nextPage: null,
+      rows: [],
+    };
+  });
   const runtime = await startLocalPrivateOAuthRuntime({
     libraryTaste,
     libraryLists,
     libraryWatch,
+    libraryOverview,
     readLibraryGrowth,
     executeTargetedSearch,
     executeTargetedBatch,
@@ -643,6 +690,20 @@ test("real local OIDC authorizes separate preference consent and never widens th
       '"basis":"observed-source-episode-catalogue-independent-declarations"',
     );
     expect(libraryWatch.series).toHaveBeenCalledOnce();
+    expect(await call(basic)).toContain("get_library_summary");
+    expect(
+      await call(basic, "tools/call", {
+        name: "get_library_summary",
+        arguments: { sources: [source] },
+      }),
+    ).toContain('"duplicatesOnly":false');
+    expect(
+      await call(basic, "tools/call", {
+        name: "get_library_duplicates",
+        arguments: { sources: [source] },
+      }),
+    ).toContain('"duplicatesOnly":true');
+    expect(libraryOverview).toHaveBeenCalledTimes(2);
 
     expect(await call(basic)).not.toContain(
       "read_local_arr_personal_preference",

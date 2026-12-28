@@ -1,4 +1,10 @@
 import {
+  privateLibraryOverviewInput,
+  privateLibraryOverviewOutput,
+  matchesLibraryOverview,
+} from "../application/private-library-overview.js";
+import type { createLocalMcpLibraryOverview } from "../application/local-mcp-private-arr.js";
+import {
   watchReadInput,
   watchWriteInput,
   watchReadOutput,
@@ -611,6 +617,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   libraryTaste?: ReturnType<typeof createLocalMcpLibraryTaste>;
   libraryLists?: ReturnType<typeof createLocalMcpLibraryLists>;
   libraryWatch?: ReturnType<typeof createLocalMcpLibraryWatch>;
+  libraryOverview?: ReturnType<typeof createLocalMcpLibraryOverview>;
   readPersonalPreference?: ReturnType<
     typeof createLocalMcpPersonalPreferenceReader
   >;
@@ -684,6 +691,65 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+      }
+      const overview = options.libraryOverview;
+      if (overview && authInfo?.scopes.includes("library:read")) {
+        for (const name of [
+          "get_library_summary",
+          "get_library_duplicates",
+        ] as const) {
+          server.registerTool(
+            name,
+            {
+              description:
+                "Read one or two explicitly selected currently approved active Arr sources, aggregate known TMDB movie and TVDB series identities separately. Counts only observed source copies, unknown identities distinct; duplicate groups mean same external work across two sources, never physical duplication, deletion suggestion or total storage. Reports partial source unavailability, per-source declared file/monitoring/storage evidence and bounded page. No native writes or catalogue replication.",
+              inputSchema: privateLibraryOverviewInput.omit({
+                duplicatesOnly: true,
+              }),
+              outputSchema: privateLibraryOverviewOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(14000),
+                ctx.mcpReq.signal,
+              ]);
+              let raw: unknown = null;
+              const q = {
+                ...input,
+                duplicatesOnly: name === "get_library_duplicates",
+              };
+              try {
+                if (!signal.aborted) raw = await overview(authInfo, q, signal);
+              } catch {
+                /* redact */
+              }
+              const out = privateLibraryOverviewOutput.safeParse(raw);
+              if (
+                !out.success ||
+                signal.aborted ||
+                !matchesLibraryOverview(out.data, q)
+              )
+                return {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: "Library overview not visible or unavailable.",
+                    },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(out.data) }],
+                structuredContent: out.data,
+              };
+            },
+          );
+        }
       }
       const watch = options.libraryWatch;
       if (watch && authInfo?.scopes.includes("preferences:read")) {
