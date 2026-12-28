@@ -1,3 +1,4 @@
+import { recordAccountSecurityNotification } from "./local-account-security-events.js";
 import { endHealthSourceObservation } from "./arr-health-alerts.js";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
@@ -625,6 +626,12 @@ export function activateArrConnectionUnderLease(
       actor,
       id,
     );
+    recordAccountSecurityNotification(
+      db,
+      actor,
+      "arr-read-grant-activated",
+      now,
+    );
     return true;
   });
 }
@@ -692,6 +699,19 @@ export function disableArrConnectionUnderLease(
     const now = Date.now();
     suspendSchedulerForSource(db, id, now);
     endHealthSourceObservation(db, id, now);
+    for (const grant of db
+      .prepare(
+        "SELECT user_id FROM arr_instance_grants WHERE instance_id=? AND level IN ('read','write')",
+      )
+      .all(id)) {
+      if (typeof grant.user_id === "string")
+        recordAccountSecurityNotification(
+          db,
+          grant.user_id,
+          "arr-source-grant-revoked",
+          now,
+        );
+    }
     db.prepare("DELETE FROM arr_instance_grants WHERE instance_id=?").run(id);
     db.prepare("UPDATE arr_instances SET is_enabled=0 WHERE id=?").run(id);
     db.prepare("DELETE FROM arr_instance_connections WHERE instance_id=?").run(
@@ -927,6 +947,12 @@ export function changeTargetedSearchAccessUnderLease(
       db.prepare(
         "UPDATE arr_instance_grants SET level='write' WHERE user_id=? AND instance_id=? AND level='read'",
       ).run(actor, id);
+      recordAccountSecurityNotification(
+        db,
+        actor,
+        "arr-write-grant-activated",
+        now,
+      );
     } else {
       // In-flight intents of this approval can never be resumed after a
       // revoke/re-enable. Reserved work was not sent; claimed dispatch is
@@ -956,6 +982,12 @@ export function changeTargetedSearchAccessUnderLease(
       db.prepare(
         "UPDATE arr_instance_grants SET level='read' WHERE user_id=? AND instance_id=? AND level='write'",
       ).run(actor, id);
+      recordAccountSecurityNotification(
+        db,
+        actor,
+        "arr-write-grant-revoked",
+        now,
+      );
     }
     return true;
   });

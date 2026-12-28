@@ -662,6 +662,76 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     latest: null,
     incidents: [],
     incidentsTruncated: false,
+    notifications: {
+      source,
+      observedAtMs,
+      items: [],
+      unread: 0,
+      page: 1,
+      nextPage: null,
+      preferences: { health: "individual" as const, version: "none" as const },
+    },
+    calendarChanges: {
+      source,
+      observedAtMs,
+      unread: 1,
+      page: 1,
+      nextPage: null,
+      items: [
+        {
+          id: "bbb00000-1000-4000-8000-000000000001",
+          source,
+          category: "calendar" as const,
+          code: "calendar-date-changed" as const,
+          transition: "available" as const,
+          severity: "info" as const,
+          observedAtMs,
+          candidateVersion: null,
+          readAtMs: null,
+          calendarDetail: {
+            mediaKind: "episode" as const,
+            nativeId: 123,
+            seriesId: 12,
+            seasonNumber: 1,
+            episodeNumber: 2,
+            label: "Fixture episode",
+            dateKind: "air" as const,
+            previousDate: "2027-01-15T10:00:00.000Z",
+            currentDate: "2027-01-16T10:00:00.000Z",
+          },
+        },
+      ],
+      preferences: {
+        health: "individual" as const,
+        version: "none" as const,
+        calendar: "individual" as const,
+        calendarEvents: [],
+      },
+    },
+    dailyDigest: {
+      source,
+      observedAtMs,
+      period: "daily" as const,
+      timeZone: "UTC",
+      fromLocalDate: "2027-01-15",
+      throughLocalDate: "2027-01-15",
+      count: 0,
+      unread: 0,
+      items: [],
+      truncated: false,
+    },
+    weeklyDigest: {
+      source,
+      observedAtMs,
+      period: "weekly" as const,
+      timeZone: "UTC",
+      fromLocalDate: "2027-01-11",
+      throughLocalDate: "2027-01-15",
+      count: 0,
+      unread: 0,
+      items: [],
+      truncated: false,
+    },
     versions: {
       kind: "sonarr" as const,
       activationVersion: "4.0.20.3014",
@@ -869,6 +939,46 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
         await call(name, { source, action: "install" }),
       ).not.toHaveProperty("result.structuredContent");
     }
+    expect(await call("get_notifications", { source, days: 1 })).toMatchObject({
+      result: { structuredContent: { source, items: [], unread: 0 } },
+    });
+    expect(
+      await call("get_calendar_changes", { source, days: 1 }),
+    ).toMatchObject({
+      result: {
+        structuredContent: {
+          source,
+          items: [
+            {
+              code: "calendar-date-changed",
+              calendarDetail: { nativeId: 123 },
+            },
+          ],
+        },
+      },
+    });
+    expect(
+      await call("get_calendar_changes", {
+        source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(await call("get_daily_digest")).toMatchObject({
+      result: { structuredContent: { source, period: "daily", count: 0 } },
+    });
+    expect(await call("get_weekly_digest")).toMatchObject({
+      result: { structuredContent: { source, period: "weekly", count: 0 } },
+    });
+    expect(await call("get_notification_preferences")).toMatchObject({
+      result: { structuredContent: { health: "individual", version: "none" } },
+    });
+    expect(
+      await call("get_notifications", {
+        source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(await call("mark_notifications_as_read")).not.toHaveProperty(
+      "result.structuredContent",
+    );
     const count = readSchedulerInventory.mock.calls.length;
     expect(
       await call("get_scheduler_status", { source, action: "cancel" }),
@@ -906,6 +1016,7 @@ test("global health tools are absent for library-only tokens and read-only with 
     scheduler: { enabledRules: 0, suspendedRules: 0, claimedRuns: 0 },
     activeAlerts: 0,
     unresolvedCommands: 0,
+    notifications: { count: 0, unread: 0, items: [], truncated: false },
     process: {
       uptimeSeconds: 3,
       rssBytes: 8192,
@@ -994,6 +1105,12 @@ test("global health tools are absent for library-only tokens and read-only with 
     expect(
       await post("tools/call", { name: "get_backup_status", arguments: {} }),
     ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await post("tools/call", {
+        name: "get_supervision_notifications",
+        arguments: {},
+      }),
+    ).not.toHaveProperty("result.structuredContent");
     expect(readSystemHealth).not.toHaveBeenCalled();
     expect(record).not.toHaveBeenCalled();
     granted = true;
@@ -1041,6 +1158,16 @@ test("global health tools are absent for library-only tokens and read-only with 
     expect(
       await post("tools/call", { name: "get_backup_status", arguments: {} }),
     ).toMatchObject({ result: { structuredContent: backup } });
+    expect(
+      await post("tools/call", {
+        name: "get_supervision_notifications",
+        arguments: {},
+      }),
+    ).toMatchObject({
+      result: {
+        structuredContent: { count: 0, unread: 0, items: [], truncated: false },
+      },
+    });
     expect(Object.keys(record.mock.calls[0]?.[0] ?? {}).sort()).toEqual([
       "actor",
       "client",

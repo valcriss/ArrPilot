@@ -1410,3 +1410,262 @@ provient de leur SystemController au même tag. La compatibilité native
 isolée observe le statut réel ; les réponses de mise à jour sont
 testées sur fixtures sans accès au fournisseur amont. L'absence de
 preuve reste affichée comme telle.
+
+### Centre interne de notifications et résumés à la demande
+
+Les transitions réellement observées des alertes de santé et les nouvelles
+versions signalées alimentent des événements normalisés et durables ; une
+alerte répétée ne recrée pas d'événement. Les notifications de sauvegarde
+globale distinguent échec, retard et preuve absente/modifiée, et ne déclarent
+un rétablissement que lorsque la preuve appropriée revient. Une absence de
+preuve ne constitue pas un rétablissement. Les événements sont bornés et
+retirés après 366 jours ; la saturation ne déclenche ni envoi ni donnée
+inventée. Aucun contenu de conversation, chemin, URL, clé, email ni message brut n'est conservé dans les événements normalisés de santé et de versions. Les détails calendrier privés suivent les règles décrites ci-dessous.
+
+Le Web privé affiche les notifications de la source, leur compteur non lu,
+les résumés du jour et de la semaine (calendrier du fuseau de l'installation,
+semaine débutant lundi). Le marquage lu et les modes personnels distincts
+santé/versions (individuel, résumé quotidien, hebdomadaire, aucun) utilisent
+la session MFA actuelle, le compte exact et son droit courant sur la
+source. Les valeurs sont persistées ; l'opération ne modifie aucun service
+Arr. Par défaut, les administrateurs voient les événements, les autres
+rôles ne les voient qu'après activation de leur préférence ; retirer un
+droit ou remplacer une activation rend immédiatement ses anciens
+événements non consultables.
+
+Le MCP de lecture autorisée par source fournit `get_notifications` (les
+30 premiers événements de la période demandée et compteur), `get_daily_digest`,
+`get_weekly_digest` et `get_notification_preferences`. Les résultats
+proviennent uniquement des observations conservées, les résumés sont à la
+demande et bornés à 100 événements, et aucun envoi ni changement de
+préférence n'est autorisé par le simple scope de lecture. La supervision
+administrateur MFA globale peut lire les événements système via
+`get_supervision_notifications` avec le scope global séparé. Aucun
+identifiant de compte ni événement d'une source non autorisée n'est
+diffusé.
+
+### Première alerte du centre sécurité
+
+Le garde des tentatives de connexion signale uniquement le franchissement
+réel du seuil de vérifications refusées du mot de passe ou du second
+facteur (cinq par défaut, pas les réservations concurrentes ni les
+requêtes ensuite bloquées). Les preuves sont dédupliquées par facteur et
+quart d'heure UTC, avec volume et rétention bornés. Aucun compte, email,
+IP, code, secret ou cause brute ne quitte le limiteur. Un échec de
+l'enregistrement de télémétrie ne transforme jamais le refus générique
+en succès. Les alertes apparaissent uniquement dans la supervision
+administrateur MFA Web/MCP globale, sans filtre utilisateur par source ;
+elles sont conservées dans une table interne séparée et ne peuvent pas
+être transmises par une ancienne route SMTP/webhook. Elles signalent
+une limitation observée, pas l'identité ni la malveillance d'un acteur.
+Les confirmations MFA réussies et les activations/retraits de droits Arr
+produisent une preuve personnelle dans la même transaction que le changement.
+Le propriétaire (session locale MFA encore valide) voit les 30 derniers
+événements conservés sur 30 jours dans « Sécurité de mon compte », en français
+ou anglais. Ni un autre utilisateur ni la supervision administrative globale
+ne peut les consulter ; il ne s'agit pas de données exportables par une
+route SMTP/webhook ou par consentement de lecture MCP. Aucun identifiant Arr,
+email, IP, secret ou empreinte de jeton n'est projeté. 256 événements au plus
+par compte et 20 000 en tout, rétention 366 jours, sans retour sur l'historique
+antérieur à la migration. Les refus et répétitions ne produisent pas de faux
+événements. La modification/réinitialisation de mot de passe n'est pas encore
+proposée par ce runtime ; le client OAuth local n'émet pas de refresh token.
+Les notifications correspondantes, les révocations massives et les autres
+incidents explicites restent à compléter avec leur preuve effective.
+
+### Notifications calendrier à partir d'observations natives
+
+Le collecteur indépendant `ARRPILOT_CALENDAR_MONITOR=1` est **désactivé
+par défaut**. Il exige le mode privé avec sources actives, la politique
+d'admission IP/TLS existante, un administrateur MFA encore autorisé et la
+version réellement observée correspondant à la référence native épinglée.
+Il ne s'active pas par une consultation de calendrier ou une connexion
+MCP. Aucun appel de mutation ou de recherche de release n'est réalisé.
+
+Toutes les cinq minutes, par source épinglée (16 sources maximum, quatre
+collectes parallèles), deux requêtes GET bornées observent une fenêtre
+proche (J-7 à J+23 UTC) et une fenêtre lointaine rotative de 29 jours
+maximum. Les douze créneaux lointains couvrent le reste de l'horizon initial
+365 jours si toutes les lectures réussissent. Une réservation SQLite
+durable par source/activation/créneau empêche le rejeu après redémarrage.
+Le Web/MCP distinguent la dernière fenêtre proche et la dernière page
+lointaine réellement observées, anciennes, partielles ou indisponibles ;
+elles ne représentent pas une preuve de couverture exhaustive. Les dates
+sont UTC pour les épisodes et calendaires (sans conversion locale) pour
+les sorties Radarr.
+
+Les champs sont contrôlés dans les versions officielles épinglées
+[Sonarr CalendarController](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Calendar/CalendarController.cs),
+[EpisodeResource](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Episodes/EpisodeResource.cs),
+[Radarr CalendarController](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Calendar/CalendarController.cs)
+et [MovieResource](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Movies/MovieResource.cs).
+La projection exige une identité locale exacte, refuse un doublon ambigu,
+conserve distinctement les dates cinéma/numérique/physique et l'heure
+d'antenne, et ne considère un fichier présent que si le booléen natif et
+l'identifiant de fichier concordent. La première observation établit un
+état de référence silencieux. Un nouvel événement signifie un changement
+de date déclarée entre deux observations, une nouvelle date numérique
+déclarée, un fichier réellement signalé présent après absence explicite,
+ou une finale nouvellement déclarée par Sonarr. Une réapparition sans
+preuve ne constitue pas un changement ; une absence de ligne, un résultat
+malformé ou un jour passé ne signifie ni suppression, ni diffusion,
+ni disponibilité commerciale. Aucune saison complète ou nouvelle saison
+n'est déduite d'une fenêtre partielle. Les fichiers d'anciens contenus
+hors fenêtres, la preuve de diffusion réelle, les nouvelles saisons,
+la saison complète et l'expiration de règles restent des travaux distincts.
+
+L'historique interne conserve le libellé et les identifiants natifs
+strictement nécessaires, liés à la source et à son activation exacte,
+avec rétention de 366 jours. La maintenance SQLite s’exécute au démarrage
+et chaque minute même lorsque les collecteurs et la diffusion sont
+désactivés ; elle ne sollicite aucune instance Arr, ne crée aucune
+notification et ne réalise aucune écriture si rien n’est expiré. Les
+curseurs des anciennes activations sont retirés sans effacer l’historique
+récemment observé ; le curseur actif reste protégé contre le rejeu.
+Le filtre de droit est vérifié à la
+consultation et au marquage : une révocation ou une nouvelle activation
+ne divulgue pas l'historique de l'ancienne. `get_notifications` inclut les
+événements calendrier et `get_calendar_changes` présente les changements
+de dates observés (30 premiers dans la période, selon la préférence
+interne). Les préférences par code et canal sont consultables via MCP ;
+leur modification nécessite la session MFA Web et le droit actuel.
+Les modes santé/versions existants ne sont pas modifiés. Le mode
+calendrier du centre est configurable ; un événement peut hériter de
+ce mode ou le surcharger. **SMTP et webhook sont toujours désactivés
+par défaut pour chaque code**, même si une ancienne route est déjà
+approuvée. Le choix explicite d'un mode ne diffuse pas d'historique
+antérieur. La route et le droit sont revérifiés avant départ ; le wire
+payload ne contient que le code et l'horodatage normalisés, sans titre,
+identifiant média, date ou source. La restauration suspend les préférences
+externes et les réservations de collecte interrompues.
+
+Les tests SQLite et TLS locaux et les fixtures vérifient ces transitions,
+les migrations préservant les anciennes notifications et leurs liens
+de livraison, la déduplication et la révocation. Le harnais natif isolé
+prévoit deux GET calendrier bornés pour chacun des deux services et
+vérifie l'absence de nouvelle commande POST et de notification au premier
+passage ; son exécution CI native reste à confirmer.
+
+### Diffusion externe optionnelle : SMTP et webhook, digests planifiés
+
+La diffusion externe est **désactivée par défaut**. Elle ne s'active ni
+par la connexion MCP, ni par une préférence de notification, ni par le
+simple démarrage du conteneur. L'opérateur local peut sélectionner le mode
+privé avec sources actives et politique d'admission, ajouter
+`ARRPILOT_NOTIFICATION_DELIVERY=1` et définir
+`ARRPILOT_NOTIFICATION_DELIVERY_FILE` sur un fichier JSON monté en lecture
+seule, chemin absolu, fichier régulier privé (0600 ou 0400), sans lien
+symbolique ou lien physique multiple. Le mode privé exige la clé
+d'installation privée habituelle. Le fichier est limité à 64 Kio et 16
+routes ; JSON inconnu ou invalide suspend la diffusion. Voici une pure
+illustration (identifiants, IP, adresse et domaine fictifs à remplacer par
+les valeurs approuvées de l'installation ; pas de secret dans l'exemple) :
+
+```json
+{
+  "version": 1,
+  "routes": [
+    {
+      "id": "bbb00000-1000-4000-8000-000000000001",
+      "actorId": "fixture-account",
+      "source": null,
+      "channel": "smtp",
+      "mode": "daily",
+      "timeZone": "Europe/Paris",
+      "hour": 9,
+      "host": "smtp.example.invalid",
+      "address": "10.10.10.10",
+      "port": 465,
+      "from": "arrpilot@example.invalid",
+      "to": "admin@example.invalid"
+    }
+  ]
+}
+```
+
+`source` est l'identifiant local exact d'une source Arr (ou `null` pour
+les événements système, uniquement administrateur). Une route SMTP vise
+l'identité e-mail normalisée du compte destinataire. Une route webhook
+utilise `channel: "webhook"`, `path: "/events"`, `credentialEnvelope`,
+sans champs `from`/`to`. L'adresse IP épinglée et le nom TLS sont tous
+deux obligatoires. Le connecteur ne résout pas le DNS, ne suit pas les
+redirections, n'accepte pas les adresses de métadonnées, link-local,
+loopback ou réseaux réservés. Une IP privée RFC1918/ULA explicitement
+choisie est permise ; la politique Arr n'autorise jamais implicitement
+une destination de notification.
+
+Pour SMTP avec authentification, ou pour tout webhook, générer
+`credentialEnvelope` au terminal privé de l'installation avec :
+
+```sh
+node apps/server/dist/local-admin.js notification-seal
+```
+
+Indiquer l'UUID de la route et le compte destinataire, puis le canal. Le
+terminal sans écho saisit soit identifiant/mot de passe SMTP, soit clé
+HMAC aléatoire de 32 octets encodée en 64 caractères hexadécimaux. Seul
+le ciphertext lié exactement à ce compte, cette route et ce canal sort
+du terminal. Pas de secret en argument, dans le JSON en clair, dans la
+base ou dans les journaux. SMTP prend en charge TLS implicite, AUTH PLAIN
+sur TLS si une enveloppe est fournie ; pas de SMTP sans TLS ni de STARTTLS
+dans cette implémentation.
+
+Dans la supervision Web privée, l'administrateur MFA courant examine
+le compte, la source, la destination, le mode et l'empreinte exacte de
+la configuration, coche l'accord et approuve la route. La modification
+du fichier, du destinataire, de la préférence ou de l'activation Arr
+impose une nouvelle vérification ; on peut désactiver la route sans
+supprimer l'historique. Une route ne remplace pas un droit de lecture.
+Les modes `individual`, `daily`, `weekly` de la source doivent correspondre
+à la préférence de la catégorie d'événement ; le mode `none` ne diffuse
+rien. Les routes système ont leur mode propre. Une approbation ne
+rediffuse pas les événements antérieurs. Aucun agent MCP ne peut établir
+ou approuver cette route par un simple scope de lecture.
+
+Le travailleur local vérifie chaque minute le dernier jour terminé ou la
+dernière semaine terminée (lundi à l'heure locale choisie), avec gestion
+des passages heure d'été/hiver, sans rattrapage de tous les anciens
+digests. Une route/empreinte/période ou événement individuel ne crée
+qu'une livraison durable ; maximum 100 événements par digest, 4
+tentatives par cycle, 3 tentatives au plus par livraison et délai maximum
+de 7 jours. Le JSON webhook minimal est signé HMAC-SHA256 sur ses octets
+exacts via `X-ArrPilot-Signature: sha256=<hex>`, avec
+`Idempotency-Key` égal à l'UUID de livraison. Les identifiants compte et
+source, chemins privés, réponses brutes et données médias ne sortent pas.
+Un SMTP 250 après DATA ou HTTP 2xx indique l'acceptation par le transport,
+pas la réception finale. Une réponse ambiguë, une interruption après
+admission ou un arrêt durant l'envoi ne permet pas de rejouer
+automatiquement. Les refus certains peuvent être retentés de façon
+bornée. La restauration d'une sauvegarde désactive les routes et met
+en quarantaine toutes les livraisons non terminées ; aucune diffusion
+automatique au redémarrage d'une copie restaurée.
+
+Une route déjà approuvée propose séparément une case de confirmation et
+un bouton « Mettre le test en file ». L'envoi n'est pas automatique à
+l'approbation. Le test unique est un message synthétique explicite
+`delivery-test` (objet SMTP « ArrPilot delivery test »), sans incident ni
+donnée Arr, et ne crée pas de faux événement interne. Son reçu est conservé
+dans la file, visible dans la revue de la route ; un test par dix minutes
+au maximum et expiration après dix minutes ; aucun nouvel essai
+automatique sur un échec. La réception éventuelle reste distincte de
+l'acceptation du transport. Si le fichier de destinations est invalide,
+la diffusion optionnelle reste suspendue, y compris au démarrage, sans
+bloquer le centre interne ; la configuration sera relue au prochain cycle.
+
+Les tests utilisent une base SQLite isolée et des services TLS SMTP/HTTPS
+de boucle locale avec certificat temporaire, pour vérifier l'enveloppe,
+la signature, la réponse d'acceptation, la perte de connexion, la
+révocation et l'absence de redirection. Aucun message réel ni webhook
+externe n'est envoyé. Le harnais `tests/docker/mailpit-notification-smoke.sh`
+ajoute dans les jobs Docker AMD64/ARM64 une vérification concrète avec
+[Mailpit v1.35.1, image officielle épinglée](https://github.com/axllent/mailpit/pkgs/container/mailpit),
+[configuration TLS implicite et destinataire limité](https://mailpit.axllent.org/docs/configuration/runtime-options/)
+et [API de lecture du seul courrier capturé](https://mailpit.axllent.org/docs/api-v1/).
+Il crée un réseau Docker interne neuf, sans port publié, sans relay ni
+forwarder, et un certificat éphémère. Le conteneur runtime n'obtient que
+le certificat public ; le test vérifie l'identité TLS, l'authentification,
+le refus d'un destinataire fictif non autorisé, l'annulation avant envoi,
+et exactement un message synthétique capturé au destinataire fictif
+autorisé, sans secret. La preuve réelle de ce harnais Docker reste à
+exécuter en CI ; la validation locale porte uniquement sur les fixtures
+TLS/SQLite et la syntaxe du harnais.

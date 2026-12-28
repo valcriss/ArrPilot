@@ -1,4 +1,10 @@
 import {
+  maxNativeCalendarObservationBytes,
+  privateNativeCalendarObservationPath,
+  projectPrivateNativeCalendarObservation,
+} from "./private-native-calendar-observation.js";
+import type { CalendarObservationWindow } from "@arrpilot/database";
+import {
   privateQualityProfileInput,
   projectPrivateQualityProfiles,
   projectPrivateQualityAssignment,
@@ -1107,6 +1113,36 @@ export function createVerifiedPrivateSonarrCalendarReader(options: Options) {
     );
     const result = await read(input, permit);
     return result.state === "calendar" ? result.rows : null;
+  };
+}
+
+/** Exact read-only calendar observation, for the opt-in collector only. */
+export function createVerifiedNativeCalendarObservationReader(
+  options: Options,
+) {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    window: CalendarObservationWindow,
+  ) => {
+    if (!permit || (input.kind !== "Sonarr" && input.kind !== "Radarr"))
+      return null;
+    const endpoint = privateNativeCalendarObservationPath(input.kind, window);
+    if (endpoint === null) return null;
+    const result = await createVerifiedRead(
+      options,
+      endpoint,
+      (kind, body) => ({
+        state: "native-calendar-observed" as const,
+        rows: projectPrivateNativeCalendarObservation(
+          kind,
+          JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)),
+          window,
+        ),
+      }),
+      maxNativeCalendarObservationBytes,
+    )(input, permit);
+    return result.state === "native-calendar-observed" ? result.rows : null;
   };
 }
 

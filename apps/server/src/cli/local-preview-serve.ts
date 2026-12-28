@@ -1,3 +1,8 @@
+import { createActiveArrCalendarCollector } from "../application/active-arr-calendar-collector.js";
+import { calendarPollMs } from "@arrpilot/database";
+import { readPrivateNotificationDeliveryFile } from "../infrastructure/private-notification-delivery-file.js";
+import { createNotificationDeliveryWorker } from "../application/notification-delivery-worker.js";
+import { createLocalNotificationTransport } from "../network/local-notification-transport.js";
 import { readLocalMetricsTokenFile } from "../infrastructure/local-metrics-token.js";
 import { createLocalMetricsReader } from "../application/local-metrics.js";
 import { createActiveArrHealthCollector } from "../application/active-arr-health-collector.js";
@@ -103,6 +108,13 @@ export async function runLocalPreviewServe(
       );
       return 2;
     }
+    const calendarEnabled = env.ARRPILOT_CALENDAR_MONITOR === "1";
+    if (calendarEnabled && (!activeSources || !approval)) {
+      io.stderr(
+        "Calendar monitoring requires explicitly active local sources and a pinned source approval file.\n",
+      );
+      return 2;
+    }
     const schedulerEnabled = env.ARRPILOT_SCHEDULED_SEARCH === "1";
     if (schedulerEnabled && (!activeSources || !approval)) {
       io.stderr(
@@ -158,6 +170,33 @@ export async function runLocalPreviewServe(
       backupEnabled && archiveKeyFile
         ? await loadPrivateRecoveryKeyFile(archiveKeyFile)
         : undefined;
+    const notificationDeliveryEnabled =
+      env.ARRPILOT_NOTIFICATION_DELIVERY === "1";
+    const deliveryFile = env.ARRPILOT_NOTIFICATION_DELIVERY_FILE;
+    if (
+      notificationDeliveryEnabled &&
+      (!activeSources || !approval || !deliveryFile)
+    ) {
+      io.stderr(
+        "Notification delivery requires explicit private active mode and a private operator delivery file.\n",
+      );
+      return 2;
+    }
+    const deliveryConfig =
+      notificationDeliveryEnabled && deliveryFile
+        ? () => readPrivateNotificationDeliveryFile(deliveryFile)
+        : undefined;
+    if (deliveryConfig) {
+      try {
+        await deliveryConfig();
+      } catch {
+        // The optional destination must fail closed without taking internal
+        // notifications or the ArrPilot control plane down.
+        io.stderr(
+          "Private notification delivery file is invalid; external delivery paused.\n",
+        );
+      }
+    }
     const vault = await loadExternalSecretEnvelope(env, "installation-v1", {
       privateFile: true,
     });
@@ -195,7 +234,12 @@ export async function runLocalPreviewServe(
       const login = createPrivateWebLogin(lease, vault.open);
       let scheduler: ReturnType<typeof startSchedulerLoop> | undefined;
       let healthMonitor: ReturnType<typeof startSchedulerLoop> | undefined;
+      let calendarMonitor: ReturnType<typeof startSchedulerLoop> | undefined;
       let backupLoop: ReturnType<typeof startSchedulerLoop> | undefined;
+      let notificationRetentionLoop:
+        ReturnType<typeof startSchedulerLoop> | undefined;
+      let notificationDeliveryLoop:
+        ReturnType<typeof startSchedulerLoop> | undefined;
       let backupState:
         Awaited<ReturnType<typeof lease.runLiveDailyBackup>> | undefined;
       if (backupEnabled)
@@ -269,6 +313,19 @@ export async function runLocalPreviewServe(
             );
           if (signal?.aborted) return 0;
           const consent = runtime?.pending ?? privateMcpConsent;
+          const maintainRetention = async (control?: AbortSignal) => {
+            if (signal?.aborted || control?.aborted) return;
+            if ((await lease.maintainNotificationRetention()) === null)
+              throw Error("NOTIFICATION_RETENTION_UNAVAILABLE");
+          };
+          // Retention is local maintenance, not an opt-in Arr read or send.
+          // Retry in the serialized loop even if optional collectors are off.
+          await maintainRetention().catch(() => undefined);
+          notificationRetentionLoop = startSchedulerLoop(
+            maintainRetention,
+            60000,
+          );
+
           if (healthEnabled && approval) {
             const collect = createActiveArrHealthCollector({
               checkUpdates,
@@ -280,6 +337,14 @@ export async function runLocalPreviewServe(
               await lease.maintainHealthRollups();
               if (!signal.aborted) await collect(signal);
             }, 60000);
+          }
+          if (calendarEnabled && approval) {
+            const collect = createActiveArrCalendarCollector({
+              store: lease,
+              approval,
+              openEnvelope: vault.open,
+            });
+            calendarMonitor = startSchedulerLoop(collect, calendarPollMs);
           }
           if (
             backupEnabled &&
@@ -334,7 +399,17 @@ export async function runLocalPreviewServe(
                   overdue: backupState?.overdue ?? false,
                 };
               }
+              if (!signal.aborted && backupState)
+                await lease.recordBackupNotifications(backupState);
             }, 60000);
+          }
+          if (deliveryConfig) {
+            const worker = createNotificationDeliveryWorker({
+              store: lease,
+              readConfig: deliveryConfig,
+              transport: createLocalNotificationTransport(vault.open),
+            });
+            notificationDeliveryLoop = startSchedulerLoop(worker, 60000);
           }
           if (schedulerEnabled && approval) {
             const options = {
@@ -354,6 +429,8 @@ export async function runLocalPreviewServe(
           }
           routes = createLocalWebLoginRoutes({
             privateReadiness: () => lease.readLocalReadiness(),
+            readAccountSecurityNotifications: (actor, digest) =>
+              lease.readAccountSecurityNotifications(actor, digest),
             ...(metricsAuthorize
               ? {
                   privateMetrics: {
@@ -397,17 +474,18 @@ export async function runLocalPreviewServe(
                 ? resolveWebSession(token, lease.readWebSession)
                 : null;
             },
-            page: sourceSetup
-              ? {
-                  ...bundle,
-                  html: bundle.html.replace(
-                    "data-packaged-preview>",
-                    "data-packaged-preview data-private-source-setup" +
-                      (consent ? " data-private-mcp-catalogue" : "") +
-                      ">",
-                  ),
-                }
-              : bundle,
+            page: {
+              ...bundle,
+              html: bundle.html.replace(
+                "data-packaged-preview>",
+                "data-packaged-preview data-private-account-security" +
+                  (sourceSetup ? " data-private-source-setup" : "") +
+                  (sourceSetup && consent
+                    ? " data-private-mcp-catalogue"
+                    : "") +
+                  ">",
+              ),
+            },
             ...(sourceSetup
               ? {
                   privateSourceSetup: true,
@@ -433,6 +511,12 @@ export async function runLocalPreviewServe(
                                 openEnvelope: vault.open,
                                 schedulerAvailable: () =>
                                   scheduler?.available() === true,
+                                ...(deliveryConfig
+                                  ? {
+                                      notificationDeliveryConfig:
+                                        deliveryConfig,
+                                    }
+                                  : {}),
                                 systemHealthRuntime: {
                                   scheduler: () => scheduler?.snapshot(),
                                   collector: () => healthMonitor?.snapshot(),
@@ -494,7 +578,10 @@ export async function runLocalPreviewServe(
             runtime?.close(),
             scheduler?.close(),
             healthMonitor?.close(),
+            calendarMonitor?.close(),
             backupLoop?.close(),
+            notificationDeliveryLoop?.close(),
+            notificationRetentionLoop?.close(),
           ]);
         }
       } finally {

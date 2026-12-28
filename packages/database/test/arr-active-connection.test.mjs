@@ -129,6 +129,26 @@ test("activation requires exact draft, fresh authenticated admin session and exp
     grant.map((r) => ({ ...r })),
     [{ user_id: "admin", level: "read" }],
   );
+  const personal = await lease.readAccountSecurityNotifications(
+    "admin",
+    sessionDigest,
+  );
+  assert.equal(personal.count, 1);
+  assert.equal(personal.items[0].code, "arr-read-grant-activated");
+  assert.deepEqual(Object.keys(personal.items[0]).sort(), [
+    "code",
+    "id",
+    "observedAtMs",
+  ]);
+  assert.equal(
+    await lease.readAccountSecurityNotifications("other", sessionDigest),
+    null,
+  );
+  assert.equal(
+    await lease.readAccountSecurityNotifications("admin", Buffer.alloc(32)),
+    null,
+  );
+
   assert.equal(
     (await lease.listActiveArrSources("admin"))[0].state,
     "active-read-only",
@@ -251,6 +271,12 @@ test("activation requires exact draft, fresh authenticated admin session and exp
   assert.equal(
     await lease.changeTargetedSearchAccess("admin", enable, sessionDigest),
     false,
+  );
+  assert.deepEqual(
+    (await lease.readAccountSecurityNotifications("admin", sessionDigest)).items
+      .map((x) => x.code)
+      .sort(),
+    ["arr-read-grant-activated", "arr-write-grant-activated"],
   );
   const approved = await lease.readTargetedSearchAccess("admin", draft.id);
   assert.equal(approved.enabled, true);
@@ -638,6 +664,21 @@ test("activation requires exact draft, fresh authenticated admin session and exp
     await lease.disableArrConnection("admin", draft.id, sessionDigest),
     true,
   );
+  const revokedHistory = await lease.readAccountSecurityNotifications(
+    "admin",
+    sessionDigest,
+  );
+  assert.ok(
+    revokedHistory.items.some((x) => x.code === "arr-write-grant-revoked"),
+  );
+  assert.ok(
+    revokedHistory.items.some((x) => x.code === "arr-source-grant-revoked"),
+  );
+  assert.equal(
+    await lease.readAccountSecurityNotifications("other", sessionDigest),
+    null,
+  );
+
   assert.equal(
     await lease.readActiveArrBinding(
       "admin",

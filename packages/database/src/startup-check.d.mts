@@ -439,6 +439,21 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       ) => Promise<
         import("./arr-health-types.js").HealthCollectorBinding | null
       >;
+      readonly claimCalendarObservationWindow: (
+        binding: import("./arr-health-types.js").HealthCollectorBinding,
+        window: import("./local-calendar-notification-types.js").CalendarObservationWindow,
+      ) => Promise<boolean>;
+      readonly recordCalendarObservation: (
+        binding: import("./arr-health-types.js").HealthCollectorBinding,
+        window: import("./local-calendar-notification-types.js").CalendarObservationWindow,
+        observedAtMs: number,
+        rows:
+          | readonly import("./local-calendar-notification-types.js").CalendarNativeObservation[]
+          | null,
+      ) => Promise<
+        | import("./local-calendar-notification-types.js").CalendarObservationStatus
+        | "denied"
+      >;
       readonly readServiceUpdateDue: (
         binding: import("./arr-health-types.js").HealthCollectorBinding,
       ) => Promise<boolean>;
@@ -460,6 +475,94 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       readonly readLocalMetricsAggregate: () => Promise<
         import("./local-system-health-types.js").LocalMetricsAggregate | null
       >;
+      readonly reviewNotificationRoutes: (
+        actor: string,
+        digest: Uint8Array,
+        routes: readonly import("./local-notification-delivery-types.js").DeliveryRouteBinding[],
+      ) => Promise<
+        | readonly import("./local-notification-delivery-types.js").DeliveryRouteReview[]
+        | null
+      >;
+      readonly approveNotificationRoute: (
+        actor: string,
+        digest: Uint8Array,
+        route: import("./local-notification-delivery-types.js").DeliveryRouteBinding,
+      ) => Promise<boolean>;
+      readonly requestNotificationRouteTest: (
+        actor: string,
+        digest: Uint8Array,
+        route: import("./local-notification-delivery-types.js").DeliveryRouteBinding,
+      ) => Promise<
+        | import("./local-notification-delivery-types.js").DeliveryTestReceipt
+        | null
+      >;
+      readonly disableNotificationRoute: (
+        actor: string,
+        digest: Uint8Array,
+        id: string,
+      ) => Promise<boolean>;
+      readonly enqueueNotificationDeliveries: (
+        routes: readonly import("./local-notification-delivery-types.js").DeliveryRouteBinding[],
+      ) => Promise<number>;
+      readonly claimNotificationDelivery: (
+        routes: readonly import("./local-notification-delivery-types.js").DeliveryRouteBinding[],
+        digest: Uint8Array,
+      ) => Promise<
+        import("./local-notification-delivery-types.js").DeliveryClaim | null
+      >;
+      readonly admitNotificationDelivery: (
+        route: import("./local-notification-delivery-types.js").DeliveryRouteBinding,
+        id: string,
+        digest: Uint8Array,
+      ) => Promise<
+        import("./local-notification-delivery-types.js").DeliveryPayload | null
+      >;
+      readonly checkNotificationDispatch: (
+        route: import("./local-notification-delivery-types.js").DeliveryRouteBinding,
+        id: string,
+        digest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly finishNotificationDelivery: (
+        id: string,
+        digest: Uint8Array,
+        result: import("./local-notification-delivery-types.js").DeliveryResult,
+      ) => Promise<boolean>;
+      readonly readAccountSecurityNotifications: (
+        actor: string,
+        digest: Uint8Array,
+      ) => Promise<
+        | import("./local-account-security-events.js").AccountSecurityHistory
+        | null
+      >;
+      readonly maintainNotificationRetention: () => Promise<number | null>;
+      readonly recordSecurityNotification: (
+        code: import("./local-notification-types.js").SecurityNotificationCode,
+      ) => Promise<boolean>;
+      readonly recordBackupNotifications: (
+        status: import("./local-backup-status-types.js").LocalBackupStatus,
+      ) => Promise<boolean>;
+      readonly markSourceNotification: (
+        actor: string,
+        source: string,
+        id: string,
+        digest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly setSourceNotificationPreference: (
+        actor: string,
+        source: string,
+        category: "health" | "version" | "calendar",
+        mode: import("./local-notification-types.js").NotificationMode,
+        digest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly setCalendarNotificationPreference: (
+        actor: string,
+        source: string,
+        code: import("./local-calendar-notification-types.js").CalendarNotificationCode,
+        channel: import("./local-calendar-notification-types.js").CalendarNotificationChannel,
+        mode:
+          import("./local-notification-types.js").NotificationMode | "inherit",
+        digest: Uint8Array,
+      ) => Promise<boolean>;
       readonly readLocalSystemHealth: (
         actor: string,
         digest: Uint8Array,

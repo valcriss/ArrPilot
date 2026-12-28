@@ -1,3 +1,5 @@
+import { calendarNotificationCodes } from "@arrpilot/database";
+import type { PrivateNotificationDelivery } from "../infrastructure/private-notification-delivery-file.js";
 import { createPrivateMcpStatistics } from "./private-mcp-statistics.js";
 import { createPrivateSystemHealth } from "./private-system-health.js";
 import { createPrivateHealthHistory } from "./private-health-history.js";
@@ -122,6 +124,44 @@ export const activeArrInput = z.discriminatedUnion("action", [
     proof: z.string().regex(/^\d{13}\.[0-9a-f]{64}$/u),
   }),
   z.strictObject({ action: z.literal("read"), draftId }),
+  z.strictObject({ action: z.literal("notification-delivery-list") }),
+  z.strictObject({
+    action: z.literal("notification-delivery-approve"),
+    routeId: z.uuidv4(),
+    routeDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+  }),
+  z.strictObject({
+    action: z.literal("notification-delivery-test"),
+    routeId: z.uuidv4(),
+    routeDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+  }),
+  z.strictObject({
+    action: z.literal("notification-delivery-disable"),
+    routeId: z.uuidv4(),
+  }),
+
+  z.strictObject({
+    action: z.literal("notification-mark"),
+    draftId,
+    eventId: z.uuidv4(),
+  }),
+  z.strictObject({
+    action: z.literal("notification-preference"),
+    draftId,
+    category: z.enum(["health", "version", "calendar"]),
+    mode: z.enum(["individual", "daily", "weekly", "none"]),
+  }),
+
+  z
+    .strictObject({
+      action: z.literal("calendar-notification-preference"),
+      draftId,
+      code: z.enum(calendarNotificationCodes),
+      channel: z.enum(["internal", "smtp", "webhook"]),
+      mode: z.enum(["inherit", "individual", "daily", "weekly", "none"]),
+    })
+    .refine((v) => v.mode !== "inherit" || v.channel === "internal"),
+
   z.strictObject({
     action: z.literal("health-history"),
     draftId,
@@ -271,6 +311,7 @@ export function createActiveArrConnections(
     store: Store;
     schedulerAvailable?: () => boolean;
     systemHealthRuntime?: Parameters<typeof createPrivateSystemHealth>[1];
+    notificationDeliveryConfig?: () => Promise<PrivateNotificationDelivery>;
     commandConnect?: NonNullable<
       Parameters<typeof createTargetedSearchExecution>[0]["commandConnect"]
     >;
@@ -517,6 +558,94 @@ export function createActiveArrConnections(
       !(await permission.stillSignedIn())
     )
       return { state: "denied" } as const;
+    if (
+      input.action === "notification-delivery-list" ||
+      input.action === "notification-delivery-approve" ||
+      input.action === "notification-delivery-test" ||
+      input.action === "notification-delivery-disable"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "denied" } as const;
+      try {
+        if (permission.signal.aborted || !(await permission.stillSignedIn()))
+          return { state: "denied" } as const;
+        if (input.action === "notification-delivery-disable") {
+          return (await store.disableNotificationRoute(
+            actor,
+            digest,
+            input.routeId,
+          ))
+            ? { state: "notification-delivery-disabled" as const }
+            : { state: "denied" as const };
+        }
+        if (!options.notificationDeliveryConfig)
+          return { state: "denied" } as const;
+        const config = await options.notificationDeliveryConfig();
+        if (
+          input.action === "notification-delivery-approve" ||
+          input.action === "notification-delivery-test"
+        ) {
+          const r = config.find(input.routeId);
+          if (
+            !r ||
+            r.binding.digest !== input.routeDigest ||
+            permission.signal.aborted ||
+            !(await permission.stillSignedIn())
+          )
+            return { state: "denied" } as const;
+          if (input.action === "notification-delivery-test") {
+            const receipt = await store.requestNotificationRouteTest(
+              actor,
+              digest,
+              r.binding,
+            );
+            return receipt
+              ? { state: "notification-delivery-test-queued" as const, receipt }
+              : { state: "denied" as const };
+          }
+          return (await store.approveNotificationRoute(
+            actor,
+            digest,
+            r.binding,
+          ))
+            ? { state: "notification-delivery-approved" as const }
+            : { state: "denied" as const };
+        }
+        const reviewed = await store.reviewNotificationRoutes(
+          actor,
+          digest,
+          config.bindings(),
+        );
+        if (
+          !reviewed ||
+          permission.signal.aborted ||
+          !(await permission.stillSignedIn())
+        )
+          return { state: "denied" } as const;
+        return {
+          state: "notification-delivery-list" as const,
+          routes: reviewed.flatMap((row) => {
+            const r = config.find(row.id);
+            return r
+              ? [
+                  {
+                    ...row,
+                    destination: r.destinationLabel,
+                    source: r.binding.source,
+                    recipientActor: r.binding.actorId,
+                    timeZone: r.binding.timeZone,
+                    hour: r.binding.hour,
+                  },
+                ]
+              : [];
+          }),
+        };
+      } catch {
+        return { state: "denied" } as const;
+      } finally {
+        digest.fill(0);
+      }
+    }
     if (input.action === "system-mcp-statistics") {
       const digest = readWebSessionDigest(sessionToken);
       const value = digest
@@ -531,6 +660,49 @@ export function createActiveArrConnections(
       return value
         ? { state: "system-health" as const, result: value }
         : { state: "denied" as const };
+    }
+    if (
+      input.action === "notification-mark" ||
+      input.action === "notification-preference" ||
+      input.action === "calendar-notification-preference"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "denied" } as const;
+      try {
+        if (permission.signal.aborted || !(await permission.stillSignedIn()))
+          return { state: "denied" } as const;
+        const changed =
+          input.action === "notification-mark"
+            ? await store.markSourceNotification(
+                actor,
+                input.draftId,
+                input.eventId,
+                digest,
+              )
+            : input.action === "calendar-notification-preference"
+              ? await store.setCalendarNotificationPreference(
+                  actor,
+                  input.draftId,
+                  input.code,
+                  input.channel,
+                  input.mode,
+                  digest,
+                )
+              : await store.setSourceNotificationPreference(
+                  actor,
+                  input.draftId,
+                  input.category,
+                  input.mode,
+                  digest,
+                );
+        return changed &&
+          !permission.signal.aborted &&
+          (await permission.stillSignedIn())
+          ? { state: "notification-saved" as const }
+          : { state: "denied" as const };
+      } finally {
+        digest.fill(0);
+      }
     }
     if (input.action === "health-history") {
       const value = await healthHistory(

@@ -5358,6 +5358,45 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await page.getByRole("button", { name: "Continuer" }).click();
     await page.getByLabel("Code de vérification").fill(demo.code);
     await page.getByRole("button", { name: "Continuer" }).click();
+    const accountSecurity = page.getByRole("region", {
+      name: "Sécurité de mon compte",
+    });
+    await expect(
+      accountSecurity.getByText(
+        "Aucun événement enregistré dans cette période.",
+      ),
+    ).toBeVisible();
+    const securityResponse = await page.request.get(
+      demo.url + "/api/v1/private/account-security",
+    );
+    expect(securityResponse.status()).toBe(200);
+    expect(await securityResponse.json()).toEqual({
+      count: 0,
+      truncated: false,
+      items: [],
+    });
+    // Synthetic projection for the rendered state only; the true transaction
+    // and scope are verified by the SQLite and auth-storage suites.
+    await page.route("**/api/v1/private/account-security", (route) =>
+      route.fulfill({
+        json: {
+          count: 1,
+          truncated: false,
+          items: [
+            {
+              id: "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1d",
+              code: "mfa-enrolled",
+              observedAtMs: Date.now(),
+            },
+          ],
+        },
+      }),
+    );
+    await accountSecurity.getByRole("button", { name: "Actualiser" }).click();
+    await expect(
+      accountSecurity.getByText("Second facteur activé"),
+    ).toBeVisible();
+    await page.unroute("**/api/v1/private/account-security");
     const id = "arr-00000000-0000-0000-0000-000000000001";
     let active = false,
       writeEnabled = false,
@@ -5475,6 +5514,29 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                 latest: null,
                 incidents: [],
                 incidentsTruncated: false,
+                notifications: {
+                  source: id,
+                  observedAtMs: 1800000000000,
+                  unread: 1,
+                  page: 1,
+                  nextPage: null,
+                  preferences: { health: "individual", version: "individual" },
+                  items: [
+                    {
+                      id: "f4f3d87c-72d8-4e8d-a572-af977ead97c1",
+                      source: id,
+                      category: "version",
+                      code: "version-update",
+                      transition: "available",
+                      severity: "info",
+                      observedAtMs: 1800000000000,
+                      candidateVersion: "4.0.21.1",
+                      readAtMs: null,
+                    },
+                  ],
+                },
+                dailyDigest: { count: 1 },
+                weeklyDigest: { count: 1 },
                 versions: {
                   kind: "sonarr",
                   activationVersion: "4.0.20.3014",
@@ -6334,6 +6396,17 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await expect(
       page.getByRole("link", { name: "Versions officielles" }),
     ).toHaveAttribute("href", "https://github.com/Sonarr/Sonarr/releases");
+    await expect(page.getByLabel("Notifications internes")).toContainText(
+      "1 notifications non lues",
+    );
+    await expect(page.getByLabel("Notifications internes")).toContainText(
+      "Mise à jour signalée",
+    );
+    await expect(
+      page
+        .getByLabel("Notifications internes")
+        .getByRole("button", { name: "Marquer lu" }),
+    ).toBeVisible();
 
     await page.getByLabel("Période de supervision").selectOption("365");
     await page.getByRole("button", { name: "Consulter la santé" }).click();

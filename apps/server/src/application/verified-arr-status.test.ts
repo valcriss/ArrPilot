@@ -15,6 +15,7 @@ import {
   createVerifiedPrivateWebCatalogue,
   createVerifiedRadarrStreamProbe,
   createVerifiedPrivateSonarrCalendarReader,
+  createVerifiedNativeCalendarObservationReader,
   createVerifiedPrivateSonarrEpisodeReader,
 } from "./verified-arr-status.js";
 
@@ -1195,4 +1196,77 @@ test("version status observes configured branch and update GET requires valid se
     expect.any(AbortSignal),
   );
   expect(u.key.every((byte) => byte === 0)).toBe(true);
+});
+
+test("calendar observation uses one admitted exact GET for each native kind; revoked permission cannot reach the channel", async () => {
+  for (const kind of ["Sonarr", "Radarr"] as const) {
+    const f = fixture(),
+      window = {
+        kind: "near" as const,
+        slot: 1,
+        from: "2026-12-01",
+        to: "2026-12-31",
+      },
+      target = { ...input, kind };
+    f.reply.body = Buffer.from(
+      JSON.stringify(
+        kind === "Sonarr"
+          ? [
+              {
+                id: 22,
+                tvdbId: 999,
+                seriesId: 3,
+                seasonNumber: 1,
+                episodeNumber: 2,
+                series: { id: 3, title: "Fixture" },
+                airDateUtc: "2026-12-10T00:00:00Z",
+                hasFile: true,
+                episodeFileId: 5,
+              },
+            ]
+          : [
+              {
+                id: 22,
+                tmdbId: 999,
+                title: "Fixture",
+                digitalRelease: "2026-12-10",
+                hasFile: true,
+                movieFileId: 5,
+                path: "/dev/fixture",
+              },
+            ],
+      ),
+    );
+    const read = createVerifiedNativeCalendarObservationReader(f),
+      signal = new AbortController().signal;
+    expect(
+      await read(target, { signal, canContinue: async () => false }, window),
+    ).toBeNull();
+    expect(f.connect).not.toHaveBeenCalled();
+    const rows = await read(
+      target,
+      { signal, canContinue: async () => true },
+      window,
+    );
+    expect(rows).toMatchObject([
+      {
+        nativeId: 22,
+        fileState: true,
+        mediaKind: kind === "Sonarr" ? "episode" : "movie",
+      },
+    ]);
+    expect(JSON.stringify(rows)).not.toContain("/dev/fixture");
+    expect(f.exchange).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        method: "GET",
+        path:
+          kind === "Sonarr"
+            ? "/arr/api/v3/calendar?start=2026-12-01T00%3A00%3A00.000Z&end=2026-12-31T23%3A59%3A59.999Z&includeSeries=true&unmonitored=true"
+            : "/arr/api/v3/calendar?start=2026-12-01T00%3A00%3A00.000Z&end=2026-12-31T23%3A59%3A59.999Z&unmonitored=true",
+      }),
+      2 * 1024 * 1024,
+      expect.any(AbortSignal),
+    );
+    expect(f.key.every((b) => b === 0)).toBe(true);
+  }
 });

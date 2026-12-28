@@ -81,3 +81,32 @@ export type {
   ServiceUpdateEvidence,
   ServiceVersionSummary,
 } from "./arr-service-version-types.js";
+
+export type {
+  DeliveryChannel,
+  DeliveryMode,
+  DeliveryRouteBinding,
+  DeliveryRouteReview,
+  DeliveryReceiptState,
+  DeliveryTestReceipt,
+  DeliveryItem,
+  DeliveryPayload,
+  DeliveryClaim,
+  DeliveryResult,
+  DeliveryStatistics,
+} from "./local-notification-delivery-types.js";
+
+export {
+  calendarWindowsAt,
+  calendarPollMs,
+  calendarNotificationCodes,
+} from "./local-calendar-notification-types.js";
+export type {
+  CalendarNativeObservation,
+  CalendarObservationWindow,
+  CalendarNotificationDetail,
+  CalendarNotificationCode,
+  CalendarNotificationChannel,
+  CalendarDateKind,
+  CalendarObservationStatus,
+} from "./local-calendar-notification-types.js";
