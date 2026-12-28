@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("./verified-arr-status.js", () => ({
   createVerifiedArrStatus: () => mocks.status,
+  createVerifiedArrVersionStatus: () => mocks.status,
+  createVerifiedArrUpdates: () => vi.fn(),
   createVerifiedPrivateMediaEvidenceReader: () => mocks.media,
   createVerifiedPrivateQueueReader: () => mocks.queue,
   createVerifiedPrivateHistoryReader: () => mocks.history,
@@ -33,6 +35,7 @@ function fixture() {
       listHealthCollectorSources: async () => [sourceId],
       readHealthCollectorBinding: vi.fn(async () => binding),
       recordHealthObservation: record,
+      readServiceUpdateDue: vi.fn(async () => false),
       readActiveArrBinding: vi.fn(async () => ({
         id: sourceId,
         kind: "radarr",

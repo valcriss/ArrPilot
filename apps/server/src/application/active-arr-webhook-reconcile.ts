@@ -20,6 +20,7 @@ type Store = Pick<
   | "listHealthCollectorSources"
   | "readHealthCollectorBinding"
   | "recordHealthObservation"
+  | "readServiceUpdateDue"
   | "readActiveArrBinding"
   | "readActiveArrKey"
 >;

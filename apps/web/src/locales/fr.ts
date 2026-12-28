@@ -404,6 +404,42 @@ export default {
     "Autoriser aussi la lecture de mes préférences personnelles (priorité, exclusions, dates et raisons).",
   privateTargetedSearchConsent:
     "Autoriser le client MCP à lancer une recherche ciblée ou un lot limité à 25 éléments, explicitement confirmé sur une source autorisée. Arr peut ensuite télécharger.",
+  privateMediaSearchNote:
+    "Recherche de métadonnées de films ou séries via les sources Radarr/Sonarr actives sélectionnées ; aperçu consultatif des ajouts de films Radarr. Arr peut consulter son fournisseur externe ; aucune recherche de release, aucun ajout, aucune autorisation ni téléchargement.",
+  privateMediaSearchConsent:
+    "J’autorise la recherche de métadonnées et les prévisualisations consultatives via les sources sélectionnées.",
+  privateMediaAddNote:
+    "Le client MCP peut demander un ajout de film Radarr après confirmation explicite de chaque sélection ; les modes surveillés peuvent entraîner des téléchargements futurs. Aucun droit de suppression ou modification implicite.",
+  privateMediaAddConsent:
+    "J’autorise les ajouts de films explicitement confirmés via les sources sélectionnées.",
+  privateReleaseGrabNote:
+    "Ce droit permet de demander à Arr le téléchargement d’une seule release exacte par action, après confirmation distincte. La sélection seule n’autorise aucun envoi. Un accusé ne prouve ni le transfert ni l’importation. Aucun droit de remplacement, de suppression ou de relance automatique.",
+  privateReleaseGrabConsent:
+    "J’autorise uniquement les demandes de téléchargement de releases exactes, chacune confirmée explicitement, pour les sources sélectionnées.",
+  privateMovieMonitorNote:
+    "Autorisation explicite de modifier la surveillance de films Radarr identifiés, distincte de l’ajout de films. Aucune recherche explicite et aucune modification globale. Radarr peut récupérer des films ultérieurement.",
+  privateMovieMonitorConsent:
+    "J’autorise la modification de la surveillance des films sélectionnés, sur confirmation distincte de chaque action.",
+  privateSeasonPolicyNote:
+    "Cette autorisation permet de modifier après validation le drapeau d’une saison existante, sans changer le suivi global, les épisodes existants, les recherches ni les fichiers.",
+  privateSeasonPolicyConsent:
+    "Autoriser uniquement les modifications explicites des drapeaux de saison.",
+  privateSeriesPolicyNote:
+    "Cette autorisation permet de modifier après validation le suivi global d’une série ou sa politique de suivi des futures saisons, sans changer les épisodes, lancer de recherche ni déplacer de fichiers.",
+  privateSeriesPolicyConsent:
+    "Autoriser uniquement les modifications explicites de la politique de suivi des séries.",
+  privateSeriesMonitorNote:
+    "Autorisation explicite de surveillance exacte des épisodes Sonarr, distincte de l’ajout de séries. Aucun lancement de recherche explicite et aucune modification globale. Sonarr peut récupérer des épisodes ultérieurement.",
+  privateSeriesMonitorConsent:
+    "J’autorise la modification exacte des épisodes sélectionnés, sur confirmation distincte de chaque action.",
+  privateSeriesAddNote:
+    "Le client MCP peut demander l’inscription Sonarr d’une série explicitement non surveillée, sans recherche et sans suivi des saisons initiales ou futures. Chaque ajout exige une confirmation distincte. Aucun droit de modifier ou de supprimer.",
+  privateSeriesAddConsent:
+    "J’autorise uniquement les ajouts confirmés de séries non surveillées via les sources Sonarr sélectionnées.",
+  privateSupervisionNote:
+    "Cette autorisation distincte donne accès aux agrégats de supervision globale ArrPilot (processus, base et compteurs administratifs), sans secrets ni modification.",
+  privateSupervisionConsent:
+    "Autoriser la consultation de la supervision globale ArrPilot en lecture seule",
   privateConsentTargetedSearchNote:
     "Accès aux sources choisies, avec recherche ciblée unitaire ou groupée et téléchargement potentiel. Chaque lancement exige une confirmation distincte.",
   privatePreferenceWriteConsent:

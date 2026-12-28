@@ -578,8 +578,191 @@ La campagne ne vérifie pas la recherche par nom auprès des fournisseurs de
 métadonnées ni un résultat positif Radarr. Ces chemins utilisent des services
 externes dans les versions épinglées ([Sonarr](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/MetadataSource/SkyHook/SkyHookProxy.cs),
 [Radarr](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/NzbDrone.Core/MetadataSource/SkyHook/SkyHookProxy.cs)).
-Le test n’utilise aucun de ces services, ne modifie aucun catalogue et n’active
-pas la recherche par titre sur une installation utilisateur.
+La campagne native n’utilise aucun de ces services et ne modifie aucun
+catalogue. Le parcours **actif Radarr** expose désormais une recherche de
+métadonnées explicite indépendante de la lecture du catalogue : dans la
+configuration locale, « Rechercher de nouveaux films dans Radarr », ou dans
+le MCP local l'outil `search_local_radarr_titles` sous le consentement
+**distinct** `library:read media:search` (source Radarr active, session Web
+MFA d'administrateur toujours valide). Un consentement `library:read`,
+`releases:search` ou `downloads:write` existant ne donne pas cet outil. Le
+formulaire de consentement précise que Radarr peut consulter son fournisseur
+externe ; il faut choisir la source et cocher cette autorisation séparée.
+
+La référence [MovieLookupController](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Movies/MovieLookupController.cs)
+confirme le GET `movie/lookup?term=…`; le transport vérifie d'abord le service
+Radarr et la version **7.0.3.10918** sur TLS, puis effectue une seule requête
+bornée de métadonnées. Nom avec année facultative ou ID TMDB/IMDb explicite ;
+l'identité exacte, les titres et un court synopsis sont projetés, les URL,
+chemins et champs de fichiers ignorés. Résultats uniques, année filtrée,
+30 candidats maximum et troncature explicite. Une réponse vide ou un service
+injoignable ne prouve pas l'absence du film hors de l'instance. L'identifiant
+natif éventuellement signalé dans la réponse **n'est pas une preuve de
+présence locale**. Pas de lecture fiable de qualité/présence locale à ce stade,
+pas de session paginée ni de galerie d'images, aucun ajout ni recherche de
+release. Les tests de la nouvelle route utilisent un fournisseur fictif
+injecté et un véritable serveur HTTPS isolé avec PKCE et SDK, sans appeler
+le fournisseur externe ou une instance personnelle. La recette positive
+native externe est encore à qualifier.
+
+### Préparation consultative d’un ajout Radarr
+
+Un résultat de recherche peut être sélectionné dans le Web via « Préparer
+l’ajout de ce film », puis « Vérifier le film et les réglages ». Le MCP local
+expose `prepare_movie_addition` sous **le même consentement explicite**
+`library:read media:search`, avec `{source, tmdbId}`. L’opération vérifie le
+statut et la version Radarr de référence, puis le GET exact
+`/api/v3/movie?tmdbId=<id>` (contrat [MovieController](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Movies/MovieController.cs)). Une copie existante
+est retournée sans autre appel, avec les données déclarées par Radarr ;
+plusieurs copies dans la même réponse ou une identité différente rendent
+l’observation indisponible. Aucune présomption de présence physique.
+
+En l’absence observée d’une copie, le GET de métadonnée est limité au TMDB
+choisi. Une exclusion ou une identité contradictoire arrête le parcours.
+Les GET `qualityprofile`, `rootfolder` et `tag` récupèrent les références
+courantes, sans rendre les chemins racine : uniquement ID, libellé et
+comparaison exacte. Le choix reste explicite. Pour prévisualiser, fournir
+`selection: {profileId, folderId, tagIds, minimumAvailability, mode}`.
+Disponibilité : `announced`, `inCinemas` ou `released` (pas une garantie de
+release). Modes : `automatic-search`, `manual-later`, `monitor-only`,
+`unmonitored`. Les trois premiers surveillent le film, seul le premier
+sélectionne une recherche initiale. Un film surveillé peut faire l’objet
+de recherches automatiques futures même sans recherche initiale. Les
+références sont vérifiées de nouveau au clic ; les choix obsolètes ne sont
+pas remplacés. Aucune écriture, aucun jeton de confirmation, aucun droit
+d’ajout, aucun téléchargement. `authorization: "not-granted"` est constant
+pour une prévisualisation. La revocation de la source/session arrête
+immédiatement les lectures ; délai total borné à 25 s. L’ajout effectif,
+les collections, le groupe multi-film et les autres instances restent à
+qualifier séparément.
+
+#### Socle interne de l’ajout (non exposé)
+
+Le dépôt local prépare un journal TMDB indépendant, lié au compte et à
+l’activation de la source. Une autorisation spécifique d’ajout existe comme
+capacité interne, sans modifier ou réutiliser l’autorisation de recherche
+ciblée. Elle ne s’active pas à la prévisualisation. Une confirmation exacte
+et la vérification des références privées (y compris empreintes et chemin
+résolu) doivent précéder toute réservation. Les intentions durables sont
+réservées et revendiquées sous transaction SQLite ; le doublon inter-compte
+est bloquant, l’admission ne peut se produire qu’une fois et les reçus restent
+auditables. Une révocation, une interruption ou une restauration maintient
+l’issue inconnue et interdit un rejeu automatique ; une présence native
+ultérieure observée n’établit pas la causalité du POST ni un téléchargement.
+L’adaptateur interne est borné au POST `movie` de Radarr, avec TLS, identité
+et paramètres contrôlés ; seule une réponse 201 concordante peut représenter
+une inscription acceptée, et la recherche demandée reste distincte d’une
+recherche ou d’un transfert réellement observé. **Aucun endpoint Web ou MCP
+d’ajout effectif n’est encore exposé, et aucun catalogue d’utilisateur n’a
+été modifié.** Tests transport et journal sur fixtures exclusivement.
+
+### Recherche, préparation et ajout Sonarr confirmé
+
+La recherche explicite et la préparation consultative distinguent le TVDB
+externe d'une série déjà présente. La préparation permet de choisir les
+saisons, les épisodes spéciaux, la surveillance future et les paramètres
+de série. Elle n'autorise jamais une écriture. Les intentions d'ajout
+Sonarr utilisent une autorisation par source et activation séparée de
+l'ajout Radarr et de la recherche ciblée. Le journal TVDB est indépendant.
+
+Le transport d'ajout, accessible uniquement depuis le parcours actif Web/MCP confirmé, n'accepte qu'une
+inscription explicitement non surveillée, toutes les saisons connues à
+`monitored: false`, `monitorNewItems: none`, sans recherche initiale.
+Le contrat correspond à Sonarr 4.0.20.3014. Le code de
+[AddSeriesService](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/Tv/AddSeriesService.cs)
+désactive la surveillance globale pour `Monitor=None`, mais
+[RefreshEpisodeService](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/Tv/RefreshEpisodeService.cs)
+peut surveiller un épisode d'une saison dont les métadonnées manquent. Un
+plan surveillé ou partiel doit donc rester bloqué, et ne doit jamais être
+converti silencieusement en un ajout non surveillé. Le futur parcours de
+surveillance devra prouver les épisodes effectivement concernés après
+l'inscription et obtenir sa confirmation propre.
+
+Avant tout POST, la preuve fraîche lie TVDB, source, activation, révision,
+liste exacte des saisons, qualité, chemin privé et tags. Le journal
+réserve, revendique puis admet une seule tentative après une seconde
+observation. Le transport vérifie la destination TLS, l'identité, les
+droits et la réponse 201 concordante. L'inscription déclarée n'est pas
+une preuve de surveillance effective des épisodes ou de téléchargement.
+Une perte de réponse, révocation, interruption ou restauration bloque le
+rejeu. Une relecture positive peut seulement constater la présence exacte
+de la série. Les tests de ce socle utilisent SQLite et des fixtures HTTPS
+isolées. La [qualification du binaire Sonarr épinglé](https://github.com/valcriss/ArrPilot/actions/runs/51425929978/job/158906131148)
+confirme l'inscription 201, les épisodes initiaux et la future saison non
+surveillés, sans recherche ni transfert. Elle ne qualifie pas les plans
+surveillés, les épisodes individuels ou les autres versions.
+
+Dans le Web, vérifier et autoriser séparément l'ajout de séries sur la source
+Sonarr. Consulter la série TVDB et ses références, choisir **Non surveillé,
+sans recherche**, **Aucune saison**, sans S00 ni surveillance future, puis
+prévisualiser. Demander la confirmation d'ajout, vérifier les réglages
+réaffichés et confirmer explicitement. Les plans surveillés consultatifs
+ne proposent jamais de bouton de confirmation. Un reçu permet la relecture
+sans réessayer la commande ; si l'issue demeure inconnue, vérifier la
+présence exacte sans autre POST.
+
+Le MCP local utilise exclusivement le consentement distinct
+`library:read media:search series:add`. Il ne donne pas les outils Radarr
+du scope `media:add`, ne réutilise pas les autorisations de recherche ou
+téléchargement et ne vaut pas confirmation d'un ajout. Le formulaire de
+consentement demande la source autorisée, la recherche de métadonnées et
+l'ajout de séries non surveillées, chacun explicitement. Outils :
+`review_series_addition` (revue sans écriture), `add_series` (preuve
+opaque à usage unique après confirmation utilisateur),
+`get_series_addition_receipt` (lecture du reçu) et
+`reconcile_series_addition_receipt` (observation positive locale, sans rejeu).
+Une révocation, réactivation de source ou modification de l'époque
+d'autorisation invalide définitivement le consentement correspondant.
+Après révocation, la lecture propriétaire peut encore être faite depuis
+le Web si la session et la source sont autorisées.
+
+### Surveillance exacte des épisodes d'une série Sonarr existante
+
+Sur Sonarr **4.0.20.3014** uniquement, la qualification isolée
+[de l'API native](https://github.com/valcriss/ArrPilot/actions/runs/51435834333/job/158940247996)
+confirme l'ajout et le retrait des seuls drapeaux d'épisodes demandés,
+l'inclusion explicite de S00, l'absence de changement des saisons, de la
+politique future et des fichiers déclarés, sans recherche ni transfert.
+Ce parcours n'active pas une série globalement désactivée, ne modifie pas
+ses saisons et n'autorise pas un ajout initial surveillé.
+
+Dans la configuration de la source active, vérifier puis autoriser
+**la surveillance des épisodes** indépendamment des autres accès. Ouvrir
+« Modifier la surveillance des épisodes Sonarr ». Fournir l'identifiant
+local Sonarr et le TVDB de la série existante ; une correspondance signalée
+par la recherche de métadonnées peut préremplir ces identifiants, mais
+seule la lecture du catalogue exact les vérifie. Lire les épisodes,
+sélectionner jusqu'à 100 positions précises, choisir ajout ou retrait de
+surveillance et, si nécessaire, autoriser explicitement S00. Vérifier la
+revue avant/après, puis confirmer une seule fois. Une sélection déjà
+configurée n'envoie aucune écriture. Aucun lancement explicite de recherche
+n'est effectué ; surveiller un épisode peut toutefois provoquer une
+récupération ultérieure par Sonarr.
+
+Le MCP local utilise **`library:read series:monitor`** : ni `media:search`,
+ni `series:add`, ni `media:add`. Le consentement choisit les seules sources
+Sonarr autorisées et doit être confirmé dans le Web avec la session MFA.
+Outils :
+
+- `inspect_series_episode_monitoring` : lecture exacte de la série et des
+  positions, état de surveillance et fichier déclaré ;
+- `review_episode_monitoring` : revue sans écriture (positions exactes,
+  `add-only` ou `remove-only`, S00 explicite), preuve valable deux minutes ;
+- `set_episode_monitoring` : confirmation explicite de cette même preuve,
+  puis seconde lecture et admission durable, une seule requête native ;
+- `get_episode_monitoring_receipt` : reçu propriétaire, sans appel natif ;
+- `reconcile_episode_monitoring_receipt` : observation indépendante en
+  lecture seule d'un reçu rapporté ou incertain, sans réessayer la commande.
+
+La possession d'un jeton ou d'une revue n'autorise pas une confirmation
+implicite. Un 202 natif est **rapporté**, non vérifié. ArrPilot ne marque
+« changement exact observé » que si une nouvelle lecture complète concorde,
+y compris les drapeaux non sélectionnés et preuves de fichiers déclarés.
+Cela ne prouve ni la causalité de l'opération ni la présence physique d'un
+fichier. Un reçu incertain bloque les reprises ambiguës. La révocation du
+grant, le changement de révision ou d'époque invalide le consentement MCP ;
+après révocation, une réconciliation Web reste possible avec la session
+propriétaire et l'accès en lecture original toujours valide.
 
 ### Aperçu des saisons Sonarr
 
@@ -641,6 +824,16 @@ Même si Arr indique que la recherche est terminée, le transfert et le fichier
 restent non vérifiés. Ce contrôle n’écrit rien, ne rejoue rien, ne débloque
 aucune commande en attente de réconciliation et ne publie ni message ni
 exception native. La consultation seule ne rapproche toujours pas le journal.
+
+### Contexte consultatif d'un grab admis
+
+Le même outil observe le contexte d'un reçu de grab accepté ou incertain.
+Une empreinte positive unique et une identité native de transfert revalidée
+peuvent donner un aperçu de la file et de l'historique associé (sans identifiant
+brut). Une file partielle ou une ancre absente reste non vérifiée. Le fichier
+déclaré pour le média peut être vérifié comme enregistrement natif distinct,
+sans vérifier le disque ni attribuer un import au reçu. Aucun rapprochement
+terminal ou nouvel envoi n'est proposé. Voir [le contrat dédié](release-grab-candidate.md#cycle-de-vie-consultatif-dun-transfert-signalé).
 
 ### Rapprocher explicitement un reçu accepté
 
@@ -1174,6 +1367,984 @@ La vue Web « Supervision observée » et `get_instance_health` consultent
 les mêmes observations persistées, sans interroger Arr au moment de la
 lecture. Les droits courants sont revérifiés ; aucune donnée brute du
 fournisseur, clé ou URL ne quitte le canal de collecte.
+
+### Agrégats longue durée
+
+La maintenance SQLite finalise au plus 32 heures UTC closes par cycle
+(avec une minute de marge après leur fin). Chaque contribution horaire
+est insérée une seule fois et additionnée atomiquement au jour UTC
+correspondant. Une mesure à cheval sur deux heures est découpée aux
+frontières ; le nombre de contrôles et les latences ne sont comptés
+qu'à son instant réel. Les heures/jours manquants demeurent inconnus.
+Les mesures détaillées de plus de sept jours ne sont supprimées
+qu'après persistance de toutes leurs contributions : en cas de retard
+du traitement on conserve temporairement la preuve au lieu de la perdre.
+Un plafond de protection (10 800 mesures par activation et 200 000 au
+total) suspend la collecte si le traitement des preuves ne peut plus
+suivre ; les nouveaux créneaux restent alors inconnus jusqu’à reprise.
+Les heures sont conservées 90 jours et les jours 24 mois calendaires.
+Aucun agrégat n'est inventé pour le passé antérieur à la collecte.
+
+En plus des 24 h et 7 jours glissants, la vue Web et les outils MCP
+consultent 30 ou 365 jours calendaires UTC (jour courant inclus). Ils
+combinent les jours persistés et la tranche détaillée récente sans
+chevauchement. Moyenne, min/max, effectifs et couverture sont exacts pour
+les preuves retenues. Médiane/p95 longue durée sont explicitement
+approximatives par histogramme de pas 100 ms ; les percentiles ne sont
+jamais moyennés. Les durées d'incident écoulées (y compris les éventuels
+trous d'observation) restent distinctes de la durée d'indisponibilité
+observée. Les outils `get_instance_uptime`, `get_instance_performance`
+et `get_supervision_history` sont des vues de ce même instantané autorisé,
+le dernier proposant les heures/jours par pages de 31, de la plus récente
+à la plus ancienne. Une période inconnue n'est jamais disponible par défaut.
+
+### Alertes internes de supervision
+
+Les incidents de connexion confirmés et les signaux natifs observés
+(avertissement/erreur santé Arr, stockage sous 10 % ou 5 %, latence du
+contrôle de statut supérieure à 2 s) ouvrent des alertes persistées,
+dédoublonnées par code et activation. Une répétition actualise la dernière
+preuve sans créer un nouvel événement. Un changement de sévérité vérifié,
+un rétablissement observé ou l'interruption explicite de l'activation
+clôturent l'alerte avec le motif exact. Maintenance et preuve inconnue ne
+fabriquent pas de rétablissement. Les alertes actives de la source autorisée
+sont visibles dans le Web et `get_active_health_alerts`, avec indication
+de preuve ancienne. Le serveur ne transmet aucun message externe par ce
+parcours ; le journal interne préserve les transitions, pas les messages
+bruts du fournisseur. Les alertes clôturées et leurs événements sont purgés
+après 366 jours.
+
+### État local d'ArrPilot (administration)
+
+La page « Supervision ArrPilot » et `GET /health/details` de la recette
+locale exigent une session administrateur MFA en cours. Elles présentent
+la durée de vie du processus, la mémoire, l’allocation et les pages libres
+SQLite, le mode de journal et les migrations présentes, les compteurs
+agrégés de sources et alertes, et l’état des boucles réellement installées.
+Un cycle terminé signifie que le callback est revenu, pas que toutes les
+instances sont opérationnelles ; l’état des sauvegardes reste inconnu tant
+que leur vérification ne fait pas partie de cette recette. Aucun chemin
+de fichier, identifiant de source, secret, compte ou message fournisseur
+n’est publié. La vue ne contacte pas Arr au moment de la lecture.
+Le contrôle public de vivacité n'expose pas ces données ; aucun nouveau
+scope OAuth global n'est accordé par ce parcours.
+
+### Accès MCP séparé à la supervision globale et statistiques
+
+Dans le parcours OAuth privé actif uniquement, le scope
+`library:read supervision:read` demande une confirmation distincte
+de l'administrateur MFA et reste lié à la session Web d'origine, au client
+OAuth et au jeton exact. Il n'est jamais implicite dans la lecture de
+bibliothèque, incompatible avec les scopes d'écriture. La vérification
+du jeton, du consentement et des droits de la session est refaite avant
+et après la consultation. Les outils `get_system_health`,
+`get_arrpilot_health` et `get_supervision_report` exposent uniquement
+les agrégats globaux déjà disponibles localement. Un scope de bibliothèque
+seul ne voit pas ces outils.
+
+`get_mcp_statistics` et le panneau Web administrateur consultent
+les agrégats UTC quotidiens des callbacks d'outils réellement exécutés :
+nombre d'appels et d'erreurs de callback, min/max/moyenne de latence,
+groupes par outil enregistré, compte et client OAuth vérifiés (sinon
+« unknown »). Aucun contenu de conversation, paramètre, résultat, jeton,
+message d'erreur ou URL n'est conservé. Les refus avant le callback ne
+sont pas comptés, et les absences de données ne sont pas assimilées à
+un succès. Rétention 24 mois, plafonds de protection en lignes et en
+effectifs ; la télémétrie ne change jamais le résultat d'un outil.
+
+### Métriques Prometheus locales (option opérateur)
+
+Le point `GET /metrics` est désactivé par défaut. Il est disponible
+uniquement dans la recette privée locale avec les sources actives et
+l'approbation opérateur existante. Pour l'activer, passer
+`ARRPILOT_METRICS=1` et `ARRPILOT_METRICS_TOKEN_FILE` avec le chemin
+absolu d'un fichier régulier privé (permissions 0600, sans lien symbolique).
+Le fichier doit contenir un secret indépendant au format `mtr1_` suivi de
+32 octets aléatoires encodés en base64url canonique, sans padding. Une fin
+de ligne est admise. Ne jamais placer ce secret dans Git, une URL, une
+configuration Grafana partagée ou les logs. Un fichier invalide empêche
+le démarrage de cette option. Le point exige un seul en-tête
+`Authorization: Bearer …` et refuse les intermédiaires non locaux ; une
+session Web ou un jeton OAuth ne le remplace pas.
+
+Exemple de configuration Prometheus, si le collecteur s'exécute dans le
+même espace réseau local (adapter le port à la recette réelle et monter
+le même secret en lecture seule) :
+
+```yaml
+scrape_configs:
+  - job_name: arrpilot-local
+    metrics_path: /metrics
+    scrape_interval: 60s
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/arrpilot_metrics
+    static_configs:
+      - targets: ["127.0.0.1:8080"]
+```
+
+Ne pas publier le point sur Internet ni ouvrir un port pour cette
+intégration. Grafana peut utiliser cette source Prometheus : exemples de
+requêtes `arrpilot_sources{state="unknown"}`,
+`arrpilot_health_alerts_open` et `arrpilot_mcp_callback_errors_today`.
+Tous les labels sont bornés et fixes, sans identifiant de source, de
+compte ou de client. Les compteurs quotidiens UTC sont des jauges qui
+peuvent revenir à zéro à minuit ; ne pas en calculer un taux de compteur
+monotone. Une durée non observée est omise plutôt que mise à zéro.
+L'heure de fin d'un callback ne vaut pas preuve de disponibilité native.
+Aucun appel à Sonarr/Radarr n'est provoqué par le scrape.
+
+### Sauvegarde quotidienne SQLite à chaud (option locale)
+
+Le parcours privé local permet d'activer une sauvegarde scellée
+indépendamment du collecteur Arr. Rien n'est exécuté par défaut. L'opérateur
+choisit quatre emplacements **privés**, absolus et canoniques, distincts
+de la base, les uns des autres et de ses archives manuelles :
+
+- `ARRPILOT_LIVE_BACKUP=1` dans le mode privé actif avec approbation ;
+- `ARRPILOT_LIVE_BACKUP_ARCHIVE_DIR` : répertoire dédié, 0700, idéalement
+  sur un volume séparé ;
+- `ARRPILOT_LIVE_BACKUP_SCRATCH_DIR` : répertoire privé 0700 sur tmpfs
+  (aucun repli vers du stockage persistant pour le clair) ;
+- `ARRPILOT_LIVE_BACKUP_JOURNAL_FILE` : fichier SQLite distinct dans un
+  autre répertoire privé 0700, créé 0600 si absent ;
+- `ARRPILOT_LIVE_BACKUP_KEY_FILE` : fichier régulier privé avec 64
+  caractères hexadécimaux minuscules, clé d'archive indépendante de la clé
+  d'installation. Conserver les clés requises séparément en lieu sûr.
+
+Le paramétrage invalide ne démarre pas la recette, et aucune destination
+ni clé n'est acceptée via HTTP/MCP. Le cycle sérialisé consulte le
+fuseau enregistré de l'installation ; au plus une archive quotidienne
+après 03 h locale, trois tentatives au maximum. L'intention est durable
+avant publication. Un redémarrage peut reprendre une archive déjà
+publiée mais non confirmée seulement après authentification et contrôle
+des clés nécessaires. La copie utilise l'API native de backup SQLite,
+cohérente avec les commits WAL ; elle ne relit pas une simple copie de
+fichier ouvert. Une voie de lecture dédiée conserve le verrou de
+maintenance serveur pendant le snapshot et laisse les opérations
+ordinaires admises ; l'arrêt attend le backup.
+
+La rétention par défaut garde 7 jours, 4 semaines et 6 mois calendaires
+(`ARRPILOT_LIVE_BACKUP_KEEP_DAILY` 1–30,
+`ARRPILOT_LIVE_BACKUP_KEEP_WEEKLY` 1–12,
+`ARRPILOT_LIVE_BACKUP_KEEP_MONTHLY` 1–12). Elle ne s'applique qu'aux
+archives vérifiées créées par ce journal, dont l'identité et l'empreinte
+de métadonnées n'ont pas changé ; la dernière vérifiée est protégée.
+Une archive manuelle, inconnue, modifiée ou occupée n'est jamais
+supprimée. Le répertoire est borné et un manque de capacité provoque
+un échec explicite, pas la suppression d'archives étrangères.
+
+L'administration Web MFA et `get_backup_status` (scope distinct
+`supervision:read`) affichent la date de dernière vérification
+réussie, la preuve actuelle de présence/identité, l'échec ou le retard
+de plus de 48 heures. Ces valeurs n'exposent ni chemins, ni noms
+d'archives, ni clé ni contenu ; la présence d'un fichier seule
+n'est pas une preuve de réussite. Prometheus local peut exploiter
+`arrpilot_backup_last_success_timestamp_seconds`,
+`arrpilot_backup_archive_verified` et `arrpilot_backup_overdue`.
+Une archive modifiée après vérification est signalée comme telle. Au
+redémarrage, la dernière archive est authentifiée avec les clés courantes ;
+un échec reste signalé jusqu’à une nouvelle vérification réussie.
+Ne pas confondre dernier succès historique et preuve actuelle.
+Recette de restauration hors ligne toujours obligatoire avant production ;
+aucune restauration automatique ou MCP. Ne pas monter ces volumes
+sur la recette Arr personnelle sans décision explicite de l'opérateur.
+
+### Versions observées et mises à jour Arr
+
+Le collecteur indépendant conserve la version effectivement reçue du
+`GET /api/v3/system/status` (produit attendu, version numérique bornée,
+branche configurée parmi les valeurs connues). La version du dernier
+test d'activation reste distincte. Un écart rend l'activation
+incompatible pour ses opérations ; aucune reconfiguration ni mise à jour
+automatique. La version réellement observée devient ancienne si le
+dernier contrôle de santé n'est plus celui associé à cette observation
+ou si elle dépasse deux minutes. Le collecteur de santé observe le statut
+à sa cadence existante et conserve la dernière preuve de chaque heure
+UTC, au plus 366 jours. Les changements entre deux observations horaires
+ne sont pas reconstruits. L'historique consultable montre les 30 derniers
+changements retenus, avec troncature explicite.
+
+`get_service_versions`, `get_available_updates` et
+`get_version_compatibility` consultent l'état déjà conservé pour une
+instance actuellement autorisée, comme la section « Versions et mises à
+jour » du Web. Ils ne contactent pas Arr. La référence de lecture
+épinglée est Sonarr 4.0.20.3014 / Radarr 7.0.3.10918 ; une correspondance
+n'est pas une garantie de toutes les fonctionnalités. Les autres versions
+restent non testées par cette matrice. Une version différente de celle
+approuvée à l'activation est explicitement signalée ; aucune capacité
+non établie n'est utilisée.
+
+Les mises à jour sont **désactivées par défaut**. L'opérateur peut activer
+`ARRPILOT_VERSION_UPDATES=1` avec le collecteur privé actif et épinglé
+`ARRPILOT_HEALTH_MONITOR=1` : c'est un GET natif borné `/api/v3/update`
+sur une version de référence exacte déjà approuvée. Ce point Arr peut
+interroger son fournisseur de versions ; ArrPilot n'effectue pas de
+requête Internet directe. Un seul contrôle réellement tenté au plus par
+24 heures pour cette activation est conservé, y compris un échec.
+Un résultat vide, refusé, mal formé, d'une autre branche, obsolète ou
+contradictoire est inconnu, jamais « à jour ». Une candidate doit être
+uniquement celle déclarée dernière, installable et strictement supérieure
+à la version observée, sur la branche configurée exacte ; une bêta ne
+sera pas proposée à une branche stable. Les dates de contrôle et
+d'observation sont distinctes, et les candidats périmés sont masqués.
+Les liens fixes vers les pages officielles de releases Sonarr/Radarr ne
+proviennent pas de la réponse native ; la présence de notes pour une
+candidate particulière n'est pas affirmée. Aucun URL de téléchargement,
+fichier, hash, notes brutes, identifiant de compte ou chemin n'est
+persisté ou transmis ; aucune commande de mise à jour, redémarrage ou
+installation n'est exposée.
+
+Le contrat de l'update GET est contrôlé à partir des sources épinglées
+officielles [Sonarr UpdateController](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Update/UpdateController.cs)
+et [Radarr UpdateController](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Update/UpdateController.cs)
+(déclarations latest/installable/installed) ; la branche configurée
+provient de leur SystemController au même tag. La compatibilité native
+isolée observe le statut réel ; les réponses de mise à jour sont
+testées sur fixtures sans accès au fournisseur amont. L'absence de
+preuve reste affichée comme telle.
+
+### Centre interne de notifications et résumés à la demande
+
+Les transitions réellement observées des alertes de santé et les nouvelles
+versions signalées alimentent des événements normalisés et durables ; une
+alerte répétée ne recrée pas d'événement. Les notifications de sauvegarde
+globale distinguent échec, retard et preuve absente/modifiée, et ne déclarent
+un rétablissement que lorsque la preuve appropriée revient. Une absence de
+preuve ne constitue pas un rétablissement. Les événements sont bornés et
+retirés après 366 jours ; la saturation ne déclenche ni envoi ni donnée
+inventée. Aucun contenu de conversation, chemin, URL, clé, email ni message brut n'est conservé dans les événements normalisés de santé et de versions. Les détails calendrier privés suivent les règles décrites ci-dessous.
+
+Le Web privé affiche les notifications de la source, leur compteur non lu,
+les résumés du jour et de la semaine (calendrier du fuseau de l'installation,
+semaine débutant lundi). Le marquage lu et les modes personnels distincts
+santé/versions (individuel, résumé quotidien, hebdomadaire, aucun) utilisent
+la session MFA actuelle, le compte exact et son droit courant sur la
+source. Les valeurs sont persistées ; l'opération ne modifie aucun service
+Arr. Par défaut, les administrateurs voient les événements, les autres
+rôles ne les voient qu'après activation de leur préférence ; retirer un
+droit ou remplacer une activation rend immédiatement ses anciens
+événements non consultables.
+
+Le MCP de lecture autorisée par source fournit `get_notifications` (les
+30 premiers événements de la période demandée et compteur), `get_daily_digest`,
+`get_weekly_digest` et `get_notification_preferences`. Les résultats
+proviennent uniquement des observations conservées, les résumés sont à la
+demande et bornés à 100 événements, et aucun envoi ni changement de
+préférence n'est autorisé par le simple scope de lecture. La supervision
+administrateur MFA globale peut lire les événements système via
+`get_supervision_notifications` avec le scope global séparé. Aucun
+identifiant de compte ni événement d'une source non autorisée n'est
+diffusé.
+
+### Première alerte du centre sécurité
+
+Le garde des tentatives de connexion signale uniquement le franchissement
+réel du seuil de vérifications refusées du mot de passe ou du second
+facteur (cinq par défaut, pas les réservations concurrentes ni les
+requêtes ensuite bloquées). Les preuves sont dédupliquées par facteur et
+quart d'heure UTC, avec volume et rétention bornés. Aucun compte, email,
+IP, code, secret ou cause brute ne quitte le limiteur. Un échec de
+l'enregistrement de télémétrie ne transforme jamais le refus générique
+en succès. Les alertes apparaissent uniquement dans la supervision
+administrateur MFA Web/MCP globale, sans filtre utilisateur par source ;
+elles sont conservées dans une table interne séparée et ne peuvent pas
+être transmises par une ancienne route SMTP/webhook. Elles signalent
+une limitation observée, pas l'identité ni la malveillance d'un acteur.
+Les confirmations MFA réussies et les activations/retraits de droits Arr
+produisent une preuve personnelle dans la même transaction que le changement.
+Le propriétaire (session locale MFA encore valide) voit les 30 derniers
+événements conservés sur 30 jours dans « Sécurité de mon compte », en français
+ou anglais. Ni un autre utilisateur ni la supervision administrative globale
+ne peut les consulter ; il ne s'agit pas de données exportables par une
+route SMTP/webhook ou par consentement de lecture MCP. Aucun identifiant Arr,
+email, IP, secret ou empreinte de jeton n'est projeté. 256 événements au plus
+par compte et 20 000 en tout, rétention 366 jours, sans retour sur l'historique
+antérieur à la migration. Les refus et répétitions ne produisent pas de faux
+événements. La modification/réinitialisation de mot de passe n'est pas encore
+proposée par ce runtime ; le client OAuth local n'émet pas de refresh token.
+Les notifications correspondantes, les révocations massives et les autres
+incidents explicites restent à compléter avec leur preuve effective.
+
+### Notifications calendrier à partir d'observations natives
+
+Le collecteur indépendant `ARRPILOT_CALENDAR_MONITOR=1` est **désactivé
+par défaut**. Il exige le mode privé avec sources actives, la politique
+d'admission IP/TLS existante, un administrateur MFA encore autorisé et la
+version réellement observée correspondant à la référence native épinglée.
+Il ne s'active pas par une consultation de calendrier ou une connexion
+MCP. Aucun appel de mutation ou de recherche de release n'est réalisé.
+
+Toutes les cinq minutes, par source épinglée (16 sources maximum, quatre
+collectes parallèles), deux requêtes GET bornées observent une fenêtre
+proche (J-7 à J+23 UTC) et une fenêtre lointaine rotative de 29 jours
+maximum. Les douze créneaux lointains couvrent le reste de l'horizon initial
+365 jours si toutes les lectures réussissent. Une réservation SQLite
+durable par source/activation/créneau empêche le rejeu après redémarrage.
+Le Web/MCP distinguent la dernière fenêtre proche et la dernière page
+lointaine réellement observées, anciennes, partielles ou indisponibles ;
+elles ne représentent pas une preuve de couverture exhaustive. Les dates
+sont UTC pour les épisodes et calendaires (sans conversion locale) pour
+les sorties Radarr.
+
+Les champs sont contrôlés dans les versions officielles épinglées
+[Sonarr CalendarController](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Calendar/CalendarController.cs),
+[EpisodeResource](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Episodes/EpisodeResource.cs),
+[Radarr CalendarController](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Calendar/CalendarController.cs)
+et [MovieResource](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Movies/MovieResource.cs).
+La projection exige une identité locale exacte, refuse un doublon ambigu,
+conserve distinctement les dates cinéma/numérique/physique et l'heure
+d'antenne, et ne considère un fichier présent que si le booléen natif et
+l'identifiant de fichier concordent. La première observation établit un
+état de référence silencieux. Un nouvel événement signifie un changement
+de date déclarée entre deux observations, une nouvelle date numérique
+déclarée, un fichier réellement signalé présent après absence explicite,
+ou une finale nouvellement déclarée par Sonarr. Une réapparition sans
+preuve ne constitue pas un changement ; une absence de ligne, un résultat
+malformé ou un jour passé ne signifie ni suppression, ni diffusion,
+ni disponibilité commerciale. Aucune saison complète ou nouvelle saison
+n'est déduite d'une fenêtre partielle. Les fichiers d'anciens contenus
+hors fenêtres, la preuve de diffusion réelle, les nouvelles saisons,
+la saison complète et l'expiration de règles restent des travaux distincts.
+
+L'historique interne conserve le libellé et les identifiants natifs
+strictement nécessaires, liés à la source et à son activation exacte,
+avec rétention de 366 jours. La maintenance SQLite s’exécute au démarrage
+et chaque minute même lorsque les collecteurs et la diffusion sont
+désactivés ; elle ne sollicite aucune instance Arr, ne crée aucune
+notification et ne réalise aucune écriture si rien n’est expiré. Les
+curseurs des anciennes activations sont retirés sans effacer l’historique
+récemment observé ; le curseur actif reste protégé contre le rejeu.
+Le filtre de droit est vérifié à la
+consultation et au marquage : une révocation ou une nouvelle activation
+ne divulgue pas l'historique de l'ancienne. `get_notifications` inclut les
+événements calendrier et `get_calendar_changes` présente les changements
+de dates observés (30 premiers dans la période, selon la préférence
+interne). Les préférences par code et canal sont consultables via MCP ;
+leur modification nécessite la session MFA Web et le droit actuel.
+Les modes santé/versions existants ne sont pas modifiés. Le mode
+calendrier du centre est configurable ; un événement peut hériter de
+ce mode ou le surcharger. **SMTP et webhook sont toujours désactivés
+par défaut pour chaque code**, même si une ancienne route est déjà
+approuvée. Le choix explicite d'un mode ne diffuse pas d'historique
+antérieur. La route et le droit sont revérifiés avant départ ; le wire
+payload ne contient que le code et l'horodatage normalisés, sans titre,
+identifiant média, date ou source. La restauration suspend les préférences
+externes et les réservations de collecte interrompues.
+
+Les tests SQLite et TLS locaux et les fixtures vérifient ces transitions,
+les migrations préservant les anciennes notifications et leurs liens
+de livraison, la déduplication et la révocation. Le harnais natif isolé
+prévoit deux GET calendrier bornés pour chacun des deux services et
+vérifie l'absence de nouvelle commande POST et de notification au premier
+passage ; son exécution CI native reste à confirmer.
+
+### Diffusion externe optionnelle : SMTP et webhook, digests planifiés
+
+La diffusion externe est **désactivée par défaut**. Elle ne s'active ni
+par la connexion MCP, ni par une préférence de notification, ni par le
+simple démarrage du conteneur. L'opérateur local peut sélectionner le mode
+privé avec sources actives et politique d'admission, ajouter
+`ARRPILOT_NOTIFICATION_DELIVERY=1` et définir
+`ARRPILOT_NOTIFICATION_DELIVERY_FILE` sur un fichier JSON monté en lecture
+seule, chemin absolu, fichier régulier privé (0600 ou 0400), sans lien
+symbolique ou lien physique multiple. Le mode privé exige la clé
+d'installation privée habituelle. Le fichier est limité à 64 Kio et 16
+routes ; JSON inconnu ou invalide suspend la diffusion. Voici une pure
+illustration (identifiants, IP, adresse et domaine fictifs à remplacer par
+les valeurs approuvées de l'installation ; pas de secret dans l'exemple) :
+
+```json
+{
+  "version": 1,
+  "routes": [
+    {
+      "id": "bbb00000-1000-4000-8000-000000000001",
+      "actorId": "fixture-account",
+      "source": null,
+      "channel": "smtp",
+      "mode": "daily",
+      "timeZone": "Europe/Paris",
+      "hour": 9,
+      "host": "smtp.example.invalid",
+      "address": "10.10.10.10",
+      "port": 465,
+      "from": "arrpilot@example.invalid",
+      "to": "admin@example.invalid"
+    }
+  ]
+}
+```
+
+`source` est l'identifiant local exact d'une source Arr (ou `null` pour
+les événements système, uniquement administrateur). Une route SMTP vise
+l'identité e-mail normalisée du compte destinataire. Une route webhook
+utilise `channel: "webhook"`, `path: "/events"`, `credentialEnvelope`,
+sans champs `from`/`to`. L'adresse IP épinglée et le nom TLS sont tous
+deux obligatoires. Le connecteur ne résout pas le DNS, ne suit pas les
+redirections, n'accepte pas les adresses de métadonnées, link-local,
+loopback ou réseaux réservés. Une IP privée RFC1918/ULA explicitement
+choisie est permise ; la politique Arr n'autorise jamais implicitement
+une destination de notification.
+
+Pour SMTP avec authentification, ou pour tout webhook, générer
+`credentialEnvelope` au terminal privé de l'installation avec :
+
+```sh
+node apps/server/dist/local-admin.js notification-seal
+```
+
+Indiquer l'UUID de la route et le compte destinataire, puis le canal. Le
+terminal sans écho saisit soit identifiant/mot de passe SMTP, soit clé
+HMAC aléatoire de 32 octets encodée en 64 caractères hexadécimaux. Seul
+le ciphertext lié exactement à ce compte, cette route et ce canal sort
+du terminal. Pas de secret en argument, dans le JSON en clair, dans la
+base ou dans les journaux. SMTP prend en charge TLS implicite, AUTH PLAIN
+sur TLS si une enveloppe est fournie ; pas de SMTP sans TLS ni de STARTTLS
+dans cette implémentation.
+
+Dans la supervision Web privée, l'administrateur MFA courant examine
+le compte, la source, la destination, le mode et l'empreinte exacte de
+la configuration, coche l'accord et approuve la route. La modification
+du fichier, du destinataire, de la préférence ou de l'activation Arr
+impose une nouvelle vérification ; on peut désactiver la route sans
+supprimer l'historique. Une route ne remplace pas un droit de lecture.
+Les modes `individual`, `daily`, `weekly` de la source doivent correspondre
+à la préférence de la catégorie d'événement ; le mode `none` ne diffuse
+rien. Les routes système ont leur mode propre. Une approbation ne
+rediffuse pas les événements antérieurs. Aucun agent MCP ne peut établir
+ou approuver cette route par un simple scope de lecture.
+
+Le travailleur local vérifie chaque minute le dernier jour terminé ou la
+dernière semaine terminée (lundi à l'heure locale choisie), avec gestion
+des passages heure d'été/hiver, sans rattrapage de tous les anciens
+digests. Une route/empreinte/période ou événement individuel ne crée
+qu'une livraison durable ; maximum 100 événements par digest, 4
+tentatives par cycle, 3 tentatives au plus par livraison et délai maximum
+de 7 jours. Le JSON webhook minimal est signé HMAC-SHA256 sur ses octets
+exacts via `X-ArrPilot-Signature: sha256=<hex>`, avec
+`Idempotency-Key` égal à l'UUID de livraison. Les identifiants compte et
+source, chemins privés, réponses brutes et données médias ne sortent pas.
+Un SMTP 250 après DATA ou HTTP 2xx indique l'acceptation par le transport,
+pas la réception finale. Une réponse ambiguë, une interruption après
+admission ou un arrêt durant l'envoi ne permet pas de rejouer
+automatiquement. Les refus certains peuvent être retentés de façon
+bornée. La restauration d'une sauvegarde désactive les routes et met
+en quarantaine toutes les livraisons non terminées ; aucune diffusion
+automatique au redémarrage d'une copie restaurée.
+
+Une route déjà approuvée propose séparément une case de confirmation et
+un bouton « Mettre le test en file ». L'envoi n'est pas automatique à
+l'approbation. Le test unique est un message synthétique explicite
+`delivery-test` (objet SMTP « ArrPilot delivery test »), sans incident ni
+donnée Arr, et ne crée pas de faux événement interne. Son reçu est conservé
+dans la file, visible dans la revue de la route ; un test par dix minutes
+au maximum et expiration après dix minutes ; aucun nouvel essai
+automatique sur un échec. La réception éventuelle reste distincte de
+l'acceptation du transport. Si le fichier de destinations est invalide,
+la diffusion optionnelle reste suspendue, y compris au démarrage, sans
+bloquer le centre interne ; la configuration sera relue au prochain cycle.
+
+Les tests utilisent une base SQLite isolée et des services TLS SMTP/HTTPS
+de boucle locale avec certificat temporaire, pour vérifier l'enveloppe,
+la signature, la réponse d'acceptation, la perte de connexion, la
+révocation et l'absence de redirection. Aucun message réel ni webhook
+externe n'est envoyé. Le harnais `tests/docker/mailpit-notification-smoke.sh`
+ajoute dans les jobs Docker AMD64/ARM64 une vérification concrète avec
+[Mailpit v1.35.1, image officielle épinglée](https://github.com/axllent/mailpit/pkgs/container/mailpit),
+[configuration TLS implicite et destinataire limité](https://mailpit.axllent.org/docs/configuration/runtime-options/)
+et [API de lecture du seul courrier capturé](https://mailpit.axllent.org/docs/api-v1/).
+Il crée un réseau Docker interne neuf, sans port publié, sans relay ni
+forwarder, et un certificat éphémère. Le conteneur runtime n'obtient que
+le certificat public ; le test vérifie l'identité TLS, l'authentification,
+le refus d'un destinataire fictif non autorisé, l'annulation avant envoi,
+et exactement un message synthétique capturé au destinataire fictif
+autorisé, sans secret. La preuve réelle de ce harnais Docker reste à
+exécuter en CI ; la validation locale porte uniquement sur les fixtures
+TLS/SQLite et la syntaxe du harnais.
+
+### Collections connues de Radarr : lecture locale et sélection
+
+Sur une source Radarr active et compatible (version épinglée 7.0.3.10918),
+le Web peut demander la liste des collections connues puis choisir une
+collection par son identifiant **TMDB de collection**, distinct de
+l'identifiant natif et des identifiants TMDB de ses films. Le MCP local
+propose `read_local_radarr_collections` avec `library:read` et consentement
+courant sur la source exacte, en mode `known` ou `tmdb`. Le serveur relit
+le statut de la version et effectue un GET TLS borné sur `collection` ou
+`collection?tmdbId=…`. Aucun droit de recherche ou d'écriture n'est
+nécessaire. Ce parcours n'est pas activé dans le proxy de recette.
+
+La réponse distingue la collection connue, l'identité non rapportée,
+l'observation indisponible et la version incompatible. Les limites
+sont explicites : 1 Mio, 100 collections, 200 films par collection et
+2 000 films observés au total ; un dépassement ou des identités
+contradictoires ne deviennent pas un catalogue vide.
+
+Le statut d'inscription, l'exclusion, l'état de sortie, la surveillance
+et la recherche après ajout sont ceux rapportés par Radarr. L'inscription
+n'est pas une preuve de fichier, et la liste connue ne démontre ni
+l'exhaustivité externe ni l'absence globale d'une collection. Les chemins,
+images, URL, profils et données natives non nécessaires ne sont pas
+exposés. Le Web permet de transférer l'identité d'un film non inscrit,
+non exclu, vers le formulaire de préparation d'ajout existant : aucune
+requête d'ajout ou de recherche n'est lancée implicitement.
+
+Ce lot ne crée pas de collection inconnue, ne rafraîchit pas de métadonnées,
+ne modifie pas la surveillance d'une collection et ne lance pas un lot
+de films. Ces opérations exigent des qualifications et confirmations
+distinctes. La recette binaire utilise exclusivement une bibliothèque
+SQLite fictive dans l'espace réseau loopback, avec un film inscrit et
+une métadonnée future non inscrite.
+
+### Ajout groupé explicite de films Radarr
+
+Un lot porte sur 2 à 50 identités (source active précise et TMDB exact)
+avec profil, dossier, tags, disponibilité et mode d'ajout explicitement
+choisis par film. La reprise d'une même identité sur une autre source
+doit être explicite. Le transport JSON du plan est borné à 12 ko.
+Dans le Web, après une prévisualisation individuelle, le bouton d'ajout
+à la sélection groupée conserve les réglages choisis sans aucune écriture.
+Le MCP local propose `review_movie_addition_batch`, `add_movies`
+et `get_movie_addition_batch_receipts`, uniquement sous la combinaison
+`library:read media:search media:add` et consentement courant pour
+chaque source. Le proxy de recette ne propose pas ces opérations.
+
+La revue relit les droits, la version et les preuves de chaque film :
+prêt, inscription existante rapportée, refus ou fin non tentée.
+Seuls les films prêts peuvent être ajoutés après confirmation distincte
+du lot exact (référence aléatoire et empreinte du plan ordonné).
+Les preuves d'enfant sont conservées séparément des confirmations
+individuelles ; une identité d'enfant ne permet jamais d'exécuter
+`add_movie` sans revue individuelle. Modifier la sélection impose une
+nouvelle revue. L'annulation Web invalide la revue côté serveur.
+
+Chaque enfant utilise le journal SQLite durable d'ajout de film,
+son identité de désambiguïsation dérivée du lot, et une nouvelle
+vérification de la liaison active, des droits, des doublons et des
+réglages avant émission. Les résultats restent indépendants, sans
+transaction inter-instance. Une incertitude sur une émission arrête
+le reste du lot. Les délais bornés peuvent aussi laisser des entrées
+non tentées ; aucun lot n'est automatiquement repris ou réémis.
+
+La revue du lot est éphémère. Le Web fournit une référence de
+récupération contenant le plan explicite et l'identité du lot ;
+le MCP doit retenir ces deux éléments avant confirmation.
+En cas de réponse perdue ou de redémarrage, la relecture retrouve
+uniquement les reçus durables visibles de chaque enfant, sans
+écriture ni reprise automatique. Un reçu invisible ne prouve ni
+absence ni échec. La réconciliation positive d'un enfant inconnu
+utilise le parcours individuel existant, sans réémission.
+
+### Qualification du changement exact de surveillance Radarr
+
+Pour Radarr 7.0.3.10918, la nouvelle capacité interne de qualification
+utilise exclusivement `PUT /api/v3/movie/editor` avec un seul identifiant
+natif, le drapeau `monitored` et `moveFiles: false`. Elle ne soumet ni
+profil, ni chemin, ni tags, ni commande de recherche. Une réponse 200 du
+serveur ne remplace jamais la relecture exacte du film par son TMDB et son
+identifiant natif : la preuve compare le drapeau et l'empreinte des
+réglages (profil, disponibilité, chemins, tags), sans exposer les chemins.
+La [qualification native isolée](https://github.com/valcriss/ArrPilot/actions/runs/51457937982/job/159015624160)
+confirme les deux sens de modification et l'absence de changement sur
+l'autre film du jeu de données. Le grant par source active, indépendant
+de l'ajout, est lié à une session MFA, une activation et une époque.
+
+Dans le Web, autoriser séparément la surveillance des films Radarr,
+inspecter le couple identifiant natif/TMDB et choisir le drapeau cible.
+Vérifier l'avant/après puis confirmer la revue à usage unique (deux
+minutes). Aucun changement ne part si le drapeau demandé est déjà actif.
+Activer la surveillance peut déclencher une acquisition automatique
+ultérieure par Radarr ; ArrPilot ne demande aucune recherche immédiate.
+
+Le MCP local utilise exclusivement **`library:read movie:monitor`**,
+avec consentement Web MFA, choix de sources Radarr et case dédiée.
+Ce consentement ne donne ni recherche de métadonnées ni ajout de film,
+ni surveillance Sonarr, ni téléchargement. Outils :
+
+- `inspect_movie_monitoring` : lecture exacte `source`, `nativeMovieId` et `tmdbId` ;
+- `review_movie_monitoring` : mêmes identifiants et `monitored` cible, sans écriture ;
+- `set_movie_monitoring` : `source`, `proof` inchangée et `confirmedByUser: true` seulement après confirmation explicite ;
+- `get_movie_monitoring_receipt` : relecture du reçu par `source` et `operationId`, sans appel natif ;
+- `reconcile_movie_monitoring_receipt` : observation indépendante du reçu rapporté ou incertain, sans réémission.
+
+Le journal SQLite réserve puis admet une seule tentative après relecture
+fraîche. Un 200 est rapporté, pas observé : une nouvelle lecture exacte
+concordante peut confirmer l'état, pas la causalité du changement ou la
+présence physique du fichier. Une issue incertaine bloque une action
+conflictuelle ; ne pas rejouer le PUT. La révocation du grant, le changement
+de révision ou d'époque invalident le consentement MCP. La lecture et
+réconciliation propriétaire Web restent possibles si la session et la
+source en lecture l'autorisent.
+
+Le suivi natif d'une collection n'est pas une règle « futurs films
+uniquement ». Le contrôleur Radarr épinglé
+[CollectionController](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Collections/CollectionController.cs)
+programme un rafraîchissement lors de la mise à jour groupée ; le
+[RefreshCollectionService](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/NzbDrone.Core/Movies/RefreshCollectionService.cs)
+inscrit aussi les films connus éligibles encore absents, hors exclusions,
+et peut demander leur recherche selon `SearchOnAdd`. Cette fonction
+native ne sera pas substituée à une demande de suivi futur uniquement.
+La sélection explicite des membres connus reste un ajout groupé distinct ;
+une éventuelle autorisation plus large doit en montrer tous les effets.
+
+### Historique réel et annulation de la surveillance d’un film
+
+La source Radarr active en lecture permet au propriétaire de consulter ses
+propres intentions effectivement enregistrées, avec les états avant/après,
+le canal, la date et les transitions du journal, sans appel natif ni accès
+aux chemins. Les opérations d’autres comptes ne sont jamais affichées.
+Dans le Web, ouvrir le panneau de surveillance d'un film puis **Lire
+l’historique de surveillance des films**. Une action observée peut proposer
+une revue d'annulation, mais seule la nouvelle revue confirme l'éligibilité.
+
+La fenêtre est de 30 jours à partir de la création de l'intention originale ;
+une nouvelle décision locale sur la même identité (même d’un autre compte
+ou refusée avant émission), une autorisation révoquée/réactivée, une révision
+changée ou une observation native discordante bloquent l'inverse. ArrPilot
+compare à nouveau le drapeau et l'empreinte des réglages, vérifie le journal
+à la réservation puis à l'admission. La confirmation explicite crée une
+nouvelle intention liée au reçu original, jamais un effacement d'historique.
+Une annulation ne peut annuler un téléchargement déjà initié ni prouver
+qu'un changement natif antérieur est imputable à ArrPilot.
+
+MCP : avec le consentement exact `library:read movie:monitor`, appeler
+`get_movie_monitoring_history` avec `source`, `limit` (1–50) et `before:null`
+pour la première page ; reprendre le curseur `next` tel quel.
+`prepare_movie_monitoring_undo` prend `source` et le `operationId` du reçu
+original observé. Présenter cette revue d'inverse et obtenir la confirmation
+distincte, puis `set_movie_monitoring` avec la **nouvelle** preuve et
+`confirmedByUser: true`. Lire les reçus et, si nécessaire, les réconcilier
+sans jamais rejouer une écriture ambiguë. La révocation du scope bloque le
+MCP ; l'historique Web propriétaire reste accessible si l'accès en lecture
+et la session restent valides.
+
+### Historique réel et annulation de la surveillance des épisodes Sonarr
+
+Dans la source Sonarr active, le propriétaire peut lire son historique
+d'actions réelles, avec identités, positions sélectionnées, identifiants
+des positions réellement modifiées, canal, date, événements et lien
+éventuel à une intention originale. La lecture ne contacte pas Sonarr.
+L'annulation est une **nouvelle action inverse** : seuls les épisodes
+effectivement changés dans le reçu original sont proposés, même si
+d'autres positions avaient été sélectionnées. Le changement de la
+série, d'une saison, des fichiers déclarés ou d'un autre épisode dans
+l'observation complète peut rendre l'inverse non vérifiable.
+
+La fenêtre de 30 jours, le droit distinct, l'activation, la révision,
+l'époque et l'absence de décision plus récente sur la série sont
+revérifiés. Aucun changement de série global, de saison, de politique
+future, ni recherche ou annulation de téléchargement n'est demandé.
+
+Pour MCP, sous `library:read series:monitor` uniquement :
+`get_episode_monitoring_history` reçoit `source`, `limit` (1–50),
+`before:null` au départ, puis le curseur `next` tel quel.
+`prepare_episode_monitoring_undo` reçoit `source` et le
+`operationId` d'un reçu observé. Montrer la revue de l'inverse,
+obtenir une nouvelle confirmation, puis appeler
+`undo_episode_monitoring` avec `source`, la nouvelle preuve et
+`confirmedByUser: true`. Une preuve d'inverse ne peut pas être
+utilisée par `set_episode_monitoring`. Après réponse perdue, relire
+le reçu et réconcilier sans réémettre.
+
+### Surveillance groupée de films Radarr
+
+Depuis le panneau de surveillance d'un film existant, lire les deux
+identifiants (natif et TMDB), choisir le drapeau souhaité puis **Ajouter à la
+sélection groupée de surveillance**. Jusqu'à 100 films, éventuellement
+issus de plusieurs sources Radarr autorisées. Le lot ne permet ni ajout de
+film ni suivi de collection et refuse les doublons d'identité sur une
+même source. La revue relit les droits et chaque état ; elle récapitule
+les changements avant/après, les éléments déjà configurés et les exclusions.
+Une confirmation unique porte sur le plan ordonné exact. Une sélection
+modifiée ou expirée impose une nouvelle revue.
+
+Chaque film prêt possède une intention durable distincte ; une réponse
+rapportée mais non vérifiée ou inconnue arrête les suivantes. Les refus
+avant émission et les films déjà configurés sont indépendants. Aucun
+déplacement, suppression, recherche explicite ou téléchargement vérifié.
+Activer la surveillance peut permettre une acquisition automatique
+ultérieure par Radarr. Un délai borné peut laisser une fin de lot non
+tentée. Le lot parent est éphémère, mais ses reçus restent lisibles après
+redémarrage via la référence de récupération (plan + batchRef) ; une
+absence de reçu visible n'établit ni échec ni absence d'action. Ne jamais
+réémettre un lot ambigu. Réconcilier individuellement les reçus incertains.
+
+Le MCP utilise le consentement exact `library:read movie:monitor` et
+expose `review_movie_monitoring_batch` (plan `items` : source,
+nativeMovieId, tmdbId, monitored), `set_movie_monitoring_batch` (batchRef,
+planDigest et `confirmedByUser: true` après validation),
+`get_movie_monitoring_batch_receipts` (batchRef et plan original),
+`cancel_movie_monitoring_batch_review` (batchRef et planDigest d'une
+revue non confirmée). Les preuves enfants ne sont pas exécutables par
+la commande singleton ; chaque autorisation de source est revérifiée.
+
+### Surveillance groupée d'épisodes Sonarr / Sonarr episode monitoring batch
+
+Depuis le panneau **Modifier la surveillance des épisodes Sonarr**, lire une
+série existante, choisir le mode additif ou retrait et les positions exactes,
+puis **Ajouter les épisodes à la sélection groupée**. Une seule entrée par
+série/identité native et TVDB dans chaque source ; jusqu'à 100 épisodes au
+total, sur plusieurs séries et sources autorisées. Les épisodes S00 exigent
+l'autorisation explicite. Le récapitulatif compte les épisodes par source et
+montre les drapeaux configurés avant/après, les fichiers déclarés, les séries
+non surveillées globalement (suivi effectif inactif), et les exclusions. La
+revue n'effectue aucune écriture. Une seule confirmation couvre le plan
+ordonné exact, non modifié, avant son expiration.
+
+Each selected series has its own durable exact episode operation. An
+already-configured series is rechecked; a denied series is independent.
+Reported-but-unobserved or unknown outcomes stop the rest of the batch;
+a bounded deadline may leave later items unattempted. No series activation,
+season or future-policy changes, explicit search or download cancellation.
+Configured monitoring can permit a later automatic acquisition. Only changed
+positions are written (not every selected episode). The ephemeral group
+cannot be retried after restart. Keep the original plan and `batchRef` for
+receipt recovery. Not visible establishes neither absence nor failure.
+Reconcile each ambiguous receipt by independent observation without a retry.
+
+MCP scope: `library:read series:monitor` uniquement / only. Tools:
+
+- `review_episode_monitoring_batch`: `items` entries with `source`, `seriesId`,
+  `tvdbId`, `operation` (`add-only` or `remove-only`), `includeSpecials`, and
+  `positions` (`seasonNumber`, `episodeNumber`).
+- `set_episode_monitoring_batch`: `batchRef`, `planDigest`, and
+  `confirmedByUser: true` after displaying the full review and receiving
+  confirmation.
+- `get_episode_monitoring_batch_receipts`: `batchRef` and unchanged original
+  `plan`; use `reconcile_episode_monitoring_receipt` for an ambiguous child.
+- `cancel_episode_monitoring_batch_review`: `batchRef`, `planDigest` of the
+  unconfirmed review, never an undo of a durable write.
+
+Le droit par source et le consentement courant sont revérifiés. Une preuve
+enfant ne fonctionne pas avec les commandes de surveillance singleton ou
+annulation inverse. Neither film nor whole-series monitoring is included.
+
+### Politique de suivi global et des futures saisons Sonarr / series policy
+
+La politique est indépendante de la surveillance précise des épisodes. Sur
+une source Sonarr active et compatible, ouvrir **Vérifier l’autorisation de
+politique de suivi**, puis confirmer le droit séparé. Ce droit ne modifie
+aucune série. Dans **Politique de suivi de la série**, renseigner l'identifiant
+Sonarr natif et l'identifiant TVDB, lire l'état, choisir une seule modification :
+
+- suivi global actif/inactif (`{kind: "series", monitored: true/false}`) ;
+- suivi des futures saisons (`{kind: "future-seasons", monitorNewItems:
+"all"/"none"}`).
+
+La revue affiche les drapeaux et les nombres d'épisodes configurés et effectifs
+avant/après. Désactiver le suivi global n'efface pas les drapeaux individuels.
+Modifier la politique des futures saisons ne réactive pas la série. Aucun
+drapeau de saison existante, épisode, fichier, profil, dossier ou tag n'est
+changé par l'opération et aucune recherche explicite n'est déclenchée ; la
+surveillance peut permettre à Sonarr de télécharger ultérieurement du contenu.
+
+MCP scope: **`library:read series:policy`** only, never combined with
+`series:monitor`, `movie:monitor`, search, registration or other write scopes.
+The local consent explicitly selects the approved source and its current
+MFA-bound grant. The tool set is all-or-nothing and is not exposed through
+an external proxy:
+
+- `inspect_series_monitoring_policy`: `source`, `seriesId`, `tvdbId`.
+- `review_series_monitoring_policy`: same identity and one exact `change`.
+  Display the before/after flags and observed counts; an already-configured
+  result needs no write.
+- `set_series_monitoring_policy`: unchanged `source` and review `proof`, with
+  `confirmedByUser: true` only after the user explicitly confirms.
+- `get_series_monitoring_policy_receipt` and
+  `reconcile_series_monitoring_policy_receipt`: `source`, `operationId`.
+  A reported or uncertain native result is not a verified change. Reconcile
+  using only read operations; never replay the write. After grant revocation,
+  receipt/history and read-only reconciliation remain available to the owner
+  through Web when the original active source is still verified.
+- `get_series_monitoring_policy_history`: `source`, `limit` (1–50), and `before`
+  (null or the returned page cursor).
+- `prepare_series_monitoring_policy_undo`: `source`, `operationId`; available
+  for an observed original operation within 30 days and exact unchanged
+  surrounding source context. `undo_series_monitoring_policy`: new unchanged
+  `source` and inverse `proof`, with `confirmedByUser: true` after displaying
+  and confirming the inverse. The audit retains both decisions; it does not
+  cancel downloads. A later policy or episode decision can block the inverse.
+
+Pending global/future policy and episode monitoring writes on the same series
+conflict in both directions, independently of the actor. Source revision,
+activation, write epoch, original login and authorization are checked again.
+One reviewed write can issue at most one native request; restart or restore
+must not turn uncertainty into a new submission. Season-level editing is a
+separate future capability.
+
+### Drapeau de suivi d’une saison existante Sonarr / season policy
+
+Ce parcours est distinct de la politique globale/futures saisons et du suivi
+précis des épisodes existants. Sur une source active compatible, vérifier puis
+confirmer **l’autorisation du suivi de saison** ; cela ne change encore aucun
+média. Dans **Drapeau de suivi de saison**, indiquer les identifiants natif
+Sonarr et TVDB, le numéro de saison et lire les drapeaux. Le numéro 0 exige
+une case d'inclusion explicite des spéciaux lors de la revue. Choisir le
+drapeau de saison actif/inactif, vérifier les états configurés/effectifs et
+les nombres d'épisodes existants avant/après, puis confirmer.
+
+Aucun épisode déjà présent dans le catalogue, drapeau global ou politique des
+futures saisons n'est modifié par ce parcours. Le drapeau de saison concerne
+notamment le suivi de ses nouveaux épisodes. Un épisode déjà configuré comme
+suivi peut rester suivi même lorsque le drapeau de sa saison est désactivé ;
+le suivi effectif des épisodes dépend du suivi global. La modification ne
+réactive pas une série désactivée. Le suivi d'un ensemble d'épisodes
+existants relève du parcours séparé de surveillance exacte ou groupée.
+Aucun fichier n'est déplacé ou supprimé, aucune recherche immédiate n'est
+lancée ; Sonarr peut acquérir ultérieurement du contenu selon sa configuration.
+
+MCP scope: **`library:read season:policy`** only, never combined with
+`series:policy`, `series:monitor`, movie monitoring, search or registration.
+The consent is independent, source-specific, and tied to the current
+MFA-bound login, source activation, revision and grant epoch. Local only;
+no external proxy. The eight tools must be available together:
+
+- `inspect_season_monitoring_policy`: `source`, `seriesId`, `tvdbId`,
+  `seasonNumber`.
+- `review_season_monitoring_policy`: `source`, `seriesId`, `tvdbId`, and
+  `change` containing `seasonNumber`, `monitored`, and `includeSpecials`
+  (true exactly for S00). Display before/after; already configured means
+  no write.
+- `set_season_monitoring_policy`: unchanged `source` and review `proof`,
+  with `confirmedByUser: true` only after explicit user confirmation.
+- `get_season_monitoring_policy_receipt` and
+  `reconcile_season_monitoring_policy_receipt`: `source`, `operationId`.
+  A 202 alone does not establish a change; reconcile with independent GET
+  observations, never a repeated write. Web receipt lookup/reconciliation
+  may remain available after grant revocation under the original readable
+  active source.
+- `get_season_monitoring_policy_history`: `source`, `limit` (1–50), `before`
+  (null or cursor).
+- `prepare_season_monitoring_policy_undo`: `source`, `operationId` for a
+  verified change in the initial 30-day window, with context unchanged.
+  `undo_season_monitoring_policy`: exact new `source`, inverse `proof`, and
+  `confirmedByUser: true` after displaying and confirming the inverse.
+  An inverse records a new decision and does not cancel a download.
+
+All three Sonarr monitoring capabilities serialize pending commands affecting
+the same source and native or TVDB series identity across actors. A later
+season, global/future or episode decision can prevent inverse execution even
+if the final flags match. Uncertain native outcomes are never submitted again
+after restart or restoration.
+
+### Modes de surveillance des épisodes existants Sonarr
+
+Dans **Appliquer un mode de surveillance Sonarr**, utiliser les identifiants
+Sonarr/TVDB d'une série enregistrée et une source active avec l'autorisation
+de surveillance précise des épisodes. Choisir un mode et une stratégie.
+Les modes concernent seulement les épisodes connus et bornés, pas la politique
+de futures saisons. Tous, fichiers manquants/présents, futurs (date UTC de
+référence et décision explicite pour les épisodes sans date), pilote,
+saison courante (plus haute saison régulière avec une diffusion datée avant
+ou à la référence), dernière saison connue, N saisons récentes, positions
+personnalisées, aucune. Les S00 restent intacts sauf inclusion explicite.
+L'ajout conserve la surveillance existante, le remplacement cible exactement
+les épisodes choisis en retirant d'abord les autres drapeaux éligibles.
+Une série désactivée ne peut pas être activée par ce parcours ; les retraits
+restent possibles. Les changements configurés/effectifs et le nombre total de
+changements sont vérifiés avant confirmation. Au-delà de 100 changements ou
+données non vérifiables, aucune revue exécutable n'est créée.
+
+Le périmètre est celui des épisodes existants. Un remplacement peut nécessiter
+deux commandes natives **non atomiques**. Il n'y a pas de recherche demandée,
+de modification de drapeau global/saison/politique future, ni de suppression
+de fichier ou interruption de téléchargement. Sonarr peut malgré tout
+acquérir ultérieurement un épisode surveillé.
+
+MCP: same independent **`library:read series:monitor`** source-specific consent
+as exact episode monitoring; this mode cannot use a series-policy or
+season-policy grant. No write-capable proxy route. Three additional tools:
+
+- `review_episode_monitoring_mode`: `source`, `seriesId`, `tvdbId`,
+  `strategy` (`additive` or `replacement`), explicit `includeSpecials`,
+  `mode`. For `future` provide `includeUndated`; for `recent-seasons` provide
+  `count` (1–128); for `custom` provide 1–100 unique
+  `{seasonNumber,episodeNumber}` positions. Other modes need only `kind`.
+  Show the full exact changed positions, counts, UTC reference and planned
+  receipt IDs, including the non-atomic nature. No need to confirm an
+  already-configured, blocked or too-large review.
+- `set_episode_monitoring_mode`: unchanged `source`, `reviewId`,
+  `planDigest`, and `confirmedByUser: true`, only after the user explicitly
+  approves those changes. The review is one-use and expires after 120 seconds.
+  The caller must not submit an individual child ID as a confirmation proof.
+  The result distinguishes each step and the final full observation.
+- `cancel_episode_monitoring_mode_review`: unchanged `source`, `reviewId`
+  and `planDigest`, discards only the unconfirmed ephemeral review.
+- Read a child using existing `get_episode_monitoring_receipt` and
+  `reconcile_episode_monitoring_receipt`, with original source and the
+  reviewed `operationId`. An invisible receipt proves neither absence nor
+  failure. If a command is uncertain, reconcile with GET only; never retry a
+  mode or infer permission to execute a stopped second step. After process
+  restart the parent review is gone, while durable child receipts persist.
+
+The journal binds each child to the same decision fence across all three
+Sonarr monitoring ledgers (all actors, native or TVDB identity). Any later
+decision, including a refusal or a change that returned the flags, blocks a
+stale second step. A missing or changed full observation (including airing
+dates), uncertain acknowledgement, expired/revoked access or source change
+stops subsequent commands. This is not a transaction across Sonarr calls.
+Existing per-child history and exact undo remain available under their usual
+conditions; no whole-mode undo is claimed. A new review and explicit
+confirmation may be necessary to restore a partial state.
+
+### Règles persistantes de surveillance (candidat, opt-in)
+
+`ARRPILOT_MONITORING_AUTOMATION=1` installe le moteur de règles distinct des
+recherches planifiées, uniquement avec les sources actives et le fichier
+d’approbation TLS exact. Désactivé par défaut. Le panneau privé de la source
+permet la revue d’un film Radarr ou d’une série Sonarr globale, une date de début,
+une restauration à date/durée après observation ou condition de présence de
+fichiers ou seuil qualité configuré du profil (positions explicites Sonarr, S00 explicite, intervalle 15 à 1440 minutes). Le seuil suit l’ordre natif et les groupes autorisés, pas la résolution, le seuil effectif des améliorations ni le score des formats personnalisés. Le profil exact est lié à la revue ; un profil changé suspend la règle. Une preuve absente ou un fichier partagé reste inconnue. Le MCP expose `manage_persistent_monitoring_rule` sous le droit
+indépendant correspondant ; il faut présenter la revue et obtenir un accord
+explicite pour une exécution différée. Le journal distingue enregistrement,
+départ/restauration observés, résultat inconnu et suspension. Une pause ou
+annulation ne restaure rien. En cas de perte de réponse, consulter le reçu
+natif et refaire une revue si nécessaire, sans réémettre aveuglément. Voir
+[contrat de sécurité](monitoring-automation-candidate.md).
+
+Une règle à venir (ou mise en pause par son propriétaire avant tout contrôle
+du moteur) peut être modifiée par une nouvelle revue. Elle reste inchangée
+jusqu'à confirmation du remplacement atomique ; les deux reçus immuables
+restent liés. Une tentative du moteur, même reportée, bloque la modification.
+Le MCP utilise `replacesRuleId` dans prepare et dans la confirmation de la
+nouvelle preuve et du nouvel identifiant. Afficher l'ancienne et la nouvelle
+planification ; une réponse incertaine exige de relire la liste, jamais de
+réessayer. Aucune restauration ou recherche implicite.
+
+### Synthèse consultative de surveillance
+
+La synthèse active (Web et MCP `get_monitoring_summary`) lit une seule
+source autorisée, avec une observation complète et bornée du catalogue :
+les compteurs portent sur les copies de la source, pas sur des œuvres
+dédupliquées. Les lectures trop volumineuses ou non vérifiables ne sont
+jamais assimilées à zéro copie. Le catalogue Radarr paginé utilise la voie
+de lecture en flux existante, sans repli après rejet.
+
+Pour Sonarr, on peut sélectionner au plus cinq séries avec leurs identifiants
+natifs et TVDB exacts. La lecture parent/épisodes/parent, dans la même
+révision autorisée, refuse les identités ou états contradictoires. Les
+compteurs d'épisodes couvrent uniquement l'échantillon vérifié, indiquent
+les états configurés et effectifs (parent désactivé), les inconnus, la
+couverture et la politique native déclarée pour les futures saisons.
+Ils ne décrivent pas une bibliothèque entière ni une présence physique.
+
+Les recommandations sont consultatives et plafonnées à vingt candidats
+délibérés : film déclaré manquant et non suivi, épisode diffusé déclaré
+manquant et dont la surveillance effective est inactive. Elles requièrent
+le droit de lecture des préférences personnelles (consentement
+`preferences:read` en MCP). Les exclusions ignorées et différées sont
+filtrées ; une préférence manquante, inaccessible ou contradictoire ne
+devient pas un conseil. La politique de futures saisons est une observation,
+pas une recommandation pour des épisodes futurs inexistants. Ne pas
+interpréter un résultat borné ou partiel comme une absence de problème.
+
+Le panneau de règles, et son inventaire MCP soumis à l'autorisation
+correspondante, donnent séparément le nombre exact des règles du propriétaire
+pour cette source : planifiées, suspendues, terminées, annulées. Les
+compteurs sont issus d'une même lecture SQLite, distincts de la page
+courante. Aucune activation, recherche, téléchargement, changement de règle
+ou d'état média ne découle de la synthèse.
 
 ### Webhooks entrants facultatifs (recette locale)
 

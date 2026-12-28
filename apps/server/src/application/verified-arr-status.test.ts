@@ -1,6 +1,9 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, test, vi } from "vitest";
-import { ArrReadBodyLimit } from "../network/local-verified-arr-channel.js";
+import {
+  ArrReadBodyLimit,
+  maxVerifiedArrReadBytes,
+} from "../network/local-verified-arr-channel.js";
 import { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
 import {
   createVerifiedArrFixtureCatalogue,
@@ -8,10 +11,22 @@ import {
   createVerifiedArrFixtureRegistration,
   createVerifiedArrReferences,
   createVerifiedArrStatus,
+  createVerifiedRadarrMovieRegistrationObservation,
+  createVerifiedPrivateRadarrCollectionsReader,
+  createVerifiedSonarrSeriesAdditionEvidenceReader,
+  createVerifiedSonarrSeriesRegistrationObservation,
+  createVerifiedSonarrEpisodeMonitoringEvidenceReader,
+  createVerifiedSonarrEpisodeModeEvidenceReader,
+  createVerifiedArrVersionStatus,
+  createVerifiedArrUpdates,
+  projectSupervisionHealth,
+  projectSupervisionStorage,
   createVerifiedPrivateWebCatalogue,
   createVerifiedRadarrStreamProbe,
   createVerifiedPrivateSonarrCalendarReader,
+  createVerifiedNativeCalendarObservationReader,
   createVerifiedPrivateSonarrEpisodeReader,
+  createVerifiedPrivateHistoryReader,
 } from "./verified-arr-status.js";
 
 const address = "10.8.4.2";
@@ -1109,4 +1124,825 @@ test("scheduler native health and storage projections fail closed without leakin
     projectSchedulerStorage(bytes([{ freeSpace: 101, totalSpace: 100 }])),
   ).toEqual({ state: "blocked" });
   expect(projectSchedulerStorage(bytes([]))).toEqual({ state: "unavailable" });
+});
+
+test("supervision redacts native details and distinguishes warning and critical evidence", () => {
+  const encode = (v: unknown) => Buffer.from(JSON.stringify(v));
+  expect(
+    projectSupervisionHealth(
+      encode([{ type: "warning", message: "private indexer" }]),
+    ),
+  ).toEqual({ state: "warning" });
+  expect(
+    projectSupervisionHealth(
+      encode([{ type: "error", message: "private host" }]),
+    ),
+  ).toEqual({ state: "critical" });
+  expect(projectSupervisionHealth(encode([{ type: "unexpected" }]))).toEqual({
+    state: "unavailable",
+  });
+  expect(
+    projectSupervisionStorage(
+      encode([{ freeSpace: 7, totalSpace: 100, path: "private" }]),
+    ),
+  ).toEqual({ state: "warning" });
+  expect(
+    projectSupervisionStorage(
+      encode([{ freeSpace: 4, totalSpace: 100, path: "private" }]),
+    ),
+  ).toEqual({ state: "critical" });
+  expect(
+    projectSupervisionStorage(
+      encode([{ freeSpace: 101, totalSpace: 100, path: "private" }]),
+    ),
+  ).toEqual({ state: "unavailable" });
+});
+
+test("version status observes configured branch and update GET requires valid secure source consent before a bounded request", async () => {
+  const f = fixture();
+  f.reply.body = Buffer.from(
+    JSON.stringify({
+      appName: "Sonarr",
+      version: "4.0.20.3014",
+      branch: "main",
+      startupPath: "private-fixture",
+    }),
+  );
+  const permission = {
+    signal: new AbortController().signal,
+    canContinue: async () => true,
+  };
+  expect(await createVerifiedArrVersionStatus(f)(input, permission)).toEqual({
+    state: "reachable",
+    version: "4.0.20.3014",
+    branch: "main",
+  });
+  const u = fixture();
+  u.reply.body = Buffer.from(
+    JSON.stringify([
+      {
+        version: "4.0.21.1",
+        branch: "main",
+        latest: true,
+        installed: false,
+        installable: true,
+        url: "https://fixture.invalid/private",
+      },
+    ]),
+  );
+  const updates = createVerifiedArrUpdates(u, "4.0.20.3014", "main");
+  expect(await updates(input)).toEqual({ state: "read-denied" });
+  expect(
+    await updates(input, { ...permission, canContinue: async () => false }),
+  ).toEqual({ state: "read-denied" });
+  expect(u.connect).not.toHaveBeenCalled();
+  expect(await updates(input, permission)).toEqual({
+    state: "available",
+    candidateVersion: "4.0.21.1",
+  });
+  expect(u.exchange).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ method: "GET", path: "/arr/api/v3/update" }),
+    256 * 1024,
+    expect.any(AbortSignal),
+  );
+  expect(u.key.every((byte) => byte === 0)).toBe(true);
+});
+
+test("calendar observation uses one admitted exact GET for each native kind; revoked permission cannot reach the channel", async () => {
+  for (const kind of ["Sonarr", "Radarr"] as const) {
+    const f = fixture(),
+      window = {
+        kind: "near" as const,
+        slot: 1,
+        from: "2026-12-01",
+        to: "2026-12-31",
+      },
+      target = { ...input, kind };
+    f.reply.body = Buffer.from(
+      JSON.stringify(
+        kind === "Sonarr"
+          ? [
+              {
+                id: 22,
+                tvdbId: 999,
+                seriesId: 3,
+                seasonNumber: 1,
+                episodeNumber: 2,
+                series: { id: 3, title: "Fixture" },
+                airDateUtc: "2026-12-10T00:00:00Z",
+                hasFile: true,
+                episodeFileId: 5,
+              },
+            ]
+          : [
+              {
+                id: 22,
+                tmdbId: 999,
+                title: "Fixture",
+                digitalRelease: "2026-12-10",
+                hasFile: true,
+                movieFileId: 5,
+                path: "/dev/fixture",
+              },
+            ],
+      ),
+    );
+    const read = createVerifiedNativeCalendarObservationReader(f),
+      signal = new AbortController().signal;
+    expect(
+      await read(target, { signal, canContinue: async () => false }, window),
+    ).toBeNull();
+    expect(f.connect).not.toHaveBeenCalled();
+    const rows = await read(
+      target,
+      { signal, canContinue: async () => true },
+      window,
+    );
+    expect(rows).toMatchObject([
+      {
+        nativeId: 22,
+        fileState: true,
+        mediaKind: kind === "Sonarr" ? "episode" : "movie",
+      },
+    ]);
+    expect(JSON.stringify(rows)).not.toContain("/dev/fixture");
+    expect(f.exchange).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        method: "GET",
+        path:
+          kind === "Sonarr"
+            ? "/arr/api/v3/calendar?start=2026-12-01T00%3A00%3A00.000Z&end=2026-12-31T23%3A59%3A59.999Z&includeSeries=true&unmonitored=true"
+            : "/arr/api/v3/calendar?start=2026-12-01T00%3A00%3A00.000Z&end=2026-12-31T23%3A59%3A59.999Z&unmonitored=true",
+      }),
+      maxVerifiedArrReadBytes,
+      expect.any(AbortSignal),
+    );
+    expect(f.key.every((b) => b === 0)).toBe(true);
+  }
+});
+
+test("reconciliation observes only one exact native registration using two bounded GETs, never metadata or writes", async () => {
+  for (const [rows, positive] of [
+    [
+      [{ id: 81, tmdbId: 420, title: "Fixture", year: 2025, hasFile: false }],
+      true,
+    ],
+    [[{ id: 81, tmdbId: 421, title: "Fixture", year: 2025 }], false],
+    [[], false],
+    [
+      [
+        { id: 81, tmdbId: 420, title: "Fixture", year: 2025 },
+        { id: 82, tmdbId: 420, title: "Duplicate", year: 2025 },
+      ],
+      false,
+    ],
+  ] as const) {
+    const f = fixture();
+    f.readKey.mockImplementation(async () =>
+      Buffer.from("synthetic-key-for-fixture"),
+    );
+    f.exchange.mockResolvedValueOnce({
+      ...f.reply,
+      body: Buffer.from(
+        JSON.stringify({ appName: "Radarr", version: "7.0.3.10918" }),
+      ),
+    });
+    f.exchange.mockResolvedValueOnce({
+      ...f.reply,
+      body: Buffer.from(JSON.stringify(rows)),
+    });
+    const read = createVerifiedRadarrMovieRegistrationObservation(f);
+    const permission = {
+      signal: new AbortController().signal,
+      canContinue: async () => true,
+    };
+    expect(await read(input, permission, 420)).toBeNull();
+    const radarr = { ...input, kind: "Radarr" } as const;
+    expect(await read(radarr, permission, 0)).toBeNull();
+    expect(f.exchange).not.toHaveBeenCalled();
+    const result = await read(radarr, permission, 420);
+    if (positive)
+      expect(result).toEqual({
+        tmdbId: 420,
+        nativeMovieId: 81,
+        observedAtMs: expect.any(Number),
+      });
+    else expect(result).toBeNull();
+    const requests = f.exchange.mock.calls as unknown as [
+      { method: string; path: string },
+    ][];
+    expect(requests.map(([q]) => [q.method, q.path])).toEqual([
+      ["GET", "/arr/api/v3/system/status"],
+      ["GET", "/arr/api/v3/movie?tmdbId=420"],
+    ]);
+  }
+});
+test("series addition evidence reads exact registration first then known seasons and selected private references; monitored write plans fail closed", async () => {
+  const source = "arr-11111111-2222-4333-8444-555555555555",
+    activationId = "11111111-2222-4333-8444-555555555555",
+    writeEpoch = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+  const request = { ...input, instanceId: source };
+  const intent = {
+    operationId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    source,
+    activationId,
+    writeEpoch,
+    revision: "a".repeat(64),
+    tvdbId: 420,
+    selection: {
+      profileId: 2,
+      folderId: 3,
+      tagIds: [4],
+      seriesType: "standard",
+      seasonFolder: true,
+      mode: "unmonitored",
+      seasonSelection: { kind: "none" },
+      includeSpecials: false,
+      futureSeasons: false,
+    },
+    evidenceDigest: "0".repeat(64),
+    channel: "web",
+  };
+  const path = (x: unknown) => ({
+    status: 200,
+    contentType: "application/json",
+    body: Buffer.from(JSON.stringify(x)),
+  });
+  const f = fixture();
+  f.readKey.mockImplementation(async () =>
+    Buffer.from("synthetic-key-for-fixture"),
+  );
+  const admission = {
+    signal: new AbortController().signal,
+    canContinue: async () => true,
+  };
+  const read = createVerifiedSonarrSeriesAdditionEvidenceReader({
+    ...f,
+    admit: createArrPrivateTargetPolicy([
+      {
+        instanceId: source,
+        baseUrl: request.storedBaseUrl,
+        addresses: request.addresses,
+      },
+    ]),
+  });
+  expect(
+    await read(request, admission, {
+      ...intent,
+      selection: { ...intent.selection, mode: "monitor-only" },
+    }),
+  ).toBeNull();
+  expect(f.exchange).not.toHaveBeenCalled();
+  f.exchange
+    .mockResolvedValueOnce(path({ appName: "Sonarr", version: "4.0.20.3014" }))
+    .mockResolvedValueOnce(path([{ id: 81, tvdbId: 420, title: "Existing" }]));
+  expect(await read(request, admission, intent)).toBeNull();
+  expect(f.exchange).toHaveBeenCalledTimes(2);
+  f.exchange.mockClear();
+  f.exchange
+    .mockResolvedValueOnce(path({ appName: "Sonarr", version: "4.0.20.3014" }))
+    .mockResolvedValueOnce(path([]))
+    .mockResolvedValueOnce(
+      path([
+        {
+          id: 0,
+          tvdbId: 420,
+          title: "Fixture series",
+          year: 2025,
+          seasons: [{ seasonNumber: 0 }, { seasonNumber: 1 }],
+          seriesType: "standard",
+        },
+      ]),
+    )
+    .mockResolvedValueOnce(path([{ id: 2, name: "HD", cutoff: 7 }]))
+    .mockResolvedValueOnce(path([{ id: 3, path: "/fixture/series" }]))
+    .mockResolvedValueOnce(path([{ id: 4, label: "family" }]));
+  expect(await read(request, admission, intent)).toMatchObject({
+    source,
+    activationId,
+    writeEpoch,
+    revision: intent.revision,
+    tvdbId: 420,
+    seasons: [0, 1],
+    registration: "not-observed",
+    profile: { id: 2, nativeDigest: expect.stringMatching(/^[0-9a-f]{64}$/) },
+    folder: { id: 3, path: "/fixture/series" },
+  });
+  const calls = f.exchange.mock.calls as unknown as [
+    { method: string; path: string },
+  ][];
+  expect(calls.map(([q]) => [q.method, q.path])).toEqual([
+    ["GET", "/arr/api/v3/system/status"],
+    ["GET", "/arr/api/v3/series?tvdbId=420"],
+    ["GET", "/arr/api/v3/series/lookup?term=tvdb%3A420"],
+    ["GET", "/arr/api/v3/qualityprofile"],
+    ["GET", "/arr/api/v3/rootfolder"],
+    ["GET", "/arr/api/v3/tag"],
+  ]);
+});
+
+test("Sonarr positive receipt reconciliation reads only exact source status and TVDB registration", async () => {
+  for (const [rows, positive] of [
+    [[{ id: 81, tvdbId: 420, title: "Fixture", year: 2025 }], true],
+    [[{ id: 81, tvdbId: 421, title: "Other" }], false],
+    [[], false],
+    [
+      [
+        { id: 81, tvdbId: 420, title: "Fixture" },
+        { id: 82, tvdbId: 420, title: "Duplicate" },
+      ],
+      false,
+    ],
+  ] as const) {
+    const f = fixture();
+    f.readKey.mockImplementation(async () =>
+      Buffer.from("synthetic-key-for-fixture"),
+    );
+    f.exchange.mockResolvedValueOnce(f.reply).mockResolvedValueOnce({
+      ...f.reply,
+      body: Buffer.from(JSON.stringify(rows)),
+    });
+    const read = createVerifiedSonarrSeriesRegistrationObservation(f);
+    const permission = {
+      signal: new AbortController().signal,
+      canContinue: async () => true,
+    };
+    expect(
+      await read({ ...input, kind: "Radarr" }, permission, 420),
+    ).toBeNull();
+    expect(await read(input, permission, 0)).toBeNull();
+    expect(f.exchange).not.toHaveBeenCalled();
+    const result = await read(input, permission, 420);
+    if (positive)
+      expect(result).toEqual({
+        tvdbId: 420,
+        nativeSeriesId: 81,
+        observedAtMs: expect.any(Number),
+      });
+    else expect(result).toBeNull();
+    const requests = f.exchange.mock.calls as unknown as [
+      { method: string; path: string },
+    ][];
+    expect(requests.map(([q]) => [q.method, q.path])).toEqual([
+      ["GET", "/arr/api/v3/system/status"],
+      ["GET", "/arr/api/v3/series?tvdbId=420"],
+    ]);
+  }
+  const f = fixture();
+  const read = createVerifiedSonarrSeriesRegistrationObservation(f);
+  const permission = {
+    signal: new AbortController().signal,
+    canContinue: async () => true,
+  };
+  f.reply.body = Buffer.from(
+    JSON.stringify({ appName: "Sonarr", version: "0.1.0" }),
+  );
+  expect(await read(input, permission, 420)).toBeNull();
+  expect(f.exchange).toHaveBeenCalledOnce();
+});
+
+test("episode monitoring evidence requires exact pinned series and stable two-read configuration", async () => {
+  const source = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1";
+  const request = { ...input, instanceId: source };
+  const raw = {
+    source,
+    activationId: "11111111-2222-4333-8444-555555555555",
+    writeEpoch: "66666666-7777-4888-8999-aaaaaaaaaaaa",
+    revision: "a".repeat(64),
+    operationId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    channel: "web",
+    seriesId: 8,
+    tvdbId: 420,
+    operation: "add-only",
+    includeSpecials: false,
+    targets: [{ id: 12, tvdbId: 102, seasonNumber: 2, episodeNumber: 1 }],
+    evidenceDigest: "0".repeat(64),
+  };
+  const series = {
+    id: 8,
+    tvdbId: 420,
+    monitored: true,
+    monitorNewItems: "none",
+    qualityProfileId: 1,
+    seriesType: "standard",
+    seasonFolder: true,
+    path: "/fixture/series",
+    seasons: [{ seasonNumber: 2, monitored: false }],
+    tags: [],
+  };
+  const episode = {
+    id: 12,
+    tvdbId: 102,
+    seriesId: 8,
+    seasonNumber: 2,
+    episodeNumber: 1,
+    monitored: false,
+    hasFile: false,
+    episodeFileId: 0,
+  };
+  const permit = {
+    signal: new AbortController().signal,
+    canContinue: async () => true,
+  };
+  for (const [first, rows, last, positive] of [
+    [series, [episode], series, true],
+    [series, [episode], { ...series, monitored: false }, false],
+    [{ ...series, tvdbId: 421 }, [episode], { ...series, tvdbId: 421 }, false],
+    [series, [{ ...episode, seriesId: 9 }], series, false],
+    [series, [], series, false],
+    [series, [episode, episode], series, false],
+  ] as const) {
+    const f = fixture();
+    const admit = createArrPrivateTargetPolicy([
+      {
+        instanceId: source,
+        baseUrl: request.storedBaseUrl,
+        addresses: [address],
+      },
+    ]);
+    f.readKey.mockImplementation(async () =>
+      Buffer.from("synthetic-key-for-fixture"),
+    );
+    const response = (body: unknown) => ({
+      ...f.reply,
+      body: Buffer.from(JSON.stringify(body)),
+    });
+    f.exchange
+      .mockResolvedValueOnce(f.reply)
+      .mockResolvedValueOnce(response(first))
+      .mockResolvedValueOnce(response(rows))
+      .mockResolvedValueOnce(response(last));
+    const read = createVerifiedSonarrEpisodeMonitoringEvidenceReader({
+      ...f,
+      admit,
+    });
+    expect(await read({ ...request, kind: "Radarr" }, permit, raw)).toBeNull();
+    expect(
+      await read(request, permit, {
+        ...raw,
+        source: "arr-00000000-0000-0000-0000-000000000000",
+      }),
+    ).toBeNull();
+    expect(await read(request, permit, { ...raw, seriesId: 0 })).toBeNull();
+    expect(
+      await read(request, { ...permit, canContinue: async () => false }, raw),
+    ).toBeNull();
+    expect(f.exchange).not.toHaveBeenCalled();
+    const result = await read(request, permit, raw);
+    if (positive)
+      expect(result).toMatchObject({
+        source,
+        series: { id: 8, tvdbId: 420, monitored: true },
+        episodes: [{ id: 12, monitored: false }],
+      });
+    else expect(result).toBeNull();
+    const calls = f.exchange.mock.calls as unknown as [
+      { method: string; path: string },
+    ][];
+    expect(calls.map(([q]) => [q.method, q.path])).toEqual([
+      ["GET", "/arr/api/v3/system/status"],
+      ["GET", "/arr/api/v3/series/8"],
+      ["GET", "/arr/api/v3/episode?seriesId=8"],
+      ["GET", "/arr/api/v3/series/8"],
+    ]);
+  }
+  const f = fixture();
+  const admit = createArrPrivateTargetPolicy([
+    {
+      instanceId: source,
+      baseUrl: request.storedBaseUrl,
+      addresses: [address],
+    },
+  ]);
+  f.reply.body = Buffer.from(
+    JSON.stringify({ appName: "Sonarr", version: "0.1.0" }),
+  );
+  expect(
+    await createVerifiedSonarrEpisodeMonitoringEvidenceReader({ ...f, admit })(
+      request,
+      permit,
+      raw,
+    ),
+  ).toBeNull();
+  expect(f.exchange).toHaveBeenCalledOnce();
+});
+
+test("mode evidence preserves exact native UTC dates and rejects malformed or unrelated rows", async () => {
+  const source = "arr-11111111-2222-4333-8444-555555555555";
+  const request = { ...input, instanceId: source, kind: "Sonarr" } as const;
+  const raw = {
+    source,
+    activationId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    writeEpoch: "66666666-7777-4888-8999-aaaaaaaaaaaa",
+    revision: "a".repeat(64),
+    seriesId: 8,
+    tvdbId: 420,
+  };
+  const series = {
+    id: 8,
+    tvdbId: 420,
+    monitored: true,
+    monitorNewItems: "none",
+    qualityProfileId: 1,
+    seriesType: "standard",
+    seasonFolder: true,
+    path: "/fixture/series",
+    seasons: [{ seasonNumber: 2, monitored: false }],
+    tags: [],
+  };
+  const episode = {
+    id: 12,
+    tvdbId: 102,
+    seriesId: 8,
+    seasonNumber: 2,
+    episodeNumber: 1,
+    monitored: false,
+    hasFile: false,
+    episodeFileId: 0,
+  };
+  const permit = {
+    signal: new AbortController().signal,
+    canContinue: async () => true,
+  };
+  for (const [rows, last, expected] of [
+    [
+      [{ ...episode, airDateUtc: "2027-01-01T01:00:00+01:00" }],
+      series,
+      Date.parse("2027-01-01T00:00:00Z"),
+    ],
+    [[episode], series, null],
+    [[{ ...episode, airDateUtc: "2027-01-01" }], series, undefined],
+    [[{ ...episode, seriesId: 9 }], series, undefined],
+    [[episode], { ...series, monitored: false }, undefined],
+  ] as const) {
+    const f = fixture();
+    f.readKey.mockImplementation(async () =>
+      Buffer.from("synthetic-key-for-fixture"),
+    );
+    const response = (body: unknown) => ({
+      ...f.reply,
+      body: Buffer.from(JSON.stringify(body)),
+    });
+    f.exchange
+      .mockResolvedValueOnce(f.reply)
+      .mockResolvedValueOnce(response(series))
+      .mockResolvedValueOnce(response(rows))
+      .mockResolvedValueOnce(response(last));
+    const read = createVerifiedSonarrEpisodeModeEvidenceReader({
+      ...f,
+      admit: createArrPrivateTargetPolicy([
+        {
+          instanceId: source,
+          baseUrl: request.storedBaseUrl,
+          addresses: [address],
+        },
+      ]),
+    });
+    const result = await read(request, permit, raw);
+    if (expected === undefined) expect(result).toBeNull();
+    else
+      expect(result).toMatchObject({
+        snapshot: { series: { id: 8, tvdbId: 420 } },
+        airDates: [
+          { id: 12, seasonNumber: 2, episodeNumber: 1, airDateMs: expected },
+        ],
+      });
+    const calls = f.exchange.mock.calls as unknown as [
+      { method: string; path: string },
+    ][];
+    expect(calls.map(([q]) => [q.method, q.path])).toEqual([
+      ["GET", "/arr/api/v3/system/status"],
+      ["GET", "/arr/api/v3/series/8"],
+      ["GET", "/arr/api/v3/episode?seriesId=8"],
+      ["GET", "/arr/api/v3/series/8"],
+    ]);
+  }
+});
+
+test("known Radarr collections require the exact permitted source and only two bounded GETs", async () => {
+  const source = "arr-11111111-2222-4333-8444-555555555555";
+  const request = { ...input, instanceId: source, kind: "Radarr" } as const;
+  const query = { source, selection: { mode: "tmdb", id: 777 } };
+  const f = fixture();
+  f.readKey.mockImplementation(async () =>
+    Buffer.from("synthetic-key-for-fixture"),
+  );
+  const read = createVerifiedPrivateRadarrCollectionsReader({
+    ...f,
+    admit: createArrPrivateTargetPolicy([
+      {
+        instanceId: source,
+        baseUrl: input.storedBaseUrl,
+        addresses: [address],
+      },
+    ]),
+  });
+  const permission = {
+    signal: new AbortController().signal,
+    canContinue: async () => true,
+  };
+  expect(
+    await read({ ...request, kind: "Sonarr" }, permission, query),
+  ).toBeNull();
+  expect(
+    await read(request, permission, {
+      ...query,
+      source: "arr-33333333-4444-4555-8666-777777777777",
+    }),
+  ).toBeNull();
+  expect(
+    await read(
+      request,
+      { ...permission, canContinue: async () => false },
+      query,
+    ),
+  ).toBeNull();
+  expect(f.connect).not.toHaveBeenCalled();
+  f.exchange.mockResolvedValueOnce({
+    ...f.reply,
+    body: Buffer.from(
+      JSON.stringify({ appName: "Radarr", version: "7.0.3.10918" }),
+    ),
+  });
+  f.exchange.mockResolvedValueOnce({
+    ...f.reply,
+    body: Buffer.from(
+      JSON.stringify([
+        {
+          id: 7,
+          tmdbId: 777,
+          title: "Fiction",
+          monitored: false,
+          searchOnAdd: false,
+          movies: [],
+        },
+      ]),
+    ),
+  });
+  expect(await read(request, permission, query)).toMatchObject({
+    state: "detail",
+    source,
+    collection: {
+      nativeId: 7,
+      tmdbId: 777,
+      metadataCompleteness: "not-established",
+    },
+  });
+  const calls = f.exchange.mock.calls as unknown as [
+    { method: string; path: string },
+    number,
+  ][];
+  expect(calls.map(([q, max]) => [q.method, q.path, max])).toEqual([
+    ["GET", "/arr/api/v3/system/status", 32 * 1024],
+    ["GET", "/arr/api/v3/collection?tmdbId=777", 1024 * 1024],
+  ]);
+});
+
+test("incompatible Radarr does not read a collection and revoked permission removes the observation", async () => {
+  const source = "arr-11111111-2222-4333-8444-555555555555";
+  const request = { ...input, instanceId: source, kind: "Radarr" } as const;
+  const query = { source, selection: { mode: "known" } };
+  for (const compatible of [false, true]) {
+    const f = fixture();
+    f.readKey.mockImplementation(async () =>
+      Buffer.from("synthetic-key-for-fixture"),
+    );
+    f.exchange.mockResolvedValueOnce({
+      ...f.reply,
+      body: Buffer.from(
+        JSON.stringify({
+          appName: "Radarr",
+          version: compatible ? "7.0.3.10918" : "6.0.0.0",
+        }),
+      ),
+    });
+    let enabled = true;
+    f.exchange.mockImplementationOnce(async () => {
+      enabled = false;
+      return { ...f.reply, body: Buffer.from("[]") };
+    });
+    const read = createVerifiedPrivateRadarrCollectionsReader({
+      ...f,
+      admit: createArrPrivateTargetPolicy([
+        {
+          instanceId: source,
+          baseUrl: input.storedBaseUrl,
+          addresses: [address],
+        },
+      ]),
+    });
+    const result = await read(
+      request,
+      {
+        signal: new AbortController().signal,
+        canContinue: async () => enabled,
+      },
+      query,
+    );
+    if (compatible) {
+      expect(result).toBeNull();
+      expect(f.exchange).toHaveBeenCalledTimes(2);
+    } else {
+      expect(result).toEqual({ state: "incompatible", source });
+      expect(f.exchange).toHaveBeenCalledTimes(1);
+    }
+  }
+});
+
+test("exact episode history is an admitted fixed GET and rejects missing or foreign scope before exposing evidence", async () => {
+  const permission = {
+    signal: new AbortController().signal,
+    canContinue: async () => true,
+  };
+  const invalid = fixture(),
+    readInvalid = createVerifiedPrivateHistoryReader(invalid);
+  expect(
+    await readInvalid(
+      { ...input, kind: "Radarr" },
+      permission,
+      1,
+      7,
+      undefined,
+      undefined,
+      91,
+    ),
+  ).toEqual({ state: "unavailable" });
+  expect(
+    await readInvalid(
+      input,
+      permission,
+      1,
+      undefined,
+      undefined,
+      undefined,
+      91,
+    ),
+  ).toEqual({ state: "unavailable" });
+  expect(
+    await readInvalid(input, permission, 1, 7, undefined, undefined, 0),
+  ).toEqual({ state: "unavailable" });
+  expect(invalid.connect).not.toHaveBeenCalled();
+  const row = {
+    id: 1,
+    seriesId: 7,
+    episodeId: 91,
+    eventType: "grabbed",
+    date: "2026-12-01T10:00:00Z",
+  };
+  const page = (records: unknown[]) => ({
+    page: 1,
+    pageSize: 25,
+    totalRecords: records.length,
+    records,
+  });
+  for (const records of [
+    [{ ...row, episodeId: 92 }],
+    [{ ...row, seriesId: 8 }],
+    [{ ...row, episodeId: undefined }],
+  ]) {
+    const f = fixture(),
+      observer = vi.fn();
+    f.reply.body = Buffer.from(JSON.stringify(page(records)));
+    expect(
+      await createVerifiedPrivateHistoryReader(f)(
+        input,
+        permission,
+        1,
+        7,
+        undefined,
+        observer,
+        91,
+      ),
+    ).toEqual({ state: "unavailable" });
+    expect(observer).not.toHaveBeenCalled();
+  }
+  for (const records of [[], [row]]) {
+    const f = fixture(),
+      observer = vi.fn();
+    const raw = page(records);
+    f.reply.body = Buffer.from(JSON.stringify(raw));
+    const result = await createVerifiedPrivateHistoryReader(f)(
+      input,
+      permission,
+      1,
+      7,
+      undefined,
+      observer,
+      91,
+    );
+    expect(result).toMatchObject({
+      state: "observed",
+      totalRecords: records.length,
+    });
+    expect(observer).toHaveBeenCalledOnce();
+    expect(observer).toHaveBeenCalledWith(raw, result);
+    expect(f.exchange).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        method: "GET",
+        path: "/arr/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true&seriesIds=7&episodeId=91",
+      }),
+      expect.any(Number),
+      expect.any(AbortSignal),
+    );
+  }
 });

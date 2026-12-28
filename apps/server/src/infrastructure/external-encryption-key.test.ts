@@ -35,6 +35,33 @@ it("creates seal/open capabilities from a single explicit key without serializin
   expect(Object.keys(vault).sort()).toEqual(["open", "seal"]);
   expect(JSON.stringify(vault)).toBe("{}");
   expect(vault.open(vault.seal(fixture, context), context)).toEqual(fixture);
+  const scope = {
+    actor: "owner",
+    source: "arr-11111111-2222-4333-8444-555555555555",
+    activationId: "22222222-3333-4444-8555-666666666666",
+    operationId: "33333333-4444-4555-8666-777777777777",
+    target: { kind: "film", movieId: 8, tmdbId: 401 },
+  };
+  const selected = {
+    protocol: "usenet",
+    guid: "private-fiction",
+    indexer: "Fixture",
+  };
+  const proof = vault.releaseEvidenceFingerprints.fingerprint(scope, selected)!;
+  const same = await loadExternalSecretEnvelope(
+    { ARRPILOT_ENCRYPTION_KEY: key },
+    "fixture-key",
+  );
+  expect(
+    same.releaseEvidenceFingerprints.compare(proof, scope, selected),
+  ).toEqual({ state: "match", basis: "reported-reference" });
+  const rotated = await loadExternalSecretEnvelope(
+    { ARRPILOT_ENCRYPTION_KEY: "b6".repeat(32) },
+    "fixture-key",
+  );
+  expect(
+    rotated.releaseEvidenceFingerprints.compare(proof, scope, selected),
+  ).toEqual({ state: "unavailable" });
 });
 
 it.each(["", "\n", "\r\n"])(

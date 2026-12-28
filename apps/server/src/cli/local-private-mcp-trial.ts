@@ -1,3 +1,11 @@
+import type { createActiveReleaseGrabWorkflow } from "../application/active-release-grab-workflow.js";
+import type { VerifiedArrConnect } from "../application/verified-arr-status.js";
+import { createPrivateMcpStatistics } from "../application/private-mcp-statistics.js";
+import {
+  createLocalMcpSupervisionReader,
+  createLocalMcpSupervisionAccess,
+} from "../application/local-mcp-supervision.js";
+import { createPrivateSystemHealth } from "../application/private-system-health.js";
 import { createPrivateDownloadObservations } from "../application/private-download-observations.js";
 import { createPrivateHealthHistory } from "../application/private-health-history.js";
 import { createPrivateSchedulerInventory } from "../application/private-scheduler-inventory.js";
@@ -52,6 +60,16 @@ export function privateMcpTrialConfig(
 type Catalogue = Parameters<typeof createLocalMcpAdminConsentCatalogue>[0];
 type Trial = NonNullable<ReturnType<typeof privateMcpTrialConfig>>;
 
+/** Trusted in-process qualification only. There is deliberately no
+ * environment/CLI switch that would self-qualify a personal source. */
+export type LocalReleaseGrabQualification = {
+  available: () => boolean;
+  readConnect?: VerifiedArrConnect;
+  writeConnect?: NonNullable<
+    Parameters<typeof createActiveReleaseGrabWorkflow>[0]["connect"]
+  >;
+};
+
 /** Workshop only: selected drafts with a matching owner, address and key
  * are read by the existing verified channel. No configuration is persisted. */
 export async function startLocalPrivateMcpTrial(
@@ -59,6 +77,12 @@ export async function startLocalPrivateMcpTrial(
   inspection: Catalogue & { store: Lease },
   webOrigin: string,
   activeSources = false,
+  systemRuntime?: Parameters<typeof createPrivateSystemHealth>[1],
+  monitoringAutomationAvailable?: () => boolean,
+  releaseGrabQualification?: LocalReleaseGrabQualification,
+  releaseGrabFingerprints?: NonNullable<
+    Parameters<typeof createActiveReleaseGrabWorkflow>[0]["fingerprints"]
+  >,
 ) {
   async function isKnownAccount(id: string) {
     if (id !== trial.accountId) return false;
@@ -71,6 +95,8 @@ export async function startLocalPrivateMcpTrial(
   }
   if (!(await isKnownAccount(trial.accountId)))
     throw new Error("The trial requires a configured local administrator");
+  const releaseGrabEnabled =
+    activeSources && releaseGrabQualification?.available() === true;
   let runtime:
     Awaited<ReturnType<typeof startLocalPrivateOAuthRuntime>> | undefined;
   const catalogue = createLocalMcpAdminConsentCatalogue(
@@ -80,7 +106,11 @@ export async function startLocalPrivateMcpTrial(
     true,
     activeSources ? createPrivateCommandJournal(inspection.store) : undefined,
     activeSources
-      ? createPrivateCommandObservation(inspection, inspection.store)
+      ? createPrivateCommandObservation(
+          inspection,
+          inspection.store,
+          releaseGrabFingerprints,
+        )
       : undefined,
     activeSources ? inspection.store : undefined,
     undefined,
@@ -88,6 +118,38 @@ export async function startLocalPrivateMcpTrial(
       ? createPrivateSchedulerInventory(inspection.store)
       : undefined,
     activeSources ? createPrivateHealthHistory(inspection.store) : undefined,
+    activeSources ? isKnownAccount : undefined,
+    activeSources ? inspection.store : undefined,
+    undefined,
+    activeSources ? inspection.store : undefined,
+    undefined,
+    activeSources ? inspection.store : undefined,
+    undefined,
+    activeSources ? inspection.store : undefined,
+    undefined,
+    activeSources ? inspection.store : undefined,
+    undefined,
+    activeSources ? inspection.store : undefined,
+    undefined,
+    monitoringAutomationAvailable && activeSources
+      ? {
+          store: inspection.store,
+          available: monitoringAutomationAvailable,
+          qualityCutoffAvailable: monitoringAutomationAvailable,
+        }
+      : undefined,
+    releaseGrabEnabled && releaseGrabQualification
+      ? {
+          store: inspection.store,
+          available: releaseGrabQualification.available,
+          ...(releaseGrabFingerprints
+            ? { fingerprints: releaseGrabFingerprints }
+            : {}),
+          ...(releaseGrabQualification.writeConnect
+            ? { connect: releaseGrabQualification.writeConnect }
+            : {}),
+        }
+      : undefined,
     activeSources
       ? createPrivateDownloadObservations(inspection.store)
       : undefined,
@@ -100,11 +162,65 @@ export async function startLocalPrivateMcpTrial(
       throw new Error(
         "The trial requires exact approved sources for this mode",
       );
+    const readSystemHealth =
+      activeSources && systemRuntime
+        ? createLocalMcpSupervisionReader({
+            consent: catalogue.consent,
+            revalidate: ({ token }) =>
+              runtime?.revalidate(token) ?? Promise.resolve(null),
+            system: createPrivateSystemHealth(inspection.store, systemRuntime),
+          })
+        : undefined;
+    const supervisionAccess = readSystemHealth
+      ? createLocalMcpSupervisionAccess({
+          consent: catalogue.consent,
+          revalidate: ({ token }) =>
+            runtime?.revalidate(token) ?? Promise.resolve(null),
+        })
+      : undefined;
+    const statistics = createPrivateMcpStatistics(inspection.store);
     const pending = createLocalPrivateWebConsentRequests({
       readScope,
       enablePreferences: activeSources,
       enablePreferenceWrite: activeSources,
       enableTargetedSearch: activeSources,
+      enableSupervision: readSystemHealth !== undefined,
+      enableMediaSearch: activeSources,
+      enableMediaAdd: activeSources,
+      enableSeriesAdd: activeSources,
+      enableSeriesMonitor: activeSources,
+      enableSeriesPolicy: activeSources,
+      enableSeasonPolicy: activeSources,
+      enableMovieMonitor: activeSources,
+      enableReleaseGrab: releaseGrabEnabled,
+      readReleaseGrabScope: async (id) =>
+        (await isKnownAccount(id)) ? catalogue.readReleaseGrabScope(id) : null,
+      readMovieMonitoringScope: async (id) =>
+        (await isKnownAccount(id))
+          ? catalogue.readMovieMonitoringScope(id)
+          : null,
+      readEpisodeMonitoringScope: async (id) =>
+        (await isKnownAccount(id))
+          ? catalogue.readEpisodeMonitoringScope(id)
+          : null,
+      readSeriesMonitoringPolicyScope: async (id) =>
+        (await isKnownAccount(id))
+          ? catalogue.readSeriesMonitoringPolicyScope(id)
+          : null,
+      readSeasonMonitoringPolicyScope: async (id) =>
+        (await isKnownAccount(id))
+          ? catalogue.readSeasonMonitoringPolicyScope(id)
+          : null,
+      readSeriesAdditionScope: async (id) =>
+        (await isKnownAccount(id))
+          ? catalogue.readSeriesAdditionScope(id)
+          : null,
+      readMediaAdditionScope: async (id) =>
+        (await isKnownAccount(id))
+          ? catalogue.readMediaAdditionScope(id)
+          : null,
+      readMediaSearchScope: async (id) =>
+        (await isKnownAccount(id)) ? catalogue.readMediaSearchScope(id) : null,
       readTargetedScope: async (id) =>
         (await isKnownAccount(id)) ? catalogue.readTargetedScope(id) : null,
     });
@@ -132,6 +248,114 @@ export async function startLocalPrivateMcpTrial(
       readQualityProfiles: catalogue.readPage.readQualityProfiles,
       ...(activeSources
         ? {
+            readMonitoringSummary: catalogue.readPage.readMonitoringSummary,
+            readRadarrCollections: catalogue.readPage.readRadarrCollections,
+            readRadarrLookup: catalogue.readPage.readRadarrLookup,
+            readSonarrLookup: catalogue.readPage.readSonarrLookup,
+            readRadarrMoviePreparation:
+              catalogue.readPage.readRadarrMoviePreparation,
+            readSonarrSeriesPreparation:
+              catalogue.readPage.readSonarrSeriesPreparation,
+            prepareMovieAddition: catalogue.readPage.prepareMovieAddition,
+            executeMovieAddition: catalogue.readPage.executeMovieAddition,
+            prepareMovieAdditionBatch:
+              catalogue.readPage.prepareMovieAdditionBatch,
+            executeMovieAdditionBatch:
+              catalogue.readPage.executeMovieAdditionBatch,
+            readMovieAdditionBatchReceipts:
+              catalogue.readPage.readMovieAdditionBatchReceipts,
+            readMovieAdditionReceipt:
+              catalogue.readPage.readMovieAdditionReceipt,
+            reconcileMovieAdditionReceipt:
+              catalogue.readPage.reconcileMovieAdditionReceipt,
+            prepareSeriesAddition: catalogue.readPage.prepareSeriesAddition,
+            executeSeriesAddition: catalogue.readPage.executeSeriesAddition,
+            readSeriesAdditionReceipt:
+              catalogue.readPage.readSeriesAdditionReceipt,
+            reconcileSeriesAdditionReceipt:
+              catalogue.readPage.reconcileSeriesAdditionReceipt,
+            inspectEpisodeMonitoring:
+              catalogue.readPage.inspectEpisodeMonitoring,
+            readEpisodeMonitoringHistory:
+              catalogue.readPage.readEpisodeMonitoringHistory,
+            prepareEpisodeMonitoringUndo:
+              catalogue.readPage.prepareEpisodeMonitoringUndo,
+            executeEpisodeMonitoringUndo:
+              catalogue.readPage.executeEpisodeMonitoringUndo,
+            prepareEpisodeMonitoring:
+              catalogue.readPage.prepareEpisodeMonitoring,
+            executeEpisodeMonitoring:
+              catalogue.readPage.executeEpisodeMonitoring,
+            readEpisodeMonitoringReceipt:
+              catalogue.readPage.readEpisodeMonitoringReceipt,
+            reconcileEpisodeMonitoringReceipt:
+              catalogue.readPage.reconcileEpisodeMonitoringReceipt,
+            inspectSeriesMonitoringPolicy:
+              catalogue.readPage.inspectSeriesMonitoringPolicy,
+            readSeriesMonitoringPolicyHistory:
+              catalogue.readPage.readSeriesMonitoringPolicyHistory,
+            prepareSeriesMonitoringPolicyUndo:
+              catalogue.readPage.prepareSeriesMonitoringPolicyUndo,
+            executeSeriesMonitoringPolicyUndo:
+              catalogue.readPage.executeSeriesMonitoringPolicyUndo,
+            prepareSeriesMonitoringPolicy:
+              catalogue.readPage.prepareSeriesMonitoringPolicy,
+            executeSeriesMonitoringPolicy:
+              catalogue.readPage.executeSeriesMonitoringPolicy,
+            readSeriesMonitoringPolicyReceipt:
+              catalogue.readPage.readSeriesMonitoringPolicyReceipt,
+            reconcileSeriesMonitoringPolicyReceipt:
+              catalogue.readPage.reconcileSeriesMonitoringPolicyReceipt,
+            inspectSeasonMonitoringPolicy:
+              catalogue.readPage.inspectSeasonMonitoringPolicy,
+            readSeasonMonitoringPolicyHistory:
+              catalogue.readPage.readSeasonMonitoringPolicyHistory,
+            prepareSeasonMonitoringPolicyUndo:
+              catalogue.readPage.prepareSeasonMonitoringPolicyUndo,
+            executeSeasonMonitoringPolicyUndo:
+              catalogue.readPage.executeSeasonMonitoringPolicyUndo,
+            prepareSeasonMonitoringPolicy:
+              catalogue.readPage.prepareSeasonMonitoringPolicy,
+            executeSeasonMonitoringPolicy:
+              catalogue.readPage.executeSeasonMonitoringPolicy,
+            readSeasonMonitoringPolicyReceipt:
+              catalogue.readPage.readSeasonMonitoringPolicyReceipt,
+            reconcileSeasonMonitoringPolicyReceipt:
+              catalogue.readPage.reconcileSeasonMonitoringPolicyReceipt,
+            inspectMovieMonitoring: catalogue.readPage.inspectMovieMonitoring,
+            ...(monitoringAutomationAvailable
+              ? { monitoringRule: catalogue.readPage.monitoringRule }
+              : {}),
+            prepareEpisodeMode: catalogue.readPage.prepareEpisodeMode,
+            executeEpisodeMode: catalogue.readPage.executeEpisodeMode,
+            cancelEpisodeMode: catalogue.readPage.cancelEpisodeMode,
+            prepareEpisodeMonitoringBatch:
+              catalogue.readPage.prepareEpisodeMonitoringBatch,
+            executeEpisodeMonitoringBatch:
+              catalogue.readPage.executeEpisodeMonitoringBatch,
+            readEpisodeMonitoringBatchReceipts:
+              catalogue.readPage.readEpisodeMonitoringBatchReceipts,
+            cancelEpisodeMonitoringBatch:
+              catalogue.readPage.cancelEpisodeMonitoringBatch,
+            prepareMovieMonitoringBatch:
+              catalogue.readPage.prepareMovieMonitoringBatch,
+            executeMovieMonitoringBatch:
+              catalogue.readPage.executeMovieMonitoringBatch,
+            readMovieMonitoringBatchReceipts:
+              catalogue.readPage.readMovieMonitoringBatchReceipts,
+            cancelMovieMonitoringBatch:
+              catalogue.readPage.cancelMovieMonitoringBatch,
+
+            readMovieMonitoringHistory:
+              catalogue.readPage.readMovieMonitoringHistory,
+            prepareMovieMonitoringUndo:
+              catalogue.readPage.prepareMovieMonitoringUndo,
+            prepareMovieMonitoring: catalogue.readPage.prepareMovieMonitoring,
+            executeMovieMonitoring: catalogue.readPage.executeMovieMonitoring,
+            readMovieMonitoringReceipt:
+              catalogue.readPage.readMovieMonitoringReceipt,
+            reconcileMovieMonitoringReceipt:
+              catalogue.readPage.reconcileMovieMonitoringReceipt,
             readPersonalPreference: createLocalMcpPersonalPreferenceReader(
               inspection,
               {
@@ -162,7 +386,23 @@ export async function startLocalPrivateMcpTrial(
         : {}),
       readMediaEvidence: catalogue.readPage.readMediaEvidence,
       readReleases: catalogue.readPage.readReleases,
+      ...(releaseGrabEnabled
+        ? {
+            enableReleaseGrab: true,
+            executeReleaseGrab: catalogue.readPage.executeReleaseGrab,
+          }
+        : {}),
       readQueuePair: catalogue.readPage.readQueuePair,
+      ...(readSystemHealth ? { readSystemHealth } : {}),
+      ...(supervisionAccess
+        ? {
+            readMcpStatistics: (auth, input, signal) =>
+              supervisionAccess(auth, signal, (actor, digest, permission) =>
+                statistics(actor, digest, input, permission),
+              ),
+            recordToolObservation: inspection.store.recordMcpToolObservation,
+          }
+        : {}),
       onPending(handle, response) {
         showConsentLink(webOrigin, handle, response);
       },

@@ -1,3 +1,5 @@
+import { createActiveArrCalendarCollector } from "../dist/application/active-arr-calendar-collector.js";
+import { privateNativeCalendarObservationPath } from "../dist/application/private-native-calendar-observation.js";
 import { createActiveArrDownloadCollector } from "../dist/application/active-arr-download-collector.js";
 import { createPrivateDownloadObservations } from "../dist/application/private-download-observations.js";
 import { createArrWebhookHints } from "../dist/application/arr-webhook-hints.js";
@@ -26,7 +28,11 @@ import {
   activeArrBindingStore,
 } from "../dist/application/active-arr-connection.js";
 import { parsePrivateArrApproval } from "../dist/infrastructure/private-arr-approval-file.js";
-import { acquireStartupDatabase } from "@arrpilot/database";
+import {
+  acquireStartupDatabase,
+  calendarWindowsAt,
+  calendarPollMs,
+} from "@arrpilot/database";
 import { createSecretEnvelope, readWebSessionDigest } from "@arrpilot/security";
 import { createPrivateSchedulerInventory } from "../dist/application/private-scheduler-inventory.js";
 import { createPrivateCommandJournal } from "../dist/application/private-command-journal.js";
@@ -639,6 +645,39 @@ export async function assertTargetedSearchNativeContract(
               connect: createLocalVerifiedArrChannel(ca),
             });
             await healthCollector(globalThis.AbortSignal.timeout(20000));
+            // Isolated actual native calendar GETs: the relay admits only the
+            // two exact windows around this slot, solely for this probe.
+            const calendarPaths = new Set(
+              [
+                ...calendarWindowsAt(Date.now()),
+                ...calendarWindowsAt(Date.now() + calendarPollMs),
+              ].map((w) =>
+                privateNativeCalendarObservationPath(
+                  kind === "sonarr" ? "Sonarr" : "Radarr",
+                  w,
+                ),
+              ),
+            );
+            for (const path of calendarPaths) if (path) allowedReads.add(path);
+            const beforeCalendar = reads.length;
+            const calendarCollector = createActiveArrCalendarCollector({
+              approval,
+              store: lease,
+              openEnvelope: envelope.open,
+              connect: createLocalVerifiedArrChannel(ca),
+            });
+            try {
+              await calendarCollector(globalThis.AbortSignal.timeout(20000));
+              const actual = reads
+                .slice(beforeCalendar)
+                .filter((p) => p.startsWith("/api/v3/calendar?"));
+              assert.equal(actual.length, 2);
+              assert.ok(actual.every((p) => calendarPaths.has(p)));
+              assert.equal(seen.length, targets.length);
+            } finally {
+              for (const path of calendarPaths)
+                if (path) allowedReads.delete(path);
+            }
             // An authenticated synthetic webhook is only a refresh hint.
             // Reconcile current real native API through the same leased SQLite
             // activation and pinned TLS, without a new Arr command.
@@ -814,6 +853,32 @@ export async function assertTargetedSearchNativeContract(
             assert.equal(webHealth.result.latest.stale, false);
             assert.ok(webHealth.result.statistics.coverageRatio < 0.01);
             assert.equal(webHealth.result.incidents.length, 0);
+            const version = kind === "sonarr" ? "4.0.20.3014" : "7.0.3.10918";
+            assert.equal(webHealth.result.versions.observed.version, version);
+            assert.equal(webHealth.result.versions.observed.stale, false);
+            assert.equal(webHealth.result.versions.activationVersion, version);
+            assert.equal(
+              webHealth.result.versions.referenceState,
+              "pinned-read-reference",
+            );
+            assert.equal(webHealth.result.versions.update.state, "unknown");
+            assert.equal(
+              webHealth.result.notifications.calendarCollection.near.status,
+              "observed",
+            );
+            assert.equal(
+              webHealth.result.notifications.calendarCollection.far.status,
+              "observed",
+            );
+            assert.deepEqual(webHealth.result.calendarChanges.items, []);
+            assert.ok(
+              !webHealth.result.notifications.items.some(
+                (i) => i.category === "calendar",
+              ),
+            );
+
+            assert.ok(!reads.includes("/api/v3/update"));
+
             const inventoryAuth = {
               token: "isolated-scheduler-inventory-token",
               clientId: "fixture-client",
@@ -841,6 +906,22 @@ export async function assertTargetedSearchNativeContract(
               undefined,
               createPrivateSchedulerInventory(lease),
               createPrivateHealthHistory(lease),
+              // Additional optional write-capability arguments are deliberately omitted.
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
               createPrivateDownloadObservations(lease),
             );
             try {
@@ -898,6 +979,31 @@ export async function assertTargetedSearchNativeContract(
                   globalThis.AbortSignal.timeout(6000),
                 );
               assert.deepEqual(mcpHealth.latest, webHealth.result.latest);
+              assert.deepEqual(mcpHealth.versions, webHealth.result.versions);
+              assert.deepEqual(
+                mcpHealth.notifications.calendarCollection,
+                webHealth.result.notifications.calendarCollection,
+              );
+              assert.deepEqual(mcpHealth.calendarChanges.items, []);
+
+              const yearly =
+                await inventoryCatalogue.readPage.readHealthHistory(
+                  inventoryAuth,
+                  { source: draft.id, days: 365, trendPage: 1 },
+                  globalThis.AbortSignal.timeout(6000),
+                );
+              assert.equal(yearly.windowBasis, "utc-calendar-days");
+              assert.equal(yearly.quantilePrecisionMs, 100);
+              assert.equal(yearly.trend.total, 365);
+              assert.equal(yearly.trend.nextPage, 2);
+              assert.deepEqual(yearly.latest, webHealth.result.latest);
+              assert.ok(yearly.statistics.coverageRatio < 0.01);
+              assert.ok(
+                yearly.trend.buckets
+                  .slice(1)
+                  .every((b) => b.availableRatio === null),
+              );
+
               assert.equal(mcpHealth.incidents.length, 0);
               assert.doesNotMatch(
                 JSON.stringify(mcpHealth),
@@ -944,7 +1050,7 @@ export async function assertTargetedSearchNativeContract(
             process.stdout.write(
               "Verified " +
                 kind +
-                " scheduler durable consent, true singleton native POSTs, scheduler provenance, Web opt-in, native health/maintenance, independent terminal reconciliation, read-only OAuth scheduler inventory and revocation, independent native observed health with Web/MCP parity, no replay; isolated fixture only\n",
+                " scheduler durable consent, true singleton native POSTs, scheduler provenance, Web opt-in, native health/maintenance, independent terminal reconciliation, read-only OAuth scheduler inventory and revocation, independent native observed health with Web/MCP parity and paginated long history, no replay; isolated fixture only\n",
             );
             return;
           }

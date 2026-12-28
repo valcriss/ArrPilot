@@ -13,13 +13,28 @@ test("no catch-up or overlap, stop aborts and waits for current cycle before lea
   const runtime = startSchedulerLoop(cycle, 1000);
   try {
     expect(runtime.available()).toBe(true);
+    expect(runtime.snapshot()).toMatchObject({
+      installed: true,
+      running: false,
+      lastOutcome: null,
+      nextDueAtMs: expect.any(Number),
+    });
     expect(cycle).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1000);
     expect(cycle).toHaveBeenCalledTimes(1);
+    expect(runtime.snapshot()).toMatchObject({
+      running: true,
+      nextDueAtMs: null,
+    });
     await vi.advanceTimersByTimeAsync(10000);
     expect(cycle).toHaveBeenCalledTimes(1);
     release();
     await vi.advanceTimersByTimeAsync(0);
+    expect(runtime.snapshot()).toMatchObject({
+      running: false,
+      lastOutcome: "callback-returned",
+      lastDurationMs: expect.any(Number),
+    });
     await vi.advanceTimersByTimeAsync(1000);
     expect(cycle).toHaveBeenCalledTimes(2);
     let stopped = false;

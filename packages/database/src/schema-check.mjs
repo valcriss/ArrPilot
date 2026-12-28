@@ -312,6 +312,75 @@ export function assertDatabaseSchema(databasePath) {
       "SELECT rule_id, ordinal, season, episode FROM monitoring_rule_episode_positions LIMIT 0",
     );
     requireSchema(
+      table.get("arr_monitoring_automation_rules") &&
+        table.get("arr_monitoring_automation_events") &&
+        table.get("arr_monitoring_automation_runs") &&
+        table.get("arr_monitoring_automation_revisions"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT id,creator_id,instance_id,activation_id,write_epoch,revision,target_kind,native_id,external_id,review_digest,rule_json,approved_at_ms,start_at_ms,updated_at_ms,status,reason,next_check_ms FROM arr_monitoring_automation_rules LIMIT 0",
+    );
+    db.prepare(
+      "SELECT id,rule_id,observed_at_ms,status,reason,origin FROM arr_monitoring_automation_events LIMIT 0",
+    );
+    db.prepare(
+      "SELECT id,rule_id,phase,claim_digest,claimed_at_ms,expires_at_ms,finished_at_ms,state,reason,child_id FROM arr_monitoring_automation_runs LIMIT 0",
+    );
+    db.prepare(
+      "SELECT old_rule_id,new_rule_id,revised_at_ms FROM arr_monitoring_automation_revisions LIMIT 0",
+    );
+    for (const name of [
+      "arr_monitoring_automation_revision_insert_guard",
+      "arr_monitoring_automation_revision_no_update",
+      "arr_monitoring_automation_revision_no_delete",
+      "arr_monitoring_automation_run_insert_guard",
+      "arr_monitoring_automation_run_immutable_guard",
+      "arr_monitoring_automation_run_child_guard",
+      "arr_monitoring_automation_run_no_delete",
+      "arr_monitoring_automation_insert_guard",
+      "arr_monitoring_automation_identity_guard",
+      "arr_monitoring_automation_transition_guard",
+      "arr_monitoring_automation_no_delete",
+      "arr_monitoring_automation_event_no_update",
+      "arr_monitoring_automation_event_no_delete",
+      "arr_monitoring_automation_audit_insert",
+      "arr_monitoring_automation_audit_update",
+    ])
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger'",
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    for (const name of [
+      "arr_monitoring_automation_rules_external_active_idx",
+      "arr_monitoring_automation_rules_native_active_idx",
+    ])
+      requireSchema(
+        db
+          .prepare(
+            `SELECT 1 FROM pragma_index_list('arr_monitoring_automation_rules') WHERE name=? AND "unique"=1 AND partial=1`,
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    for (const name of [
+      "arr_monitoring_automation_run_active_idx",
+      "arr_monitoring_automation_run_child_idx",
+      "arr_monitoring_automation_run_phase_idx",
+    ])
+      requireSchema(
+        db
+          .prepare(
+            `SELECT 1 FROM pragma_index_list('arr_monitoring_automation_runs') WHERE name=? AND "unique"=1 AND partial=1`,
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    requireSchema(
       table.get("arr_command_ledger_state") &&
         table.get("arr_command_intents") &&
         table.get("arr_command_events") &&
@@ -322,7 +391,7 @@ export function assertDatabaseSchema(databasePath) {
       "SELECT id, write_hold, hold_reason FROM arr_command_ledger_state LIMIT 0",
     );
     db.prepare(
-      "SELECT id, creator_id, instance_id, operation, channel, target_kind, media_id, item_id, tmdb_id, season_number, episode_number, state, reason, created_at_ms, updated_at_ms, claim_digest, dispatch_admitted_at_ms, native_command_id, source_activation_id, targeted_write_epoch, reconciled_status, reconciled_queued_at_ms, reconciled_observed_at_ms, reconciled_at_ms, batch_ref, batch_position, batch_size, scheduler_run_id FROM arr_command_intents LIMIT 0",
+      "SELECT id, creator_id, instance_id, operation, channel, target_kind, media_id, item_id, tmdb_id, season_number, episode_number, state, reason, created_at_ms, updated_at_ms, claim_digest, dispatch_admitted_at_ms, native_command_id, source_activation_id, targeted_write_epoch, release_grab_write_epoch, reconciled_status, reconciled_queued_at_ms, reconciled_observed_at_ms, reconciled_at_ms, batch_ref, batch_position, batch_size, scheduler_run_id FROM arr_command_intents LIMIT 0",
     );
     db.prepare(
       "SELECT id, command_id, observed_at_ms, state, reason, origin FROM arr_command_events LIMIT 0",
@@ -404,6 +473,705 @@ export function assertDatabaseSchema(databasePath) {
           "SELECT 1 FROM sqlite_schema WHERE name='arr_health_incident_open_idx' AND type='index' AND sql LIKE '%WHERE %closed_at_ms% IS NULL%'",
         )
         .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(table.get("arr_health_rollups"), "DATABASE_SCHEMA_LAYOUT");
+    db.prepare(
+      "SELECT instance_id,activation_id,period,bucket_start_ms,payload_json FROM arr_health_rollups LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_foreign_key_list('arr_health_rollups') WHERE "from"='instance_id' AND "table"='arr_instances' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+        )
+        .get() &&
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('arr_health_rollups') WHERE pk>0",
+          )
+          .get()?.n === 4 &&
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_health_rollup_retention_idx' AND type='index'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      table.get("arr_health_alerts") && table.get("arr_health_alert_events"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT id,instance_id,activation_id,code,opened_at_ms,last_seen_ms,closed_at_ms,resolution FROM arr_health_alerts LIMIT 0",
+    );
+    db.prepare(
+      "SELECT id,alert_id,observed_at_ms,kind FROM arr_health_alert_events LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_health_alerts_open_idx' AND type='index' AND sql LIKE '%WHERE %closed_at_ms% IS NULL%'",
+        )
+        .get() &&
+        db
+          .prepare(
+            `SELECT 1 FROM pragma_foreign_key_list('arr_health_alert_events') WHERE "from"='alert_id' AND "table"='arr_health_alerts' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      table.get("arr_mcp_daily_statistics"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT day_start_ms,tool,actor,client,calls,errors,latency_total_ms,latency_min_ms,latency_max_ms FROM arr_mcp_daily_statistics LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM pragma_table_info('arr_mcp_daily_statistics') WHERE pk>0",
+        )
+        .get()?.n === 4,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const [name, columns, index] of [
+      [
+        "arr_service_version_observations",
+        "instance_id,activation_id,hour_start_ms,observed_at_ms,sample_at_ms,version,branch",
+        "arr_service_version_retention_idx",
+      ],
+      [
+        "arr_service_update_observations",
+        "instance_id,activation_id,day_start_ms,checked_at_ms,installed_version,branch,state,candidate_version",
+        "arr_service_update_retention_idx",
+      ],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === 3 &&
+          db
+            .prepare(
+              "SELECT 1 FROM sqlite_schema WHERE name=? AND type='index'",
+            )
+            .get(index) &&
+          db
+            .prepare(
+              "SELECT 1 FROM pragma_foreign_key_list('" +
+                name +
+                "') WHERE \"from\"='instance_id' AND \"table\"='arr_instances' AND \"to\"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'",
+            )
+            .get(),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    for (const [name, columns, pk] of [
+      [
+        "arr_notification_events",
+        "id,dedup_key,instance_id,activation_id,category,code,transition,severity,observed_at_ms,candidate_version",
+        1,
+      ],
+      ["arr_notification_reads", "user_id,event_id,read_at_ms", 2],
+      ["arr_notification_preferences", "user_id,instance_id,category,mode", 3],
+      ["arr_notification_system_states", "code,active,observed_at_ms", 1],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_notification_source_idx' AND type='index'",
+        )
+        .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM pragma_foreign_key_list('arr_notification_reads') WHERE \"from\"='event_id' AND \"table\"='arr_notification_events' AND on_delete='CASCADE'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const [name, columns, pk] of [
+      [
+        "arr_notification_delivery_routes",
+        "id,route_digest,actor_id,source_id,activation_id,channel,mode,approved_by,approved_at_ms,enabled",
+        1,
+      ],
+      [
+        "arr_notification_deliveries",
+        "id,route_id,route_digest,actor_id,activation_id,window_key,item_count,truncated,state,attempts,due_at_ms,created_at_ms,updated_at_ms,claim_digest,reason",
+        1,
+      ],
+      ["arr_notification_delivery_items", "delivery_id,event_id", 2],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    for (const [name, columns, pk] of [
+      ["arr_security_notifications", "id,code,slot,observed_at_ms", 1],
+      [
+        "arr_account_security_notifications",
+        "id,user_id,code,observed_at_ms",
+        1,
+      ],
+      [
+        "arr_calendar_observations",
+        "instance_id,activation_id,identity_digest,media_kind,observed_at_ms,air_at,cinema_date,digital_date,physical_date,file_state,finale_type",
+        3,
+      ],
+      [
+        "arr_calendar_scan_state",
+        "instance_id,activation_id,window_kind,slot,status,observed_at_ms,row_count",
+        3,
+      ],
+      [
+        "arr_calendar_notification_details",
+        "event_id,media_kind,native_id,series_id,season_number,episode_number,label,date_kind,previous_date,current_date",
+        1,
+      ],
+      [
+        "arr_calendar_notification_preferences",
+        "user_id,instance_id,code,channel,mode,updated_at_ms",
+        4,
+      ],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    for (const [name, columns, pk] of [
+      [
+        "arr_movie_addition_grants",
+        "user_id,instance_id,activation_id,write_epoch,approved_at_ms",
+        2,
+      ],
+      [
+        "arr_movie_addition_intents",
+        "id,creator_id,instance_id,activation_id,write_epoch,channel,tmdb_id,profile_id,folder_id,tags_json,minimum_availability,addition_mode,evidence_digest,state,reason,created_at_ms,updated_at_ms,claim_digest,dispatched_at_ms,native_movie_id",
+        1,
+      ],
+      [
+        "arr_movie_addition_events",
+        "id,addition_id,observed_at_ms,state,reason",
+        1,
+      ],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('arr_movie_addition_intents') WHERE name='arr_movie_addition_duplicate_guard' AND "unique"=1 AND partial=1`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const name of [
+      "arr_movie_addition_intent_identity_guard",
+      "arr_movie_addition_intent_state_guard",
+      "arr_movie_addition_intent_no_delete",
+      "arr_movie_addition_event_no_update",
+      "arr_movie_addition_event_no_delete",
+      "arr_movie_addition_intent_audit_insert",
+      "arr_movie_addition_intent_audit_update",
+      "arr_movie_addition_grant_activation_guard",
+      "arr_movie_addition_grant_revoke",
+    ]) {
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger'",
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    for (const [name, columns, pk] of [
+      [
+        "arr_series_addition_grants",
+        "user_id,instance_id,activation_id,write_epoch,approved_at_ms",
+        2,
+      ],
+      [
+        "arr_series_addition_intents",
+        "id,creator_id,instance_id,activation_id,write_epoch,channel,tvdb_id,profile_id,folder_id,tags_json,series_type,season_folder,revision,addition_mode,evidence_digest,state,reason,created_at_ms,updated_at_ms,claim_digest,dispatched_at_ms,native_series_id",
+        1,
+      ],
+      [
+        "arr_series_addition_events",
+        "id,addition_id,observed_at_ms,state,reason",
+        1,
+      ],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('arr_series_addition_intents') WHERE name='arr_series_addition_duplicate_guard' AND "unique"=1 AND partial=1`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const name of [
+      "arr_series_addition_intent_identity_guard",
+      "arr_series_addition_intent_state_guard",
+      "arr_series_addition_intent_no_delete",
+      "arr_series_addition_event_no_update",
+      "arr_series_addition_event_no_delete",
+      "arr_series_addition_intent_audit_insert",
+      "arr_series_addition_intent_audit_update",
+      "arr_series_addition_grant_activation_guard",
+      "arr_series_addition_grant_revoke",
+    ]) {
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger'",
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    for (const [name, columns, pk] of [
+      [
+        "arr_episode_monitoring_grants",
+        "user_id,instance_id,activation_id,write_epoch,approved_at_ms",
+        2,
+      ],
+      [
+        "arr_episode_monitoring_intents",
+        "id,creator_id,instance_id,activation_id,write_epoch,revision,channel,series_id,tvdb_id,operation,include_specials,targets_json,changed_ids_json,evidence_digest,expected_observation_digest,state,reason,created_at_ms,updated_at_ms,claim_digest,dispatched_at_ms",
+        1,
+      ],
+      [
+        "arr_episode_monitoring_events",
+        "id,intent_id,observed_at_ms,state,reason",
+        1,
+      ],
+      [
+        "arr_episode_monitoring_reversals",
+        "undo_intent_id,original_intent_id",
+        1,
+      ],
+      [
+        "arr_episode_mode_steps",
+        "intent_id,review_id,step,decision_digest,before_observation_digest,prior_intent_id",
+        1,
+      ],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('arr_episode_monitoring_intents') WHERE name='arr_episode_monitoring_pending_guard' AND "unique"=1 AND partial=1`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('arr_episode_mode_steps') WHERE name='arr_episode_mode_steps_review_step_idx' AND "unique"=1`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const name of [
+      "arr_episode_monitoring_identity_guard",
+      "arr_episode_monitoring_state_guard",
+      "arr_episode_monitoring_insert_guard",
+      "arr_episode_monitoring_intent_no_delete",
+      "arr_episode_monitoring_event_no_update",
+      "arr_episode_monitoring_event_no_delete",
+      "arr_episode_monitoring_audit_insert",
+      "arr_episode_monitoring_audit_update",
+      "arr_episode_monitoring_grant_activation_guard",
+      "arr_episode_monitoring_grant_revoke",
+      "arr_episode_monitoring_grant_no_update",
+      "arr_episode_monitoring_reversal_insert_guard",
+      "arr_episode_monitoring_reversal_no_update",
+      "arr_episode_monitoring_reversal_no_delete",
+      "arr_episode_mode_step_insert_guard",
+      "arr_episode_mode_step_no_update",
+      "arr_episode_mode_step_no_delete",
+    ]) {
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger'",
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    for (const [name, columns, pk] of [
+      [
+        "arr_movie_monitoring_grants",
+        "user_id,instance_id,activation_id,write_epoch,approved_at_ms",
+        2,
+      ],
+      [
+        "arr_movie_monitoring_intents",
+        "id,creator_id,instance_id,activation_id,write_epoch,revision,channel,native_movie_id,tmdb_id,before_monitored,monitored,evidence_digest,expected_observation_digest,state,reason,created_at_ms,updated_at_ms,claim_digest,dispatched_at_ms",
+        1,
+      ],
+      [
+        "arr_movie_monitoring_events",
+        "id,intent_id,observed_at_ms,state,reason",
+        1,
+      ],
+      [
+        "arr_movie_monitoring_reversals",
+        "undo_intent_id,original_intent_id",
+        1,
+      ],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('arr_movie_monitoring_intents') WHERE name='arr_movie_monitoring_pending_guard' AND "unique"=1 AND partial=1`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('arr_movie_monitoring_intents') WHERE name='arr_movie_monitoring_native_pending_guard' AND "unique"=1 AND partial=1`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const name of [
+      "arr_movie_monitoring_identity_guard",
+      "arr_movie_monitoring_state_guard",
+      "arr_movie_monitoring_insert_guard",
+      "arr_movie_monitoring_intent_no_delete",
+      "arr_movie_monitoring_event_no_update",
+      "arr_movie_monitoring_event_no_delete",
+      "arr_movie_monitoring_audit_insert",
+      "arr_movie_monitoring_audit_update",
+      "arr_movie_monitoring_grant_activation_guard",
+      "arr_movie_monitoring_grant_revoke",
+      "arr_movie_monitoring_grant_no_update",
+      "arr_movie_monitoring_reversal_insert_guard",
+      "arr_movie_monitoring_reversal_no_update",
+      "arr_movie_monitoring_reversal_no_delete",
+    ]) {
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger'",
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    for (const [name, columns, pk] of [
+      [
+        "arr_series_policy_grants",
+        "user_id,instance_id,activation_id,write_epoch,approved_at_ms",
+        2,
+      ],
+      [
+        "arr_series_policy_intents",
+        "id,creator_id,instance_id,activation_id,write_epoch,revision,channel,series_id,tvdb_id,policy_kind,before_enabled,enabled,evidence_digest,expected_observation_digest,state,reason,created_at_ms,updated_at_ms,claim_digest,dispatched_at_ms",
+        1,
+      ],
+      [
+        "arr_series_policy_events",
+        "id,intent_id,observed_at_ms,state,reason",
+        1,
+      ],
+      ["arr_series_policy_reversals", "undo_intent_id,original_intent_id", 1],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('arr_series_policy_intents') WHERE name='arr_series_policy_pending_guard' AND "unique"=1 AND partial=1`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('arr_series_policy_intents') WHERE name='arr_series_policy_native_pending_guard' AND "unique"=1 AND partial=1`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const name of [
+      "arr_series_policy_identity_guard",
+      "arr_series_policy_state_guard",
+      "arr_series_policy_insert_guard",
+      "arr_series_policy_intent_no_delete",
+      "arr_series_policy_event_no_update",
+      "arr_series_policy_event_no_delete",
+      "arr_series_policy_audit_insert",
+      "arr_series_policy_audit_update",
+      "arr_series_policy_grant_activation_guard",
+      "arr_series_policy_grant_revoke",
+      "arr_series_policy_grant_no_update",
+      "arr_series_policy_reversal_insert_guard",
+      "arr_series_policy_reversal_no_update",
+      "arr_series_policy_reversal_no_delete",
+      "arr_series_policy_episode_pending_guard",
+      "arr_episode_monitoring_policy_pending_guard",
+      "arr_series_policy_episode_later_undo_guard",
+      "arr_episode_monitoring_policy_later_undo_guard",
+    ]) {
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger'",
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    for (const [name, columns, pk] of [
+      [
+        "arr_season_policy_grants",
+        "user_id,instance_id,activation_id,write_epoch,approved_at_ms",
+        2,
+      ],
+      [
+        "arr_season_policy_intents",
+        "id,creator_id,instance_id,activation_id,write_epoch,revision,channel,series_id,tvdb_id,season_number,before_enabled,enabled,evidence_digest,expected_observation_digest,state,reason,created_at_ms,updated_at_ms,claim_digest,dispatched_at_ms",
+        1,
+      ],
+      [
+        "arr_season_policy_events",
+        "id,intent_id,observed_at_ms,state,reason",
+        1,
+      ],
+      ["arr_season_policy_reversals", "undo_intent_id,original_intent_id", 1],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('arr_season_policy_intents') WHERE name='arr_season_policy_pending_guard' AND "unique"=1 AND partial=1`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('arr_season_policy_intents') WHERE name='arr_season_policy_native_pending_guard' AND "unique"=1 AND partial=1`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const name of [
+      "arr_season_policy_identity_guard",
+      "arr_season_policy_state_guard",
+      "arr_season_policy_insert_guard",
+      "arr_season_policy_intent_no_delete",
+      "arr_season_policy_event_no_update",
+      "arr_season_policy_event_no_delete",
+      "arr_season_policy_audit_insert",
+      "arr_season_policy_audit_update",
+      "arr_season_policy_grant_activation_guard",
+      "arr_season_policy_grant_revoke",
+      "arr_season_policy_grant_no_update",
+      "arr_season_policy_reversal_insert_guard",
+      "arr_season_policy_reversal_no_update",
+      "arr_season_policy_reversal_no_delete",
+      "arr_season_policy_episode_pending_guard",
+      "arr_episode_monitoring_season_policy_pending_guard",
+      "arr_season_policy_episode_later_undo_guard",
+      "arr_episode_monitoring_season_policy_later_undo_guard",
+      "arr_season_policy_series_pending_guard",
+      "arr_series_policy_season_policy_pending_guard",
+      "arr_season_policy_series_later_undo_guard",
+      "arr_series_policy_season_policy_later_undo_guard",
+    ]) {
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger'",
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_account_security_owner_idx' AND type='index'",
+        )
+        .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_account_security_retention_idx' AND type='index'",
+          )
+          .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM pragma_foreign_key_list('arr_account_security_notifications') WHERE \"from\"='user_id' AND \"table\"='user_accounts' AND on_delete='CASCADE'",
+          )
+          .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_account_security_mfa_confirmed' AND type='trigger' AND tbl_name='totp_factors'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_security_notification_retention_idx' AND type='index'",
+        )
+        .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM pragma_index_list('arr_security_notifications') AS i WHERE i.\"unique\"=1 AND (SELECT group_concat(name,',') FROM (SELECT name FROM pragma_index_info(i.name) ORDER BY seqno))='code,slot'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_calendar_observation_retention_idx' AND type='index'",
+        )
+        .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM pragma_foreign_key_list('arr_calendar_notification_details') WHERE \"from\"='event_id' AND \"table\"='arr_notification_events' AND on_delete='CASCADE'",
+          )
+          .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM pragma_foreign_key_list('arr_notification_delivery_items') WHERE \"from\"='event_id' AND \"table\"='arr_notification_events' AND on_delete='CASCADE'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_notification_delivery_claim_idx' AND type='index' AND sql LIKE '%WHERE claim_digest IS NOT NULL%'",
+        )
+        .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM pragma_foreign_key_list('arr_notification_delivery_items') WHERE \"from\"='delivery_id' AND \"table\"='arr_notification_deliveries' AND on_delete='CASCADE'",
+          )
+          .get(),
       "DATABASE_SCHEMA_LAYOUT",
     );
     requireSchema(
@@ -677,6 +1445,92 @@ export function assertDatabaseSchema(databasePath) {
         commandGrantIndex[0]?.name === "instance_id",
       "DATABASE_SCHEMA_LAYOUT",
     );
+    requireSchema(
+      table.get("arr_release_grab_grants"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT user_id,instance_id,activation_id,write_epoch,approved_at_ms FROM arr_release_grab_grants LIMIT 0",
+    );
+    const releaseGrantPk = db
+      .prepare(
+        "SELECT name FROM pragma_table_info('arr_release_grab_grants') WHERE pk>0 ORDER BY pk",
+      )
+      .all();
+    const releaseGrantFks = db
+      .prepare(
+        `SELECT "from" AS name,"table" AS target,"to" AS destination FROM pragma_foreign_key_list('arr_release_grab_grants') WHERE on_delete='CASCADE' AND on_update='RESTRICT' ORDER BY "table","from"`,
+      )
+      .all();
+    const releaseGrantIndex = db
+      .prepare(
+        "SELECT name FROM pragma_index_info('arr_release_grab_grants_instance_id_idx') ORDER BY seqno",
+      )
+      .all();
+    requireSchema(
+      JSON.stringify(releaseGrantPk.map((c) => c.name)) ===
+        JSON.stringify(["user_id", "instance_id"]) &&
+        JSON.stringify(
+          releaseGrantFks.map((c) => [c.name, c.target, c.destination]),
+        ) ===
+          JSON.stringify([
+            ["instance_id", "arr_instance_connections", "instance_id"],
+            ["instance_id", "arr_instance_grants", "instance_id"],
+            ["user_id", "arr_instance_grants", "user_id"],
+          ]) &&
+        releaseGrantIndex.length === 1 &&
+        releaseGrantIndex[0]?.name === "instance_id",
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const name of [
+      "arr_release_grab_epoch_guard",
+      "arr_release_grab_epoch_immutable",
+    ]) {
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger'",
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      table.get("arr_release_grab_evidence"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT command_id,version,key_generation,scope_digest,reference_digest,torrent_digest FROM arr_release_grab_evidence LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT name FROM pragma_table_info('arr_release_grab_evidence') WHERE pk=1",
+        )
+        .get()?.name === "command_id",
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_foreign_key_list('arr_release_grab_evidence') WHERE "from"='command_id' AND "table"='arr_command_intents' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const name of [
+      "arr_release_evidence_reservation_guard",
+      "arr_release_evidence_immutable",
+      "arr_release_evidence_erase_anonymized",
+    ])
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger'",
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
     db.prepare(
       "SELECT id, token_digest, expires_at_ms, completed_at_ms FROM bootstrap_state LIMIT 0",

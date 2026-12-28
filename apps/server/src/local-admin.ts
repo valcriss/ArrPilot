@@ -10,7 +10,9 @@ const stopping = new AbortController();
 const requestStop = () => stopping.abort();
 const terminalOperation =
   args.length === 1 &&
-  (args[0] === "bootstrap-terminal" || args[0] === "totp-terminal");
+  (args[0] === "bootstrap-terminal" ||
+    args[0] === "totp-terminal" ||
+    args[0] === "notification-seal");
 const interactiveOperation =
   terminalOperation ||
   (args.length === 1 &&

@@ -28,7 +28,15 @@ export function localPreviewFixtureCode(
   }
 }
 
-export async function localPreviewFixture(t) {
+export async function localPreviewFixture(
+  t,
+  { previousSessionLifetimeMs = 60_000 } = {},
+) {
+  assert.ok(
+    Number.isSafeInteger(previousSessionLifetimeMs) &&
+      previousSessionLifetimeMs > 0 &&
+      previousSessionLifetimeMs <= 300_000,
+  );
   const { file, input, withDb } = await fixture(t);
   const admin = await initializeOfflineAdministrator(file, input);
   assert.equal(admin.kind, "created");
@@ -59,7 +67,7 @@ export async function localPreviewFixture(t) {
         sessionDigest,
         now,
         now,
-        now + 60_000,
+        now + previousSessionLifetimeMs,
       );
     });
   } finally {

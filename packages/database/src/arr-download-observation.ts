@@ -4,7 +4,7 @@ import {
 } from "./arr-active-connection.js";
 import {
   activeMaintenance,
-  currentBinding,
+  currentHealthCollectorBinding as currentBinding,
   readVisibleActivation,
 } from "./arr-health-observation.js";
 import type {

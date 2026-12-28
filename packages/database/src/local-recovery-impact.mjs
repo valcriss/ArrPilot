@@ -106,10 +106,62 @@ function quarantineScheduler(db, now) {
   ).run(t);
 }
 
+function quarantineMonitoringAutomations(db, now) {
+  if (
+    !db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE name='arr_monitoring_automation_rules' AND type='table'",
+      )
+      .get()
+  )
+    return;
+  const count = db
+    .prepare(
+      "SELECT count(*) AS n FROM arr_monitoring_automation_rules WHERE status='scheduled'",
+    )
+    .get().n;
+  if (
+    !count &&
+    !db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE name='arr_monitoring_automation_runs' AND type='table'",
+      )
+      .get()
+  )
+    return;
+  const t = now();
+  if (!Number.isSafeInteger(t) || t < 1 || t > 8640000000000000)
+    throw Error("RECOVERY_MONITORING_AUTOMATION_CLOCK_INVALID");
+  db.prepare(
+    "UPDATE arr_monitoring_automation_rules SET status='suspended',reason='restored',next_check_ms=NULL,updated_at_ms=max(updated_at_ms,?) WHERE status='scheduled'",
+  ).run(t);
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE name='arr_monitoring_automation_runs' AND type='table'",
+      )
+      .get()
+  ) {
+    // Native ledgers were quarantined before this point. No claimed child
+    // survives restore; no-child claims also require a new explicit review.
+    db.prepare(
+      `UPDATE arr_monitoring_automation_runs SET state=CASE WHEN child_id IS NULL THEN 'suspended' ELSE 'unknown' END,
+      reason='restored',finished_at_ms=max(claimed_at_ms,?) WHERE state='claimed'`,
+    ).run(t);
+  }
+}
+
 function hasHealth(db) {
   return !!db
     .prepare(
       "SELECT 1 FROM sqlite_schema WHERE name='arr_health_trackers' AND type='table'",
+    )
+    .get();
+}
+function hasHealthAlerts(db) {
+  return !!db
+    .prepare(
+      "SELECT 1 FROM sqlite_schema WHERE name='arr_health_alerts' AND type='table'",
     )
     .get();
 }
@@ -124,6 +176,54 @@ function quarantineHealth(db, now) {
     "UPDATE arr_health_incidents SET closed_at_ms=max(opened_at_ms,?),resolution='restored' WHERE closed_at_ms IS NULL",
   ).run(t);
   db.exec("DELETE FROM arr_health_trackers");
+  if (hasHealthAlerts(db)) {
+    db.prepare(
+      `INSERT INTO arr_health_alert_events(alert_id,observed_at_ms,kind)
+      SELECT id,max(last_seen_ms,?),'interrupted' FROM arr_health_alerts WHERE closed_at_ms IS NULL`,
+    ).run(t);
+    db.prepare(
+      "UPDATE arr_health_alerts SET closed_at_ms=max(last_seen_ms,?),resolution='restored' WHERE closed_at_ms IS NULL",
+    ).run(t);
+  }
+}
+function hasNotificationDelivery(db) {
+  return !!db
+    .prepare(
+      "SELECT 1 FROM sqlite_schema WHERE name='arr_notification_delivery_routes' AND type='table'",
+    )
+    .get();
+}
+function hasCalendarNotifications(db) {
+  return !!db
+    .prepare(
+      "SELECT 1 FROM sqlite_schema WHERE name='arr_calendar_notification_preferences' AND type='table'",
+    )
+    .get();
+}
+function quarantineCalendarNotifications(db, now) {
+  if (!hasCalendarNotifications(db)) return;
+  const t = now();
+  if (!Number.isSafeInteger(t) || t < 1)
+    throw Error("RECOVERY_CALENDAR_CLOCK_INVALID");
+  db.prepare(
+    "UPDATE arr_calendar_notification_preferences SET mode='none',updated_at_ms=max(updated_at_ms,?) WHERE channel<>'internal' AND mode<>'none'",
+  ).run(t);
+  db.prepare(
+    "UPDATE arr_calendar_scan_state SET status='unavailable',observed_at_ms=max(observed_at_ms,?),row_count=NULL WHERE status='claimed'",
+  ).run(t);
+}
+function quarantineNotificationDelivery(db, now) {
+  if (!hasNotificationDelivery(db)) return;
+  const t = now();
+  if (!Number.isSafeInteger(t) || t < 1)
+    throw Error("RECOVERY_NOTIFICATION_CLOCK_INVALID");
+  db.exec("UPDATE arr_notification_delivery_routes SET enabled=0");
+  db.prepare(
+    "UPDATE arr_notification_deliveries SET state='cancelled',reason='restored',claim_digest=NULL,updated_at_ms=max(updated_at_ms,?) WHERE state IN ('pending','reserved')",
+  ).run(t);
+  db.prepare(
+    "UPDATE arr_notification_deliveries SET state='unknown',reason='restored',claim_digest=NULL,updated_at_ms=max(updated_at_ms,?) WHERE state='dispatching'",
+  ).run(t);
 }
 export function resetRestoredAccess(file, now = Date.now) {
   const db = new DatabaseSync(file, { allowExtension: false });
@@ -151,8 +251,151 @@ export function resetRestoredAccess(file, now = Date.now) {
       ).run(observedAt);
     }
     quarantineCommands(db, now);
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_movie_addition_intents' AND type='table'",
+        )
+        .get()
+    ) {
+      const pending = db
+        .prepare(
+          "SELECT 1 FROM arr_movie_addition_intents WHERE state IN ('reserved','dispatching') LIMIT 1",
+        )
+        .get();
+      if (pending) {
+        const t = now();
+        if (!Number.isSafeInteger(t) || t < 1)
+          throw Error("RECOVERY_MOVIE_ADDITION_CLOCK_INVALID");
+        db.prepare(
+          "UPDATE arr_movie_addition_intents SET state='outcome-unknown',reason='restored-uncertain',claim_digest=NULL,updated_at_ms=max(updated_at_ms,?) WHERE state IN ('reserved','dispatching')",
+        ).run(t);
+      }
+      db.exec("DELETE FROM arr_movie_addition_grants");
+    }
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_series_addition_intents' AND type='table'",
+        )
+        .get()
+    ) {
+      const pending = db
+        .prepare(
+          "SELECT 1 FROM arr_series_addition_intents WHERE state IN ('reserved','dispatching') LIMIT 1",
+        )
+        .get();
+      if (pending) {
+        const t = now();
+        if (!Number.isSafeInteger(t) || t < 1)
+          throw Error("RECOVERY_SERIES_ADDITION_CLOCK_INVALID");
+        db.prepare(
+          "UPDATE arr_series_addition_intents SET state='outcome-unknown',reason='restored-uncertain',claim_digest=NULL,updated_at_ms=max(updated_at_ms,?) WHERE state IN ('reserved','dispatching')",
+        ).run(t);
+      }
+      db.exec("DELETE FROM arr_series_addition_grants");
+    }
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_episode_monitoring_intents' AND type='table'",
+        )
+        .get()
+    ) {
+      const pending = db
+        .prepare(
+          "SELECT 1 FROM arr_episode_monitoring_intents WHERE state IN ('reserved','dispatching','reported') LIMIT 1",
+        )
+        .get();
+      if (pending) {
+        const t = now();
+        if (!Number.isSafeInteger(t) || t < 1)
+          throw Error("RECOVERY_EPISODE_MONITORING_CLOCK_INVALID");
+        db.prepare(
+          `UPDATE arr_episode_monitoring_intents SET state=CASE WHEN dispatched_at_ms IS NULL THEN 'refused' ELSE 'outcome-unknown' END,
+          reason=CASE WHEN dispatched_at_ms IS NULL THEN 'interrupted-before-dispatch' ELSE 'restored-uncertain' END,
+          claim_digest=NULL,updated_at_ms=max(updated_at_ms,?) WHERE state IN ('reserved','dispatching','reported')`,
+        ).run(t);
+      }
+      db.exec("DELETE FROM arr_episode_monitoring_grants");
+    }
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_movie_monitoring_intents' AND type='table'",
+        )
+        .get()
+    ) {
+      const pending = db
+        .prepare(
+          "SELECT 1 FROM arr_movie_monitoring_intents WHERE state IN ('reserved','dispatching','reported') LIMIT 1",
+        )
+        .get();
+      if (pending) {
+        const t = now();
+        if (!Number.isSafeInteger(t) || t < 1)
+          throw Error("RECOVERY_MOVIE_MONITORING_CLOCK_INVALID");
+        db.prepare(
+          `UPDATE arr_movie_monitoring_intents SET state=CASE WHEN dispatched_at_ms IS NULL THEN 'refused' ELSE 'outcome-unknown' END,
+          reason=CASE WHEN dispatched_at_ms IS NULL THEN 'interrupted-before-dispatch' ELSE 'restored-uncertain' END,
+          claim_digest=NULL,updated_at_ms=max(updated_at_ms,?) WHERE state IN ('reserved','dispatching','reported')`,
+        ).run(t);
+      }
+      db.exec("DELETE FROM arr_movie_monitoring_grants");
+    }
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_series_policy_intents' AND type='table'",
+        )
+        .get()
+    ) {
+      const pending = db
+        .prepare(
+          "SELECT 1 FROM arr_series_policy_intents WHERE state IN ('reserved','dispatching','reported') LIMIT 1",
+        )
+        .get();
+      if (pending) {
+        const t = now();
+        if (!Number.isSafeInteger(t) || t < 1)
+          throw Error("RECOVERY_SERIES_POLICY_CLOCK_INVALID");
+        db.prepare(
+          `UPDATE arr_series_policy_intents SET state=CASE WHEN dispatched_at_ms IS NULL THEN 'refused' ELSE 'outcome-unknown' END,
+          reason=CASE WHEN dispatched_at_ms IS NULL THEN 'interrupted-before-dispatch' ELSE 'restored-uncertain' END,
+          claim_digest=NULL,updated_at_ms=max(updated_at_ms,?) WHERE state IN ('reserved','dispatching','reported')`,
+        ).run(t);
+      }
+      db.exec("DELETE FROM arr_series_policy_grants");
+    }
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_season_policy_intents' AND type='table'",
+        )
+        .get()
+    ) {
+      const pending = db
+        .prepare(
+          "SELECT 1 FROM arr_season_policy_intents WHERE state IN ('reserved','dispatching','reported') LIMIT 1",
+        )
+        .get();
+      if (pending) {
+        const t = now();
+        if (!Number.isSafeInteger(t) || t < 1)
+          throw Error("RECOVERY_SEASON_POLICY_CLOCK_INVALID");
+        db.prepare(
+          `UPDATE arr_season_policy_intents SET state=CASE WHEN dispatched_at_ms IS NULL THEN 'refused' ELSE 'outcome-unknown' END,
+          reason=CASE WHEN dispatched_at_ms IS NULL THEN 'interrupted-before-dispatch' ELSE 'restored-uncertain' END,
+          claim_digest=NULL,updated_at_ms=max(updated_at_ms,?) WHERE state IN ('reserved','dispatching','reported')`,
+        ).run(t);
+      }
+      db.exec("DELETE FROM arr_season_policy_grants");
+    }
     quarantineScheduler(db, now);
+    quarantineMonitoringAutomations(db, now);
     quarantineHealth(db, now);
+    quarantineNotificationDelivery(db, now);
+    quarantineCalendarNotifications(db, now);
     if (
       db
         .prepare(
@@ -178,6 +421,15 @@ export function resetRestoredAccess(file, now = Date.now) {
           .get()
       )
         db.exec("DELETE FROM arr_targeted_search_grants");
+      if (
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_release_grab_grants' AND type='table'",
+          )
+          .get()
+      )
+        db.exec("DELETE FROM arr_release_grab_grants");
+
       db.exec(`INSERT INTO arr_instance_drafts (instance_id,base_url,api_key_envelope)
         SELECT instance_id,base_url,api_key_envelope FROM arr_instance_connections;
         DELETE FROM arr_instance_connections;`);
@@ -212,6 +464,20 @@ export function previewRestoreImpact(file, archive, format, installationKey) {
         ...Object.fromEntries(
           changes.map(([name, table, where]) => [name, count(table, where)]),
         ),
+        ...(db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_monitoring_automation_rules' AND type='table'",
+          )
+          .get()
+          ? {
+              monitoringRulesSuspended:
+                count("monitoring_rule_intents", "WHERE status='scheduled'") +
+                count(
+                  "arr_monitoring_automation_rules",
+                  "WHERE status='scheduled'",
+                ),
+            }
+          : {}),
         ...(hasScheduler(db)
           ? {
               scheduledRulesSuspended: count(
@@ -231,6 +497,38 @@ export function previewRestoreImpact(file, archive, format, installationKey) {
                 "WHERE closed_at_ms IS NULL",
               ),
               healthTrackersCleared: count("arr_health_trackers"),
+            }
+          : {}),
+        ...(hasHealthAlerts(db)
+          ? {
+              healthAlertsQuarantined: count(
+                "arr_health_alerts",
+                "WHERE closed_at_ms IS NULL",
+              ),
+            }
+          : {}),
+        ...(hasNotificationDelivery(db)
+          ? {
+              notificationRoutesDisabled: count(
+                "arr_notification_delivery_routes",
+                "WHERE enabled=1",
+              ),
+              notificationDeliveriesQuarantined: count(
+                "arr_notification_deliveries",
+                "WHERE state IN ('pending','reserved','dispatching')",
+              ),
+            }
+          : {}),
+        ...(hasCalendarNotifications(db)
+          ? {
+              calendarExternalPreferencesDisabled: count(
+                "arr_calendar_notification_preferences",
+                "WHERE channel<>'internal' AND mode<>'none'",
+              ),
+              calendarClaimsQuarantined: count(
+                "arr_calendar_scan_state",
+                "WHERE status='claimed'",
+              ),
             }
           : {}),
         ...(hasCommandLedger(db)

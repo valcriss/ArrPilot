@@ -48,6 +48,7 @@ export function projectPrivateSonarrEpisodes(
   seriesId: number,
   raw: unknown,
   includeFileDetails = false,
+  includeNativeIdentity = false,
 ) {
   if (
     !isPrivateSonarrSeriesId(seriesId) ||
@@ -73,6 +74,7 @@ export function projectPrivateSonarrEpisodes(
     )
     .map(
       ({
+        id: episodeId,
         seasonNumber,
         episodeNumber,
         title,
@@ -90,6 +92,7 @@ export function projectPrivateSonarrEpisodes(
         hasFile,
         airDateUtc,
         airDate,
+        ...(includeNativeIdentity ? { episodeId } : {}),
         ...(includeFileDetails &&
         hasFile === true &&
         episodeFile &&

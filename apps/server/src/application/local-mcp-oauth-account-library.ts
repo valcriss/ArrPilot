@@ -10,12 +10,30 @@ export type LocalFixtureReadConsent = Readonly<{
   preferencesRead?: true;
   preferencesWrite?: true;
   targetedSearch?: true;
+  supervisionRead?: true;
+  mediaSearch?: true;
+  mediaAdd?: true;
+  seriesAdd?: true;
+  seriesMonitor?: true;
+  seriesPolicy?: true;
+  seasonPolicy?: true;
+  movieMonitor?: true;
+  releaseGrab?: true;
   sources: readonly string[];
 }>;
 
 function verifiedBinding(auth: AuthInfo) {
   const accountId = auth.extra?.["accountId"];
   const consentId = auth.extra?.["consentId"];
+  const supervision = auth.scopes.includes("supervision:read");
+  const mediaSearch = auth.scopes.includes("media:search");
+  const mediaAdd = auth.scopes.includes("media:add");
+  const seriesAdd = auth.scopes.includes("series:add");
+  const seriesMonitor = auth.scopes.includes("series:monitor");
+  const seriesPolicy = auth.scopes.includes("series:policy");
+  const seasonPolicy = auth.scopes.includes("season:policy");
+  const movieMonitor = auth.scopes.includes("movie:monitor");
+  const releaseGrab = auth.scopes.includes("release:grab");
   const targeted =
     auth.scopes.includes("releases:search") &&
     auth.scopes.includes("downloads:write");
@@ -29,6 +47,23 @@ function verifiedBinding(auth: AuthInfo) {
     !auth.scopes.includes("library:read") ||
     auth.scopes.includes("releases:search") !==
       auth.scopes.includes("downloads:write") ||
+    ((mediaAdd || seriesAdd) && !mediaSearch) ||
+    (mediaAdd && seriesAdd) ||
+    ((seriesMonitor ||
+      movieMonitor ||
+      seriesPolicy ||
+      seasonPolicy ||
+      releaseGrab) &&
+      auth.scopes.length !== 2) ||
+    (mediaSearch &&
+      (supervision ||
+        targeted ||
+        auth.scopes.includes("preferences:read") ||
+        auth.scopes.includes("preferences:write"))) ||
+    (supervision &&
+      (targeted ||
+        auth.scopes.includes("preferences:read") ||
+        auth.scopes.includes("preferences:write"))) ||
     (targeted &&
       (!auth.scopes.includes("preferences:read") ||
         auth.scopes.includes("preferences:write"))) ||
@@ -39,7 +74,16 @@ function verifiedBinding(auth: AuthInfo) {
       1 +
         Number(auth.scopes.includes("preferences:read")) +
         Number(auth.scopes.includes("preferences:write")) +
-        (targeted ? 2 : 0)
+        (targeted ? 2 : 0) +
+        Number(supervision) +
+        Number(mediaSearch) +
+        Number(mediaAdd) +
+        Number(seriesAdd) +
+        Number(seriesMonitor) +
+        Number(seriesPolicy) +
+        Number(seasonPolicy) +
+        Number(movieMonitor) +
+        Number(releaseGrab)
   )
     return null;
   return {
@@ -49,6 +93,15 @@ function verifiedBinding(auth: AuthInfo) {
     preferencesRead: auth.scopes.includes("preferences:read"),
     preferencesWrite: auth.scopes.includes("preferences:write"),
     targetedSearch: targeted,
+    supervisionRead: supervision,
+    mediaSearch,
+    mediaAdd,
+    seriesAdd,
+    seriesMonitor,
+    seriesPolicy,
+    seasonPolicy,
+    movieMonitor,
+    releaseGrab,
   };
 }
 
@@ -82,6 +135,15 @@ export function createLocalMcpOAuthReadBinding({
           current.preferencesRead !== binding.preferencesRead ||
           current.preferencesWrite !== binding.preferencesWrite ||
           current.targetedSearch !== binding.targetedSearch ||
+          current.supervisionRead !== binding.supervisionRead ||
+          current.mediaSearch !== binding.mediaSearch ||
+          current.mediaAdd !== binding.mediaAdd ||
+          current.seriesAdd !== binding.seriesAdd ||
+          current.seriesMonitor !== binding.seriesMonitor ||
+          current.seriesPolicy !== binding.seriesPolicy ||
+          current.seasonPolicy !== binding.seasonPolicy ||
+          current.movieMonitor !== binding.movieMonitor ||
+          current.releaseGrab !== binding.releaseGrab ||
           fresh?.token !== auth.token ||
           fresh.expiresAt !== auth.expiresAt ||
           fresh.resource?.href !== auth.resource?.href
@@ -95,6 +157,15 @@ export function createLocalMcpOAuthReadBinding({
           (consent.preferencesRead === true) !== binding.preferencesRead ||
           (consent.preferencesWrite === true) !== binding.preferencesWrite ||
           (consent.targetedSearch === true) !== binding.targetedSearch ||
+          (consent.supervisionRead === true) !== binding.supervisionRead ||
+          (consent.mediaSearch === true) !== binding.mediaSearch ||
+          (consent.mediaAdd === true) !== binding.mediaAdd ||
+          (consent.seriesAdd === true) !== binding.seriesAdd ||
+          (consent.seriesMonitor === true) !== binding.seriesMonitor ||
+          (consent.seriesPolicy === true) !== binding.seriesPolicy ||
+          (consent.seasonPolicy === true) !== binding.seasonPolicy ||
+          (consent.movieMonitor === true) !== binding.movieMonitor ||
+          (consent.releaseGrab === true) !== binding.releaseGrab ||
           consent.sources.length > 32 ||
           !consent.sources.every((id) => demoSourceIdPattern.test(id))
         )

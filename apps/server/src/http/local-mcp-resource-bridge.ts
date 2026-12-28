@@ -86,13 +86,159 @@ export async function serveLocalMcpResource(
     const method = request.method ?? "GET";
     if ((method === "GET" || method === "HEAD") && size > 0) return reply(400);
     if (signal.signal.aborted) return;
+    const payload = size ? new Uint8Array(Buffer.concat(chunks)) : undefined;
     const result = await endpoint.fetch(
       new Request(new URL(path, origin), {
         method,
         headers,
-        ...(size ? { body: new Uint8Array(Buffer.concat(chunks)) } : {}),
+        ...(payload ? { body: payload } : {}),
         signal: signal.signal,
       }),
+      (auth) => {
+        // A bounded timeout relaxation is available only after exact bearer
+        // authentication, on the admitted direct loopback RPC and tool.
+        if (
+          transport !== "direct-loopback" ||
+          method !== "POST" ||
+          path !== "/mcp" ||
+          !payload
+        )
+          return;
+        const scope = [...auth.scopes].sort().join(" ");
+        const mediaAdd = scope === "library:read media:add media:search";
+        const mediaSearch = scope === "library:read media:search";
+        const seriesAdd = scope === "library:read media:search series:add";
+        const seriesMonitor = scope === "library:read series:monitor";
+        const seriesPolicy = scope === "library:read series:policy";
+        const seasonPolicy = scope === "library:read season:policy";
+        const movieMonitor = scope === "library:read movie:monitor";
+        if (
+          !mediaAdd &&
+          !mediaSearch &&
+          !seriesAdd &&
+          !seriesMonitor &&
+          !seriesPolicy &&
+          !seasonPolicy &&
+          !movieMonitor
+        )
+          return;
+        try {
+          const message = JSON.parse(Buffer.from(payload).toString("utf8"));
+          if (message?.method !== "tools/call") return;
+          const name = message.params?.name;
+          if (seriesMonitor && name === "set_episode_monitoring_mode")
+            response.setTimeout(125000);
+          else if (
+            (seriesMonitor &&
+              ["set_episode_monitoring", "undo_episode_monitoring"].includes(
+                name,
+              )) ||
+            (movieMonitor && name === "set_movie_monitoring") ||
+            (seriesPolicy &&
+              [
+                "set_series_monitoring_policy",
+                "undo_series_monitoring_policy",
+              ].includes(name)) ||
+            (seasonPolicy &&
+              [
+                "set_season_monitoring_policy",
+                "undo_season_monitoring_policy",
+              ].includes(name))
+          )
+            response.setTimeout(95000);
+          else if (
+            seriesMonitor &&
+            [
+              "review_episode_monitoring_batch",
+              "set_episode_monitoring_batch",
+              "get_episode_monitoring_batch_receipts",
+            ].includes(name)
+          )
+            response.setTimeout(75000);
+          else if (
+            movieMonitor &&
+            [
+              "review_movie_monitoring_batch",
+              "set_movie_monitoring_batch",
+              "get_movie_monitoring_batch_receipts",
+            ].includes(name)
+          )
+            response.setTimeout(75000);
+          else if (
+            movieMonitor &&
+            [
+              "inspect_movie_monitoring",
+              "review_movie_monitoring",
+              "prepare_movie_monitoring_undo",
+              "reconcile_movie_monitoring_receipt",
+            ].includes(name)
+          )
+            response.setTimeout(35000);
+          else if (
+            seriesMonitor &&
+            [
+              "inspect_series_episode_monitoring",
+              "review_episode_monitoring",
+              "review_episode_monitoring_mode",
+              "prepare_episode_monitoring_undo",
+              "reconcile_episode_monitoring_receipt",
+            ].includes(name)
+          )
+            response.setTimeout(35000);
+          else if (
+            seriesPolicy &&
+            [
+              "inspect_series_monitoring_policy",
+              "review_series_monitoring_policy",
+              "prepare_series_monitoring_policy_undo",
+              "reconcile_series_monitoring_policy_receipt",
+            ].includes(name)
+          )
+            response.setTimeout(35000);
+          else if (
+            seasonPolicy &&
+            [
+              "inspect_season_monitoring_policy",
+              "review_season_monitoring_policy",
+              "prepare_season_monitoring_policy_undo",
+              "reconcile_season_monitoring_policy_receipt",
+            ].includes(name)
+          )
+            response.setTimeout(35000);
+          else if (
+            (mediaAdd &&
+              [
+                "review_movie_addition",
+                "add_movie",
+                "review_movie_addition_batch",
+                "add_movies",
+                "get_movie_addition_batch_receipts",
+              ].includes(name)) ||
+            (seriesAdd &&
+              ["review_series_addition", "add_series"].includes(name))
+          )
+            response.setTimeout(75000);
+          else if (
+            (mediaAdd && name === "reconcile_movie_addition_receipt") ||
+            (seriesAdd && name === "reconcile_series_addition_receipt")
+          )
+            response.setTimeout(20000);
+          else if (
+            ((mediaSearch || seriesAdd) &&
+              name === "prepare_series_addition") ||
+            name === "prepare_movie_addition"
+          )
+            response.setTimeout(30000);
+          else if (
+            name === "search_local_radarr_titles" ||
+            ((mediaSearch || seriesAdd) &&
+              name === "search_local_sonarr_titles")
+          )
+            response.setTimeout(15000);
+        } catch {
+          /* Invalid JSON retains the default idle deadline. */
+        }
+      },
     );
     const body = Buffer.from(await result.arrayBuffer());
     if (!signal.signal.aborted)

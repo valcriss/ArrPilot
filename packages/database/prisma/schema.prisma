@@ -26,6 +26,15 @@ model Role {
 }
 
 model UserAccount {
+  accountSecurityNotifications ArrAccountSecurityNotification[]
+  notificationDeliveryRoutes ArrNotificationDeliveryRoute[] @relation("NotificationDeliveryRecipient")
+  notificationDeliveryApprovals ArrNotificationDeliveryRoute[] @relation("NotificationDeliveryApprover")
+  notificationDeliveries ArrNotificationDelivery[]
+
+  notificationReads ArrNotificationRead[]
+  notificationPreferences ArrNotificationPreference[]
+  calendarNotificationPreferences ArrCalendarNotificationPreference[]
+
   id              String   @id
   emailNormalized String   @unique @map("email_normalized")
   isActive        Boolean  @map("is_active")
@@ -39,12 +48,19 @@ model UserAccount {
   arrGrants                ArrInstanceGrant[]
   monitoringRules          MonitoringRuleIntent[]
   commandIntents           ArrCommandIntent[]
+  movieAdditionIntents     ArrMovieAdditionIntent[]
+  seriesAdditionIntents    ArrSeriesAdditionIntent[]
+  episodeMonitoringIntents ArrEpisodeMonitoringIntent[]
+  movieMonitoringIntents ArrMovieMonitoringIntent[]
+  seriesPolicyIntents ArrSeriesPolicyIntent[]
+  seasonPolicyIntents ArrSeasonPolicyIntent[]
   personalMediaPreferences ArrPersonalMediaPreference[]
 
   @@index([roleKey, isActive])
   commandMigrationReviews ArrCommandMigrationReview[]
   scheduledSearchDrafts ArrScheduledSearchDraft[]
   scheduledSearchRules ArrScheduledSearchRule[]
+  monitoringAutomationRules ArrMonitoringAutomationRule[]
   scheduledSearchRuns ArrScheduledSearchRun[]
   schedulerMaintenanceWindows ArrSchedulerMaintenanceWindow[]
 
@@ -106,17 +122,34 @@ model ArrInstance {
   connection               ArrInstanceConnection?
   monitoringRules          MonitoringRuleIntent[]
   commandIntents           ArrCommandIntent[]
+  movieAdditionIntents     ArrMovieAdditionIntent[]
+  seriesAdditionIntents    ArrSeriesAdditionIntent[]
+  episodeMonitoringIntents ArrEpisodeMonitoringIntent[]
+  movieMonitoringIntents ArrMovieMonitoringIntent[]
+  seriesPolicyIntents ArrSeriesPolicyIntent[]
+  seasonPolicyIntents ArrSeasonPolicyIntent[]
   personalMediaPreferences ArrPersonalMediaPreference[]
 
   scheduledSearchDrafts ArrScheduledSearchDraft[]
   scheduledSearchRules ArrScheduledSearchRule[]
+  monitoringAutomationRules ArrMonitoringAutomationRule[]
   scheduledSearchRuns ArrScheduledSearchRun[]
   schedulerMaintenanceWindows ArrSchedulerMaintenanceWindow[]
+  healthAlerts ArrHealthAlert[]
+  healthRollups ArrHealthRollup[]
   healthObservations ArrHealthObservation[]
   downloadObservations ArrDownloadObservation[]
   downloadStagnation ArrDownloadStagnation?
   healthTrackers ArrHealthTracker[]
   healthIncidents ArrHealthIncident[]
+  serviceVersions ArrServiceVersionObservation[]
+  serviceUpdates ArrServiceUpdateObservation[]
+  notificationEvents ArrNotificationEvent[]
+  notificationDeliveryRoutes ArrNotificationDeliveryRoute[]
+  notificationPreferences ArrNotificationPreference[]
+  calendarNotificationPreferences ArrCalendarNotificationPreference[]
+  calendarObservations ArrCalendarObservation[]
+  calendarScanStates ArrCalendarScanState[]
 
   @@map("arr_instances")
 }
@@ -129,6 +162,13 @@ model ArrInstanceGrant {
   instance   ArrInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
   targetedSearchGrant ArrTargetedSearchGrant?
+  releaseGrabGrant ArrReleaseGrabGrant?
+  movieAdditionGrant ArrMovieAdditionGrant?
+  seriesAdditionGrant ArrSeriesAdditionGrant?
+  episodeMonitoringGrant ArrEpisodeMonitoringGrant?
+  movieMonitoringGrant ArrMovieMonitoringGrant?
+  seriesPolicyGrant ArrSeriesPolicyGrant?
+  seasonPolicyGrant ArrSeasonPolicyGrant?
 
   @@id([userId, instanceId])
   @@index([instanceId])
@@ -157,6 +197,13 @@ model ArrInstanceConnection {
   instance       ArrInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
   targetedSearchGrants ArrTargetedSearchGrant[]
+  releaseGrabGrants ArrReleaseGrabGrant[]
+  movieAdditionGrants ArrMovieAdditionGrant[]
+  seriesAdditionGrants ArrSeriesAdditionGrant[]
+  episodeMonitoringGrants ArrEpisodeMonitoringGrant[]
+  movieMonitoringGrants ArrMovieMonitoringGrant[]
+  seriesPolicyGrants ArrSeriesPolicyGrant[]
+  seasonPolicyGrants ArrSeasonPolicyGrant[]
 
   @@map("arr_instance_connections")
 }
@@ -173,6 +220,20 @@ model ArrTargetedSearchGrant {
   @@id([userId,instanceId])
   @@index([instanceId])
   @@map("arr_targeted_search_grants")
+}
+
+model ArrReleaseGrabGrant {
+  userId String @map("user_id")
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  approvedAtMs BigInt @map("approved_at_ms")
+  grant ArrInstanceGrant @relation(fields:[userId,instanceId],references:[userId,instanceId],onDelete:Cascade,onUpdate:Restrict)
+  connection ArrInstanceConnection @relation(fields:[instanceId],references:[instanceId],onDelete:Cascade,onUpdate:Restrict)
+
+  @@id([userId,instanceId])
+  @@index([instanceId])
+  @@map("arr_release_grab_grants")
 }
 
 model ArrPersonalMediaPreference {
@@ -288,6 +349,7 @@ model ArrCommandIntent {
   nativeCommandId      Int?              @map("native_command_id")
   sourceActivationId   String?           @map("source_activation_id")
   targetedWriteEpoch   String?           @map("targeted_write_epoch")
+  releaseGrabWriteEpoch String? @map("release_grab_write_epoch")
   reconciledStatus     String?           @map("reconciled_status")
   reconciledQueuedAtMs BigInt?           @map("reconciled_queued_at_ms")
   reconciledObservedAtMs BigInt?         @map("reconciled_observed_at_ms")
@@ -300,11 +362,24 @@ model ArrCommandIntent {
   creator              UserAccount?      @relation(fields: [creatorId], references: [id], onDelete: SetNull, onUpdate: Restrict)
   instance             ArrInstance?      @relation(fields: [instanceId], references: [id], onDelete: SetNull, onUpdate: Restrict)
   events               ArrCommandEvent[]
+  releaseEvidence      ArrReleaseGrabEvidence?
 
   @@index([creatorId, instanceId, createdAtMs, id])
   @@index([instanceId, targetKind, itemId, updatedAtMs], map: "arr_command_target_updated_at_idx")
   @@index([channel,instanceId,createdAtMs],map:"arr_command_scheduler_quota_idx")
   @@map("arr_command_intents")
+}
+
+model ArrReleaseGrabEvidence {
+  commandId       String           @id @map("command_id")
+  version         Int
+  keyGeneration   String           @map("key_generation")
+  scopeDigest     String           @map("scope_digest")
+  referenceDigest String?          @map("reference_digest")
+  torrentDigest   String?          @map("torrent_digest")
+  command         ArrCommandIntent @relation(fields: [commandId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@map("arr_release_grab_evidence")
 }
 
 model ArrCommandEvent {
@@ -490,6 +565,684 @@ model ArrHealthIncident {
   @@map("arr_health_incidents")
 }
 
+model ArrHealthRollup {
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  period String
+  bucketStartMs BigInt @map("bucket_start_ms")
+  payloadJson String @map("payload_json")
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([instanceId,activationId,period,bucketStartMs])
+  @@index([period,bucketStartMs],map:"arr_health_rollup_retention_idx")
+  @@map("arr_health_rollups")
+}
+
+model ArrHealthAlert {
+  id String @id
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  code String
+  openedAtMs BigInt @map("opened_at_ms")
+  lastSeenMs BigInt @map("last_seen_ms")
+  closedAtMs BigInt? @map("closed_at_ms")
+  resolution String?
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  events ArrHealthAlertEvent[]
+  @@index([closedAtMs],map:"arr_health_alerts_retention_idx")
+  @@map("arr_health_alerts")
+}
+model ArrHealthAlertEvent {
+  id Int @id @default(autoincrement())
+  alertId String @map("alert_id")
+  observedAtMs BigInt @map("observed_at_ms")
+  kind String
+  alert ArrHealthAlert @relation(fields:[alertId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@unique([alertId,kind])
+  @@index([alertId,observedAtMs],map:"arr_health_alert_events_alert_idx")
+  @@map("arr_health_alert_events")
+}
+
+model ArrMcpDailyStatistic {
+  dayStartMs BigInt @map("day_start_ms")
+  tool String
+  actor String
+  client String
+  calls Int
+  errors Int
+  latencyTotalMs BigInt @map("latency_total_ms")
+  latencyMinMs Int @map("latency_min_ms")
+  latencyMaxMs Int @map("latency_max_ms")
+  @@id([dayStartMs,tool,actor,client])
+  @@map("arr_mcp_daily_statistics")
+}
+
+model ArrServiceVersionObservation {
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  hourStartMs BigInt @map("hour_start_ms")
+  observedAtMs BigInt @map("observed_at_ms")
+  sampleAtMs BigInt @map("sample_at_ms")
+  version String
+  branch String
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([instanceId,activationId,hourStartMs])
+  @@index([hourStartMs],map:"arr_service_version_retention_idx")
+  @@map("arr_service_version_observations")
+}
+model ArrServiceUpdateObservation {
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  dayStartMs BigInt @map("day_start_ms")
+  checkedAtMs BigInt @map("checked_at_ms")
+  installedVersion String @map("installed_version")
+  branch String
+  state String
+  candidateVersion String? @map("candidate_version")
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([instanceId,activationId,dayStartMs])
+  @@index([dayStartMs],map:"arr_service_update_retention_idx")
+  @@map("arr_service_update_observations")
+}
+
+model ArrNotificationEvent {
+  id String @id
+  dedupKey String @unique @map("dedup_key")
+  instanceId String? @map("instance_id")
+  activationId String? @map("activation_id")
+  category String
+  code String
+  transition String
+  severity String
+  observedAtMs BigInt @map("observed_at_ms")
+  candidateVersion String? @map("candidate_version")
+  instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  reads ArrNotificationRead[]
+  deliveryItems ArrNotificationDeliveryItem[]
+  calendarDetail ArrCalendarNotificationDetail?
+  @@index([observedAtMs],map:"arr_notification_retention_idx")
+  @@index([instanceId,activationId,observedAtMs,id],map:"arr_notification_source_idx")
+  @@map("arr_notification_events")
+}
+model ArrNotificationRead {
+  userId String @map("user_id")
+  eventId String @map("event_id")
+  readAtMs BigInt @map("read_at_ms")
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  event ArrNotificationEvent @relation(fields:[eventId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([userId,eventId])
+  @@map("arr_notification_reads")
+}
+model ArrNotificationPreference {
+  userId String @map("user_id")
+  instanceId String @map("instance_id")
+  category String
+  mode String
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([userId,instanceId,category])
+  @@map("arr_notification_preferences")
+}
+model ArrNotificationSystemState {
+  code String @id
+  active Int
+  observedAtMs BigInt @map("observed_at_ms")
+  @@map("arr_notification_system_states")
+}
+
+model ArrNotificationDeliveryRoute {
+  id String @id
+  routeDigest String @map("route_digest")
+  actorId String @map("actor_id")
+  sourceId String? @map("source_id")
+  activationId String? @map("activation_id")
+  channel String
+  mode String
+  approvedBy String? @map("approved_by")
+  approvedAtMs BigInt @map("approved_at_ms")
+  enabled Int
+  actor UserAccount @relation("NotificationDeliveryRecipient",fields:[actorId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  approver UserAccount? @relation("NotificationDeliveryApprover",fields:[approvedBy],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  source ArrInstance? @relation(fields:[sourceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  deliveries ArrNotificationDelivery[]
+  @@map("arr_notification_delivery_routes")
+}
+model ArrNotificationDelivery {
+  id String @id
+  routeId String @map("route_id")
+  routeDigest String @map("route_digest")
+  actorId String @map("actor_id")
+  activationId String? @map("activation_id")
+  windowKey String @map("window_key")
+  itemCount Int @map("item_count")
+  truncated Int
+  state String
+  attempts Int
+  dueAtMs BigInt @map("due_at_ms")
+  createdAtMs BigInt @map("created_at_ms")
+  updatedAtMs BigInt @map("updated_at_ms")
+  claimDigest Bytes? @map("claim_digest")
+  reason String?
+  route ArrNotificationDeliveryRoute @relation(fields:[routeId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  actor UserAccount @relation(fields:[actorId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  items ArrNotificationDeliveryItem[]
+  @@unique([routeId,routeDigest,windowKey])
+  @@index([state,dueAtMs],map:"arr_notification_delivery_due_idx")
+  @@index([updatedAtMs],map:"arr_notification_delivery_retention_idx")
+  @@map("arr_notification_deliveries")
+}
+model ArrNotificationDeliveryItem {
+  deliveryId String @map("delivery_id")
+  eventId String @map("event_id")
+  delivery ArrNotificationDelivery @relation(fields:[deliveryId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  event ArrNotificationEvent @relation(fields:[eventId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([deliveryId,eventId])
+  @@map("arr_notification_delivery_items")
+}
+
+model ArrCalendarObservation {
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  identityDigest String @map("identity_digest")
+  mediaKind String @map("media_kind")
+  observedAtMs BigInt @map("observed_at_ms")
+  airAt String? @map("air_at")
+  cinemaDate String? @map("cinema_date")
+  digitalDate String? @map("digital_date")
+  physicalDate String? @map("physical_date")
+  fileState Int? @map("file_state")
+  finaleType String? @map("finale_type")
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([instanceId,activationId,identityDigest])
+  @@index([observedAtMs],map:"arr_calendar_observation_retention_idx")
+  @@map("arr_calendar_observations")
+}
+model ArrCalendarScanState {
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  windowKind String @map("window_kind")
+  slot BigInt
+  status String
+  observedAtMs BigInt @map("observed_at_ms")
+  rowCount Int? @map("row_count")
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([instanceId,activationId,windowKind])
+  @@map("arr_calendar_scan_state")
+}
+model ArrCalendarNotificationDetail {
+  eventId String @id @map("event_id")
+  mediaKind String @map("media_kind")
+  nativeId Int @map("native_id")
+  seriesId Int? @map("series_id")
+  seasonNumber Int? @map("season_number")
+  episodeNumber Int? @map("episode_number")
+  label String
+  dateKind String? @map("date_kind")
+  previousDate String? @map("previous_date")
+  currentDate String? @map("current_date")
+  event ArrNotificationEvent @relation(fields:[eventId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@map("arr_calendar_notification_details")
+}
+model ArrCalendarNotificationPreference {
+  userId String @map("user_id")
+  instanceId String @map("instance_id")
+  code String
+  channel String
+  mode String
+  updatedAtMs BigInt @map("updated_at_ms")
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([userId,instanceId,code,channel])
+  @@map("arr_calendar_notification_preferences")
+}
+
+model ArrSecurityNotification {
+  id String @id
+  code String
+  slot BigInt
+  observedAtMs BigInt @map("observed_at_ms")
+  @@unique([code,slot])
+  @@index([observedAtMs],map:"arr_security_notification_retention_idx")
+  @@map("arr_security_notifications")
+}
+
+model ArrAccountSecurityNotification {
+  id String @id
+  userId String @map("user_id")
+  code String
+  observedAtMs BigInt @map("observed_at_ms")
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@index([userId,observedAtMs(sort:Desc),id(sort:Desc)],map:"arr_account_security_owner_idx")
+  @@index([observedAtMs],map:"arr_account_security_retention_idx")
+  @@map("arr_account_security_notifications")
+}
+
+model ArrMovieAdditionGrant {
+  userId String @map("user_id")
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  approvedAtMs BigInt @map("approved_at_ms")
+  grant ArrInstanceGrant @relation(fields:[userId,instanceId],references:[userId,instanceId],onDelete:Cascade,onUpdate:Restrict)
+  connection ArrInstanceConnection @relation(fields:[instanceId],references:[instanceId],onDelete:Cascade,onUpdate:Restrict)
+  @@id([userId,instanceId])
+  @@index([instanceId],map:"arr_movie_addition_grants_instance_idx")
+  @@map("arr_movie_addition_grants")
+}
+model ArrMovieAdditionIntent {
+  id String @id
+  creatorId String? @map("creator_id")
+  instanceId String? @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  channel String
+  tmdbId Int @map("tmdb_id")
+  profileId Int @map("profile_id")
+  folderId Int @map("folder_id")
+  tagsJson String @map("tags_json")
+  minimumAvailability String @map("minimum_availability")
+  additionMode String @map("addition_mode")
+  evidenceDigest String @map("evidence_digest")
+  state String
+  reason String
+  createdAtMs BigInt @map("created_at_ms")
+  updatedAtMs BigInt @map("updated_at_ms")
+  claimDigest String? @map("claim_digest")
+  dispatchedAtMs BigInt? @map("dispatched_at_ms")
+  nativeMovieId Int? @map("native_movie_id")
+  creator UserAccount? @relation(fields:[creatorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  events ArrMovieAdditionEvent[]
+  @@index([creatorId,instanceId,createdAtMs,id],map:"arr_movie_addition_owner_history_idx")
+  @@map("arr_movie_addition_intents")
+}
+model ArrMovieAdditionEvent {
+  id Int @id @default(autoincrement())
+  additionId String @map("addition_id")
+  observedAtMs BigInt @map("observed_at_ms")
+  state String
+  reason String
+  addition ArrMovieAdditionIntent @relation(fields:[additionId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([additionId,id],map:"arr_movie_addition_events_intent_idx")
+  @@map("arr_movie_addition_events")
+}
+
+model ArrSeriesAdditionGrant {
+  userId String @map("user_id")
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  approvedAtMs BigInt @map("approved_at_ms")
+  grant ArrInstanceGrant @relation(fields:[userId,instanceId],references:[userId,instanceId],onDelete:Cascade,onUpdate:Restrict)
+  connection ArrInstanceConnection @relation(fields:[instanceId],references:[instanceId],onDelete:Cascade,onUpdate:Restrict)
+  @@id([userId,instanceId])
+  @@index([instanceId],map:"arr_series_addition_grants_instance_idx")
+  @@map("arr_series_addition_grants")
+}
+model ArrSeriesAdditionIntent {
+  id String @id
+  creatorId String? @map("creator_id")
+  instanceId String? @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  channel String
+  tvdbId Int @map("tvdb_id")
+  profileId Int @map("profile_id")
+  folderId Int @map("folder_id")
+  tagsJson String @map("tags_json")
+  seriesType String @map("series_type")
+  seasonFolder Boolean @map("season_folder")
+  revision String
+  additionMode String @map("addition_mode")
+  evidenceDigest String @map("evidence_digest")
+  state String
+  reason String
+  createdAtMs BigInt @map("created_at_ms")
+  updatedAtMs BigInt @map("updated_at_ms")
+  claimDigest String? @map("claim_digest")
+  dispatchedAtMs BigInt? @map("dispatched_at_ms")
+  nativeSeriesId Int? @map("native_series_id")
+  creator UserAccount? @relation(fields:[creatorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  events ArrSeriesAdditionEvent[]
+  @@index([creatorId,instanceId,createdAtMs,id],map:"arr_series_addition_owner_history_idx")
+  @@map("arr_series_addition_intents")
+}
+model ArrSeriesAdditionEvent {
+  id Int @id @default(autoincrement())
+  additionId String @map("addition_id")
+  observedAtMs BigInt @map("observed_at_ms")
+  state String
+  reason String
+  addition ArrSeriesAdditionIntent @relation(fields:[additionId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([additionId,id],map:"arr_series_addition_events_intent_idx")
+  @@map("arr_series_addition_events")
+}
+
+model ArrEpisodeMonitoringGrant {
+  userId String @map("user_id")
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  approvedAtMs BigInt @map("approved_at_ms")
+  grant ArrInstanceGrant @relation(fields:[userId,instanceId],references:[userId,instanceId],onDelete:Cascade,onUpdate:Restrict)
+  connection ArrInstanceConnection @relation(fields:[instanceId],references:[instanceId],onDelete:Cascade,onUpdate:Restrict)
+  @@id([userId,instanceId])
+  @@index([instanceId],map:"arr_episode_monitoring_grants_instance_idx")
+  @@map("arr_episode_monitoring_grants")
+}
+model ArrEpisodeMonitoringIntent {
+  id String @id
+  creatorId String? @map("creator_id")
+  instanceId String? @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  revision String
+  channel String
+  seriesId Int @map("series_id")
+  tvdbId Int @map("tvdb_id")
+  operation String
+  includeSpecials Boolean @map("include_specials")
+  targetsJson String @map("targets_json")
+  changedIdsJson String @map("changed_ids_json")
+  evidenceDigest String @map("evidence_digest")
+  expectedObservationDigest String @map("expected_observation_digest")
+  state String
+  reason String
+  createdAtMs BigInt @map("created_at_ms")
+  updatedAtMs BigInt @map("updated_at_ms")
+  claimDigest String? @map("claim_digest")
+  dispatchedAtMs BigInt? @map("dispatched_at_ms")
+  creator UserAccount? @relation(fields:[creatorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  events ArrEpisodeMonitoringEvent[]
+  reversal ArrEpisodeMonitoringReversal? @relation("EpisodeMonitoringUndoIntent")
+  reversals ArrEpisodeMonitoringReversal[] @relation("EpisodeMonitoringOriginalIntent")
+  modeStep ArrEpisodeModeStep? @relation("EpisodeModeStepIntent")
+  subsequentModeSteps ArrEpisodeModeStep[] @relation("EpisodeModeStepPrior")
+  @@index([creatorId,instanceId,createdAtMs,id],map:"arr_episode_monitoring_owner_history_idx")
+  @@map("arr_episode_monitoring_intents")
+}
+model ArrEpisodeMonitoringEvent {
+  id Int @id @default(autoincrement())
+  intentId String @map("intent_id")
+  observedAtMs BigInt @map("observed_at_ms")
+  state String
+  reason String
+  intent ArrEpisodeMonitoringIntent @relation(fields:[intentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([intentId,id],map:"arr_episode_monitoring_events_intent_idx")
+  @@map("arr_episode_monitoring_events")
+}
+
+model ArrMovieMonitoringGrant {
+  userId String @map("user_id")
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  approvedAtMs BigInt @map("approved_at_ms")
+  grant ArrInstanceGrant @relation(fields:[userId,instanceId],references:[userId,instanceId],onDelete:Cascade,onUpdate:Restrict)
+  connection ArrInstanceConnection @relation(fields:[instanceId],references:[instanceId],onDelete:Cascade,onUpdate:Restrict)
+  @@id([userId,instanceId])
+  @@index([instanceId],map:"arr_movie_monitoring_grants_instance_idx")
+  @@map("arr_movie_monitoring_grants")
+}
+model ArrMovieMonitoringIntent {
+  id String @id
+  creatorId String? @map("creator_id")
+  instanceId String? @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  revision String
+  channel String
+  nativeMovieId Int @map("native_movie_id")
+  tmdbId Int @map("tmdb_id")
+  beforeMonitored Boolean @map("before_monitored")
+  monitored Boolean
+  evidenceDigest String @map("evidence_digest")
+  expectedObservationDigest String @map("expected_observation_digest")
+  state String
+  reason String
+  createdAtMs BigInt @map("created_at_ms")
+  updatedAtMs BigInt @map("updated_at_ms")
+  claimDigest String? @map("claim_digest")
+  dispatchedAtMs BigInt? @map("dispatched_at_ms")
+  creator UserAccount? @relation(fields:[creatorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  events ArrMovieMonitoringEvent[]
+  reversal ArrMovieMonitoringReversal? @relation("MovieMonitoringUndoIntent")
+  reversals ArrMovieMonitoringReversal[] @relation("MovieMonitoringOriginalIntent")
+  @@index([creatorId,instanceId,createdAtMs,id],map:"arr_movie_monitoring_owner_history_idx")
+  @@map("arr_movie_monitoring_intents")
+}
+model ArrMovieMonitoringEvent {
+  id Int @id @default(autoincrement())
+  intentId String @map("intent_id")
+  observedAtMs BigInt @map("observed_at_ms")
+  state String
+  reason String
+  intent ArrMovieMonitoringIntent @relation(fields:[intentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([intentId,id],map:"arr_movie_monitoring_events_intent_idx")
+  @@map("arr_movie_monitoring_events")
+}
+
+model ArrMovieMonitoringReversal {
+  undoIntentId String @id @map("undo_intent_id")
+  originalIntentId String @map("original_intent_id")
+  undoIntent ArrMovieMonitoringIntent @relation("MovieMonitoringUndoIntent",fields:[undoIntentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  originalIntent ArrMovieMonitoringIntent @relation("MovieMonitoringOriginalIntent",fields:[originalIntentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([originalIntentId],map:"arr_movie_monitoring_reversals_original_idx")
+  @@map("arr_movie_monitoring_reversals")
+}
+
+model ArrSeriesPolicyGrant {
+  userId String @map("user_id")
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  approvedAtMs BigInt @map("approved_at_ms")
+  grant ArrInstanceGrant @relation(fields:[userId,instanceId],references:[userId,instanceId],onDelete:Cascade,onUpdate:Restrict)
+  connection ArrInstanceConnection @relation(fields:[instanceId],references:[instanceId],onDelete:Cascade,onUpdate:Restrict)
+  @@id([userId,instanceId])
+  @@index([instanceId],map:"arr_series_policy_grants_instance_idx")
+  @@map("arr_series_policy_grants")
+}
+model ArrSeriesPolicyIntent {
+  id String @id
+  creatorId String? @map("creator_id")
+  instanceId String? @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  revision String
+  channel String
+  seriesId Int @map("series_id")
+  tvdbId Int @map("tvdb_id")
+  policyKind String @map("policy_kind")
+  beforeEnabled Boolean @map("before_enabled")
+  enabled Boolean
+  evidenceDigest String @map("evidence_digest")
+  expectedObservationDigest String @map("expected_observation_digest")
+  state String
+  reason String
+  createdAtMs BigInt @map("created_at_ms")
+  updatedAtMs BigInt @map("updated_at_ms")
+  claimDigest String? @map("claim_digest")
+  dispatchedAtMs BigInt? @map("dispatched_at_ms")
+  creator UserAccount? @relation(fields:[creatorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  events ArrSeriesPolicyEvent[]
+  reversal ArrSeriesPolicyReversal? @relation("SeriesPolicyUndoIntent")
+  reversals ArrSeriesPolicyReversal[] @relation("SeriesPolicyOriginalIntent")
+  @@index([creatorId,instanceId,createdAtMs,id],map:"arr_series_policy_owner_history_idx")
+  @@map("arr_series_policy_intents")
+}
+model ArrSeriesPolicyEvent {
+  id Int @id @default(autoincrement())
+  intentId String @map("intent_id")
+  observedAtMs BigInt @map("observed_at_ms")
+  state String
+  reason String
+  intent ArrSeriesPolicyIntent @relation(fields:[intentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([intentId,id],map:"arr_series_policy_events_intent_idx")
+  @@map("arr_series_policy_events")
+}
+
+model ArrSeriesPolicyReversal {
+  undoIntentId String @id @map("undo_intent_id")
+  originalIntentId String @map("original_intent_id")
+  undoIntent ArrSeriesPolicyIntent @relation("SeriesPolicyUndoIntent",fields:[undoIntentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  originalIntent ArrSeriesPolicyIntent @relation("SeriesPolicyOriginalIntent",fields:[originalIntentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([originalIntentId],map:"arr_series_policy_reversals_original_idx")
+  @@map("arr_series_policy_reversals")
+}
+
+model ArrSeasonPolicyGrant {
+  userId String @map("user_id")
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  approvedAtMs BigInt @map("approved_at_ms")
+  grant ArrInstanceGrant @relation(fields:[userId,instanceId],references:[userId,instanceId],onDelete:Cascade,onUpdate:Restrict)
+  connection ArrInstanceConnection @relation(fields:[instanceId],references:[instanceId],onDelete:Cascade,onUpdate:Restrict)
+  @@id([userId,instanceId])
+  @@index([instanceId],map:"arr_season_policy_grants_instance_idx")
+  @@map("arr_season_policy_grants")
+}
+model ArrSeasonPolicyIntent {
+  id String @id
+  creatorId String? @map("creator_id")
+  instanceId String? @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  revision String
+  channel String
+  seriesId Int @map("series_id")
+  tvdbId Int @map("tvdb_id")
+  seasonNumber Int @map("season_number")
+  beforeEnabled Boolean @map("before_enabled")
+  enabled Boolean
+  evidenceDigest String @map("evidence_digest")
+  expectedObservationDigest String @map("expected_observation_digest")
+  state String
+  reason String
+  createdAtMs BigInt @map("created_at_ms")
+  updatedAtMs BigInt @map("updated_at_ms")
+  claimDigest String? @map("claim_digest")
+  dispatchedAtMs BigInt? @map("dispatched_at_ms")
+  creator UserAccount? @relation(fields:[creatorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  events ArrSeasonPolicyEvent[]
+  reversal ArrSeasonPolicyReversal? @relation("SeasonPolicyUndoIntent")
+  reversals ArrSeasonPolicyReversal[] @relation("SeasonPolicyOriginalIntent")
+  @@index([creatorId,instanceId,createdAtMs,id],map:"arr_season_policy_owner_history_idx")
+  @@map("arr_season_policy_intents")
+}
+model ArrSeasonPolicyEvent {
+  id Int @id @default(autoincrement())
+  intentId String @map("intent_id")
+  observedAtMs BigInt @map("observed_at_ms")
+  state String
+  reason String
+  intent ArrSeasonPolicyIntent @relation(fields:[intentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([intentId,id],map:"arr_season_policy_events_intent_idx")
+  @@map("arr_season_policy_events")
+}
+
+model ArrSeasonPolicyReversal {
+  undoIntentId String @id @map("undo_intent_id")
+  originalIntentId String @map("original_intent_id")
+  undoIntent ArrSeasonPolicyIntent @relation("SeasonPolicyUndoIntent",fields:[undoIntentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  originalIntent ArrSeasonPolicyIntent @relation("SeasonPolicyOriginalIntent",fields:[originalIntentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([originalIntentId],map:"arr_season_policy_reversals_original_idx")
+  @@map("arr_season_policy_reversals")
+}
+
+model ArrEpisodeMonitoringReversal {
+  undoIntentId String @id @map("undo_intent_id")
+  originalIntentId String @map("original_intent_id")
+  undoIntent ArrEpisodeMonitoringIntent @relation("EpisodeMonitoringUndoIntent",fields:[undoIntentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  originalIntent ArrEpisodeMonitoringIntent @relation("EpisodeMonitoringOriginalIntent",fields:[originalIntentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([originalIntentId],map:"arr_episode_monitoring_reversals_original_idx")
+  @@map("arr_episode_monitoring_reversals")
+}
+
+model ArrEpisodeModeStep {
+  intentId String @id @map("intent_id")
+  reviewId String @map("review_id")
+  step Int
+  decisionDigest String @map("decision_digest")
+  beforeObservationDigest String @map("before_observation_digest")
+  priorIntentId String? @map("prior_intent_id")
+  intent ArrEpisodeMonitoringIntent @relation("EpisodeModeStepIntent",fields:[intentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  priorIntent ArrEpisodeMonitoringIntent? @relation("EpisodeModeStepPrior",fields:[priorIntentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@unique([reviewId,step],map:"arr_episode_mode_steps_review_step_idx")
+  @@index([priorIntentId],map:"arr_episode_mode_steps_prior_idx")
+  @@map("arr_episode_mode_steps")
+}
+
+model ArrMonitoringAutomationRule {
+  id String @id
+  creatorId String? @map("creator_id")
+  instanceId String? @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  revision String
+  targetKind String @map("target_kind")
+  nativeId Int @map("native_id")
+  externalId Int @map("external_id")
+  reviewDigest String @map("review_digest")
+  ruleJson String @map("rule_json")
+  approvedAtMs BigInt @map("approved_at_ms")
+  startAtMs BigInt @map("start_at_ms")
+  updatedAtMs BigInt @map("updated_at_ms")
+  status String
+  reason String
+  nextCheckMs BigInt? @map("next_check_ms")
+  creator UserAccount? @relation(fields:[creatorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  events ArrMonitoringAutomationEvent[]
+  runs ArrMonitoringAutomationRun[]
+  predecessor ArrMonitoringAutomationRevision? @relation("MonitoringRevisionNew")
+  successor ArrMonitoringAutomationRevision? @relation("MonitoringRevisionOld")
+  @@index([status,nextCheckMs,id],map:"arr_monitoring_automation_rules_due_idx")
+  @@index([creatorId,instanceId,approvedAtMs,id],map:"arr_monitoring_automation_rules_owner_idx")
+  @@map("arr_monitoring_automation_rules")
+}
+model ArrMonitoringAutomationEvent {
+  id Int @id @default(autoincrement())
+  ruleId String @map("rule_id")
+  observedAtMs BigInt @map("observed_at_ms")
+  status String
+  reason String
+  origin String
+  rule ArrMonitoringAutomationRule @relation(fields:[ruleId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([ruleId,id],map:"arr_monitoring_automation_events_rule_idx")
+  @@map("arr_monitoring_automation_events")
+}
+
+model ArrMonitoringAutomationRun {
+  id String @id
+  ruleId String @map("rule_id")
+  phase String
+  claimDigest String @map("claim_digest")
+  claimedAtMs BigInt @map("claimed_at_ms")
+  expiresAtMs BigInt @map("expires_at_ms")
+  finishedAtMs BigInt? @map("finished_at_ms")
+  state String
+  reason String
+  childId String? @map("child_id")
+  rule ArrMonitoringAutomationRule @relation(fields:[ruleId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([state,expiresAtMs,id],map:"arr_monitoring_automation_run_due_idx")
+  @@index([ruleId,claimedAtMs,id],map:"arr_monitoring_automation_run_history_idx")
+  @@map("arr_monitoring_automation_runs")
+}
+
+model ArrMonitoringAutomationRevision {
+  oldRuleId String @id @map("old_rule_id")
+  newRuleId String @unique @map("new_rule_id")
+  revisedAtMs BigInt @map("revised_at_ms")
+  oldRule ArrMonitoringAutomationRule @relation("MonitoringRevisionOld",fields:[oldRuleId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  newRule ArrMonitoringAutomationRule @relation("MonitoringRevisionNew",fields:[newRuleId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@map("arr_monitoring_automation_revisions")
+}
 
 model ArrDownloadObservation {
   instanceId String @map("instance_id")

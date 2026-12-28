@@ -35,6 +35,9 @@ createRoot(root).render(
         radarrFixture={root.hasAttribute("data-radarr-fixture")}
         oauthFixture={root.hasAttribute("data-oauth-grants-fixture")}
         packagedPreview={root.hasAttribute("data-packaged-preview")}
+        privateAccountSecurity={root.hasAttribute(
+          "data-private-account-security",
+        )}
         privateMcpCatalogue={root.hasAttribute("data-private-mcp-catalogue")}
         privateSourceSetup={root.hasAttribute("data-private-source-setup")}
         instanceDraftFixture={root.hasAttribute("data-instance-draft-fixture")}

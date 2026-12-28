@@ -38,6 +38,10 @@ export function createLocalMcpOAuthResource({
   enablePreferences = false,
   enablePreferenceWrite = false,
   enableTargetedSearch = false,
+  enableSupervision = false,
+  enableMediaSearch = false,
+  enableMediaAdd = false,
+  enableReleaseGrab = false,
   read,
 }: {
   resourceOrigin: string;
@@ -47,6 +51,10 @@ export function createLocalMcpOAuthResource({
   enablePreferences?: boolean;
   enablePreferenceWrite?: boolean;
   enableTargetedSearch?: boolean;
+  enableSupervision?: boolean;
+  enableMediaSearch?: boolean;
+  enableMediaAdd?: boolean;
+  enableReleaseGrab?: boolean;
   read: (request: Request, auth: AuthInfo) => Promise<Response>;
 }) {
   const expectedOrigin = loopbackOrigin(resourceOrigin);
@@ -63,16 +71,22 @@ export function createLocalMcpOAuthResource({
       response_types_supported: ["code"],
     } satisfies OAuthMetadata,
     resourceServerUrl: resource,
-    scopesSupported: enablePreferences
-      ? [
-          scope,
-          "preferences:read",
-          ...(enablePreferenceWrite ? ["preferences:write"] : []),
-          ...(enableTargetedSearch
-            ? ["releases:search", "downloads:write"]
-            : []),
-        ]
-      : [scope],
+    scopesSupported: [
+      scope,
+      ...(enablePreferences
+        ? [
+            "preferences:read",
+            ...(enablePreferenceWrite ? ["preferences:write"] : []),
+            ...(enableTargetedSearch
+              ? ["releases:search", "downloads:write"]
+              : []),
+          ]
+        : []),
+      ...(enableSupervision ? ["supervision:read"] : []),
+      ...(enableReleaseGrab ? ["release:grab"] : []),
+      ...(enableMediaSearch ? ["media:search"] : []),
+      ...(enableMediaSearch && enableMediaAdd ? ["media:add"] : []),
+    ],
     resourceName,
   });
   const requireRead = requireBearerAuth({
@@ -95,7 +109,10 @@ export function createLocalMcpOAuthResource({
     expectedResource: resource,
     resourceMetadataUrl: resourceMetadata.href,
   });
-  return async (request: Request): Promise<Response> => {
+  return async (
+    request: Request,
+    onAuthorized?: (auth: AuthInfo) => void,
+  ): Promise<Response> => {
     const url = new URL(request.url);
     const origin = request.headers.get("origin");
     if (url.origin !== expectedOrigin || (origin && origin !== expectedOrigin))
@@ -113,6 +130,7 @@ export function createLocalMcpOAuthResource({
         ? new Request(resource.href)
         : request,
     );
+    if (!(authorized instanceof Response)) onAuthorized?.(authorized);
     const result =
       authorized instanceof Response
         ? authorized

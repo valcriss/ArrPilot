@@ -420,6 +420,15 @@ const oauthConsentDecision = z.discriminatedUnion("kind", [
     preferencesRead: z.literal(true).optional(),
     preferencesWrite: z.literal(true).optional(),
     targetedSearch: z.literal(true).optional(),
+    supervisionRead: z.literal(true).optional(),
+    mediaSearch: z.literal(true).optional(),
+    mediaAdd: z.literal(true).optional(),
+    seriesAdd: z.literal(true).optional(),
+    seriesMonitor: z.literal(true).optional(),
+    seriesPolicy: z.literal(true).optional(),
+    seasonPolicy: z.literal(true).optional(),
+    movieMonitor: z.literal(true).optional(),
+    releaseGrab: z.literal(true).optional(),
     sources: z
       .array(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/u))
       .min(1)
@@ -795,6 +804,15 @@ function makeConsentSessionGuard(
 
 export function createLocalWebLoginRoutes(
   options: Readonly<{
+    privateReadiness?: () => Promise<boolean>;
+    readAccountSecurityNotifications?: (
+      actor: string,
+      digest: Uint8Array,
+    ) => Promise<unknown>;
+    privateMetrics?: Readonly<{
+      authorize: (rawHeaders: readonly string[]) => boolean;
+      read: () => Promise<string | null>;
+    }>;
     port: number;
     login: Login;
     resolveSession: (token: string) => Promise<{ userId: string } | null>;
@@ -1081,6 +1099,9 @@ export function createLocalWebLoginRoutes(
   }>,
 ) {
   const {
+    privateMetrics,
+    privateReadiness,
+    readAccountSecurityNotifications,
     port,
     login,
     resolveSession,
@@ -1261,6 +1282,42 @@ export function createLocalWebLoginRoutes(
     )
       return reply(response, 403);
 
+    if (request.url === "/health/live" || request.url === "/health/ready") {
+      if (request.method !== "GET") return reply(response, 405);
+      if (request.url === "/health/live")
+        return reply(response, 200, undefined, { status: "ok" });
+      const ready = privateReadiness
+        ? await privateReadiness().catch(() => false)
+        : false;
+      return reply(response, ready ? 200 : 503, undefined, {
+        status: ready ? "ok" : "not_ready",
+      });
+    }
+    if (request.url === "/metrics") {
+      if (!privateMetrics || request.method !== "GET")
+        return reply(response, 404);
+      if (!privateMetrics.authorize(request.rawHeaders)) {
+        response
+          .writeHead(401, {
+            ...security,
+            Connection: "close",
+            "WWW-Authenticate": "Bearer",
+          })
+          .end();
+        return;
+      }
+      const result = await privateMetrics.read().catch(() => null);
+      if (result === null) return reply(response, 503);
+      if (response.destroyed) return;
+      response
+        .writeHead(200, {
+          ...security,
+          Connection: "close",
+          "Content-Type": "text/plain; version=0.0.4; charset=utf-8",
+        })
+        .end(result);
+      return;
+    }
     if (request.method === "GET" && request.url === "/login") {
       return response
         .writeHead(200, {
@@ -1273,6 +1330,64 @@ export function createLocalWebLoginRoutes(
     }
 
     try {
+      if (request.url === "/api/v1/private/account-security") {
+        if (
+          request.method !== "GET" ||
+          !readAccountSecurityNotifications ||
+          !isSessionIssued
+        )
+          return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (!token || !isSessionIssued(token)) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (!session) return reply(response, 401);
+        const digest = readWebSessionDigest(token);
+        if (!digest) return reply(response, 401);
+        let result: unknown;
+        try {
+          result = await readAccountSecurityNotifications(
+            session.userId,
+            digest,
+          );
+        } finally {
+          digest.fill(0);
+        }
+        if (
+          !isSessionIssued(token) ||
+          (await resolveSession(token))?.userId !== session.userId ||
+          !isSessionIssued(token)
+        )
+          return reply(response, 401);
+        const schema = z
+          .strictObject({
+            count: z.int().min(0).max(256),
+            truncated: z.boolean(),
+            items: z
+              .array(
+                z.strictObject({
+                  id: z.uuidv4(),
+                  code: z.enum([
+                    "mfa-enrolled",
+                    "arr-read-grant-activated",
+                    "arr-write-grant-activated",
+                    "arr-write-grant-revoked",
+                    "arr-source-grant-revoked",
+                  ]),
+                  observedAtMs: z.int().positive(),
+                }),
+              )
+              .max(30),
+          })
+          .refine(
+            (v) =>
+              v.count >= v.items.length &&
+              v.truncated === v.count > v.items.length,
+          );
+        const checked = schema.safeParse(result);
+        return checked.success
+          ? reply(response, 200, undefined, checked.data)
+          : reply(response, 503);
+      }
       if (request.url === mcpConnectionCheckPath && checkMcpConnection) {
         if (request.method !== "GET") return reply(response, 405);
         const token = cookies.read("session", request.rawHeaders);
@@ -2443,6 +2558,48 @@ export function createLocalWebLoginRoutes(
         );
       }
       if (
+        request.method === "GET" &&
+        request.url === "/health/details" &&
+        privateSourceSetup &&
+        activeConnections
+      ) {
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = csrfFor(token);
+        if (!csrf) return reply(response, 403);
+        const session = await resolveSession(token);
+        if (!session) return reply(response, 401);
+        if (
+          activeEpisodeReaders.size >= 2 ||
+          activeEpisodeReaders.has(session.userId)
+        )
+          return reply(response, 429);
+        activeEpisodeReaders.add(session.userId);
+        const stop = new AbortController(),
+          abort = () => stop.abort();
+        response.once("close", abort);
+        try {
+          const stillSignedIn = async () =>
+            !response.destroyed &&
+            (await resolveSession(token))?.userId === session.userId;
+          const result = await activeConnections(
+            session.userId,
+            token,
+            csrf,
+            { action: "system-health" },
+            { signal: stop.signal, stillSignedIn, selectionScope: csrf },
+          );
+          if (response.destroyed) return;
+          if (!(await stillSignedIn())) return reply(response, 401);
+          return result.state === "system-health"
+            ? reply(response, 200, undefined, result.result)
+            : reply(response, 403);
+        } finally {
+          activeEpisodeReaders.delete(session.userId);
+          response.off("close", abort);
+        }
+      }
+      if (
         privateSourceSetup &&
         activeConnections &&
         (request.url === activeArrConnectionsPath ||
@@ -2472,7 +2629,7 @@ export function createLocalWebLoginRoutes(
             ? maxQueueObservationRefLength + 1024
             : personalPreference
               ? 1024
-              : 4096,
+              : 16 * 1024,
           reviewing
             ? activeArrReviewInput
             : personalPreference

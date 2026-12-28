@@ -1,3 +1,4 @@
+import { AccountSecurityPanel } from "./account-security-panel";
 import { DemoEpisodeBatchProvider } from "./demo-episode-batch-review";
 import { DemoMonitoringSimulations } from "./demo-monitoring-simulations";
 import { DemoMcpConnectionCheck } from "./demo-mcp-connection-check";
@@ -163,6 +164,7 @@ export function App({
   instanceDraftFixture = false,
   oauthFixture = false,
   packagedPreview = false,
+  privateAccountSecurity = false,
   privateSourceSetup = false,
   privateMcpCatalogue = false,
 }: {
@@ -180,6 +182,7 @@ export function App({
   instanceDraftFixture?: boolean;
   oauthFixture?: boolean;
   packagedPreview?: boolean;
+  privateAccountSecurity?: boolean;
   privateSourceSetup?: boolean;
   privateMcpCatalogue?: boolean;
 }) {
@@ -484,6 +487,9 @@ export function App({
                 </div>
               </div>
             </>
+          )}
+          {page === "overview" && privateAccountSecurity && (
+            <AccountSecurityPanel locale={locale} />
           )}
           {page === "overview" && monitoringRuleReviewFixture && (
             <DemoMonitoringRuleReview french={locale === "fr"} />

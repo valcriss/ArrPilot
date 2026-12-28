@@ -8,6 +8,10 @@ export {
   type ArrDemoDefaults,
   type ArrDraftList,
   type ActiveArrWriteBinding,
+  type EpisodeMonitoringReceipt,
+  type MovieMonitoringReceipt,
+  type SeriesMonitoringPolicyReceipt,
+  type SeasonMonitoringPolicyReceipt,
   type TargetedSearchAccess,
   type StartupDatabaseCheck,
   type WebSessionSnapshot,
@@ -74,3 +78,39 @@ export type {
   WorkerAction,
   WorkerRequest,
 } from "./scheduled-search-runtime-types.js";
+
+export type {
+  ServiceBranch,
+  ServiceVersionEvidence,
+  ServiceUpdateEvidence,
+  ServiceVersionSummary,
+} from "./arr-service-version-types.js";
+
+export type {
+  DeliveryChannel,
+  DeliveryMode,
+  DeliveryRouteBinding,
+  DeliveryRouteReview,
+  DeliveryReceiptState,
+  DeliveryTestReceipt,
+  DeliveryItem,
+  DeliveryPayload,
+  DeliveryClaim,
+  DeliveryResult,
+  DeliveryStatistics,
+} from "./local-notification-delivery-types.js";
+
+export {
+  calendarWindowsAt,
+  calendarPollMs,
+  calendarNotificationCodes,
+} from "./local-calendar-notification-types.js";
+export type {
+  CalendarNativeObservation,
+  CalendarObservationWindow,
+  CalendarNotificationDetail,
+  CalendarNotificationCode,
+  CalendarNotificationChannel,
+  CalendarDateKind,
+  CalendarObservationStatus,
+} from "./local-calendar-notification-types.js";

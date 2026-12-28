@@ -395,6 +395,40 @@ export default {
     "Also allow reading my personal preferences (priority, exclusions, dates and reasons).",
   privateTargetedSearchConsent:
     "Allow the MCP client to launch an explicitly confirmed targeted search or batch of up to 25 items on an approved source. Arr may then download.",
+  privateMediaSearchNote:
+    "Interactive movie or series metadata lookup through selected active Radarr/Sonarr sources; consultative movie-addition previews on Radarr. Arr may consult its external metadata provider; no release search, addition, authorization or download.",
+  privateMediaSearchConsent:
+    "I authorize movie and series metadata lookup and consultative movie previews through the selected sources.",
+  privateMediaAddNote:
+    "The MCP client can request a Radarr movie addition after explicit confirmation of each selection; monitored modes may cause future downloads. No deletion or implicit modification access.",
+  privateMediaAddConsent:
+    "I authorize explicitly confirmed movie additions through the selected sources.",
+  privateReleaseGrabNote:
+    "This permission allows Arr to be asked to grab one exact release per action, after a separate confirmation. Selection alone authorizes no submission. An acknowledgment proves neither transfer nor import. No permission to replace, delete or retry automatically.",
+  privateReleaseGrabConsent:
+    "I authorize only explicitly confirmed requests to grab exact releases through the selected sources.",
+  privateMovieMonitorNote:
+    "Explicit permission to change monitoring for identified Radarr movies, separate from movie addition. No explicit search or global changes. Radarr may acquire movies later.",
+  privateMovieMonitorConsent:
+    "I authorize monitoring changes for selected movies, with separate confirmation of each action.",
+  privateSeasonPolicyNote:
+    "This grant permits reviewed changes to one existing season flag without changing global monitoring, existing episode flags, searches, or files.",
+  privateSeasonPolicyConsent: "Allow explicit season flag changes only.",
+  privateSeriesPolicyNote:
+    "This grant permits reviewed changes to one series global monitoring flag or its future-season policy, not episode flags, searches, or file moves.",
+  privateSeriesPolicyConsent:
+    "Allow explicit series monitoring policy changes only.",
+  privateSeriesMonitorNote:
+    "Explicit exact Sonarr episode monitoring, separate from series addition. No explicit search or global monitoring changes. Sonarr may acquire episodes later.",
+  privateSeriesMonitorConsent:
+    "I authorize exact changes to selected episodes, with separate confirmation of each action.",
+  privateSeriesAddNote:
+    "The MCP client can request Sonarr registration of an explicitly unmonitored series, without search or monitoring of initial or future seasons. Every addition requires separate confirmation. No modification or deletion access.",
+  privateSeriesAddConsent:
+    "I authorize only explicitly confirmed unmonitored series additions through the selected Sonarr sources.",
+  privateSupervisionNote:
+    "This separate grant allows reading ArrPilot-wide supervision aggregates (process, database and administrative counters), without secrets or changes.",
+  privateSupervisionConsent: "Authorize read-only ArrPilot-wide supervision",
   privateConsentTargetedSearchNote:
     "Access to selected sources for single or grouped targeted search, with potential downloads. Every launch requires separate confirmation.",
   privatePreferenceWriteConsent:

@@ -103,6 +103,32 @@ function requireNoRestoredAccess(file) {
     if (
       db
         .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_monitoring_automation_rules' AND type='table'",
+        )
+        .get() &&
+      db
+        .prepare(
+          "SELECT 1 FROM arr_monitoring_automation_rules WHERE status='scheduled' LIMIT 1",
+        )
+        .get()
+    )
+      throw recoveryError("RECOVERY_ACCESS_REMAINS");
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_monitoring_automation_runs' AND type='table'",
+        )
+        .get() &&
+      db
+        .prepare(
+          "SELECT 1 FROM arr_monitoring_automation_runs WHERE state='claimed' LIMIT 1",
+        )
+        .get()
+    )
+      throw recoveryError("RECOVERY_ACCESS_REMAINS");
+    if (
+      db
+        .prepare(
           "SELECT 1 FROM sqlite_schema WHERE name='arr_instance_connections' AND type='table'",
         )
         .get() &&
@@ -129,6 +155,126 @@ function requireNoRestoredAccess(file) {
       if (gate?.write_hold !== 1 || gate.hold_reason !== "restored" || active)
         throw recoveryError("RECOVERY_ACCESS_REMAINS");
     }
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_movie_addition_intents' AND type='table'",
+        )
+        .get() &&
+      (db
+        .prepare(
+          "SELECT 1 FROM arr_movie_addition_intents WHERE state IN ('reserved','dispatching') LIMIT 1",
+        )
+        .get() ||
+        db.prepare("SELECT 1 FROM arr_movie_addition_grants LIMIT 1").get())
+    )
+      throw recoveryError("RECOVERY_ACCESS_REMAINS");
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_series_addition_intents' AND type='table'",
+        )
+        .get() &&
+      (db
+        .prepare(
+          "SELECT 1 FROM arr_series_addition_intents WHERE state IN ('reserved','dispatching') LIMIT 1",
+        )
+        .get() ||
+        db.prepare("SELECT 1 FROM arr_series_addition_grants LIMIT 1").get())
+    )
+      throw recoveryError("RECOVERY_ACCESS_REMAINS");
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_episode_monitoring_intents' AND type='table'",
+        )
+        .get() &&
+      (db
+        .prepare(
+          "SELECT 1 FROM arr_episode_monitoring_intents WHERE state IN ('reserved','dispatching','reported') LIMIT 1",
+        )
+        .get() ||
+        db.prepare("SELECT 1 FROM arr_episode_monitoring_grants LIMIT 1").get())
+    )
+      throw recoveryError("RECOVERY_ACCESS_REMAINS");
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_movie_monitoring_intents' AND type='table'",
+        )
+        .get() &&
+      (db
+        .prepare(
+          "SELECT 1 FROM arr_movie_monitoring_intents WHERE state IN ('reserved','dispatching','reported') LIMIT 1",
+        )
+        .get() ||
+        db.prepare("SELECT 1 FROM arr_movie_monitoring_grants LIMIT 1").get())
+    )
+      throw recoveryError("RECOVERY_ACCESS_REMAINS");
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_series_policy_intents' AND type='table'",
+        )
+        .get() &&
+      (db
+        .prepare(
+          "SELECT 1 FROM arr_series_policy_intents WHERE state IN ('reserved','dispatching','reported') LIMIT 1",
+        )
+        .get() ||
+        db.prepare("SELECT 1 FROM arr_series_policy_grants LIMIT 1").get())
+    )
+      throw recoveryError("RECOVERY_ACCESS_REMAINS");
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_season_policy_intents' AND type='table'",
+        )
+        .get() &&
+      (db
+        .prepare(
+          "SELECT 1 FROM arr_season_policy_intents WHERE state IN ('reserved','dispatching','reported') LIMIT 1",
+        )
+        .get() ||
+        db.prepare("SELECT 1 FROM arr_season_policy_grants LIMIT 1").get())
+    )
+      throw recoveryError("RECOVERY_ACCESS_REMAINS");
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_notification_delivery_routes' AND type='table'",
+        )
+        .get() &&
+      (db
+        .prepare(
+          "SELECT 1 FROM arr_notification_delivery_routes WHERE enabled=1 LIMIT 1",
+        )
+        .get() ||
+        db
+          .prepare(
+            "SELECT 1 FROM arr_notification_deliveries WHERE state IN ('pending','reserved','dispatching') LIMIT 1",
+          )
+          .get())
+    )
+      throw recoveryError("RECOVERY_ACCESS_REMAINS");
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_calendar_notification_preferences' AND type='table'",
+        )
+        .get() &&
+      (db
+        .prepare(
+          "SELECT 1 FROM arr_calendar_notification_preferences WHERE channel<>'internal' AND mode<>'none' LIMIT 1",
+        )
+        .get() ||
+        db
+          .prepare(
+            "SELECT 1 FROM arr_calendar_scan_state WHERE status='claimed' LIMIT 1",
+          )
+          .get())
+    )
+      throw recoveryError("RECOVERY_ACCESS_REMAINS");
   } finally {
     db.close();
   }
@@ -151,6 +297,31 @@ function makePortableCopy(file) {
 export function backupLocalInstallation(database, snapshot) {
   return withOfflinePaths(database, snapshot, async (source, target) => {
     assertDatabaseSchema(source);
+    await publishVerifiedCopy(source, target, async (staged) => {
+      assertDatabaseSchema(staged);
+      makePortableCopy(staged);
+      await flushStandalone(staged);
+    });
+  });
+}
+
+/** Internal online snapshot; only the startup lease holder may invoke this
+ * via its dedicated backup lane. SQLite backup() observes a consistent
+ * database including WAL commits; it does not copy an open file or replace
+ * the source, and the target remains a new private standalone snapshot. */
+export async function backupLocalInstallationUnderLease(database, snapshot) {
+  const [source, target] = await Promise.all([
+    privatePath(database),
+    privatePath(snapshot),
+  ]);
+  if (source !== database || source === target || target !== snapshot)
+    throw recoveryError("RECOVERY_UNSAFE_PATH");
+  await requireSource(source);
+  return withDatabaseMaintenance(target, async (lockedTarget) => {
+    if (lockedTarget !== target) throw recoveryError("RECOVERY_UNSAFE_PATH");
+    await requireFreshTarget(target);
+    // Verify the *snapshot*, not a potentially concurrent version of rows
+    // read independently from the live database. Startup verified the schema.
     await publishVerifiedCopy(source, target, async (staged) => {
       assertDatabaseSchema(staged);
       makePortableCopy(staged);

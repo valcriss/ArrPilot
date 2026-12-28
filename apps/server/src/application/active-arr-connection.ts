@@ -1,3 +1,223 @@
+import {
+  createActiveReleaseGrabAccess,
+  releaseGrabAccessInput,
+} from "./active-release-grab-access.js";
+import {
+  createActiveReleaseGrabWorkflow,
+  releaseGrabConfirmInput,
+  projectReleaseGrabOutput,
+} from "./active-release-grab-workflow.js";
+import {
+  privateMonitoringSummaryInput,
+  privateMonitoringSummaryOutput,
+  matchesPrivateMonitoringSummary,
+} from "./private-monitoring-summary.js";
+import { createActiveMonitoringRuleReview } from "./active-monitoring-rule-review.js";
+import {
+  monitoringRuleWebInput,
+  monitoringRuleOutput,
+  matchesMonitoringRuleOutput,
+} from "./monitoring-rule-web-contract.js";
+import {
+  createActiveMovieAdditionBatch,
+  movieAdditionBatchConfirmInput,
+  movieAdditionBatchExecutionOutput,
+  movieAdditionBatchReceiptInput,
+  movieAdditionBatchReceiptOutput,
+  movieAdditionBatchReviewOutput,
+  matchesMovieAdditionBatchReview,
+  matchesMovieAdditionBatchReceipts,
+  type MovieAdditionBatchAccess,
+} from "./active-movie-addition-batch.js";
+import { movieAdditionBatchInput } from "./radarr-movie-addition-batch-contract.js";
+import {
+  createActiveEpisodeMonitoringBatch,
+  episodeMonitoringBatchConfirmInput,
+  episodeMonitoringBatchReceiptInput,
+  episodeMonitoringBatchReviewOutput,
+  episodeMonitoringBatchExecutionOutput,
+  episodeMonitoringBatchReceiptOutput,
+  matchesEpisodeMonitoringBatchReview,
+  matchesEpisodeMonitoringBatchReceipts,
+  type EpisodeMonitoringBatchAccess,
+} from "./active-episode-monitoring-batch.js";
+import { episodeMonitoringBatchInput } from "./sonarr-episode-monitoring-batch-contract.js";
+import {
+  createActiveMovieMonitoringBatch,
+  movieMonitoringBatchConfirmInput,
+  movieMonitoringBatchReceiptInput,
+  movieMonitoringBatchReviewOutput,
+  movieMonitoringBatchExecutionOutput,
+  movieMonitoringBatchReceiptOutput,
+  matchesMovieMonitoringBatchReview,
+  matchesMovieMonitoringBatchReceipts,
+  type MovieMonitoringBatchAccess,
+} from "./active-movie-monitoring-batch.js";
+import { movieMonitoringBatchInput } from "./radarr-movie-monitoring-batch-contract.js";
+
+import {
+  matchesPrivateRadarrCollections,
+  privateRadarrCollectionsInput,
+  privateRadarrCollectionsOutput,
+} from "./private-radarr-collections.js";
+import { createActiveEpisodeMonitoringExecution } from "./active-episode-monitoring-execution.js";
+import {
+  createActiveEpisodeMonitoringAccess,
+  statusEpisodeMonitoringAccessInput,
+  prepareEpisodeMonitoringAccessInput,
+  confirmEpisodeMonitoringAccessInput,
+} from "./active-episode-monitoring-access.js";
+import {
+  prepareEpisodeMonitoringUndoWebInput,
+  executeEpisodeMonitoringUndoWebInput,
+  episodeMonitoringHistoryWebInput,
+  inspectEpisodeMonitoringWebInput,
+  prepareEpisodeMonitoringWebInput,
+  executeEpisodeMonitoringWebInput,
+  readEpisodeMonitoringReceiptWebInput,
+  reconcileEpisodeMonitoringReceiptWebInput,
+  episodeMonitoringInspectionOutput,
+  episodeMonitoringReviewOutput,
+  episodeMonitoringExecutionOutput,
+  episodeMonitoringReceiptOutput,
+  episodeMonitoringUndoReviewOutput,
+  episodeMonitoringHistoryOutput,
+  matchesEpisodeMonitoringReview,
+} from "./episode-monitoring-web-contract.js";
+import {
+  prepareEpisodeModeWebInput,
+  executeEpisodeModeWebInput,
+  cancelEpisodeModeWebInput,
+  episodeModeReviewOutput,
+  episodeModeExecutionOutput,
+  episodeModeCancelOutput,
+  matchesEpisodeModeReview,
+  matchesEpisodeModeExecution,
+} from "./episode-mode-web-contract.js";
+
+import { createActiveSeriesMonitoringPolicyExecution } from "./active-series-monitoring-policy-execution.js";
+import {
+  createActiveSeriesMonitoringPolicyAccess,
+  statusSeriesMonitoringPolicyAccessInput,
+  prepareSeriesMonitoringPolicyAccessInput,
+  confirmSeriesMonitoringPolicyAccessInput,
+} from "./active-series-monitoring-policy-access.js";
+import {
+  prepareSeriesMonitoringPolicyUndoWebInput,
+  executeSeriesMonitoringPolicyUndoWebInput,
+  seriesMonitoringPolicyHistoryWebInput,
+  inspectSeriesMonitoringPolicyWebInput,
+  prepareSeriesMonitoringPolicyWebInput,
+  executeSeriesMonitoringPolicyWebInput,
+  readSeriesMonitoringPolicyReceiptWebInput,
+  reconcileSeriesMonitoringPolicyReceiptWebInput,
+  seriesMonitoringPolicyInspectionOutput,
+  seriesMonitoringPolicyReviewOutput,
+  seriesMonitoringPolicyExecutionOutput,
+  seriesMonitoringPolicyReceiptOutput,
+  seriesMonitoringPolicyUndoReviewOutput,
+  seriesMonitoringPolicyHistoryOutput,
+  matchesSeriesMonitoringPolicyReview,
+} from "./series-monitoring-policy-web-contract.js";
+import { createActiveSeasonMonitoringPolicyExecution } from "./active-season-monitoring-policy-execution.js";
+import {
+  createActiveSeasonMonitoringPolicyAccess,
+  statusSeasonMonitoringPolicyAccessInput,
+  prepareSeasonMonitoringPolicyAccessInput,
+  confirmSeasonMonitoringPolicyAccessInput,
+} from "./active-season-monitoring-policy-access.js";
+import {
+  prepareSeasonMonitoringPolicyUndoWebInput,
+  executeSeasonMonitoringPolicyUndoWebInput,
+  seasonMonitoringPolicyHistoryWebInput,
+  inspectSeasonMonitoringPolicyWebInput,
+  prepareSeasonMonitoringPolicyWebInput,
+  executeSeasonMonitoringPolicyWebInput,
+  readSeasonMonitoringPolicyReceiptWebInput,
+  reconcileSeasonMonitoringPolicyReceiptWebInput,
+  seasonMonitoringPolicyInspectionOutput,
+  seasonMonitoringPolicyReviewOutput,
+  seasonMonitoringPolicyExecutionOutput,
+  seasonMonitoringPolicyReceiptOutput,
+  seasonMonitoringPolicyUndoReviewOutput,
+  seasonMonitoringPolicyHistoryOutput,
+  matchesSeasonMonitoringPolicyReview,
+} from "./season-monitoring-policy-web-contract.js";
+import { createActiveMovieMonitoringExecution } from "./active-movie-monitoring-execution.js";
+import {
+  createActiveMovieMonitoringAccess,
+  statusMovieMonitoringAccessInput,
+  prepareMovieMonitoringAccessInput,
+  confirmMovieMonitoringAccessInput,
+} from "./active-movie-monitoring-access.js";
+import {
+  prepareMovieMonitoringUndoWebInput,
+  movieMonitoringHistoryWebInput,
+  inspectMovieMonitoringWebInput,
+  prepareMovieMonitoringWebInput,
+  executeMovieMonitoringWebInput,
+  readMovieMonitoringReceiptWebInput,
+  reconcileMovieMonitoringReceiptWebInput,
+  movieMonitoringInspectionOutput,
+  movieMonitoringReviewOutput,
+  movieMonitoringExecutionOutput,
+  movieMonitoringReceiptOutput,
+  movieMonitoringUndoReviewOutput,
+  movieMonitoringHistoryOutput,
+  matchesMovieMonitoringReview,
+} from "./movie-monitoring-web-contract.js";
+import {
+  privateSonarrSeriesPreparationInput,
+  privateSonarrSeriesPreparationOutput,
+} from "./private-sonarr-series-preparation.js";
+import {
+  privateSonarrLookupInput,
+  privateSonarrLookupOutput,
+} from "./private-sonarr-title-lookup.js";
+import {
+  createActiveSeriesAdditionExecution,
+  prepareSeriesAdditionWebInput,
+  executeSeriesAdditionWebInput,
+  readSeriesAdditionReceiptWebInput,
+  reconcileSeriesAdditionReceiptWebInput,
+  seriesAdditionReviewOutput,
+  seriesAdditionExecutionOutput,
+  seriesAdditionReceiptOutput,
+} from "./active-series-addition-execution.js";
+import {
+  createActiveSeriesAdditionAccess,
+  statusSeriesAdditionAccessInput,
+  prepareSeriesAdditionAccessInput,
+  confirmSeriesAdditionAccessInput,
+} from "./active-series-addition-access.js";
+import {
+  createActiveMovieAdditionExecution,
+  prepareMovieAdditionWebInput,
+  executeMovieAdditionWebInput,
+  readMovieAdditionReceiptWebInput,
+  reconcileMovieAdditionReceiptWebInput,
+  movieAdditionReviewOutput,
+  movieAdditionExecutionOutput,
+  movieAdditionReceiptOutput,
+} from "./active-movie-addition-execution.js";
+import {
+  createActiveMovieAdditionAccess,
+  statusMovieAdditionAccessInput,
+  prepareMovieAdditionAccessInput,
+  confirmMovieAdditionAccessInput,
+} from "./active-movie-addition-access.js";
+import {
+  privateRadarrMoviePreparationInput,
+  privateRadarrMoviePreparationOutput,
+} from "./private-radarr-movie-preparation.js";
+import {
+  privateRadarrLookupInput,
+  privateRadarrLookupOutput,
+} from "./private-radarr-title-lookup.js";
+import { calendarNotificationCodes } from "@arrpilot/database";
+import type { PrivateNotificationDelivery } from "../infrastructure/private-notification-delivery-file.js";
+import { createPrivateMcpStatistics } from "./private-mcp-statistics.js";
+import { createPrivateSystemHealth } from "./private-system-health.js";
 import { createPrivateDownloadObservations } from "./private-download-observations.js";
 import type { PublicWebhookSummary } from "./arr-webhook-hints.js";
 import { createPrivateHealthHistory } from "./private-health-history.js";
@@ -115,6 +335,14 @@ export const targetedSearchExecuteInput = z
   })
   .refine((v) => v.draftId === v.query.source);
 export const activeArrInput = z.discriminatedUnion("action", [
+  ...releaseGrabAccessInput.options,
+  z
+    .strictObject({
+      action: z.literal("release-grab-execute"),
+      draftId,
+      query: releaseGrabConfirmInput,
+    })
+    .refine((value) => value.draftId === value.query.source),
   z.strictObject({ action: z.literal("test"), draftId }),
   z.strictObject({
     action: z.literal("activate"),
@@ -122,6 +350,44 @@ export const activeArrInput = z.discriminatedUnion("action", [
     proof: z.string().regex(/^\d{13}\.[0-9a-f]{64}$/u),
   }),
   z.strictObject({ action: z.literal("read"), draftId }),
+  z.strictObject({ action: z.literal("notification-delivery-list") }),
+  z.strictObject({
+    action: z.literal("notification-delivery-approve"),
+    routeId: z.uuidv4(),
+    routeDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+  }),
+  z.strictObject({
+    action: z.literal("notification-delivery-test"),
+    routeId: z.uuidv4(),
+    routeDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+  }),
+  z.strictObject({
+    action: z.literal("notification-delivery-disable"),
+    routeId: z.uuidv4(),
+  }),
+
+  z.strictObject({
+    action: z.literal("notification-mark"),
+    draftId,
+    eventId: z.uuidv4(),
+  }),
+  z.strictObject({
+    action: z.literal("notification-preference"),
+    draftId,
+    category: z.enum(["health", "version", "calendar"]),
+    mode: z.enum(["individual", "daily", "weekly", "none"]),
+  }),
+
+  z
+    .strictObject({
+      action: z.literal("calendar-notification-preference"),
+      draftId,
+      code: z.enum(calendarNotificationCodes),
+      channel: z.enum(["internal", "smtp", "webhook"]),
+      mode: z.enum(["inherit", "individual", "daily", "weekly", "none"]),
+    })
+    .refine((v) => v.mode !== "inherit" || v.channel === "internal"),
+
   z.strictObject({
     action: z.literal("download-observations"),
     draftId,
@@ -130,7 +396,10 @@ export const activeArrInput = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("health-history"),
     draftId,
-    days: z.union([z.literal(1), z.literal(7)]).default(1),
+    days: z
+      .union([z.literal(1), z.literal(7), z.literal(30), z.literal(365)])
+      .default(1),
+    trendPage: z.int().min(1).max(13).optional(),
   }),
   z.strictObject({
     action: z.literal("command-status"),
@@ -166,6 +435,115 @@ export const activeArrInput = z.discriminatedUnion("action", [
   cancelSchedulerMaintenanceInput,
   prepareTargetedAccessInput,
   confirmTargetedAccessInput,
+  statusMovieAdditionAccessInput,
+  prepareMovieAdditionAccessInput,
+  confirmMovieAdditionAccessInput,
+  prepareMovieAdditionWebInput,
+  executeMovieAdditionWebInput,
+  readMovieAdditionReceiptWebInput,
+  reconcileMovieAdditionReceiptWebInput,
+  z.strictObject({
+    action: z.literal("movie-addition-batch-prepare"),
+    query: movieAdditionBatchInput,
+  }),
+  z.strictObject({
+    action: z.literal("movie-addition-batch-confirm"),
+    query: movieAdditionBatchConfirmInput,
+  }),
+  z.strictObject({
+    action: z.literal("movie-addition-batch-cancel"),
+    query: movieAdditionBatchConfirmInput,
+  }),
+  z.strictObject({
+    action: z.literal("movie-addition-batch-receipts"),
+    query: movieAdditionBatchReceiptInput,
+  }),
+  z.strictObject({
+    action: z.literal("episode-monitoring-batch-prepare"),
+    query: episodeMonitoringBatchInput,
+  }),
+  z.strictObject({
+    action: z.literal("episode-monitoring-batch-confirm"),
+    query: episodeMonitoringBatchConfirmInput,
+  }),
+  z.strictObject({
+    action: z.literal("episode-monitoring-batch-cancel"),
+    query: episodeMonitoringBatchConfirmInput,
+  }),
+  z.strictObject({
+    action: z.literal("episode-monitoring-batch-receipts"),
+    query: episodeMonitoringBatchReceiptInput,
+  }),
+  z.strictObject({
+    action: z.literal("movie-monitoring-batch-prepare"),
+    query: movieMonitoringBatchInput,
+  }),
+  z.strictObject({
+    action: z.literal("movie-monitoring-batch-confirm"),
+    query: movieMonitoringBatchConfirmInput,
+  }),
+  z.strictObject({
+    action: z.literal("movie-monitoring-batch-cancel"),
+    query: movieMonitoringBatchConfirmInput,
+  }),
+  z.strictObject({
+    action: z.literal("movie-monitoring-batch-receipts"),
+    query: movieMonitoringBatchReceiptInput,
+  }),
+  statusSeriesAdditionAccessInput,
+  prepareSeriesAdditionAccessInput,
+  confirmSeriesAdditionAccessInput,
+  prepareSeriesAdditionWebInput,
+  executeSeriesAdditionWebInput,
+  readSeriesAdditionReceiptWebInput,
+  reconcileSeriesAdditionReceiptWebInput,
+  statusEpisodeMonitoringAccessInput,
+  prepareEpisodeMonitoringAccessInput,
+  confirmEpisodeMonitoringAccessInput,
+  prepareEpisodeMonitoringUndoWebInput,
+  executeEpisodeMonitoringUndoWebInput,
+  episodeMonitoringHistoryWebInput,
+  inspectEpisodeMonitoringWebInput,
+  prepareEpisodeMonitoringWebInput,
+  executeEpisodeMonitoringWebInput,
+  readEpisodeMonitoringReceiptWebInput,
+  reconcileEpisodeMonitoringReceiptWebInput,
+  prepareEpisodeModeWebInput,
+  executeEpisodeModeWebInput,
+  cancelEpisodeModeWebInput,
+  monitoringRuleWebInput,
+  statusSeriesMonitoringPolicyAccessInput,
+  prepareSeriesMonitoringPolicyAccessInput,
+  confirmSeriesMonitoringPolicyAccessInput,
+  prepareSeriesMonitoringPolicyUndoWebInput,
+  executeSeriesMonitoringPolicyUndoWebInput,
+  seriesMonitoringPolicyHistoryWebInput,
+  inspectSeriesMonitoringPolicyWebInput,
+  prepareSeriesMonitoringPolicyWebInput,
+  executeSeriesMonitoringPolicyWebInput,
+  readSeriesMonitoringPolicyReceiptWebInput,
+  reconcileSeriesMonitoringPolicyReceiptWebInput,
+  statusSeasonMonitoringPolicyAccessInput,
+  prepareSeasonMonitoringPolicyAccessInput,
+  confirmSeasonMonitoringPolicyAccessInput,
+  prepareSeasonMonitoringPolicyUndoWebInput,
+  executeSeasonMonitoringPolicyUndoWebInput,
+  seasonMonitoringPolicyHistoryWebInput,
+  inspectSeasonMonitoringPolicyWebInput,
+  prepareSeasonMonitoringPolicyWebInput,
+  executeSeasonMonitoringPolicyWebInput,
+  readSeasonMonitoringPolicyReceiptWebInput,
+  reconcileSeasonMonitoringPolicyReceiptWebInput,
+  statusMovieMonitoringAccessInput,
+  prepareMovieMonitoringAccessInput,
+  confirmMovieMonitoringAccessInput,
+  prepareMovieMonitoringUndoWebInput,
+  movieMonitoringHistoryWebInput,
+  inspectMovieMonitoringWebInput,
+  prepareMovieMonitoringWebInput,
+  executeMovieMonitoringWebInput,
+  readMovieMonitoringReceiptWebInput,
+  reconcileMovieMonitoringReceiptWebInput,
   targetedSearchExecuteInput,
   z
     .strictObject({
@@ -176,6 +554,13 @@ export const activeArrInput = z.discriminatedUnion("action", [
     .refine((v) => v.draftId === v.query.source),
   z.strictObject({ action: z.literal("disable"), draftId }),
   z.strictObject({ action: z.literal("list") }),
+  z.strictObject({ action: z.literal("system-health") }),
+  z.strictObject({
+    action: z.literal("system-mcp-statistics"),
+    days: z
+      .union([z.literal(1), z.literal(7), z.literal(30), z.literal(365)])
+      .default(7),
+  }),
 ]);
 // Dedicated read-only active route. The operation and source are explicit;
 // never try draft credentials after a live binding fails.
@@ -216,6 +601,42 @@ export const activeArrReviewInput = z
       draftId,
       review: z.literal("releases"),
       query: privateReleaseSearchInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("radarr-collections"),
+      query: privateRadarrCollectionsInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("radarr-lookup"),
+      query: privateRadarrLookupInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("sonarr-lookup"),
+      query: privateSonarrLookupInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("radarr-prepare-addition"),
+      query: privateRadarrMoviePreparationInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("sonarr-prepare-addition"),
+      query: privateSonarrSeriesPreparationInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("monitoring-summary"),
+      query: privateMonitoringSummaryInput,
     }),
     z.strictObject({
       action: z.literal("review"),
@@ -264,7 +685,19 @@ export function activeArrBindingStore({
 export function createActiveArrConnections(
   options: Omit<Options, "store"> & {
     store: Store;
+    /** Explicit local qualification opt-in; production callers omit it. */
+    releaseGrabQualified?: () => boolean;
+    releaseGrabFingerprints?: NonNullable<
+      Parameters<typeof createActiveReleaseGrabWorkflow>[0]["fingerprints"]
+    >;
+    releaseGrabConnect?: NonNullable<
+      Parameters<typeof createActiveReleaseGrabWorkflow>[0]["connect"]
+    >;
     schedulerAvailable?: () => boolean;
+    monitoringAutomationAvailable?: () => boolean;
+    monitoringQualityCutoffAvailable?: () => boolean;
+    systemHealthRuntime?: Parameters<typeof createPrivateSystemHealth>[1];
+    notificationDeliveryConfig?: () => Promise<PrivateNotificationDelivery>;
     readWebhookSummary?: (
       actor: string,
       source: string,
@@ -275,18 +708,119 @@ export function createActiveArrConnections(
     commandConnect?: NonNullable<
       Parameters<typeof createTargetedSearchExecution>[0]["commandConnect"]
     >;
+    movieConnect?: NonNullable<
+      Parameters<typeof createActiveMovieAdditionExecution>[0]["movieConnect"]
+    >;
+    seriesConnect?: NonNullable<
+      Parameters<typeof createActiveSeriesAdditionExecution>[0]["seriesConnect"]
+    >;
+    monitorConnect?: NonNullable<
+      Parameters<
+        typeof createActiveEpisodeMonitoringExecution
+      >[0]["monitorConnect"]
+    >;
+    seriesPolicyConnect?: NonNullable<
+      Parameters<
+        typeof createActiveSeriesMonitoringPolicyExecution
+      >[0]["monitorConnect"]
+    >;
+    seasonPolicyConnect?: NonNullable<
+      Parameters<
+        typeof createActiveSeasonMonitoringPolicyExecution
+      >[0]["monitorConnect"]
+    >;
+    movieMonitorConnect?: NonNullable<
+      Parameters<
+        typeof createActiveMovieMonitoringExecution
+      >[0]["monitorConnect"]
+    >;
   },
 ) {
   const { store, approval } = options;
+  const monitoringRules = createActiveMonitoringRuleReview({
+    ...options,
+    nativeQualified: () => options.monitoringAutomationAvailable?.() === true,
+    qualityCutoffQualified: () =>
+      options.monitoringQualityCutoffAvailable?.() === true,
+  });
   const withDraft = createPrivateRead(options);
   const journal = createPrivateCommandJournal(store);
   const healthHistory = createPrivateHealthHistory(store);
+  const mcpStatistics = createPrivateMcpStatistics(store);
+  const systemHealth = options.systemHealthRuntime
+    ? createPrivateSystemHealth(store, options.systemHealthRuntime)
+    : undefined;
   const downloadObservations = createPrivateDownloadObservations(store);
   const targetedAccess = createActiveTargetedAccess(options);
+  const movieAdditionAccess = createActiveMovieAdditionAccess(options);
+  const movieAddition = createActiveMovieAdditionExecution(options);
+  const movieAdditionBatch = createActiveMovieAdditionBatch(movieAddition);
+  // Sonarr 4.0.20.3014 exact unmonitored addition qualified by the isolated
+  // native compatibility proof. The underlying ledger and live reader enforce
+  // that pinned version; no monitored mode inherits this qualification.
+  const seriesOptions = { ...options, nativeQualified: () => true };
+  const seriesAdditionAccess = createActiveSeriesAdditionAccess(seriesOptions);
+  const seriesAddition = createActiveSeriesAdditionExecution(seriesOptions);
+  // Pinned native proof in #667: exact episode flags only, no series activation,
+  // season/future changes or search; the separate binding/version guard applies.
+  const episodeMonitorAccess =
+    createActiveEpisodeMonitoringAccess(seriesOptions);
+  const episodeMonitor = createActiveEpisodeMonitoringExecution(seriesOptions);
+  // Pinned independent global/future policy proof. This separate grant and
+  // transport never inherit episode-monitoring authority.
+  const seriesPolicyOptions = {
+    store,
+    approval,
+    openEnvelope: options.openEnvelope,
+    ...(options.connect ? { connect: options.connect } : {}),
+    ...(options.seriesPolicyConnect
+      ? { monitorConnect: options.seriesPolicyConnect }
+      : {}),
+    nativeQualified: () => true,
+  };
+  const seriesPolicyMonitorAccess =
+    createActiveSeriesMonitoringPolicyAccess(seriesPolicyOptions);
+  const seriesPolicyMonitor =
+    createActiveSeriesMonitoringPolicyExecution(seriesPolicyOptions);
+  // Independent pinned season flag contract; never inherit global/episode authority.
+  const seasonPolicyOptions = {
+    store,
+    approval,
+    openEnvelope: options.openEnvelope,
+    ...(options.connect ? { connect: options.connect } : {}),
+    ...(options.seasonPolicyConnect
+      ? { monitorConnect: options.seasonPolicyConnect }
+      : {}),
+    nativeQualified: () => true,
+  };
+  const seasonPolicyMonitorAccess =
+    createActiveSeasonMonitoringPolicyAccess(seasonPolicyOptions);
+  const seasonPolicyMonitor =
+    createActiveSeasonMonitoringPolicyExecution(seasonPolicyOptions);
+  // The pinned Radarr native proof verifies just the exact movie editor PUT,
+  // not collection monitoring, search, or other movie operations.
+  const movieMonitorOptions = {
+    store,
+    approval,
+    openEnvelope: options.openEnvelope,
+    ...(options.connect ? { connect: options.connect } : {}),
+    ...(options.movieMonitorConnect
+      ? { monitorConnect: options.movieMonitorConnect }
+      : {}),
+    nativeQualified: () => true,
+  };
+  const movieMonitorAccess =
+    createActiveMovieMonitoringAccess(movieMonitorOptions);
+  const movieMonitor =
+    createActiveMovieMonitoringExecution(movieMonitorOptions);
+  const episodeMonitoringBatch =
+    createActiveEpisodeMonitoringBatch(episodeMonitor);
+  const movieMonitoringBatch = createActiveMovieMonitoringBatch(movieMonitor);
   const gateReview = createCommandMigrationReview(store);
   const commandStatus = createPrivateCommandObservation(
     { ...options, store: activeArrBindingStore(options) },
     store,
+    options.releaseGrabFingerprints,
   );
   const reconcile = createPrivateCommandReconciliation({
     ...options,
@@ -299,6 +833,15 @@ export function createActiveArrConnections(
     { actor: string; scope: string; id: string }
   >();
   const clearSourceProofs = (id: string) => {
+    movieAddition.clearSource(id);
+    movieAdditionBatch.clearSource(id);
+    seriesAddition.clearSource(id);
+    episodeMonitor.clearSource(id);
+    seriesPolicyMonitor.clearSource(id);
+    seasonPolicyMonitor.clearSource(id);
+    movieMonitor.clearSource(id);
+    episodeMonitoringBatch.clearSource(id);
+    movieMonitoringBatch.clearSource(id);
     for (const [token, value] of proofs)
       if (value.id === id) proofs.delete(token);
   };
@@ -309,8 +852,34 @@ export function createActiveArrConnections(
   const activeReader = createPrivateArrDraftInspection(
     { ...options, store: activeArrBindingStore(options) },
     "private-web",
-    { streamRadarr: true },
+    {
+      streamRadarr: true,
+      releaseGrabStaging: options.releaseGrabQualified !== undefined,
+    },
   );
+  const releaseGrabAccess = options.releaseGrabQualified
+    ? createActiveReleaseGrabAccess({
+        store,
+        approval,
+        openEnvelope: options.openEnvelope,
+        nativeQualified: options.releaseGrabQualified,
+      })
+    : undefined;
+  const releaseGrabWorkflow = options.releaseGrabQualified
+    ? createActiveReleaseGrabWorkflow({
+        store,
+        inspection: activeReader,
+        approval,
+        openEnvelope: options.openEnvelope,
+        nativeQualified: options.releaseGrabQualified,
+        ...(options.releaseGrabFingerprints
+          ? { fingerprints: options.releaseGrabFingerprints }
+          : {}),
+        ...(options.releaseGrabConnect
+          ? { connect: options.releaseGrabConnect }
+          : {}),
+      })
+    : undefined;
   const schedulerRules = createSchedulerRuleReview(
     store,
     activeReader.inspectQualityProfiles,
@@ -486,6 +1055,76 @@ export function createActiveArrConnections(
           ? { state: "review" as const, result: out.data }
           : denied;
       }
+      case "sonarr-lookup": {
+        const out = privateSonarrLookupOutput.safeParse(
+          await activeReader.inspectSonarrLookup(actor, input.query, scoped),
+        );
+        return out.success && out.data.source === input.draftId
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "radarr-collections": {
+        const out = privateRadarrCollectionsOutput.safeParse(
+          await activeReader.inspectRadarrCollections(
+            actor,
+            input.query,
+            scoped,
+          ),
+        );
+        return out.success &&
+          matchesPrivateRadarrCollections(out.data, input.query)
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "radarr-lookup": {
+        const out = privateRadarrLookupOutput.safeParse(
+          await activeReader.inspectRadarrLookup(actor, input.query, scoped),
+        );
+        return out.success && out.data.source === input.draftId
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "sonarr-prepare-addition": {
+        const out = privateSonarrSeriesPreparationOutput.safeParse(
+          await activeReader.inspectSonarrSeriesPreparation(
+            actor,
+            input.query,
+            scoped,
+          ),
+        );
+        return out.success &&
+          out.data.source === input.draftId &&
+          out.data.tvdbId === input.query.tvdbId
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "radarr-prepare-addition": {
+        const out = privateRadarrMoviePreparationOutput.safeParse(
+          await activeReader.inspectRadarrMoviePreparation(
+            actor,
+            input.query,
+            scoped,
+          ),
+        );
+        return out.success &&
+          out.data.source === input.draftId &&
+          out.data.tmdbId === input.query.tmdbId
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "monitoring-summary": {
+        const out = privateMonitoringSummaryOutput.safeParse(
+          await activeReader.inspectMonitoringSummary(
+            actor,
+            input.query,
+            scoped,
+          ),
+        );
+        return out.success &&
+          matchesPrivateMonitoringSummary(out.data, input.query)
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
       case "radarr-page": {
         const out = privateSingleCataloguePageOutput.safeParse(
           await activeReader.inspectRadarrPage(actor, input.query, scoped),
@@ -515,6 +1154,193 @@ export function createActiveArrConnections(
       !(await permission.stillSignedIn())
     )
       return { state: "denied" } as const;
+    if (
+      input.action === "release-grab-access-status" ||
+      input.action === "release-grab-access-prepare" ||
+      input.action === "release-grab-access-confirm"
+    ) {
+      return releaseGrabAccess
+        ? releaseGrabAccess(actor, sessionToken, scope, input, permission)
+        : { state: "denied" as const };
+    }
+    if (input.action === "release-grab-execute") {
+      const denied = { state: "not-qualified" } as const;
+      if (
+        !releaseGrabWorkflow ||
+        input.draftId !== input.query.source ||
+        !releaseGrabConfirmInput.safeParse(input.query).success
+      )
+        return denied;
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return denied;
+      try {
+        const result = await releaseGrabWorkflow(
+          {
+            actor,
+            scope,
+            channel: "web",
+            sessionDigest: digest,
+            signal: permission.signal,
+            stillSignedIn: permission.stillSignedIn,
+            stillChannelAuthorized: async (source) =>
+              source === input.draftId &&
+              options.releaseGrabQualified?.() === true &&
+              !permission.signal.aborted &&
+              (await permission.stillSignedIn()),
+          },
+          input.query,
+        );
+        return projectReleaseGrabOutput(result, input.query, "web") ?? denied;
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (
+      input.action === "notification-delivery-list" ||
+      input.action === "notification-delivery-approve" ||
+      input.action === "notification-delivery-test" ||
+      input.action === "notification-delivery-disable"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "denied" } as const;
+      try {
+        if (permission.signal.aborted || !(await permission.stillSignedIn()))
+          return { state: "denied" } as const;
+        if (input.action === "notification-delivery-disable") {
+          return (await store.disableNotificationRoute(
+            actor,
+            digest,
+            input.routeId,
+          ))
+            ? { state: "notification-delivery-disabled" as const }
+            : { state: "denied" as const };
+        }
+        if (!options.notificationDeliveryConfig)
+          return { state: "denied" } as const;
+        const config = await options.notificationDeliveryConfig();
+        if (
+          input.action === "notification-delivery-approve" ||
+          input.action === "notification-delivery-test"
+        ) {
+          const r = config.find(input.routeId);
+          if (
+            !r ||
+            r.binding.digest !== input.routeDigest ||
+            permission.signal.aborted ||
+            !(await permission.stillSignedIn())
+          )
+            return { state: "denied" } as const;
+          if (input.action === "notification-delivery-test") {
+            const receipt = await store.requestNotificationRouteTest(
+              actor,
+              digest,
+              r.binding,
+            );
+            return receipt
+              ? { state: "notification-delivery-test-queued" as const, receipt }
+              : { state: "denied" as const };
+          }
+          return (await store.approveNotificationRoute(
+            actor,
+            digest,
+            r.binding,
+          ))
+            ? { state: "notification-delivery-approved" as const }
+            : { state: "denied" as const };
+        }
+        const reviewed = await store.reviewNotificationRoutes(
+          actor,
+          digest,
+          config.bindings(),
+        );
+        if (
+          !reviewed ||
+          permission.signal.aborted ||
+          !(await permission.stillSignedIn())
+        )
+          return { state: "denied" } as const;
+        return {
+          state: "notification-delivery-list" as const,
+          routes: reviewed.flatMap((row) => {
+            const r = config.find(row.id);
+            return r
+              ? [
+                  {
+                    ...row,
+                    destination: r.destinationLabel,
+                    source: r.binding.source,
+                    recipientActor: r.binding.actorId,
+                    timeZone: r.binding.timeZone,
+                    hour: r.binding.hour,
+                  },
+                ]
+              : [];
+          }),
+        };
+      } catch {
+        return { state: "denied" } as const;
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (input.action === "system-mcp-statistics") {
+      const digest = readWebSessionDigest(sessionToken);
+      const value = digest
+        ? await mcpStatistics(actor, digest, { days: input.days }, permission)
+        : null;
+      return value
+        ? { state: "system-mcp-statistics" as const, result: value }
+        : { state: "denied" as const };
+    }
+    if (input.action === "system-health") {
+      const value = await systemHealth?.(actor, sessionToken, permission);
+      return value
+        ? { state: "system-health" as const, result: value }
+        : { state: "denied" as const };
+    }
+    if (
+      input.action === "notification-mark" ||
+      input.action === "notification-preference" ||
+      input.action === "calendar-notification-preference"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "denied" } as const;
+      try {
+        if (permission.signal.aborted || !(await permission.stillSignedIn()))
+          return { state: "denied" } as const;
+        const changed =
+          input.action === "notification-mark"
+            ? await store.markSourceNotification(
+                actor,
+                input.draftId,
+                input.eventId,
+                digest,
+              )
+            : input.action === "calendar-notification-preference"
+              ? await store.setCalendarNotificationPreference(
+                  actor,
+                  input.draftId,
+                  input.code,
+                  input.channel,
+                  input.mode,
+                  digest,
+                )
+              : await store.setSourceNotificationPreference(
+                  actor,
+                  input.draftId,
+                  input.category,
+                  input.mode,
+                  digest,
+                );
+        return changed &&
+          !permission.signal.aborted &&
+          (await permission.stillSignedIn())
+          ? { state: "notification-saved" as const }
+          : { state: "denied" as const };
+      } finally {
+        digest.fill(0);
+      }
+    }
     if (input.action === "download-observations") {
       const value = await downloadObservations(
         actor,
@@ -528,7 +1354,13 @@ export function createActiveArrConnections(
     if (input.action === "health-history") {
       const value = await healthHistory(
         actor,
-        { source: input.draftId, days: input.days },
+        {
+          source: input.draftId,
+          days: input.days,
+          ...(input.trendPage !== undefined
+            ? { trendPage: input.trendPage }
+            : {}),
+        },
         permission,
       );
       return value
@@ -569,6 +1401,830 @@ export function createActiveArrConnections(
       input.action === "targeted-access-confirm"
     )
       return targetedAccess(actor, sessionToken, scope, input, permission);
+    if (
+      input.action === "movie-addition-access-status" ||
+      input.action === "movie-addition-access-prepare" ||
+      input.action === "movie-addition-access-confirm"
+    ) {
+      const result = await movieAdditionAccess(
+        actor,
+        sessionToken,
+        scope,
+        input,
+        permission,
+      );
+      if (result.state === "movie-addition-access-changed") {
+        movieAddition.clearSource(input.draftId);
+        movieAdditionBatch.clearSource(input.draftId);
+      }
+      return result;
+    }
+    if (
+      input.action === "movie-addition-batch-prepare" ||
+      input.action === "movie-addition-batch-confirm" ||
+      input.action === "movie-addition-batch-cancel" ||
+      input.action === "movie-addition-batch-receipts"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      const denied = { state: "not-submitted" as const };
+      if (!digest) return denied;
+      const principal = { actor, scope, channel: "web" as const };
+      const access: MovieAdditionBatchAccess = async (_source, work) =>
+        permission.signal.aborted || !(await permission.stillSignedIn())
+          ? null
+          : work({ ...principal, sessionDigest: digest, permission });
+      try {
+        if (input.action === "movie-addition-batch-prepare") {
+          const result = movieAdditionBatchReviewOutput.safeParse(
+            await movieAdditionBatch.prepare(principal, input.query, access),
+          );
+          return result.success &&
+            matchesMovieAdditionBatchReview(result.data, input.query)
+            ? result.data
+            : denied;
+        }
+        if (input.action === "movie-addition-batch-cancel")
+          return movieAdditionBatch.cancel(principal, input.query);
+        if (input.action === "movie-addition-batch-confirm") {
+          const result = movieAdditionBatchExecutionOutput.safeParse(
+            await movieAdditionBatch.execute(principal, input.query, access),
+          );
+          return result.success &&
+            (result.data.state === "not-submitted" ||
+              (result.data.batchRef === input.query.batchRef &&
+                result.data.planDigest === input.query.planDigest))
+            ? result.data
+            : { state: "needs-reconciliation" as const, ...input.query };
+        }
+        const result = movieAdditionBatchReceiptOutput.safeParse(
+          await movieAdditionBatch.readReceipts(principal, input.query, access),
+        );
+        return result.success &&
+          matchesMovieAdditionBatchReceipts(result.data, input.query)
+          ? result.data
+          : denied;
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (
+      input.action === "episode-monitoring-batch-prepare" ||
+      input.action === "episode-monitoring-batch-confirm" ||
+      input.action === "episode-monitoring-batch-cancel" ||
+      input.action === "episode-monitoring-batch-receipts"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      const denied = { state: "not-submitted" as const };
+      if (!digest) return denied;
+      const principal = { actor, scope, channel: "web" as const };
+      const access: EpisodeMonitoringBatchAccess = async (_source, work) =>
+        permission.signal.aborted || !(await permission.stillSignedIn())
+          ? null
+          : work({ ...principal, sessionDigest: digest, permission });
+      try {
+        if (input.action === "episode-monitoring-batch-prepare") {
+          const result = episodeMonitoringBatchReviewOutput.safeParse(
+            await episodeMonitoringBatch.prepare(
+              principal,
+              input.query,
+              access,
+            ),
+          );
+          return result.success &&
+            matchesEpisodeMonitoringBatchReview(result.data, input.query)
+            ? result.data
+            : denied;
+        }
+        if (input.action === "episode-monitoring-batch-cancel")
+          return episodeMonitoringBatch.cancel(principal, input.query);
+        if (input.action === "episode-monitoring-batch-confirm") {
+          const result = episodeMonitoringBatchExecutionOutput.safeParse(
+            await episodeMonitoringBatch.execute(
+              principal,
+              input.query,
+              access,
+            ),
+          );
+          return result.success &&
+            (result.data.state === "not-submitted" ||
+              (result.data.batchRef === input.query.batchRef &&
+                result.data.planDigest === input.query.planDigest))
+            ? result.data
+            : { state: "needs-reconciliation" as const, ...input.query };
+        }
+        const result = episodeMonitoringBatchReceiptOutput.safeParse(
+          await episodeMonitoringBatch.readReceipts(
+            principal,
+            input.query,
+            access,
+          ),
+        );
+        return result.success &&
+          matchesEpisodeMonitoringBatchReceipts(result.data, input.query)
+          ? result.data
+          : denied;
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (
+      input.action === "movie-monitoring-batch-prepare" ||
+      input.action === "movie-monitoring-batch-confirm" ||
+      input.action === "movie-monitoring-batch-cancel" ||
+      input.action === "movie-monitoring-batch-receipts"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      const denied = { state: "not-submitted" as const };
+      if (!digest) return denied;
+      const principal = { actor, scope, channel: "web" as const };
+      const access: MovieMonitoringBatchAccess = async (_source, work) =>
+        permission.signal.aborted || !(await permission.stillSignedIn())
+          ? null
+          : work({ ...principal, sessionDigest: digest, permission });
+      try {
+        if (input.action === "movie-monitoring-batch-prepare") {
+          const result = movieMonitoringBatchReviewOutput.safeParse(
+            await movieMonitoringBatch.prepare(principal, input.query, access),
+          );
+          return result.success &&
+            matchesMovieMonitoringBatchReview(result.data, input.query)
+            ? result.data
+            : denied;
+        }
+        if (input.action === "movie-monitoring-batch-cancel")
+          return movieMonitoringBatch.cancel(principal, input.query);
+        if (input.action === "movie-monitoring-batch-confirm") {
+          const result = movieMonitoringBatchExecutionOutput.safeParse(
+            await movieMonitoringBatch.execute(principal, input.query, access),
+          );
+          return result.success &&
+            (result.data.state === "not-submitted" ||
+              (result.data.batchRef === input.query.batchRef &&
+                result.data.planDigest === input.query.planDigest))
+            ? result.data
+            : { state: "needs-reconciliation" as const, ...input.query };
+        }
+        const result = movieMonitoringBatchReceiptOutput.safeParse(
+          await movieMonitoringBatch.readReceipts(
+            principal,
+            input.query,
+            access,
+          ),
+        );
+        return result.success &&
+          matchesMovieMonitoringBatchReceipts(result.data, input.query)
+          ? result.data
+          : denied;
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (
+      input.action === "movie-addition-prepare" ||
+      input.action === "movie-addition-confirm" ||
+      input.action === "movie-addition-receipt" ||
+      input.action === "movie-addition-reconcile"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "not-submitted" as const };
+      try {
+        const cap = {
+          actor,
+          scope,
+          channel: "web" as const,
+          sessionDigest: digest,
+          permission,
+        };
+        if (input.action === "movie-addition-prepare") {
+          const result = movieAdditionReviewOutput.safeParse(
+            await movieAddition.prepare(cap, input.query),
+          );
+          return result.success &&
+            (result.data.state === "not-submitted" ||
+              (result.data.source === input.draftId &&
+                result.data.tmdbId === input.query.tmdbId))
+            ? result.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "movie-addition-confirm") {
+          const result = movieAdditionExecutionOutput.safeParse(
+            await movieAddition.execute(cap, input.query),
+          );
+          return result.success &&
+            (result.data.state !== "journal-result" ||
+              !("receipt" in result.data.result) ||
+              (result.data.result.receipt.source === input.draftId &&
+                result.data.result.receipt.operationId === input.query.proof))
+            ? result.data
+            : { state: "needs-reconciliation" as const };
+        }
+        const result = movieAdditionReceiptOutput.safeParse(
+          input.action === "movie-addition-reconcile"
+            ? await movieAddition.reconcileReceipt(cap, input.query)
+            : await movieAddition.readReceipt(cap, input.query),
+        );
+        return result.success &&
+          (result.data.state === "not-submitted" ||
+            (result.data.receipt.source === input.draftId &&
+              result.data.receipt.operationId === input.query.operationId))
+          ? result.data
+          : { state: "not-submitted" as const };
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (
+      input.action === "series-addition-access-status" ||
+      input.action === "series-addition-access-prepare" ||
+      input.action === "series-addition-access-confirm"
+    ) {
+      const result = await seriesAdditionAccess(
+        actor,
+        sessionToken,
+        scope,
+        input,
+        permission,
+      );
+      if (result.state === "series-addition-access-changed")
+        seriesAddition.clearSource(input.draftId);
+      return result;
+    }
+    if (
+      input.action === "series-addition-prepare" ||
+      input.action === "series-addition-confirm" ||
+      input.action === "series-addition-receipt" ||
+      input.action === "series-addition-reconcile"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "not-submitted" as const };
+      try {
+        const cap = {
+          actor,
+          scope,
+          channel: "web" as const,
+          sessionDigest: digest,
+          permission,
+        };
+        if (input.action === "series-addition-prepare") {
+          const result = seriesAdditionReviewOutput.safeParse(
+            await seriesAddition.prepare(cap, input.query),
+          );
+          return result.success &&
+            (result.data.state === "not-submitted" ||
+              (result.data.source === input.draftId &&
+                result.data.tvdbId === input.query.tvdbId))
+            ? result.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "series-addition-confirm") {
+          const result = seriesAdditionExecutionOutput.safeParse(
+            await seriesAddition.execute(cap, input.query),
+          );
+          return result.success &&
+            (result.data.state !== "journal-result" ||
+              !("receipt" in result.data.result) ||
+              (result.data.result.receipt.source === input.draftId &&
+                result.data.result.receipt.operationId === input.query.proof))
+            ? result.data
+            : { state: "needs-reconciliation" as const };
+        }
+        const result = seriesAdditionReceiptOutput.safeParse(
+          input.action === "series-addition-reconcile"
+            ? await seriesAddition.reconcileReceipt(cap, input.query)
+            : await seriesAddition.readReceipt(cap, input.query),
+        );
+        return result.success &&
+          (result.data.state === "not-submitted" ||
+            (result.data.receipt.source === input.draftId &&
+              result.data.receipt.operationId === input.query.operationId))
+          ? result.data
+          : { state: "not-submitted" as const };
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (
+      input.action === "episode-monitoring-access-status" ||
+      input.action === "episode-monitoring-access-prepare" ||
+      input.action === "episode-monitoring-access-confirm"
+    ) {
+      const result = await episodeMonitorAccess(
+        actor,
+        sessionToken,
+        scope,
+        input,
+        permission,
+      );
+      if (result.state === "episode-monitoring-access-changed")
+        episodeMonitor.clearSource(input.draftId);
+      return result;
+    }
+    if (input.action === "monitoring-rule") {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "not-submitted" } as const;
+      try {
+        const command = input.command;
+        const cap = {
+          actor,
+          scope,
+          channel: "web" as const,
+          sessionDigest: digest,
+          permission,
+        };
+        const result = monitoringRuleOutput.safeParse(
+          await monitoringRules[command.action](cap, command.query),
+        );
+        return result.success &&
+          matchesMonitoringRuleOutput(result.data, command)
+          ? result.data
+          : ({ state: "not-submitted" } as const);
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (
+      input.action === "episode-mode-prepare" ||
+      input.action === "episode-mode-confirm" ||
+      input.action === "episode-mode-cancel"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "not-submitted" as const };
+      try {
+        const cap = {
+          actor,
+          scope,
+          channel: "web" as const,
+          sessionDigest: digest,
+          permission,
+        };
+        if (input.action === "episode-mode-prepare") {
+          const r = episodeModeReviewOutput.safeParse(
+            await episodeMonitor.prepareMode(cap, input.query),
+          );
+          return r.success && matchesEpisodeModeReview(r.data, input.query)
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "episode-mode-confirm") {
+          const r = episodeModeExecutionOutput.safeParse(
+            await episodeMonitor.executeMode(cap, input.query),
+          );
+          return r.success && matchesEpisodeModeExecution(r.data, input.query)
+            ? r.data
+            : {
+                state: "needs-reconciliation" as const,
+                source: input.query.source,
+                reviewId: input.query.reviewId,
+                planDigest: input.query.planDigest,
+              };
+        }
+        const r = episodeModeCancelOutput.safeParse(
+          await episodeMonitor.cancelMode(cap, input.query),
+        );
+        return r.success &&
+          (r.data.state === "not-submitted" ||
+            (r.data.source === input.draftId &&
+              r.data.reviewId === input.query.reviewId))
+          ? r.data
+          : { state: "not-submitted" as const };
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (
+      input.action === "episode-monitoring-history" ||
+      input.action === "episode-monitoring-undo-prepare" ||
+      input.action === "episode-monitoring-undo-confirm" ||
+      input.action === "episode-monitoring-inspect" ||
+      input.action === "episode-monitoring-prepare" ||
+      input.action === "episode-monitoring-confirm" ||
+      input.action === "episode-monitoring-receipt" ||
+      input.action === "episode-monitoring-reconcile"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "not-submitted" as const };
+      try {
+        const cap = {
+          actor,
+          scope,
+          channel: "web" as const,
+          sessionDigest: digest,
+          permission,
+        };
+        if (input.action === "episode-monitoring-history") {
+          const r = episodeMonitoringHistoryOutput.safeParse(
+            await episodeMonitor.history(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state === "not-submitted" ||
+              (r.data.source === input.draftId &&
+                r.data.entries.length <= input.query.limit &&
+                r.data.entries.every((e) => e.actor === actor)))
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "episode-monitoring-undo-prepare") {
+          const r = episodeMonitoringUndoReviewOutput.safeParse(
+            await episodeMonitor.prepareUndo(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state === "not-submitted" ||
+              (r.data.source === input.draftId &&
+                r.data.undoOf === input.query.operationId))
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "episode-monitoring-inspect") {
+          const r = episodeMonitoringInspectionOutput.safeParse(
+            await episodeMonitor.inspect(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state === "not-submitted" ||
+              (r.data.source === input.draftId &&
+                r.data.seriesId === input.query.seriesId &&
+                r.data.tvdbId === input.query.tvdbId))
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "episode-monitoring-prepare") {
+          const r = episodeMonitoringReviewOutput.safeParse(
+            await episodeMonitor.prepare(cap, input.query),
+          );
+          return r.success &&
+            matchesEpisodeMonitoringReview(r.data, input.query)
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (
+          input.action === "episode-monitoring-confirm" ||
+          input.action === "episode-monitoring-undo-confirm"
+        ) {
+          const r = episodeMonitoringExecutionOutput.safeParse(
+            await (input.action === "episode-monitoring-undo-confirm"
+              ? episodeMonitor.executeUndo(cap, input.query)
+              : episodeMonitor.execute(cap, input.query)),
+          );
+          return r.success &&
+            (r.data.state !== "journal-result" ||
+              !("receipt" in r.data.result) ||
+              (r.data.result.receipt.source === input.draftId &&
+                r.data.result.receipt.operationId === input.query.proof))
+            ? r.data
+            : { state: "needs-reconciliation" as const };
+        }
+        const r = episodeMonitoringReceiptOutput.safeParse(
+          input.action === "episode-monitoring-reconcile"
+            ? await episodeMonitor.reconcileReceipt(cap, input.query)
+            : await episodeMonitor.readReceipt(cap, input.query),
+        );
+        return r.success &&
+          (r.data.state === "not-submitted" ||
+            (r.data.receipt.source === input.draftId &&
+              r.data.receipt.operationId === input.query.operationId))
+          ? r.data
+          : { state: "not-submitted" as const };
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (
+      input.action === "series-policy-access-status" ||
+      input.action === "series-policy-access-prepare" ||
+      input.action === "series-policy-access-confirm"
+    ) {
+      const result = await seriesPolicyMonitorAccess(
+        actor,
+        sessionToken,
+        scope,
+        input,
+        permission,
+      );
+      if (result.state === "series-policy-access-changed") {
+        seriesPolicyMonitor.clearSource(input.draftId);
+        monitoringRules.clearSource(input.draftId);
+      }
+      return result;
+    }
+    if (
+      input.action === "series-policy-history" ||
+      input.action === "series-policy-undo-prepare" ||
+      input.action === "series-policy-undo-confirm" ||
+      input.action === "series-policy-inspect" ||
+      input.action === "series-policy-prepare" ||
+      input.action === "series-policy-confirm" ||
+      input.action === "series-policy-receipt" ||
+      input.action === "series-policy-reconcile"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "not-submitted" as const };
+      try {
+        const cap = {
+          actor,
+          scope,
+          channel: "web" as const,
+          sessionDigest: digest,
+          permission,
+        };
+        if (input.action === "series-policy-history") {
+          const r = seriesMonitoringPolicyHistoryOutput.safeParse(
+            await seriesPolicyMonitor.history(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state === "not-submitted" ||
+              (r.data.source === input.draftId &&
+                r.data.entries.length <= input.query.limit &&
+                r.data.entries.every((e) => e.actor === actor)))
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "series-policy-undo-prepare") {
+          const r = seriesMonitoringPolicyUndoReviewOutput.safeParse(
+            await seriesPolicyMonitor.prepareUndo(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state === "not-submitted" ||
+              (r.data.source === input.draftId &&
+                r.data.undoOf === input.query.operationId))
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "series-policy-inspect") {
+          const r = seriesMonitoringPolicyInspectionOutput.safeParse(
+            await seriesPolicyMonitor.inspect(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state === "not-submitted" ||
+              (r.data.source === input.draftId &&
+                r.data.seriesId === input.query.seriesId &&
+                r.data.tvdbId === input.query.tvdbId))
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "series-policy-prepare") {
+          const r = seriesMonitoringPolicyReviewOutput.safeParse(
+            await seriesPolicyMonitor.prepare(cap, input.query),
+          );
+          return r.success &&
+            matchesSeriesMonitoringPolicyReview(r.data, input.query)
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (
+          input.action === "series-policy-confirm" ||
+          input.action === "series-policy-undo-confirm"
+        ) {
+          const r = seriesMonitoringPolicyExecutionOutput.safeParse(
+            await (input.action === "series-policy-undo-confirm"
+              ? seriesPolicyMonitor.executeUndo(cap, input.query)
+              : seriesPolicyMonitor.execute(cap, input.query)),
+          );
+          return r.success &&
+            (r.data.state !== "journal-result" ||
+              !("receipt" in r.data.result) ||
+              (r.data.result.receipt.source === input.draftId &&
+                r.data.result.receipt.operationId === input.query.proof))
+            ? r.data
+            : { state: "needs-reconciliation" as const };
+        }
+        const r = seriesMonitoringPolicyReceiptOutput.safeParse(
+          input.action === "series-policy-reconcile"
+            ? await seriesPolicyMonitor.reconcileReceipt(cap, input.query)
+            : await seriesPolicyMonitor.readReceipt(cap, input.query),
+        );
+        return r.success &&
+          (r.data.state === "not-submitted" ||
+            (r.data.receipt.source === input.draftId &&
+              r.data.receipt.operationId === input.query.operationId))
+          ? r.data
+          : { state: "not-submitted" as const };
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (
+      input.action === "season-policy-access-status" ||
+      input.action === "season-policy-access-prepare" ||
+      input.action === "season-policy-access-confirm"
+    ) {
+      const result = await seasonPolicyMonitorAccess(
+        actor,
+        sessionToken,
+        scope,
+        input,
+        permission,
+      );
+      if (result.state === "season-policy-access-changed")
+        seasonPolicyMonitor.clearSource(input.draftId);
+      return result;
+    }
+    if (
+      input.action === "season-policy-history" ||
+      input.action === "season-policy-undo-prepare" ||
+      input.action === "season-policy-undo-confirm" ||
+      input.action === "season-policy-inspect" ||
+      input.action === "season-policy-prepare" ||
+      input.action === "season-policy-confirm" ||
+      input.action === "season-policy-receipt" ||
+      input.action === "season-policy-reconcile"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "not-submitted" as const };
+      try {
+        const cap = {
+          actor,
+          scope,
+          channel: "web" as const,
+          sessionDigest: digest,
+          permission,
+        };
+        if (input.action === "season-policy-history") {
+          const r = seasonMonitoringPolicyHistoryOutput.safeParse(
+            await seasonPolicyMonitor.history(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state === "not-submitted" ||
+              (r.data.source === input.draftId &&
+                r.data.entries.length <= input.query.limit &&
+                r.data.entries.every((e) => e.actor === actor)))
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "season-policy-undo-prepare") {
+          const r = seasonMonitoringPolicyUndoReviewOutput.safeParse(
+            await seasonPolicyMonitor.prepareUndo(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state === "not-submitted" ||
+              (r.data.source === input.draftId &&
+                r.data.undoOf === input.query.operationId))
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "season-policy-inspect") {
+          const r = seasonMonitoringPolicyInspectionOutput.safeParse(
+            await seasonPolicyMonitor.inspect(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state === "not-submitted" ||
+              (r.data.source === input.draftId &&
+                r.data.seriesId === input.query.seriesId &&
+                r.data.tvdbId === input.query.tvdbId &&
+                r.data.seasonNumber === input.query.seasonNumber))
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "season-policy-prepare") {
+          const r = seasonMonitoringPolicyReviewOutput.safeParse(
+            await seasonPolicyMonitor.prepare(cap, input.query),
+          );
+          return r.success &&
+            matchesSeasonMonitoringPolicyReview(r.data, input.query)
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (
+          input.action === "season-policy-confirm" ||
+          input.action === "season-policy-undo-confirm"
+        ) {
+          const r = seasonMonitoringPolicyExecutionOutput.safeParse(
+            await (input.action === "season-policy-undo-confirm"
+              ? seasonPolicyMonitor.executeUndo(cap, input.query)
+              : seasonPolicyMonitor.execute(cap, input.query)),
+          );
+          return r.success &&
+            (r.data.state !== "journal-result" ||
+              !("receipt" in r.data.result) ||
+              (r.data.result.receipt.source === input.draftId &&
+                r.data.result.receipt.operationId === input.query.proof))
+            ? r.data
+            : { state: "needs-reconciliation" as const };
+        }
+        const r = seasonMonitoringPolicyReceiptOutput.safeParse(
+          input.action === "season-policy-reconcile"
+            ? await seasonPolicyMonitor.reconcileReceipt(cap, input.query)
+            : await seasonPolicyMonitor.readReceipt(cap, input.query),
+        );
+        return r.success &&
+          (r.data.state === "not-submitted" ||
+            (r.data.receipt.source === input.draftId &&
+              r.data.receipt.operationId === input.query.operationId))
+          ? r.data
+          : { state: "not-submitted" as const };
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (
+      input.action === "movie-monitoring-access-status" ||
+      input.action === "movie-monitoring-access-prepare" ||
+      input.action === "movie-monitoring-access-confirm"
+    ) {
+      const result = await movieMonitorAccess(
+        actor,
+        sessionToken,
+        scope,
+        input,
+        permission,
+      );
+      if (result.state === "movie-monitoring-access-changed") {
+        {
+          movieMonitor.clearSource(input.draftId);
+          monitoringRules.clearSource(input.draftId);
+        }
+        episodeMonitoringBatch.clearSource(input.draftId);
+        movieMonitoringBatch.clearSource(input.draftId);
+      }
+      return result;
+    }
+    if (
+      input.action === "movie-monitoring-undo-prepare" ||
+      input.action === "movie-monitoring-history" ||
+      input.action === "movie-monitoring-inspect" ||
+      input.action === "movie-monitoring-prepare" ||
+      input.action === "movie-monitoring-confirm" ||
+      input.action === "movie-monitoring-receipt" ||
+      input.action === "movie-monitoring-reconcile"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "not-submitted" as const };
+      try {
+        const cap = {
+          actor,
+          scope,
+          channel: "web" as const,
+          sessionDigest: digest,
+          permission,
+        };
+        if (input.action === "movie-monitoring-history") {
+          const r = movieMonitoringHistoryOutput.safeParse(
+            await movieMonitor.history(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state === "not-submitted" ||
+              (r.data.source === input.draftId &&
+                r.data.entries.length <= input.query.limit &&
+                r.data.entries.every((e) => e.actor === actor)))
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "movie-monitoring-undo-prepare") {
+          const r = movieMonitoringUndoReviewOutput.safeParse(
+            await movieMonitor.prepareUndo(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state === "not-submitted" ||
+              (r.data.source === input.draftId &&
+                r.data.undoOf === input.query.operationId))
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "movie-monitoring-inspect") {
+          const r = movieMonitoringInspectionOutput.safeParse(
+            await movieMonitor.inspect(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state === "not-submitted" ||
+              (r.data.source === input.draftId &&
+                r.data.nativeMovieId === input.query.nativeMovieId &&
+                r.data.tmdbId === input.query.tmdbId))
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "movie-monitoring-prepare") {
+          const r = movieMonitoringReviewOutput.safeParse(
+            await movieMonitor.prepare(cap, input.query),
+          );
+          return r.success && matchesMovieMonitoringReview(r.data, input.query)
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "movie-monitoring-confirm") {
+          const r = movieMonitoringExecutionOutput.safeParse(
+            await movieMonitor.execute(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state !== "journal-result" ||
+              !("receipt" in r.data.result) ||
+              (r.data.result.receipt.source === input.draftId &&
+                r.data.result.receipt.operationId === input.query.proof))
+            ? r.data
+            : { state: "needs-reconciliation" as const };
+        }
+        const r = movieMonitoringReceiptOutput.safeParse(
+          input.action === "movie-monitoring-reconcile"
+            ? await movieMonitor.reconcileReceipt(cap, input.query)
+            : await movieMonitor.readReceipt(cap, input.query),
+        );
+        return r.success &&
+          (r.data.state === "not-submitted" ||
+            (r.data.receipt.source === input.draftId &&
+              r.data.receipt.operationId === input.query.operationId))
+          ? r.data
+          : { state: "not-submitted" as const };
+      } finally {
+        digest.fill(0);
+      }
+    }
     if (input.action === "targeted-search-execute")
       return executeTargeted(actor, scope, input.query, "web", permission);
     if (input.action === "targeted-batch-execute")
@@ -586,7 +2242,14 @@ export function createActiveArrConnections(
         stillSignedIn: async () => {
           if (!(await permission.stillSignedIn()) || permission.signal.aborted)
             return false;
-          if (input.review !== "releases") return true;
+          if (
+            input.review !== "releases" &&
+            input.review !== "radarr-lookup" &&
+            input.review !== "sonarr-lookup" &&
+            input.review !== "sonarr-prepare-addition" &&
+            input.review !== "radarr-prepare-addition"
+          )
+            return true;
           const role = await store.readAdministratorInstallation(actor);
           return (
             role.state === "available" &&

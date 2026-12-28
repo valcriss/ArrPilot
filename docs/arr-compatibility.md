@@ -783,3 +783,65 @@ authorization and current source write-approval lifecycle are still
 trusted caller requirements; no existing route grants write access. The
 local fixture exercises loss of the current grant and an exact admitted
 receipt without retry.
+
+### Sonarr global series and future-season policy (qualification in progress)
+
+The pinned [SeriesEditorController](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Series/SeriesEditorController.cs)
+accepts optional global monitoring and new-season policy fields separately.
+The candidate allows one exact native series/TVDB identity and one
+field per reviewed write, to the dedicated `series/editor` path with file
+moves explicitly disabled. No episode/season flag, profile, tag, folder or
+search is implied. A full bounded canonical snapshot of configured flags
+and file state binds the review; global disable changes effective monitoring,
+not the configured episode flags. Future seasons can be configured without
+reactivating the series. A 202 is only a report; independent reads must match
+the entire expected snapshot before calling the result observed.
+
+The isolated native test explicitly reviews disable, future-policy
+activation/restoration while globally disabled, and re-enable, then checks
+that surrounding context exactly matches the initial snapshot. The durable
+path adds a distinct source grant, Web and MCP consent scope, an MFA-bound
+SQLite journal, and a one-use proof. The candidate's expanded native test
+qualifies lost response, reopen, independent GET reconciliation and an
+explicit audited inverse. This expanded test must pass the pinned native CI
+before publication. Pending policy and episode commands conflict for both
+native and TVDB identity in both directions, across actors. Undo refuses
+later decisions (even if flags returned to their original values); recovery
+never retries an uncertain native request. Keep the season-level editor
+separate until its native effects are qualified.
+
+### Sonarr existing-season flag (qualification in progress)
+
+The pinned [SeasonPassController](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/SeasonPass/SeasonPassController.cs)
+accepts one native series and selected season flags. Omitting both the global
+series flag and `MonitoringOptions` uses the non-episode-changing branch of
+[EpisodeMonitoredService](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/Tv/EpisodeMonitoredService.cs).
+The candidate therefore sends one exact season flag through `POST seasonpass`,
+not a full series resource or a global monitoring preset. It distinguishes
+configured/effective season flags from existing episode flags (the latter are
+not changed) and does not activate a disabled series. S00 is explicit. An empty
+202 acknowledgement does not verify any change. An independent snapshot must
+match all surrounding flags, file state, settings and tags, including potential
+native auto-tagging. No search or file move is requested. The isolated pinned native proof qualifies both a regular season and S00, including globally disabled state and complete baseline restoration. The candidate adds separate MFA source grant, Web/OAuth consent, durable one-shot journal and reciprocal conflicts across the three Sonarr monitoring axes. An expanded native test must qualify lost acknowledgement, reopening SQLite, independent observation and explicit inverse before publication. A whole-season existing-episode change is a distinct effect.
+
+### Sonarr existing-episode selection modes (candidate)
+
+The candidate derives the concrete bounded selection from the same pinned
+native series and episode reads, including UTC airing dates, rather than
+invoking the broad Sonarr `MonitoringOptions` preset. It uses only the qualified
+exact episode `PUT /api/v3/episode/monitor` for explicitly reviewed removals or
+additions. Existing file presence is a selection predicate, not a file
+modification. Future/current selection is based on the captured UTC reference;
+unknown dates are not interpreted as aired. Regular season counts preserve S00
+unless explicitly included; the globally disabled series flag is unchanged.
+
+A replacement has at most two separate native commands. Before the second
+command an independent complete observation must match the reviewed
+intermediate context, and an immutable SQLite decision fence must still match
+across the three source-scoped monitoring ledgers. Every child has its own
+opaque durable operation ID; a reported or uncertain native response stops
+the tail. A later exact read may reconcile a child, not authorize the
+unsubmitted tail. The expanded pinned native proof tests successful
+replacement, a lost first response, SQLite reopen, GET-only reconciliation
+and a separately confirmed repair restoring the exact original context. This
+expanded qualification must pass the pinned native CI before publication.

@@ -5,6 +5,7 @@ type SourceBinding = Readonly<{
   id: string;
   revision: string;
   writeEpoch?: string;
+  activationId?: string;
 }>;
 type Consent = Readonly<{
   id: string;
@@ -13,6 +14,15 @@ type Consent = Readonly<{
   preferencesRead?: true;
   preferencesWrite?: true;
   targetedSearch?: true;
+  supervisionRead?: true;
+  mediaSearch?: true;
+  mediaAdd?: true;
+  seriesAdd?: true;
+  seriesMonitor?: true;
+  seriesPolicy?: true;
+  seasonPolicy?: true;
+  movieMonitor?: true;
+  releaseGrab?: true;
   sources: readonly string[];
 }>;
 type Activation = Consent &
@@ -37,6 +47,13 @@ const maxGrants = 32;
 export function createLocalMcpPrivateConsent({
   readBinding,
   readTargetedBinding,
+  readMovieAdditionBinding,
+  readSeriesAdditionBinding,
+  readEpisodeMonitoringBinding,
+  readSeriesMonitoringPolicyBinding,
+  readSeasonMonitoringPolicyBinding,
+  readMovieMonitoringBinding,
+  readReleaseGrabBinding,
   clock = Date.now,
 }: {
   readBinding: (
@@ -46,6 +63,41 @@ export function createLocalMcpPrivateConsent({
   readTargetedBinding?: (
     accountId: string,
     source: string,
+  ) => Promise<SourceBinding | null>;
+  readMovieAdditionBinding?: (
+    accountId: string,
+    source: string,
+    digest: Uint8Array,
+  ) => Promise<SourceBinding | null>;
+  readSeriesAdditionBinding?: (
+    accountId: string,
+    source: string,
+    digest: Uint8Array,
+  ) => Promise<SourceBinding | null>;
+  readEpisodeMonitoringBinding?: (
+    accountId: string,
+    source: string,
+    digest: Uint8Array,
+  ) => Promise<SourceBinding | null>;
+  readSeriesMonitoringPolicyBinding?: (
+    accountId: string,
+    source: string,
+    digest: Uint8Array,
+  ) => Promise<SourceBinding | null>;
+  readSeasonMonitoringPolicyBinding?: (
+    accountId: string,
+    source: string,
+    digest: Uint8Array,
+  ) => Promise<SourceBinding | null>;
+  readMovieMonitoringBinding?: (
+    accountId: string,
+    source: string,
+    digest: Uint8Array,
+  ) => Promise<SourceBinding | null>;
+  readReleaseGrabBinding?: (
+    accountId: string,
+    source: string,
+    digest: Uint8Array,
   ) => Promise<SourceBinding | null>;
   clock?: () => number;
 }) {
@@ -71,6 +123,98 @@ export function createLocalMcpPrivateConsent({
   const live = (id: string, grant: Grant) =>
     !closed && grants.get(id) === grant && grant.expiresAt > now();
 
+  async function movieBinding(
+    accountId: string,
+    source: string,
+    sessionDigest?: () => Uint8Array | null,
+  ) {
+    const d = sessionDigest?.();
+    if (!d || !readMovieAdditionBinding) return null;
+    try {
+      return await readMovieAdditionBinding(accountId, source, d);
+    } finally {
+      d.fill(0);
+    }
+  }
+  async function seriesBinding(
+    accountId: string,
+    source: string,
+    sessionDigest?: () => Uint8Array | null,
+  ) {
+    const d = sessionDigest?.();
+    if (!d || !readSeriesAdditionBinding) return null;
+    try {
+      return await readSeriesAdditionBinding(accountId, source, d);
+    } finally {
+      d.fill(0);
+    }
+  }
+  async function monitorBinding(
+    accountId: string,
+    source: string,
+    sessionDigest?: () => Uint8Array | null,
+  ) {
+    const d = sessionDigest?.();
+    if (!d || !readEpisodeMonitoringBinding) return null;
+    try {
+      return await readEpisodeMonitoringBinding(accountId, source, d);
+    } finally {
+      d.fill(0);
+    }
+  }
+  async function seriesPolicyBinding(
+    accountId: string,
+    source: string,
+    sessionDigest?: () => Uint8Array | null,
+  ) {
+    const d = sessionDigest?.();
+    if (!d || !readSeriesMonitoringPolicyBinding) return null;
+    try {
+      return await readSeriesMonitoringPolicyBinding(accountId, source, d);
+    } finally {
+      d.fill(0);
+    }
+  }
+  async function seasonPolicyBinding(
+    accountId: string,
+    source: string,
+    sessionDigest?: () => Uint8Array | null,
+  ) {
+    const d = sessionDigest?.();
+    if (!d || !readSeasonMonitoringPolicyBinding) return null;
+    try {
+      return await readSeasonMonitoringPolicyBinding(accountId, source, d);
+    } finally {
+      d.fill(0);
+    }
+  }
+  async function movieMonitorBinding(
+    accountId: string,
+    source: string,
+    sessionDigest?: () => Uint8Array | null,
+  ) {
+    const d = sessionDigest?.();
+    if (!d || !readMovieMonitoringBinding) return null;
+    try {
+      return await readMovieMonitoringBinding(accountId, source, d);
+    } finally {
+      d.fill(0);
+    }
+  }
+  async function releaseGrabBinding(
+    accountId: string,
+    source: string,
+    sessionDigest?: () => Uint8Array | null,
+  ) {
+    if (!readReleaseGrabBinding) return null;
+    const d = sessionDigest?.();
+    if (!d) return null;
+    try {
+      return await readReleaseGrabBinding(accountId, source, d);
+    } finally {
+      d.fill(0);
+    }
+  }
   async function activate(input: Activation): Promise<boolean> {
     try {
       const time = now();
@@ -83,6 +227,87 @@ export function createLocalMcpPrivateConsent({
         [input.id, input.clientId, input.accountId].some(
           (id) => !id || id.length > 128,
         ) ||
+        (input.releaseGrab === true &&
+          (!input.sessionDigest ||
+            !readReleaseGrabBinding ||
+            input.seriesPolicy === true ||
+            input.seasonPolicy === true ||
+            input.seriesMonitor === true ||
+            input.movieMonitor === true ||
+            input.mediaSearch === true ||
+            input.mediaAdd === true ||
+            input.seriesAdd === true ||
+            input.targetedSearch === true ||
+            input.supervisionRead === true ||
+            input.preferencesRead === true ||
+            input.preferencesWrite === true)) ||
+        (input.seriesPolicy === true &&
+          (!input.sessionDigest ||
+            !readSeriesMonitoringPolicyBinding ||
+            input.seriesMonitor === true ||
+            input.movieMonitor === true ||
+            input.mediaSearch === true ||
+            input.mediaAdd === true ||
+            input.seriesAdd === true ||
+            input.targetedSearch === true ||
+            input.supervisionRead === true ||
+            input.preferencesRead === true ||
+            input.preferencesWrite === true)) ||
+        (input.seasonPolicy === true &&
+          (!input.sessionDigest ||
+            !readSeasonMonitoringPolicyBinding ||
+            input.seriesPolicy === true ||
+            input.seriesMonitor === true ||
+            input.movieMonitor === true ||
+            input.mediaSearch === true ||
+            input.mediaAdd === true ||
+            input.seriesAdd === true ||
+            input.targetedSearch === true ||
+            input.supervisionRead === true ||
+            input.preferencesRead === true ||
+            input.preferencesWrite === true)) ||
+        (input.seriesMonitor === true &&
+          (!input.sessionDigest ||
+            !readEpisodeMonitoringBinding ||
+            input.mediaSearch === true ||
+            input.mediaAdd === true ||
+            input.seriesAdd === true ||
+            input.targetedSearch === true ||
+            input.supervisionRead === true ||
+            input.preferencesRead === true ||
+            input.preferencesWrite === true)) ||
+        (input.movieMonitor === true &&
+          (!input.sessionDigest ||
+            !readMovieMonitoringBinding ||
+            input.seriesMonitor === true ||
+            input.mediaSearch === true ||
+            input.mediaAdd === true ||
+            input.seriesAdd === true ||
+            input.targetedSearch === true ||
+            input.supervisionRead === true ||
+            input.preferencesRead === true ||
+            input.preferencesWrite === true)) ||
+        (input.mediaAdd === true &&
+          (!input.mediaSearch ||
+            !input.sessionDigest ||
+            !readMovieAdditionBinding ||
+            input.seriesAdd === true)) ||
+        (input.seriesAdd === true &&
+          (!input.mediaSearch ||
+            !input.sessionDigest ||
+            !readSeriesAdditionBinding ||
+            input.mediaAdd === true)) ||
+        (input.mediaSearch === true &&
+          (!input.sessionDigest ||
+            input.supervisionRead === true ||
+            input.preferencesRead === true ||
+            input.preferencesWrite === true ||
+            input.targetedSearch === true)) ||
+        (input.supervisionRead === true &&
+          (!input.sessionDigest ||
+            input.preferencesRead === true ||
+            input.preferencesWrite === true ||
+            input.targetedSearch === true)) ||
         (input.preferencesWrite === true &&
           (input.preferencesRead !== true || !input.sessionDigest)) ||
         (input.targetedSearch === true &&
@@ -108,15 +333,68 @@ export function createLocalMcpPrivateConsent({
           const binding = await readBinding(accountId, source);
           if (binding?.id !== source || !binding.revision) return false;
           const write =
-            input.targetedSearch === true
-              ? await readTargetedBinding?.(accountId, source)
-              : null;
+            input.releaseGrab === true
+              ? await releaseGrabBinding(accountId, source, input.sessionDigest)
+              : input.movieMonitor === true
+                ? await movieMonitorBinding(
+                    accountId,
+                    source,
+                    input.sessionDigest,
+                  )
+                : input.seasonPolicy === true
+                  ? await seasonPolicyBinding(
+                      accountId,
+                      source,
+                      input.sessionDigest,
+                    )
+                  : input.seriesPolicy === true
+                    ? await seriesPolicyBinding(
+                        accountId,
+                        source,
+                        input.sessionDigest,
+                      )
+                    : input.seriesMonitor === true
+                      ? await monitorBinding(
+                          accountId,
+                          source,
+                          input.sessionDigest,
+                        )
+                      : input.seriesAdd === true
+                        ? await seriesBinding(
+                            accountId,
+                            source,
+                            input.sessionDigest,
+                          )
+                        : input.mediaAdd === true
+                          ? await movieBinding(
+                              accountId,
+                              source,
+                              input.sessionDigest,
+                            )
+                          : input.targetedSearch === true
+                            ? await readTargetedBinding?.(accountId, source)
+                            : null;
           if (
-            input.targetedSearch === true &&
+            (input.targetedSearch === true ||
+              input.mediaAdd === true ||
+              input.seriesAdd === true ||
+              input.seriesMonitor === true ||
+              input.seriesPolicy === true ||
+              input.seasonPolicy === true ||
+              input.movieMonitor === true ||
+              input.releaseGrab === true) &&
             (!write ||
               write.id !== source ||
               write.revision !== binding.revision ||
-              !write.writeEpoch)
+              !write.writeEpoch ||
+              ((input.mediaAdd === true ||
+                input.seriesAdd === true ||
+                input.seriesMonitor === true ||
+                input.seriesPolicy === true ||
+                input.seasonPolicy === true ||
+                input.movieMonitor === true ||
+                input.releaseGrab === true) &&
+                !write.activationId))
           )
             return false;
           sources.set(
@@ -125,6 +403,9 @@ export function createLocalMcpPrivateConsent({
               id: binding.id,
               revision: binding.revision,
               ...(write?.writeEpoch ? { writeEpoch: write.writeEpoch } : {}),
+              ...(write?.activationId
+                ? { activationId: write.activationId }
+                : {}),
             }),
           );
         }
@@ -143,6 +424,46 @@ export function createLocalMcpPrivateConsent({
                 preferencesWrite: true as const,
                 sessionDigest: input.sessionDigest,
               }
+            : {}),
+          ...(input.supervisionRead === true && input.sessionDigest
+            ? {
+                supervisionRead: true as const,
+                sessionDigest: input.sessionDigest,
+              }
+            : {}),
+          ...(input.mediaSearch === true ? { mediaSearch: true as const } : {}),
+          ...(input.mediaAdd === true && input.sessionDigest
+            ? { mediaAdd: true as const, sessionDigest: input.sessionDigest }
+            : {}),
+          ...(input.seriesMonitor === true && input.sessionDigest
+            ? {
+                seriesMonitor: true as const,
+                sessionDigest: input.sessionDigest,
+              }
+            : {}),
+          ...(input.seriesPolicy === true && input.sessionDigest
+            ? {
+                seriesPolicy: true as const,
+                sessionDigest: input.sessionDigest,
+              }
+            : {}),
+          ...(input.seasonPolicy === true && input.sessionDigest
+            ? {
+                seasonPolicy: true as const,
+                sessionDigest: input.sessionDigest,
+              }
+            : {}),
+          ...(input.releaseGrab === true && input.sessionDigest
+            ? { releaseGrab: true as const, sessionDigest: input.sessionDigest }
+            : {}),
+          ...(input.movieMonitor === true && input.sessionDigest
+            ? {
+                movieMonitor: true as const,
+                sessionDigest: input.sessionDigest,
+              }
+            : {}),
+          ...(input.seriesAdd === true && input.sessionDigest
+            ? { seriesAdd: true as const, sessionDigest: input.sessionDigest }
             : {}),
           ...(input.targetedSearch === true
             ? { targetedSearch: true as const }
@@ -169,16 +490,73 @@ export function createLocalMcpPrivateConsent({
       for (const [source, snapshot] of grant.sources) {
         const binding = await readBinding(grant.accountId, source);
         const write =
-          grant.targetedSearch === true
-            ? await readTargetedBinding?.(grant.accountId, source)
-            : null;
+          grant.releaseGrab === true
+            ? await releaseGrabBinding(
+                grant.accountId,
+                source,
+                grant.sessionDigest,
+              )
+            : grant.movieMonitor === true
+              ? await movieMonitorBinding(
+                  grant.accountId,
+                  source,
+                  grant.sessionDigest,
+                )
+              : grant.seasonPolicy === true
+                ? await seasonPolicyBinding(
+                    grant.accountId,
+                    source,
+                    grant.sessionDigest,
+                  )
+                : grant.seriesPolicy === true
+                  ? await seriesPolicyBinding(
+                      grant.accountId,
+                      source,
+                      grant.sessionDigest,
+                    )
+                  : grant.seriesMonitor === true
+                    ? await monitorBinding(
+                        grant.accountId,
+                        source,
+                        grant.sessionDigest,
+                      )
+                    : grant.seriesAdd === true
+                      ? await seriesBinding(
+                          grant.accountId,
+                          source,
+                          grant.sessionDigest,
+                        )
+                      : grant.mediaAdd === true
+                        ? await movieBinding(
+                            grant.accountId,
+                            source,
+                            grant.sessionDigest,
+                          )
+                        : grant.targetedSearch === true
+                          ? await readTargetedBinding?.(grant.accountId, source)
+                          : null;
         if (
           binding?.id === source &&
           binding.revision === snapshot.revision &&
-          (grant.targetedSearch !== true ||
+          ((grant.targetedSearch !== true &&
+            grant.mediaAdd !== true &&
+            grant.seriesAdd !== true &&
+            grant.seriesMonitor !== true &&
+            grant.seriesPolicy !== true &&
+            grant.seasonPolicy !== true &&
+            grant.movieMonitor !== true &&
+            grant.releaseGrab !== true) ||
             (write?.id === source &&
               write.revision === snapshot.revision &&
-              write.writeEpoch === snapshot.writeEpoch))
+              write.writeEpoch === snapshot.writeEpoch &&
+              ((grant.mediaAdd !== true &&
+                grant.seriesAdd !== true &&
+                grant.seriesMonitor !== true &&
+                grant.seriesPolicy !== true &&
+                grant.seasonPolicy !== true &&
+                grant.movieMonitor !== true &&
+                grant.releaseGrab !== true) ||
+                write.activationId === snapshot.activationId)))
         )
           observed.push(source);
         // Never restore authorization merely by reverting stale configuration.
@@ -197,6 +575,19 @@ export function createLocalMcpPrivateConsent({
         ...(grant.preferencesWrite === true
           ? { preferencesWrite: true as const }
           : {}),
+        ...(grant.supervisionRead === true
+          ? { supervisionRead: true as const }
+          : {}),
+        ...(grant.mediaSearch === true ? { mediaSearch: true as const } : {}),
+        ...(grant.mediaAdd === true ? { mediaAdd: true as const } : {}),
+        ...(grant.seriesAdd === true ? { seriesAdd: true as const } : {}),
+        ...(grant.seriesMonitor === true
+          ? { seriesMonitor: true as const }
+          : {}),
+        ...(grant.seriesPolicy === true ? { seriesPolicy: true as const } : {}),
+        ...(grant.seasonPolicy === true ? { seasonPolicy: true as const } : {}),
+        ...(grant.movieMonitor === true ? { movieMonitor: true as const } : {}),
+        ...(grant.releaseGrab === true ? { releaseGrab: true as const } : {}),
         ...(grant.targetedSearch === true
           ? { targetedSearch: true as const }
           : {}),
@@ -210,6 +601,326 @@ export function createLocalMcpPrivateConsent({
   return {
     activate,
     read,
+    /** Only an explicit movie-addition grant obtains its originating MFA
+     * session digest. Callers independently revalidate the token and live
+     * source binding before any operation; the digest never leaves the server. */
+    movieAdditionDigest(auth: AuthInfo, source: string, signal: AbortSignal) {
+      const id = auth.extra?.["consentId"],
+        actor = auth.extra?.["accountId"],
+        deadline = auth.expiresAt;
+      if (
+        typeof id !== "string" ||
+        typeof actor !== "string" ||
+        deadline === undefined ||
+        !Number.isSafeInteger(deadline) ||
+        auth.scopes.length !== 3 ||
+        !auth.scopes.includes("library:read") ||
+        !auth.scopes.includes("media:search") ||
+        !auth.scopes.includes("media:add") ||
+        signal.aborted
+      )
+        return null;
+      const grant = grants.get(id),
+        snapshot = grant?.sources.get(source);
+      if (
+        !grant ||
+        !snapshot ||
+        grant.accountId !== actor ||
+        grant.clientId !== auth.clientId ||
+        grant.mediaAdd !== true ||
+        !grant.sessionDigest ||
+        !snapshot.activationId ||
+        !snapshot.writeEpoch
+      )
+        return null;
+      try {
+        return live(id, grant) &&
+          deadline > Math.floor(now() / 1000) &&
+          !signal.aborted
+          ? grant.sessionDigest()
+          : null;
+      } catch {
+        return null;
+      }
+    },
+    seriesAdditionDigest(auth: AuthInfo, source: string, signal: AbortSignal) {
+      const id = auth.extra?.["consentId"],
+        actor = auth.extra?.["accountId"],
+        deadline = auth.expiresAt;
+      if (
+        typeof id !== "string" ||
+        typeof actor !== "string" ||
+        deadline === undefined ||
+        !Number.isSafeInteger(deadline) ||
+        auth.scopes.length !== 3 ||
+        !auth.scopes.includes("library:read") ||
+        !auth.scopes.includes("media:search") ||
+        !auth.scopes.includes("series:add") ||
+        signal.aborted
+      )
+        return null;
+      const grant = grants.get(id),
+        snapshot = grant?.sources.get(source);
+      if (
+        !grant ||
+        !snapshot ||
+        grant.accountId !== actor ||
+        grant.clientId !== auth.clientId ||
+        grant.seriesAdd !== true ||
+        !grant.sessionDigest ||
+        !snapshot.activationId ||
+        !snapshot.writeEpoch
+      )
+        return null;
+      try {
+        return live(id, grant) &&
+          deadline > Math.floor(now() / 1000) &&
+          !signal.aborted
+          ? grant.sessionDigest()
+          : null;
+      } catch {
+        return null;
+      }
+    },
+    episodeMonitoringDigest(
+      auth: AuthInfo,
+      source: string,
+      signal: AbortSignal,
+    ) {
+      const id = auth.extra?.["consentId"],
+        actor = auth.extra?.["accountId"],
+        deadline = auth.expiresAt;
+      if (
+        typeof id !== "string" ||
+        typeof actor !== "string" ||
+        deadline === undefined ||
+        !Number.isSafeInteger(deadline) ||
+        auth.scopes.length !== 2 ||
+        !auth.scopes.includes("library:read") ||
+        !auth.scopes.includes("series:monitor") ||
+        signal.aborted
+      )
+        return null;
+      const grant = grants.get(id),
+        snapshot = grant?.sources.get(source);
+      if (
+        !grant ||
+        !snapshot ||
+        grant.accountId !== actor ||
+        grant.clientId !== auth.clientId ||
+        grant.seriesMonitor !== true ||
+        !grant.sessionDigest ||
+        !snapshot.activationId ||
+        !snapshot.writeEpoch
+      )
+        return null;
+      try {
+        return live(id, grant) &&
+          deadline > Math.floor(now() / 1000) &&
+          !signal.aborted
+          ? grant.sessionDigest()
+          : null;
+      } catch {
+        return null;
+      }
+    },
+    seriesMonitoringPolicyDigest(
+      auth: AuthInfo,
+      source: string,
+      signal: AbortSignal,
+    ) {
+      const id = auth.extra?.["consentId"],
+        actor = auth.extra?.["accountId"],
+        deadline = auth.expiresAt;
+      if (
+        typeof id !== "string" ||
+        typeof actor !== "string" ||
+        deadline === undefined ||
+        !Number.isSafeInteger(deadline) ||
+        auth.scopes.length !== 2 ||
+        !auth.scopes.includes("library:read") ||
+        !auth.scopes.includes("series:policy") ||
+        signal.aborted
+      )
+        return null;
+      const grant = grants.get(id),
+        snapshot = grant?.sources.get(source);
+      if (
+        !grant ||
+        !snapshot ||
+        grant.accountId !== actor ||
+        grant.clientId !== auth.clientId ||
+        grant.seriesPolicy !== true ||
+        !grant.sessionDigest ||
+        !snapshot.activationId ||
+        !snapshot.writeEpoch
+      )
+        return null;
+      try {
+        return live(id, grant) &&
+          deadline > Math.floor(now() / 1000) &&
+          !signal.aborted
+          ? grant.sessionDigest()
+          : null;
+      } catch {
+        return null;
+      }
+    },
+    seasonMonitoringPolicyDigest(
+      auth: AuthInfo,
+      source: string,
+      signal: AbortSignal,
+    ) {
+      const id = auth.extra?.["consentId"],
+        actor = auth.extra?.["accountId"],
+        deadline = auth.expiresAt;
+      if (
+        typeof id !== "string" ||
+        typeof actor !== "string" ||
+        deadline === undefined ||
+        !Number.isSafeInteger(deadline) ||
+        auth.scopes.length !== 2 ||
+        !auth.scopes.includes("library:read") ||
+        !auth.scopes.includes("season:policy") ||
+        signal.aborted
+      )
+        return null;
+      const grant = grants.get(id),
+        snapshot = grant?.sources.get(source);
+      if (
+        !grant ||
+        !snapshot ||
+        grant.accountId !== actor ||
+        grant.clientId !== auth.clientId ||
+        grant.seasonPolicy !== true ||
+        !grant.sessionDigest ||
+        !snapshot.activationId ||
+        !snapshot.writeEpoch
+      )
+        return null;
+      try {
+        return live(id, grant) &&
+          deadline > Math.floor(now() / 1000) &&
+          !signal.aborted
+          ? grant.sessionDigest()
+          : null;
+      } catch {
+        return null;
+      }
+    },
+    movieMonitoringDigest(auth: AuthInfo, source: string, signal: AbortSignal) {
+      const id = auth.extra?.["consentId"],
+        actor = auth.extra?.["accountId"],
+        deadline = auth.expiresAt;
+      if (
+        typeof id !== "string" ||
+        typeof actor !== "string" ||
+        deadline === undefined ||
+        !Number.isSafeInteger(deadline) ||
+        auth.scopes.length !== 2 ||
+        !auth.scopes.includes("library:read") ||
+        !auth.scopes.includes("movie:monitor") ||
+        signal.aborted
+      )
+        return null;
+      const grant = grants.get(id),
+        snapshot = grant?.sources.get(source);
+      if (
+        !grant ||
+        !snapshot ||
+        grant.accountId !== actor ||
+        grant.clientId !== auth.clientId ||
+        grant.movieMonitor !== true ||
+        !grant.sessionDigest ||
+        !snapshot.activationId ||
+        !snapshot.writeEpoch
+      )
+        return null;
+      try {
+        return live(id, grant) &&
+          deadline > Math.floor(now() / 1000) &&
+          !signal.aborted
+          ? grant.sessionDigest()
+          : null;
+      } catch {
+        return null;
+      }
+    },
+    releaseGrabDigest(auth: AuthInfo, source: string, signal: AbortSignal) {
+      const id = auth.extra?.["consentId"],
+        actor = auth.extra?.["accountId"],
+        deadline = auth.expiresAt;
+      if (
+        typeof id !== "string" ||
+        typeof actor !== "string" ||
+        deadline === undefined ||
+        !Number.isSafeInteger(deadline) ||
+        auth.scopes.length !== 2 ||
+        !auth.scopes.includes("library:read") ||
+        !auth.scopes.includes("release:grab") ||
+        signal.aborted
+      )
+        return null;
+      const grant = grants.get(id),
+        snapshot = grant?.sources.get(source);
+      if (
+        !grant ||
+        !snapshot ||
+        grant.accountId !== actor ||
+        grant.clientId !== auth.clientId ||
+        grant.releaseGrab !== true ||
+        !grant.sessionDigest ||
+        !snapshot.activationId ||
+        !snapshot.writeEpoch
+      )
+        return null;
+      try {
+        return live(id, grant) &&
+          deadline > Math.floor(now() / 1000) &&
+          !signal.aborted
+          ? grant.sessionDigest()
+          : null;
+      } catch {
+        return null;
+      }
+    },
+    supervisionDigest(auth: AuthInfo, signal: AbortSignal) {
+      const id = auth.extra?.["consentId"],
+        actor = auth.extra?.["accountId"],
+        deadline = auth.expiresAt;
+      if (
+        typeof id !== "string" ||
+        typeof actor !== "string" ||
+        deadline === undefined ||
+        !Number.isSafeInteger(deadline) ||
+        auth.scopes.length !== 2 ||
+        !auth.scopes.includes("supervision:read") ||
+        !auth.scopes.includes("library:read") ||
+        signal.aborted
+      )
+        return null;
+      const grant = grants.get(id);
+      if (
+        !grant ||
+        grant.accountId !== actor ||
+        grant.clientId !== auth.clientId ||
+        grant.supervisionRead !== true ||
+        !grant.sessionDigest ||
+        !grant.sources.size
+      )
+        return null;
+      try {
+        if (
+          !live(id, grant) ||
+          deadline <= Math.floor(now() / 1000) ||
+          signal.aborted
+        )
+          return null;
+        return grant.sessionDigest();
+      } catch {
+        return null;
+      }
+    },
     // This closure is invoked synchronously *inside* the preference DB
     // transaction after the active revision was verified. No raw session or
     // digest crosses the MCP boundary. The fresh verifier is called before

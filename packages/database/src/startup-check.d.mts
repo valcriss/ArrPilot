@@ -1,3 +1,180 @@
+export type MovieMonitoringReceipt = {
+  operationId: string;
+  source: string | null;
+  nativeMovieId: number;
+  tmdbId: number;
+  channel: "web" | "mcp";
+  beforeMonitored: boolean;
+  monitored: boolean;
+  state:
+    | "reserved"
+    | "dispatching"
+    | "reported"
+    | "outcome-unknown"
+    | "change-observed"
+    | "refused";
+  reason: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+  searchRequested: false;
+  download: "not-verified";
+};
+export type SeriesMonitoringPolicyReceipt = {
+  operationId: string;
+  source: string | null;
+  seriesId: number;
+  tvdbId: number;
+  channel: "web" | "mcp";
+  policyKind: "series" | "future-seasons";
+  beforeEnabled: boolean;
+  enabled: boolean;
+  state:
+    | "reserved"
+    | "dispatching"
+    | "reported"
+    | "outcome-unknown"
+    | "change-observed"
+    | "refused";
+  reason: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+  searchRequested: false;
+  download: "not-verified";
+};
+export type SeasonMonitoringPolicyReceipt = {
+  operationId: string;
+  source: string | null;
+  seriesId: number;
+  tvdbId: number;
+  channel: "web" | "mcp";
+  seasonNumber: number;
+  beforeEnabled: boolean;
+  enabled: boolean;
+  state:
+    | "reserved"
+    | "dispatching"
+    | "reported"
+    | "outcome-unknown"
+    | "change-observed"
+    | "refused";
+  reason: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+  searchRequested: false;
+  download: "not-verified";
+};
+export type EpisodeMonitoringReceipt = {
+  operationId: string;
+  source: string | null;
+  seriesId: number;
+  tvdbId: number;
+  operation: "add-only" | "remove-only";
+  targets: readonly {
+    id: number;
+    tvdbId: number | null;
+    seasonNumber: number;
+    episodeNumber: number;
+  }[];
+  changedIds: readonly number[];
+  state:
+    | "reserved"
+    | "dispatching"
+    | "reported"
+    | "outcome-unknown"
+    | "change-observed"
+    | "refused";
+  reason: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+  searchRequested: false;
+  seriesActivationRequested: false;
+};
+export type ActiveMovieAdditionBinding = Readonly<{
+  id: string;
+  kind: "radarr";
+  baseUrl: string;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+}>;
+export type MovieAdditionReceipt = {
+  operationId: string;
+  source: string | null;
+  tmdbId: number;
+  state:
+    | "reserved"
+    | "dispatching"
+    | "accepted"
+    | "outcome-unknown"
+    | "registration-observed"
+    | "refused";
+  reason: string;
+  nativeMovieId: number | null;
+  createdAtMs: number;
+  updatedAtMs: number;
+  searchRequested: boolean;
+  download: "not-verified";
+};
+export type ActiveSeriesAdditionBinding = Readonly<{
+  id: string;
+  kind: "sonarr";
+  baseUrl: string;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+}>;
+export type ActiveEpisodeMonitoringBinding = Readonly<{
+  id: string;
+  kind: "sonarr";
+  baseUrl: string;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+}>;
+export type ActiveMovieMonitoringBinding = Readonly<{
+  id: string;
+  kind: "radarr";
+  baseUrl: string;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+}>;
+export type ActiveSeriesMonitoringPolicyBinding = Readonly<{
+  id: string;
+  kind: "sonarr";
+  baseUrl: string;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+}>;
+export type ActiveSeasonMonitoringPolicyBinding = Readonly<{
+  id: string;
+  kind: "sonarr";
+  baseUrl: string;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+}>;
+export type SeriesAdditionReceipt = {
+  operationId: string;
+  source: string | null;
+  tvdbId: number;
+  state:
+    | "reserved"
+    | "dispatching"
+    | "accepted"
+    | "outcome-unknown"
+    | "registration-observed"
+    | "refused";
+  reason: string;
+  nativeSeriesId: number | null;
+  createdAtMs: number;
+  updatedAtMs: number;
+  monitoring: "series-reported-unmonitored" | "not-verified";
+  episodes: "not-verified";
+  searchRequested: false;
+  download: "not-verified";
+};
 type PrivateMonitoringSuspension = {
   state: "suspended";
   reason: "restored" | "operator";
@@ -75,6 +252,13 @@ export type ActiveArrSource = Readonly<{
   name: string;
   version: string;
   state: "active-read-only" | "active-targeted-search";
+  movieAdditionEnabled?: true;
+  seriesAdditionEnabled?: true;
+  episodeMonitoringEnabled?: true;
+  movieMonitoringEnabled?: true;
+  seriesMonitoringPolicyEnabled?: true;
+  seasonMonitoringPolicyEnabled?: true;
+  releaseGrabEnabled?: true;
 }>;
 export type PrivateArrDraftBinding = Readonly<{
   id: string;
@@ -179,6 +363,7 @@ export type PersonalMediaPreferenceResult =
 export type CommandLedgerAction =
   | "reserve"
   | "read"
+  | "read-release-evidence"
   | "list"
   | "preflight"
   | "claim"
@@ -211,6 +396,13 @@ export type CommandJournalSummary = CommandJournalCounts & {
   transfer: "not-checked";
   file: "not-checked";
 };
+export type PersistedReleaseEvidenceFingerprint = Readonly<{
+  version: 1;
+  generation: string;
+  scope: string;
+  reference?: string;
+  torrent?: string;
+}>;
 export type CommandLedgerResult =
   | {
       state:
@@ -222,10 +414,20 @@ export type CommandLedgerResult =
         | "invalid-target"
         | "not-claimable"
         | "invalid-result"
+        | "evidence-unavailable"
         | "admitted";
     }
   | { state: "held"; reason: "migration-review" | "restored" }
-  | { state: "recorded" | "replayed" | "visible"; receipt: CommandReceipt }
+  | {
+      state: "release-evidence";
+      activationId: string;
+      fingerprint: PersistedReleaseEvidenceFingerprint;
+    }
+  | {
+      state: "recorded" | "replayed" | "visible";
+      receipt: CommandReceipt;
+      releaseEvidenceRecorded?: true;
+    }
   | { state: "claimed"; claimId: string; receipt: CommandReceipt }
   | {
       state: "preflight";
@@ -261,6 +463,32 @@ export type StartupDatabaseCheck = VerifiedDatabase | BlockedDatabase;
 export function acquireStartupDatabase(databasePath: string): Promise<
   | (VerifiedDatabase & {
       readonly release: () => Promise<void>;
+      readonly validateLiveBackup: (
+        options: Readonly<{
+          archives: string;
+          scratch: string;
+          journal: string;
+          timeZone: string;
+          retention?: { daily: number; weekly: number; monthly: number };
+        }>,
+      ) => Promise<boolean>;
+      readonly runLiveDailyBackup: (
+        options: Readonly<{
+          archives: string;
+          scratch: string;
+          journal: string;
+          timeZone: string;
+          retention?: { daily: number; weekly: number; monthly: number };
+          now?: number;
+          verifyExistingArchive?: boolean;
+          loadArchiveKey: () =>
+            | import("node:crypto").KeyObject
+            | Promise<import("node:crypto").KeyObject>;
+          loadVault: () =>
+            | ReturnType<typeof createSecretEnvelope>
+            | Promise<ReturnType<typeof createSecretEnvelope>>;
+        }>,
+      ) => Promise<import("./local-backup-status-types.js").LocalBackupStatus>;
       readonly readPendingBootstrapDeadline: () => Promise<number | null>;
       /** Internal write for an already authenticated web administrator. */
       readonly createArrDraft: (
@@ -384,6 +612,168 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         writeEpoch: unknown,
       ) => Promise<Buffer | null>;
 
+      readonly readActiveMovieAdditionBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveMovieAdditionBinding | null>;
+      readonly readActiveMovieAdditionKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
+      readonly readActiveSeriesAdditionBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveSeriesAdditionBinding | null>;
+      readonly readActiveSeriesAdditionKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
+      readonly readActiveEpisodeMonitoringBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveEpisodeMonitoringBinding | null>;
+      readonly readActiveEpisodeMonitoringKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
+      readonly readActiveMovieMonitoringBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveMovieMonitoringBinding | null>;
+      readonly readActiveMovieMonitoringKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
+      readonly readActiveSeriesMonitoringPolicyBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveSeriesMonitoringPolicyBinding | null>;
+      readonly readActiveSeriesMonitoringPolicyKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
+      readonly readActiveSeasonMonitoringPolicyBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveSeasonMonitoringPolicyBinding | null>;
+      readonly readActiveSeasonMonitoringPolicyKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
       readonly readSchedulerReceipt: (
         operationId: string,
       ) => Promise<
@@ -413,14 +803,147 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       ) => Promise<
         import("./arr-health-types.js").HealthCollectorBinding | null
       >;
+      readonly claimCalendarObservationWindow: (
+        binding: import("./arr-health-types.js").HealthCollectorBinding,
+        window: import("./local-calendar-notification-types.js").CalendarObservationWindow,
+      ) => Promise<boolean>;
+      readonly recordCalendarObservation: (
+        binding: import("./arr-health-types.js").HealthCollectorBinding,
+        window: import("./local-calendar-notification-types.js").CalendarObservationWindow,
+        observedAtMs: number,
+        rows:
+          | readonly import("./local-calendar-notification-types.js").CalendarNativeObservation[]
+          | null,
+      ) => Promise<
+        | import("./local-calendar-notification-types.js").CalendarObservationStatus
+        | "denied"
+      >;
+      readonly readServiceUpdateDue: (
+        binding: import("./arr-health-types.js").HealthCollectorBinding,
+      ) => Promise<boolean>;
       readonly recordHealthObservation: (
         binding: import("./arr-health-types.js").HealthCollectorBinding,
-        sample: import("./observed-health.js").HealthSample,
+        sample: import("./arr-health-types.js").HealthObservationInput,
       ) => Promise<import("./arr-health-types.js").HealthRecordResult>;
+      readonly recordMcpToolObservation: (
+        input: import("./local-mcp-statistics-types.js").McpToolObservation,
+      ) => Promise<boolean>;
+      readonly readLocalMcpStatistics: (
+        actor: string,
+        digest: Uint8Array,
+        days: import("./local-mcp-statistics-types.js").McpStatisticsDays,
+      ) => Promise<
+        import("./local-mcp-statistics-types.js").LocalMcpStatistics | null
+      >;
+      readonly readLocalReadiness: () => Promise<boolean>;
+      readonly readLocalMetricsAggregate: () => Promise<
+        import("./local-system-health-types.js").LocalMetricsAggregate | null
+      >;
+      readonly reviewNotificationRoutes: (
+        actor: string,
+        digest: Uint8Array,
+        routes: readonly import("./local-notification-delivery-types.js").DeliveryRouteBinding[],
+      ) => Promise<
+        | readonly import("./local-notification-delivery-types.js").DeliveryRouteReview[]
+        | null
+      >;
+      readonly approveNotificationRoute: (
+        actor: string,
+        digest: Uint8Array,
+        route: import("./local-notification-delivery-types.js").DeliveryRouteBinding,
+      ) => Promise<boolean>;
+      readonly requestNotificationRouteTest: (
+        actor: string,
+        digest: Uint8Array,
+        route: import("./local-notification-delivery-types.js").DeliveryRouteBinding,
+      ) => Promise<
+        | import("./local-notification-delivery-types.js").DeliveryTestReceipt
+        | null
+      >;
+      readonly disableNotificationRoute: (
+        actor: string,
+        digest: Uint8Array,
+        id: string,
+      ) => Promise<boolean>;
+      readonly enqueueNotificationDeliveries: (
+        routes: readonly import("./local-notification-delivery-types.js").DeliveryRouteBinding[],
+      ) => Promise<number>;
+      readonly claimNotificationDelivery: (
+        routes: readonly import("./local-notification-delivery-types.js").DeliveryRouteBinding[],
+        digest: Uint8Array,
+      ) => Promise<
+        import("./local-notification-delivery-types.js").DeliveryClaim | null
+      >;
+      readonly admitNotificationDelivery: (
+        route: import("./local-notification-delivery-types.js").DeliveryRouteBinding,
+        id: string,
+        digest: Uint8Array,
+      ) => Promise<
+        import("./local-notification-delivery-types.js").DeliveryPayload | null
+      >;
+      readonly checkNotificationDispatch: (
+        route: import("./local-notification-delivery-types.js").DeliveryRouteBinding,
+        id: string,
+        digest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly finishNotificationDelivery: (
+        id: string,
+        digest: Uint8Array,
+        result: import("./local-notification-delivery-types.js").DeliveryResult,
+      ) => Promise<boolean>;
+      readonly readAccountSecurityNotifications: (
+        actor: string,
+        digest: Uint8Array,
+      ) => Promise<
+        | import("./local-account-security-events.js").AccountSecurityHistory
+        | null
+      >;
+      readonly maintainNotificationRetention: () => Promise<number | null>;
+      readonly recordSecurityNotification: (
+        code: import("./local-notification-types.js").SecurityNotificationCode,
+      ) => Promise<boolean>;
+      readonly recordBackupNotifications: (
+        status: import("./local-backup-status-types.js").LocalBackupStatus,
+      ) => Promise<boolean>;
+      readonly markSourceNotification: (
+        actor: string,
+        source: string,
+        id: string,
+        digest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly setSourceNotificationPreference: (
+        actor: string,
+        source: string,
+        category: "health" | "version" | "calendar",
+        mode: import("./local-notification-types.js").NotificationMode,
+        digest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly setCalendarNotificationPreference: (
+        actor: string,
+        source: string,
+        code: import("./local-calendar-notification-types.js").CalendarNotificationCode,
+        channel: import("./local-calendar-notification-types.js").CalendarNotificationChannel,
+        mode:
+          import("./local-notification-types.js").NotificationMode | "inherit",
+        digest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly readLocalSystemHealth: (
+        actor: string,
+        digest: Uint8Array,
+      ) => Promise<
+        import("./local-system-health-types.js").LocalDatabaseHealth | null
+      >;
+      readonly maintainHealthRollups: () => Promise<{
+        hoursFinalized: number;
+        rawDeleted: number | bigint;
+        hoursDeleted: number | bigint;
+        daysDeleted: number | bigint;
+      } | null>;
       readonly readHealthHistory: (
         actor: string,
         source: string,
-        days: 1 | 7,
+        days: import("./arr-health-types.js").HealthHistoryDays,
+        trendPage?: number,
       ) => Promise<import("./arr-health-types.js").HealthHistory | null>;
       readonly recordDownloadObservation: (
         binding: import("./arr-health-types.js").HealthCollectorBinding,
@@ -552,6 +1075,38 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         actor: string,
         sessionDigest: Uint8Array,
       ) => Promise<boolean>;
+      readonly readReleaseGrabAccess: (
+        actor: string,
+        id: string,
+        sessionDigest: Uint8Array,
+      ) => Promise<{
+        id: string;
+        revision: string;
+        activationId: string;
+        writeEpoch: string | null;
+        enabled: boolean;
+        writeHeld: boolean;
+      } | null>;
+      readonly changeReleaseGrabAccess: (
+        actor: string,
+        input: unknown,
+        sessionDigest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly readActiveReleaseGrabKey: (
+        actor: string,
+        id: string,
+        url: string,
+        address: string,
+        keyDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: import("@arrpilot/security").SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: string,
+        activationId: string,
+        writeEpoch: string,
+        sessionDigest: Uint8Array,
+      ) => Promise<Buffer | null>;
       readonly readTargetedSearchAccess: (
         actor: string,
         id: string,
@@ -640,6 +1195,473 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         action: CommandLedgerAction,
         candidate: unknown,
       ) => Promise<CommandLedgerResult>;
+      /** Internal TMDB addition journal. Separate source grant and exact confirmed review required upstream; no transport is accepted. */
+      readonly runArrMovieAdditionLedger: (
+        actor: unknown,
+        action:
+          | "access"
+          | "grant"
+          | "revoke"
+          | "reserve"
+          | "claim"
+          | "admit"
+          | "settle"
+          | "read"
+          | "reconcile"
+          | "reconcile-check",
+        value: unknown,
+        token: unknown,
+      ) => Promise<
+        | {
+            state: "reconcile-ready";
+            tmdbId: number;
+            activationId: string;
+            revision: string;
+          }
+        | {
+            state: "access";
+            enabled: boolean;
+            activationId: string;
+            revision: string;
+            writeEpoch: string | null;
+            writeHeld: boolean;
+          }
+        | {
+            state:
+              | "invalid"
+              | "unavailable"
+              | "denied"
+              | "conflict"
+              | "revoked"
+              | "admitted";
+          }
+        | {
+            state: "granted" | "replayed";
+            activationId: string;
+            writeEpoch: string;
+          }
+        | {
+            state: "reserved" | "replayed" | "recorded" | "observed";
+            receipt: MovieAdditionReceipt;
+          }
+        | { state: "claimed"; claimId: string; receipt: MovieAdditionReceipt }
+      >;
+      readonly runArrSeriesAdditionLedger: (
+        actor: unknown,
+        action:
+          | "access"
+          | "grant"
+          | "revoke"
+          | "reserve"
+          | "claim"
+          | "admit"
+          | "settle"
+          | "read"
+          | "reconcile"
+          | "reconcile-check",
+        value: unknown,
+        token: unknown,
+      ) => Promise<
+        | {
+            state: "reconcile-ready";
+            tvdbId: number;
+            activationId: string;
+            revision: string;
+          }
+        | {
+            state: "access";
+            enabled: boolean;
+            activationId: string;
+            revision: string;
+            writeEpoch: string | null;
+            writeHeld: boolean;
+          }
+        | {
+            state:
+              | "invalid"
+              | "unavailable"
+              | "denied"
+              | "conflict"
+              | "revoked"
+              | "admitted";
+          }
+        | {
+            state: "granted" | "replayed";
+            activationId: string;
+            writeEpoch: string;
+          }
+        | {
+            state: "reserved" | "replayed" | "recorded" | "observed";
+            receipt: SeriesAdditionReceipt;
+          }
+        | { state: "claimed"; claimId: string; receipt: SeriesAdditionReceipt }
+      >;
+      readonly runMonitoringAutomationWorker: (
+        action:
+          | "claim-due"
+          | "preflight"
+          | "reserve"
+          | "admit"
+          | "settle"
+          | "observe"
+          | "defer"
+          | "suspend",
+        value: unknown,
+      ) => Promise<
+        | {
+            state:
+              | "invalid"
+              | "unavailable"
+              | "not-authorized"
+              | "idle"
+              | "authorized"
+              | "maintenance"
+              | "revoked"
+              | "conflict"
+              | "admitted"
+              | "reported";
+          }
+        | {
+            state: "claimed";
+            runId: string;
+            claimId: string;
+            rule: unknown;
+            phase: unknown;
+          }
+        | { state: "reserved"; operationId: string }
+        | {
+            state:
+              "observed" | "unknown" | "refused" | "deferred" | "suspended";
+            reason: string;
+          }
+      >;
+      readonly readMonitoringAutomationWorkerKey: (
+        raw: unknown,
+        baseUrl: string,
+        address: string,
+        keyDigest: Uint8Array,
+        openEnvelope: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<Buffer | null>;
+      readonly runMonitoringAutomation: (
+        actor: unknown,
+        action:
+          | "review-authority"
+          | "register"
+          | "replace"
+          | "read"
+          | "cancel"
+          | "list"
+          | "pause",
+        value: unknown,
+        token: unknown,
+      ) => Promise<
+        | { state: "invalid" | "unavailable" | "not-authorized" | "conflict" }
+        | { state: "review-authorized"; decisionFence: string }
+        | MonitoringAutomationRuleSummary
+        | {
+            state: "rule-list";
+            counts?: {
+              scheduled: number;
+              suspended: number;
+              completed: number;
+              cancelled: number;
+            };
+            source: string;
+            targetKind: "radarr-movie" | "sonarr-series";
+            entries: MonitoringAutomationRuleSummary[];
+            next: { approvedAtMs: number; ruleId: string } | null;
+          }
+      >;
+      readonly runArrEpisodeMonitoringLedger: (
+        actor: unknown,
+        action:
+          | "access"
+          | "grant"
+          | "revoke"
+          | "reserve"
+          | "claim"
+          | "admit"
+          | "settle"
+          | "read"
+          | "reconcile"
+          | "reconcile-check"
+          | "history"
+          | "undo-check"
+          | "mode-fence",
+        value: unknown,
+        token: unknown,
+      ) => Promise<
+        | {
+            state:
+              | "invalid"
+              | "unavailable"
+              | "denied"
+              | "conflict"
+              | "revoked"
+              | "admitted";
+          }
+        | {
+            state: "access";
+            enabled: boolean;
+            activationId: string;
+            revision: string;
+            writeEpoch: string | null;
+            writeHeld: boolean;
+          }
+        | { state: "granted"; activationId: string; writeEpoch: string }
+        | { state: "mode-fence"; digest: string }
+        | {
+            state: "reserved" | "replayed" | "recorded" | "observed";
+            receipt: EpisodeMonitoringReceipt;
+          }
+        | {
+            state: "claimed";
+            claimId: string;
+            receipt: EpisodeMonitoringReceipt;
+          }
+        | {
+            state: "history";
+            source: string;
+            entries: {
+              actor: string;
+              channel: "web" | "mcp";
+              receipt: EpisodeMonitoringReceipt;
+              undoOf: string | null;
+              events: {
+                observedAtMs: number;
+                state: EpisodeMonitoringReceipt["state"];
+                reason: string;
+              }[];
+            }[];
+            next: { createdAtMs: number; operationId: string } | null;
+          }
+        | {
+            state: "undo-ready";
+            receipt: EpisodeMonitoringReceipt;
+            expectedObservationDigest: string;
+          }
+        | {
+            state: "observation-ready";
+            intent: unknown;
+            expectedObservationDigest: string;
+          }
+      >;
+      readonly runArrMovieMonitoringLedger: (
+        actor: unknown,
+        action:
+          | "access"
+          | "grant"
+          | "revoke"
+          | "reserve"
+          | "claim"
+          | "admit"
+          | "settle"
+          | "read"
+          | "reconcile"
+          | "reconcile-check"
+          | "history"
+          | "undo-check",
+        value: unknown,
+        token: unknown,
+      ) => Promise<
+        | {
+            state:
+              | "invalid"
+              | "unavailable"
+              | "denied"
+              | "conflict"
+              | "revoked"
+              | "admitted";
+          }
+        | {
+            state: "access";
+            enabled: boolean;
+            activationId: string;
+            revision: string;
+            writeEpoch: string | null;
+            writeHeld: boolean;
+          }
+        | { state: "granted"; activationId: string; writeEpoch: string }
+        | {
+            state: "reserved" | "replayed" | "recorded" | "observed";
+            receipt: MovieMonitoringReceipt;
+          }
+        | {
+            state: "claimed";
+            claimId: string;
+            receipt: MovieMonitoringReceipt;
+          }
+        | {
+            state: "history";
+            source: string;
+            entries: {
+              actor: string;
+              receipt: MovieMonitoringReceipt;
+              undoOf: string | null;
+              events: {
+                observedAtMs: number;
+                state: MovieMonitoringReceipt["state"];
+                reason: string;
+              }[];
+            }[];
+            next: { createdAtMs: number; operationId: string } | null;
+          }
+        | {
+            state: "undo-ready";
+            receipt: MovieMonitoringReceipt;
+            expectedObservationDigest: string;
+          }
+        | {
+            state: "observation-ready";
+            intent: unknown;
+            expectedObservationDigest: string;
+          }
+      >;
+      readonly runArrSeriesMonitoringPolicyLedger: (
+        actor: unknown,
+        action:
+          | "access"
+          | "grant"
+          | "revoke"
+          | "reserve"
+          | "claim"
+          | "admit"
+          | "settle"
+          | "read"
+          | "reconcile"
+          | "reconcile-check"
+          | "history"
+          | "undo-check",
+        value: unknown,
+        token: unknown,
+      ) => Promise<
+        | {
+            state:
+              | "invalid"
+              | "unavailable"
+              | "denied"
+              | "conflict"
+              | "revoked"
+              | "admitted";
+          }
+        | {
+            state: "access";
+            enabled: boolean;
+            activationId: string;
+            revision: string;
+            writeEpoch: string | null;
+            writeHeld: boolean;
+          }
+        | { state: "granted"; activationId: string; writeEpoch: string }
+        | {
+            state: "reserved" | "replayed" | "recorded" | "observed";
+            receipt: SeriesMonitoringPolicyReceipt;
+          }
+        | {
+            state: "claimed";
+            claimId: string;
+            receipt: SeriesMonitoringPolicyReceipt;
+          }
+        | {
+            state: "history";
+            source: string;
+            entries: {
+              actor: string;
+              receipt: SeriesMonitoringPolicyReceipt;
+              undoOf: string | null;
+              events: {
+                observedAtMs: number;
+                state: SeriesMonitoringPolicyReceipt["state"];
+                reason: string;
+              }[];
+            }[];
+            next: { createdAtMs: number; operationId: string } | null;
+          }
+        | {
+            state: "undo-ready";
+            receipt: SeriesMonitoringPolicyReceipt;
+            expectedObservationDigest: string;
+          }
+        | {
+            state: "observation-ready";
+            intent: unknown;
+            expectedObservationDigest: string;
+          }
+      >;
+      readonly runArrSeasonMonitoringPolicyLedger: (
+        actor: unknown,
+        action:
+          | "access"
+          | "grant"
+          | "revoke"
+          | "reserve"
+          | "claim"
+          | "admit"
+          | "settle"
+          | "read"
+          | "reconcile"
+          | "reconcile-check"
+          | "history"
+          | "undo-check",
+        value: unknown,
+        token: unknown,
+      ) => Promise<
+        | {
+            state:
+              | "invalid"
+              | "unavailable"
+              | "denied"
+              | "conflict"
+              | "revoked"
+              | "admitted";
+          }
+        | {
+            state: "access";
+            enabled: boolean;
+            activationId: string;
+            revision: string;
+            writeEpoch: string | null;
+            writeHeld: boolean;
+          }
+        | { state: "granted"; activationId: string; writeEpoch: string }
+        | {
+            state: "reserved" | "replayed" | "recorded" | "observed";
+            receipt: SeasonMonitoringPolicyReceipt;
+          }
+        | {
+            state: "claimed";
+            claimId: string;
+            receipt: SeasonMonitoringPolicyReceipt;
+          }
+        | {
+            state: "history";
+            source: string;
+            entries: {
+              actor: string;
+              receipt: SeasonMonitoringPolicyReceipt;
+              undoOf: string | null;
+              events: {
+                observedAtMs: number;
+                state: SeasonMonitoringPolicyReceipt["state"];
+                reason: string;
+              }[];
+            }[];
+            next: { createdAtMs: number; operationId: string } | null;
+          }
+        | {
+            state: "undo-ready";
+            receipt: SeasonMonitoringPolicyReceipt;
+            expectedObservationDigest: string;
+          }
+        | {
+            state: "observation-ready";
+            intent: unknown;
+            expectedObservationDigest: string;
+          }
+      >;
       /** Read-only snapshot for an already authenticated subject. */
       readonly readArrReadScope: (
         userId: unknown,
@@ -723,3 +1745,32 @@ export function acquireStartupDatabase(databasePath: string): Promise<
     })
   | BlockedDatabase
 >;
+
+export type MonitoringAutomationRuleSummary = {
+  state: "rule-recorded";
+  ruleId: string;
+  source: string;
+  target: unknown;
+  channel: "web" | "mcp";
+  status: "scheduled" | "suspended" | "cancelled" | "completed";
+  reason: string;
+  initialMonitored: boolean;
+  desiredMonitored: boolean;
+  startAtMs: number;
+  finalPolicy: unknown;
+  nextCheckMs: number | null;
+  approvedAtMs: number;
+  updatedAtMs: number;
+  runs: {
+    phase: "start" | "restore";
+    operationId: string | null;
+    state: string;
+    reason: string;
+    claimedAtMs: number;
+    finishedAtMs: number | null;
+    origin: "scheduler";
+  }[];
+  runsTruncated: boolean;
+  supersedes?: string;
+  supersededBy?: string;
+};

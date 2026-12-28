@@ -1,3 +1,16 @@
+import {
+  privateMonitoringSummaryInput,
+  privateMonitoringSummaryOutput,
+  projectPrivateMonitoringSummary,
+  collectPrivateMonitoringCandidates,
+  applyPrivateMonitoringPreferences,
+  type PrivateMonitoringEpisodeSample,
+} from "./private-monitoring-summary.js";
+import { privateRadarrCollectionsInput } from "./private-radarr-collections.js";
+import { privateSonarrSeriesPreparationInput } from "./private-sonarr-series-preparation.js";
+import { privateSonarrLookupInput } from "./private-sonarr-title-lookup.js";
+import { privateRadarrMoviePreparationInput } from "./private-radarr-movie-preparation.js";
+import { privateRadarrLookupInput } from "./private-radarr-title-lookup.js";
 import { privateQualityProfileInput } from "./private-arr-quality-profile.js";
 import {
   privateWantedInput,
@@ -14,9 +27,11 @@ import {
   wantedTargetKey,
   type SearchPersonalExclusion,
 } from "./private-targeted-search-plan.js";
+import type { NativeReleaseGrabIdentity } from "./private-release-grab-material.js";
 import { createPreparedDuplicateReader } from "./private-arr-release-duplicate.js";
 import {
   acquirePrivateReleaseSearch,
+  acquirePrivateReleaseGrab,
   createPrivateReleasePages,
   privateReleaseSearchInput,
   privateReleasePageOutput,
@@ -76,6 +91,7 @@ import {
   createVerifiedArrStatus,
   createVerifiedPrivateCatalogueRows,
   createVerifiedPrivateSonarrEpisodeReader,
+  createVerifiedPrivateSonarrMonitoringSampleReader,
   createVerifiedPrivateSonarrCalendarReader,
   createVerifiedPrivateQueueReader,
   createVerifiedPrivateHistoryReader,
@@ -87,6 +103,11 @@ import {
   createVerifiedPrivateReleaseTargetReader,
   createVerifiedPrivateCurrentFileReader,
   createVerifiedPrivateReleaseReader,
+  createVerifiedPrivateRadarrLookupReader,
+  createVerifiedPrivateRadarrCollectionsReader,
+  createVerifiedPrivateSonarrLookupReader,
+  createVerifiedRadarrMoviePreparationReader,
+  createVerifiedSonarrSeriesPreparationReader,
   type VerifiedArrConnect,
 } from "./verified-arr-status.js";
 
@@ -146,12 +167,22 @@ export function createPrivateRead({
       permit: ReadAdmission,
       revision: string,
     ) => Promise<T | null>,
-    budget: "standard" | "interactive-release" = "standard",
+    budget:
+      | "standard"
+      | "interactive-release"
+      | "interactive-metadata"
+      | "interactive-preparation" = "standard",
   ) => {
     const selected = approval.find(draftId);
     if (selected === null) return { state: "not-approved" } as const;
     const deadline = AbortSignal.timeout(
-      budget === "interactive-release" ? privateReleaseSearchTimeoutMs : 6000,
+      budget === "interactive-release"
+        ? privateReleaseSearchTimeoutMs
+        : budget === "interactive-metadata"
+          ? 12000
+          : budget === "interactive-preparation"
+            ? 25000
+            : 6000,
     );
     const signal = AbortSignal.any([permission.signal, deadline]);
     const digest = Buffer.from(selected.keySha256, "hex");
@@ -230,6 +261,8 @@ export function createPrivateArrDraftInspection(
   optionsForPagedCatalogue: {
     streamRadarr?: boolean;
     queueComparisonClock?: () => number;
+    /** Internal opt-in, not provided by a Web or MCP request. */
+    releaseGrabStaging?: boolean;
   } = {},
 ) {
   const withDraft = createPrivateRead(options);
@@ -486,6 +519,108 @@ export function createPrivateArrDraftInspection(
       },
     );
     return result.state === "available" ? result.value : result;
+  }
+
+  async function inspectMonitoringSummary(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    const checked = privateMonitoringSummaryInput.safeParse(request);
+    if (contract !== "private-web" || !checked.success) return null;
+    const q = checked.data;
+    const result = await withDraft(
+      actor,
+      q.source,
+      permission,
+      async (read, input, permit, revision) => {
+        if ((input.kind === "Sonarr" ? "sonarr" : "radarr") !== q.kind)
+          return null;
+        const status = await createVerifiedArrStatus(read)(input, permit);
+        if (status.state !== "reachable")
+          return projectPrivateMonitoringSummary(q, null, [], Date.now());
+        const catalogue = await (async () => {
+          if (q.kind !== "radarr" || !optionsForPagedCatalogue.streamRadarr)
+            return createVerifiedPrivateWebCatalogue(read)(input, permit);
+          const streamed = await createVerifiedRadarrStreamProbe(read)(
+            input,
+            permit,
+          );
+          return streamed.state === "movies-streamed"
+            ? { kind: "radarr" as const, library: { movies: streamed.movies } }
+            : null;
+        })();
+        const observedAt = Date.now();
+        if (catalogue === null || "state" in catalogue)
+          return projectPrivateMonitoringSummary(q, catalogue, [], observedAt);
+        const samples: PrivateMonitoringEpisodeSample[] = [];
+        if (catalogue.kind === "sonarr") {
+          const reader =
+            createVerifiedPrivateSonarrMonitoringSampleReader(read);
+          for (const selected of q.seriesSamples) {
+            if (!(await permit.canContinue())) return null;
+            if (
+              !catalogue.library.series.some(
+                (r) =>
+                  r.id === selected.seriesId &&
+                  "canonicalId" in r &&
+                  r.canonicalId === selected.tvdbId,
+              )
+            )
+              continue;
+            const sample = await reader(
+              input,
+              permit,
+              selected.seriesId,
+              selected.tvdbId,
+            );
+            if (sample) samples.push(sample);
+          }
+        }
+        const output = projectPrivateMonitoringSummary(
+          q,
+          catalogue,
+          samples,
+          observedAt,
+        );
+        if (!output || !(await permit.canContinue())) return null;
+        if (output.state !== "observed" || !q.recommendations) return output;
+        if (permission.planPreferences !== true)
+          return {
+            ...output,
+            recommendations: { state: "preferences-not-authorized" as const },
+          };
+        const selection = collectPrivateMonitoringCandidates(
+          q,
+          catalogue,
+          samples,
+          observedAt,
+        );
+        if (!selection || !options.store.runPersonalMediaPreference)
+          return output;
+        const preferences =
+          selection.candidates.length === 0
+            ? { state: "page", entries: [] }
+            : await options.store.runPersonalMediaPreference(actor, "page", {
+                source: q.source,
+                revision,
+                targets: selection.candidates.map((c) => c.target),
+              });
+        if (!(await permit.canContinue())) return null;
+        return {
+          ...output,
+          recommendations: applyPrivateMonitoringPreferences(
+            selection,
+            preferences,
+          ),
+        };
+      },
+      "interactive-preparation",
+    );
+    const out = privateMonitoringSummaryOutput.safeParse(
+      result.state === "available" ? result.value : null,
+    );
+    return out.success ? out.data : null;
   }
 
   async function inspectSonarrCalendar(
@@ -824,9 +959,13 @@ export function createPrivateArrDraftInspection(
               !alive()
             )
               return null;
+            const exactEpisodeHistory =
+              optionsForPagedCatalogue.releaseGrabStaging === true &&
+              target.kind === "episode";
             const duplicate = createPreparedDuplicateReader(
               target,
               prepared.duplicateKeys,
+              exactEpisodeHistory,
             );
             const nativeId =
               target.kind === "film" ? target.movieId : target.seriesId;
@@ -846,6 +985,9 @@ export function createPrivateArrDraftInspection(
               nativeId,
               undefined,
               duplicate.history,
+              exactEpisodeHistory && target.kind === "episode"
+                ? target.episodeId
+                : undefined,
             );
             if (!(await permit.canContinue()) || !alive()) return null;
             if (
@@ -918,6 +1060,13 @@ export function createPrivateArrDraftInspection(
               permit,
               target,
             );
+            if (observation)
+              releasePages.noteNativeObservation(
+                input.source,
+                revision,
+                target,
+                observation,
+              );
             if (observation === null || !(await permit.canContinue()))
               return null;
             const stillSelected = releasePages.readPreparation(
@@ -1046,6 +1195,13 @@ export function createPrivateArrDraftInspection(
             permit,
             target,
           );
+          if (observation)
+            releasePages.noteNativeObservation(
+              input.source,
+              revision,
+              target,
+              observation,
+            );
           if (observation === null || !(await permit.canContinue()))
             return null;
           return releasePages.save(
@@ -1069,6 +1225,178 @@ export function createPrivateArrDraftInspection(
     return output.success && matchesPrivateReleasePage(output.data, input)
       ? output.data
       : ({ status: "unavailable" } as const);
+  }
+
+  /** Internal bridge only. The runtime has not enabled this capability.
+   * The caller must independently verify a new explicit grab confirmation,
+   * the dedicated grant and channel consent. The normal consultative reader
+   * never invokes this method. No raw release identity leaves this closure. */
+  async function stageReleaseGrab<T>(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+    authority: {
+      confirmedByUser: boolean;
+      authorize: (revision: string) => Promise<boolean>;
+    },
+    execute: (
+      cap: Readonly<NativeReleaseGrabIdentity>,
+      stillCurrent: () => boolean,
+      revision: string,
+    ) => Promise<T>,
+  ) {
+    const denied = { state: "not-qualified" } as const;
+    const query = privateReleaseSearchInput.safeParse(request),
+      scope = permission.selectionScope;
+    if (
+      contract !== "private-web" ||
+      optionsForPagedCatalogue.releaseGrabStaging !== true ||
+      authority.confirmedByUser !== true ||
+      !scope ||
+      !query.success ||
+      !query.data.sessionId ||
+      !query.data.confirmPreparationRef
+    )
+      return denied;
+    const input = query.data;
+    const result = await withDraft(
+      actor,
+      input.source,
+      permission,
+      async (read, approved, permit, revision) => {
+        const selected = releasePages.readConfirmation(
+          input,
+          actor,
+          scope,
+          revision,
+        );
+        if (
+          !selected ||
+          selected.prepared.receipt?.status !== "selection-recorded" ||
+          selected.prepared.running ||
+          (approved.kind === "Radarr") !== (input.target.kind === "film") ||
+          !(await authority.authorize(revision)) ||
+          !(await permit.canContinue())
+        )
+          return denied;
+        const { target, prepared } = selected;
+        if (prepared.grabOperationId)
+          return {
+            state: "already-staged" as const,
+            operationId: prepared.grabOperationId,
+          };
+        if (!releasePages.permitsGrabSelection(input, actor, scope, revision))
+          return denied;
+        const lock = acquirePrivateReleaseGrab(actor, input.source);
+        if (!lock) return denied;
+        let freshRaw: unknown,
+          freshObservedAt = 0;
+        const alive = () =>
+          releasePages.readConfirmation(input, actor, scope, revision)
+            ?.prepared === prepared;
+        const canContinue = async () =>
+          alive() &&
+          !permit.signal.aborted &&
+          (await authority.authorize(revision)) &&
+          (await permit.canContinue()) &&
+          alive();
+        // These checks protect every subsequent native GET, not just the
+        // final callback. They are additional to the exact binding checks.
+        const scopedPermit = { ...permit, canContinue };
+        try {
+          const status = await createVerifiedArrStatus(read)(
+            approved,
+            scopedPermit,
+          );
+          if (status.state !== "reachable" || !(await canContinue()))
+            return denied;
+          const readTarget = createVerifiedPrivateReleaseTargetReader(read);
+          const readFile = createVerifiedPrivateCurrentFileReader(read);
+          if (
+            !(await readTarget(approved, scopedPermit, target)) ||
+            !(await canContinue()) ||
+            (await readFile(approved, scopedPermit, target)).state !== "none" ||
+            !(await canContinue())
+          )
+            return denied;
+          const reobserved = await createVerifiedPrivateReleaseReader(read)(
+            approved,
+            scopedPermit,
+            target,
+            (raw, observedAt) => {
+              freshRaw = raw;
+              freshObservedAt = observedAt;
+            },
+          );
+          if (reobserved)
+            releasePages.noteNativeObservation(
+              input.source,
+              revision,
+              target,
+              reobserved,
+            );
+          if (!reobserved || !freshObservedAt || !(await canContinue()))
+            return denied;
+          const exactEpisodeHistory = target.kind === "episode";
+          const duplicate = createPreparedDuplicateReader(
+            target,
+            prepared.duplicateKeys,
+            exactEpisodeHistory,
+          );
+          const nativeId =
+            target.kind === "film" ? target.movieId : target.seriesId;
+          const queue = await createVerifiedPrivateQueueReader(read)(
+            approved,
+            scopedPermit,
+            1,
+            nativeId,
+            undefined,
+            duplicate.queue,
+          );
+          if (!(await canContinue())) return denied;
+          const history = await createVerifiedPrivateHistoryReader(read)(
+            approved,
+            scopedPermit,
+            1,
+            nativeId,
+            undefined,
+            duplicate.history,
+            exactEpisodeHistory ? target.episodeId : undefined,
+          );
+          if (
+            !(await canContinue()) ||
+            !(await readTarget(approved, scopedPermit, target)) ||
+            !(await canContinue()) ||
+            (await readFile(approved, scopedPermit, target)).state !== "none" ||
+            !(await canContinue())
+          )
+            return denied;
+          return await releasePages.withFreshNativeGrab(
+            input,
+            actor,
+            scope,
+            revision,
+            {
+              confirmedByUser: true,
+              freshRaw,
+              freshObservedAt,
+              lease: lock.lease,
+              duplicate: duplicate.finish(queue, history),
+            },
+            (cap, stillCurrent) =>
+              execute(
+                cap,
+                () => !permit.signal.aborted && stillCurrent(),
+                revision,
+              ),
+          );
+        } finally {
+          lock.release();
+        }
+      },
+      "interactive-release",
+    );
+    return result.state === "available" ? result.value : denied;
   }
 
   async function inspectMediaEvidence(
@@ -1497,6 +1825,161 @@ export function createPrivateArrDraftInspection(
     );
   }
 
+  async function inspectSonarrLookup(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    const query = privateSonarrLookupInput.safeParse(request);
+    if (
+      contract !== "private-web" ||
+      !query.success ||
+      !permission.selectionScope
+    )
+      return {
+        state: "unavailable" as const,
+        source: query.success ? query.data.source : "",
+      };
+    const result = await withDraft(
+      actor,
+      query.data.source,
+      permission,
+      (read, approved, permit) =>
+        createVerifiedPrivateSonarrLookupReader(read)(
+          approved,
+          permit,
+          query.data,
+        ),
+      "interactive-metadata",
+    );
+    return result.state === "available"
+      ? result.value
+      : { state: "unavailable" as const, source: query.data.source };
+  }
+  async function inspectRadarrCollections(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    const query = privateRadarrCollectionsInput.safeParse(request);
+    if (
+      contract !== "private-web" ||
+      !query.success ||
+      !permission.selectionScope
+    )
+      return null;
+    const result = await withDraft(
+      actor,
+      query.data.source,
+      permission,
+      (read, approved, permit) =>
+        createVerifiedPrivateRadarrCollectionsReader(read)(
+          approved,
+          permit,
+          query.data,
+        ),
+      "interactive-metadata",
+    );
+    return result.state === "available"
+      ? result.value
+      : { state: "unavailable" as const, source: query.data.source };
+  }
+
+  async function inspectRadarrLookup(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    const query = privateRadarrLookupInput.safeParse(request);
+    if (
+      contract !== "private-web" ||
+      !query.success ||
+      !permission.selectionScope
+    )
+      return {
+        state: "unavailable" as const,
+        source: query.success ? query.data.source : "",
+      };
+    const result = await withDraft(
+      actor,
+      query.data.source,
+      permission,
+      (read, approved, permit) =>
+        createVerifiedPrivateRadarrLookupReader(read)(
+          approved,
+          permit,
+          query.data,
+        ),
+      "interactive-metadata",
+    );
+    return result.state === "available"
+      ? result.value
+      : { state: "unavailable" as const, source: query.data.source };
+  }
+  async function inspectSonarrSeriesPreparation(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    const parsed = privateSonarrSeriesPreparationInput.safeParse(request);
+    if (
+      contract !== "private-web" ||
+      !parsed.success ||
+      !permission.selectionScope
+    )
+      return null;
+    const result = await withDraft(
+      actor,
+      parsed.data.source,
+      permission,
+      (read, approved, permit) =>
+        createVerifiedSonarrSeriesPreparationReader(read)(
+          approved,
+          permit,
+          parsed.data,
+        ),
+      "interactive-preparation",
+    );
+    return result.state === "available"
+      ? result.value
+      : {
+          state: "unavailable" as const,
+          source: parsed.data.source,
+          tvdbId: parsed.data.tvdbId,
+        };
+  }
+  async function inspectRadarrMoviePreparation(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    const parsed = privateRadarrMoviePreparationInput.safeParse(request);
+    if (
+      contract !== "private-web" ||
+      !parsed.success ||
+      !permission.selectionScope
+    )
+      return null;
+    const result = await withDraft(
+      actor,
+      parsed.data.source,
+      permission,
+      (read, approved, permit) =>
+        createVerifiedRadarrMoviePreparationReader(read)(
+          approved,
+          permit,
+          parsed.data,
+        ),
+      "interactive-preparation",
+    );
+    return result.state === "available"
+      ? result.value
+      : {
+          state: "unavailable" as const,
+          source: parsed.data.source,
+          tmdbId: parsed.data.tmdbId,
+        };
+  }
   async function inspectRadarrPage(
     actor: string,
     request: unknown,
@@ -1538,16 +2021,23 @@ export function createPrivateArrDraftInspection(
 
   return Object.assign(inspect, {
     inspectRadarrPage,
+    inspectRadarrLookup,
+    inspectRadarrCollections,
+    inspectSonarrLookup,
+    inspectRadarrMoviePreparation,
+    inspectSonarrSeriesPreparation,
     inspectQueue,
     inspectHistory,
     inspectWanted,
     inspectQualityProfiles,
     inspectMediaEvidence,
     inspectReleases,
+    stageReleaseGrab,
     inspectQueuePair,
     checkApproval,
     reviewObservations,
     inspectSonarrEpisodes,
+    inspectMonitoringSummary,
     inspectSonarrCalendar,
     inspectMixedAgenda,
     exportMixedAgenda,

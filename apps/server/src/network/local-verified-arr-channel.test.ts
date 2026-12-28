@@ -5,6 +5,10 @@ import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
+import {
+  maxNativeCalendarObservationBytes,
+  privateNativeCalendarObservationPath,
+} from "../application/private-native-calendar-observation.js";
 import { projectBoundedMovieStream } from "../application/bounded-movie-projection.js";
 import {
   ArrReadBodyLimit,
@@ -147,6 +151,31 @@ test("only an independently trusted TLS peer receives one bounded read", async (
     } finally {
       first.close();
     }
+    // Native calendar regression: application budget must fit the actual TLS
+    // channel. Previously a 2 MiB request was refused before any GET.
+    const calendarPath = privateNativeCalendarObservationPath("Sonarr", {
+      kind: "near",
+      slot: 1,
+      from: "2026-12-01",
+      to: "2026-12-30",
+    });
+    expect(calendarPath).not.toBeNull();
+    const calendar = await open(target, deadline());
+    try {
+      expect(
+        await calendar.exchange(
+          { ...input, path: calendarPath! },
+          maxNativeCalendarObservationBytes,
+          deadline(),
+        ),
+      ).toEqual({
+        status: 200,
+        contentType: "application/json",
+        body: Buffer.from("{}"),
+      });
+    } finally {
+      calendar.close();
+    }
     const redirected = await open(target, deadline());
     try {
       expect(
@@ -245,6 +274,7 @@ test("only an independently trusted TLS peer receives one bounded read", async (
     }
     expect(seen).toEqual([
       "/good",
+      calendarPath,
       "/redirect",
       "/oversized",
       "/stream",

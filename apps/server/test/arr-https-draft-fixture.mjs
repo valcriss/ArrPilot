@@ -55,7 +55,27 @@ const vendors = new Map([
 
 export async function startArrHttpsDraftFixture(
   kind = "sonarr",
-  { datedEpisodes = false, datedMovies = false, releaseSearch = false } = {},
+  {
+    datedEpisodes = false,
+    datedMovies = false,
+    releaseSearch = false,
+    metadataLookup = false,
+    knownCollections = false,
+    movieAddition = false,
+    movieAdditionResponseLost = false,
+    seriesAddition = false,
+    seriesAdditionResponseLost = false,
+    episodeMonitoring = false,
+    episodeMonitoringResponseLost = false,
+    episodeMonitoringUndo = false,
+    episodeMonitoringBatch = false,
+    episodeMonitoringMode = false,
+    movieMonitoring = false,
+    movieMonitoringResponseLost = false,
+    movieMonitoringUndo = false,
+    movieMonitoringBatch = false,
+    movieMonitoringCutoff = false,
+  } = {},
 ) {
   const vendor = vendors.get(kind);
   if (!vendor) throw new Error("Unapproved fixture vendor");
@@ -73,14 +93,336 @@ export async function startArrHttpsDraftFixture(
   let revision = 0;
   let referenceScenario = "normal";
   let currentFileDeclared = false;
+  let addedMovie = null;
+  let moviePosts = 0;
+  let seriesPosts = 0,
+    addedSeries = null;
+  let monitoringPuts = 0;
+  const monitoringRows = [
+    {
+      id: 33,
+      seriesId: 21,
+      tvdbId: 501,
+      seasonNumber: 0,
+      episodeNumber: 1,
+      monitored: false,
+      hasFile: false,
+      episodeFileId: 0,
+    },
+    {
+      id: 34,
+      seriesId: 21,
+      tvdbId: 502,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      monitored: true,
+      hasFile: true,
+      episodeFileId: 71,
+    },
+    {
+      id: 35,
+      seriesId: 21,
+      tvdbId: 503,
+      seasonNumber: 1,
+      episodeNumber: 2,
+      monitored: false,
+      hasFile: false,
+      episodeFileId: 0,
+    },
+  ];
+  if (episodeMonitoringMode && kind === "sonarr") {
+    monitoringRows[1].airDateUtc = "2025-01-01T00:00:00Z";
+    monitoringRows[2].airDateUtc = "2027-01-01T00:00:00Z";
+  }
+  if (episodeMonitoringBatch && kind === "sonarr")
+    for (const id of [22, 23, 24]) {
+      monitoringRows.push(
+        ...monitoringRows.slice(0, 3).map((e, i) => ({
+          ...e,
+          id: id * 10 + i,
+          seriesId: id,
+          tvdbId: id * 100 + i,
+          monitored: id === 22 ? true : e.monitored,
+        })),
+      );
+    }
+  let movieMonitoringPuts = 0;
+  let movieMonitoringGets = 0;
+  let cutoffQualityId = null,
+    cutoffProfileChanged = false;
+  const monitoredMovies =
+    kind === "radarr"
+      ? [
+          {
+            ...rows[0],
+            monitored: false,
+            qualityProfileId: 11,
+            minimumAvailability: "released",
+            path: "/fixture/private-name",
+            rootFolderPath: "/fixture",
+            tags: [12],
+          },
+          {
+            ...rows[0],
+            id: 22,
+            tmdbId: 402,
+            monitored: true,
+            qualityProfileId: 11,
+            minimumAvailability: "released",
+            path: "/fixture/private-other",
+            rootFolderPath: "/fixture",
+            tags: [12],
+          },
+        ]
+      : [];
+  if (movieMonitoringCutoff && kind === "radarr")
+    monitoredMovies[0].movieFileId = 0;
+  if (movieMonitoringBatch && kind === "radarr")
+    for (const [id, tmdbId] of [
+      [23, 403],
+      [24, 404],
+    ])
+      monitoredMovies.push({
+        ...monitoredMovies[0],
+        id,
+        tmdbId,
+        path: "/fixture/private-" + id,
+      });
   const server = createServer(
     { key, cert, minVersion: "TLSv1.2" },
     (req, res) => {
       received += 1;
       const headers = { Connection: "close" };
-      if (req.method !== "GET") return res.writeHead(405, headers).end();
       if (req.headers["x-api-key"] !== apiKey)
         return res.writeHead(401, headers).end();
+      if (
+        req.method === "POST" &&
+        movieAddition &&
+        kind === "radarr" &&
+        req.url === basePath + "/api/v3/movie"
+      ) {
+        moviePosts += 1;
+        if (addedMovie !== null) return res.writeHead(409, headers).end();
+        const expected = {
+          tmdbId: 420,
+          title: "Film nouveau fictif",
+          qualityProfileId: 11,
+          rootFolderPath: "/demo/radarr-recette",
+          monitored: false,
+          minimumAvailability: "announced",
+          tags: [12],
+          addOptions: { searchForMovie: false },
+        };
+        const chunks = [];
+        let size = 0;
+        req.on("data", (chunk) => {
+          size += chunk.length;
+          if (size > 4096) req.destroy();
+          else chunks.push(chunk);
+        });
+        req.on("end", () => {
+          try {
+            const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            if (
+              Object.keys(payload).length !== Object.keys(expected).length ||
+              Object.entries(expected).some(
+                ([k, v]) => JSON.stringify(payload[k]) !== JSON.stringify(v),
+              )
+            ) {
+              return res.writeHead(400, headers).end();
+            }
+            addedMovie = { ...payload, id: 81 };
+            if (movieAdditionResponseLost) return res.destroy();
+            res
+              .writeHead(201, {
+                ...headers,
+                "Content-Type": "application/json",
+              })
+              .end(JSON.stringify(addedMovie));
+          } catch {
+            res.writeHead(400, headers).end();
+          }
+        });
+        return;
+      }
+      if (
+        req.method === "POST" &&
+        seriesAddition &&
+        kind === "sonarr" &&
+        req.url === basePath + "/api/v3/series"
+      ) {
+        seriesPosts += 1;
+        if (addedSeries !== null) return res.writeHead(409, headers).end();
+        const expected = {
+          tvdbId: 420,
+          title: "Série nouvelle",
+          qualityProfileId: 11,
+          rootFolderPath: "/demo/sonarr-recette",
+          monitored: false,
+          seriesType: "anime",
+          seasonFolder: true,
+          monitorNewItems: "none",
+          seasons: [0, 1, 2].map((seasonNumber) => ({
+            seasonNumber,
+            monitored: false,
+          })),
+          tags: [12],
+          addOptions: {
+            monitor: "none",
+            searchForMissingEpisodes: false,
+            searchForCutoffUnmetEpisodes: false,
+          },
+        };
+        const chunks = [];
+        let size = 0;
+        req.on("data", (chunk) => {
+          size += chunk.length;
+          if (size > 4096) req.destroy();
+          else chunks.push(chunk);
+        });
+        req.on("end", () => {
+          try {
+            const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            if (
+              Object.keys(payload).length !== Object.keys(expected).length ||
+              Object.entries(expected).some(
+                ([k, v]) => JSON.stringify(payload[k]) !== JSON.stringify(v),
+              )
+            ) {
+              return res.writeHead(400, headers).end();
+            }
+            addedSeries = { ...payload, id: 81 };
+            if (seriesAdditionResponseLost) return res.destroy();
+            res
+              .writeHead(201, {
+                ...headers,
+                "Content-Type": "application/json",
+              })
+              .end(JSON.stringify(addedSeries));
+          } catch {
+            res.writeHead(400, headers).end();
+          }
+        });
+        return;
+      }
+      if (
+        req.method === "PUT" &&
+        episodeMonitoring &&
+        kind === "sonarr" &&
+        req.url === basePath + "/api/v3/episode/monitor"
+      ) {
+        monitoringPuts++;
+        if (
+          monitoringPuts >
+          (episodeMonitoringUndo ||
+          episodeMonitoringBatch ||
+          episodeMonitoringMode
+            ? 2
+            : 1)
+        )
+          return res.writeHead(409, headers).end();
+        const chunks = [];
+        let size = 0;
+        req.on("data", (chunk) => {
+          size += chunk.length;
+          if (size > 2048) req.destroy();
+          else chunks.push(chunk);
+        });
+        req.on("end", () => {
+          try {
+            const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            const target = episodeMonitoringMode
+              ? monitoringPuts === 1
+                ? 34
+                : 35
+              : episodeMonitoringBatch
+                ? monitoringPuts === 1
+                  ? 33
+                  : 230
+                : 33;
+            if (
+              Object.keys(payload).length !== 2 ||
+              JSON.stringify(payload.episodeIds) !== JSON.stringify([target]) ||
+              payload.monitored !==
+                (episodeMonitoringMode
+                  ? monitoringPuts === 2
+                  : episodeMonitoringBatch || monitoringPuts === 1)
+            )
+              return res.writeHead(400, headers).end();
+            const changed = monitoringRows.find((e) => e.id === target);
+            changed.monitored = payload.monitored;
+            if (
+              episodeMonitoringResponseLost ||
+              (episodeMonitoringBatch && monitoringPuts === 2)
+            )
+              return res.destroy();
+            res
+              .writeHead(202, {
+                ...headers,
+                "Content-Type": "application/json",
+              })
+              .end(JSON.stringify([changed]));
+          } catch {
+            res.writeHead(400, headers).end();
+          }
+        });
+        return;
+      }
+      if (
+        req.method === "PUT" &&
+        movieMonitoring &&
+        kind === "radarr" &&
+        req.url === basePath + "/api/v3/movie/editor"
+      ) {
+        movieMonitoringPuts++;
+        if (
+          movieMonitoringPuts >
+          (movieMonitoringUndo || movieMonitoringBatch ? 2 : 1)
+        )
+          return res.writeHead(409, headers).end();
+        const chunks = [];
+        let size = 0;
+        req.on("data", (chunk) => {
+          size += chunk.length;
+          if (size > 2048) req.destroy();
+          else chunks.push(chunk);
+        });
+        req.on("end", () => {
+          try {
+            const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            if (
+              Object.keys(payload).length !== 3 ||
+              JSON.stringify(payload.movieIds) !==
+                JSON.stringify([
+                  movieMonitoringBatch && movieMonitoringPuts === 2 ? 23 : 21,
+                ]) ||
+              payload.monitored !==
+                (movieMonitoringBatch || movieMonitoringPuts === 1) ||
+              payload.moveFiles !== false
+            )
+              return res.writeHead(400, headers).end();
+            const row = monitoredMovies.find(
+              (m) => m.id === payload.movieIds[0],
+            );
+            row.monitored = payload.monitored;
+            if (
+              movieMonitoringResponseLost ||
+              (movieMonitoringBatch && movieMonitoringPuts === 2)
+            )
+              return res.destroy();
+            res
+              .writeHead(200, {
+                ...headers,
+                "Content-Type": "application/json",
+              })
+              .end(JSON.stringify([row]));
+          } catch {
+            res.writeHead(400, headers).end();
+          }
+        });
+        return;
+      }
+      if (req.method !== "GET") return res.writeHead(405, headers).end();
       let payload;
       switch (req.url) {
         case basePath + "/api/v3/system/status":
@@ -88,6 +430,125 @@ export async function startArrHttpsDraftFixture(
             appName: product,
             version: changedVersion ? "0.0.0.1" : version,
           };
+          break;
+        case basePath + "/api/v3/collection":
+        case basePath + "/api/v3/collection?tmdbId=777":
+        case basePath + "/api/v3/collection?tmdbId=778":
+          if (kind !== "radarr" || !knownCollections)
+            return res.writeHead(404, headers).end();
+          payload = req.url.endsWith("=778")
+            ? []
+            : [
+                {
+                  id: 8,
+                  tmdbId: 777,
+                  title: "Fictional collection",
+                  monitored: false,
+                  searchOnAdd: false,
+                  rootFolderPath: "/private/not-exposed",
+                  movies: [
+                    {
+                      tmdbId: 401,
+                      title: "Film fictif",
+                      year: 2025,
+                      status: "released",
+                      isExisting: true,
+                      isExcluded: false,
+                    },
+                    {
+                      tmdbId: 402,
+                      title: "Future fictional film",
+                      year: 2035,
+                      status: "announced",
+                      isExisting: false,
+                      isExcluded: false,
+                    },
+                  ],
+                },
+              ];
+          break;
+        case basePath + "/api/v3/movie?tmdbId=420":
+        case basePath + "/api/v3/movie?tmdbId=401":
+        case basePath + "/api/v3/movie?tmdbId=402":
+        case basePath + "/api/v3/movie?tmdbId=403":
+        case basePath + "/api/v3/movie?tmdbId=404":
+          if (movieMonitoring && kind === "radarr") {
+            movieMonitoringGets++;
+            payload = monitoredMovies.filter(
+              (row) => row.tmdbId === Number(req.url.split("=")[1]),
+            );
+            break;
+          }
+          if (kind !== "radarr" || !metadataLookup)
+            return res.writeHead(404, headers).end();
+          payload = [...rows, ...(addedMovie ? [addedMovie] : [])].filter(
+            (row) => row.tmdbId === Number(req.url.split("=")[1]),
+          );
+          if (
+            addedMovie &&
+            payload.some((row) => row.id === addedMovie.id) &&
+            referenceScenario === "registration-conflict"
+          )
+            payload = [...payload, { ...addedMovie, id: 82 }];
+          break;
+        case basePath + "/api/v3/series?tvdbId=401":
+        case basePath + "/api/v3/series?tvdbId=420":
+          if (kind !== "sonarr" || !metadataLookup)
+            return res.writeHead(404, headers).end();
+          payload = [...rows, ...(addedSeries ? [addedSeries] : [])].filter(
+            (row) => row.tvdbId === Number(req.url.split("=")[1]),
+          );
+          if (
+            addedSeries &&
+            payload.some((row) => row.id === addedSeries.id) &&
+            referenceScenario === "registration-conflict"
+          )
+            payload = [...payload, { ...addedSeries, id: 82 }];
+          break;
+        case basePath + "/api/v3/tag":
+          if (!metadataLookup) return res.writeHead(404, headers).end();
+          payload = [{ id: 12, label: "famille" }];
+          break;
+        case basePath + "/api/v3/series/lookup?term=tvdb%3A420":
+        case basePath + "/api/v3/series/lookup?term=imdb%3Att0000420":
+        case basePath + "/api/v3/series/lookup?term=S%C3%A9rie+nouvelle+2025":
+          if (kind !== "sonarr" || !metadataLookup)
+            return res.writeHead(404, headers).end();
+          payload = [
+            {
+              id: 0,
+              tvdbId: 420,
+              title: "Série nouvelle",
+              year: 2025,
+              imdbId: "tt0000420",
+              seriesType: "anime",
+              status: "continuing",
+              seasons: [
+                { seasonNumber: 2 },
+                { seasonNumber: 0 },
+                { seasonNumber: 1 },
+              ],
+              overview: "Synopsis fictif",
+              path: "/not-exposed/fixture",
+              remotePoster: "https://fixture.invalid/poster",
+            },
+          ];
+          break;
+        case basePath + "/api/v3/movie/lookup?term=tmdb%3A420":
+          if (kind !== "radarr" || !metadataLookup)
+            return res.writeHead(404, headers).end();
+          payload = [
+            {
+              id: 0,
+              tmdbId: 420,
+              title: "Film nouveau fictif",
+              year: 2025,
+              imdbId: "tt0000420",
+              overview: "Synopsis fictif",
+              path: "/not-exposed/fixture",
+              remotePoster: "https://fixture.invalid/poster",
+            },
+          ];
           break;
         case basePath + path:
           if (referenceScenario === "registration-refused")
@@ -110,8 +571,49 @@ export async function startArrHttpsDraftFixture(
             }));
           }
           break;
+        case basePath + "/api/v3/series/21":
+        case basePath + "/api/v3/series/22":
+        case basePath + "/api/v3/series/23":
+        case basePath + "/api/v3/series/24": {
+          const seriesId = Number(req.url.split("/").at(-1));
+          if (
+            !episodeMonitoring ||
+            kind !== "sonarr" ||
+            (seriesId !== 21 && !episodeMonitoringBatch)
+          )
+            return res.writeHead(404, headers).end();
+          payload = {
+            ...rows[0],
+            id: seriesId,
+            tvdbId: seriesId + 380,
+            qualityProfileId: 11,
+            path:
+              seriesId === 21
+                ? "/fixture/private-series"
+                : "/fixture/private-series-" + seriesId,
+            seasonFolder: true,
+            seriesType: "standard",
+            monitorNewItems: "none",
+            seasons: [
+              { seasonNumber: 0, monitored: false },
+              { seasonNumber: 1, monitored: true },
+            ],
+            tags: [12],
+          };
+          break;
+        }
+        case basePath + "/api/v3/episode?seriesId=22":
+        case basePath + "/api/v3/episode?seriesId=23":
+        case basePath + "/api/v3/episode?seriesId=24":
         case basePath + "/api/v3/episode?seriesId=21":
           if (kind !== "sonarr") return res.writeHead(404, headers).end();
+          if (episodeMonitoring) {
+            const seriesId = Number(req.url.split("=").at(-1));
+            if (seriesId !== 21 && !episodeMonitoringBatch)
+              return res.writeHead(404, headers).end();
+            payload = monitoringRows.filter((e) => e.seriesId === seriesId);
+            break;
+          }
           payload = [
             {
               id: 33,
@@ -198,6 +700,31 @@ export async function startArrHttpsDraftFixture(
           break;
         case basePath + "/api/v3/moviefile/71":
         case basePath + "/api/v3/episodefile/71":
+          if (
+            movieMonitoringCutoff &&
+            kind === "radarr" &&
+            req.url.endsWith("/moviefile/71") &&
+            cutoffQualityId !== null
+          ) {
+            payload = {
+              id: 71,
+              movieId: 21,
+              size: 80,
+              quality: {
+                quality: {
+                  id: cutoffQualityId,
+                  name: "Fixture quality",
+                  resolution: 1080,
+                },
+              },
+              customFormatScore: 0,
+              customFormats: [],
+              languages: [],
+              mediaInfo: null,
+              path: "/fixture/private-file-name",
+            };
+            break;
+          }
           if (
             !releaseSearch ||
             !currentFileDeclared ||
@@ -327,6 +854,38 @@ export async function startArrHttpsDraftFixture(
           break;
         }
         case basePath + "/api/v3/qualityprofile":
+          if (movieMonitoringCutoff && kind === "radarr") {
+            const leaf = (id) => ({
+              id: 0,
+              name: null,
+              quality: { id, name: "Fixture " + id },
+              allowed: true,
+              items: [],
+            });
+            payload = [
+              {
+                id: 11,
+                name: "Fixture cutoff",
+                cutoff: 1001,
+                upgradeAllowed: false,
+                items: [
+                  leaf(19),
+                  {
+                    id: 1001,
+                    name: "Fixture group",
+                    allowed: true,
+                    quality: null,
+                    items: [leaf(3), leaf(7)],
+                  },
+                ],
+                minFormatScore: 0,
+                cutoffFormatScore: cutoffProfileChanged ? 600 : 500,
+                minUpgradeFormatScore: 1,
+                formatItems: [],
+              },
+            ];
+            break;
+          }
           if (referenceScenario === "profiles-refused")
             return res.writeHead(403, headers).end();
           payload = [
@@ -511,6 +1070,29 @@ export async function startArrHttpsDraftFixture(
       currentFileDeclared = value;
     },
     countReads: () => ({ keyReads, received }),
+    countMoviePosts: () => moviePosts,
+    countSeriesPosts: () => seriesPosts,
+    setMovieMonitoringCutoffQuality(quality) {
+      if (
+        !movieMonitoringCutoff ||
+        kind !== "radarr" ||
+        ![null, 19, 3, 111].includes(quality)
+      )
+        throw Error("Invalid cutoff fixture state");
+      cutoffQualityId = quality;
+      monitoredMovies[0].hasFile = quality !== null;
+      monitoredMovies[0].movieFileId = quality === null ? 0 : 71;
+    },
+    changeMovieMonitoringCutoffProfile() {
+      if (!movieMonitoringCutoff || kind !== "radarr")
+        throw Error("No cutoff fixture");
+      cutoffProfileChanged = true;
+    },
+    countMovieMonitoringPuts: () => movieMonitoringPuts,
+    countMovieMonitoringGets: () => movieMonitoringGets,
+    movieMonitoringSnapshot: () => monitoredMovies.map((r) => ({ ...r })),
+    countEpisodeMonitoringPuts: () => monitoringPuts,
+    episodeMonitoringSnapshot: () => monitoringRows.map((r) => ({ ...r })),
     close: () =>
       new Promise((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),

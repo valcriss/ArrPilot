@@ -1,3 +1,7 @@
+import {
+  createReleaseEvidenceFingerprints,
+  type ReleaseEvidenceFingerprints,
+} from "../application/private-release-evidence-fingerprint.js";
 import { Buffer } from "node:buffer";
 import { createSecretKey, type KeyObject } from "node:crypto";
 import { constants } from "node:fs";
@@ -123,7 +127,11 @@ export async function loadExternalSecretEnvelope(
   env: Readonly<Record<string, string | undefined>>,
   activeKeyId: string,
   { privateFile = false }: Readonly<{ privateFile?: boolean }> = {},
-): Promise<ReturnType<typeof createSecretEnvelope>> {
+): Promise<
+  ReturnType<typeof createSecretEnvelope> & {
+    releaseEvidenceFingerprints: ReleaseEvidenceFingerprints;
+  }
+> {
   const value = env[valueName] || undefined;
   const path = env[fileName] || undefined;
   if (value !== undefined && path !== undefined) {
@@ -154,7 +162,18 @@ export async function loadExternalSecretEnvelope(
   }
 
   try {
-    return createSecretEnvelope(activeKeyId, new Map([[activeKeyId, key]]));
+    const vault = {
+      ...createSecretEnvelope(activeKeyId, new Map([[activeKeyId, key]])),
+    };
+    Object.defineProperty(vault, "releaseEvidenceFingerprints", {
+      value: createReleaseEvidenceFingerprints(key),
+      enumerable: false,
+      writable: false,
+      configurable: false,
+    });
+    return Object.freeze(vault) as ReturnType<typeof createSecretEnvelope> & {
+      releaseEvidenceFingerprints: ReleaseEvidenceFingerprints;
+    };
   } finally {
     key.fill(0);
   }
