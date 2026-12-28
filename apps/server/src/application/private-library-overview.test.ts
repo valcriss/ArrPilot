@@ -1,3 +1,4 @@
+import { createPrivateMediaVersions } from "./private-library-versions.js";
 import { expect, vi, test } from "vitest";
 import {
   createPrivateLibraryOverview,
@@ -215,4 +216,104 @@ test("bounded group admission and final revision revalidation; never return stal
         new Set(++restrictionReads === 1 ? [one, two] : [one]),
     }),
   ).toBeNull();
+});
+
+test("version comparison uses the same full-group authorization and final revision gate; no foreign paths or inferred bytes", async () => {
+  const revisions = new Map([
+    [one, "a"],
+    [two, "b"],
+  ]);
+  mocks.withActive.mockReset().mockImplementation(async (_a, id, _p, fn) => {
+    const revision = revisions.get(id);
+    if (!revision) return { state: "draft-changed" };
+    const value = await fn(
+      {},
+      { kind: id === one ? "Radarr" : "Sonarr" },
+      { canContinue: async () => true },
+      revision,
+    );
+    return value === null
+      ? { state: "unavailable" }
+      : { state: "available", value };
+  });
+  mocks.status.mockReset().mockResolvedValue({ state: "reachable" });
+  mocks.stream.mockReset().mockResolvedValue({
+    state: "movies-streamed",
+    movies: [
+      {
+        id: 7,
+        title: "Exact film",
+        year: 2026,
+        canonicalId: 42,
+        monitored: true,
+        hasFile: true,
+        reportedResolution: 2160,
+        reportedFileBytes: 123,
+        nativeAddedAt: now,
+        path: "/secret",
+      },
+    ],
+  });
+  mocks.catalogue.mockReset().mockResolvedValue({
+    kind: "sonarr",
+    library: {
+      series: [
+        {
+          id: 7,
+          title: "Different namespace",
+          year: 2026,
+          canonicalId: 42,
+          monitored: false,
+          reportedEpisodeFiles: 0,
+          reportedSeriesBytes: 0,
+          path: "/secret",
+        },
+      ],
+    },
+  });
+  const p = {
+    signal: new AbortController().signal,
+    stillSignedIn: async () => true,
+    readRestriction: async () => new Set([one, two]),
+  };
+  const read = createPrivateMediaVersions(
+    {} as Parameters<typeof createPrivateMediaVersions>[0],
+  );
+  const input = { sources: [one, two], kind: "film", canonicalId: 42 };
+  const film = await read("actor", input, p);
+  expect(film).toMatchObject({
+    total: 1,
+    sources: [
+      { state: "observed", matchingCopies: 1 },
+      { state: "not-applicable" },
+    ],
+    rows: [{ source: one, nativeId: 7, resolution: 2160, declaredBytes: 123 }],
+  });
+  expect(JSON.stringify(film)).not.toContain("/secret");
+  const series = await read("actor", { ...input, kind: "series" }, p);
+  expect(series).toMatchObject({
+    total: 1,
+    rows: [
+      {
+        source: two,
+        nativeId: 7,
+        declaredBytes: 0,
+        declaredEpisodeFiles: 0,
+        resolution: null,
+      },
+    ],
+  });
+  const before = mocks.withActive.mock.calls.length;
+  expect(
+    await read("actor", input, {
+      ...p,
+      readRestriction: async () => new Set([one]),
+    }),
+  ).toBeNull();
+  expect(mocks.withActive).toHaveBeenCalledTimes(before);
+  mocks.catalogue.mockImplementationOnce(async () => {
+    revisions.set(one, "changed");
+    return { kind: "sonarr", library: { series: [] } };
+  });
+  expect(await read("actor", input, p)).toBeNull();
 });

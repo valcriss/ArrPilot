@@ -1,4 +1,8 @@
 import {
+  createPrivateMediaVersions,
+  privateMediaVersionsInput,
+} from "./private-library-versions.js";
+import {
   createPrivateRecentlyAdded,
   privateRecentlyAddedInput,
 } from "./private-library-recent.js";
@@ -516,6 +520,13 @@ export const activeArrInput = z.discriminatedUnion("action", [
     days: privateDiagnosticReportInput.shape.days,
   }),
   z.strictObject({
+    action: z.literal("library-media-versions"),
+    sources: privateMediaVersionsInput.shape.sources,
+    kind: privateMediaVersionsInput.shape.kind,
+    canonicalId: privateMediaVersionsInput.shape.canonicalId,
+    page: privateMediaVersionsInput.shape.page,
+  }),
+  z.strictObject({
     action: z.literal("library-overview"),
     sources: privateLibraryOverviewInput.shape.sources,
     page: privateLibraryOverviewInput.shape.page,
@@ -1022,6 +1033,10 @@ export function createActiveArrConnections(
   };
   const dashboard = createPrivateDashboardLayout(store);
   const recentlyAdded = createPrivateRecentlyAdded({
+    ...options,
+    store: activeArrBindingStore(options),
+  });
+  const mediaVersions = createPrivateMediaVersions({
     ...options,
     store: activeArrBindingStore(options),
   });
@@ -1644,6 +1659,21 @@ export function createActiveArrConnections(
       );
       return result
         ? { state: "library-recently-added" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "library-media-versions") {
+      const result = await mediaVersions(
+        actor,
+        {
+          sources: input.sources,
+          kind: input.kind,
+          canonicalId: input.canonicalId,
+          page: input.page,
+        },
+        permission,
+      );
+      return result
+        ? { state: "library-media-versions" as const, result }
         : { state: "denied" as const };
     }
     if (input.action === "library-overview") {

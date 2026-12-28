@@ -1,4 +1,8 @@
 import {
+  createPrivateMediaVersions,
+  privateMediaVersionsInput,
+} from "./private-library-versions.js";
+import {
   createPrivateRecentlyAdded,
   privateRecentlyAddedInput,
 } from "./private-library-recent.js";
@@ -530,40 +534,73 @@ export function createLocalMcpRecentlyAdded(
     );
   };
 }
-export function createLocalMcpLibraryOverview(
-  options: Parameters<typeof createPrivateLibraryOverview>[0],
+export function createLocalMcpMediaVersions(
+  options: Parameters<typeof createPrivateMediaVersions>[0],
   oauth: FixtureReadOptions["oauth"],
 ) {
-  const bind = createLocalMcpOAuthReadBinding(oauth),
-    read = createPrivateLibraryOverview(options);
-  return async (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
-    const q = privateLibraryOverviewInput.safeParse(input);
-    if (!q.success || signal.aborted || !auth.scopes.includes("library:read"))
-      return null;
+  const authorize = withPrivateGroupConsent(oauth),
+    read = createPrivateMediaVersions(options);
+  return (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+    const q = privateMediaVersionsInput.safeParse(input);
+    if (!q.success) return Promise.resolve(null);
+    return authorize(auth, q.data.sources, signal, (actor, p) =>
+      read(actor, q.data, p),
+    );
+  };
+}
+function withPrivateGroupConsent(oauth: FixtureReadOptions["oauth"]) {
+  const bind = createLocalMcpOAuthReadBinding(oauth);
+  return async <T>(
+    auth: AuthInfo,
+    sources: string[],
+    signal: AbortSignal,
+    read: (
+      actor: string,
+      p: {
+        signal: AbortSignal;
+        stillSignedIn: () => Promise<boolean>;
+        readRestriction: () => Promise<ReadonlySet<string> | null>;
+      },
+    ) => Promise<T | null>,
+  ) => {
+    if (signal.aborted || !auth.scopes.includes("library:read")) return null;
     try {
       const current = bind(auth);
       if (!current) return null;
       const restricted = () => current.readRestriction();
-      const stillSignedIn = async () =>
+      const fresh = async () =>
         !signal.aborted &&
-        q.data.sources.every((s) => allowed?.has(s) === true) &&
+        sources.every((s) => allowed?.has(s) === true) &&
         !signal.aborted;
-      // Re-read consent on every admission check, not just before the group.
       let allowed = await restricted();
-      const fresh = async () => {
+      const recheck = async () => {
         allowed = await restricted();
-        return stillSignedIn();
+        return fresh();
       };
-      if (!(await fresh())) return null;
-      const result = await read(current.accountId, q.data, {
+      if (!(await recheck())) return null;
+      const result = await read(current.accountId, {
         signal,
-        stillSignedIn: fresh,
+        stillSignedIn: recheck,
         readRestriction: restricted,
       });
-      return (await fresh()) ? result : null;
+      return (await recheck()) ? result : null;
     } catch {
       return null;
     }
+  };
+}
+export function createLocalMcpLibraryOverview(
+  options: Parameters<typeof createPrivateLibraryOverview>[0],
+  oauth: FixtureReadOptions["oauth"],
+) {
+  const authorize = withPrivateGroupConsent(oauth),
+    read = createPrivateLibraryOverview(options);
+  return (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+    const q = privateLibraryOverviewInput.safeParse(input);
+    if (!q.success) return Promise.resolve(null);
+    return authorize(auth, q.data.sources, signal, (actor, p) =>
+      read(actor, q.data, p),
+    );
   };
 }
 type Store = Pick<
