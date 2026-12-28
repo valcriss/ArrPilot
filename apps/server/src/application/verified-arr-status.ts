@@ -796,6 +796,9 @@ export function createVerifiedRelatedHistoryReader(options: Options) {
     permit: ReadAdmission,
     page: number,
     anchor: PrivateTransferHistoryAnchor,
+    observeQueue?: (
+      value: Extract<z.infer<typeof privateQueueOutput>, { state: "observed" }>,
+    ) => void,
   ) => {
     const selection = privateTransferHistoryAnchor.safeParse(anchor);
     const unavailable = { state: "unavailable" } as const;
@@ -811,16 +814,30 @@ export function createVerifiedRelatedHistoryReader(options: Options) {
     const selected = selection.data;
     const observed =
       "queueId" in selected
-        ? await createVerifiedPrivateQueueReader(options)(
-            input,
-            permit,
-            selected.page,
-            undefined,
-            selected.filters,
-            (raw) => {
-              identity = resolveQueueTransferAnchor(input.kind, selected, raw);
-            },
-          )
+        ? await (async () => {
+            const result = await createVerifiedPrivateQueueReader(options)(
+              input,
+              permit,
+              selected.page,
+              undefined,
+              selected.filters,
+              (raw) => {
+                identity = resolveQueueTransferAnchor(
+                  input.kind,
+                  selected,
+                  raw,
+                );
+              },
+            );
+            if (
+              observeQueue !== undefined &&
+              result.state === "observed" &&
+              !permit.signal.aborted &&
+              (await permit.canContinue())
+            )
+              observeQueue?.(result);
+            return result;
+          })()
         : await createVerifiedPrivateHistoryReader(options)(
             input,
             permit,

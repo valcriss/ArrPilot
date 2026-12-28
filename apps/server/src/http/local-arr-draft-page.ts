@@ -4699,7 +4699,7 @@ function makePrivateQueuePairPanel(items, group) {
   return {section,clear};
 }
 
-function makePrivateQueuePanel(row, item, group, showHistory, fetchRead=fetch) {
+function makePrivateQueuePanel(row, item, group, showHistory, fetchRead=fetch, enableDiagnosis=false) {
   const panel = document.createElement("details");
   const french = fixtureLocale() === "fr";
   const label = (fr, en) => french ? fr : en;
@@ -4729,7 +4729,10 @@ function makePrivateQueuePanel(row, item, group, showHistory, fetchRead=fetch) {
   const next = document.createElement("button");
   next.type = "button";
   next.textContent = label("Page suivante", "Next page");
-  let active, expiration, page = 1, nextPage = null, baseline;
+  let active, expiration, page = 1, nextPage = null, baseline, activeDiagnosis;
+  const diagnosisStatus=document.createElement("p"), diagnosisList=document.createElement("ul");
+  diagnosisStatus.setAttribute("role","status");diagnosisList.setAttribute("aria-label",label("Constats du transfert","Transfer findings"));
+  function clearDiagnosis(){activeDiagnosis?.abort();activeDiagnosis=undefined;diagnosisStatus.textContent="";diagnosisList.replaceChildren();}
   function showBaseline(){
     const blocked=group?.blocked()??false;
     baselineStatus.textContent=baseline?label("Référence conservée pour cette page : ","Baseline retained for this page: ")+baseline.observedAt+label(" · comparaison manuelle"," · manual comparison"):"";
@@ -4737,7 +4740,7 @@ function makePrivateQueuePanel(row, item, group, showHistory, fetchRead=fetch) {
   }
   function reset(clearBaseline = true) {
     active?.abort();
-    active = undefined;
+    active = undefined;clearDiagnosis();
     clearTimeout(expiration);
     list.replaceChildren();
     status.textContent = pageSummary.textContent = comparisonStatus.textContent = "";
@@ -4782,6 +4785,30 @@ function makePrivateQueuePanel(row, item, group, showHistory, fetchRead=fetch) {
       if(entry.estimatedRemainingSeconds!==null)line.append(" · ",label("Restant estimé au même débit : ","Estimated remaining at the same rate: ")+entry.estimatedRemainingSeconds+" s");
     }else line.textContent=captions[entry.state];
     li.append(line);
+  }
+  async function diagnose(anchor,button){
+    if(!csrf||!row.isConnected||!panel.open||group?.blocked()||active)return;
+    clearDiagnosis();const controller=new AbortController();activeDiagnosis=controller;button.disabled=true;
+    const current=()=>activeDiagnosis===controller&&!controller.signal.aborted&&row.isConnected&&button.isConnected&&panel.open&&!group?.blocked();
+    diagnosisStatus.textContent=label("Diagnostic du transfert en cours…","Diagnosing transfer…");
+    const states=privateQueueStateLabels(label),events=privateHistoryEventLabels(label),recommendations={"none":"","check-arr-queue":label("Vérifier la file dans Arr","Review the queue in Arr"),"check-arr-history":label("Consulter l’historique dans Arr","Review history in Arr"),"check-arr-client":label("Vérifier le client signalé par Arr","Review the client reported by Arr"),"wait-for-observation":label("Attendre une observation","Wait for an observation")};
+    const captions={"queue-native-attention":label("Alerte native signalée","Native attention reported"),"queue-message-reported":label("Message natif signalé (détail non exposé)","Native message reported (detail not exposed)"),"queue-progress-unknown":label("Progression inconnue","Progress unknown"),"history-unavailable":label("Historique lié indisponible","Linked history unavailable"),"history-empty":label("Aucun événement lié signalé","No linked event reported"),"history-page-limited":label("Historique : première page limitée","History: bounded first page")};
+    try {
+      const response=await fetchRead("/local/private-download-diagnostics",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({source:item.id,anchor})});
+      if(!current())return;if(response.status===401||response.status===403){group?.sessionUnavailable();clearDiagnosis();diagnosisStatus.textContent=label("Accès à vérifier de nouveau.","Check access again.");return;}if(!response.ok)throw Error("unavailable");const d=await response.json();if(!current())return;
+      if(d.source!==item.id||d.kind!==item.kind||d.anchor?.page!==anchor.page||d.anchor?.queueId!==anchor.queueId||d.anchor?.filters?.nativeStatus!==anchor.filters?.nativeStatus||d.anchor?.filters?.protocol!==anchor.filters?.protocol||d.basis!=="fresh-queue-anchor-and-exact-native-history-page"||!["observed","partial"].includes(d.evidenceState)||!["linked-page","unavailable"].includes(d.history)||!Array.isArray(d.findings)||!d.findings.length||d.findings.length>16||!Number.isFinite(Date.parse(d.observedAt)))throw Error("unavailable");
+      for(const f of d.findings){
+        if(!["information","warning","error"].includes(f.severity)||!["reported","derived","unknown"].includes(f.certainty)||!Object.hasOwn(recommendations,f.recommendation))throw Error("unavailable");
+        let caption;
+        if(f.code==="queue-state"&&Object.hasOwn(states,f.queueState))caption=label("État signalé : ","Reported state: ")+states[f.queueState];
+        else if(f.code==="history-event-reported"&&Object.hasOwn(events,f.event)&&Number.isSafeInteger(f.count)&&f.count>=1&&f.count<=25)caption=events[f.event]+" : "+f.count;
+        else if(Object.hasOwn(captions,f.code))caption=captions[f.code];
+        else throw Error("unavailable");
+        const line=document.createElement("li");line.textContent=caption+" · "+({information:label("Information","Information"),warning:label("Avertissement","Warning"),error:label("Erreur","Error")})[f.severity]+" · "+({reported:label("Fait déclaré","Reported fact"),derived:label("Dérivé","Derived"),unknown:label("Inconnu","Unknown")})[f.certainty]+(recommendations[f.recommendation]?" · "+recommendations[f.recommendation]:"");diagnosisList.append(line);
+      }
+      diagnosisStatus.textContent=label("Transfert n°","Transfer #")+anchor.queueId+" · "+new Date(d.observedAt).toISOString()+" · "+(d.evidenceState==="partial"?label("Preuves partielles","Partial evidence"):label("Observations disponibles","Observations available"))+" · "+label("Ni état final, durée, causalité ni fichier prouvés.","No proven final state, duration, cause or file.");
+    } catch {if(current()){diagnosisList.replaceChildren();diagnosisStatus.textContent=label("Diagnostic du transfert indisponible.","Transfer diagnosis unavailable.");}}
+    finally{if(activeDiagnosis===controller)activeDiagnosis=undefined;if(button.isConnected)button.disabled=false;}
   }
   async function load(requestedPage, mode="normal") {
     if (!csrf || !row.isConnected || group?.blocked() || !panel.open) return;
@@ -4858,6 +4885,10 @@ function makePrivateQueuePanel(row, item, group, showHistory, fetchRead=fetch) {
           detail.addEventListener("click",()=>showHistory({page:requestedPage,queueId:entry.queueId,...(requestedFilters?{filters:requestedFilters}:{})}));
           li.append(" ",detail);
         }
+        if(enableDiagnosis&&Number.isSafeInteger(entry.queueId)&&entry.queueId>0&&entry.queueId<=2147483647){
+          const button=document.createElement("button");button.type="button";button.textContent=label("Diagnostiquer ce transfert","Diagnose this transfer");
+          button.addEventListener("click",()=>void diagnose({page:requestedPage,queueId:entry.queueId,...(requestedFilters?{filters:requestedFilters}:{})},button));li.append(" ",button);
+        }
         list.append(li);
       }
       previous.disabled = page <= 1;
@@ -4873,7 +4904,7 @@ function makePrivateQueuePanel(row, item, group, showHistory, fetchRead=fetch) {
   previous.addEventListener("click", () => { if (page > 1) void load(page - 1); });
   next.addEventListener("click", () => { if (nextPage !== null) void load(nextPage); });
   panel.addEventListener("toggle", () => { if (!panel.open) reset(); });
-  panel.append(summary, hint, ...filters.nodes, " ", search," ",capture," ",compare," ",forget,baselineStatus,comparisonStatus,status, pageSummary, list, previous, " ", next);
+  panel.append(summary, hint, ...filters.nodes, " ", search," ",capture," ",compare," ",forget,baselineStatus,comparisonStatus,status, pageSummary, list, previous, " ", next,diagnosisStatus,diagnosisList);
   reset();
   return { panel, reset };
 }
@@ -7349,7 +7380,7 @@ function makeActiveEpisodeModePanel(row,item,group){
 function activeReviewFetch(item, onDenied) {
   const routes=new Map([
     ["${privateWebWantedPath}","wanted"],["${privateWebQualityProfilesPath}","quality"],["/local/private-monitoring-summary","monitoring-summary"],
-    ["${privateWebQueuePath}","queue"],["${privateWebHistoryPath}","history"],
+    ["${privateWebQueuePath}","queue"],["${privateWebHistoryPath}","history"],["/local/private-download-diagnostics","download-diagnostics"],
     ["${privateWebMediaEvidencePath}","media-evidence"],["/local/private-media-diagnostics","media-diagnostics"],["${privateWebReleaseSearchPath}","releases"],
     ["${privateWebRadarrPagePath}","radarr-page"],["/local/private-radarr-collections","radarr-collections"],["${privateWebRadarrLookupPath}","radarr-lookup"],["${privateWebSonarrLookupPath}","sonarr-lookup"],["/local/private-sonarr-series-preparation","sonarr-prepare-addition"],["${privateWebRadarrPreparePath}","radarr-prepare-addition"],
   ]);
@@ -7576,7 +7607,7 @@ function attachActiveReviewPanels(row,item) {
   const quality=makePrivateQualityProfilesPanel(row,item,group,fetchRead);
   const wanted=makePrivateWantedPanel(row,item,group,quality.showProfile,quality.showTarget,fetchRead,preference.showTarget);
   const history=makePrivateHistoryPanel(row,item,group,fetchRead);
-  const queue=makePrivateQueuePanel(row,item,group,history.showFromQueue,fetchRead);
+  const queue=makePrivateQueuePanel(row,item,group,history.showFromQueue,fetchRead,true);
   const evidence=makePrivateMediaEvidencePanel(row,item,group,fetchRead,true);
   const release=makePrivateReleaseSearchPanel(row,item,group,fetchRead,true);
   const automation=makeActiveMonitoringRulePanel(row,item,group);

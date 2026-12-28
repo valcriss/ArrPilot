@@ -2155,6 +2155,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         "diagnose_media",
         "diagnose_quality",
         "diagnose_instances",
+        "diagnose_download",
       ]) {
         const tool = activeTools.tools.find((t) => t.name === name);
         assert.equal(tool?.annotations?.readOnlyHint, true);
@@ -2612,6 +2613,61 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         });
         assert.equal(history.state, "observed");
         assert.equal(history.relatedHistory.anchor.queueId, 600);
+        const downloadQuery = {
+          source: id,
+          anchor: {
+            page: 1,
+            queueId: 600,
+            filters: { nativeStatus: "downloading", protocol: "torrent" },
+          },
+        };
+        const beforeDownloadDiagnosis = source.hits.length,
+          searchesBeforeDownloadDiagnosis = feeds[kind].stats().searches;
+        const webDownloadDiagnosis = await activeReview(
+          id,
+          "download-diagnostics",
+          downloadQuery,
+        );
+        assert.equal(webDownloadDiagnosis.anchor.queueId, 600);
+        assert.equal(webDownloadDiagnosis.history, "linked-page");
+        assert.ok(
+          webDownloadDiagnosis.findings.some(
+            (f) => f.code === "queue-state" && f.queueState === "downloading",
+          ),
+        );
+        assert.ok(
+          webDownloadDiagnosis.findings.some(
+            (f) => f.code === "history-event-reported",
+          ),
+        );
+        const webDiagnosisReads = source.hits.slice(beforeDownloadDiagnosis);
+        assert.equal(webDiagnosisReads.length, 3);
+        assert.ok(webDiagnosisReads[0].includes("/system/status"));
+        assert.ok(webDiagnosisReads[1].includes("/queue?"));
+        assert.ok(webDiagnosisReads[2].includes("/history?"));
+        const beforeMcpDownloadDiagnosis = source.hits.length;
+        const mcpDownloadDiagnosis = await activeClient.callTool({
+          name: "diagnose_download",
+          arguments: downloadQuery,
+        });
+        assert.notEqual(mcpDownloadDiagnosis.isError, true);
+        assert.equal(
+          mcpDownloadDiagnosis.structuredContent.history,
+          "linked-page",
+        );
+        assert.deepEqual(
+          source.hits.slice(beforeMcpDownloadDiagnosis),
+          webDiagnosisReads,
+        );
+        assert.doesNotMatch(
+          JSON.stringify(mcpDownloadDiagnosis.structuredContent),
+          /synthetic-fixture-transfer|fixture\/private|downloadId/u,
+        );
+        assert.equal(
+          feeds[kind].stats().searches,
+          searchesBeforeDownloadDiagnosis,
+        );
+
         const evidence = await activeReview(id, "media-evidence", {
           source: id,
           kind,

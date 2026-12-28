@@ -1,4 +1,9 @@
 import {
+  privateDownloadDiagnosticsInput,
+  privateDownloadDiagnosticsOutput,
+  matchesPrivateDownloadDiagnostics,
+} from "../application/private-download-diagnostics.js";
+import {
   privateSourceDiagnosticsGroupInput,
   privateSourceDiagnosticsGroupOutput,
   matchesSourceDiagnosticsGroup,
@@ -464,6 +469,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readDestination?: ReadDestination;
   readQueue?: ReadQueue;
   readHistory?: ReadHistory;
+  readDownloadDiagnostics?: PrivateCatalogue["readDownloadDiagnostics"];
   readWanted?: ReadWanted;
   executeTargetedSearch?: ExecuteTargetedSearch;
   executeTargetedBatch?: PrivateCatalogue["executeTargetedBatch"];
@@ -2409,6 +2415,52 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return {
               content: [{ type: "text", text: JSON.stringify(output.data) }],
               structuredContent: output.data,
+            };
+          },
+        );
+      const diagnoseDownload = options.readDownloadDiagnostics;
+      if (diagnoseDownload)
+        server.registerTool(
+          "diagnose_download",
+          {
+            description:
+              "Read-only diagnosis of one exact queue entry on an approved active source. Supply its original page, queue ID and optional native filters. Re-reads the queue anchor and first native history page linked by exact same source transfer and film/episode identity, if established. Native states and events are reports, not a final outcome, causal proof, file check or duration. No raw transfer ID, client request, release search or write.",
+            inputSchema: privateDownloadDiagnosticsInput,
+            outputSchema: privateDownloadDiagnosticsOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result = null;
+            try {
+              if (authInfo && !signal.aborted) {
+                const parsed = privateDownloadDiagnosticsOutput.safeParse(
+                  await diagnoseDownload(authInfo, input, signal),
+                );
+                if (
+                  parsed.success &&
+                  matchesPrivateDownloadDiagnostics(parsed.data, input)
+                )
+                  result = parsed.data;
+              }
+            } catch {
+              /* do not expose upstream errors */
+            }
+            if (!result || signal.aborted)
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Transfer not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(result) }],
+              structuredContent: result,
             };
           },
         );

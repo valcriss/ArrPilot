@@ -1,4 +1,9 @@
 import {
+  privateDownloadDiagnosticsInput,
+  privateDownloadDiagnosticsOutput,
+  matchesPrivateDownloadDiagnostics,
+} from "./private-download-diagnostics.js";
+import {
   createPrivateSourceDiagnosticsGroup,
   privateSourceDiagnosticsGroupInput,
 } from "./private-source-diagnostics-group.js";
@@ -622,6 +627,12 @@ export const activeArrReviewInput = z
     z.strictObject({
       action: z.literal("review"),
       draftId,
+      review: z.literal("download-diagnostics"),
+      query: privateDownloadDiagnosticsInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
       review: z.literal("media-evidence"),
       query: privateMediaEvidenceInput,
     }),
@@ -1074,6 +1085,21 @@ export function createActiveArrConnections(
             input.query.filters,
             input.query.relatedTo,
           )
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "download-diagnostics": {
+        const out = privateDownloadDiagnosticsOutput.safeParse(
+          await activeReader.inspectDownloadDiagnostics(
+            actor,
+            input.query,
+            scoped,
+          ),
+        );
+        return out.success &&
+          matchesPrivateDownloadDiagnostics(out.data, input.query) &&
+          (await scoped.stillSignedIn()) &&
+          !scoped.signal.aborted
           ? { state: "review" as const, result: out.data }
           : denied;
       }

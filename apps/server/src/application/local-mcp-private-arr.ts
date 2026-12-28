@@ -1,4 +1,9 @@
 import {
+  privateDownloadDiagnosticsInput,
+  privateDownloadDiagnosticsOutput,
+  matchesPrivateDownloadDiagnostics,
+} from "./private-download-diagnostics.js";
+import {
   createPrivateSourceDiagnosticsGroup,
   privateSourceDiagnosticsGroupInput,
 } from "./private-source-diagnostics-group.js";
@@ -1601,6 +1606,39 @@ export function createLocalMcpApprovedCataloguePage(
     );
   }
 
+  async function readDownloadDiagnostics(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateDownloadDiagnosticsInput.safeParse(input);
+    if (!query.success) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          const output = privateDownloadDiagnosticsOutput.safeParse(
+            await inspect.inspectDownloadDiagnostics(
+              actor,
+              query.data,
+              permission,
+            ),
+          );
+          return output.success &&
+            matchesPrivateDownloadDiagnostics(output.data, query.data)
+            ? output.data
+            : null;
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
+
   async function readQueue(
     auth: AuthInfo,
     input: unknown,
@@ -2841,6 +2879,7 @@ export function createLocalMcpApprovedCataloguePage(
     readDestination,
     readQueue,
     readHistory,
+    readDownloadDiagnostics,
     readWanted,
     executeTargetedSearch,
     executeTargetedBatch,

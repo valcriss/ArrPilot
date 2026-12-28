@@ -896,6 +896,50 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
         { state: "none" },
       );
     },
+    readDownloadDiagnostics: async () => ({
+      source,
+      anchor: { page: 1, queueId: 3 },
+      kind: "radarr",
+      observedAt: new Date(observedAtMs).toISOString(),
+      evidenceState: "partial",
+      progress: null,
+      sizeBytes: null,
+      remainingBytes: null,
+      history: "unavailable",
+      findings: [
+        {
+          code: "queue-state",
+          certainty: "reported",
+          severity: "error",
+          evidence: "queue",
+          observedAt: new Date(observedAtMs).toISOString(),
+          queueState: "import-blocked",
+          recommendation: "check-arr-queue",
+        },
+        {
+          code: "queue-progress-unknown",
+          certainty: "unknown",
+          severity: "information",
+          evidence: "queue",
+          observedAt: new Date(observedAtMs).toISOString(),
+          recommendation: "wait-for-observation",
+        },
+        {
+          code: "history-unavailable",
+          certainty: "unknown",
+          severity: "information",
+          evidence: "history",
+          observedAt: null,
+          recommendation: "wait-for-observation",
+        },
+      ],
+      basis: "fresh-queue-anchor-and-exact-native-history-page",
+      limitations: [
+        "reported-state-not-final-outcome",
+        "no-duration-disk-or-causal-proof",
+        "no-client-query-search-or-write",
+      ],
+    }),
     readSourceIncidents: async () => ({
       source,
       observedAtMs,
@@ -1246,6 +1290,46 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     expect(
       await call("diagnose_instance", { source, action: "search" }),
     ).not.toHaveProperty("result.structuredContent");
+    const transferQuery = { source, anchor: { page: 1, queueId: 3 } };
+    expect(await call("diagnose_download", transferQuery)).toMatchObject({
+      result: {
+        structuredContent: {
+          source,
+          anchor: transferQuery.anchor,
+          history: "unavailable",
+          evidenceState: "partial",
+          findings: expect.arrayContaining([
+            {
+              code: "queue-state",
+              certainty: "reported",
+              severity: "error",
+              evidence: "queue",
+              observedAt: new Date(observedAtMs).toISOString(),
+              queueState: "import-blocked",
+              recommendation: "check-arr-queue",
+            },
+          ]),
+        },
+      },
+    });
+    expect(
+      await call("diagnose_download", {
+        ...transferQuery,
+        anchor: { page: 1, queueId: 4 },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await call("diagnose_download", {
+        ...transferQuery,
+        source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await call("diagnose_download", {
+        ...transferQuery,
+        anchor: { page: 1, queueId: 3, downloadId: "raw" },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
     const otherSource = "arr-85c70004-a050-48dd-a8fa-410f31be87f1";
     expect(
       await call("diagnose_instances", { sources: [source, otherSource] }),
@@ -1318,6 +1402,9 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     expect(await call("get_scheduler_status")).toEqual({ status: 401 });
     expect(await call("get_download_observations")).toEqual({ status: 401 });
     expect(await call("diagnose_instance")).toEqual({ status: 401 });
+    expect(await call("diagnose_download", transferQuery)).toEqual({
+      status: 401,
+    });
     expect(
       await call("diagnose_instances", { sources: [source, otherSource] }),
     ).toEqual({ status: 401 });
