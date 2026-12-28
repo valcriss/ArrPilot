@@ -8073,6 +8073,19 @@ async function renderActiveSources() {
         for(const [s,name] of [[d.queue,healthLabel("File","Queue")],[d.history,healthLabel("Historique","History")]])line(name+" : "+s.complete+" "+healthLabel("complets","complete")+" · "+s.partial+" "+healthLabel("partiels","partial")+" · "+s.unavailable+" "+healthLabel("indisponibles","unavailable"));
         line(healthLabel("Épisodes d’alertes conservés : ","Retained alert episodes: ")+i.total+" · "+i.open+" "+healthLabel("ouverts","open")+" · "+i.acknowledgedOpen+" "+healthLabel("ouverts acquittés","open acknowledged"));
         for(const g of i.groups){if(!Object.hasOwn(diagnosticLabels,g.code)||![g.episodes,g.open,g.acknowledgedOpen].every(n)||g.acknowledgedOpen>g.open||g.open>g.episodes)throw Error("unavailable");line(healthLabel(...diagnosticLabels[g.code])+" : "+g.episodes+" "+healthLabel("épisodes","episodes")+" · "+g.open+" "+healthLabel("ouverts","open"));}
+        if(r.scheduled!==undefined){
+          const x=r.scheduled;
+          if(x?.basis!=="captured-utc-slots-no-backfill"||!Array.isArray(x.hour)||x.hour.length>24||!Array.isArray(x.day)||x.day.length>7)throw Error("unavailable");
+          for(const [p,fr,en] of [["hour","Diagnostics rapides planifiés","Scheduled quick diagnostics"],["day","Diagnostics approfondis planifiés","Scheduled deep diagnostics"]]){
+            line(healthLabel(fr,en)+": "+x[p].length+" · "+healthLabel("créneaux réellement capturés (UTC), sans rattrapage","actual captured slots (UTC), no backfill"));
+            if(!x[p].length)line(healthLabel("Aucun rapport planifié capturé","No scheduled report captured"));
+            for(const a of x[p]){
+              if(!a||a.period!==p||!n(a.capturedAtMs)||a.capturedAtMs>r.observedAtMs||!n(a.slotStartMs)||a.slotStartMs>a.capturedAtMs||!n(a.openIncidents)||!["operational","degraded","unavailable","auth-rejected","incompatible","maintenance","unknown"].includes(a.healthState)||!["observed","partial","unavailable","maintenance","unknown"].includes(a.downloadState))throw Error("unavailable");
+              const dl={observed:["Observés","Observed"],partial:["Partiels","Partial"],unavailable:["Indisponibles","Unavailable"],maintenance:["Maintenance","Maintenance"],unknown:["Inconnus","Unknown"]};const hs=a.healthState==="unknown"?"health-unknown":"source-"+a.healthState;const label=new Date(a.capturedAtMs).toISOString()+" · "+healthLabel(...diagnosticLabels[hs])+" · "+healthLabel("Téléchargements","Downloads")+": "+healthLabel(...dl[a.downloadState])+" · "+a.openIncidents+" "+healthLabel("incidents ouverts","open incidents");
+              if(p==="day"){const c=a.coverage;if(!c||!rate(c.healthRatio)||!n(c.downloadSlots)||c.downloadSlots>1440)throw Error("unavailable");line(label+" · "+healthLabel("couverture observée","observed coverage")+" "+pct(c.healthRatio)+" · "+c.downloadSlots+"/1440 "+healthLabel("créneaux","slots"))}else line(label);
+            }
+          }
+        }
         renderDiagnosticFindings(reportFindings,r.current.findings);
         reportStatus.textContent=(r.evidenceState==="partial"?healthLabel("Preuves partielles","Partial evidence"):healthLabel("Observations disponibles","Observations available"))+" · "+new Date(r.observedAtMs).toISOString()+" · "+healthLabel("Même instantané stocké ; aucune garantie de disponibilité continue, aucun total de transferts ni rafraîchissement natif.","Same stored snapshot; no guaranteed continuous availability, transfer totals or native refresh.");
       }catch{if(alive()){reportSummary.replaceChildren();reportFindings.replaceChildren();reportStatus.textContent=healthLabel("Rapport indisponible.","Report unavailable.");}}finally{if(reportRequest===ctl){reportRequest=undefined;reportRead.disabled=false;}}

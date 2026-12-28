@@ -1,3 +1,4 @@
+import { pruneScheduledDiagnostics } from "./arr-scheduled-diagnostic-retention.js";
 import { pruneDownloadIncidents } from "./arr-download-incidents.js";
 import { pruneLocalNotifications } from "./local-notifications.js";
 import { pruneServiceVersions } from "./arr-service-versions.js";
@@ -75,6 +76,7 @@ export function maintainHealthRollupsUnderLease(
     pruneServiceVersions(db, now);
     pruneLocalNotifications(db, now);
     pruneDownloadIncidents(db, now);
+    pruneScheduledDiagnostics(db, now);
     const candidates = db
       .prepare(
         `WITH slots AS (

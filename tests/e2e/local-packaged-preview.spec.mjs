@@ -8789,6 +8789,23 @@ test("deep diagnostic report displays observed coverage and unknowns for the cho
               queue: { complete: 0, partial: 0, unavailable: 0 },
               history: { complete: 0, partial: 0, unavailable: 0 },
             },
+            scheduled: {
+              basis: "captured-utc-slots-no-backfill",
+              hour: [
+                {
+                  period: "hour",
+                  slotStartMs: Math.floor(now / 3600000) * 3600000,
+                  capturedAtMs: now,
+                  healthObservedAtMs: now,
+                  healthState: "unknown",
+                  downloadState: "unknown",
+                  downloadObservedAtMs: null,
+                  openIncidents: 1,
+                  coverage: null,
+                },
+              ],
+              day: [],
+            },
             incidents: {
               total: 1,
               open: 1,
@@ -8826,6 +8843,12 @@ test("deep diagnostic report displays observed coverage and unknowns for the cho
     ).toBeVisible();
     await expect(
       page.getByText(/Aucune observation de santé · Inconnu/u),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/Diagnostics rapides planifiés: 1/u),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/Aucun rapport planifié capturé/u),
     ).toBeVisible();
     expect(calls).toEqual([
       { action: "diagnostic-report", draftId: id, days: 7 },

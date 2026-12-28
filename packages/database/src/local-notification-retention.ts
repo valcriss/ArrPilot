@@ -1,3 +1,7 @@
+import {
+  hasExpiredScheduledDiagnostics,
+  pruneScheduledDiagnostics,
+} from "./arr-scheduled-diagnostic-retention.js";
 import type { DatabaseSync } from "node:sqlite";
 import {
   withArrConnectionRead as read,
@@ -38,6 +42,7 @@ export function maintainNotificationRetentionUnderLease(file: string) {
   const pending = read(
     file,
     (db) =>
+      hasExpiredScheduledDiagnostics(db, now) ||
       predicates.some(([table, predicate]) =>
         db
           .prepare(`SELECT 1 FROM ${table} WHERE ${predicate} LIMIT 1`)
@@ -51,7 +56,7 @@ export function maintainNotificationRetentionUnderLease(file: string) {
   );
   if (!pending) return 0;
   return write(file, (db) => {
-    let removed = 0;
+    let removed = pruneScheduledDiagnostics(db, now);
     for (const [table, predicate] of predicates)
       removed += Number(
         db.prepare(`DELETE FROM ${table} WHERE ${predicate}`).run(cutoff)

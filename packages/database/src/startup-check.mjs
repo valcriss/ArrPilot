@@ -1391,6 +1391,18 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      recordScheduledDiagnostic: (binding, cycleStartedAt) =>
+        scope
+          .run(async () => {
+            const { recordScheduledDiagnosticUnderLease } =
+              await import("./arr-scheduled-diagnostics.js");
+            return recordScheduledDiagnosticUnderLease(
+              lease.database,
+              binding,
+              cycleStartedAt,
+            );
+          })
+          .catch(() => null),
       maintainHealthRollups: () =>
         scope
           .run(async () => {

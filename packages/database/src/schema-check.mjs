@@ -586,6 +586,31 @@ export function assertDatabaseSchema(databasePath) {
       "DATABASE_SCHEMA_LAYOUT",
     );
     requireSchema(
+      table.get("arr_scheduled_diagnostics"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT instance_id,activation_id,period,slot_start_ms,captured_at_ms,payload_json FROM arr_scheduled_diagnostics LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM pragma_table_info('arr_scheduled_diagnostics') WHERE pk>0",
+        )
+        .get()?.n === 4 &&
+        db
+          .prepare(
+            `SELECT count(*) AS n FROM pragma_foreign_key_list('arr_scheduled_diagnostics') WHERE "from"='instance_id' AND "table"='arr_instances' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+          )
+          .get()?.n === 1 &&
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_scheduled_diagnostics_retention_idx' AND type='index'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
       table.get("arr_mcp_daily_statistics"),
       "DATABASE_SCHEMA_LAYOUT",
     );

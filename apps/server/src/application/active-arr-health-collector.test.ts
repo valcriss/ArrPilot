@@ -30,11 +30,13 @@ function fixture(checkUpdates = false) {
   const readBinding = vi.fn(async () => binding);
   const record = vi.fn(async () => "recorded");
   const due = vi.fn(async () => true);
+  const schedule = vi.fn(async () => 2);
   const collector = createActiveArrHealthCollector({
     store: {
       listHealthCollectorSources: async () => [source, "unapproved"],
       readHealthCollectorBinding: readBinding,
       recordHealthObservation: record,
+      recordScheduledDiagnostic: schedule,
       readServiceUpdateDue: due,
       readActiveArrBinding: async () => ({
         id: source,
@@ -70,6 +72,13 @@ function fixture(checkUpdates = false) {
     .mockResolvedValue({ state: "available", candidateVersion: "7.0.4.1" });
   return {
     record,
+    schedule,
+    hint: () =>
+      collector.observePinnedSource(
+        source,
+        "activation",
+        new AbortController().signal,
+      ),
     readBinding,
     due,
     run: () => collector(new AbortController().signal),
@@ -175,4 +184,22 @@ test("observes actual version and checks updates only once due on opted-in teste
     }),
   );
   expect(mocks.updates).toHaveBeenCalledTimes(1);
+});
+
+test("scheduled summaries use only successfully persisted periodic observations, not webhook hints or duplicate rows", async () => {
+  const f = fixture();
+  await f.run();
+  expect(f.schedule).toHaveBeenCalledTimes(1);
+  expect(f.schedule).toHaveBeenCalledWith(
+    expect.objectContaining({ actorId: "admin", activationId: "activation" }),
+    expect.any(Number),
+  );
+  await f.hint();
+  expect(f.schedule).toHaveBeenCalledTimes(1);
+  f.record.mockResolvedValueOnce("duplicate");
+  await f.run();
+  expect(f.schedule).toHaveBeenCalledTimes(1);
+  f.revoke();
+  await f.run();
+  expect(f.schedule).toHaveBeenCalledTimes(1);
 });
