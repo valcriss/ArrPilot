@@ -1,3 +1,4 @@
+import { withPrivateCatalogueMutation } from "./private-catalogue-observation-cache.js";
 import { z } from "zod";
 import { canonicalIp } from "../network/canonical-ip.js";
 import type { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
@@ -182,7 +183,9 @@ export function createVerifiedTargetedSearchTransport({
           apiKey: key.toString("ascii"),
           command: Object.freeze(commandFor(q.data.target)),
         });
-        const response = await connected.dispatch(request, signal);
+        const response = await withPrivateCatalogueMutation(() =>
+          connected.dispatch(request, signal),
+        );
         if (
           !(await permission.canContinue()) ||
           signal.aborted ||

@@ -44,6 +44,7 @@ const maxOrdinaryPage = Math.ceil(maxPrivateCatalogueRows / pageSize);
 export const privateSingleCataloguePageInput = privateCataloguePageInput
   .extend({
     extendedRadarr: z.literal(true).optional(),
+    reuseObservation: z.literal(true).optional(),
     resolution: radarrResolution.optional(),
     includeResolution: z.literal(true).optional(),
     page: z
@@ -55,6 +56,7 @@ export const privateSingleCataloguePageInput = privateCataloguePageInput
   .refine(
     ({
       extendedRadarr,
+      reuseObservation,
       page,
       includeEpisodeRefs,
       resolution,
@@ -62,7 +64,8 @@ export const privateSingleCataloguePageInput = privateCataloguePageInput
     }) =>
       extendedRadarr
         ? !includeEpisodeRefs
-        : page <= maxOrdinaryPage &&
+        : reuseObservation === undefined &&
+          page <= maxOrdinaryPage &&
           resolution === undefined &&
           includeResolution === undefined,
   );
@@ -95,7 +98,7 @@ const pageRow = z.strictObject({
   releaseDates: privateMovieReleaseDates.optional(),
   reportedResolution: z.literal([480, 576, 720, 1080, 2160]).optional(),
 });
-const cataloguePageOutput = (countLimit: number) =>
+const cataloguePageOutput = (countLimit: number, allowObservation = false) =>
   z.discriminatedUnion("state", [
     z.strictObject({
       state: z.literal("unavailable"),
@@ -107,6 +110,14 @@ const cataloguePageOutput = (countLimit: number) =>
       page: z.int().positive(),
       totalMatches: z.int().min(0).max(countLimit),
       nextPage: z.int().positive().nullable(),
+      observation: (allowObservation
+        ? z.strictObject({
+            observedAt: z.iso.datetime(),
+            reuse: z.literal(["fresh", "cached", "coalesced"]),
+            warning: z.literal("not-current-state-proof"),
+          })
+        : z.never()
+      ).optional(),
       rows: z.array(pageRow).max(pageSize),
       fileCounts: z
         .strictObject({
@@ -130,6 +141,7 @@ export const privateCataloguePageOutput = cataloguePageOutput(
 );
 export const privateSingleCataloguePageOutput = cataloguePageOutput(
   maxStreamedRadarrCatalogueRows,
+  true,
 );
 
 type Row = Pick<z.infer<typeof pageRow>, "title" | "year" | "monitored"> & {

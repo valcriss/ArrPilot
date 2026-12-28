@@ -483,6 +483,37 @@ test("the Web resolution filter uses declared Radarr file metadata before paging
   ).toBe(false);
 });
 
+test("only explicit extended Radarr may reuse a previous page observation", () => {
+  expect(
+    privateSingleCataloguePageInput.safeParse({
+      source,
+      reuseObservation: true,
+    }).success,
+  ).toBe(false);
+  expect(
+    privateWebRadarrPageInput.safeParse({ source, reuseObservation: true })
+      .success,
+  ).toBe(false);
+  expect(
+    privateCataloguePageInput.safeParse({ source, reuseObservation: true })
+      .success,
+  ).toBe(false);
+  expect(
+    privateSingleCataloguePageInput.parse({
+      source,
+      extendedRadarr: true,
+      reuseObservation: true,
+    }),
+  ).toMatchObject({ reuseObservation: true });
+  expect(
+    privateSingleCataloguePageInput.safeParse({
+      source,
+      extendedRadarr: true,
+      reuseObservation: false,
+    }).success,
+  ).toBe(false);
+});
+
 test("only extended single-source Radarr reads opt into resolution", () => {
   for (const options of [
     { resolution: 2160 },

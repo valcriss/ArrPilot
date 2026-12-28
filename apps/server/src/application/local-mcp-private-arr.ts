@@ -1,3 +1,8 @@
+import {
+  privateCatalogueObservationAvailable,
+  privateCatalogueObservationEpoch,
+  readPrivateCatalogueObservation,
+} from "./private-catalogue-observation-cache.js";
 import { createPrivateReadAdmission } from "./private-read-admission.js";
 import {
   createPrivateDiagnosticReport,
@@ -737,6 +742,7 @@ export function createLocalMcpApprovedCataloguePage(
   >();
   const activeScopes = createPrivateReadAdmission();
   const clock = () => performance.now();
+  const observationNamespace = randomBytes(32).toString("base64url");
   function scopeFor(auth: AuthInfo) {
     return createHash("sha256")
       .update(
@@ -768,70 +774,112 @@ export function createLocalMcpApprovedCataloguePage(
     });
     return ref;
   }
-  const readPage = (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+  const readPage = async (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => {
     const query = privateSingleCataloguePageInput.safeParse(input);
     if (
       !query.success ||
       (query.data.extendedRadarr && !options.enableBoundedRadarrCatalogue)
     )
-      return Promise.resolve(null);
+      return null;
     const scope =
       options.enableEpisodePages && query.data.includeEpisodeRefs
         ? scopeFor(auth)
         : undefined;
-    return authorize(
+    const generation = privateCatalogueObservationEpoch();
+    const result = await authorize(
       auth,
       query.data.source,
       signal,
       async (actor, permission) => {
-        // A fresh catalogue can materialize up to 10,000 rows. Share the
-        // existing per-actor / global private-read admission with episode and
-        // diagnostic tools. A bounded FIFO waits only within the original
-        // request deadline, and there is no source read before revalidation.
-        if (!(await activeScopes.acquire(actor, permission.signal)))
-          return null;
-        try {
-          if (!(await permission.stillSignedIn())) return null;
-          const { extendedRadarr } = query.data;
-          const read = extendedRadarr ? inspectPaged : inspect;
-          const result = await read(
-            actor,
-            query.data.source,
-            { ...permission, ...(scope ? { selectionScope: scope } : {}) },
-            extendedRadarr ? "Radarr" : undefined,
-          );
-          if (result.state === "available")
-            return projectPrivateCataloguePage(
-              result,
-              {
-                ...query.data,
-                includeReportedResolution: Boolean(
-                  extendedRadarr &&
-                  (query.data.includeResolution ||
-                    query.data.resolution !== undefined),
-                ),
-              },
-              (id) => {
-                const selection = result.episodeSelections?.[id];
-                return scope && selection
-                  ? issue(scope, query.data.source, id, selection)
-                  : undefined;
-              },
+        const observe = async () => {
+          // A fresh catalogue can materialize up to 10,000 rows. Share the
+          // existing per-actor / global private-read admission with episode and
+          // diagnostic tools. A bounded FIFO waits only within the original
+          // request deadline, and there is no source read before revalidation.
+          if (!(await activeScopes.acquire(actor, permission.signal)))
+            return null;
+          try {
+            if (!(await permission.stillSignedIn())) return null;
+            const { extendedRadarr } = query.data;
+            const read = extendedRadarr ? inspectPaged : inspect;
+            const result = await read(
+              actor,
+              query.data.source,
+              { ...permission, ...(scope ? { selectionScope: scope } : {}) },
+              extendedRadarr ? "Radarr" : undefined,
             );
-          return result.state === "unavailable"
-            ? {
-                state: "unavailable" as const,
-                ...("reason" in result &&
-                result.reason === "catalogue-too-large"
-                  ? { reason: result.reason }
-                  : {}),
-              }
-            : null;
-        } finally {
-          activeScopes.delete(actor);
-        }
+            if (result.state === "available")
+              return projectPrivateCataloguePage(
+                result,
+                {
+                  ...query.data,
+                  includeReportedResolution: Boolean(
+                    extendedRadarr &&
+                    (query.data.includeResolution ||
+                      query.data.resolution !== undefined),
+                  ),
+                },
+                (id) => {
+                  const selection = result.episodeSelections?.[id];
+                  return scope && selection
+                    ? issue(scope, query.data.source, id, selection)
+                    : undefined;
+                },
+              );
+            return result.state === "unavailable"
+              ? {
+                  state: "unavailable" as const,
+                  ...("reason" in result &&
+                  result.reason === "catalogue-too-large"
+                    ? { reason: result.reason }
+                    : {}),
+                }
+              : null;
+          } finally {
+            activeScopes.delete(actor);
+          }
+        };
+        if (!query.data.reuseObservation) return observe();
+        // No cache population or reuse while native mutation is in progress.
+        if (
+          !privateCatalogueObservationAvailable() ||
+          !(await permission.stillSignedIn())
+        )
+          return null;
+        const cached = await readPrivateCatalogueObservation(
+          [
+            observationNamespace,
+            scopeFor(auth),
+            [...auth.scopes].sort(),
+            query.data,
+          ],
+          observe,
+        );
+        if (!cached || !(await permission.stillSignedIn())) return null;
+        if (cached.value?.state !== "observed") return cached.value;
+        return {
+          ...cached.value,
+          observation: {
+            observedAt: cached.observedAt,
+            reuse: cached.reuse,
+            warning: "not-current-state-proof" as const,
+          },
+        };
       },
     );
+    // Authorization is checked again by authorize after the callback. A
+    // mutation, expiry or revocation occurring in that interval invalidates
+    // even a page already fetched from memory. Default fresh reads unchanged.
+    if (
+      query.data.reuseObservation &&
+      generation !== privateCatalogueObservationEpoch()
+    )
+      return null;
+    return result;
   };
   async function readEpisodes(
     auth: AuthInfo,

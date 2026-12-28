@@ -1,3 +1,4 @@
+import { withPrivateCatalogueMutation } from "./private-catalogue-observation-cache.js";
 import { z } from "zod";
 import { canonicalIp } from "../network/canonical-ip.js";
 import type { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
@@ -156,14 +157,17 @@ export function createVerifiedReleaseGrabTransport({
         });
         if (!native || !(await permission.canContinue()) || !verified())
           return unknown;
-        const response = await connected.dispatch(
-          Object.freeze({
-            authority: plan.authority,
-            path: plan.basePath + "/api/v3/release",
-            apiKey: key.toString("ascii"),
-            release: Object.freeze(native),
-          }),
-          signal,
+        const dispatchKey = key.toString("ascii");
+        const response = await withPrivateCatalogueMutation(() =>
+          connected.dispatch(
+            Object.freeze({
+              authority: plan.authority,
+              path: plan.basePath + "/api/v3/release",
+              apiKey: dispatchKey,
+              release: Object.freeze(native),
+            }),
+            signal,
+          ),
         );
         try {
           if (
