@@ -48,7 +48,8 @@ jobs:
           path: ${{ runner.temp }}/arrpilot-cache-benchmark.json
           if-no-files-found: error
           retention-days: 90
-      - run: pnpm --filter @arrpilot/server test:startup
+      - run: pnpm --filter @arrpilot/server test:startup:pre-oauth
+      - run: pnpm --filter @arrpilot/server test:startup:post-oauth
       - name: Rehearse a loopback TLS proxy without opening a deployment
         run: node --test apps/server/test/proxy-rehearsal.test.mjs
       - run: pnpm --filter @arrpilot/server test:arr-tls
@@ -57,7 +58,9 @@ jobs:
           bash -n tests/docker/mailpit-notification-smoke.sh
           node --test tests/docker/mailpit-notification-contract.test.mjs
       - name: Verify the private Docker kit packaging contract
-        run: python3 -m unittest discover -s tests/docker -p 'test_private_*.py'
+        run: |
+          python3 -m unittest discover -s tests/docker -p 'test_private_*.py'
+          python3 -m unittest discover -s tests/docker -p 'test_runtime_resource_snapshot.py'
       - name: Render and review a fictional production Compose candidate offline
         run: bash tests/docker/production-compose-review-smoke.sh
       - name: Verify the manual candidate publication contracts
@@ -74,6 +77,25 @@ jobs:
       - run: pnpm --filter @arrpilot/web build:storybook
         env:
           STORYBOOK_DISABLE_TELEMETRY: "1"
+
+  oauth-fixture:
+    name: Foundation OAuth fixture
+    # Separate runner, not concurrent OAuth fixtures sharing one machine.
+    # The complete existing serial suite remains unchanged and mandatory.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: npm install --global "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1]")"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --filter @arrpilot/server test:mcp-oauth-fixture
 
   browser:
     name: Chromium smoke
@@ -564,6 +586,7 @@ jobs:
     needs:
       [
         quality,
+        oauth-fixture,
         browser,
         acceptance-evidence,
         dependency-audit,
@@ -574,6 +597,7 @@ jobs:
     if: ${{ always() }}
     env:
       QUALITY: ${{ needs.quality.result }}
+      OAUTH_FIXTURE: ${{ needs.oauth-fixture.result }}
       BROWSER: ${{ needs.browser.result }}
       ACCEPTANCE_EVIDENCE: ${{ needs.acceptance-evidence.result }}
       DEPENDENCY_AUDIT: ${{ needs.dependency-audit.result }}
@@ -581,4 +605,4 @@ jobs:
       NATIVE_INDEX: ${{ needs.native-index.result }}
       PRIVATE_DESKTOP: ${{ needs.private-desktop-preflight.result }}
     steps:
-      - run: test "$QUALITY" = success && test "$BROWSER" = success && test "$ACCEPTANCE_EVIDENCE" = success && test "$DEPENDENCY_AUDIT" = success && test "$LOCAL_DOCKER" = success && test "$NATIVE_INDEX" = success && test "$PRIVATE_DESKTOP" = success
+      - run: test "$QUALITY" = success && test "$OAUTH_FIXTURE" = success && test "$BROWSER" = success && test "$ACCEPTANCE_EVIDENCE" = success && test "$DEPENDENCY_AUDIT" = success && test "$LOCAL_DOCKER" = success && test "$NATIVE_INDEX" = success && test "$PRIVATE_DESKTOP" = success
