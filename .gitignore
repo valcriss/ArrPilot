@@ -21,3 +21,6 @@ test-results/
 *.db-shm
 
 packages/database/src/generated/
+
+# Generated documentation cache.
+docs/.vitepress/cache/

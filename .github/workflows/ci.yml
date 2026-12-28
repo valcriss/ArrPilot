@@ -30,6 +30,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
       - run: pnpm lint
+      - name: Build bilingual documentation and validate internal links
+        run: pnpm docs:build && pnpm docs:test
       - run: pnpm typecheck
       - run: pnpm test:coverage
       - run: pnpm --filter @arrpilot/security test
