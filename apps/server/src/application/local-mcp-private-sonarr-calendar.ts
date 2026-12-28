@@ -1,3 +1,4 @@
+import { privateObservationEvidence } from "./private-observation-contract.js";
 import { z } from "zod";
 import {
   maxPrivateSonarrCalendarRows,
@@ -15,6 +16,9 @@ export const privateSonarrCalendarInput = z.strictObject({
   window: privateSonarrCalendarWindow,
   page: z.int().min(1).max(maxPage).default(1),
 });
+export const privateSonarrCalendarMcpInput = privateSonarrCalendarInput.extend({
+  reuseObservation: z.literal(true).optional(),
+});
 const calendarRow = z.strictObject({
   seriesTitle: z.string().min(1).max(160),
   seasonNumber: z.int().nonnegative(),
@@ -25,17 +29,25 @@ const calendarRow = z.strictObject({
   hasFile: z.boolean().nullable(),
 });
 
-export const privateSonarrCalendarOutput = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("unavailable") }),
-  z.strictObject({
-    state: z.literal("observed"),
-    observedAt: z.iso.datetime(),
-    page: z.int().min(1).max(maxPage),
-    totalMatches: z.int().min(0).max(maxPrivateSonarrCalendarRows),
-    nextPage: z.int().min(1).max(maxPage).nullable(),
-    rows: z.array(calendarRow).max(pageSize),
-  }),
-]);
+export const privateSonarrCalendarOutput = z
+  .discriminatedUnion("state", [
+    z.strictObject({ state: z.literal("unavailable") }),
+    z.strictObject({
+      state: z.literal("observed"),
+      observedAt: z.iso.datetime(),
+      observation: privateObservationEvidence.optional(),
+      page: z.int().min(1).max(maxPage),
+      totalMatches: z.int().min(0).max(maxPrivateSonarrCalendarRows),
+      nextPage: z.int().min(1).max(maxPage).nullable(),
+      rows: z.array(calendarRow).max(pageSize),
+    }),
+  ])
+  .refine(
+    (value) =>
+      value.state === "unavailable" ||
+      value.observation === undefined ||
+      value.observation.observedAt === value.observedAt,
+  );
 
 export function projectPrivateSonarrCalendarPage(
   rows: readonly PrivateSonarrCalendarRow[],

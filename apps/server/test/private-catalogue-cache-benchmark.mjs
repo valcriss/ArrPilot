@@ -23,6 +23,8 @@ import { createArrPrivateTargetPolicy } from "../dist/network/arr-private-target
 
 const source = "arr-00000000-0000-0000-0000-000000000001";
 const baseUrl = "https://synthetic-radarr.invalid:9444/arr";
+const sonarr = "arr-00000000-0000-0000-0000-000000000002";
+const sonarrUrl = "https://synthetic-sonarr.invalid:9445/arr";
 const address = "10.8.4.2";
 const key = randomBytes(32).toString("base64url");
 const digest = createHash("sha256").update(key).digest();
@@ -38,22 +40,35 @@ const accounts = new Set(users.map((u) => u.accountId));
 const approval = {
   admit: createArrPrivateTargetPolicy([
     { instanceId: source, baseUrl, addresses: [address] },
+    { instanceId: sonarr, baseUrl: sonarrUrl, addresses: [address] },
   ]),
   find(id) {
     return id === source
       ? { draftId: source, baseUrl, address, keySha256: digest.toString("hex") }
-      : null;
+      : id === sonarr
+        ? {
+            draftId: sonarr,
+            baseUrl: sonarrUrl,
+            address,
+            keySha256: digest.toString("hex"),
+          }
+        : null;
   },
 };
 const bindingMatches = (owner, id, url, candidate) =>
   accounts.has(owner) &&
-  id === source &&
-  url === baseUrl &&
+  ((id === source && url === baseUrl) ||
+    (id === sonarr && url === sonarrUrl)) &&
   digest.equals(candidate);
 const store = {
   async readPrivateArrDraftBinding(owner, id, url, candidate) {
     return bindingMatches(owner, id, url, candidate)
-      ? { id, kind: "radarr", baseUrl: url, revision }
+      ? {
+          id,
+          kind: id === source ? "radarr" : "sonarr",
+          baseUrl: url,
+          revision,
+        }
       : null;
   },
   async readApprovedArrDraftKey(
@@ -72,14 +87,17 @@ const store = {
   },
 };
 let movies;
-let statusReads = 0,
+let qualityReads = 0,
+  calendarReads = 0,
+  statusReads = 0,
   upstreamReads = 0,
   upstreamConcurrency = 0,
   maxUpstreamConcurrency = 0,
   upstreamBytes = 0;
 const connect = async ({ identity, port }) => {
-  assert.equal(identity, "synthetic-radarr.invalid");
-  assert.equal(port, 9444);
+  const isSonarr = identity === "synthetic-sonarr.invalid";
+  assert.ok(isSonarr || identity === "synthetic-radarr.invalid");
+  assert.equal(port, isSonarr ? 9445 : 9444);
   return {
     peer: () => ({
       address,
@@ -89,17 +107,49 @@ const connect = async ({ identity, port }) => {
     close: () => undefined,
     async exchange(request) {
       assert.equal(request.method, "GET");
-      assert.equal(request.path, "/arr/api/v3/system/status");
-      statusReads++;
+      let data;
+      if (request.path === "/arr/api/v3/system/status") {
+        statusReads++;
+        data = {
+          appName: isSonarr ? "Sonarr" : "Radarr",
+          version: isSonarr ? "4.0.17.2952" : "7.0.3.10918",
+        };
+      } else if (request.path === "/arr/api/v3/qualityprofile") {
+        assert.equal(isSonarr, false);
+        qualityReads++;
+        data = Array.from({ length: 64 }, (_, i) => ({
+          id: i + 1,
+          name: "Synthetic quality " + (i + 1),
+          upgradeAllowed: true,
+          cutoff: 1,
+          items: [{ quality: { id: 1, name: "HD" }, allowed: true, items: [] }],
+        }));
+      } else {
+        assert.equal(isSonarr, true);
+        assert.equal(
+          request.path,
+          "/arr/api/v3/calendar?start=2027-01-02T00%3A00%3A00.000Z&end=2027-01-02T23%3A59%3A59.999Z&includeSeries=true&unmonitored=false",
+        );
+        calendarReads++;
+        data = Array.from({ length: 60 }, (_, i) => ({
+          seriesId: 8,
+          seasonNumber: 1,
+          episodeNumber: i + 1,
+          title: "Synthetic episode " + (i + 1),
+          airDateUtc: "2027-01-02T18:00:00Z",
+          monitored: true,
+          hasFile: false,
+          series: { id: 8, title: "Synthetic series", monitored: true },
+        }));
+      }
       return {
         status: 200,
         contentType: "application/json",
-        body: Buffer.from(
-          JSON.stringify({ appName: "Radarr", version: "7.0.3.10918" }),
-        ),
+        body: Buffer.from(JSON.stringify(data)),
       };
     },
     async exchangeMovieStream(request, signal, receive) {
+      assert.equal(isSonarr, false);
       assert.equal(request.method, "GET");
       assert.equal(request.path, "/arr/api/v3/movie");
       upstreamReads++;
@@ -129,7 +179,7 @@ const connect = async ({ identity, port }) => {
 };
 const catalogue = createLocalMcpAdminConsentCatalogue(
   { approval, store, connect, openEnvelope: () => null },
-  [source],
+  [source, sonarr],
   async ({ token }) => activeTokens.get(token) ?? null,
   true,
 );
@@ -188,6 +238,8 @@ const listener = await startLocalMcpPrivateCatalogueListener(
         },
       },
       readPage: catalogue.readPage,
+      readQualityProfiles: catalogue.readPage.readQualityProfiles,
+      readSonarrCalendar: catalogue.readPage.readSonarrCalendar,
     });
   },
 );
@@ -252,7 +304,7 @@ try {
         id: u.consentId,
         accountId: u.accountId,
         clientId: u.clientId,
-        sources: [source],
+        sources: [source, sonarr],
         stillSignedIn: async () => true,
       }),
       true,
@@ -288,18 +340,109 @@ try {
   const beforeDifferent = upstreamReads;
   await timed(clients[0], true, "fresh", 1);
   assert.equal(upstreamReads, beforeDifferent + 1);
+  const qualityTool = "read_local_arr_quality_profiles";
+  const calendarTool = "read_local_sonarr_calendar";
+  const qualityList = { source };
+  const qualityDetail = { source, profileId: 1 };
+  const calendarPage = {
+    source: sonarr,
+    window: { from: "2027-01-02", to: "2027-01-02" },
+    page: 1,
+  };
+  const readMetadata = (client, name, query, reuse = true) =>
+    client.callTool({
+      name,
+      arguments: { ...query, ...(reuse ? { reuseObservation: true } : {}) },
+    });
+  async function timedMetadata(client, name, query, mode, reuse = true) {
+    const began = performance.now();
+    const result = await readMetadata(client, name, query, reuse);
+    const elapsed = performance.now() - began;
+    assert.notEqual(result.isError, true);
+    const out = result.structuredContent;
+    assert.equal(out?.state, "observed");
+    if (name === qualityTool) {
+      assert.equal(out.profiles.length, 64);
+      assert.equal(out.compliance, "not-evaluated");
+      if (query.profileId)
+        assert.equal(out.selected.profile.id, query.profileId);
+      else assert.equal(out.selected.state, "not-requested");
+    } else {
+      assert.equal(out.totalMatches, 60);
+      assert.equal(out.rows.length, 20);
+    }
+    if (reuse) {
+      assert.equal(out.observation?.reuse, mode);
+      assert.equal(out.observation?.observedAt, out.observedAt);
+      assert.equal(out.observation.warning, "not-current-state-proof");
+    } else assert.equal(out.observation, undefined);
+    sampleMemory();
+    return elapsed;
+  }
+  const metadataResults = [];
+  for (const [label, name, query, counter] of [
+    ["quality-list", qualityTool, qualityList, () => qualityReads],
+    ["quality-detail", qualityTool, qualityDetail, () => qualityReads],
+    ["sonarr-calendar", calendarTool, calendarPage, () => calendarReads],
+  ]) {
+    const warm = [];
+    const beforeWarm = counter();
+    for (const client of clients)
+      warm.push(await timedMetadata(client, name, query, "fresh"));
+    assert.equal(counter(), beforeWarm + 5);
+    const beforeHits = { reads: counter(), status: statusReads };
+    const cached = [];
+    for (let i = 0; i < 20; i++)
+      cached.push(
+        ...(await Promise.all(
+          clients.map((client) => timedMetadata(client, name, query, "cached")),
+        )),
+      );
+    assert.equal(cached.length, 100);
+    assert.equal(counter(), beforeHits.reads);
+    assert.equal(statusReads, beforeHits.status);
+    const freshMetadata = [];
+    for (const client of clients)
+      freshMetadata.push(
+        await timedMetadata(client, name, query, undefined, false),
+      );
+    assert.equal(counter(), beforeHits.reads + 5);
+    metadataResults.push({
+      category: label,
+      warm: stats(warm),
+      cached: stats(cached),
+      defaultFresh: stats(freshMetadata),
+      cacheHitSourceReads: 0,
+    });
+  }
   const endMutation = beginPrivateCatalogueMutation();
-  const priorMutation = upstreamReads;
+  const priorMutation = upstreamReads,
+    priorQuality = qualityReads,
+    priorCalendar = calendarReads;
   try {
     const during = await call(clients[0]);
     assert.equal(during.isError, true);
     assert.equal(during.structuredContent, undefined);
     assert.equal(upstreamReads, priorMutation);
+    for (const [name, query] of [
+      [qualityTool, qualityList],
+      [calendarTool, calendarPage],
+    ]) {
+      const result = await readMetadata(clients[0], name, query);
+      assert.equal(result.isError, true);
+      assert.equal(result.structuredContent, undefined);
+    }
+    assert.equal(qualityReads, priorQuality);
+    assert.equal(calendarReads, priorCalendar);
   } finally {
     endMutation();
   }
   await timed(clients[0], true, "fresh");
   assert.equal(upstreamReads, priorMutation + 1);
+  await timedMetadata(clients[0], qualityTool, qualityList, "fresh");
+  await timedMetadata(clients[0], calendarTool, calendarPage, "fresh");
+  assert.equal(qualityReads, priorQuality + 1);
+  assert.equal(calendarReads, priorCalendar + 1);
   const beforeRevocation = upstreamReads;
   assert.equal(
     catalogue.consent.revokeSource(
@@ -313,12 +456,23 @@ try {
   assert.equal(revoked.isError, true);
   assert.equal(revoked.structuredContent, undefined);
   assert.equal(upstreamReads, beforeRevocation);
+  const beforeQualityRevoke = qualityReads;
+  const revokedQuality = await readMetadata(
+    clients[0],
+    qualityTool,
+    qualityList,
+  );
+  assert.equal(revokedQuality.isError, true);
+  assert.equal(revokedQuality.structuredContent, undefined);
+  assert.equal(qualityReads, beforeQualityRevoke);
+  // Removing the Radarr binding cannot remove the still-authorized Sonarr grant.
+  await timedMetadata(clients[0], calendarTool, calendarPage, "fresh");
   const cpu = process.cpuUsage(cpuStart);
   sampleMemory();
   process.stdout.write(
     JSON.stringify(
       {
-        format: "arrpilot-private-mcp-scoped-cache-benchmark-v1",
+        format: "arrpilot-private-mcp-scoped-cache-benchmark-v2",
         basis:
           "actual-loopback-sdk-http-compiled-endpoint-synthetic-verifier-consent-bindings-and-arr-transport",
         environment: {
@@ -335,6 +489,9 @@ try {
         cached: stats(hits),
         defaultFresh: stats(fresh),
         cacheHitSourceReads: 0,
+        metadata: metadataResults,
+        qualityReads,
+        calendarReads,
         negativeControls: {
           unconsented: "refused-no-upstream-read",
           differentQuery: "fresh-read",

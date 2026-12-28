@@ -103,9 +103,19 @@ test("the dedicated local resource never registers demo, write, or download tool
     state: "blocked" as const,
     registration: { state: "existing" as const, nativeId: 31 },
   }));
+  let calendarEvidence = false;
   const readSonarrCalendar = vi.fn(async () => ({
     state: "observed" as const,
     observedAt: "2027-01-02T18:00:00.000Z",
+    ...(calendarEvidence
+      ? {
+          observation: {
+            observedAt: "2027-01-02T18:00:00.000Z",
+            reuse: "cached" as const,
+            warning: "not-current-state-proof" as const,
+          },
+        }
+      : {}),
     page: 1,
     totalMatches: 0,
     nextPage: null,
@@ -445,6 +455,25 @@ test("the dedicated local resource never registers demo, write, or download tool
         structuredContent: { state: "observed", totalMatches: 0, rows: [] },
       },
     });
+    const calendarReuse = {
+      ...calendar,
+      arguments: { ...calendar.arguments, reuseObservation: true },
+    };
+    expect(await result("tools/call", calendarReuse)).toMatchObject({
+      result: { isError: true },
+    });
+    calendarEvidence = true;
+    expect(await result("tools/call", calendarReuse)).toMatchObject({
+      result: {
+        structuredContent: {
+          observation: { reuse: "cached", warning: "not-current-state-proof" },
+        },
+      },
+    });
+    expect(await result("tools/call", calendar)).toMatchObject({
+      result: { isError: true },
+    });
+    calendarEvidence = false;
     readSonarrCalendar.mockRejectedValueOnce(
       new Error("private synthetic detail"),
     );
@@ -640,7 +669,7 @@ test("the dedicated local resource never registers demo, write, or download tool
     expect((await post("tools/call", mixedCatalogue)).status).toBe(401);
     expect(readMixedCatalogue).toHaveBeenCalledTimes(2);
     expect((await post("tools/call", calendar)).status).toBe(401);
-    expect(readSonarrCalendar).toHaveBeenCalledTimes(2);
+    expect(readSonarrCalendar).toHaveBeenCalledTimes(5); // fresh, three observation contract cases, rejected transport; no revoked call
     expect((await post("tools/call", preview)).status).toBe(401);
     expect(readDestination).toHaveBeenCalledTimes(2);
     expect((await post("tools/call", choice)).status).toBe(401);

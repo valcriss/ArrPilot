@@ -1,3 +1,4 @@
+import { privateObservationEvidence } from "./private-observation-contract.js";
 import {
   privateMovieReleaseDates,
   privateMovieReleaseWindow,
@@ -111,11 +112,7 @@ const cataloguePageOutput = (countLimit: number, allowObservation = false) =>
       totalMatches: z.int().min(0).max(countLimit),
       nextPage: z.int().positive().nullable(),
       observation: (allowObservation
-        ? z.strictObject({
-            observedAt: z.iso.datetime(),
-            reuse: z.literal(["fresh", "cached", "coalesced"]),
-            warning: z.literal("not-current-state-proof"),
-          })
+        ? privateObservationEvidence
         : z.never()
       ).optional(),
       rows: z.array(pageRow).max(pageSize),
