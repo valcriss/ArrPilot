@@ -1,3 +1,5 @@
+import { readSourceIncidentsSnapshot } from "./arr-incident-centre.js";
+import type { SourceIncidentReport } from "./arr-incident-centre-types.js";
 import type { DatabaseSync } from "node:sqlite";
 import { withArrConnectionRead as read } from "./arr-active-connection.js";
 import {
@@ -19,10 +21,17 @@ function evidenceSnapshot(
   actor: string,
   source: string,
   now: number,
+  days: 1 | 7 = 1,
 ): SourceDiagnosticEvidence | null {
   if (!readVisibleActivation(db, actor, source)) return null;
-  const health = readHealthHistorySnapshot(db, actor, source, 1, now);
-  const downloads = readDownloadObservationsSnapshot(db, actor, source, 1, now);
+  const health = readHealthHistorySnapshot(db, actor, source, days, now);
+  const downloads = readDownloadObservationsSnapshot(
+    db,
+    actor,
+    source,
+    days,
+    now,
+  );
   return health && downloads ? { health, downloads } : null;
 }
 /** Two independently grant-checked sources, read in a single SQLite snapshot.
@@ -64,4 +73,35 @@ export function readSourceDiagnosticEvidenceUnderLease(
   )
     return null;
   return read(file, (db) => evidenceSnapshot(db, actor, source, Date.now()));
+}
+
+export type SourceDiagnosticReportEvidence = {
+  current: SourceDiagnosticEvidence;
+  period: SourceDiagnosticEvidence;
+  incidents: SourceIncidentReport;
+};
+/** Current and period observations plus retained incident episodes from one
+ * SQLite snapshot, with a single authorization/activation/clock basis. */
+export function readSourceDiagnosticReportUnderLease(
+  file: string,
+  actor: string,
+  source: string,
+  days: 1 | 7,
+): SourceDiagnosticReportEvidence | null {
+  if (
+    typeof actor !== "string" ||
+    typeof source !== "string" ||
+    !sourcePattern.test(source) ||
+    ![1, 7].includes(days)
+  )
+    return null;
+  return read(file, (db) => {
+    const now = Date.now();
+    const current = evidenceSnapshot(db, actor, source, now, 1);
+    if (!current) return null;
+    const period =
+      days === 1 ? current : evidenceSnapshot(db, actor, source, now, days);
+    const incidents = readSourceIncidentsSnapshot(db, actor, source, days, now);
+    return period && incidents ? { current, period, incidents } : null;
+  });
 }

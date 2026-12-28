@@ -1,3 +1,4 @@
+import { createPrivateDiagnosticReport } from "../application/private-diagnostic-report.js";
 import { createPrivateSourceDiagnosticsGroup } from "../application/private-source-diagnostics-group.js";
 import { createPrivateSourceIncidents } from "../application/private-source-incidents.js";
 import { createPrivateSourceDiagnostics } from "../application/private-source-diagnostics.js";
@@ -163,6 +164,7 @@ export async function startLocalPrivateMcpTrial(
     activeSources
       ? createPrivateSourceDiagnosticsGroup(inspection.store)
       : undefined,
+    activeSources ? createPrivateDiagnosticReport(inspection.store) : undefined,
   );
   try {
     const readScope = async (id: string) =>
@@ -390,6 +392,7 @@ export async function startLocalPrivateMcpTrial(
             readSourceDiagnostics: catalogue.readPage.readSourceDiagnostics,
             readSourceDiagnosticsGroup:
               catalogue.readPage.readSourceDiagnosticsGroup,
+            readDiagnosticReport: catalogue.readPage.readDiagnosticReport,
             readSourceIncidents: catalogue.readPage.readSourceIncidents,
             readDownloadObservations:
               catalogue.readPage.readDownloadObservations,

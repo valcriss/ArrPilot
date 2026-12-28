@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import {
   withArrConnectionRead as read,
   withArrConnectionWrite as write,
@@ -95,65 +96,82 @@ export function readSourceIncidentsUnderLease(
     ![1, 7, 30, 365].includes(days)
   )
     return null;
-  return read(file, (db) => {
-    const activation = readVisibleActivation(db, actor, source),
-      now = Date.now(),
-      from = now - days * day;
-    if (!activation || !time(now) || from <= 0) return null;
-    const where =
-      "a.instance_id=? AND a.activation_id=? AND a.opened_at_ms<=? AND (a.closed_at_ms IS NULL OR a.closed_at_ms>=?)";
-    const args = [source, activation, now, from] as const;
-    const rows = db
-      .prepare(
-        `SELECT a.id,a.code,a.opened_at_ms,a.last_seen_ms,a.closed_at_ms,a.resolution,k.acknowledged_at_ms FROM arr_health_alerts a LEFT JOIN arr_health_alert_acknowledgements k ON k.alert_id=a.id WHERE ${where} ORDER BY (a.closed_at_ms IS NULL) DESC,a.opened_at_ms DESC,a.id LIMIT 100`,
-      )
-      .all(...args);
-    const incidents = rows.map((r) => project(r, now));
-    if (incidents.some((r) => r === null)) return null;
-    const groups = db
-      .prepare(
-        `SELECT a.code,count(*) AS episodes,coalesce(sum(a.closed_at_ms IS NULL),0) AS open,coalesce(sum(a.closed_at_ms IS NULL AND k.alert_id IS NOT NULL),0) AS acknowledgedOpen FROM arr_health_alerts a LEFT JOIN arr_health_alert_acknowledgements k ON k.alert_id=a.id WHERE ${where} GROUP BY a.code ORDER BY a.code`,
-      )
-      .all(...args);
-    const validGroups: SourceIncidentReport["groups"][number][] = [];
-    for (const g of groups) {
-      if (
-        !validCode(g.code) ||
-        typeof g.episodes !== "number" ||
-        !Number.isSafeInteger(g.episodes) ||
-        g.episodes < 1 ||
-        typeof g.open !== "number" ||
-        !Number.isSafeInteger(g.open) ||
-        g.open < 0 ||
-        g.open > g.episodes ||
-        typeof g.acknowledgedOpen !== "number" ||
-        !Number.isSafeInteger(g.acknowledgedOpen) ||
-        g.acknowledgedOpen < 0 ||
-        g.acknowledgedOpen > g.open
-      )
-        return null;
-      validGroups.push({
-        code: g.code,
-        episodes: g.episodes,
-        open: g.open,
-        acknowledgedOpen: g.acknowledgedOpen,
-      });
-    }
-    const total = validGroups.reduce((n, g) => n + g.episodes, 0);
-    if (!Number.isSafeInteger(total) || rows.length !== Math.min(total, 100))
+  return read(file, (db) =>
+    readSourceIncidentsSnapshot(db, actor, source, days, Date.now()),
+  );
+}
+/** Read in the caller's existing snapshot. */
+export function readSourceIncidentsSnapshot(
+  db: DatabaseSync,
+  actor: string,
+  source: string,
+  days: 1 | 7 | 30 | 365,
+  now: number,
+): SourceIncidentReport | null {
+  if (
+    typeof actor !== "string" ||
+    typeof source !== "string" ||
+    !sourcePattern.test(source) ||
+    ![1, 7, 30, 365].includes(days) ||
+    !time(now)
+  )
+    return null;
+  const activation = readVisibleActivation(db, actor, source),
+    from = now - days * day;
+  if (!activation || !time(now) || from <= 0) return null;
+  const where =
+    "a.instance_id=? AND a.activation_id=? AND a.opened_at_ms<=? AND (a.closed_at_ms IS NULL OR a.closed_at_ms>=?)";
+  const args = [source, activation, now, from] as const;
+  const rows = db
+    .prepare(
+      `SELECT a.id,a.code,a.opened_at_ms,a.last_seen_ms,a.closed_at_ms,a.resolution,k.acknowledged_at_ms FROM arr_health_alerts a LEFT JOIN arr_health_alert_acknowledgements k ON k.alert_id=a.id WHERE ${where} ORDER BY (a.closed_at_ms IS NULL) DESC,a.opened_at_ms DESC,a.id LIMIT 100`,
+    )
+    .all(...args);
+  const incidents = rows.map((r) => project(r, now));
+  if (incidents.some((r) => r === null)) return null;
+  const groups = db
+    .prepare(
+      `SELECT a.code,count(*) AS episodes,coalesce(sum(a.closed_at_ms IS NULL),0) AS open,coalesce(sum(a.closed_at_ms IS NULL AND k.alert_id IS NOT NULL),0) AS acknowledgedOpen FROM arr_health_alerts a LEFT JOIN arr_health_alert_acknowledgements k ON k.alert_id=a.id WHERE ${where} GROUP BY a.code ORDER BY a.code`,
+    )
+    .all(...args);
+  const validGroups: SourceIncidentReport["groups"][number][] = [];
+  for (const g of groups) {
+    if (
+      !validCode(g.code) ||
+      typeof g.episodes !== "number" ||
+      !Number.isSafeInteger(g.episodes) ||
+      g.episodes < 1 ||
+      typeof g.open !== "number" ||
+      !Number.isSafeInteger(g.open) ||
+      g.open < 0 ||
+      g.open > g.episodes ||
+      typeof g.acknowledgedOpen !== "number" ||
+      !Number.isSafeInteger(g.acknowledgedOpen) ||
+      g.acknowledgedOpen < 0 ||
+      g.acknowledgedOpen > g.open
+    )
       return null;
-    return {
-      source,
-      observedAtMs: now,
-      days,
-      fromMs: from,
-      total,
-      truncated: total > rows.length,
-      incidents: incidents as SourceIncident[],
-      groups: validGroups,
-      basis: "retained-alert-episodes-current-activation",
-    };
-  });
+    validGroups.push({
+      code: g.code,
+      episodes: g.episodes,
+      open: g.open,
+      acknowledgedOpen: g.acknowledgedOpen,
+    });
+  }
+  const total = validGroups.reduce((n, g) => n + g.episodes, 0);
+  if (!Number.isSafeInteger(total) || rows.length !== Math.min(total, 100))
+    return null;
+  return {
+    source,
+    observedAtMs: now,
+    days,
+    fromMs: from,
+    total,
+    truncated: total > rows.length,
+    incidents: incidents as SourceIncident[],
+    groups: validGroups,
+    basis: "retained-alert-episodes-current-activation",
+  };
 }
 /** Acknowledge one still-open exact incident; no alert state, notification,
  * source configuration or native operation is modified. An administrator

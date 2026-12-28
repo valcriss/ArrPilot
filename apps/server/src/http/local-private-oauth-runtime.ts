@@ -86,6 +86,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   recordToolObservation?: NonNullable<Endpoint["recordToolObservation"]>;
   readDownloadObservations?: NonNullable<Endpoint["readDownloadObservations"]>;
   readSourceDiagnostics?: NonNullable<Endpoint["readSourceDiagnostics"]>;
+  readDiagnosticReport?: NonNullable<Endpoint["readDiagnosticReport"]>;
   readSourceDiagnosticsGroup?: NonNullable<
     Endpoint["readSourceDiagnosticsGroup"]
   >;
@@ -679,6 +680,9 @@ export async function startLocalPrivateOAuthRuntime(
         : {}),
       ...(options.readSourceIncidents
         ? { readSourceIncidents: options.readSourceIncidents }
+        : {}),
+      ...(options.readDiagnosticReport
+        ? { readDiagnosticReport: options.readDiagnosticReport }
         : {}),
       ...(options.readSourceDiagnosticsGroup
         ? { readSourceDiagnosticsGroup: options.readSourceDiagnosticsGroup }

@@ -2628,3 +2628,33 @@ test("group diagnostics read exactly two independently visible sources in one SQ
     f.close();
   }
 });
+
+test("deep report obtains incident totals, current and historical coverage in one exact activation", async () => {
+  const { readSourceDiagnosticReportUnderLease: report } =
+    await import("./arr-source-diagnostics.js");
+  const f = fixture();
+  try {
+    const snapshot = report(f.file, "observer", f.source, 7)!;
+    expect(snapshot.current.health.days).toBe(1);
+    expect(snapshot.period.health.days).toBe(7);
+    expect(snapshot.period.downloads.days).toBe(7);
+    expect(snapshot.incidents.days).toBe(7);
+    const at = snapshot.current.health.observedAtMs;
+    expect([
+      snapshot.current.downloads.observedAtMs,
+      snapshot.period.health.observedAtMs,
+      snapshot.period.downloads.observedAtMs,
+      snapshot.incidents.observedAtMs,
+    ]).toEqual([at, at, at, at]);
+    expect(snapshot.incidents.total).toBe(0);
+    expect(report(f.file, "unknown", f.source, 1)).toBeNull();
+    f.db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id='observer' AND instance_id=?",
+      )
+      .run(f.source);
+    expect(report(f.file, "observer", f.source, 7)).toBeNull();
+  } finally {
+    f.close();
+  }
+});

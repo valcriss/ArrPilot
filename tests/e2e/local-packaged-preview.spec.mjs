@@ -8662,3 +8662,148 @@ test("active queue diagnosis is an explicit exact read with partial evidence and
     }
   }
 });
+
+test("deep diagnostic report displays observed coverage and unknowns for the chosen period", async ({
+  page,
+}) => {
+  const child = spawn(
+    process.execPath,
+    ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const demo = JSON.parse(
+      (await reader[Symbol.asyncIterator]().next()).value,
+    );
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const id = "arr-00000000-0000-0000-0000-000000000001",
+      calls = [];
+    let mismatch = false;
+    await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+      const response = await route.fetch(),
+        body = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...body, activeConnectionsAvailable: true, items: [] },
+      });
+    });
+    await page.route("**/api/v1/local/active-arr-connections", (route) => {
+      const q = route.request().postDataJSON();
+      if (q.action === "list")
+        return route.fulfill({
+          json: {
+            state: "listed",
+            items: [
+              {
+                id,
+                kind: "radarr",
+                name: "Radarr fictif",
+                state: "active-read-only",
+                version: "7.0.3.1",
+              },
+            ],
+            truncated: false,
+          },
+        });
+      if (q.action !== "diagnostic-report")
+        return route.fulfill({ status: 404 });
+      calls.push(q);
+      const now = Date.now(),
+        days = mismatch ? 1 : q.days;
+      return route.fulfill({
+        json: {
+          state: "diagnostic-report",
+          result: {
+            source: id,
+            days,
+            observedAtMs: now,
+            evidenceState: "partial",
+            basis: "single-stored-snapshot-current-activation",
+            current: {
+              source: id,
+              observedAtMs: now,
+              evidenceState: "partial",
+              findings: [
+                {
+                  code: "health-missing",
+                  severity: "warning",
+                  certainty: "unknown",
+                  evidence: "health",
+                  observedAtMs: null,
+                  recommendation: "wait-for-observation",
+                },
+              ],
+            },
+            health: { coverageRatio: 0, availableRatio: null },
+            downloads: {
+              expectedSlots: days * 1440,
+              recordedSlots: 0,
+              missingSlots: days * 1440,
+              maintenanceSlots: 0,
+              queue: { complete: 0, partial: 0, unavailable: 0 },
+              history: { complete: 0, partial: 0, unavailable: 0 },
+            },
+            incidents: {
+              total: 1,
+              open: 1,
+              acknowledgedOpen: 1,
+              groups: [
+                {
+                  code: "storage-warning",
+                  episodes: 1,
+                  open: 1,
+                  acknowledgedOpen: 1,
+                },
+              ],
+            },
+          },
+        },
+      });
+    });
+    await page.getByRole("link", { name: "Configurer une instance" }).click();
+    const read = page.getByRole("button", {
+      name: "Consulter le rapport",
+      exact: true,
+    });
+    await expect(read).toBeVisible();
+    await page.getByLabel("Période du rapport de diagnostic").selectOption("7");
+    expect(calls).toEqual([]);
+    await read.click();
+    await expect(
+      page.getByText(
+        /Couverture de santé observée : 0 % · Disponibilité sur la durée observée éligible : Inconnue/u,
+      ),
+    ).toBeVisible();
+    await expect(page.getByText(/0\/10080 · 10080 manquants/u)).toBeVisible();
+    await expect(
+      page.getByText(/1 ouverts · 1 ouverts acquittés/u),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/Aucune observation de santé · Inconnu/u),
+    ).toBeVisible();
+    expect(calls).toEqual([
+      { action: "diagnostic-report", draftId: id, days: 7 },
+    ]);
+    mismatch = true;
+    await read.click();
+    await expect(
+      page.getByText("Rapport indisponible.", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(/Couverture de santé observée/u)).toHaveCount(
+      0,
+    );
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});

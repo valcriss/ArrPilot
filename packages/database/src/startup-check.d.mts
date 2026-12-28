@@ -970,6 +970,21 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         id: string,
         digest: Uint8Array,
       ) => Promise<boolean>;
+      readonly readSourceDiagnosticReport: (
+        actor: string,
+        source: string,
+        days: 1 | 7,
+      ) => Promise<{
+        current: {
+          health: import("./arr-health-types.js").HealthHistory;
+          downloads: import("./arr-download-types.js").DownloadObservationReport;
+        };
+        period: {
+          health: import("./arr-health-types.js").HealthHistory;
+          downloads: import("./arr-download-types.js").DownloadObservationReport;
+        };
+        incidents: import("./arr-incident-centre-types.js").SourceIncidentReport;
+      } | null>;
       readonly readSourceDiagnosticEvidenceGroup: (
         actor: string,
         sources: readonly string[],

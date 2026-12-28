@@ -1,4 +1,8 @@
 import {
+  createPrivateDiagnosticReport,
+  privateDiagnosticReportInput,
+} from "./private-diagnostic-report.js";
+import {
   privateDownloadDiagnosticsInput,
   privateDownloadDiagnosticsOutput,
   matchesPrivateDownloadDiagnostics,
@@ -636,6 +640,7 @@ export function createLocalMcpApprovedCataloguePage(
     healthHistory?: ReturnType<typeof createPrivateHealthHistory>;
     downloadObservations?: ReturnType<typeof createPrivateDownloadObservations>;
     sourceDiagnostics?: ReturnType<typeof createPrivateSourceDiagnostics>;
+    diagnosticReport?: ReturnType<typeof createPrivateDiagnosticReport>;
     sourceDiagnosticsGroup?: ReturnType<
       typeof createPrivateSourceDiagnosticsGroup
     >;
@@ -1283,6 +1288,29 @@ export function createLocalMcpApprovedCataloguePage(
   ) {
     const query = privateSourceIncidentsInput.safeParse(input),
       read = options.sourceIncidents;
+    if (!query.success || !read) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          return await read(actor, query.data, permission);
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
+  async function readDiagnosticReport(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateDiagnosticReportInput.safeParse(input),
+      read = options.diagnosticReport;
     if (!query.success || !read) return null;
     return authorize(
       auth,
@@ -2890,6 +2918,7 @@ export function createLocalMcpApprovedCataloguePage(
     readDownloadObservations,
     readSourceDiagnostics,
     readSourceDiagnosticsGroup,
+    readDiagnosticReport,
     readSourceIncidents,
     readCommandStatus,
     reconcileCommandReceipt,
@@ -3010,6 +3039,7 @@ export function createLocalMcpAdminConsentCatalogue(
   sourceDiagnosticsGroup?: ReturnType<
     typeof createPrivateSourceDiagnosticsGroup
   >,
+  diagnosticReport?: ReturnType<typeof createPrivateDiagnosticReport>,
 ) {
   const sources = new Set(draftIds);
   if (
@@ -3438,6 +3468,7 @@ export function createLocalMcpAdminConsentCatalogue(
     ...(sourceDiagnostics ? { sourceDiagnostics } : {}),
     ...(sourceIncidents ? { sourceIncidents } : {}),
     ...(sourceDiagnosticsGroup ? { sourceDiagnosticsGroup } : {}),
+    ...(diagnosticReport ? { diagnosticReport } : {}),
     ...(commandObservation ? { commandObservation } : {}),
     ...(mediaSearchAuthorized ? { mediaSearchAuthorized } : {}),
     ...(movieAdditionStore
