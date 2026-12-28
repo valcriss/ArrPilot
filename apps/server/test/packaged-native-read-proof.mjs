@@ -2155,6 +2155,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         "diagnose_media",
         "diagnose_quality",
         "diagnose_instances",
+        "get_diagnostic_report",
         "diagnose_download",
       ]) {
         const tool = activeTools.tools.find((t) => t.name === name);
@@ -2943,6 +2944,28 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.equal(webDiagnosis.state, "source-diagnostics");
         assert.equal(webDiagnosis.result.source, id);
         assert.equal(webDiagnosis.result.evidenceState, "partial");
+        const deep = await activeClient.callTool({
+          name: "get_diagnostic_report",
+          arguments: { source: id, days: 7 },
+        });
+        assert.notEqual(deep.isError, true);
+        assert.equal(deep.structuredContent.source, id);
+        assert.equal(deep.structuredContent.days, 7);
+        assert.equal(deep.structuredContent.evidenceState, "partial");
+        assert.equal(deep.structuredContent.downloads.missingSlots, 10080);
+        assert.equal(
+          deep.structuredContent.current.observedAtMs,
+          deep.structuredContent.observedAtMs,
+        );
+        const webReport = await active({
+          action: "diagnostic-report",
+          draftId: id,
+          days: 7,
+        });
+        assert.equal(webReport.state, "diagnostic-report");
+        assert.equal(webReport.result.days, 7);
+        assert.equal(webReport.result.downloads.missingSlots, 10080);
+
         const incidents = await activeClient.callTool({
           name: "list_source_incidents",
           arguments: { source: id, days: 1 },

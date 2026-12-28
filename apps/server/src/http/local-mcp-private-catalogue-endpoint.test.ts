@@ -940,6 +940,85 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
         "no-client-query-search-or-write",
       ],
     }),
+    readDiagnosticReport: async () => ({
+      source,
+      days: 1,
+      observedAtMs,
+      evidenceState: "partial",
+      current: {
+        source,
+        observedAtMs,
+        evidenceState: "partial",
+        findings: [
+          {
+            code: "health-missing",
+            severity: "warning",
+            certainty: "unknown",
+            evidence: "health",
+            observedAtMs: null,
+            recommendation: "wait-for-observation",
+          },
+        ],
+        basis: "stored-observations-only",
+        limitations: [
+          "no-direct-indexer-or-client-query",
+          "no-disk-or-causal-proof",
+          "no-search-download-or-write",
+        ],
+      },
+      health: {
+        fromMs: observedAtMs - 86400000,
+        toMs: observedAtMs,
+        duration: {
+          operational: 0,
+          degraded: 0,
+          unavailable: 0,
+          "auth-rejected": 0,
+          incompatible: 0,
+          maintenance: 0,
+          unknown: 86400000,
+        },
+        coverageRatio: 0,
+        availableRatio: null,
+        operationalRatio: null,
+        eligibleObservedMs: 0,
+        observedChecks: 0,
+        errorRatio: null,
+        latency: null,
+      },
+      downloads: {
+        fromMs: Math.floor(observedAtMs / 60000) * 60000 - 86400000,
+        toMs: Math.floor(observedAtMs / 60000) * 60000,
+        expectedSlots: 1440,
+        recordedSlots: 0,
+        maintenanceSlots: 0,
+        missingSlots: 1440,
+        queue: {
+          complete: 0,
+          partial: 0,
+          unavailable: 0,
+          peakReportedTotal: null,
+          peakDownloadingInPage: null,
+        },
+        history: { complete: 0, partial: 0, unavailable: 0 },
+        latestStale: true,
+      },
+      incidents: {
+        fromMs: observedAtMs - 86400000,
+        total: 0,
+        open: 0,
+        acknowledgedOpen: 0,
+        groups: [],
+        detailTruncated: false,
+      },
+      basis: "single-stored-snapshot-current-activation",
+      limitations: [
+        "coverage-is-observed-time-not-guaranteed-uptime",
+        "sampled-pages-not-transfer-totals",
+        "retained-alert-episodes-not-all-incidents",
+        "no-native-refresh-search-or-write",
+      ],
+    }),
     readSourceIncidents: async () => ({
       source,
       observedAtMs,
@@ -1272,6 +1351,32 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
         days: 1,
       }),
     ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await call("get_diagnostic_report", { source, days: 1 }),
+    ).toMatchObject({
+      result: {
+        structuredContent: {
+          source,
+          days: 1,
+          evidenceState: "partial",
+          health: { coverageRatio: 0, availableRatio: null },
+          downloads: { missingSlots: 1440 },
+          incidents: { total: 0 },
+        },
+      },
+    });
+    expect(
+      await call("get_diagnostic_report", { source, days: 7 }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await call("get_diagnostic_report", {
+        source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
+        days: 1,
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await call("get_diagnostic_report", { source, days: 1, refresh: true }),
+    ).not.toHaveProperty("result.structuredContent");
     expect(await call("diagnose_instance")).toMatchObject({
       result: {
         structuredContent: {
@@ -1402,6 +1507,9 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     expect(await call("get_scheduler_status")).toEqual({ status: 401 });
     expect(await call("get_download_observations")).toEqual({ status: 401 });
     expect(await call("diagnose_instance")).toEqual({ status: 401 });
+    expect(await call("get_diagnostic_report", { source, days: 1 })).toEqual({
+      status: 401,
+    });
     expect(await call("diagnose_download", transferQuery)).toEqual({
       status: 401,
     });

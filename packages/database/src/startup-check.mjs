@@ -1445,6 +1445,19 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => false),
+      readSourceDiagnosticReport: (actor, source, days) =>
+        scope
+          .run(async () => {
+            const { readSourceDiagnosticReportUnderLease } =
+              await import("./arr-source-diagnostics.js");
+            return readSourceDiagnosticReportUnderLease(
+              lease.database,
+              actor,
+              source,
+              days,
+            );
+          })
+          .catch(() => null),
       readSourceDiagnosticEvidenceGroup: (actor, sources) =>
         scope
           .run(async () => {

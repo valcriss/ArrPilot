@@ -1,4 +1,8 @@
 import {
+  privateDiagnosticReportInput,
+  privateDiagnosticReportOutput,
+} from "../application/private-diagnostic-report.js";
+import {
   privateDownloadDiagnosticsInput,
   privateDownloadDiagnosticsOutput,
   matchesPrivateDownloadDiagnostics,
@@ -487,6 +491,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readDownloadObservations?: PrivateCatalogue["readDownloadObservations"];
   readSourceDiagnostics?: PrivateCatalogue["readSourceDiagnostics"];
   readSourceDiagnosticsGroup?: PrivateCatalogue["readSourceDiagnosticsGroup"];
+  readDiagnosticReport?: PrivateCatalogue["readDiagnosticReport"];
   readSourceIncidents?: PrivateCatalogue["readSourceIncidents"];
   readCommandStatus?: ReadCommandStatus;
   reconcileCommandReceipt?: ReconcileCommandReceipt;
@@ -1175,6 +1180,50 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               /* redact */
             }
             const out = privateSourceIncidentsOutput.safeParse(result);
+            if (
+              !out.success ||
+              signal.aborted ||
+              out.data.source !== input.source ||
+              out.data.days !== input.days
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
+        );
+      const report = options.readDiagnosticReport;
+      if (report)
+        server.registerTool(
+          "get_diagnostic_report",
+          {
+            description:
+              "Read a 24-hour or 7-day diagnostic report for one explicitly approved source: current findings, observed health coverage, sampled queue/history page coverage and retained incident episode groups, from one stored snapshot/current activation. This does not imply complete history, continuous uptime or unique transfer totals. No native refresh, search or write.",
+            inputSchema: privateDiagnosticReportInput,
+            outputSchema: privateDiagnosticReportOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await report(authInfo, input, signal);
+            } catch {
+              /* no upstream error details */
+            }
+            const out = privateDiagnosticReportOutput.safeParse(result);
             if (
               !out.success ||
               signal.aborted ||

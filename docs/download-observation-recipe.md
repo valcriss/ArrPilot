@@ -272,3 +272,25 @@ unavailable related history permits only the freshly read queue facts, marked
 partial. Import blocks, failures, unavailable clients, warnings and reported
 historical events remain separate; failure and import reports can coexist.
 No duration, physical file, causal proof, client query, search or write.
+
+## Rapport de diagnostic approfondi / Deep diagnostic report (DIA-007)
+
+Web « Rapport de diagnostic » et MCP `get_diagnostic_report {source,days:1|7}` :
+un instantané SQLite cohérent de l'activation en cours, comprenant les
+constats rapides actuels, la couverture de santé sur 24 h ou 7 jours,
+les créneaux de file/historique enregistrés, manquants, partiels et de
+maintenance et les épisodes d'alertes conservés (ouverts, acquittés,
+groupes). Les horodatages et périodes sont explicites ; aucun historique
+antérieur à l'installation ni disponibilité continue ne sont présumés.
+Le rapport ne dénombre pas les transferts et ne rafraîchit pas Arr.
+Les rapports planifiés distincts et incidents média/téléchargement
+durables restent à qualifier.
+
+Web “Diagnostic report” and MCP `get_diagnostic_report {source,days:1|7}`:
+one SQLite snapshot for the current activation, containing current quick
+findings, 24-hour or 7-day observed health coverage, recorded/missing/
+partial/maintenance queue and history slots, and retained alert episodes
+(open, acknowledged, grouped). Explicit timestamps/windows; no presumed
+pre-installation history or continuous uptime. No transfer totals, native
+refresh or write. Separate scheduled reports and durable media/download
+incidents remain to qualify.

@@ -311,3 +311,135 @@ test("two-source diagnostics apply independent OAuth restrictions before and aft
     clock.mockRestore();
   }
 });
+
+test("deep diagnostic report uses one current and seven-day snapshot and never assumes missing coverage is healthy", async () => {
+  const {
+    projectPrivateDiagnosticReport: reportProject,
+    createPrivateDiagnosticReport,
+  } = await import("./private-diagnostic-report.js");
+  const period = {
+    health: {
+      ...health,
+      days: 7,
+      statistics: {
+        ...health.statistics,
+        fromMs: now - 7 * 86400000,
+        duration: { ...health.statistics.duration, unknown: 7 * 86400000 },
+      },
+    },
+    downloads: {
+      ...report,
+      days: 7,
+      fromMs: now - 7 * 86400000,
+      expectedSlots: 10080,
+      missingSlots: 10079,
+    },
+  };
+  const incident = {
+    id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    code: "storage-warning",
+    severity: "warning",
+    openedAtMs: now - 1000,
+    lastSeenMs: now,
+    acknowledgedAtMs: now,
+    closedAtMs: null,
+    resolution: null,
+    status: "acknowledged",
+    stale: false,
+  };
+  const incidents = {
+    source,
+    days: 7,
+    observedAtMs: now,
+    fromMs: now - 7 * 86400000,
+    total: 1,
+    truncated: false,
+    incidents: [incident],
+    groups: [
+      { code: "storage-warning", episodes: 1, open: 1, acknowledgedOpen: 1 },
+    ],
+    basis: "retained-alert-episodes-current-activation",
+  };
+  const snapshot = { current: evidence, period, incidents };
+  const query = { source, days: 7 };
+  const result = reportProject(query, snapshot, now)!;
+  expect(result).toMatchObject({
+    source,
+    days: 7,
+    observedAtMs: now,
+    evidenceState: "partial",
+    current: { source, observedAtMs: now, evidenceState: "partial" },
+    health: { coverageRatio: 0, availableRatio: null },
+    downloads: { recordedSlots: 1, missingSlots: 10079, expectedSlots: 10080 },
+    incidents: {
+      total: 1,
+      open: 1,
+      acknowledgedOpen: 1,
+      groups: [{ code: "storage-warning", episodes: 1 }],
+    },
+  });
+  expect(JSON.stringify(result)).not.toMatch(/aaaaaaaa-bbbb|actorId|sizeBytes/);
+  expect(
+    reportProject(
+      query,
+      { ...snapshot, incidents: { ...incidents, observedAtMs: now - 1 } },
+      now,
+    ),
+  ).toBeNull();
+  expect(
+    reportProject(
+      query,
+      {
+        ...snapshot,
+        period: {
+          ...period,
+          health: {
+            ...period.health,
+            source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
+          },
+        },
+      },
+      now,
+    ),
+  ).toBeNull();
+  expect(reportProject(query, snapshot, now + 10001)).toBeNull();
+  expect(reportProject({ ...query, refresh: true }, snapshot, now)).toBeNull();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    const readSourceDiagnosticReport = vi
+      .fn<
+        Parameters<
+          typeof createPrivateDiagnosticReport
+        >[0]["readSourceDiagnosticReport"]
+      >()
+      .mockResolvedValue(
+        snapshot as unknown as Awaited<
+          ReturnType<
+            Parameters<
+              typeof createPrivateDiagnosticReport
+            >[0]["readSourceDiagnosticReport"]
+          >
+        >,
+      );
+    const service = createPrivateDiagnosticReport({
+      readSourceDiagnosticReport,
+    });
+    const p = {
+      signal: new AbortController().signal,
+      stillSignedIn: vi.fn(async () => true),
+    };
+    expect(await service("owner", query, p)).toEqual(result);
+    expect(readSourceDiagnosticReport).toHaveBeenLastCalledWith(
+      "owner",
+      source,
+      7,
+    );
+    p.stillSignedIn.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    expect(await service("owner", query, p)).toBeNull();
+    p.stillSignedIn.mockResolvedValueOnce(false);
+    expect(await service("owner", query, p)).toBeNull();
+    expect(readSourceDiagnosticReport).toHaveBeenCalledTimes(2);
+  } finally {
+    clock.mockRestore();
+  }
+});
