@@ -5527,6 +5527,35 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
               },
             },
           });
+        if (input.action === "source-diagnostics") {
+          expect(input).toEqual({ action: "source-diagnostics", draftId: id });
+          return route.fulfill({
+            json: {
+              state: "source-diagnostics",
+              result: {
+                source: id,
+                evidenceState: "partial",
+                basis: "stored-observations-only",
+                findings: [
+                  {
+                    code: "possible-stagnation",
+                    severity: "warning",
+                    certainty: "possible",
+                    observedAtMs: 1800000000000,
+                    count: 1,
+                    thresholdMinutes: 120,
+                    recommendation: "check-arr-queue",
+                  },
+                ],
+                limitations: [
+                  "no-direct-indexer-or-client-query",
+                  "no-disk-or-causal-proof",
+                  "no-search-download-or-write",
+                ],
+              },
+            },
+          });
+        }
         if (input.action === "download-observations") {
           expect(input.draftId).toBe(id);
           const observedAtMs = 1800000000000,
@@ -6594,6 +6623,15 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
         /Stagnation possible \(observations rapprochées\) : 1\/3.*Seuil : 120 min/u,
       ),
     ).toBeVisible();
+    await page.getByRole("button", { name: "Consulter le diagnostic" }).click();
+    await expect(
+      page.getByText(/Preuves partielles.*aucune preuve disque ou causalité/u),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        /Avertissement · Stagnation possible \(1\) \/ 120 min · Possible.*Consulter la file dans Arr/u,
+      ),
+    ).toBeVisible();
     expect(reviews).toEqual([]);
     const wanted = page.locator("details").filter({
       has: page.getByText("Manquants et qualité cible", { exact: true }),
@@ -6962,6 +7000,7 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "system-mcp-statistics",
       "download-observations",
       "download-observations",
+      "source-diagnostics",
       "journal",
       "command-status",
       "journal",

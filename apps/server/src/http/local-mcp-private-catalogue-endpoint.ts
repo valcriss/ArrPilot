@@ -1,4 +1,8 @@
 import {
+  privateSourceDiagnosticsInput,
+  privateSourceDiagnosticsOutput,
+} from "../application/private-source-diagnostics.js";
+import {
   releaseGrabConfirmInput,
   releaseGrabOutput,
   projectReleaseGrabOutput,
@@ -449,6 +453,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   ) => Promise<z.infer<typeof privateMcpStatisticsOutput> | null>;
   recordToolObservation?: McpToolRecorder;
   readDownloadObservations?: PrivateCatalogue["readDownloadObservations"];
+  readSourceDiagnostics?: PrivateCatalogue["readSourceDiagnostics"];
   readCommandStatus?: ReadCommandStatus;
   reconcileCommandReceipt?: ReconcileCommandReceipt;
   readMediaEvidence?: ReadMediaEvidence;
@@ -1105,6 +1110,49 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return {
               content: [{ type: "text", text: JSON.stringify(output.data) }],
               structuredContent: output.data,
+            };
+          },
+        );
+      const sourceDiagnostics = options.readSourceDiagnostics;
+      if (sourceDiagnostics)
+        server.registerTool(
+          "diagnose_instance",
+          {
+            description:
+              "Read-only quick diagnosis from stored health and download observations for one currently authorized Arr instance. Distinguishes reported facts, derived results, possible issues and missing or stale evidence. No live query, causal proof, search, download or write.",
+            inputSchema: privateSourceDiagnosticsInput,
+            outputSchema: privateSourceDiagnosticsOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: unknown = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await sourceDiagnostics(authInfo, input, signal);
+            } catch {
+              /* redact */
+            }
+            const out = privateSourceDiagnosticsOutput.safeParse(result);
+            if (
+              !out.success ||
+              signal.aborted ||
+              out.data.source !== input.source
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
             };
           },
         );

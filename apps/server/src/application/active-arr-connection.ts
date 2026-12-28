@@ -1,3 +1,4 @@
+import { createPrivateSourceDiagnostics } from "./private-source-diagnostics.js";
 import {
   createActiveReleaseGrabAccess,
   releaseGrabAccessInput,
@@ -388,6 +389,7 @@ export const activeArrInput = z.discriminatedUnion("action", [
     })
     .refine((v) => v.mode !== "inherit" || v.channel === "internal"),
 
+  z.strictObject({ action: z.literal("source-diagnostics"), draftId }),
   z.strictObject({
     action: z.literal("download-observations"),
     draftId,
@@ -751,6 +753,7 @@ export function createActiveArrConnections(
     ? createPrivateSystemHealth(store, options.systemHealthRuntime)
     : undefined;
   const downloadObservations = createPrivateDownloadObservations(store);
+  const sourceDiagnostics = createPrivateSourceDiagnostics(store);
   const targetedAccess = createActiveTargetedAccess(options);
   const movieAdditionAccess = createActiveMovieAdditionAccess(options);
   const movieAddition = createActiveMovieAdditionExecution(options);
@@ -1340,6 +1343,16 @@ export function createActiveArrConnections(
       } finally {
         digest.fill(0);
       }
+    }
+    if (input.action === "source-diagnostics") {
+      const result = await sourceDiagnostics(
+        actor,
+        { source: input.draftId },
+        permission,
+      );
+      return result
+        ? { state: "source-diagnostics" as const, result }
+        : { state: "denied" as const };
     }
     if (input.action === "download-observations") {
       const value = await downloadObservations(

@@ -451,3 +451,35 @@ test("observed maintenance and unavailable candidates invalidate recent continui
     f.close();
   }
 });
+
+test("source diagnostic evidence shares a snapshot and fails closed on revoked access", async () => {
+  const { readSourceDiagnosticEvidenceUnderLease: diagnose } =
+    await import("./arr-source-diagnostics.js");
+  const f = fixture();
+  try {
+    expect(diagnose(f.file, "stranger", f.source)).toBeNull();
+    expect(diagnose(f.file, "observer", "arr-" + randomUUID())).toBeNull();
+    const initial = diagnose(f.file, "observer", f.source)!;
+    expect(initial.health.latest).toBeNull();
+    expect(initial.downloads.latest).toBeNull();
+    expect(initial.health.observedAtMs).toBe(initial.downloads.observedAtMs);
+    const binding = bind(f.file, f.source)!;
+    expect(
+      record(f.file, binding, { observedAtMs: f.now(), queue, history: page }),
+    ).toBe("recorded");
+    const result = diagnose(f.file, "observer", f.source)!;
+    expect(result.downloads.latest?.queue).toEqual(queue);
+    expect(result.health.observedAtMs).toBe(result.downloads.observedAtMs);
+    f.db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id=? AND instance_id=?",
+      )
+      .run("observer", f.source);
+    expect(diagnose(f.file, "observer", f.source)).toBeNull();
+    expect(
+      diagnose(f.file, "admin", f.source)?.downloads.latest?.queue,
+    ).toEqual(queue);
+  } finally {
+    f.close();
+  }
+});

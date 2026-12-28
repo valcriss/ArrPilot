@@ -1,3 +1,4 @@
+import { createPrivateSourceDiagnostics } from "../application/private-source-diagnostics.js";
 import type { createActiveReleaseGrabWorkflow } from "../application/active-release-grab-workflow.js";
 import type { VerifiedArrConnect } from "../application/verified-arr-status.js";
 import { createPrivateMcpStatistics } from "../application/private-mcp-statistics.js";
@@ -152,6 +153,9 @@ export async function startLocalPrivateMcpTrial(
       : undefined,
     activeSources
       ? createPrivateDownloadObservations(inspection.store)
+      : undefined,
+    activeSources
+      ? createPrivateSourceDiagnostics(inspection.store)
       : undefined,
   );
   try {
@@ -376,6 +380,7 @@ export async function startLocalPrivateMcpTrial(
             readCommandJournal: catalogue.readPage.readCommandJournal,
             readSchedulerInventory: catalogue.readPage.readSchedulerInventory,
             readHealthHistory: catalogue.readPage.readHealthHistory,
+            readSourceDiagnostics: catalogue.readPage.readSourceDiagnostics,
             readDownloadObservations:
               catalogue.readPage.readDownloadObservations,
             readCommandStatus: catalogue.readPage.readCommandStatus,

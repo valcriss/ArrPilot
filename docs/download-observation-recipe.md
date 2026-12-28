@@ -104,3 +104,25 @@ is enabled by this change.
 `ARRPILOT_DOWNLOAD_STAGNATION_MINUTES` (défaut/default 120, 1–1440 minutes) configure le seuil consultatif du collecteur. Seules les lignes natives actives sans avertissement, identité exacte film/épisode + transfert unique, date d'ajout et compteurs cohérents, dans une page complète, sont éligibles. Un compteur restant inchangé sur des créneaux successifs (écart max 90 s) produit un **risque de stagnation**, pas un diagnostic ni une preuve de continuité réseau. Une interruption de plus de 90 s, une pause, un changement de compteur/identité, maintenance observée ou un redémarrage invalident la continuité. Les empreintes HMAC privées, à durée d'un processus, ne sont ni exposées ni rapprochées entre instances ; SQLite conserve seulement le dernier état privé par source et les comptes agrégés de recette. Une restauration efface le suivi privé. Web et MCP affichent nombre éligible/risque et seuil de la mesure. Anciennes mesures sans champ : inconnues. Aucune action, notification, preuve de succès ou accès au client.
 
 Only complete, unambiguous active samples qualify. Gaps exceeding 90 seconds, changes, observed maintenance and process restarts reset continuity. The configured threshold is applied to closely spaced observations, not proof of network continuity. Web and MCP report counts and threshold, not identities; historical samples without the field have unknown coverage. No command, notification or final result is inferred.
+
+## Diagnostic rapide / Quick instance diagnosis (DIA-001–004, DIA-008)
+
+Dans la recette locale privée, « Consulter le diagnostic » et l'outil MCP
+`diagnose_instance {source}` lisent les observations de santé et de téléchargement
+depuis le même instantané SQLite, avec les droits de l'acteur sur l'instance.
+Un constat distingue fait remonté, dérivé, possible ou inconnu, avec sa date et
+une recommandation non exécutée. Une file partielle ou périmée ne devient pas
+une file vide. Ce diagnostic ne contacte ni Arr, ni son indexeur/client, ne
+déclenche aucune recherche, écriture ou téléchargement, et ne prouve ni cause
+ni fichier sur disque. Le diagnostic média/approfondi et les incidents restent
+des parcours distincts à qualifier.
+
+In the private local recipe, “Read diagnosis” and the MCP tool
+`diagnose_instance {source}` read health and download observations from the
+same SQLite snapshot subject to the actor's current source permissions.
+Findings distinguish reported, derived, possible and unknown evidence, with
+an observation timestamp and a recommendation that is not executed. Partial
+or stale queues are not treated as empty. This diagnosis does not contact Arr,
+its indexer or client, trigger searches, writes or downloads, or establish
+causation or disk files. Media/deep diagnostics and incidents remain separate
+journeys to qualify.

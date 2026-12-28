@@ -813,6 +813,27 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
       }
       return health;
     },
+    readSourceDiagnostics: async () => ({
+      source,
+      observedAtMs,
+      evidenceState: "partial",
+      findings: [
+        {
+          code: "health-missing",
+          severity: "warning",
+          certainty: "unknown",
+          evidence: "health",
+          observedAtMs: null,
+          recommendation: "wait-for-observation",
+        },
+      ],
+      basis: "stored-observations-only",
+      limitations: [
+        "no-direct-indexer-or-client-query",
+        "no-disk-or-causal-proof",
+        "no-search-download-or-write",
+      ],
+    }),
     readDownloadObservations: async () => ({
       source,
       observedAtMs,
@@ -995,6 +1016,24 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
         },
       },
     });
+    expect(await call("diagnose_instance")).toMatchObject({
+      result: {
+        structuredContent: {
+          source,
+          evidenceState: "partial",
+          basis: "stored-observations-only",
+          findings: [{ code: "health-missing", certainty: "unknown" }],
+        },
+      },
+    });
+    expect(
+      await call("diagnose_instance", {
+        source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await call("diagnose_instance", { source, action: "search" }),
+    ).not.toHaveProperty("result.structuredContent");
     expect(await call("get_download_observations")).toMatchObject({
       result: {
         structuredContent: {
@@ -1044,6 +1083,7 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     revoked = true;
     expect(await call("get_scheduler_status")).toEqual({ status: 401 });
     expect(await call("get_download_observations")).toEqual({ status: 401 });
+    expect(await call("diagnose_instance")).toEqual({ status: 401 });
   } finally {
     await endpoint.close();
   }

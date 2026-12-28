@@ -2150,6 +2150,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         "get_weekly_digest",
         "get_notification_preferences",
         "get_download_observations",
+        "diagnose_instance",
       ]) {
         const tool = activeTools.tools.find((t) => t.name === name);
         assert.equal(tool?.annotations?.readOnlyHint, true);
@@ -2782,6 +2783,25 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "sampled-page-counts-not-transfer-totals",
         );
 
+        const diagnosis = await activeClient.callTool({
+          name: "diagnose_instance",
+          arguments: { source: id },
+        });
+        assert.notEqual(diagnosis.isError, true);
+        assert.equal(diagnosis.structuredContent.source, id);
+        assert.equal(diagnosis.structuredContent.evidenceState, "partial");
+        assert.ok(
+          diagnosis.structuredContent.findings.some(
+            (f) => f.code === "downloads-missing" && f.certainty === "unknown",
+          ),
+        );
+        const webDiagnosis = await active({
+          action: "source-diagnostics",
+          draftId: id,
+        });
+        assert.equal(webDiagnosis.state, "source-diagnostics");
+        assert.equal(webDiagnosis.result.source, id);
+        assert.equal(webDiagnosis.result.evidenceState, "partial");
         assert.equal(sources[kind].hits.length, before);
         const webJournal = await active({ action: "journal", draftId: id });
         assert.equal(webJournal.state, "journal");
@@ -2933,6 +2953,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "get_weekly_digest",
           "get_notification_preferences",
           "get_download_observations",
+          "diagnose_instance",
         ])
           await activeClient.callTool({ name, arguments: { source: id } }).then(
             (result) => assert.equal(result.isError, true),

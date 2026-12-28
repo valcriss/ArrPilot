@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import {
   withArrConnectionRead as read,
   withArrConnectionWrite as write,
@@ -259,77 +260,93 @@ export function readDownloadObservationsUnderLease(
     (days !== 1 && days !== 7)
   )
     return null;
-  return read(file, (db) => {
-    const activation = readVisibleActivation(db, actor, source);
-    if (!activation) return null;
-    const now = Date.now(),
-      to = Math.floor(now / minute) * minute,
-      from = to - days * day;
-    if (!integer(now, 8640000000000000) || from < 1) return null;
-    const records = db
-      .prepare(
-        "SELECT slot,observed_at_ms,state,queue_json,history_json FROM arr_download_observations WHERE instance_id=? AND activation_id=? AND observed_at_ms>=? AND observed_at_ms<=? ORDER BY observed_at_ms DESC LIMIT 10082",
-      )
-      .all(source, activation, Math.max(from, now - 7 * day), now);
-    const rows: StoredDownloadSample[] = [];
-    for (const r of records) {
-      const sample = parseRow(r);
-      if (!sample) return null;
-      rows.push(sample);
+  return read(file, (db) =>
+    readDownloadObservationsSnapshot(db, actor, source, days, Date.now()),
+  );
+}
+/** Internal read-only projection in the caller's SQLite snapshot. */
+export function readDownloadObservationsSnapshot(
+  db: DatabaseSync,
+  actor: string,
+  source: string,
+  days: 1 | 7,
+  now: number,
+): DownloadObservationReport | null {
+  if (
+    typeof actor !== "string" ||
+    typeof source !== "string" ||
+    !sourcePattern.test(source) ||
+    (days !== 1 && days !== 7)
+  )
+    return null;
+  const activation = readVisibleActivation(db, actor, source);
+  if (!activation) return null;
+  const to = Math.floor(now / minute) * minute,
+    from = to - days * day;
+  if (!integer(now, 8640000000000000) || from < 1) return null;
+  const records = db
+    .prepare(
+      "SELECT slot,observed_at_ms,state,queue_json,history_json FROM arr_download_observations WHERE instance_id=? AND activation_id=? AND observed_at_ms>=? AND observed_at_ms<=? ORDER BY observed_at_ms DESC LIMIT 10082",
+    )
+    .all(source, activation, Math.max(from, now - 7 * day), now);
+  const rows: StoredDownloadSample[] = [];
+  for (const r of records) {
+    const sample = parseRow(r);
+    if (!sample) return null;
+    rows.push(sample);
+  }
+  const closed = rows.filter((r) => r.observedAtMs < to),
+    expectedSlots = days * 1440;
+  if (closed.length > expectedSlots || rows.length > expectedSlots + 1)
+    return null;
+  const queue = {
+    complete: 0,
+    partial: 0,
+    unavailable: 0,
+    peakReportedTotal: null as number | null,
+    peakDownloadingInPage: null as number | null,
+  };
+  const history = { complete: 0, partial: 0, unavailable: 0 };
+  let maintenanceSlots = 0;
+  for (const sample of closed) {
+    if (sample.state === "maintenance") {
+      maintenanceSlots++;
+      continue;
     }
-    const closed = rows.filter((r) => r.observedAtMs < to),
-      expectedSlots = days * 1440;
-    if (closed.length > expectedSlots || rows.length > expectedSlots + 1)
-      return null;
-    const queue = {
-      complete: 0,
-      partial: 0,
-      unavailable: 0,
-      peakReportedTotal: null as number | null,
-      peakDownloadingInPage: null as number | null,
-    };
-    const history = { complete: 0, partial: 0, unavailable: 0 };
-    let maintenanceSlots = 0;
-    for (const sample of closed) {
-      if (sample.state === "maintenance") {
-        maintenanceSlots++;
-        continue;
-      }
-      if (sample.queue === null) queue.unavailable++;
-      else {
-        if (sample.queue.rows === sample.queue.total) queue.complete++;
-        else queue.partial++;
-        queue.peakReportedTotal = Math.max(
-          queue.peakReportedTotal ?? 0,
-          sample.queue.total,
-        );
-        queue.peakDownloadingInPage = Math.max(
-          queue.peakDownloadingInPage ?? 0,
-          sample.queue.downloading,
-        );
-      }
-      if (sample.history === null) history.unavailable++;
-      else if (sample.history.rows === sample.history.total) history.complete++;
-      else history.partial++;
+    if (sample.queue === null) queue.unavailable++;
+    else {
+      if (sample.queue.rows === sample.queue.total) queue.complete++;
+      else queue.partial++;
+      queue.peakReportedTotal = Math.max(
+        queue.peakReportedTotal ?? 0,
+        sample.queue.total,
+      );
+      queue.peakDownloadingInPage = Math.max(
+        queue.peakDownloadingInPage ?? 0,
+        sample.queue.downloading,
+      );
     }
-    const latest = rows[0] ?? null;
-    return {
-      source,
-      observedAtMs: now,
-      days,
-      intervalMs: 60000,
-      fromMs: from,
-      toMs: to,
-      expectedSlots,
-      recordedSlots: closed.length,
-      maintenanceSlots,
-      missingSlots: expectedSlots - closed.length,
-      queue,
-      history,
-      latest,
-      latestStale: latest === null || now - latest.observedAtMs > 120000,
-      recent: rows.slice(0, 20),
-      basis: "sampled-page-counts-not-transfer-totals",
-    };
-  });
+    if (sample.history === null) history.unavailable++;
+    else if (sample.history.rows === sample.history.total) history.complete++;
+    else history.partial++;
+  }
+  const latest = rows[0] ?? null;
+  return {
+    source,
+    observedAtMs: now,
+    days,
+    intervalMs: 60000,
+    fromMs: from,
+    toMs: to,
+    expectedSlots,
+    recordedSlots: closed.length,
+    maintenanceSlots,
+    missingSlots: expectedSlots - closed.length,
+    queue,
+    history,
+    latest,
+    latestStale: latest === null || now - latest.observedAtMs > 120000,
+    recent: rows.slice(0, 20),
+    basis: "sampled-page-counts-not-transfer-totals",
+  };
 }
