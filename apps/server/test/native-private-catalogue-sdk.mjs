@@ -177,6 +177,14 @@ export async function rehearseNativeCatalogueSdk(
     assert.equal(filtered.statistics.storage.knownReportedFiles, 1);
     assert.equal(filtered.statistics.storage.unknownReportedFiles, 0);
     assert.equal(filtered.statistics.storage.declaredBytes, "5368709120");
+    assert.deepEqual(filtered.statistics.genres.buckets, [
+      { genre: "action", count: 1 },
+      { genre: "science-fiction", count: 1 },
+      { genre: "other", count: 1 },
+    ]);
+    assert.equal(filtered.statistics.genres.taggedTitles, 1);
+    assert.doesNotMatch(JSON.stringify(filtered), /Synthetic-Unclassified/u);
+
     const queueCall = () =>
       client.callTool({
         name: "read_local_arr_download_queue",

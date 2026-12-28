@@ -1,3 +1,4 @@
+import type { LibraryRowMetadata } from "./private-library-metadata.js";
 import { privateObservationEvidence } from "./private-observation-contract.js";
 import {
   privateMovieReleaseDates,
@@ -149,10 +150,11 @@ export const privateSingleCataloguePageOutput = cataloguePageOutput(
   true,
 );
 
-type Row = Pick<z.infer<typeof pageRow>, "title" | "year" | "monitored"> & {
-  id: number;
-  canonicalId?: number;
-};
+type Row = Pick<z.infer<typeof pageRow>, "title" | "year" | "monitored"> &
+  LibraryRowMetadata & {
+    id: number;
+    canonicalId?: number;
+  };
 type SeriesRow = Row & { reportedEpisodeFiles?: number };
 type MovieRow = Row & {
   hasFile: boolean;

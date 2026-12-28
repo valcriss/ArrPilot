@@ -699,3 +699,83 @@ test("distinguishes known Sonarr episode file counts, zero, unknown, and empty r
     },
   });
 });
+
+test("multiple canonical genre memberships and Sonarr declared size are aggregated across matching copies", () => {
+  const catalogue = {
+    kind: "sonarr" as const,
+    library: {
+      series: [
+        {
+          id: 1,
+          title: "Series One",
+          year: 2026,
+          monitored: true,
+          reportedEpisodeFiles: 2,
+          genreKeys: ["drama", "comedy"] as Array<"drama" | "comedy">,
+          reportedSeriesBytes: Number.MAX_SAFE_INTEGER,
+        },
+        {
+          id: 2,
+          title: "Series Two",
+          year: 2025,
+          monitored: false,
+          reportedEpisodeFiles: 1,
+          genreKeys: ["drama"] as Array<"drama">,
+          reportedSeriesBytes: Number.MAX_SAFE_INTEGER,
+        },
+        {
+          id: 3,
+          title: "Series Three",
+          year: 2025,
+          monitored: false,
+          reportedEpisodeFiles: 0,
+          genreKeys: [],
+          reportedSeriesBytes: 0,
+        },
+        { id: 4, title: "Series Four", year: 0, monitored: false },
+      ],
+    },
+  };
+  const result = projectPrivateCataloguePage(catalogue, {
+    source,
+    page: 1,
+    includeStatistics: true,
+  });
+  expect(result).toMatchObject({
+    statistics: {
+      titles: 4,
+      genres: {
+        buckets: [
+          { genre: "comedy", count: 1 },
+          { genre: "drama", count: 2 },
+        ],
+        taggedTitles: 2,
+        emptyTitles: 1,
+        unknownTitles: 1,
+      },
+      seriesStorage: {
+        knownSeries: 3,
+        unknownSeries: 1,
+        declaredBytes: (2n * BigInt(Number.MAX_SAFE_INTEGER)).toString(),
+        basis: "source-declared-not-physical-or-deduplicated",
+      },
+    },
+  });
+  const filtered = projectPrivateCataloguePage(catalogue, {
+    source,
+    page: 1,
+    year: 2025,
+    includeStatistics: true,
+  });
+  expect(filtered).toMatchObject({
+    statistics: {
+      titles: 2,
+      genres: { taggedTitles: 1, emptyTitles: 1, unknownTitles: 0 },
+      seriesStorage: {
+        knownSeries: 2,
+        unknownSeries: 0,
+        declaredBytes: String(Number.MAX_SAFE_INTEGER),
+      },
+    },
+  });
+});

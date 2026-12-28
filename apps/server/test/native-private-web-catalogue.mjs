@@ -294,6 +294,10 @@ export async function rehearseNativeWebCatalogue(
       section.getByText("Statistiques de cette source", { exact: true }),
     ).toBeVisible();
     await expect(
+      section.getByText("Genres (plusieurs par titre) :", { exact: false }),
+    ).toContainText("science-fiction : 1");
+
+    await expect(
       section.getByText("Film(s) suivis : 0 · non suivis : 1", { exact: true }),
     ).toBeVisible();
     await expect(

@@ -1,3 +1,5 @@
+import { matchesPrivateCatalogueStatistics } from "./private-library-statistics.js";
+import { projectPrivateCataloguePage } from "./local-mcp-private-catalogue-page.js";
 import { createPrivateLibraryGrowth } from "./private-library-growth.js";
 import {
   createPrivateDiagnosticReport,
@@ -374,6 +376,7 @@ export const activeArrInput = z.discriminatedUnion("action", [
     proof: z.string().regex(/^\d{13}\.[0-9a-f]{64}$/u),
   }),
   z.strictObject({ action: z.literal("read"), draftId }),
+  z.strictObject({ action: z.literal("library-statistics"), draftId }),
   z.strictObject({ action: z.literal("notification-delivery-list") }),
   z.strictObject({
     action: z.literal("notification-delivery-approve"),
@@ -1238,7 +1241,9 @@ export function createActiveArrConnections(
         );
         return out.success &&
           (out.data.state === "unavailable" ||
-            (out.data.kind === "radarr" && out.data.page === input.query.page))
+            (out.data.kind === "radarr" &&
+              out.data.page === input.query.page &&
+              matchesPrivateCatalogueStatistics(out.data, input.query)))
           ? { state: "review" as const, result: out.data }
           : denied;
       }
@@ -2513,6 +2518,33 @@ export function createActiveArrConnections(
     }
     const id = input.draftId;
     if (input.action === "read") return activeReader(actor, id, permission);
+    if (input.action === "library-statistics") {
+      const result = await activeReader(actor, id, {
+        ...permission,
+        includeLibraryMetadata: true,
+      });
+      if (
+        result.state !== "available" ||
+        permission.signal.aborted ||
+        !(await permission.stillSignedIn())
+      )
+        return { state: "denied" as const };
+      const query = { source: id, page: 1, includeStatistics: true as const };
+      const projected = privateSingleCataloguePageOutput.safeParse(
+        projectPrivateCataloguePage(result, query),
+      );
+      return projected.success &&
+        projected.data.state === "observed" &&
+        matchesPrivateCatalogueStatistics(projected.data, query) &&
+        !permission.signal.aborted &&
+        (await permission.stillSignedIn())
+        ? {
+            state: "library-statistics" as const,
+            result: projected.data.statistics!,
+          }
+        : { state: "denied" as const };
+    }
+
     if (input.action === "command-reconcile")
       return reconcile(
         actor,

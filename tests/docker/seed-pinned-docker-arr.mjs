@@ -152,6 +152,12 @@ try {
       FROM Movies m CROSS JOIN MovieMetadata e
       WHERE e.TmdbId >= 2000002002
     `);
+    // Explicit isolated native genre metadata; never an arbitrary raw label in the aggregate.
+    database
+      .prepare("UPDATE MovieMetadata SET Genres=? WHERE TmdbId=2000002002")
+      .run(
+        JSON.stringify(["Action", "Science Fiction", "Synthetic-Unclassified"]),
+      );
     // Make one disposable Radarr row report a real native MovieFile model.
     // No video file is created; this validates declared metadata only.
     const film = database
