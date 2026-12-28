@@ -1,4 +1,8 @@
 import {
+  createPrivateLibrarySearch,
+  privateLibrarySearchInput,
+} from "./private-library-search.js";
+import {
   createPrivateMediaVersions,
   privateMediaVersionsInput,
 } from "./private-library-versions.js";
@@ -531,6 +535,20 @@ export function createLocalMcpRecentlyAdded(
       return Promise.resolve(null);
     return authorize(auth, q.data.source, signal, (actor, permission) =>
       read(actor, q.data, permission),
+    );
+  };
+}
+export function createLocalMcpLibrarySearch(
+  options: Parameters<typeof createPrivateLibrarySearch>[0],
+  oauth: FixtureReadOptions["oauth"],
+) {
+  const read = createPrivateLibrarySearch(options),
+    authorize = withPrivateGroupConsent(oauth);
+  return (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+    const q = privateLibrarySearchInput.safeParse(input);
+    if (!q.success) return Promise.resolve(null);
+    return authorize(auth, q.data.sources, signal, (actor, p) =>
+      read(actor, q.data, p),
     );
   };
 }
