@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 /** Closed genre vocabulary. Native labels are never returned or persisted.
  * Unrecognized valid labels share the 'other' bucket; an invalid/absent
  * array is unknown, and an explicitly empty array is distinct. */
@@ -67,6 +69,7 @@ export type LibraryRowMetadata = {
   endedSeries?: boolean;
   genreKeys?: LibraryGenre[];
   reportedSeriesBytes?: number;
+  nativeAddedAt?: string;
 };
 export function readLibraryRowMetadata(
   raw: unknown,
@@ -77,6 +80,10 @@ export function readLibraryRowMetadata(
     genreKeys = parseLibraryGenres(data.genres);
   const fields: LibraryRowMetadata =
     genreKeys === undefined ? {} : { genreKeys };
+  // Only the explicit native registration timestamp, never a release date.
+  const added = z.iso.datetime({ offset: true }).safeParse(data.added);
+  if (added.success && Number.isFinite(Date.parse(added.data)))
+    fields.nativeAddedAt = new Date(added.data).toISOString();
   if (
     kind === "sonarr" &&
     data.statistics &&

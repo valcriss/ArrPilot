@@ -6121,6 +6121,76 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
             },
           });
         }
+        if (input.action === "library-recently-added") {
+          expect(input.source).toBe(id);
+          expect(input.page).toBe(1);
+          expect(input.days).toBe(7);
+          return route.fulfill({
+            json: {
+              state: "library-recently-added",
+              result: {
+                source: id,
+                kind: "sonarr",
+                basis: "native-catalogue-registration-dates",
+                scope: "single-source-observed-copies",
+                observedAt: "2026-12-28T12:00:00.000Z",
+                since: "2026-12-21T12:00:00.000Z",
+                days: 7,
+                page: 1,
+                observedCopies: 4,
+                total: 1,
+                unknownDates: 1,
+                futureDates: 1,
+                olderDates: 1,
+                nextPage: null,
+                rows: [
+                  {
+                    nativeId: 42,
+                    title: "Série ajoutée récemment",
+                    canonicalId: 42,
+                    addedAt: "2026-12-27T12:00:00.000Z",
+                  },
+                ],
+              },
+            },
+          });
+        }
+        if (
+          input.action === "review" &&
+          input.review === "history" &&
+          input.query?.filters?.event === "folder-import-recorded"
+        ) {
+          expect(input.draftId).toBe(id);
+          expect(input.query.source).toBe(id);
+          return route.fulfill({
+            json: {
+              state: "review",
+              result: {
+                state: "observed",
+                kind: "sonarr",
+                page: 1,
+                totalRecords: 1,
+                nextPage: null,
+                observedAt: "2026-12-28T12:00:00.000Z",
+                fileEvidence: "not-checked",
+                receiptCorrelation: "not-established",
+                appliedFilters: { event: "folder-import-recorded" },
+                rows: [
+                  {
+                    eventId: 7,
+                    event: "folder-import-recorded",
+                    occurredAt: "2026-12-27T12:00:00.000Z",
+                    media: {
+                      kind: "episode",
+                      seriesTitle: "Dossier importé",
+                      episodeTitle: null,
+                    },
+                  },
+                ],
+              },
+            },
+          });
+        }
         if (input.action === "library-statistics") {
           expect(input.draftId).toBe(id);
           return route.fulfill({
@@ -7339,6 +7409,33 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
         exact: false,
       }),
     ).toBeVisible();
+    const recentAdded = activeStats.getByRole("region", {
+      name: "Ajouts récents",
+    });
+    await recentAdded
+      .getByRole("button", { name: "Consulter", exact: true })
+      .click();
+    await expect(recentAdded.getByRole("status")).toContainText(
+      "Dates inconnues : 1",
+    );
+    await expect(
+      recentAdded.getByText("Série ajoutée récemment", { exact: false }),
+    ).toBeVisible();
+    const recentImported = activeStats.getByRole("region", {
+      name: "Imports récents",
+    });
+    await recentImported
+      .getByLabel("Type d’événement")
+      .selectOption("folder-import-recorded");
+    await recentImported
+      .getByRole("button", { name: "Consulter", exact: true })
+      .click();
+    await expect(recentImported.getByRole("status")).toContainText(
+      "Fichiers non vérifiés",
+    );
+    await expect(
+      recentImported.getByText("Dossier importé", { exact: false }),
+    ).toBeVisible();
     const taste = page.getByRole("region", {
       name: "Préférences et recommandations",
     });
@@ -7927,6 +8024,8 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "download-observations",
       "download-observations",
       "library-statistics",
+      "library-recently-added",
+      "review",
       "taste-read",
       "taste-save",
       "taste-candidates",
