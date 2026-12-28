@@ -1,3 +1,4 @@
+import { pruneDownloadIncidents } from "./arr-download-incidents.js";
 import { pruneLocalNotifications } from "./local-notifications.js";
 import { pruneServiceVersions } from "./arr-service-versions.js";
 import type { DatabaseSync } from "node:sqlite";
@@ -73,6 +74,7 @@ export function maintainHealthRollupsUnderLease(
   return write(file, (db) => {
     pruneServiceVersions(db, now);
     pruneLocalNotifications(db, now);
+    pruneDownloadIncidents(db, now);
     const candidates = db
       .prepare(
         `WITH slots AS (

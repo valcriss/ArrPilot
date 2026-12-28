@@ -294,3 +294,36 @@ partial/maintenance queue and history slots, and retained alert episodes
 pre-installation history or continuous uptime. No transfer totals, native
 refresh or write. Separate scheduled reports and durable media/download
 incidents remain to qualify.
+
+## Incidents durables de téléchargement / Durable download condition episodes (DIA-006)
+
+Le centre d'incidents réunit les alertes de santé et les épisodes **agrégés
+par instance** issus de la file active complète et non filtrée : blocages,
+échecs signalés et stagnation possible. Un épisode reste ouvert pour le même
+code et la même activation ; les observations répétées mettent seulement à
+jour sa date et son dernier compte. Celui-ci est un nombre de lignes
+observées, non un total de transferts ni une identité de fichier.
+Les données manquantes, partielles, de maintenance et les états inconnus
+ne prouvent pas la disparition d'une condition. Une stagnation réinitialisée
+après une lacune reste ouverte tant que des téléchargements ou états
+indéterminés sont signalés. Une condition non observée sur une file complète
+n'est **pas une résolution technique** ; activation terminée et restauration
+interrompent explicitement les épisodes. Le centre Web permet l'acquittement
+après confirmation administrateur MFA et droits exacts (jamais une fermeture)
+et le MCP `list_source_incidents` les consulte en lecture seule. Pas de titres,
+chemins, identifiants natifs ni données d'acteur exposés. Rétention 366 jours
+pour les épisodes fermés. Notifications configurables distinctes à qualifier.
+
+The incident centre combines health alerts and source-level aggregate episodes
+from complete unfiltered active queue observations: blocks, reported failures
+and possible stagnation. Repeated observations of the same code and activation
+update the last observation/count, not the episode ID. Counts are observed
+queue rows, never unique transfers or file identity. Missing, partial,
+maintenance or unknown evidence cannot establish clearance. A reset of
+stagnation after a gap does not clear an open episode while downloads or
+unknown rows remain reported. Condition no longer observed is not technical
+resolution; deactivation and restore explicitly interrupt episodes. Web
+acknowledgement requires exact current administrative MFA and source access,
+with confirmation; MCP `list_source_incidents` is read-only. No raw titles,
+paths, native identities or actor data; closed episodes retained 366 days.
+Configurable separate notifications remain to qualify.

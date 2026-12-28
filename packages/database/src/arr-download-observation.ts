@@ -1,3 +1,4 @@
+import { updateDownloadIncidents } from "./arr-download-incidents.js";
 import type { DatabaseSync } from "node:sqlite";
 import {
   withArrConnectionRead as read,
@@ -212,6 +213,15 @@ export function recordDownloadObservationUnderLease(
               dated: history.dated,
             }),
       ).changes;
+    if (n === 1)
+      updateDownloadIncidents(
+        db,
+        b.sourceId,
+        b.activationId,
+        at,
+        queue,
+        stagnation,
+      );
     db.prepare(
       "DELETE FROM arr_download_stagnation WHERE observed_at_ms<?",
     ).run(now - 120000);

@@ -1158,7 +1158,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "list_source_incidents",
           {
             description:
-              "Read incident episodes from the retained health alert history of one currently authorized Arr instance. Open, acknowledged, observed recovery, severity change and interrupted states are distinct; repeated alerts group by code without carrying acknowledgment into recurrence. Current activation only, bounded 100 recent episodes over 1/7/30/365 days. No native request, acknowledgment, search, download or write.",
+              "Read retained health alerts and source-level download condition episodes for one currently authorized Arr instance. Open, acknowledged, observed health recovery, severity change, condition not observed and interrupted states are distinct. A download condition ending never proves transfer success or import. Last observed count is an aggregate of queue rows, not transfers. Repeated episodes group by code without carrying acknowledgment into recurrence. Current activation only, bounded 100 recent episodes over 1/7/30/365 days. No native request, acknowledgment, search, download or write.",
             inputSchema: privateSourceIncidentsInput,
             outputSchema: privateSourceIncidentsOutput,
             annotations: {
