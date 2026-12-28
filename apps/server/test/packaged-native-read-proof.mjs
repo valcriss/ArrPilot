@@ -2153,6 +2153,8 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         "diagnose_instance",
         "list_source_incidents",
         "diagnose_media",
+        "diagnose_quality",
+        "diagnose_instances",
       ]) {
         const tool = activeTools.tools.find((t) => t.name === name);
         assert.equal(tool?.annotations?.readOnlyHint, true);
@@ -2165,6 +2167,34 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           (t) =>
             t.name === "get_arrpilot_health" || t.name === "get_system_health",
         ),
+      );
+      const diagnosticSources = [chosen.saved.id, other.saved.id];
+      const hitsBeforeGroup = [chosen.hits.length, other.hits.length];
+      const group = await activeClient.callTool({
+        name: "diagnose_instances",
+        arguments: { sources: diagnosticSources },
+      });
+      assert.notEqual(group.isError, true);
+      assert.equal(group.structuredContent.observedSources, 2);
+      assert.equal(group.structuredContent.partialSources, 2);
+      assert.deepEqual(
+        group.structuredContent.sources.map((s) => s.source),
+        diagnosticSources,
+      );
+      assert.ok(
+        group.structuredContent.sources.every(
+          (s) => s.result.observedAtMs === group.structuredContent.observedAtMs,
+        ),
+      );
+      const webGroup = await active({
+        action: "source-diagnostics-group",
+        sources: diagnosticSources,
+      });
+      assert.equal(webGroup.state, "source-diagnostics-group");
+      assert.equal(webGroup.result.observedSources, 2);
+      assert.deepEqual(
+        [chosen.hits.length, other.hits.length],
+        hitsBeforeGroup,
       );
       const supervisedToken = await obtainToken(
         [chosen.saved.id],
@@ -2488,6 +2518,25 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           ...quality,
           observedAt: mcpQuality.structuredContent.observedAt,
         });
+        const qualityDiagnosis = await activeClient.callTool({
+          name: "diagnose_quality",
+          arguments: assessmentInput,
+        });
+        assert.notEqual(qualityDiagnosis.isError, true);
+        assert.deepEqual(
+          qualityDiagnosis.structuredContent.target,
+          source.target,
+        );
+        assert.deepEqual(
+          qualityDiagnosis.structuredContent.diagnosis,
+          quality.diagnosis,
+        );
+        assert.ok(
+          qualityDiagnosis.structuredContent.diagnosis.findings.some(
+            (f) => f.code === "declared-file-present",
+          ),
+        );
+        assert.equal(feeds[kind].stats().searches, beforeSearch);
         const wantedInput = {
           source: id,
           mode: "missing",

@@ -1,3 +1,8 @@
+import {
+  projectPrivateQualityProfiles,
+  projectPrivateQualityAssignment,
+  attachPrivateQualityAssessment,
+} from "../application/private-arr-quality-profile.js";
 import { sonarrModeChildId } from "../application/sonarr-episode-mode-execution.js";
 import {
   episodeMonitoringBatchChildId,
@@ -844,6 +849,53 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
         diskEvidence: "not-checked",
       };
     },
+    readQualityProfiles: async (_auth, input) => {
+      if (
+        !input ||
+        typeof input !== "object" ||
+        !("source" in input) ||
+        input.source !== source ||
+        !("target" in input) ||
+        !input.target ||
+        typeof input.target !== "object" ||
+        !("movieId" in input.target) ||
+        input.target.movieId !== 8
+      )
+        return null;
+      const target = { kind: "film" as const, movieId: 8, tmdbId: 401 };
+      const profile = {
+        id: 7,
+        name: "Example profile",
+        cutoff: 3,
+        upgradeAllowed: false,
+        items: [
+          {
+            id: 0,
+            name: null,
+            quality: { id: 3, name: "HD" },
+            allowed: true,
+            items: [],
+          },
+        ],
+        formatItems: [],
+      };
+      const assignment = projectPrivateQualityAssignment("Radarr", target, {
+        id: 8,
+        tmdbId: 401,
+        monitored: false,
+        qualityProfileId: 7,
+        hasFile: false,
+        movieFileId: 0,
+      })!;
+      return attachPrivateQualityAssessment(
+        source,
+        projectPrivateQualityProfiles("Radarr", { source, profileId: 7 }, [
+          profile,
+        ]),
+        assignment,
+        { state: "none" },
+      );
+    },
     readSourceIncidents: async () => ({
       source,
       observedAtMs,
@@ -873,6 +925,49 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
       limitations: [
         "no-direct-indexer-or-client-query",
         "no-disk-or-causal-proof",
+        "no-search-download-or-write",
+      ],
+    }),
+    readSourceDiagnosticsGroup: async () => ({
+      observedAtMs,
+      sources: [
+        {
+          source,
+          state: "observed",
+          highestSeverity: "warning",
+          result: {
+            source,
+            observedAtMs,
+            evidenceState: "partial",
+            findings: [
+              {
+                code: "health-missing",
+                severity: "warning",
+                certainty: "unknown",
+                evidence: "health",
+                observedAtMs: null,
+                recommendation: "wait-for-observation",
+              },
+            ],
+            basis: "stored-observations-only",
+            limitations: [
+              "no-direct-indexer-or-client-query",
+              "no-disk-or-causal-proof",
+              "no-search-download-or-write",
+            ],
+          },
+        },
+        {
+          source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
+          state: "unavailable",
+        },
+      ],
+      observedSources: 1,
+      partialSources: 1,
+      unavailableSources: 1,
+      basis: "two-selected-sources-same-stored-snapshot",
+      limitations: [
+        "no-global-or-transfer-total",
         "no-search-download-or-write",
       ],
     }),
@@ -1080,6 +1175,35 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     expect(
       await call("diagnose_media", { ...mediaQuery, action: "search" }),
     ).not.toHaveProperty("result.structuredContent");
+    const qualityQuery = {
+      source,
+      target: { kind: "film", movieId: 8, tmdbId: 401 },
+    };
+    expect(await call("diagnose_quality", qualityQuery)).toMatchObject({
+      result: {
+        structuredContent: {
+          source,
+          profileId: 7,
+          target: qualityQuery.target,
+          diagnosis: {
+            findings: expect.arrayContaining([
+              expect.objectContaining({ code: "effective-monitoring-off" }),
+              expect.objectContaining({ code: "declared-file-missing" }),
+              expect.objectContaining({ code: "upgrades-disabled" }),
+            ]),
+          },
+        },
+      },
+    });
+    expect(
+      await call("diagnose_quality", {
+        ...qualityQuery,
+        target: { kind: "film", movieId: 9 },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await call("diagnose_quality", { ...qualityQuery, search: true }),
+    ).not.toHaveProperty("result.structuredContent");
     expect(
       await call("list_source_incidents", { source, days: 1 }),
     ).toMatchObject({
@@ -1121,6 +1245,28 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     ).not.toHaveProperty("result.structuredContent");
     expect(
       await call("diagnose_instance", { source, action: "search" }),
+    ).not.toHaveProperty("result.structuredContent");
+    const otherSource = "arr-85c70004-a050-48dd-a8fa-410f31be87f1";
+    expect(
+      await call("diagnose_instances", { sources: [source, otherSource] }),
+    ).toMatchObject({
+      result: {
+        structuredContent: {
+          observedSources: 1,
+          partialSources: 1,
+          unavailableSources: 1,
+          sources: [
+            { source, state: "observed" },
+            { source: otherSource, state: "unavailable" },
+          ],
+        },
+      },
+    });
+    expect(
+      await call("diagnose_instances", { sources: [otherSource, source] }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await call("diagnose_instances", { sources: [source, source] }),
     ).not.toHaveProperty("result.structuredContent");
     expect(await call("get_download_observations")).toMatchObject({
       result: {
@@ -1172,6 +1318,9 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     expect(await call("get_scheduler_status")).toEqual({ status: 401 });
     expect(await call("get_download_observations")).toEqual({ status: 401 });
     expect(await call("diagnose_instance")).toEqual({ status: 401 });
+    expect(
+      await call("diagnose_instances", { sources: [source, otherSource] }),
+    ).toEqual({ status: 401 });
     expect(await call("diagnose_media", mediaQuery)).toEqual({ status: 401 });
   } finally {
     await endpoint.close();

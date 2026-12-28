@@ -4548,6 +4548,34 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
             compliance: input.target ? "declared-file-axes" : "not-evaluated",
             ...(input.target
               ? {
+                  diagnosis: {
+                    basis: "exact-stable-assignment-native-file-and-profile",
+                    findings:
+                      wantedReads === 1
+                        ? [
+                            {
+                              code: "declared-file-missing",
+                              certainty: "reported",
+                              severity: "warning",
+                              evidence: "file",
+                              recommendation: "review-file-in-arr",
+                            },
+                          ]
+                        : [
+                            {
+                              code: "format-target-effective-below",
+                              certainty: "derived",
+                              severity: "warning",
+                              evidence: "format-axis",
+                              recommendation: "review-profile-in-arr",
+                            },
+                          ],
+                    limitations: [
+                      "no-search-download-or-write",
+                      "no-physical-file-or-causal-proof",
+                      "no-candidate-compatibility-or-upgrade-eligibility",
+                    ],
+                  },
                   assessment: {
                     source: wantedSource,
                     target: { kind: "film", movieId: 5, tmdbId: 401 },
@@ -4653,6 +4681,11 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
     await expect(
       profilePanel.getByText("Aucun fichier déclaré", { exact: true }),
     ).toBeVisible();
+    await expect(
+      profilePanel.getByRole("list", {
+        name: "Constats du diagnostic qualité",
+      }),
+    ).toContainText("Absence de fichier déclaré · Fait remonté");
     await expect(
       profilePanel.getByText("Cible qualité effective : Indéterminé", {
         exact: true,
@@ -8337,3 +8370,129 @@ for (const uncertain of [false, true])
       }
     },
   );
+
+test("two-source diagnostics separates partial evidence from unavailable and rejects stale selection", async ({
+  page,
+}) => {
+  const child = spawn(
+    process.execPath,
+    ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const demo = JSON.parse(
+      (await reader[Symbol.asyncIterator]().next()).value,
+    );
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const a = "arr-00000000-0000-0000-0000-000000000001",
+      b = "arr-00000000-0000-0000-0000-000000000002",
+      calls = [];
+    await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+      const response = await route.fetch(),
+        body = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...body, activeConnectionsAvailable: true, items: [] },
+      });
+    });
+    await page.route(
+      "**/api/v1/local/active-arr-connections",
+      async (route) => {
+        const q = route.request().postDataJSON();
+        if (q.action === "list")
+          return route.fulfill({
+            json: {
+              state: "listed",
+              items: [
+                {
+                  id: a,
+                  kind: "sonarr",
+                  name: "Sonarr fictif",
+                  state: "active-read-only",
+                  version: "4.0.20.3014",
+                },
+                {
+                  id: b,
+                  kind: "radarr",
+                  name: "Radarr fictif",
+                  state: "active-read-only",
+                  version: "7.0.3.1",
+                },
+              ],
+              truncated: false,
+            },
+          });
+        if (q.action !== "source-diagnostics-group")
+          return route.fulfill({ status: 404 });
+        calls.push(q);
+        const now = Date.now();
+        return route.fulfill({
+          json: {
+            state: "source-diagnostics-group",
+            result: {
+              observedAtMs: now,
+              basis: "two-selected-sources-same-stored-snapshot",
+              sources: [
+                {
+                  source: a,
+                  state: "observed",
+                  highestSeverity: "warning",
+                  result: {
+                    source: a,
+                    observedAtMs: now,
+                    evidenceState: "partial",
+                    findings: [],
+                  },
+                },
+                { source: b, state: "unavailable" },
+              ],
+              observedSources: 1,
+              partialSources: 1,
+              unavailableSources: 1,
+            },
+          },
+        });
+      },
+    );
+    await page.getByRole("link", { name: "Configurer une instance" }).click();
+    const read = page.getByRole("button", { name: "Comparer les diagnostics" });
+    await expect(read).toBeVisible();
+    expect(calls).toEqual([]);
+    await read.click();
+    await expect(
+      page.getByText(
+        /Sonarr fictif · Avertissement · 0 constats · Preuves partielles/u,
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/Radarr fictif · Indisponible ou autorisation retirée/u),
+    ).toBeVisible();
+    expect(calls).toEqual([
+      { action: "source-diagnostics-group", sources: [a, b] },
+    ]);
+    await page.getByLabel("Deuxième instance de diagnostic").selectOption(a);
+    await expect(read).toBeDisabled();
+    await expect(page.getByText(/Sonarr fictif · Avertissement/u)).toHaveCount(
+      0,
+    );
+    await page.getByLabel("Première instance de diagnostic").selectOption(b);
+    await read.click();
+    await expect(
+      page.getByText("Diagnostic groupé indisponible.", { exact: true }),
+    ).toBeVisible();
+    expect(calls[1].sources).toEqual([b, a]);
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});

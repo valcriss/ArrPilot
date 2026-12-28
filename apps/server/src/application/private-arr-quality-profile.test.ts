@@ -309,6 +309,13 @@ test("assignment comes from native media identity, monitoring and stable file po
     profileId: 7,
     monitored: false,
     pointer: { state: "present", fileId: 71 },
+    targetFacts: {
+      kind: "episode",
+      seriesMonitored: false,
+      episodeMonitored: true,
+      airDateUtc: null,
+      airDate: null,
+    },
   });
   expect(
     projectPrivateQualityAssignment("Sonarr", lookup, series, [
@@ -418,4 +425,121 @@ test("review response binds source/target/profile and refuses altered axes", () 
       },
     },
   });
+});
+
+test("exact episode quality diagnosis explains non-monitoring, future air dates and profile limits without implicit search", async () => {
+  const { projectPrivateQualityDiagnostics } =
+    await import("./private-quality-diagnostics.js");
+  const target = {
+    kind: "episode" as const,
+    seriesId: 8,
+    episodeId: 91,
+    seasonNumber: 1,
+    episodeNumber: 1,
+  };
+  const series = { id: 8, monitored: false, qualityProfileId: 7 };
+  const episode = {
+    id: 91,
+    seriesId: 8,
+    seasonNumber: 1,
+    episodeNumber: 1,
+    monitored: false,
+    hasFile: false,
+    episodeFileId: 0,
+    airDateUtc: "2099-01-03T00:00:00+00:00",
+    airDate: "2099-01-03",
+  };
+  const assignment = projectPrivateQualityAssignment("Sonarr", target, series, [
+    episode,
+  ])!;
+  const profiles = projectPrivateQualityProfiles("Sonarr", req, [profile]);
+  const result = attachPrivateQualityAssessment(source, profiles, assignment, {
+    state: "none",
+  });
+  const report = projectPrivateQualityDiagnostics({ source, target }, result)!;
+  expect(report.target).toEqual(target);
+  expect(report.diagnosis.findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        code: "effective-monitoring-off",
+        certainty: "derived",
+      }),
+      expect.objectContaining({
+        code: "series-monitoring-off",
+        certainty: "reported",
+      }),
+      expect.objectContaining({
+        code: "episode-monitoring-off",
+        certainty: "reported",
+      }),
+      expect.objectContaining({
+        code: "future-air-instant",
+        declaredDate: "2099-01-03T00:00:00.000Z",
+      }),
+      expect.objectContaining({
+        code: "declared-file-missing",
+        certainty: "reported",
+      }),
+    ]),
+  );
+  expect(report.diagnosis.limitations).toContain("no-search-download-or-write");
+  expect(
+    projectPrivateQualityDiagnostics(
+      { source, target: { ...target, episodeId: 92 } },
+      result,
+    ),
+  ).toBeNull();
+  if (result.state !== "observed" || !result.assessment || !result.diagnosis)
+    throw Error("missing diagnosis");
+  expect(
+    privateQualityProfileOutput.safeParse({
+      ...result,
+      assessment: {
+        ...result.assessment,
+        targetFacts: {
+          ...assignment.targetFacts,
+          seriesMonitored: true,
+          episodeMonitored: true,
+        },
+      },
+    }).success,
+  ).toBe(false);
+  expect(
+    privateQualityProfileOutput.safeParse({
+      ...result,
+      diagnosis: {
+        ...result.diagnosis,
+        findings: result.diagnosis.findings.slice(1),
+      },
+    }).success,
+  ).toBe(false);
+});
+test("quality diagnosis separates configured vs effective targets and format scores", async () => {
+  const { projectPrivateQualityDiagnostics } =
+    await import("./private-quality-diagnostics.js");
+  const disabled = { ...profile, upgradeAllowed: false };
+  const profiles = projectPrivateQualityProfiles("Radarr", req, [disabled]);
+  const assignment = projectPrivateQualityAssignment("Radarr", assigned, {
+    ...movie,
+    digitalRelease: "2099-01-03T00:00:00Z",
+  })!;
+  const result = attachPrivateQualityAssessment(source, profiles, assignment, {
+    state: "observed",
+    file: { ...file, customFormatScore: -100 },
+  });
+  const report = projectPrivateQualityDiagnostics(
+    { source, target: assigned },
+    result,
+  )!;
+  expect(report.diagnosis.findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ code: "upgrades-disabled" }),
+      expect.objectContaining({ code: "future-digital-day" }),
+      expect.objectContaining({ code: "format-minimum-below" }),
+      expect.objectContaining({ code: "format-target-effective-below" }),
+    ]),
+  );
+  expect(report.diagnosis.limitations).toContain(
+    "no-candidate-compatibility-or-upgrade-eligibility",
+  );
 });

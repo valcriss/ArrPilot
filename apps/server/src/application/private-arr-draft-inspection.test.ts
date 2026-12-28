@@ -4765,6 +4765,7 @@ test("native assigned quality review reads only exact source/profile/file and re
       qualityProfileId: 7,
       monitored: false,
       movieFileId: 71,
+      digitalRelease: "2099-01-03T00:00:00Z",
     });
     f.episodeOverride.value = [
       {
@@ -4775,6 +4776,7 @@ test("native assigned quality review reads only exact source/profile/file and re
         monitored: true,
         hasFile: true,
         episodeFileId: 71,
+        airDateUtc: "2099-01-03T00:00:00Z",
       },
     ];
     const leaf = (id: number, allowed: boolean) => ({
@@ -4841,6 +4843,18 @@ test("native assigned quality review reads only exact source/profile/file and re
         actionability: "not-established",
       },
     });
+    expect(result).toMatchObject({
+      diagnosis: {
+        findings: expect.arrayContaining([
+          expect.objectContaining({ code: "effective-monitoring-off" }),
+          expect.objectContaining({
+            code:
+              kind === "radarr" ? "future-digital-day" : "future-air-instant",
+          }),
+          expect.objectContaining({ code: "quality-cutoff-effective-below" }),
+        ]),
+      },
+    });
     expect(JSON.stringify(result)).not.toContain("/secret/");
     const mediaReads =
       kind === "radarr"
@@ -4881,6 +4895,30 @@ test("native assigned quality review reads only exact source/profile/file and re
       await inspect.inspectQualityProfiles("admin", q, f.permission),
     ).not.toHaveProperty("assessment");
     Object.assign(f.selectedMedia.value, { qualityProfileId: 7 });
+    f.onRead.callback = () => {
+      if (f.paths.at(-1)?.includes("file/")) {
+        if (kind === "radarr")
+          Object.assign(f.selectedMedia.value, {
+            digitalRelease: "2099-01-04T00:00:00Z",
+          });
+        else
+          f.episodeOverride.value = [
+            {
+              id: 91,
+              seriesId: 8,
+              seasonNumber: 1,
+              episodeNumber: 1,
+              monitored: true,
+              hasFile: true,
+              episodeFileId: 71,
+              airDateUtc: "2099-01-04T00:00:00Z",
+            },
+          ];
+      }
+    };
+    expect(
+      await inspect.inspectQualityProfiles("admin", q, f.permission),
+    ).not.toHaveProperty("diagnosis");
     f.onRead.callback = () => {
       if (f.paths.at(-1)?.includes("file/")) f.mutate();
     };

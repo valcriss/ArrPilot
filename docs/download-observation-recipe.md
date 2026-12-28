@@ -203,3 +203,48 @@ observed recovery, severity change and interruption remain distinct.
 an alert-linked acknowledgement, removed along with the retained history;
 actor identity is not exposed. The centre uses the 366-day alert retention
 policy. Media/download incidents and deep reports remain to qualify.
+
+## Diagnostic qualité précis / Exact quality diagnosis (DIA-002–005)
+
+L'analyse qualité du fichier déclaré inclut désormais une liste de constats
+explicables. L'outil MCP `diagnose_quality {source,target}` utilise la lecture
+exacte existante (film ou coordonnées d'épisode, identité native vérifiée),
+avec double vérification de l'affectation, du profil et du pointeur de fichier.
+Pour Sonarr, le suivi global de série et celui de l'épisode sont séparés du
+suivi effectif ; une diffusion future signalée est un constat de calendrier,
+pas une explication certaine. Pour Radarr, les dates de sortie fournies par
+Arr restent des dates déclarées. Les cibles configurées/effectives de qualité
+et de scores sont distinctes, sans déduire une éligibilité de release ni une
+amélioration réelle. Fichier absent, partagé, ambigu, profil inconnu et axes
+indéterminés sont distingués. Aucune recherche, opération, modification ou
+inspection physique ; les recommandations invitent à consulter l'information
+dans Arr. Les résultats restent limités à l'observation exacte.
+
+The declared-file quality review now includes explainable findings. MCP
+`diagnose_quality {source,target}` reuses the exact checked read (native film
+or episode coordinates) with the assignment, profile and file pointer checked
+twice. Sonarr global series and episode monitoring are separate from effective
+monitoring; a reported future air date is a calendar fact, not a proven cause.
+Radarr dates remain reported declarations. Configured and effective quality
+and format-score targets are separate, without deducing candidate eligibility
+or an actual upgrade. Missing/shared/ambiguous files, unknown profiles and
+indeterminate axes are distinguished. No search, operation, change or physical
+inspection; recommendations point to reviewing information in Arr. Findings
+remain limited to the exact observation.
+
+## Comparaison de deux instances / Two-instance comparison (DIA-008)
+
+Le Web permet de comparer deux sources actives choisies et le MCP expose
+`diagnose_instances {sources: [sourceA, sourceB]}`. Les observations proviennent
+d'une même transaction SQLite et d'un même instant, sans requête native.
+Les deux autorisations sont contrôlées indépendamment avant et après lecture.
+Une source indisponible ne signifie pas une source saine ; les observations
+partielles sont affichées séparément. Aucun total global ou de transferts,
+aucune recherche ni modification ne sont déduits.
+
+The Web compares two explicitly selected active sources and MCP exposes
+`diagnose_instances {sources: [sourceA, sourceB]}`. Both reads share a single
+SQLite snapshot and timestamp without native requests. Each source permission
+is checked independently before and after the read. Unavailable does not mean
+healthy; partial observations are shown separately. No global or transfer
+totals, search or change are inferred.

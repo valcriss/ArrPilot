@@ -2582,3 +2582,49 @@ test("incident centre acknowledges only an exact open alert under current admini
     f.close();
   }
 });
+
+test("group diagnostics read exactly two independently visible sources in one SQLite snapshot", async () => {
+  const { readSourceDiagnosticEvidenceGroupUnderLease: group } =
+    await import("./arr-source-diagnostics.js");
+  const f = fixture();
+  try {
+    const other = "arr-" + randomUUID();
+    f.db
+      .prepare("INSERT INTO arr_instances VALUES (?,'sonarr','Other',1)")
+      .run(other);
+    f.db
+      .prepare("INSERT INTO arr_instance_connections VALUES (?,?,?,?,?,?,?)")
+      .run(
+        other,
+        "https://other.invalid/",
+        "fixture2",
+        "192.168.10.3",
+        "4.0.17.2952",
+        f.now(),
+        randomUUID(),
+      );
+    const first = group(f.file, "observer", [f.source, other])!;
+    expect(first.items.map((i) => i.source)).toEqual([f.source]);
+    expect(group(f.file, "unknown", [f.source, other])).toBeNull();
+    expect(group(f.file, "observer", [f.source, f.source])).toBeNull();
+    f.db
+      .prepare("INSERT INTO arr_instance_grants VALUES (?,?,'read')")
+      .run("observer", other);
+    const both = group(f.file, "observer", [f.source, other])!;
+    expect(both.items.map((i) => i.source)).toEqual([f.source, other]);
+    for (const i of both.items) {
+      expect(i.evidence.health.observedAtMs).toBe(both.observedAtMs);
+      expect(i.evidence.downloads.observedAtMs).toBe(both.observedAtMs);
+    }
+    f.db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id='observer' AND instance_id=?",
+      )
+      .run(f.source);
+    expect(
+      group(f.file, "observer", [f.source, other])?.items.map((i) => i.source),
+    ).toEqual([other]);
+  } finally {
+    f.close();
+  }
+});

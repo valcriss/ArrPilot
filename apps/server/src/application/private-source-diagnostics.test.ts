@@ -219,3 +219,95 @@ test("complete queue yields only possible stagnation, and no fabricated causal c
     "downloads-stale",
   ]);
 });
+
+test("two-source diagnostics apply independent OAuth restrictions before and after a single stored snapshot", async () => {
+  const {
+    createPrivateSourceDiagnosticsGroup,
+    matchesSourceDiagnosticsGroup,
+    privateSourceDiagnosticsGroupOutput,
+  } = await import("./private-source-diagnostics-group.js");
+  const other = "arr-85c70004-a050-48dd-a8fa-410f31be87f1";
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    const items = [
+      { source, evidence },
+      {
+        source: other,
+        evidence: {
+          health: { ...health, source: other },
+          downloads: { ...report, source: other },
+        },
+      },
+    ];
+    const readSourceDiagnosticEvidenceGroup = vi
+      .fn<
+        Parameters<
+          typeof createPrivateSourceDiagnosticsGroup
+        >[0]["readSourceDiagnosticEvidenceGroup"]
+      >()
+      .mockResolvedValue({ observedAtMs: now, items } as unknown as Awaited<
+        ReturnType<
+          Parameters<
+            typeof createPrivateSourceDiagnosticsGroup
+          >[0]["readSourceDiagnosticEvidenceGroup"]
+        >
+      >);
+    const service = createPrivateSourceDiagnosticsGroup({
+      readSourceDiagnosticEvidenceGroup,
+    });
+    const readRestriction = vi.fn(async () => new Set([source, other]));
+    const p = {
+      signal: new AbortController().signal,
+      stillSignedIn: async () => true,
+      readRestriction,
+    };
+    const input = { sources: [source, other] as [string, string] };
+    const result = await service("owner", input, p);
+    expect(result?.observedSources).toBe(2);
+    expect(result?.partialSources).toBe(2);
+    expect(result?.sources.map((s) => s.source)).toEqual([source, other]);
+    expect(readSourceDiagnosticEvidenceGroup).toHaveBeenLastCalledWith(
+      "owner",
+      [source, other],
+    );
+    expect(matchesSourceDiagnosticsGroup(result!, input)).toBe(true);
+    expect(
+      privateSourceDiagnosticsGroupOutput.safeParse({
+        ...result,
+        observedSources: 1,
+      }).success,
+    ).toBe(false);
+    readRestriction
+      .mockResolvedValueOnce(new Set([source, other]))
+      .mockResolvedValueOnce(new Set([other]));
+    const revoked = await service("owner", input, p);
+    expect(revoked?.sources[0]).toEqual({ source, state: "unavailable" });
+    expect(revoked?.observedSources).toBe(1);
+    readRestriction
+      .mockResolvedValueOnce(new Set([source]))
+      .mockResolvedValueOnce(new Set([source]));
+    readSourceDiagnosticEvidenceGroup.mockResolvedValueOnce({
+      observedAtMs: now,
+      items: [items[0]!],
+    } as unknown as Awaited<
+      ReturnType<
+        Parameters<
+          typeof createPrivateSourceDiagnosticsGroup
+        >[0]["readSourceDiagnosticEvidenceGroup"]
+      >
+    >);
+    expect((await service("owner", input, p))?.sources[1]).toEqual({
+      source: other,
+      state: "unavailable",
+    });
+    expect(readSourceDiagnosticEvidenceGroup).toHaveBeenLastCalledWith(
+      "owner",
+      [source],
+    );
+    readRestriction.mockResolvedValueOnce(new Set());
+    expect(await service("owner", input, p)).toBeNull();
+    expect(await service("owner", { sources: [source, source] }, p)).toBeNull();
+  } finally {
+    clock.mockRestore();
+  }
+});
