@@ -1,4 +1,44 @@
 import {
+  privateSonarrSeriesPreparationInput,
+  privateSonarrSeriesPreparationOutput,
+} from "../application/private-sonarr-series-preparation.js";
+import {
+  privateSonarrLookupInput,
+  privateSonarrLookupOutput,
+} from "../application/private-sonarr-title-lookup.js";
+import {
+  movieAdditionPrepareQuery,
+  movieAdditionConfirmQuery,
+  movieAdditionReceiptQuery,
+  movieAdditionReviewOutput,
+  movieAdditionExecutionOutput,
+  movieAdditionReceiptOutput,
+} from "../application/active-movie-addition-execution.js";
+import {
+  seriesAdditionPrepareQuery,
+  seriesAdditionConfirmQuery,
+  seriesAdditionReceiptQuery,
+  seriesAdditionReviewOutput,
+  seriesAdditionExecutionOutput,
+  seriesAdditionReceiptOutput,
+} from "../application/active-series-addition-execution.js";
+import {
+  privateRadarrMoviePreparationInput,
+  privateRadarrMoviePreparationOutput,
+} from "../application/private-radarr-movie-preparation.js";
+import {
+  privateRadarrLookupInput,
+  privateRadarrLookupOutput,
+} from "../application/private-radarr-title-lookup.js";
+import {
+  notificationQuery,
+  notificationSource,
+  notificationInbox,
+  notificationDigest,
+  notificationPreferences,
+  globalNotificationSummary,
+} from "../application/private-notifications.js";
+import {
   privateMcpStatisticsInput,
   privateMcpStatisticsOutput,
   matchesMcpStatistics,
@@ -275,6 +315,18 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   reconcileCommandReceipt?: ReconcileCommandReceipt;
   readMediaEvidence?: ReadMediaEvidence;
   readReleases?: ReadReleases;
+  readRadarrLookup?: PrivateCatalogue["readRadarrLookup"];
+  readSonarrLookup?: PrivateCatalogue["readSonarrLookup"];
+  readRadarrMoviePreparation?: PrivateCatalogue["readRadarrMoviePreparation"];
+  readSonarrSeriesPreparation?: PrivateCatalogue["readSonarrSeriesPreparation"];
+  prepareMovieAddition?: PrivateCatalogue["prepareMovieAddition"];
+  executeMovieAddition?: PrivateCatalogue["executeMovieAddition"];
+  readMovieAdditionReceipt?: PrivateCatalogue["readMovieAdditionReceipt"];
+  reconcileMovieAdditionReceipt?: PrivateCatalogue["reconcileMovieAdditionReceipt"];
+  prepareSeriesAddition?: PrivateCatalogue["prepareSeriesAddition"];
+  executeSeriesAddition?: PrivateCatalogue["executeSeriesAddition"];
+  readSeriesAdditionReceipt?: PrivateCatalogue["readSeriesAdditionReceipt"];
+  reconcileSeriesAdditionReceipt?: PrivateCatalogue["reconcileSeriesAdditionReceipt"];
   readQueuePair?: ReadQueuePair;
   readPersonalPreference?: ReturnType<
     typeof createLocalMcpPersonalPreferenceReader
@@ -1077,6 +1129,202 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             },
           );
       }
+      if (health) {
+        const consult = async (
+          auth: AuthInfo | undefined,
+          source: string,
+          days: 1 | 7 | 30 | 365,
+          signal: AbortSignal,
+        ) => {
+          try {
+            if (!auth || signal.aborted) return null;
+            const query = { source, days };
+            const out = privateHealthHistoryOutput.safeParse(
+              await health(auth, query, signal),
+            );
+            return out.success &&
+              !signal.aborted &&
+              matchesHealthHistory(out.data, query)
+              ? out.data
+              : null;
+          } catch {
+            return null;
+          }
+        };
+        const annotations = {
+          readOnlyHint: true,
+          destructiveHint: false,
+          openWorldHint: false,
+        };
+        server.registerTool(
+          "get_notifications",
+          {
+            description:
+              "Read the current authorized source's normalized internal notifications and unread count over the selected period, first 30 entries. No external send, no state change.",
+            inputSchema: notificationQuery,
+            outputSchema: notificationInbox,
+            annotations,
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            const data = (
+              await consult(authInfo, input.source, input.days, signal)
+            )?.notifications;
+            if (!data)
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(data) }],
+              structuredContent: data,
+            };
+          },
+        );
+        server.registerTool(
+          "get_calendar_changes",
+          {
+            description:
+              "Read explicit native calendar date changes observed for this authorized source, subject to personal notification preferences. Unknown/missing dates are not interpreted as changes. First 30 entries; no state change.",
+            inputSchema: notificationQuery,
+            outputSchema: notificationInbox,
+            annotations,
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            const data = (
+              await consult(authInfo, input.source, input.days, signal)
+            )?.calendarChanges;
+            if (!data)
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Source not visible or calendar evidence unavailable.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(data) }],
+              structuredContent: data,
+            };
+          },
+        );
+        for (const [name, period] of [
+          ["get_daily_digest", "daily"],
+          ["get_weekly_digest", "weekly"],
+        ] as const) {
+          server.registerTool(
+            name,
+            {
+              description:
+                "Read an on-demand internal notification digest in the installation local calendar. Does not send or schedule a message.",
+              inputSchema: notificationSource,
+              outputSchema: notificationDigest,
+              annotations,
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              const h = await consult(authInfo, input.source, 1, signal),
+                data = period === "daily" ? h?.dailyDigest : h?.weeklyDigest;
+              if (!data)
+                return {
+                  isError: true,
+                  content: [{ type: "text", text: "Source not visible." }],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(data) }],
+                structuredContent: data,
+              };
+            },
+          );
+        }
+        server.registerTool(
+          "get_notification_preferences",
+          {
+            description:
+              "Read current actor's notification modes for one authorized source; no change.",
+            inputSchema: notificationSource,
+            outputSchema: notificationPreferences,
+            annotations,
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            const data = (await consult(authInfo, input.source, 1, signal))
+              ?.notifications?.preferences;
+            if (!data)
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(data) }],
+              structuredContent: data,
+            };
+          },
+        );
+      }
+      if (
+        systemHealth &&
+        authInfo?.scopes.length === 2 &&
+        authInfo.scopes.includes("supervision:read") &&
+        authInfo.scopes.includes("library:read")
+      ) {
+        server.registerTool(
+          "get_supervision_notifications",
+          {
+            description:
+              "Read global administrative internal notifications, including verified backup failures. Explicit administrator supervision consent required.",
+            inputSchema: z.strictObject({}),
+            outputSchema: globalNotificationSummary,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (_input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: unknown = null;
+            try {
+              if (!signal.aborted)
+                result = await systemHealth(authInfo, signal);
+            } catch {
+              /* redact */
+            }
+            const out = privateSystemHealthOutput.safeParse(result);
+            if (!out.success || !out.data.notifications || signal.aborted)
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "Supervision not authorized." },
+                ],
+              };
+            return {
+              content: [
+                { type: "text", text: JSON.stringify(out.data.notifications) },
+              ],
+              structuredContent: out.data.notifications,
+            };
+          },
+        );
+      }
       const inventory = options.readSchedulerInventory;
       if (inventory) {
         async function readInventory(
@@ -1662,6 +1910,607 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+      const lookup = options.readRadarrLookup;
+      const mediaAdd =
+        !!authInfo &&
+        authInfo.scopes.length === 3 &&
+        authInfo.scopes.includes("library:read") &&
+        authInfo.scopes.includes("media:search") &&
+        authInfo.scopes.includes("media:add");
+      const seriesAdd =
+        !!authInfo &&
+        authInfo.scopes.length === 3 &&
+        authInfo.scopes.includes("library:read") &&
+        authInfo.scopes.includes("media:search") &&
+        authInfo.scopes.includes("series:add");
+
+      if (
+        lookup &&
+        authInfo &&
+        (authInfo.scopes.length === 2 || mediaAdd) &&
+        authInfo.scopes.includes("media:search") &&
+        authInfo.scopes.includes("library:read")
+      )
+        server.registerTool(
+          "search_local_radarr_titles",
+          {
+            description:
+              "Explicit on-demand metadata lookup for new movie titles through one approved active Radarr source. Radarr may contact its metadata provider; use only for a user-requested lookup. Title with optional year or exact TMDB/IMDb identity. No release search, addition, monitoring change or download. Results are reported provider metadata, local registration is not checked. An empty result does not prove global absence. Requires separate media:search consent.",
+            inputSchema: privateRadarrLookupInput,
+            outputSchema: privateRadarrLookupOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(12000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: unknown = null;
+            try {
+              if (!signal.aborted)
+                result = await lookup(authInfo, input, signal);
+            } catch {
+              /* redacted */
+            }
+            const checked = privateRadarrLookupOutput.safeParse(result);
+            if (
+              !checked.success ||
+              checked.data.source !== input.source ||
+              signal.aborted
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Metadata lookup not authorized or unavailable.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(checked.data) }],
+              structuredContent: checked.data,
+            };
+          },
+        );
+      const sonarrLookup = options.readSonarrLookup;
+      if (
+        sonarrLookup &&
+        authInfo &&
+        (authInfo.scopes.length === 2 || seriesAdd) &&
+        authInfo.scopes.includes("media:search") &&
+        authInfo.scopes.includes("library:read")
+      )
+        server.registerTool(
+          "search_local_sonarr_titles",
+          {
+            description:
+              "Explicit on-demand metadata lookup for new series titles through one approved active Sonarr source. Sonarr may contact its metadata provider; use only for a user-requested lookup. Title with optional year or exact TVDB/IMDb identity. No release search, addition, monitoring change or download. Results are reported provider metadata, known seasons and reported series type/status; local registration is not checked. An empty result does not prove global absence. Requires separate media:search consent.",
+            inputSchema: privateSonarrLookupInput,
+            outputSchema: privateSonarrLookupOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(12000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: unknown = null;
+            try {
+              if (!signal.aborted)
+                result = await sonarrLookup(authInfo, input, signal);
+            } catch {
+              /* redacted */
+            }
+            const checked = privateSonarrLookupOutput.safeParse(result);
+            if (
+              !checked.success ||
+              checked.data.source !== input.source ||
+              signal.aborted
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Metadata lookup not authorized or unavailable.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(checked.data) }],
+              structuredContent: checked.data,
+            };
+          },
+        );
+      const preparation = options.readRadarrMoviePreparation;
+      if (
+        preparation &&
+        lookup &&
+        authInfo &&
+        (authInfo.scopes.length === 2 || mediaAdd) &&
+        authInfo.scopes.includes("media:search") &&
+        authInfo.scopes.includes("library:read")
+      )
+        server.registerTool(
+          "prepare_movie_addition",
+          {
+            description:
+              "Consultative Radarr addition preview for one selected exact TMDB identity. No approval or write. First reads exact native registration and returns an existing film unchanged. If not observed it queries metadata via Radarr and reads current profile, folder and tag IDs. Radarr may contact its metadata provider; use on explicit user request. Omit selection to see available references; supply all settings explicitly (profileId, folderId, tagIds, minimumAvailability, mode) to preview. Monitored modes may result in future automatic searches; unmonitored avoids them. No download, no mutation, no persistent action receipt. Preparation is not authorization to add. Requires explicit media:search consent.",
+            inputSchema: privateRadarrMoviePreparationInput,
+            outputSchema: privateRadarrMoviePreparationOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(25000),
+              ctx.mcpReq.signal,
+            ]);
+            let output: unknown = null;
+            try {
+              if (!signal.aborted)
+                output = await preparation(authInfo, input, signal);
+            } catch {
+              /* redacted */
+            }
+            const checked =
+              privateRadarrMoviePreparationOutput.safeParse(output);
+            if (
+              !checked.success ||
+              checked.data.source !== input.source ||
+              checked.data.tmdbId !== input.tmdbId ||
+              signal.aborted
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Movie preparation not authorized or unavailable.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(checked.data) }],
+              structuredContent: checked.data,
+            };
+          },
+        );
+      const seriesPreparation = options.readSonarrSeriesPreparation;
+      if (
+        seriesPreparation &&
+        sonarrLookup &&
+        authInfo &&
+        (authInfo.scopes.length === 2 || seriesAdd) &&
+        authInfo.scopes.includes("media:search") &&
+        authInfo.scopes.includes("library:read")
+      )
+        server.registerTool(
+          "prepare_series_addition",
+          {
+            description:
+              "Consultative preparation for one exact TVDB series on an approved active Sonarr source. Read registration first, then metadata and live quality profile/root/tag references only if absent. Choose concrete season numbers, specials and independent future-season policy, series type, season folder and search mode. Individual episode plans and unsafe/unknown metadata are blocked; no addition, monitoring change, approval or search is issued.",
+            inputSchema: privateSonarrSeriesPreparationInput,
+            outputSchema: privateSonarrSeriesPreparationOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(25000),
+              ctx.mcpReq.signal,
+            ]);
+            let output: unknown = null;
+            try {
+              if (!signal.aborted)
+                output = await seriesPreparation(authInfo, input, signal);
+            } catch {
+              /* redacted */
+            }
+            const checked =
+              privateSonarrSeriesPreparationOutput.safeParse(output);
+            if (
+              !checked.success ||
+              checked.data.source !== input.source ||
+              checked.data.tvdbId !== input.tvdbId ||
+              signal.aborted
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Series preparation not authorized or unavailable.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(checked.data) }],
+              structuredContent: checked.data,
+            };
+          },
+        );
+      if (
+        mediaAdd &&
+        authInfo &&
+        options.prepareMovieAddition &&
+        options.executeMovieAddition &&
+        options.readMovieAdditionReceipt &&
+        options.reconcileMovieAdditionReceipt
+      ) {
+        const auth = authInfo;
+        server.registerTool(
+          "review_movie_addition",
+          {
+            description:
+              "Request a short-lived review for one exact selected TMDB film and explicit profileId, folderId, tagIds, minimumAvailability and mode. Requires separate media:add consent and active source grant. Radarr may consult external metadata. Shows exact settings and opaque proof. It makes no persistent command or native write. Present the complete result and obtain the user's explicit confirmation before calling add_movie with the proof. A prior consultative prepare_movie_addition response does not approve an addition.",
+            inputSchema: movieAdditionPrepareQuery,
+            outputSchema: movieAdditionReviewOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = movieAdditionReviewOutput.safeParse(
+              await options.prepareMovieAddition!(auth, input, signal),
+            );
+            if (
+              !r.success ||
+              signal.aborted ||
+              r.data.state !== "movie-addition-review" ||
+              r.data.source !== input.source ||
+              r.data.tmdbId !== input.tmdbId
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Addition review unavailable or not authorized.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(r.data) }],
+              structuredContent: r.data,
+            };
+          },
+        );
+        server.registerTool(
+          "add_movie",
+          {
+            description:
+              "ONLY after the user explicitly confirms this exact review, submit the unchanged source and one-use proof returned by review_movie_addition. Adds the film to the selected Radarr source; monitored/search modes may lead to downloads. Fresh binding, exact TMDB duplicate and current settings are checked again. A previously confirmed or ambiguous outcome is not automatically retried. A registered film or search requested is not proof of download or import. No implicit profile changes, deletion or alternative source.",
+            inputSchema: movieAdditionConfirmQuery,
+            outputSchema: movieAdditionExecutionOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(70000),
+            ]);
+            const r = movieAdditionExecutionOutput.safeParse(
+              await options.executeMovieAddition!(auth, input, signal),
+            );
+            if (
+              !r.success ||
+              signal.aborted ||
+              (r.data.state === "journal-result" &&
+                "receipt" in r.data.result &&
+                (r.data.result.receipt.source !== input.source ||
+                  r.data.result.receipt.operationId !== input.proof))
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Addition outcome unconfirmed. Read receipt; never retry automatically.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(r.data) }],
+              structuredContent: r.data,
+            };
+          },
+        );
+        server.registerTool(
+          "get_movie_addition_receipt",
+          {
+            description:
+              "Read the owner-only recorded receipt for the exact source and operation ID (the review proof). Does not contact Radarr or resend a command. An unavailable receipt does not prove absence; unknown may require reconciliation. Download is not verified.",
+            inputSchema: movieAdditionReceiptQuery,
+            outputSchema: movieAdditionReceiptOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(10000),
+            ]);
+            const r = movieAdditionReceiptOutput.safeParse(
+              await options.readMovieAdditionReceipt!(auth, input, signal),
+            );
+            if (
+              !r.success ||
+              signal.aborted ||
+              r.data.state !== "movie-addition-receipt" ||
+              r.data.receipt.operationId !== input.operationId ||
+              r.data.receipt.source !== input.source
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Receipt not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(r.data) }],
+              structuredContent: r.data,
+            };
+          },
+        );
+        server.registerTool(
+          "reconcile_movie_addition_receipt",
+          {
+            description:
+              "Explicitly observe one prior owner receipt with unknown outcome under its original active source. Reads exactly the current Radarr registration, never resends an addition or contacts a metadata provider. A unique positive registration updates only the local receipt; it does not establish causality, search, download or import. Absence, conflict or unavailable data leave the unknown receipt unchanged. Requires live media:add consent; after revocation use the Web receipt lookup.",
+            inputSchema: movieAdditionReceiptQuery,
+            outputSchema: movieAdditionReceiptOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(15000),
+            ]);
+            const r = movieAdditionReceiptOutput.safeParse(
+              await options.reconcileMovieAdditionReceipt!(auth, input, signal),
+            );
+            if (
+              !r.success ||
+              signal.aborted ||
+              r.data.state !== "movie-addition-receipt" ||
+              r.data.receipt.operationId !== input.operationId ||
+              r.data.receipt.source !== input.source ||
+              r.data.receipt.state !== "registration-observed"
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Registration not verified; receipt unchanged or unavailable. Never retry the addition.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(r.data) }],
+              structuredContent: r.data,
+            };
+          },
+        );
+      }
+      if (
+        seriesAdd &&
+        authInfo &&
+        options.prepareSeriesAddition &&
+        options.executeSeriesAddition &&
+        options.readSeriesAdditionReceipt &&
+        options.reconcileSeriesAdditionReceipt
+      ) {
+        const auth = authInfo;
+        server.registerTool(
+          "review_series_addition",
+          {
+            description:
+              "Request a short-lived review for one exact selected TVDB series and explicit profileId, folderId, tagIds, seriesType, seasonFolder, mode unmonitored, seasonSelection {kind:none}, includeSpecials false and futureSeasons false. Requires separate series:add consent and active source grant. Sonarr may consult external metadata. Shows exact settings and opaque proof. It makes no persistent command or native write. Present the complete result and obtain the user's explicit confirmation before calling add_series with the proof. A prior consultative prepare_series_addition response does not approve an addition.",
+            inputSchema: seriesAdditionPrepareQuery,
+            outputSchema: seriesAdditionReviewOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = seriesAdditionReviewOutput.safeParse(
+              await options.prepareSeriesAddition!(auth, input, signal),
+            );
+            if (
+              !r.success ||
+              signal.aborted ||
+              r.data.state !== "series-addition-review" ||
+              r.data.source !== input.source ||
+              r.data.tvdbId !== input.tvdbId
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Addition review unavailable or not authorized.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(r.data) }],
+              structuredContent: r.data,
+            };
+          },
+        );
+        server.registerTool(
+          "add_series",
+          {
+            description:
+              "ONLY after the user explicitly confirms this exact review, submit the unchanged source and one-use proof returned by review_series_addition. Registers only an explicitly unmonitored series in the selected Sonarr source, without initial search or monitored future seasons. Monitored or partial plans are refused, never downgraded. Fresh binding, exact TVDB duplicate and current settings are checked again. A previously confirmed or ambiguous outcome is not automatically retried. A registered series is not proof of episode state, download or import. No implicit profile changes, deletion or alternative source.",
+            inputSchema: seriesAdditionConfirmQuery,
+            outputSchema: seriesAdditionExecutionOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(70000),
+            ]);
+            const r = seriesAdditionExecutionOutput.safeParse(
+              await options.executeSeriesAddition!(auth, input, signal),
+            );
+            if (
+              !r.success ||
+              signal.aborted ||
+              (r.data.state === "journal-result" &&
+                "receipt" in r.data.result &&
+                (r.data.result.receipt.source !== input.source ||
+                  r.data.result.receipt.operationId !== input.proof))
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Addition outcome unconfirmed. Read receipt; never retry automatically.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(r.data) }],
+              structuredContent: r.data,
+            };
+          },
+        );
+        server.registerTool(
+          "get_series_addition_receipt",
+          {
+            description:
+              "Read the owner-only recorded receipt for the exact source and operation ID (the review proof). Does not contact Sonarr or resend a command. An unavailable receipt does not prove absence; unknown may require reconciliation. Download is not verified.",
+            inputSchema: seriesAdditionReceiptQuery,
+            outputSchema: seriesAdditionReceiptOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(10000),
+            ]);
+            const r = seriesAdditionReceiptOutput.safeParse(
+              await options.readSeriesAdditionReceipt!(auth, input, signal),
+            );
+            if (
+              !r.success ||
+              signal.aborted ||
+              r.data.state !== "series-addition-receipt" ||
+              r.data.receipt.operationId !== input.operationId ||
+              r.data.receipt.source !== input.source
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Receipt not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(r.data) }],
+              structuredContent: r.data,
+            };
+          },
+        );
+        server.registerTool(
+          "reconcile_series_addition_receipt",
+          {
+            description:
+              "Explicitly observe one prior owner receipt with unknown outcome under its original active source. Reads exactly the current Sonarr registration, never resends an addition or contacts a metadata provider. A unique positive registration updates only the local receipt; it does not establish causality, episode monitoring, search, download or import. Absence, conflict or unavailable data leave the unknown receipt unchanged. Requires live series:add consent; after revocation use the Web receipt lookup.",
+            inputSchema: seriesAdditionReceiptQuery,
+            outputSchema: seriesAdditionReceiptOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(15000),
+            ]);
+            const r = seriesAdditionReceiptOutput.safeParse(
+              await options.reconcileSeriesAdditionReceipt!(
+                auth,
+                input,
+                signal,
+              ),
+            );
+            if (
+              !r.success ||
+              signal.aborted ||
+              r.data.state !== "series-addition-receipt" ||
+              r.data.receipt.operationId !== input.operationId ||
+              r.data.receipt.source !== input.source ||
+              r.data.receipt.state !== "registration-observed"
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Registration not verified; receipt unchanged or unavailable. Never retry the addition.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(r.data) }],
+              structuredContent: r.data,
+            };
+          },
+        );
+      }
       const readReleases = options.readReleases;
       if (readReleases)
         server.registerTool(
@@ -1723,6 +2572,14 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       resourceName: "ArrPilot private catalogue",
       enablePreferences: options.readPersonalPreference !== undefined,
       enableSupervision: options.readSystemHealth !== undefined,
+      enableMediaSearch:
+        options.readRadarrLookup !== undefined ||
+        options.readSonarrLookup !== undefined,
+      enableMediaAdd:
+        options.prepareMovieAddition !== undefined &&
+        options.executeMovieAddition !== undefined &&
+        options.readMovieAdditionReceipt !== undefined &&
+        options.reconcileMovieAdditionReceipt !== undefined,
       enablePreferenceWrite:
         options.writePersonalPreference !== undefined &&
         options.readPersonalPreference !== undefined,

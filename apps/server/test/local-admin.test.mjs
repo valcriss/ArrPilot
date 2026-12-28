@@ -581,3 +581,59 @@ test("cancelling after the private URI leaves only the existing expiring pending
   assert.equal(lease.status, "verified");
   await lease.release();
 });
+
+test("notification sealing requires private terminal input and delegates only context-bound ciphertext", async (t) => {
+  const absent = consoleCapture();
+  assert.equal(await runLocalAdmin(["notification-seal"], {}, absent.io), 2);
+  assert.match(absent.err.join(""), /Private terminal input is unavailable/u);
+  assert.deepEqual(absent.out, []);
+  const redirected = consoleCapture(false);
+  assert.equal(
+    await runLocalAdmin(["notification-seal"], {}, redirected.io),
+    2,
+  );
+  assert.match(redirected.err.join(""), /interactive terminal/u);
+  const dir = await mkdtemp(join(tmpdir(), "arrpilot-notification-cli-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "test-envelope.key");
+  await writeFile(file, "ab".repeat(32), { mode: 0o600 });
+  const env = { ARRPILOT_ENCRYPTION_KEY_FILE: file };
+  const secret = "07".repeat(32),
+    routeId = "bbb00000-1000-4000-8000-000000000001",
+    actorId = "fixture-actor";
+  const values = [routeId, actorId, "webhook", secret];
+  const c = consoleCapture();
+  const io = { ...c.io, prompt: async () => values.shift() ?? null };
+  assert.equal(await runLocalAdmin(["notification-seal"], env, io), 0);
+  assert.equal(c.out.length, 1);
+  assert.deepEqual(c.err, []);
+  assert.doesNotMatch(c.out[0], new RegExp(secret));
+  const { loadExternalSecretEnvelope } =
+    await import("../dist/infrastructure/external-encryption-key.js");
+  const vault = await loadExternalSecretEnvelope(env, "installation-v1", {
+    privateFile: true,
+  });
+  const context = {
+    purpose: "notification-webhook-hmac",
+    ownerId: actorId,
+    recordId: routeId,
+  };
+  const decoded = vault.open(c.out[0].trim(), context);
+  assert.equal(decoded.toString("hex"), secret);
+  decoded.fill(0);
+  assert.equal(
+    vault.open(c.out[0].trim(), { ...context, ownerId: "other" }),
+    null,
+  );
+  const aborted = consoleCapture();
+  assert.equal(
+    await runLocalAdmin(
+      ["notification-seal"],
+      env,
+      { ...aborted.io, prompt: async () => null },
+      globalThis.AbortSignal.abort(),
+    ),
+    2,
+  );
+  assert.deepEqual(aborted.out, []);
+});

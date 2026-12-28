@@ -39,6 +39,10 @@ jobs:
       - name: Rehearse a loopback TLS proxy without opening a deployment
         run: node --test apps/server/test/proxy-rehearsal.test.mjs
       - run: pnpm --filter @arrpilot/server test:arr-tls
+      - name: Verify the isolated notification fixture contract
+        run: |
+          bash -n tests/docker/mailpit-notification-smoke.sh
+          node --test tests/docker/mailpit-notification-contract.test.mjs
       - name: Verify the private Docker kit packaging contract
         run: python3 -m unittest discover -s tests/docker -p 'test_private_*.py'
       - name: Render and review a fictional production Compose candidate offline
@@ -222,6 +226,9 @@ jobs:
           ARRPILOT_CANDIDATE_EVIDENCE: ${{ runner.temp }}/arrpilot-private-candidate.json
           ARRPILOT_SAVED_OCI_EVIDENCE: ${{ runner.temp }}/arrpilot-saved-oci.json
         run: bash tests/docker/private-image-transfer-smoke.sh "linux/${{ matrix.arch }}"
+      - name: Verify the isolated Mailpit notification transport
+        timeout-minutes: 3
+        run: bash tests/docker/mailpit-notification-smoke.sh arrpilot-local:smoke
       - name: Check isolated Compose persistence and offline recovery
         run: bash tests/docker/compose-smoke.sh arrpilot-local:smoke arrpilot-local:init
       - name: Verify the root installation Compose in isolation

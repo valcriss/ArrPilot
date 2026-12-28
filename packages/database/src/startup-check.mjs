@@ -1,4 +1,14 @@
+import {
+  quarantineSeriesAdditionsUnderLease,
+  captureSeriesAdditionRequest,
+  runSeriesAdditionLedgerUnderLease,
+} from "./arr-series-addition-ledger.mjs";
 import { Buffer } from "node:buffer";
+import {
+  quarantineMovieAdditionsUnderLease,
+  captureMovieAdditionRequest,
+  runMovieAdditionLedgerUnderLease,
+} from "./arr-movie-addition-ledger.mjs";
 import { acquireDatabaseMaintenance } from "./maintenance-lock.mjs";
 import { assertDatabaseSchema } from "./schema-check.mjs";
 import { createStartupLeaseScope } from "./startup-lease-scope.mjs";
@@ -48,6 +58,11 @@ export async function acquireStartupDatabase(databasePath) {
     // Recovery only records interruption; it never sends or repeats a command.
     try {
       recoverInterruptedCommandsUnderLease(lease.database);
+      quarantineMovieAdditionsUnderLease(lease.database);
+      quarantineSeriesAdditionsUnderLease(lease.database);
+      const { recoverNotificationDeliveriesUnderLease } =
+        await import("./local-notification-delivery.js");
+      recoverNotificationDeliveriesUnderLease(lease.database);
     } catch {
       return block("DATABASE_COMMAND_RECOVERY_UNAVAILABLE");
     }
@@ -371,6 +386,200 @@ export async function acquireStartupDatabase(databasePath) {
                 );
               })
               .catch(() => null),
+      readActiveMovieAdditionBinding: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        sessionDigest,
+        open,
+      ) => {
+        if (
+          typeof actor !== "string" ||
+          typeof id !== "string" ||
+          typeof url !== "string" ||
+          typeof address !== "string" ||
+          !(keyDigest instanceof Uint8Array) ||
+          keyDigest.byteLength !== 32 ||
+          !(sessionDigest instanceof Uint8Array) ||
+          sessionDigest.byteLength !== 32 ||
+          typeof open !== "function"
+        )
+          return Promise.resolve(null);
+        const key = new Uint8Array(keyDigest),
+          session = new Uint8Array(sessionDigest);
+        return scope
+          .run(async () => {
+            const { readActiveMovieAdditionMaterialUnderLease } =
+              await import("./arr-active-connection.js");
+            return readActiveMovieAdditionMaterialUnderLease(
+              lease.database,
+              actor,
+              id,
+              url,
+              address,
+              key,
+              session,
+              open,
+            );
+          })
+          .catch(() => null)
+          .finally(() => {
+            key.fill(0);
+            session.fill(0);
+          });
+      },
+      readActiveMovieAdditionKey: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        sessionDigest,
+        open,
+        revision,
+        activationId,
+        writeEpoch,
+      ) => {
+        if (
+          typeof actor !== "string" ||
+          typeof id !== "string" ||
+          typeof url !== "string" ||
+          typeof address !== "string" ||
+          !(keyDigest instanceof Uint8Array) ||
+          keyDigest.byteLength !== 32 ||
+          !(sessionDigest instanceof Uint8Array) ||
+          sessionDigest.byteLength !== 32 ||
+          typeof open !== "function" ||
+          typeof revision !== "string" ||
+          typeof activationId !== "string" ||
+          typeof writeEpoch !== "string"
+        )
+          return Promise.resolve(null);
+        const key = new Uint8Array(keyDigest),
+          session = new Uint8Array(sessionDigest);
+        return scope
+          .run(async () => {
+            const { readActiveMovieAdditionMaterialUnderLease } =
+              await import("./arr-active-connection.js");
+            return readActiveMovieAdditionMaterialUnderLease(
+              lease.database,
+              actor,
+              id,
+              url,
+              address,
+              key,
+              session,
+              open,
+              revision,
+              activationId,
+              writeEpoch,
+            );
+          })
+          .catch(() => null)
+          .finally(() => {
+            key.fill(0);
+            session.fill(0);
+          });
+      },
+      readActiveSeriesAdditionBinding: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        sessionDigest,
+        open,
+      ) => {
+        if (
+          typeof actor !== "string" ||
+          typeof id !== "string" ||
+          typeof url !== "string" ||
+          typeof address !== "string" ||
+          !(keyDigest instanceof Uint8Array) ||
+          keyDigest.byteLength !== 32 ||
+          !(sessionDigest instanceof Uint8Array) ||
+          sessionDigest.byteLength !== 32 ||
+          typeof open !== "function"
+        )
+          return Promise.resolve(null);
+        const key = new Uint8Array(keyDigest),
+          session = new Uint8Array(sessionDigest);
+        return scope
+          .run(async () => {
+            const { readActiveSeriesAdditionMaterialUnderLease } =
+              await import("./arr-active-connection.js");
+            return readActiveSeriesAdditionMaterialUnderLease(
+              lease.database,
+              actor,
+              id,
+              url,
+              address,
+              key,
+              session,
+              open,
+            );
+          })
+          .catch(() => null)
+          .finally(() => {
+            key.fill(0);
+            session.fill(0);
+          });
+      },
+      readActiveSeriesAdditionKey: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        sessionDigest,
+        open,
+        revision,
+        activationId,
+        writeEpoch,
+      ) => {
+        if (
+          typeof actor !== "string" ||
+          typeof id !== "string" ||
+          typeof url !== "string" ||
+          typeof address !== "string" ||
+          !(keyDigest instanceof Uint8Array) ||
+          keyDigest.byteLength !== 32 ||
+          !(sessionDigest instanceof Uint8Array) ||
+          sessionDigest.byteLength !== 32 ||
+          typeof open !== "function" ||
+          typeof revision !== "string" ||
+          typeof activationId !== "string" ||
+          typeof writeEpoch !== "string"
+        )
+          return Promise.resolve(null);
+        const key = new Uint8Array(keyDigest),
+          session = new Uint8Array(sessionDigest);
+        return scope
+          .run(async () => {
+            const { readActiveSeriesAdditionMaterialUnderLease } =
+              await import("./arr-active-connection.js");
+            return readActiveSeriesAdditionMaterialUnderLease(
+              lease.database,
+              actor,
+              id,
+              url,
+              address,
+              key,
+              session,
+              open,
+              revision,
+              activationId,
+              writeEpoch,
+            );
+          })
+          .catch(() => null)
+          .finally(() => {
+            key.fill(0);
+            session.fill(0);
+          });
+      },
       readSchedulerReceipt: (operationId) =>
         scope
           .run(async () => {
@@ -435,6 +644,32 @@ export async function acquireStartupDatabase(databasePath) {
             return readHealthCollectorBindingUnderLease(lease.database, source);
           })
           .catch(() => null),
+      claimCalendarObservationWindow: (binding, window) =>
+        scope
+          .run(async () => {
+            const { claimCalendarObservationWindowUnderLease } =
+              await import("./local-calendar-notifications.js");
+            return claimCalendarObservationWindowUnderLease(
+              lease.database,
+              binding,
+              window,
+            );
+          })
+          .catch(() => false),
+      recordCalendarObservation: (binding, window, observedAtMs, rows) =>
+        scope
+          .run(async () => {
+            const { recordCalendarObservationUnderLease } =
+              await import("./local-calendar-notifications.js");
+            return recordCalendarObservationUnderLease(
+              lease.database,
+              binding,
+              window,
+              observedAtMs,
+              rows,
+            );
+          })
+          .catch(() => "denied"),
       readServiceUpdateDue: (binding) =>
         scope
           .run(async () => {
@@ -492,6 +727,214 @@ export async function acquireStartupDatabase(databasePath) {
             return readLocalMetricsAggregateUnderLease(lease.database);
           })
           .catch(() => null),
+      reviewNotificationRoutes: (actor, digest, routes) =>
+        scope
+          .run(async () => {
+            const { reviewNotificationRoutesUnderLease } =
+              await import("./local-notification-delivery.js");
+            return reviewNotificationRoutesUnderLease(
+              lease.database,
+              actor,
+              digest,
+              routes,
+            );
+          })
+          .catch(() => null),
+      approveNotificationRoute: (actor, digest, route) =>
+        scope
+          .run(async () => {
+            const { approveNotificationRouteUnderLease } =
+              await import("./local-notification-delivery.js");
+            return approveNotificationRouteUnderLease(
+              lease.database,
+              actor,
+              digest,
+              route,
+            );
+          })
+          .catch(() => false),
+      requestNotificationRouteTest: (actor, digest, route) =>
+        scope
+          .run(async () => {
+            const { requestNotificationRouteTestUnderLease } =
+              await import("./local-notification-delivery.js");
+            return requestNotificationRouteTestUnderLease(
+              lease.database,
+              actor,
+              digest,
+              route,
+            );
+          })
+          .catch(() => null),
+      disableNotificationRoute: (actor, digest, id) =>
+        scope
+          .run(async () => {
+            const { disableNotificationRouteUnderLease } =
+              await import("./local-notification-delivery.js");
+            return disableNotificationRouteUnderLease(
+              lease.database,
+              actor,
+              digest,
+              id,
+            );
+          })
+          .catch(() => false),
+      enqueueNotificationDeliveries: (routes) =>
+        scope
+          .run(async () => {
+            const { enqueueNotificationDeliveriesUnderLease } =
+              await import("./local-notification-delivery.js");
+            return enqueueNotificationDeliveriesUnderLease(
+              lease.database,
+              routes,
+            );
+          })
+          .catch(() => 0),
+      claimNotificationDelivery: (routes, digest) =>
+        scope
+          .run(async () => {
+            const { claimNotificationDeliveryUnderLease } =
+              await import("./local-notification-delivery.js");
+            return claimNotificationDeliveryUnderLease(
+              lease.database,
+              routes,
+              digest,
+            );
+          })
+          .catch(() => null),
+      admitNotificationDelivery: (route, id, digest) =>
+        scope
+          .run(async () => {
+            const { admitNotificationDeliveryUnderLease } =
+              await import("./local-notification-delivery.js");
+            return admitNotificationDeliveryUnderLease(
+              lease.database,
+              route,
+              id,
+              digest,
+            );
+          })
+          .catch(() => null),
+      checkNotificationDispatch: (route, id, digest) =>
+        scope
+          .run(async () => {
+            const { checkNotificationDispatchUnderLease } =
+              await import("./local-notification-delivery.js");
+            return checkNotificationDispatchUnderLease(
+              lease.database,
+              route,
+              id,
+              digest,
+            );
+          })
+          .catch(() => false),
+      finishNotificationDelivery: (id, digest, result) =>
+        scope
+          .run(async () => {
+            const { finishNotificationDeliveryUnderLease } =
+              await import("./local-notification-delivery.js");
+            return finishNotificationDeliveryUnderLease(
+              lease.database,
+              id,
+              digest,
+              result,
+            );
+          })
+          .catch(() => false),
+      readAccountSecurityNotifications: (actor, digest) =>
+        scope
+          .run(async () => {
+            const { readAccountSecurityNotificationsUnderLease } =
+              await import("./local-notifications.js");
+            return readAccountSecurityNotificationsUnderLease(
+              lease.database,
+              actor,
+              digest,
+            );
+          })
+          .catch(() => null),
+      maintainNotificationRetention: () =>
+        scope
+          .run(async () => {
+            const { maintainNotificationRetentionUnderLease } =
+              await import("./local-notification-retention.js");
+            return maintainNotificationRetentionUnderLease(lease.database);
+          })
+          .catch(() => null),
+      recordSecurityNotification: (code) =>
+        scope
+          .run(async () => {
+            const { recordSecurityNotificationUnderLease } =
+              await import("./local-notifications.js");
+            return recordSecurityNotificationUnderLease(lease.database, code);
+          })
+          .catch(() => false),
+      recordBackupNotifications: (status) =>
+        scope
+          .run(async () => {
+            const { recordBackupNotificationsUnderLease } =
+              await import("./local-notifications.js");
+            return recordBackupNotificationsUnderLease(lease.database, status);
+          })
+          .catch(() => false),
+      markSourceNotification: (actor, source, id, digest) =>
+        scope
+          .run(async () => {
+            const { markSourceNotificationUnderLease } =
+              await import("./local-notifications.js");
+            return markSourceNotificationUnderLease(
+              lease.database,
+              actor,
+              source,
+              id,
+              digest,
+            );
+          })
+          .catch(() => false),
+      setSourceNotificationPreference: (
+        actor,
+        source,
+        category,
+        mode,
+        digest,
+      ) =>
+        scope
+          .run(async () => {
+            const { setSourceNotificationPreferenceUnderLease } =
+              await import("./local-notifications.js");
+            return setSourceNotificationPreferenceUnderLease(
+              lease.database,
+              actor,
+              source,
+              category,
+              mode,
+              digest,
+            );
+          })
+          .catch(() => false),
+      setCalendarNotificationPreference: (
+        actor,
+        source,
+        code,
+        channel,
+        mode,
+        digest,
+      ) =>
+        scope
+          .run(async () => {
+            const { setCalendarNotificationPreferenceUnderLease } =
+              await import("./local-notifications.js");
+            return setCalendarNotificationPreferenceUnderLease(
+              lease.database,
+              actor,
+              source,
+              code,
+              channel,
+              mode,
+              digest,
+            );
+          })
+          .catch(() => false),
       readLocalSystemHealth: (actor, digest) =>
         scope
           .run(async () => {
@@ -885,6 +1328,32 @@ export async function acquireStartupDatabase(databasePath) {
         return scope
           .run(() => runCommandLedgerUnderLease(lease.database, captured))
           .catch(() => ({ state: "unavailable" }));
+      },
+      runArrMovieAdditionLedger: (actor, action, value, token) => {
+        const request = captureMovieAdditionRequest(
+          actor,
+          action,
+          value,
+          token,
+        );
+        if (!request) return Promise.resolve({ state: "invalid" });
+        return scope
+          .run(() => runMovieAdditionLedgerUnderLease(lease.database, request))
+          .catch(() => ({ state: "unavailable" }))
+          .finally(() => request.token.fill(0));
+      },
+      runArrSeriesAdditionLedger: (actor, action, value, token) => {
+        const request = captureSeriesAdditionRequest(
+          actor,
+          action,
+          value,
+          token,
+        );
+        if (!request) return Promise.resolve({ state: "invalid" });
+        return scope
+          .run(() => runSeriesAdditionLedgerUnderLease(lease.database, request))
+          .catch(() => ({ state: "unavailable" }))
+          .finally(() => request.token.fill(0));
       },
       readArrReadScope: (userId) => {
         if (

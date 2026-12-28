@@ -90,6 +90,7 @@ function fixture(
   const profiles = { rows: [{ id: 5, name: "Profil privé" }] as unknown[] };
   const movies = { rows: [] as unknown[] };
   const releases = { rows: [] as unknown[] };
+  const metadataLookup = { rows: [] as unknown[] };
   const episodeOverride = { value: null as unknown[] | null };
   const currentFile = { value: null as unknown };
   const selectedMedia = {
@@ -105,6 +106,7 @@ function fixture(
   };
 
   const failure = {
+    version: "7.0.3.10918",
     statusCode: 0,
     wrongProduct: false,
     malformedCatalogue: false,
@@ -152,48 +154,50 @@ function fixture(
               : kind === "sonarr"
                 ? "Sonarr"
                 : "Radarr",
-            version: "7.0.3.10918",
+            version: failure.version,
           }
-        : /\/api\/v3\/(movie|series)\/\d+$/.test(path)
-          ? selectedMedia.value
-          : /\/api\/v3\/(moviefile|episodefile)\/\d+$/.test(path)
-            ? currentFile.value
-            : path.includes("/release?")
-              ? releases.rows
-              : path.includes("/wanted/")
-                ? wanted
-                : path.includes("/history?")
-                  ? history
-                  : path.includes("/queue?")
-                    ? queue
-                    : path.includes("/calendar?")
-                      ? calendar.rows
-                      : path.endsWith("/qualityprofile")
-                        ? profiles.rows
-                        : path.endsWith("/rootfolder")
-                          ? [{ id: 6, path: "/test" }]
-                          : kind === "sonarr"
-                            ? path.endsWith("/episode?seriesId=8")
-                              ? (episodeOverride.value ?? [
-                                  {
-                                    id: 91,
-                                    seriesId: 8,
-                                    seasonNumber: 1,
-                                    episodeNumber: 1,
-                                    hasFile: true,
-                                    path: "/not-for-display",
-                                  },
-                                ])
-                              : [
-                                  {
-                                    id: 8,
-                                    title: externalTitle,
-                                    year: 2026,
-                                    monitored: true,
-                                    tvdbId: 401,
-                                  },
-                                ]
-                            : movies.rows;
+        : path.includes("/lookup?")
+          ? metadataLookup.rows
+          : /\/api\/v3\/(movie|series)\/\d+$/.test(path)
+            ? selectedMedia.value
+            : /\/api\/v3\/(moviefile|episodefile)\/\d+$/.test(path)
+              ? currentFile.value
+              : path.includes("/release?")
+                ? releases.rows
+                : path.includes("/wanted/")
+                  ? wanted
+                  : path.includes("/history?")
+                    ? history
+                    : path.includes("/queue?")
+                      ? queue
+                      : path.includes("/calendar?")
+                        ? calendar.rows
+                        : path.endsWith("/qualityprofile")
+                          ? profiles.rows
+                          : path.endsWith("/rootfolder")
+                            ? [{ id: 6, path: "/test" }]
+                            : kind === "sonarr"
+                              ? path.endsWith("/episode?seriesId=8")
+                                ? (episodeOverride.value ?? [
+                                    {
+                                      id: 91,
+                                      seriesId: 8,
+                                      seasonNumber: 1,
+                                      episodeNumber: 1,
+                                      hasFile: true,
+                                      path: "/not-for-display",
+                                    },
+                                  ])
+                                : [
+                                    {
+                                      id: 8,
+                                      title: externalTitle,
+                                      year: 2026,
+                                      monitored: true,
+                                      tvdbId: 401,
+                                    },
+                                  ]
+                              : movies.rows;
       return {
         status: statusRead && failure.statusCode ? failure.statusCode : 200,
         contentType: "application/json",
@@ -253,6 +257,7 @@ function fixture(
     profiles,
     movies,
     releases,
+    metadataLookup,
     selectedMedia,
     episodeOverride,
     currentFile,
@@ -5196,6 +5201,247 @@ test("MCP targeted preparation consults effective exclusions only under separate
     catalogue.consent.revokeSource("admin", auth.extra.consentId, draftId);
     expect(await read()).toBeNull();
     expect(f.paths).toHaveLength(prior);
+  } finally {
+    catalogue.consent.close();
+  }
+});
+
+test("Sonarr MCP metadata lookup is denied without exact scoped consent and revalidates role and source before publishing", async () => {
+  const f = fixture("sonarr");
+  f.failure.version = "4.0.20.3014";
+  f.metadataLookup.rows = [
+    {
+      id: 0,
+      tvdbId: 420,
+      title: "Série",
+      year: 2025,
+      status: "continuing",
+      seriesType: "standard",
+      seasons: [{ seasonNumber: 1 }],
+    },
+  ];
+  let allowed = true;
+  const auth = {
+    token: "metadata-token",
+    clientId: "test-client",
+    scopes: ["library:read", "media:search"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    resource: new URL("http://127.0.0.1:8081/mcp"),
+    extra: { accountId: "admin", consentId: "series-metadata-grant" },
+  };
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    f.options,
+    [draftId],
+    async () => auth,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    async (actor) => actor === "admin" && allowed,
+  );
+  const arg = { source: draftId, query: { mode: "tvdb", id: 420 } };
+  const read = () =>
+    catalogue.readPage.readSonarrLookup(auth, arg, f.permission.signal);
+  try {
+    expect(await catalogue.readMediaSearchScope("other")).toEqual(new Set());
+    expect(await catalogue.readMediaSearchScope("admin")).toEqual(
+      new Set([draftId]),
+    );
+    expect(
+      await catalogue.readPage.readSonarrLookup(
+        { ...auth, scopes: ["library:read"] },
+        arg,
+        f.permission.signal,
+      ),
+    ).toBeNull();
+    expect(
+      await catalogue.readPage.readSonarrLookup(
+        { ...auth, scopes: ["library:read", "media:add", "media:search"] },
+        arg,
+        f.permission.signal,
+      ),
+    ).toBeNull();
+    expect(
+      await catalogue.readPage.readSonarrLookup(
+        auth,
+        { ...arg, query: { mode: "tvdb", id: 0 } },
+        f.permission.signal,
+      ),
+    ).toBeNull();
+    expect(await read()).toBeNull();
+    expect(f.paths).toEqual([]);
+    expect(
+      await catalogue.consent.activate({
+        id: auth.extra.consentId,
+        clientId: auth.clientId,
+        accountId: "admin",
+        sources: [draftId],
+        mediaSearch: true,
+        sessionDigest: () => new Uint8Array(32).fill(5),
+        stillSignedIn: async () => true,
+      }),
+    ).toBe(true);
+    expect(await read()).toMatchObject({
+      state: "observed",
+      candidates: [{ tvdbId: 420, seasons: [1] }],
+    });
+    expect(f.paths).toEqual([
+      "/private/api/v3/system/status",
+      "/private/api/v3/series/lookup?term=tvdb%3A420",
+    ]);
+    allowed = false;
+    expect(await read()).toBeNull();
+    expect(f.paths).toHaveLength(2);
+    allowed = true;
+    f.onRead.callback = () => {
+      allowed = false;
+    };
+    expect(await read()).toBeNull();
+    expect(f.paths).toHaveLength(3);
+  } finally {
+    catalogue.consent.close();
+  }
+});
+
+test("series MCP admission owns its exact source, binds the MFA digest and offers receipts only for the separate series scope", async () => {
+  const f = fixture("sonarr");
+  let allowed = true,
+    granted = true;
+  const auth = {
+    token: "series-token",
+    clientId: "test-client",
+    scopes: ["library:read", "media:search", "series:add"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    resource: new URL("http://127.0.0.1:8081/mcp"),
+    extra: { accountId: "admin", consentId: "series-addition-grant" },
+  };
+  const proof = "11111111-2222-4333-8444-555555555555",
+    activationId = "22222222-2222-4222-8222-222222222222",
+    writeEpoch = "33333333-3333-4333-8333-333333333333";
+  const getBinding = vi.fn(
+    async (
+      owner: string,
+      id: string,
+      _url: string,
+      _address: string,
+      _key: Uint8Array,
+      digest: Uint8Array,
+    ) =>
+      granted && owner === "admin" && id === draftId && digest[0] === 5
+        ? {
+            id,
+            kind: "sonarr" as const,
+            baseUrl,
+            revision: "a".repeat(64),
+            activationId,
+            writeEpoch,
+          }
+        : null,
+  );
+  const receipt = {
+    operationId: proof,
+    source: draftId,
+    tvdbId: 420,
+    state: "accepted" as const,
+    reason: "native-accepted",
+    nativeSeriesId: 81,
+    createdAtMs: 1000,
+    updatedAtMs: 1001,
+    monitoring: "series-reported-unmonitored" as const,
+    episodes: "not-verified" as const,
+    searchRequested: false as const,
+    download: "not-verified" as const,
+  };
+  const ledger = vi.fn(async () => ({ state: "observed", receipt }));
+  const store = {
+    readActiveSeriesAdditionBinding: getBinding,
+    readActiveSeriesAdditionKey: async () => null,
+    readActiveArrBinding: async () => null,
+    readActiveArrKey: async () => null,
+    runArrSeriesAdditionLedger: ledger,
+    listActiveArrSources: async () => [
+      { id: draftId, kind: "sonarr", seriesAdditionEnabled: granted },
+    ],
+  };
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    f.options,
+    [draftId],
+    async () => auth,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    async (actor) => actor === "admin" && allowed,
+    undefined,
+    undefined,
+    store as never,
+  );
+  try {
+    expect(await catalogue.readSeriesAdditionScope("other")).toEqual(new Set());
+    expect(await catalogue.readSeriesAdditionScope("admin")).toEqual(
+      new Set([draftId]),
+    );
+    allowed = false;
+    expect(await catalogue.readSeriesAdditionScope("admin")).toEqual(new Set());
+    allowed = true;
+    granted = false;
+    expect(await catalogue.readSeriesAdditionScope("admin")).toEqual(new Set());
+    granted = true;
+    const args = { source: draftId, operationId: proof },
+      signal = f.permission.signal;
+    expect(
+      await catalogue.readPage.readSeriesAdditionReceipt(auth, args, signal),
+    ).toBeNull();
+    expect(
+      await catalogue.readPage.readSeriesAdditionReceipt(
+        { ...auth, scopes: ["library:read", "media:search", "media:add"] },
+        args,
+        signal,
+      ),
+    ).toBeNull();
+    expect(ledger).not.toHaveBeenCalled();
+    expect(
+      await catalogue.consent.activate({
+        id: auth.extra.consentId,
+        clientId: auth.clientId,
+        accountId: "admin",
+        sources: [draftId],
+        mediaSearch: true,
+        seriesAdd: true,
+        sessionDigest: () => new Uint8Array(32).fill(5),
+        stillSignedIn: async () => true,
+      }),
+    ).toBe(true);
+    expect(
+      await catalogue.readPage.readSeriesAdditionReceipt(auth, args, signal),
+    ).toMatchObject({
+      state: "series-addition-receipt",
+      receipt: { tvdbId: 420, nativeSeriesId: 81 },
+    });
+    expect(ledger).toHaveBeenCalledTimes(1);
+    expect(
+      await catalogue.readPage.readSeriesAdditionReceipt(
+        auth,
+        { ...args, operationId: "wrong" },
+        signal,
+      ),
+    ).toBeNull();
+    granted = false;
+    expect(
+      await catalogue.readPage.readSeriesAdditionReceipt(auth, args, signal),
+    ).toBeNull();
+    granted = true;
+    expect(
+      await catalogue.readPage.readSeriesAdditionReceipt(auth, args, signal),
+    ).toBeNull();
+    expect(ledger).toHaveBeenCalledTimes(1);
+    expect(f.paths).toEqual([]);
   } finally {
     catalogue.consent.close();
   }

@@ -662,6 +662,76 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     latest: null,
     incidents: [],
     incidentsTruncated: false,
+    notifications: {
+      source,
+      observedAtMs,
+      items: [],
+      unread: 0,
+      page: 1,
+      nextPage: null,
+      preferences: { health: "individual" as const, version: "none" as const },
+    },
+    calendarChanges: {
+      source,
+      observedAtMs,
+      unread: 1,
+      page: 1,
+      nextPage: null,
+      items: [
+        {
+          id: "bbb00000-1000-4000-8000-000000000001",
+          source,
+          category: "calendar" as const,
+          code: "calendar-date-changed" as const,
+          transition: "available" as const,
+          severity: "info" as const,
+          observedAtMs,
+          candidateVersion: null,
+          readAtMs: null,
+          calendarDetail: {
+            mediaKind: "episode" as const,
+            nativeId: 123,
+            seriesId: 12,
+            seasonNumber: 1,
+            episodeNumber: 2,
+            label: "Fixture episode",
+            dateKind: "air" as const,
+            previousDate: "2027-01-15T10:00:00.000Z",
+            currentDate: "2027-01-16T10:00:00.000Z",
+          },
+        },
+      ],
+      preferences: {
+        health: "individual" as const,
+        version: "none" as const,
+        calendar: "individual" as const,
+        calendarEvents: [],
+      },
+    },
+    dailyDigest: {
+      source,
+      observedAtMs,
+      period: "daily" as const,
+      timeZone: "UTC",
+      fromLocalDate: "2027-01-15",
+      throughLocalDate: "2027-01-15",
+      count: 0,
+      unread: 0,
+      items: [],
+      truncated: false,
+    },
+    weeklyDigest: {
+      source,
+      observedAtMs,
+      period: "weekly" as const,
+      timeZone: "UTC",
+      fromLocalDate: "2027-01-11",
+      throughLocalDate: "2027-01-15",
+      count: 0,
+      unread: 0,
+      items: [],
+      truncated: false,
+    },
     versions: {
       kind: "sonarr" as const,
       activationVersion: "4.0.20.3014",
@@ -869,6 +939,46 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
         await call(name, { source, action: "install" }),
       ).not.toHaveProperty("result.structuredContent");
     }
+    expect(await call("get_notifications", { source, days: 1 })).toMatchObject({
+      result: { structuredContent: { source, items: [], unread: 0 } },
+    });
+    expect(
+      await call("get_calendar_changes", { source, days: 1 }),
+    ).toMatchObject({
+      result: {
+        structuredContent: {
+          source,
+          items: [
+            {
+              code: "calendar-date-changed",
+              calendarDetail: { nativeId: 123 },
+            },
+          ],
+        },
+      },
+    });
+    expect(
+      await call("get_calendar_changes", {
+        source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(await call("get_daily_digest")).toMatchObject({
+      result: { structuredContent: { source, period: "daily", count: 0 } },
+    });
+    expect(await call("get_weekly_digest")).toMatchObject({
+      result: { structuredContent: { source, period: "weekly", count: 0 } },
+    });
+    expect(await call("get_notification_preferences")).toMatchObject({
+      result: { structuredContent: { health: "individual", version: "none" } },
+    });
+    expect(
+      await call("get_notifications", {
+        source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(await call("mark_notifications_as_read")).not.toHaveProperty(
+      "result.structuredContent",
+    );
     const count = readSchedulerInventory.mock.calls.length;
     expect(
       await call("get_scheduler_status", { source, action: "cancel" }),
@@ -906,6 +1016,7 @@ test("global health tools are absent for library-only tokens and read-only with 
     scheduler: { enabledRules: 0, suspendedRules: 0, claimedRuns: 0 },
     activeAlerts: 0,
     unresolvedCommands: 0,
+    notifications: { count: 0, unread: 0, items: [], truncated: false },
     process: {
       uptimeSeconds: 3,
       rssBytes: 8192,
@@ -994,6 +1105,12 @@ test("global health tools are absent for library-only tokens and read-only with 
     expect(
       await post("tools/call", { name: "get_backup_status", arguments: {} }),
     ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await post("tools/call", {
+        name: "get_supervision_notifications",
+        arguments: {},
+      }),
+    ).not.toHaveProperty("result.structuredContent");
     expect(readSystemHealth).not.toHaveBeenCalled();
     expect(record).not.toHaveBeenCalled();
     granted = true;
@@ -1041,6 +1158,16 @@ test("global health tools are absent for library-only tokens and read-only with 
     expect(
       await post("tools/call", { name: "get_backup_status", arguments: {} }),
     ).toMatchObject({ result: { structuredContent: backup } });
+    expect(
+      await post("tools/call", {
+        name: "get_supervision_notifications",
+        arguments: {},
+      }),
+    ).toMatchObject({
+      result: {
+        structuredContent: { count: 0, unread: 0, items: [], truncated: false },
+      },
+    });
     expect(Object.keys(record.mock.calls[0]?.[0] ?? {}).sort()).toEqual([
       "actor",
       "client",
@@ -1054,6 +1181,574 @@ test("global health tools are absent for library-only tokens and read-only with 
         arguments: { source: "not-allowed" },
       }),
     ).not.toHaveProperty("result.structuredContent");
+  } finally {
+    await endpoint.close();
+  }
+});
+
+test("metadata lookup tool is hidden for existing library tokens and advertises a distinct read-only open-world capability", async () => {
+  let granted = false;
+  const lookup = vi
+    .fn<
+      NonNullable<
+        Parameters<
+          typeof createLocalMcpPrivateCatalogueEndpoint
+        >[0]["readRadarrLookup"]
+      >
+    >()
+    .mockResolvedValue({
+      state: "observed",
+      source,
+      observedAtMs: 1800000000000,
+      lookupVersion: "7.0.3.10918",
+      candidates: [],
+      matching: 0,
+      conflicting: 0,
+      truncated: false,
+      presence: "not-checked",
+    });
+  const prepare = vi
+    .fn<
+      NonNullable<
+        Parameters<
+          typeof createLocalMcpPrivateCatalogueEndpoint
+        >[0]["readRadarrMoviePreparation"]
+      >
+    >()
+    .mockResolvedValue({
+      state: "existing",
+      source,
+      tmdbId: 420,
+      movie: {
+        nativeId: 5,
+        tmdbId: 420,
+        title: "Existing",
+        year: 2025,
+        monitored: false,
+        profileId: 2,
+        fileState: "none",
+        quality: null,
+      },
+      registration: "observed",
+      authorization: "not-granted",
+    });
+  const endpoint = createLocalMcpPrivateCatalogueEndpoint({
+    resourceOrigin: origin,
+    issuer,
+    verifier: {
+      verifyAccessToken: async (token) => ({
+        token,
+        clientId: "sdk",
+        resource,
+        scopes: granted ? ["library:read", "media:search"] : ["library:read"],
+        extra: { accountId: "owner", consentId: "grant" },
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+      }),
+    },
+    readPage: async () => null,
+    readRadarrLookup: lookup,
+    readRadarrMoviePreparation: prepare,
+  });
+  async function post(method: string, params?: unknown) {
+    const res = await endpoint.fetch(
+      new Request(resource, {
+        method: "POST",
+        body: testMessage(method, params),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+          Authorization: "Bearer fixture-token",
+        },
+      }),
+    );
+    if (res.status !== 200) return { status: res.status };
+    if (res.headers.get("content-type")?.startsWith("text/event-stream")) {
+      const line = (await res.text())
+        .split("\n")
+        .find((x) => x.startsWith("data: "));
+      if (!line) throw Error("missing event");
+      return JSON.parse(line.slice(6)) as unknown;
+    }
+    return res.json() as Promise<unknown>;
+  }
+  const tool = "search_local_radarr_titles",
+    args = { source, query: { mode: "tmdb", id: 420 } };
+  try {
+    expect(await post("tools/list")).not.toMatchObject({
+      result: {
+        tools: expect.arrayContaining([
+          expect.objectContaining({ name: tool }),
+        ]),
+      },
+    });
+    expect(
+      await post("tools/call", { name: tool, arguments: args }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(lookup).not.toHaveBeenCalled();
+    const preparation = "prepare_movie_addition";
+    expect(await post("tools/list")).not.toMatchObject({
+      result: {
+        tools: expect.arrayContaining([
+          expect.objectContaining({ name: preparation }),
+        ]),
+      },
+    });
+    expect(
+      await post("tools/call", {
+        name: preparation,
+        arguments: { source, tmdbId: 420 },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(prepare).not.toHaveBeenCalled();
+    granted = true;
+    expect(await post("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining([
+          expect.objectContaining({
+            name: tool,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          }),
+        ]),
+      },
+    });
+    expect(
+      await post("tools/call", { name: tool, arguments: args }),
+    ).toMatchObject({
+      result: {
+        structuredContent: {
+          state: "observed",
+          source,
+          presence: "not-checked",
+        },
+      },
+    });
+    expect(lookup).toHaveBeenCalledTimes(1);
+    await post("tools/call", {
+      name: tool,
+      arguments: { ...args, write: true },
+    });
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(await post("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining([
+          expect.objectContaining({
+            name: preparation,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          }),
+        ]),
+      },
+    });
+    expect(
+      await post("tools/call", {
+        name: preparation,
+        arguments: { source, tmdbId: 420 },
+      }),
+    ).toMatchObject({
+      result: {
+        structuredContent: {
+          state: "existing",
+          source,
+          tmdbId: 420,
+          authorization: "not-granted",
+        },
+      },
+    });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    await post("tools/call", {
+      name: preparation,
+      arguments: { source, tmdbId: 420, approve: true },
+    });
+    expect(prepare).toHaveBeenCalledTimes(1);
+  } finally {
+    await endpoint.close();
+  }
+});
+
+test("Sonarr lookup requires the exact metadata-only scope and rejects unavailable or mismatched projections", async () => {
+  let scopes = ["library:read"];
+  const lookup = vi
+    .fn<
+      NonNullable<
+        Parameters<
+          typeof createLocalMcpPrivateCatalogueEndpoint
+        >[0]["readSonarrLookup"]
+      >
+    >()
+    .mockResolvedValue({
+      state: "observed",
+      source,
+      observedAtMs: 1800000000000,
+      lookupVersion: "4.0.20.3014",
+      candidates: [],
+      matching: 0,
+      conflicting: 0,
+      truncated: false,
+      presence: "not-checked",
+    });
+  const prep = vi
+    .fn<
+      NonNullable<
+        Parameters<
+          typeof createLocalMcpPrivateCatalogueEndpoint
+        >[0]["readSonarrSeriesPreparation"]
+      >
+    >()
+    .mockResolvedValue({
+      state: "existing",
+      source,
+      tvdbId: 420,
+      series: {
+        nativeId: 81,
+        tvdbId: 420,
+        title: "Existing",
+        year: 2025,
+        monitored: true,
+        profileId: 2,
+        seasons: [{ seasonNumber: 1, monitored: true }],
+      },
+      registration: "observed",
+      authorization: "not-granted",
+    });
+  const endpoint = createLocalMcpPrivateCatalogueEndpoint({
+    resourceOrigin: origin,
+    issuer,
+    verifier: {
+      verifyAccessToken: async (token) => ({
+        token,
+        clientId: "sdk",
+        resource,
+        scopes,
+        extra: { accountId: "owner", consentId: "grant" },
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+      }),
+    },
+    readPage: async () => null,
+    readSonarrLookup: lookup,
+    readSonarrSeriesPreparation: prep,
+  });
+  async function post(method: string, params?: unknown) {
+    const res = await endpoint.fetch(
+      new Request(resource, {
+        method: "POST",
+        body: testMessage(method, params),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+          Authorization: "Bearer fixture-token",
+        },
+      }),
+    );
+    if (res.status !== 200) return { status: res.status };
+    if (res.headers.get("content-type")?.startsWith("text/event-stream")) {
+      const line = (await res.text())
+        .split("\n")
+        .find((x) => x.startsWith("data: "));
+      if (!line) throw Error("missing event");
+      return JSON.parse(line.slice(6)) as unknown;
+    }
+    return res.json() as Promise<unknown>;
+  }
+  const tool = "search_local_sonarr_titles",
+    args = { source, query: { mode: "tvdb", id: 420 } };
+  const request = () => post("tools/call", { name: tool, arguments: args });
+  const prepareCall = () =>
+    post("tools/call", {
+      name: "prepare_series_addition",
+      arguments: { source, tvdbId: 420 },
+    });
+  try {
+    for (const bad of [
+      ["library:read"],
+      ["library:read", "media:add", "media:search"],
+      ["library:read", "preferences:read"],
+    ]) {
+      scopes = bad;
+      expect(await post("tools/list")).not.toMatchObject({
+        result: {
+          tools: expect.arrayContaining([
+            expect.objectContaining({ name: tool }),
+          ]),
+        },
+      });
+      expect(await request()).not.toHaveProperty("result.structuredContent");
+      expect(await prepareCall()).not.toHaveProperty(
+        "result.structuredContent",
+      );
+    }
+    expect(lookup).not.toHaveBeenCalled();
+    expect(prep).not.toHaveBeenCalled();
+    scopes = ["library:read", "media:search"];
+    expect(await post("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining([
+          expect.objectContaining({
+            name: tool,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          }),
+        ]),
+      },
+    });
+    expect(await request()).toMatchObject({
+      result: {
+        structuredContent: {
+          state: "observed",
+          source,
+          lookupVersion: "4.0.20.3014",
+        },
+      },
+    });
+    expect(await prepareCall()).toMatchObject({
+      result: {
+        structuredContent: {
+          state: "existing",
+          tvdbId: 420,
+          authorization: "not-granted",
+        },
+      },
+    });
+    prep.mockResolvedValueOnce({ state: "unavailable", source, tvdbId: 421 });
+    expect(await prepareCall()).not.toHaveProperty("result.structuredContent");
+    prep.mockRejectedValueOnce(Error("private metadata error"));
+    expect(await prepareCall()).not.toHaveProperty("result.structuredContent");
+    prep.mockResolvedValueOnce(null);
+    expect(await prepareCall()).not.toHaveProperty("result.structuredContent");
+    lookup.mockResolvedValueOnce({
+      state: "unavailable",
+      source: "arr-00000000-0000-0000-0000-000000000002",
+    });
+    expect(await request()).not.toHaveProperty("result.structuredContent");
+    lookup.mockRejectedValueOnce(Error("private provider error"));
+    expect(await request()).not.toHaveProperty("result.structuredContent");
+    lookup.mockResolvedValueOnce(null);
+    expect(await request()).not.toHaveProperty("result.structuredContent");
+  } finally {
+    await endpoint.close();
+  }
+});
+
+test("series addition exposes only four exact owner tools with independent scope and redacted receipt projections", async () => {
+  let scopes = ["library:read", "media:search"];
+  const proof = "11111111-2222-4333-8444-555555555555",
+    selection = {
+      profileId: 2,
+      folderId: 3,
+      tagIds: [],
+      seriesType: "standard",
+      seasonFolder: true,
+      mode: "unmonitored",
+      seasonSelection: { kind: "none" },
+      includeSpecials: false,
+      futureSeasons: false,
+    };
+  const review = {
+    state: "series-addition-review",
+    source,
+    tvdbId: 420,
+    proof,
+    expiresInMs: 120000,
+    series: { title: "Fixture", year: 2025 },
+    settings: {
+      profile: { id: 2, label: "HD" },
+      folder: { id: 3, label: "series" },
+      tags: [],
+      seriesType: "standard",
+      seasonFolder: true,
+      mode: "unmonitored",
+      monitored: false,
+      seasons: [{ seasonNumber: 0, monitored: false }],
+      futureSeasons: false,
+      searchRequested: false,
+    },
+    authorization: "confirmation-required",
+  };
+  const accepted = {
+    operationId: proof,
+    source,
+    tvdbId: 420,
+    state: "accepted",
+    reason: "native-accepted",
+    nativeSeriesId: 81,
+    createdAtMs: 1000,
+    updatedAtMs: 1001,
+    monitoring: "series-reported-unmonitored",
+    episodes: "not-verified",
+    searchRequested: false,
+    download: "not-verified",
+  };
+  const receipt = { state: "series-addition-receipt", receipt: accepted };
+  type Options = Parameters<typeof createLocalMcpPrivateCatalogueEndpoint>[0];
+  const prepare = vi
+      .fn<NonNullable<Options["prepareSeriesAddition"]>>()
+      .mockResolvedValue(review as never),
+    execute = vi
+      .fn<NonNullable<Options["executeSeriesAddition"]>>()
+      .mockResolvedValue({
+        state: "journal-result",
+        result: { state: "recorded", receipt: accepted },
+      } as never),
+    read = vi
+      .fn<NonNullable<Options["readSeriesAdditionReceipt"]>>()
+      .mockResolvedValue(receipt as never),
+    reconcile = vi
+      .fn<NonNullable<Options["reconcileSeriesAdditionReceipt"]>>()
+      .mockResolvedValue({
+        state: "series-addition-receipt",
+        receipt: {
+          ...accepted,
+          state: "registration-observed",
+          reason: "registration-observed",
+          monitoring: "not-verified",
+        },
+      } as never);
+  const endpoint = createLocalMcpPrivateCatalogueEndpoint({
+    resourceOrigin: origin,
+    issuer,
+    verifier: {
+      verifyAccessToken: async (token) => ({
+        token,
+        clientId: "sdk",
+        resource,
+        scopes,
+        extra: { accountId: "owner", consentId: "grant" },
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+      }),
+    },
+    readPage: async () => null,
+    prepareSeriesAddition: prepare,
+    executeSeriesAddition: execute,
+    readSeriesAdditionReceipt: read,
+    reconcileSeriesAdditionReceipt: reconcile,
+  });
+  async function post(method: string, params?: unknown) {
+    const res = await endpoint.fetch(
+      new Request(resource, {
+        method: "POST",
+        body: testMessage(method, params),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+          Authorization: "Bearer fixture-token",
+        },
+      }),
+    );
+    if (res.status !== 200) return { status: res.status };
+    if (res.headers.get("content-type")?.startsWith("text/event-stream")) {
+      const line = (await res.text())
+        .split("\n")
+        .find((x) => x.startsWith("data: "));
+      if (!line) throw Error("missing event");
+      return JSON.parse(line.slice(6)) as unknown;
+    }
+    return res.json() as Promise<unknown>;
+  }
+  const names = [
+      "review_series_addition",
+      "add_series",
+      "get_series_addition_receipt",
+      "reconcile_series_addition_receipt",
+    ],
+    args = [
+      { source, tvdbId: 420, selection },
+      { source, proof },
+      { source, operationId: proof },
+      { source, operationId: proof },
+    ];
+  const call = (i: number) =>
+    post("tools/call", { name: names[i], arguments: args[i] });
+  try {
+    for (const bad of [
+      ["library:read"],
+      ["library:read", "media:search"],
+      ["library:read", "media:add", "media:search"],
+      ["library:read", "series:add"],
+      ["library:read", "media:search", "series:add", "media:add"],
+    ]) {
+      scopes = bad;
+      for (let i = 0; i < names.length; i++) {
+        expect(await post("tools/list")).not.toMatchObject({
+          result: {
+            tools: expect.arrayContaining([
+              expect.objectContaining({ name: names[i] }),
+            ]),
+          },
+        });
+        expect(await call(i)).not.toHaveProperty("result.structuredContent");
+      }
+    }
+    for (const callback of [prepare, execute, read, reconcile])
+      expect(callback).not.toHaveBeenCalled();
+    scopes = ["library:read", "media:search", "series:add"];
+    expect(await post("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining(
+          names.map((name) => expect.objectContaining({ name })),
+        ),
+      },
+    });
+    expect(await call(0)).toMatchObject({
+      result: { structuredContent: review },
+    });
+    expect(await call(1)).toMatchObject({
+      result: {
+        structuredContent: {
+          state: "journal-result",
+          result: { receipt: accepted },
+        },
+      },
+    });
+    expect(await call(2)).toMatchObject({
+      result: { structuredContent: receipt },
+    });
+    expect(await call(3)).toMatchObject({
+      result: {
+        structuredContent: {
+          state: "series-addition-receipt",
+          receipt: {
+            state: "registration-observed",
+            monitoring: "not-verified",
+          },
+        },
+      },
+    });
+    prepare.mockResolvedValueOnce({ ...review, tvdbId: 421 } as never);
+    execute.mockResolvedValueOnce({
+      state: "journal-result",
+      result: {
+        state: "recorded",
+        receipt: {
+          ...accepted,
+          operationId: "22222222-2222-4222-8222-222222222222",
+        },
+      },
+    } as never);
+    read.mockResolvedValueOnce({
+      ...receipt,
+      receipt: { ...accepted, source: "other" },
+    } as never);
+    reconcile.mockResolvedValueOnce(receipt as never);
+    for (let i = 0; i < names.length; i++)
+      expect(await call(i)).toMatchObject({ result: { isError: true } });
+    prepare.mockResolvedValueOnce(null);
+    execute.mockResolvedValueOnce(null);
+    read.mockResolvedValueOnce(null);
+    reconcile.mockResolvedValueOnce(null);
+    for (let i = 0; i < names.length; i++)
+      expect(await call(i)).toMatchObject({ result: { isError: true } });
   } finally {
     await endpoint.close();
   }

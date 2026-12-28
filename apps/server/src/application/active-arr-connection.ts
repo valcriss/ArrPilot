@@ -1,3 +1,53 @@
+import {
+  privateSonarrSeriesPreparationInput,
+  privateSonarrSeriesPreparationOutput,
+} from "./private-sonarr-series-preparation.js";
+import {
+  privateSonarrLookupInput,
+  privateSonarrLookupOutput,
+} from "./private-sonarr-title-lookup.js";
+import {
+  createActiveSeriesAdditionExecution,
+  prepareSeriesAdditionWebInput,
+  executeSeriesAdditionWebInput,
+  readSeriesAdditionReceiptWebInput,
+  reconcileSeriesAdditionReceiptWebInput,
+  seriesAdditionReviewOutput,
+  seriesAdditionExecutionOutput,
+  seriesAdditionReceiptOutput,
+} from "./active-series-addition-execution.js";
+import {
+  createActiveSeriesAdditionAccess,
+  statusSeriesAdditionAccessInput,
+  prepareSeriesAdditionAccessInput,
+  confirmSeriesAdditionAccessInput,
+} from "./active-series-addition-access.js";
+import {
+  createActiveMovieAdditionExecution,
+  prepareMovieAdditionWebInput,
+  executeMovieAdditionWebInput,
+  readMovieAdditionReceiptWebInput,
+  reconcileMovieAdditionReceiptWebInput,
+  movieAdditionReviewOutput,
+  movieAdditionExecutionOutput,
+  movieAdditionReceiptOutput,
+} from "./active-movie-addition-execution.js";
+import {
+  createActiveMovieAdditionAccess,
+  statusMovieAdditionAccessInput,
+  prepareMovieAdditionAccessInput,
+  confirmMovieAdditionAccessInput,
+} from "./active-movie-addition-access.js";
+import {
+  privateRadarrMoviePreparationInput,
+  privateRadarrMoviePreparationOutput,
+} from "./private-radarr-movie-preparation.js";
+import {
+  privateRadarrLookupInput,
+  privateRadarrLookupOutput,
+} from "./private-radarr-title-lookup.js";
+import { calendarNotificationCodes } from "@arrpilot/database";
+import type { PrivateNotificationDelivery } from "../infrastructure/private-notification-delivery-file.js";
 import { createPrivateMcpStatistics } from "./private-mcp-statistics.js";
 import { createPrivateSystemHealth } from "./private-system-health.js";
 import { createPrivateHealthHistory } from "./private-health-history.js";
@@ -122,6 +172,44 @@ export const activeArrInput = z.discriminatedUnion("action", [
     proof: z.string().regex(/^\d{13}\.[0-9a-f]{64}$/u),
   }),
   z.strictObject({ action: z.literal("read"), draftId }),
+  z.strictObject({ action: z.literal("notification-delivery-list") }),
+  z.strictObject({
+    action: z.literal("notification-delivery-approve"),
+    routeId: z.uuidv4(),
+    routeDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+  }),
+  z.strictObject({
+    action: z.literal("notification-delivery-test"),
+    routeId: z.uuidv4(),
+    routeDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+  }),
+  z.strictObject({
+    action: z.literal("notification-delivery-disable"),
+    routeId: z.uuidv4(),
+  }),
+
+  z.strictObject({
+    action: z.literal("notification-mark"),
+    draftId,
+    eventId: z.uuidv4(),
+  }),
+  z.strictObject({
+    action: z.literal("notification-preference"),
+    draftId,
+    category: z.enum(["health", "version", "calendar"]),
+    mode: z.enum(["individual", "daily", "weekly", "none"]),
+  }),
+
+  z
+    .strictObject({
+      action: z.literal("calendar-notification-preference"),
+      draftId,
+      code: z.enum(calendarNotificationCodes),
+      channel: z.enum(["internal", "smtp", "webhook"]),
+      mode: z.enum(["inherit", "individual", "daily", "weekly", "none"]),
+    })
+    .refine((v) => v.mode !== "inherit" || v.channel === "internal"),
+
   z.strictObject({
     action: z.literal("health-history"),
     draftId,
@@ -164,6 +252,20 @@ export const activeArrInput = z.discriminatedUnion("action", [
   cancelSchedulerMaintenanceInput,
   prepareTargetedAccessInput,
   confirmTargetedAccessInput,
+  statusMovieAdditionAccessInput,
+  prepareMovieAdditionAccessInput,
+  confirmMovieAdditionAccessInput,
+  prepareMovieAdditionWebInput,
+  executeMovieAdditionWebInput,
+  readMovieAdditionReceiptWebInput,
+  reconcileMovieAdditionReceiptWebInput,
+  statusSeriesAdditionAccessInput,
+  prepareSeriesAdditionAccessInput,
+  confirmSeriesAdditionAccessInput,
+  prepareSeriesAdditionWebInput,
+  executeSeriesAdditionWebInput,
+  readSeriesAdditionReceiptWebInput,
+  reconcileSeriesAdditionReceiptWebInput,
   targetedSearchExecuteInput,
   z
     .strictObject({
@@ -225,6 +327,30 @@ export const activeArrReviewInput = z
     z.strictObject({
       action: z.literal("review"),
       draftId,
+      review: z.literal("radarr-lookup"),
+      query: privateRadarrLookupInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("sonarr-lookup"),
+      query: privateSonarrLookupInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("radarr-prepare-addition"),
+      query: privateRadarrMoviePreparationInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("sonarr-prepare-addition"),
+      query: privateSonarrSeriesPreparationInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
       review: z.literal("radarr-page"),
       query: privateWebRadarrPageInput,
     }),
@@ -271,8 +397,15 @@ export function createActiveArrConnections(
     store: Store;
     schedulerAvailable?: () => boolean;
     systemHealthRuntime?: Parameters<typeof createPrivateSystemHealth>[1];
+    notificationDeliveryConfig?: () => Promise<PrivateNotificationDelivery>;
     commandConnect?: NonNullable<
       Parameters<typeof createTargetedSearchExecution>[0]["commandConnect"]
+    >;
+    movieConnect?: NonNullable<
+      Parameters<typeof createActiveMovieAdditionExecution>[0]["movieConnect"]
+    >;
+    seriesConnect?: NonNullable<
+      Parameters<typeof createActiveSeriesAdditionExecution>[0]["seriesConnect"]
     >;
   },
 ) {
@@ -285,6 +418,14 @@ export function createActiveArrConnections(
     ? createPrivateSystemHealth(store, options.systemHealthRuntime)
     : undefined;
   const targetedAccess = createActiveTargetedAccess(options);
+  const movieAdditionAccess = createActiveMovieAdditionAccess(options);
+  const movieAddition = createActiveMovieAdditionExecution(options);
+  // Sonarr 4.0.20.3014 exact unmonitored addition qualified by the isolated
+  // native compatibility proof. The underlying ledger and live reader enforce
+  // that pinned version; no monitored mode inherits this qualification.
+  const seriesOptions = { ...options, nativeQualified: () => true };
+  const seriesAdditionAccess = createActiveSeriesAdditionAccess(seriesOptions);
+  const seriesAddition = createActiveSeriesAdditionExecution(seriesOptions);
   const gateReview = createCommandMigrationReview(store);
   const commandStatus = createPrivateCommandObservation(
     { ...options, store: activeArrBindingStore(options) },
@@ -301,6 +442,8 @@ export function createActiveArrConnections(
     { actor: string; scope: string; id: string }
   >();
   const clearSourceProofs = (id: string) => {
+    movieAddition.clearSource(id);
+    seriesAddition.clearSource(id);
     for (const [token, value] of proofs)
       if (value.id === id) proofs.delete(token);
   };
@@ -488,6 +631,50 @@ export function createActiveArrConnections(
           ? { state: "review" as const, result: out.data }
           : denied;
       }
+      case "sonarr-lookup": {
+        const out = privateSonarrLookupOutput.safeParse(
+          await activeReader.inspectSonarrLookup(actor, input.query, scoped),
+        );
+        return out.success && out.data.source === input.draftId
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "radarr-lookup": {
+        const out = privateRadarrLookupOutput.safeParse(
+          await activeReader.inspectRadarrLookup(actor, input.query, scoped),
+        );
+        return out.success && out.data.source === input.draftId
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "sonarr-prepare-addition": {
+        const out = privateSonarrSeriesPreparationOutput.safeParse(
+          await activeReader.inspectSonarrSeriesPreparation(
+            actor,
+            input.query,
+            scoped,
+          ),
+        );
+        return out.success &&
+          out.data.source === input.draftId &&
+          out.data.tvdbId === input.query.tvdbId
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "radarr-prepare-addition": {
+        const out = privateRadarrMoviePreparationOutput.safeParse(
+          await activeReader.inspectRadarrMoviePreparation(
+            actor,
+            input.query,
+            scoped,
+          ),
+        );
+        return out.success &&
+          out.data.source === input.draftId &&
+          out.data.tmdbId === input.query.tmdbId
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
       case "radarr-page": {
         const out = privateSingleCataloguePageOutput.safeParse(
           await activeReader.inspectRadarrPage(actor, input.query, scoped),
@@ -517,6 +704,94 @@ export function createActiveArrConnections(
       !(await permission.stillSignedIn())
     )
       return { state: "denied" } as const;
+    if (
+      input.action === "notification-delivery-list" ||
+      input.action === "notification-delivery-approve" ||
+      input.action === "notification-delivery-test" ||
+      input.action === "notification-delivery-disable"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "denied" } as const;
+      try {
+        if (permission.signal.aborted || !(await permission.stillSignedIn()))
+          return { state: "denied" } as const;
+        if (input.action === "notification-delivery-disable") {
+          return (await store.disableNotificationRoute(
+            actor,
+            digest,
+            input.routeId,
+          ))
+            ? { state: "notification-delivery-disabled" as const }
+            : { state: "denied" as const };
+        }
+        if (!options.notificationDeliveryConfig)
+          return { state: "denied" } as const;
+        const config = await options.notificationDeliveryConfig();
+        if (
+          input.action === "notification-delivery-approve" ||
+          input.action === "notification-delivery-test"
+        ) {
+          const r = config.find(input.routeId);
+          if (
+            !r ||
+            r.binding.digest !== input.routeDigest ||
+            permission.signal.aborted ||
+            !(await permission.stillSignedIn())
+          )
+            return { state: "denied" } as const;
+          if (input.action === "notification-delivery-test") {
+            const receipt = await store.requestNotificationRouteTest(
+              actor,
+              digest,
+              r.binding,
+            );
+            return receipt
+              ? { state: "notification-delivery-test-queued" as const, receipt }
+              : { state: "denied" as const };
+          }
+          return (await store.approveNotificationRoute(
+            actor,
+            digest,
+            r.binding,
+          ))
+            ? { state: "notification-delivery-approved" as const }
+            : { state: "denied" as const };
+        }
+        const reviewed = await store.reviewNotificationRoutes(
+          actor,
+          digest,
+          config.bindings(),
+        );
+        if (
+          !reviewed ||
+          permission.signal.aborted ||
+          !(await permission.stillSignedIn())
+        )
+          return { state: "denied" } as const;
+        return {
+          state: "notification-delivery-list" as const,
+          routes: reviewed.flatMap((row) => {
+            const r = config.find(row.id);
+            return r
+              ? [
+                  {
+                    ...row,
+                    destination: r.destinationLabel,
+                    source: r.binding.source,
+                    recipientActor: r.binding.actorId,
+                    timeZone: r.binding.timeZone,
+                    hour: r.binding.hour,
+                  },
+                ]
+              : [];
+          }),
+        };
+      } catch {
+        return { state: "denied" } as const;
+      } finally {
+        digest.fill(0);
+      }
+    }
     if (input.action === "system-mcp-statistics") {
       const digest = readWebSessionDigest(sessionToken);
       const value = digest
@@ -531,6 +806,49 @@ export function createActiveArrConnections(
       return value
         ? { state: "system-health" as const, result: value }
         : { state: "denied" as const };
+    }
+    if (
+      input.action === "notification-mark" ||
+      input.action === "notification-preference" ||
+      input.action === "calendar-notification-preference"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "denied" } as const;
+      try {
+        if (permission.signal.aborted || !(await permission.stillSignedIn()))
+          return { state: "denied" } as const;
+        const changed =
+          input.action === "notification-mark"
+            ? await store.markSourceNotification(
+                actor,
+                input.draftId,
+                input.eventId,
+                digest,
+              )
+            : input.action === "calendar-notification-preference"
+              ? await store.setCalendarNotificationPreference(
+                  actor,
+                  input.draftId,
+                  input.code,
+                  input.channel,
+                  input.mode,
+                  digest,
+                )
+              : await store.setSourceNotificationPreference(
+                  actor,
+                  input.draftId,
+                  input.category,
+                  input.mode,
+                  digest,
+                );
+        return changed &&
+          !permission.signal.aborted &&
+          (await permission.stillSignedIn())
+          ? { state: "notification-saved" as const }
+          : { state: "denied" as const };
+      } finally {
+        digest.fill(0);
+      }
     }
     if (input.action === "health-history") {
       const value = await healthHistory(
@@ -582,6 +900,146 @@ export function createActiveArrConnections(
       input.action === "targeted-access-confirm"
     )
       return targetedAccess(actor, sessionToken, scope, input, permission);
+    if (
+      input.action === "movie-addition-access-status" ||
+      input.action === "movie-addition-access-prepare" ||
+      input.action === "movie-addition-access-confirm"
+    ) {
+      const result = await movieAdditionAccess(
+        actor,
+        sessionToken,
+        scope,
+        input,
+        permission,
+      );
+      if (result.state === "movie-addition-access-changed")
+        movieAddition.clearSource(input.draftId);
+      return result;
+    }
+    if (
+      input.action === "movie-addition-prepare" ||
+      input.action === "movie-addition-confirm" ||
+      input.action === "movie-addition-receipt" ||
+      input.action === "movie-addition-reconcile"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "not-submitted" as const };
+      try {
+        const cap = {
+          actor,
+          scope,
+          channel: "web" as const,
+          sessionDigest: digest,
+          permission,
+        };
+        if (input.action === "movie-addition-prepare") {
+          const result = movieAdditionReviewOutput.safeParse(
+            await movieAddition.prepare(cap, input.query),
+          );
+          return result.success &&
+            (result.data.state === "not-submitted" ||
+              (result.data.source === input.draftId &&
+                result.data.tmdbId === input.query.tmdbId))
+            ? result.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "movie-addition-confirm") {
+          const result = movieAdditionExecutionOutput.safeParse(
+            await movieAddition.execute(cap, input.query),
+          );
+          return result.success &&
+            (result.data.state !== "journal-result" ||
+              !("receipt" in result.data.result) ||
+              (result.data.result.receipt.source === input.draftId &&
+                result.data.result.receipt.operationId === input.query.proof))
+            ? result.data
+            : { state: "needs-reconciliation" as const };
+        }
+        const result = movieAdditionReceiptOutput.safeParse(
+          input.action === "movie-addition-reconcile"
+            ? await movieAddition.reconcileReceipt(cap, input.query)
+            : await movieAddition.readReceipt(cap, input.query),
+        );
+        return result.success &&
+          (result.data.state === "not-submitted" ||
+            (result.data.receipt.source === input.draftId &&
+              result.data.receipt.operationId === input.query.operationId))
+          ? result.data
+          : { state: "not-submitted" as const };
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (
+      input.action === "series-addition-access-status" ||
+      input.action === "series-addition-access-prepare" ||
+      input.action === "series-addition-access-confirm"
+    ) {
+      const result = await seriesAdditionAccess(
+        actor,
+        sessionToken,
+        scope,
+        input,
+        permission,
+      );
+      if (result.state === "series-addition-access-changed")
+        seriesAddition.clearSource(input.draftId);
+      return result;
+    }
+    if (
+      input.action === "series-addition-prepare" ||
+      input.action === "series-addition-confirm" ||
+      input.action === "series-addition-receipt" ||
+      input.action === "series-addition-reconcile"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "not-submitted" as const };
+      try {
+        const cap = {
+          actor,
+          scope,
+          channel: "web" as const,
+          sessionDigest: digest,
+          permission,
+        };
+        if (input.action === "series-addition-prepare") {
+          const result = seriesAdditionReviewOutput.safeParse(
+            await seriesAddition.prepare(cap, input.query),
+          );
+          return result.success &&
+            (result.data.state === "not-submitted" ||
+              (result.data.source === input.draftId &&
+                result.data.tvdbId === input.query.tvdbId))
+            ? result.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "series-addition-confirm") {
+          const result = seriesAdditionExecutionOutput.safeParse(
+            await seriesAddition.execute(cap, input.query),
+          );
+          return result.success &&
+            (result.data.state !== "journal-result" ||
+              !("receipt" in result.data.result) ||
+              (result.data.result.receipt.source === input.draftId &&
+                result.data.result.receipt.operationId === input.query.proof))
+            ? result.data
+            : { state: "needs-reconciliation" as const };
+        }
+        const result = seriesAdditionReceiptOutput.safeParse(
+          input.action === "series-addition-reconcile"
+            ? await seriesAddition.reconcileReceipt(cap, input.query)
+            : await seriesAddition.readReceipt(cap, input.query),
+        );
+        return result.success &&
+          (result.data.state === "not-submitted" ||
+            (result.data.receipt.source === input.draftId &&
+              result.data.receipt.operationId === input.query.operationId))
+          ? result.data
+          : { state: "not-submitted" as const };
+      } finally {
+        digest.fill(0);
+      }
+    }
     if (input.action === "targeted-search-execute")
       return executeTargeted(actor, scope, input.query, "web", permission);
     if (input.action === "targeted-batch-execute")
@@ -599,7 +1057,14 @@ export function createActiveArrConnections(
         stillSignedIn: async () => {
           if (!(await permission.stillSignedIn()) || permission.signal.aborted)
             return false;
-          if (input.review !== "releases") return true;
+          if (
+            input.review !== "releases" &&
+            input.review !== "radarr-lookup" &&
+            input.review !== "sonarr-lookup" &&
+            input.review !== "sonarr-prepare-addition" &&
+            input.review !== "radarr-prepare-addition"
+          )
+            return true;
           const role = await store.readAdministratorInstallation(actor);
           return (
             role.state === "available" &&

@@ -1,3 +1,57 @@
+export type ActiveMovieAdditionBinding = Readonly<{
+  id: string;
+  kind: "radarr";
+  baseUrl: string;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+}>;
+export type MovieAdditionReceipt = {
+  operationId: string;
+  source: string | null;
+  tmdbId: number;
+  state:
+    | "reserved"
+    | "dispatching"
+    | "accepted"
+    | "outcome-unknown"
+    | "registration-observed"
+    | "refused";
+  reason: string;
+  nativeMovieId: number | null;
+  createdAtMs: number;
+  updatedAtMs: number;
+  searchRequested: boolean;
+  download: "not-verified";
+};
+export type ActiveSeriesAdditionBinding = Readonly<{
+  id: string;
+  kind: "sonarr";
+  baseUrl: string;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+}>;
+export type SeriesAdditionReceipt = {
+  operationId: string;
+  source: string | null;
+  tvdbId: number;
+  state:
+    | "reserved"
+    | "dispatching"
+    | "accepted"
+    | "outcome-unknown"
+    | "registration-observed"
+    | "refused";
+  reason: string;
+  nativeSeriesId: number | null;
+  createdAtMs: number;
+  updatedAtMs: number;
+  monitoring: "series-reported-unmonitored" | "not-verified";
+  episodes: "not-verified";
+  searchRequested: false;
+  download: "not-verified";
+};
 type PrivateMonitoringSuspension = {
   state: "suspended";
   reason: "restored" | "operator";
@@ -75,6 +129,8 @@ export type ActiveArrSource = Readonly<{
   name: string;
   version: string;
   state: "active-read-only" | "active-targeted-search";
+  movieAdditionEnabled?: true;
+  seriesAdditionEnabled?: true;
 }>;
 export type PrivateArrDraftBinding = Readonly<{
   id: string;
@@ -410,6 +466,60 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         writeEpoch: unknown,
       ) => Promise<Buffer | null>;
 
+      readonly readActiveMovieAdditionBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveMovieAdditionBinding | null>;
+      readonly readActiveMovieAdditionKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
+      readonly readActiveSeriesAdditionBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveSeriesAdditionBinding | null>;
+      readonly readActiveSeriesAdditionKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
       readonly readSchedulerReceipt: (
         operationId: string,
       ) => Promise<
@@ -439,6 +549,21 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       ) => Promise<
         import("./arr-health-types.js").HealthCollectorBinding | null
       >;
+      readonly claimCalendarObservationWindow: (
+        binding: import("./arr-health-types.js").HealthCollectorBinding,
+        window: import("./local-calendar-notification-types.js").CalendarObservationWindow,
+      ) => Promise<boolean>;
+      readonly recordCalendarObservation: (
+        binding: import("./arr-health-types.js").HealthCollectorBinding,
+        window: import("./local-calendar-notification-types.js").CalendarObservationWindow,
+        observedAtMs: number,
+        rows:
+          | readonly import("./local-calendar-notification-types.js").CalendarNativeObservation[]
+          | null,
+      ) => Promise<
+        | import("./local-calendar-notification-types.js").CalendarObservationStatus
+        | "denied"
+      >;
       readonly readServiceUpdateDue: (
         binding: import("./arr-health-types.js").HealthCollectorBinding,
       ) => Promise<boolean>;
@@ -460,6 +585,94 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       readonly readLocalMetricsAggregate: () => Promise<
         import("./local-system-health-types.js").LocalMetricsAggregate | null
       >;
+      readonly reviewNotificationRoutes: (
+        actor: string,
+        digest: Uint8Array,
+        routes: readonly import("./local-notification-delivery-types.js").DeliveryRouteBinding[],
+      ) => Promise<
+        | readonly import("./local-notification-delivery-types.js").DeliveryRouteReview[]
+        | null
+      >;
+      readonly approveNotificationRoute: (
+        actor: string,
+        digest: Uint8Array,
+        route: import("./local-notification-delivery-types.js").DeliveryRouteBinding,
+      ) => Promise<boolean>;
+      readonly requestNotificationRouteTest: (
+        actor: string,
+        digest: Uint8Array,
+        route: import("./local-notification-delivery-types.js").DeliveryRouteBinding,
+      ) => Promise<
+        | import("./local-notification-delivery-types.js").DeliveryTestReceipt
+        | null
+      >;
+      readonly disableNotificationRoute: (
+        actor: string,
+        digest: Uint8Array,
+        id: string,
+      ) => Promise<boolean>;
+      readonly enqueueNotificationDeliveries: (
+        routes: readonly import("./local-notification-delivery-types.js").DeliveryRouteBinding[],
+      ) => Promise<number>;
+      readonly claimNotificationDelivery: (
+        routes: readonly import("./local-notification-delivery-types.js").DeliveryRouteBinding[],
+        digest: Uint8Array,
+      ) => Promise<
+        import("./local-notification-delivery-types.js").DeliveryClaim | null
+      >;
+      readonly admitNotificationDelivery: (
+        route: import("./local-notification-delivery-types.js").DeliveryRouteBinding,
+        id: string,
+        digest: Uint8Array,
+      ) => Promise<
+        import("./local-notification-delivery-types.js").DeliveryPayload | null
+      >;
+      readonly checkNotificationDispatch: (
+        route: import("./local-notification-delivery-types.js").DeliveryRouteBinding,
+        id: string,
+        digest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly finishNotificationDelivery: (
+        id: string,
+        digest: Uint8Array,
+        result: import("./local-notification-delivery-types.js").DeliveryResult,
+      ) => Promise<boolean>;
+      readonly readAccountSecurityNotifications: (
+        actor: string,
+        digest: Uint8Array,
+      ) => Promise<
+        | import("./local-account-security-events.js").AccountSecurityHistory
+        | null
+      >;
+      readonly maintainNotificationRetention: () => Promise<number | null>;
+      readonly recordSecurityNotification: (
+        code: import("./local-notification-types.js").SecurityNotificationCode,
+      ) => Promise<boolean>;
+      readonly recordBackupNotifications: (
+        status: import("./local-backup-status-types.js").LocalBackupStatus,
+      ) => Promise<boolean>;
+      readonly markSourceNotification: (
+        actor: string,
+        source: string,
+        id: string,
+        digest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly setSourceNotificationPreference: (
+        actor: string,
+        source: string,
+        category: "health" | "version" | "calendar",
+        mode: import("./local-notification-types.js").NotificationMode,
+        digest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly setCalendarNotificationPreference: (
+        actor: string,
+        source: string,
+        code: import("./local-calendar-notification-types.js").CalendarNotificationCode,
+        channel: import("./local-calendar-notification-types.js").CalendarNotificationChannel,
+        mode:
+          import("./local-notification-types.js").NotificationMode | "inherit",
+        digest: Uint8Array,
+      ) => Promise<boolean>;
       readonly readLocalSystemHealth: (
         actor: string,
         digest: Uint8Array,
@@ -684,6 +897,107 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         action: CommandLedgerAction,
         candidate: unknown,
       ) => Promise<CommandLedgerResult>;
+      /** Internal TMDB addition journal. Separate source grant and exact confirmed review required upstream; no transport is accepted. */
+      readonly runArrMovieAdditionLedger: (
+        actor: unknown,
+        action:
+          | "access"
+          | "grant"
+          | "revoke"
+          | "reserve"
+          | "claim"
+          | "admit"
+          | "settle"
+          | "read"
+          | "reconcile"
+          | "reconcile-check",
+        value: unknown,
+        token: unknown,
+      ) => Promise<
+        | {
+            state: "reconcile-ready";
+            tmdbId: number;
+            activationId: string;
+            revision: string;
+          }
+        | {
+            state: "access";
+            enabled: boolean;
+            activationId: string;
+            revision: string;
+            writeEpoch: string | null;
+            writeHeld: boolean;
+          }
+        | {
+            state:
+              | "invalid"
+              | "unavailable"
+              | "denied"
+              | "conflict"
+              | "revoked"
+              | "admitted";
+          }
+        | {
+            state: "granted" | "replayed";
+            activationId: string;
+            writeEpoch: string;
+          }
+        | {
+            state: "reserved" | "replayed" | "recorded" | "observed";
+            receipt: MovieAdditionReceipt;
+          }
+        | { state: "claimed"; claimId: string; receipt: MovieAdditionReceipt }
+      >;
+      readonly runArrSeriesAdditionLedger: (
+        actor: unknown,
+        action:
+          | "access"
+          | "grant"
+          | "revoke"
+          | "reserve"
+          | "claim"
+          | "admit"
+          | "settle"
+          | "read"
+          | "reconcile"
+          | "reconcile-check",
+        value: unknown,
+        token: unknown,
+      ) => Promise<
+        | {
+            state: "reconcile-ready";
+            tvdbId: number;
+            activationId: string;
+            revision: string;
+          }
+        | {
+            state: "access";
+            enabled: boolean;
+            activationId: string;
+            revision: string;
+            writeEpoch: string | null;
+            writeHeld: boolean;
+          }
+        | {
+            state:
+              | "invalid"
+              | "unavailable"
+              | "denied"
+              | "conflict"
+              | "revoked"
+              | "admitted";
+          }
+        | {
+            state: "granted" | "replayed";
+            activationId: string;
+            writeEpoch: string;
+          }
+        | {
+            state: "reserved" | "replayed" | "recorded" | "observed";
+            receipt: SeriesAdditionReceipt;
+          }
+        | { state: "claimed"; claimId: string; receipt: SeriesAdditionReceipt }
+      >;
       /** Read-only snapshot for an already authenticated subject. */
       readonly readArrReadScope: (
         userId: unknown,

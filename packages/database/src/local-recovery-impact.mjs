@@ -141,6 +141,45 @@ function quarantineHealth(db, now) {
     ).run(t);
   }
 }
+function hasNotificationDelivery(db) {
+  return !!db
+    .prepare(
+      "SELECT 1 FROM sqlite_schema WHERE name='arr_notification_delivery_routes' AND type='table'",
+    )
+    .get();
+}
+function hasCalendarNotifications(db) {
+  return !!db
+    .prepare(
+      "SELECT 1 FROM sqlite_schema WHERE name='arr_calendar_notification_preferences' AND type='table'",
+    )
+    .get();
+}
+function quarantineCalendarNotifications(db, now) {
+  if (!hasCalendarNotifications(db)) return;
+  const t = now();
+  if (!Number.isSafeInteger(t) || t < 1)
+    throw Error("RECOVERY_CALENDAR_CLOCK_INVALID");
+  db.prepare(
+    "UPDATE arr_calendar_notification_preferences SET mode='none',updated_at_ms=max(updated_at_ms,?) WHERE channel<>'internal' AND mode<>'none'",
+  ).run(t);
+  db.prepare(
+    "UPDATE arr_calendar_scan_state SET status='unavailable',observed_at_ms=max(observed_at_ms,?),row_count=NULL WHERE status='claimed'",
+  ).run(t);
+}
+function quarantineNotificationDelivery(db, now) {
+  if (!hasNotificationDelivery(db)) return;
+  const t = now();
+  if (!Number.isSafeInteger(t) || t < 1)
+    throw Error("RECOVERY_NOTIFICATION_CLOCK_INVALID");
+  db.exec("UPDATE arr_notification_delivery_routes SET enabled=0");
+  db.prepare(
+    "UPDATE arr_notification_deliveries SET state='cancelled',reason='restored',claim_digest=NULL,updated_at_ms=max(updated_at_ms,?) WHERE state IN ('pending','reserved')",
+  ).run(t);
+  db.prepare(
+    "UPDATE arr_notification_deliveries SET state='unknown',reason='restored',claim_digest=NULL,updated_at_ms=max(updated_at_ms,?) WHERE state='dispatching'",
+  ).run(t);
+}
 export function resetRestoredAccess(file, now = Date.now) {
   const db = new DatabaseSync(file, { allowExtension: false });
   try {
@@ -167,8 +206,54 @@ export function resetRestoredAccess(file, now = Date.now) {
       ).run(observedAt);
     }
     quarantineCommands(db, now);
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_movie_addition_intents' AND type='table'",
+        )
+        .get()
+    ) {
+      const pending = db
+        .prepare(
+          "SELECT 1 FROM arr_movie_addition_intents WHERE state IN ('reserved','dispatching') LIMIT 1",
+        )
+        .get();
+      if (pending) {
+        const t = now();
+        if (!Number.isSafeInteger(t) || t < 1)
+          throw Error("RECOVERY_MOVIE_ADDITION_CLOCK_INVALID");
+        db.prepare(
+          "UPDATE arr_movie_addition_intents SET state='outcome-unknown',reason='restored-uncertain',claim_digest=NULL,updated_at_ms=max(updated_at_ms,?) WHERE state IN ('reserved','dispatching')",
+        ).run(t);
+      }
+      db.exec("DELETE FROM arr_movie_addition_grants");
+    }
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_series_addition_intents' AND type='table'",
+        )
+        .get()
+    ) {
+      const pending = db
+        .prepare(
+          "SELECT 1 FROM arr_series_addition_intents WHERE state IN ('reserved','dispatching') LIMIT 1",
+        )
+        .get();
+      if (pending) {
+        const t = now();
+        if (!Number.isSafeInteger(t) || t < 1)
+          throw Error("RECOVERY_SERIES_ADDITION_CLOCK_INVALID");
+        db.prepare(
+          "UPDATE arr_series_addition_intents SET state='outcome-unknown',reason='restored-uncertain',claim_digest=NULL,updated_at_ms=max(updated_at_ms,?) WHERE state IN ('reserved','dispatching')",
+        ).run(t);
+      }
+      db.exec("DELETE FROM arr_series_addition_grants");
+    }
     quarantineScheduler(db, now);
     quarantineHealth(db, now);
+    quarantineNotificationDelivery(db, now);
+    quarantineCalendarNotifications(db, now);
     // Restored credentials are retained, but become inactive drafts. A fresh
     // operator approval and a successful connection test are mandatory.
     if (
@@ -246,6 +331,30 @@ export function previewRestoreImpact(file, archive, format, installationKey) {
               healthAlertsQuarantined: count(
                 "arr_health_alerts",
                 "WHERE closed_at_ms IS NULL",
+              ),
+            }
+          : {}),
+        ...(hasNotificationDelivery(db)
+          ? {
+              notificationRoutesDisabled: count(
+                "arr_notification_delivery_routes",
+                "WHERE enabled=1",
+              ),
+              notificationDeliveriesQuarantined: count(
+                "arr_notification_deliveries",
+                "WHERE state IN ('pending','reserved','dispatching')",
+              ),
+            }
+          : {}),
+        ...(hasCalendarNotifications(db)
+          ? {
+              calendarExternalPreferencesDisabled: count(
+                "arr_calendar_notification_preferences",
+                "WHERE channel<>'internal' AND mode<>'none'",
+              ),
+              calendarClaimsQuarantined: count(
+                "arr_calendar_scan_state",
+                "WHERE status='claimed'",
               ),
             }
           : {}),

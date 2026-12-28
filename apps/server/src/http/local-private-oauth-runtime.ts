@@ -87,6 +87,28 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readCommandStatus?: NonNullable<Endpoint["readCommandStatus"]>;
   readMediaEvidence?: NonNullable<Endpoint["readMediaEvidence"]>;
   readReleases?: NonNullable<Endpoint["readReleases"]>;
+  readRadarrLookup?: NonNullable<Endpoint["readRadarrLookup"]>;
+  readSonarrLookup?: NonNullable<Endpoint["readSonarrLookup"]>;
+  readRadarrMoviePreparation?: NonNullable<
+    Endpoint["readRadarrMoviePreparation"]
+  >;
+  readSonarrSeriesPreparation?: NonNullable<
+    Endpoint["readSonarrSeriesPreparation"]
+  >;
+  prepareMovieAddition?: NonNullable<Endpoint["prepareMovieAddition"]>;
+  executeMovieAddition?: NonNullable<Endpoint["executeMovieAddition"]>;
+  readMovieAdditionReceipt?: NonNullable<Endpoint["readMovieAdditionReceipt"]>;
+  reconcileMovieAdditionReceipt?: NonNullable<
+    Endpoint["reconcileMovieAdditionReceipt"]
+  >;
+  prepareSeriesAddition?: NonNullable<Endpoint["prepareSeriesAddition"]>;
+  executeSeriesAddition?: NonNullable<Endpoint["executeSeriesAddition"]>;
+  readSeriesAdditionReceipt?: NonNullable<
+    Endpoint["readSeriesAdditionReceipt"]
+  >;
+  reconcileSeriesAdditionReceipt?: NonNullable<
+    Endpoint["reconcileSeriesAdditionReceipt"]
+  >;
   readQueuePair?: NonNullable<Endpoint["readQueuePair"]>;
   readPersonalPreference?: NonNullable<Endpoint["readPersonalPreference"]>;
   writePersonalPreference?: NonNullable<Endpoint["writePersonalPreference"]>;
@@ -122,7 +144,19 @@ export async function startLocalPrivateOAuthRuntime(
     );
   if (
     proxy &&
-    (options.readSystemHealth ||
+    (options.readRadarrLookup ||
+      options.readSonarrLookup ||
+      options.readRadarrMoviePreparation ||
+      options.readSonarrSeriesPreparation ||
+      options.prepareMovieAddition ||
+      options.executeMovieAddition ||
+      options.readMovieAdditionReceipt ||
+      options.reconcileMovieAdditionReceipt ||
+      options.prepareSeriesAddition ||
+      options.executeSeriesAddition ||
+      options.readSeriesAdditionReceipt ||
+      options.reconcileSeriesAdditionReceipt ||
+      options.readSystemHealth ||
       options.readMcpStatistics ||
       options.recordToolObservation ||
       options.readPersonalPreference ||
@@ -136,6 +170,49 @@ export async function startLocalPrivateOAuthRuntime(
   const enablePreferenceWrite = options.writePersonalPreference !== undefined;
   const enableTargetedSearch = options.executeTargetedSearch !== undefined;
   const enableSupervision = options.readSystemHealth !== undefined;
+  const enableMediaSearch =
+    options.readRadarrLookup !== undefined ||
+    options.readSonarrLookup !== undefined;
+  const enableMediaAdd = !!(
+    options.prepareMovieAddition &&
+    options.executeMovieAddition &&
+    options.readMovieAdditionReceipt &&
+    options.reconcileMovieAdditionReceipt
+  );
+  if (
+    (options.prepareMovieAddition ||
+      options.executeMovieAddition ||
+      options.readMovieAdditionReceipt ||
+      options.reconcileMovieAdditionReceipt) &&
+    (!enableMediaAdd ||
+      !options.readRadarrLookup ||
+      !options.readRadarrMoviePreparation)
+  )
+    throw Error(
+      "Movie addition requires complete independent capability and metadata scope",
+    );
+  const enableSeriesAdd = !!(
+    options.prepareSeriesAddition &&
+    options.executeSeriesAddition &&
+    options.readSeriesAdditionReceipt &&
+    options.reconcileSeriesAdditionReceipt
+  );
+  if (
+    (options.prepareSeriesAddition ||
+      options.executeSeriesAddition ||
+      options.readSeriesAdditionReceipt ||
+      options.reconcileSeriesAdditionReceipt) &&
+    (!enableSeriesAdd ||
+      !options.readSonarrLookup ||
+      !options.readSonarrSeriesPreparation)
+  )
+    throw Error(
+      "Series addition requires complete independent capability and metadata scope",
+    );
+  if (options.readSonarrSeriesPreparation && !options.readSonarrLookup)
+    throw Error("Series preparation requires separate metadata search scope");
+  if (options.readRadarrMoviePreparation && !options.readRadarrLookup)
+    throw Error("Movie preparation requires separate media search scope");
   if (options.readMcpStatistics && !enableSupervision)
     throw Error("MCP statistics require separate supervision scope");
   const edgeOrigin = proxy?.origin;
@@ -287,6 +364,42 @@ export async function startLocalPrivateOAuthRuntime(
         (resourceOrigin) =>
           createLocalMcpPrivateCatalogueEndpoint({
             ...capabilities,
+            ...(options.readRadarrLookup
+              ? { readRadarrLookup: options.readRadarrLookup }
+              : {}),
+            ...(options.readSonarrLookup
+              ? { readSonarrLookup: options.readSonarrLookup }
+              : {}),
+            ...(options.readRadarrMoviePreparation
+              ? {
+                  readRadarrMoviePreparation:
+                    options.readRadarrMoviePreparation,
+                }
+              : {}),
+            ...(options.readSonarrSeriesPreparation
+              ? {
+                  readSonarrSeriesPreparation:
+                    options.readSonarrSeriesPreparation,
+                }
+              : {}),
+            ...(enableMediaAdd
+              ? {
+                  prepareMovieAddition: options.prepareMovieAddition!,
+                  executeMovieAddition: options.executeMovieAddition!,
+                  readMovieAdditionReceipt: options.readMovieAdditionReceipt!,
+                  reconcileMovieAdditionReceipt:
+                    options.reconcileMovieAdditionReceipt!,
+                }
+              : {}),
+            ...(enableSeriesAdd
+              ? {
+                  prepareSeriesAddition: options.prepareSeriesAddition!,
+                  executeSeriesAddition: options.executeSeriesAddition!,
+                  readSeriesAdditionReceipt: options.readSeriesAdditionReceipt!,
+                  reconcileSeriesAdditionReceipt:
+                    options.reconcileSeriesAdditionReceipt!,
+                }
+              : {}),
             ...(options.readMcpStatistics
               ? { readMcpStatistics: options.readMcpStatistics }
               : {}),
@@ -326,6 +439,9 @@ export async function startLocalPrivateOAuthRuntime(
         enablePreferenceWrite,
         enableTargetedSearch,
         enableSupervision,
+        enableMediaSearch,
+        enableMediaAdd,
+        enableSeriesAdd,
       },
       proxy ? "https:" : "http:",
     );
@@ -339,6 +455,9 @@ export async function startLocalPrivateOAuthRuntime(
       enablePreferenceWrite,
       enableTargetedSearch,
       enableSupervision,
+      enableMediaSearch,
+      enableMediaAdd,
+      enableSeriesAdd,
     });
     readToken = createLocalPrivateOAuthTokenReader({
       resource,
@@ -349,6 +468,9 @@ export async function startLocalPrivateOAuthRuntime(
       enablePreferenceWrite,
       enableTargetedSearch,
       enableSupervision,
+      enableMediaSearch,
+      enableMediaAdd,
+      enableSeriesAdd,
     });
     return Object.freeze({
       issuer: issuerOrigin,

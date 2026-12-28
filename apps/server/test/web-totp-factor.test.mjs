@@ -253,6 +253,16 @@ test("confirming a pending admin factor also consumes its first code", async (t)
   assert.equal(await confirm(factorId, "359152"), true);
   assert.equal(step(), 2);
   assert.equal(await confirm(factorId, "359152"), false);
+  assert.deepEqual(
+    withDb((db) =>
+      db
+        .prepare(
+          "SELECT user_id,code,observed_at_ms FROM arr_account_security_notifications",
+        )
+        .all(),
+    ).map((x) => ({ ...x })),
+    [{ user_id: admin.id, code: "mfa-enrolled", observed_at_ms: now() }],
+  );
   assert.equal(
     await lease.consumeWebTotpFactor(admin.id, "359152", vault.open, now),
     false,
@@ -389,6 +399,17 @@ test("two confirmations of the same snapshot do not replace each other", async (
   ]);
   assert.equal(writes, 2);
   assert.equal(step(), 2);
+  assert.equal(
+    withDb(
+      (db) =>
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM arr_account_security_notifications WHERE user_id=? AND code='mfa-enrolled'",
+          )
+          .get(admin.id).n,
+    ),
+    1,
+  );
 });
 
 const enrollmentEmail = "fixture.admin@xn--exmple-cua.invalid";

@@ -14,6 +14,9 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
   request,
   browser,
 }) => {
+  // This end-to-end journey contains thousands of lines of sequential browser
+  // and MCP assertions. Budget the scenario independently of short smoke tests.
+  test.setTimeout(90_000);
   const child = spawn(process.execPath, [script], {
     stdio: ["ignore", "pipe", "ignore", "ipc"],
   });
@@ -4055,6 +4058,9 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
   page,
   request,
 }) => {
+  // Long sequential Web/MCP candidate and comparison journey; no assertion
+  // is skipped or given an extended per-action wait.
+  test.setTimeout(90_000);
   const child = spawn(process.execPath, [script, "--episode-candidates"], {
     stdio: ["ignore", "pipe", "ignore", "ipc"],
   });

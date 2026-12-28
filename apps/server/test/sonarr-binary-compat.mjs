@@ -1,3 +1,6 @@
+import { readExactSonarrRegistration } from "../dist/application/private-sonarr-series-preparation.js";
+import { projectPrivateSonarrLookup } from "../dist/application/private-sonarr-title-lookup.js";
+import { readExactRadarrRegistration } from "../dist/application/private-radarr-movie-preparation.js";
 import { projectPrivateQualityProfiles } from "../dist/application/private-arr-quality-profile.js";
 import { projectPrivateWanted } from "../dist/application/private-arr-wanted.js";
 import {
@@ -1088,8 +1091,101 @@ async function checkNativeTitleLookup(kind, catalogue, { port, key }) {
   assert.equal(projected.candidates[0].service, "tvdb");
   assert.equal(projected.candidates[0].id, 2000000001);
   assert.equal(projected.candidates[0].title, catalogue.series[0].title);
+  // The actual active metadata projection, not only the old disposable reader.
+  const sonarrProjected = projectPrivateSonarrLookup(
+    {
+      source: "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1",
+      query: { mode: "tvdb", id: 2_000_000_001 },
+    },
+    new globalThis.TextEncoder().encode(JSON.stringify(result)),
+  );
+  assert.equal(sonarrProjected?.state, "observed");
+  assert.equal(sonarrProjected.candidates.length, 1);
+  assert.equal(sonarrProjected.candidates[0].tvdbId, 2_000_000_001);
+  assert.equal(sonarrProjected.candidates[0].title, catalogue.series[0].title);
+  assert.equal(sonarrProjected.candidates[0].registration, "not-checked");
+
   process.stdout.write(
     "Pinned Sonarr native title lookup projected one existing fictional series by exact TVDB ID without a metadata provider.\n",
+  );
+}
+
+// Positive-only reconciliation must use the exact native filter, not an
+// unfiltered catalogue or an upstream metadata lookup. This exercises a
+// preseeded synthetic local movie without issuing a native write.
+async function checkNativeExactRadarrRegistration(
+  kind,
+  catalogue,
+  { port, key },
+) {
+  if (kind !== "radarr") return;
+  await requireIsolation();
+  const tmdbId = 2_000_000_003;
+  const read = async (id) => {
+    const url = new URL("/compat/api/v3/movie", "http://127.0.0.1:" + port);
+    url.searchParams.set("tmdbId", String(id));
+    const reply = await globalThis.fetch(url, {
+      method: "GET",
+      headers: { "X-Api-Key": key },
+      redirect: "manual",
+      signal: globalThis.AbortSignal.timeout(3000),
+    });
+    assert.equal(reply.status, 200);
+    assert.match(
+      reply.headers.get("content-type") ?? "",
+      /^application\/json(?:;|$)/u,
+    );
+    return readExactRadarrRegistration(
+      id,
+      new Uint8Array(await reply.arrayBuffer()),
+    );
+  };
+  const expected = catalogue.movies[0],
+    registered = await read(tmdbId);
+  assert.equal(registered?.state, "existing");
+  assert.equal(registered.movie.nativeId, expected.id);
+  assert.equal(registered.movie.tmdbId, tmdbId);
+  assert.equal(registered.movie.title, expected.title);
+  assert.deepEqual(await read(2_000_000_099), { state: "not-observed" });
+  process.stdout.write(
+    "Pinned Radarr exact TMDB registration filter qualified against seeded fiction; no metadata lookup or write.\n",
+  );
+}
+
+async function checkNativeExactSonarrRegistration(
+  kind,
+  catalogue,
+  { port, key },
+) {
+  if (kind !== "sonarr") return;
+  await requireIsolation();
+  const tvdbId = 2_000_000_001;
+  const read = async (id) => {
+    const url = new URL("/compat/api/v3/series", "http://127.0.0.1:" + port);
+    url.searchParams.set("tvdbId", String(id));
+    const reply = await globalThis.fetch(url, {
+      method: "GET",
+      headers: { "X-Api-Key": key },
+      redirect: "manual",
+      signal: globalThis.AbortSignal.timeout(3000),
+    });
+    assert.equal(reply.status, 200);
+    assert.match(
+      reply.headers.get("content-type") ?? "",
+      /^application\/json(?:;|$)/u,
+    );
+    return readExactSonarrRegistration(
+      id,
+      new Uint8Array(await reply.arrayBuffer()),
+    );
+  };
+  const existing = await read(tvdbId);
+  assert.equal(existing?.state, "existing");
+  assert.equal(existing.series.nativeId, catalogue.series[0].id);
+  assert.equal(existing.series.tvdbId, tvdbId);
+  assert.deepEqual(await read(2_000_000_099), { state: "not-observed" });
+  process.stdout.write(
+    "Pinned Sonarr exact TVDB registration filter qualified against seeded fiction; no metadata lookup or write.\n",
   );
 }
 
@@ -1214,6 +1310,8 @@ async function runSingle(kind, binary, version) {
           populate: async () => {
             const catalogue = await populate(feed);
             await checkNativeTitleLookup(kind, catalogue, options);
+            await checkNativeExactRadarrRegistration(kind, catalogue, options);
+            await checkNativeExactSonarrRegistration(kind, catalogue, options);
             await checkNativeCatalogueIdentity(kind, catalogue, options);
             await checkNativeReleaseRead(kind, catalogue, options, feed);
             return catalogue;
@@ -1279,6 +1377,8 @@ async function runSingle(kind, binary, version) {
           populate: async () => {
             const catalogue = await populate(feed);
             await checkNativeTitleLookup(kind, catalogue, options);
+            await checkNativeExactRadarrRegistration(kind, catalogue, options);
+            await checkNativeExactSonarrRegistration(kind, catalogue, options);
             await checkNativeCatalogueIdentity(kind, catalogue, options);
             await checkNativeReleaseRead(kind, catalogue, options, feed);
             const [movie] = catalogue.movies;

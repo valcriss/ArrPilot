@@ -503,6 +503,292 @@ export function assertDatabaseSchema(databasePath) {
         "DATABASE_SCHEMA_LAYOUT",
       );
     }
+    for (const [name, columns, pk] of [
+      [
+        "arr_notification_events",
+        "id,dedup_key,instance_id,activation_id,category,code,transition,severity,observed_at_ms,candidate_version",
+        1,
+      ],
+      ["arr_notification_reads", "user_id,event_id,read_at_ms", 2],
+      ["arr_notification_preferences", "user_id,instance_id,category,mode", 3],
+      ["arr_notification_system_states", "code,active,observed_at_ms", 1],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_notification_source_idx' AND type='index'",
+        )
+        .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM pragma_foreign_key_list('arr_notification_reads') WHERE \"from\"='event_id' AND \"table\"='arr_notification_events' AND on_delete='CASCADE'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const [name, columns, pk] of [
+      [
+        "arr_notification_delivery_routes",
+        "id,route_digest,actor_id,source_id,activation_id,channel,mode,approved_by,approved_at_ms,enabled",
+        1,
+      ],
+      [
+        "arr_notification_deliveries",
+        "id,route_id,route_digest,actor_id,activation_id,window_key,item_count,truncated,state,attempts,due_at_ms,created_at_ms,updated_at_ms,claim_digest,reason",
+        1,
+      ],
+      ["arr_notification_delivery_items", "delivery_id,event_id", 2],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    for (const [name, columns, pk] of [
+      ["arr_security_notifications", "id,code,slot,observed_at_ms", 1],
+      [
+        "arr_account_security_notifications",
+        "id,user_id,code,observed_at_ms",
+        1,
+      ],
+      [
+        "arr_calendar_observations",
+        "instance_id,activation_id,identity_digest,media_kind,observed_at_ms,air_at,cinema_date,digital_date,physical_date,file_state,finale_type",
+        3,
+      ],
+      [
+        "arr_calendar_scan_state",
+        "instance_id,activation_id,window_kind,slot,status,observed_at_ms,row_count",
+        3,
+      ],
+      [
+        "arr_calendar_notification_details",
+        "event_id,media_kind,native_id,series_id,season_number,episode_number,label,date_kind,previous_date,current_date",
+        1,
+      ],
+      [
+        "arr_calendar_notification_preferences",
+        "user_id,instance_id,code,channel,mode,updated_at_ms",
+        4,
+      ],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    for (const [name, columns, pk] of [
+      [
+        "arr_movie_addition_grants",
+        "user_id,instance_id,activation_id,write_epoch,approved_at_ms",
+        2,
+      ],
+      [
+        "arr_movie_addition_intents",
+        "id,creator_id,instance_id,activation_id,write_epoch,channel,tmdb_id,profile_id,folder_id,tags_json,minimum_availability,addition_mode,evidence_digest,state,reason,created_at_ms,updated_at_ms,claim_digest,dispatched_at_ms,native_movie_id",
+        1,
+      ],
+      [
+        "arr_movie_addition_events",
+        "id,addition_id,observed_at_ms,state,reason",
+        1,
+      ],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('arr_movie_addition_intents') WHERE name='arr_movie_addition_duplicate_guard' AND "unique"=1 AND partial=1`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const name of [
+      "arr_movie_addition_intent_identity_guard",
+      "arr_movie_addition_intent_state_guard",
+      "arr_movie_addition_intent_no_delete",
+      "arr_movie_addition_event_no_update",
+      "arr_movie_addition_event_no_delete",
+      "arr_movie_addition_intent_audit_insert",
+      "arr_movie_addition_intent_audit_update",
+      "arr_movie_addition_grant_activation_guard",
+      "arr_movie_addition_grant_revoke",
+    ]) {
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger'",
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    for (const [name, columns, pk] of [
+      [
+        "arr_series_addition_grants",
+        "user_id,instance_id,activation_id,write_epoch,approved_at_ms",
+        2,
+      ],
+      [
+        "arr_series_addition_intents",
+        "id,creator_id,instance_id,activation_id,write_epoch,channel,tvdb_id,profile_id,folder_id,tags_json,series_type,season_folder,revision,addition_mode,evidence_digest,state,reason,created_at_ms,updated_at_ms,claim_digest,dispatched_at_ms,native_series_id",
+        1,
+      ],
+      [
+        "arr_series_addition_events",
+        "id,addition_id,observed_at_ms,state,reason",
+        1,
+      ],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('arr_series_addition_intents') WHERE name='arr_series_addition_duplicate_guard' AND "unique"=1 AND partial=1`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const name of [
+      "arr_series_addition_intent_identity_guard",
+      "arr_series_addition_intent_state_guard",
+      "arr_series_addition_intent_no_delete",
+      "arr_series_addition_event_no_update",
+      "arr_series_addition_event_no_delete",
+      "arr_series_addition_intent_audit_insert",
+      "arr_series_addition_intent_audit_update",
+      "arr_series_addition_grant_activation_guard",
+      "arr_series_addition_grant_revoke",
+    ]) {
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger'",
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_account_security_owner_idx' AND type='index'",
+        )
+        .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_account_security_retention_idx' AND type='index'",
+          )
+          .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM pragma_foreign_key_list('arr_account_security_notifications') WHERE \"from\"='user_id' AND \"table\"='user_accounts' AND on_delete='CASCADE'",
+          )
+          .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_account_security_mfa_confirmed' AND type='trigger' AND tbl_name='totp_factors'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_security_notification_retention_idx' AND type='index'",
+        )
+        .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM pragma_index_list('arr_security_notifications') AS i WHERE i.\"unique\"=1 AND (SELECT group_concat(name,',') FROM (SELECT name FROM pragma_index_info(i.name) ORDER BY seqno))='code,slot'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_calendar_observation_retention_idx' AND type='index'",
+        )
+        .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM pragma_foreign_key_list('arr_calendar_notification_details') WHERE \"from\"='event_id' AND \"table\"='arr_notification_events' AND on_delete='CASCADE'",
+          )
+          .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM pragma_foreign_key_list('arr_notification_delivery_items') WHERE \"from\"='event_id' AND \"table\"='arr_notification_events' AND on_delete='CASCADE'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_notification_delivery_claim_idx' AND type='index' AND sql LIKE '%WHERE claim_digest IS NOT NULL%'",
+        )
+        .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM pragma_foreign_key_list('arr_notification_delivery_items') WHERE \"from\"='delivery_id' AND \"table\"='arr_notification_deliveries' AND on_delete='CASCADE'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     const schedulerForeignKey = db
       .prepare(
         `SELECT 1 FROM pragma_foreign_key_list('arr_command_intents') WHERE "from"='scheduler_run_id' AND "table"='arr_scheduled_search_runs' AND "to"='id' AND on_delete='RESTRICT' AND on_update='RESTRICT'`,

@@ -10,6 +10,7 @@ import {
 import { runLocalBootstrapServe } from "./local-bootstrap-serve.js";
 
 import { runLocalTerminalAdministrator } from "./local-terminal-administrator.js";
+import { sealLocalNotificationCredential } from "./local-notification-envelope.js";
 import type { PrivatePrompt } from "./local-terminal-input.js";
 
 type Console = Readonly<{
@@ -21,7 +22,7 @@ type Console = Readonly<{
 }>;
 
 const usage =
-  "Usage: node apps/server/dist/local-admin.js <version|doctor|review-deployment|bootstrap-token|bootstrap-terminal|totp-terminal|bootstrap-serve|totp-serve|preview-serve|source-setup-serve|mcp-trial-serve>\n";
+  "Usage: node apps/server/dist/local-admin.js <version|doctor|review-deployment|bootstrap-token|bootstrap-terminal|totp-terminal|bootstrap-serve|totp-serve|preview-serve|source-setup-serve|mcp-trial-serve|notification-seal>\n";
 
 export async function runLocalAdmin(
   argv: readonly string[],
@@ -57,7 +58,8 @@ export async function runLocalAdmin(
       command !== "totp-serve" &&
       command !== "preview-serve" &&
       command !== "source-setup-serve" &&
-      command !== "mcp-trial-serve")
+      command !== "mcp-trial-serve" &&
+      command !== "notification-seal")
   ) {
     // Don't echo arguments: someone may have accidentally pasted a credential.
     io.stderr(usage);
@@ -69,6 +71,18 @@ export async function runLocalAdmin(
   ) {
     io.stderr("This command requires an interactive terminal.\n");
     return 2;
+  }
+
+  if (command === "notification-seal") {
+    if (!io.prompt) {
+      io.stderr("Private terminal input is unavailable.\n");
+      return 2;
+    }
+    return sealLocalNotificationCredential(
+      env,
+      { ...io, prompt: io.prompt },
+      signal ?? new AbortController().signal,
+    );
   }
 
   let databaseFile: string | undefined;

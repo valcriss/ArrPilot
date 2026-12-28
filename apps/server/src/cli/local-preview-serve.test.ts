@@ -10,12 +10,15 @@ const service = vi.hoisted(() => ({
   login: vi.fn(),
   resolve: vi.fn(),
   release: vi.fn(),
+  retention: vi.fn(),
+  accountSecurity: vi.fn(),
   close: vi.fn(),
   begin: vi.fn(),
   cancel: vi.fn(),
   complete: vi.fn(),
 }));
-vi.mock("@arrpilot/database", () => ({
+vi.mock("@arrpilot/database", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@arrpilot/database")>()),
   acquireStartupDatabase: service.acquire,
 }));
 vi.mock("../infrastructure/external-encryption-key.js", () => ({
@@ -41,6 +44,10 @@ beforeEach(() => {
   service.acquire.mockResolvedValue({
     status: "verified",
     release: service.release,
+    maintainNotificationRetention: service.retention.mockResolvedValue(0),
+    readAccountSecurityNotifications: service.accountSecurity.mockResolvedValue(
+      { count: 0, truncated: false, items: [] },
+    ),
     readWebSession: vi.fn(),
   });
   service.login.mockReturnValue({
@@ -120,6 +127,34 @@ test("accepts only sessions issued by its own authenticated preview and releases
       fresh.token,
       expect.any(Function),
     );
+    const securityPath = "/api/v1/private/account-security";
+    const deniedHistory = await draw(
+      securityPath,
+      "arrpilot-dev-session=" + old.token,
+    );
+    expect(deniedHistory.status).toBe(401);
+    await deniedHistory.body?.cancel();
+    expect(service.accountSecurity).not.toHaveBeenCalled();
+    const authorized = await draw(securityPath, cookie);
+    expect(authorized.status).toBe(200);
+    expect(await authorized.json()).toEqual({
+      count: 0,
+      truncated: false,
+      items: [],
+    });
+    expect(service.accountSecurity).toHaveBeenCalledWith(
+      "fixture-account",
+      expect.any(Uint8Array),
+    );
+    service.accountSecurity.mockResolvedValueOnce({
+      count: 0,
+      truncated: false,
+      items: [],
+      privateIdentity: "must not escape",
+    });
+    const malformed = await draw(securityPath, cookie);
+    expect(malformed.status).toBe(503);
+    expect(await malformed.text()).not.toContain("must not escape");
   } finally {
     control.abort();
     expect(await task).toBe(0);
@@ -128,6 +163,7 @@ test("accepts only sessions issued by its own authenticated preview and releases
   }
   expect(service.close).toHaveBeenCalledOnce();
   expect(service.release).toHaveBeenCalledOnce();
+  expect(service.retention).toHaveBeenCalledOnce();
   expect(io.stderr).not.toHaveBeenCalled();
 });
 
@@ -172,4 +208,19 @@ test("a failed terminal write closes the listener and releases the lease", async
   expect(io.stderr.mock.calls.flat().join("")).not.toContain(
     "fixture terminal failure",
   );
+});
+
+test("calendar collection flag cannot activate a source without the private active mode and pinned approval", async () => {
+  const io = capture();
+  expect(
+    await runLocalPreviewServe(
+      "/tmp/fixture.db",
+      { ARRPILOT_CALENDAR_MONITOR: "1" },
+      io,
+    ),
+  ).toBe(2);
+  expect(io.stderr).toHaveBeenCalledWith(
+    expect.stringContaining("Calendar monitoring requires"),
+  );
+  expect(service.acquire).not.toHaveBeenCalled();
 });

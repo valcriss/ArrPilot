@@ -4092,31 +4092,42 @@ test("the private setup saves disabled drafts after two factors and never reveal
   }
 });
 
-for (const scope of ["library", "read", "write", "supervision"]) {
-  const supervisionRead = scope === "supervision",
+for (const scope of [
+  "library",
+  "read",
+  "write",
+  "supervision",
+  "series-addition",
+]) {
+  const seriesAdd = scope === "series-addition",
+    supervisionRead = scope === "supervision",
     preferencesRead = scope === "read" || scope === "write",
     preferencesWrite = scope === "write";
   test(
     "the private catalogue requires two factors and source-specific consent" +
-      (supervisionRead
-        ? " including global supervision scope"
-        : preferencesWrite
-          ? " including personal write scope"
-          : preferencesRead
-            ? " including personal scope"
-            : ""),
+      (seriesAdd
+        ? " including independent series addition scope"
+        : supervisionRead
+          ? " including global supervision scope"
+          : preferencesWrite
+            ? " including personal write scope"
+            : preferencesRead
+              ? " including personal scope"
+              : ""),
     async ({ page }) => {
       const child = spawn(
         process.execPath,
         [
           "apps/server/test/local-preview-browser-fixture.mjs",
-          supervisionRead
-            ? "private-supervision-consent"
-            : preferencesWrite
-              ? "private-preference-write-consent"
-              : preferencesRead
-                ? "private-preference-consent"
-                : "private-consent",
+          seriesAdd
+            ? "private-series-addition-consent"
+            : supervisionRead
+              ? "private-supervision-consent"
+              : preferencesWrite
+                ? "private-preference-write-consent"
+                : preferencesRead
+                  ? "private-preference-consent"
+                  : "private-consent",
         ],
         { stdio: ["ignore", "pipe", "ignore"] },
       );
@@ -4150,11 +4161,13 @@ for (const scope of ["library", "read", "write", "supervision"]) {
         ).toBe(false);
         await expect(
           page.getByText(
-            supervisionRead
-              ? "Cette autorisation distincte donne accès aux agrégats de supervision globale ArrPilot"
-              : preferencesWrite
-                ? "Aucun téléchargement ni changement dans Arr."
-                : "Aucune modification ni aucun téléchargement.",
+            seriesAdd
+              ? "Le client MCP peut demander l’inscription Sonarr d’une série explicitement non surveillée"
+              : supervisionRead
+                ? "Cette autorisation distincte donne accès aux agrégats de supervision globale ArrPilot"
+                : preferencesWrite
+                  ? "Aucun téléchargement ni changement dans Arr."
+                  : "Aucune modification ni aucun téléchargement.",
             {
               exact: false,
             },
@@ -4163,7 +4176,8 @@ for (const scope of ["library", "read", "write", "supervision"]) {
         const [first, second] = demo.sources.map((id) =>
           page.getByRole("checkbox", { name: id }),
         );
-        await expect(first).not.toBeChecked();
+        if (seriesAdd) await expect(first).toHaveCount(0);
+        else await expect(first).not.toBeChecked();
         await expect(second).not.toBeChecked();
         const approval = page.getByRole("button", { name: "Autoriser" });
         await expect(approval).toBeDisabled();
@@ -4195,6 +4209,26 @@ for (const scope of ["library", "read", "write", "supervision"]) {
           await supervision.check();
           await expect(approval).toBeEnabled();
         } else await expect(supervision).toHaveCount(0);
+        if (seriesAdd) {
+          const metadata = page.getByRole("checkbox", {
+            name: /J’autorise la recherche de métadonnées et les prévisualisations/u,
+          });
+          const series = page.getByRole("checkbox", {
+            name: /J’autorise uniquement les ajouts confirmés de séries non surveillées/u,
+          });
+          await expect(metadata).not.toBeChecked();
+          await expect(series).not.toBeChecked();
+          await expect(approval).toBeDisabled();
+          await metadata.check();
+          await expect(approval).toBeDisabled();
+          await series.check();
+          await expect(approval).toBeEnabled();
+          await expect(
+            page.getByRole("checkbox", {
+              name: /J’autorise les ajouts de films/u,
+            }),
+          ).toHaveCount(0);
+        }
         const posted = page.waitForResponse(
           (res) =>
             new URL(res.url()).pathname === path &&
@@ -4209,6 +4243,7 @@ for (const scope of ["library", "read", "write", "supervision"]) {
           ...(preferencesRead ? { preferencesRead: true } : {}),
           ...(preferencesWrite ? { preferencesWrite: true } : {}),
           ...(supervisionRead ? { supervisionRead: true } : {}),
+          ...(seriesAdd ? { mediaSearch: true, seriesAdd: true } : {}),
         });
         await expect(
           page.getByText("Autorisation enregistrée.", { exact: false }),
@@ -5358,6 +5393,45 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await page.getByRole("button", { name: "Continuer" }).click();
     await page.getByLabel("Code de vérification").fill(demo.code);
     await page.getByRole("button", { name: "Continuer" }).click();
+    const accountSecurity = page.getByRole("region", {
+      name: "Sécurité de mon compte",
+    });
+    await expect(
+      accountSecurity.getByText(
+        "Aucun événement enregistré dans cette période.",
+      ),
+    ).toBeVisible();
+    const securityResponse = await page.request.get(
+      demo.url + "/api/v1/private/account-security",
+    );
+    expect(securityResponse.status()).toBe(200);
+    expect(await securityResponse.json()).toEqual({
+      count: 0,
+      truncated: false,
+      items: [],
+    });
+    // Synthetic projection for the rendered state only; the true transaction
+    // and scope are verified by the SQLite and auth-storage suites.
+    await page.route("**/api/v1/private/account-security", (route) =>
+      route.fulfill({
+        json: {
+          count: 1,
+          truncated: false,
+          items: [
+            {
+              id: "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1d",
+              code: "mfa-enrolled",
+              observedAtMs: Date.now(),
+            },
+          ],
+        },
+      }),
+    );
+    await accountSecurity.getByRole("button", { name: "Actualiser" }).click();
+    await expect(
+      accountSecurity.getByText("Second facteur activé"),
+    ).toBeVisible();
+    await page.unroute("**/api/v1/private/account-security");
     const id = "arr-00000000-0000-0000-0000-000000000001";
     let active = false,
       writeEnabled = false,
@@ -5475,6 +5549,29 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                 latest: null,
                 incidents: [],
                 incidentsTruncated: false,
+                notifications: {
+                  source: id,
+                  observedAtMs: 1800000000000,
+                  unread: 1,
+                  page: 1,
+                  nextPage: null,
+                  preferences: { health: "individual", version: "individual" },
+                  items: [
+                    {
+                      id: "f4f3d87c-72d8-4e8d-a572-af977ead97c1",
+                      source: id,
+                      category: "version",
+                      code: "version-update",
+                      transition: "available",
+                      severity: "info",
+                      observedAtMs: 1800000000000,
+                      candidateVersion: "4.0.21.1",
+                      readAtMs: null,
+                    },
+                  ],
+                },
+                dailyDigest: { count: 1 },
+                weeklyDigest: { count: 1 },
                 versions: {
                   kind: "sonarr",
                   activationVersion: "4.0.20.3014",
@@ -6334,6 +6431,17 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await expect(
       page.getByRole("link", { name: "Versions officielles" }),
     ).toHaveAttribute("href", "https://github.com/Sonarr/Sonarr/releases");
+    await expect(page.getByLabel("Notifications internes")).toContainText(
+      "1 notifications non lues",
+    );
+    await expect(page.getByLabel("Notifications internes")).toContainText(
+      "Mise à jour signalée",
+    );
+    await expect(
+      page
+        .getByLabel("Notifications internes")
+        .getByRole("button", { name: "Marquer lu" }),
+    ).toBeVisible();
 
     await page.getByLabel("Période de supervision").selectOption("365");
     await page.getByRole("button", { name: "Consulter la santé" }).click();
@@ -6786,3 +6894,1155 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     }
   }
 });
+
+for (const reconcileUnknown of [false, true])
+  test(
+    "active Radarr metadata lookup is explicit and clears results on editing or revoked access (" +
+      (reconcileUnknown ? "uncertain receipt" : "accepted receipt") +
+      ")",
+    async ({ page }) => {
+      const child = spawn(
+        process.execPath,
+        ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+        { stdio: ["ignore", "pipe", "ignore"] },
+      );
+      const reader = createInterface({ input: child.stdout });
+      try {
+        const ready = await reader[Symbol.asyncIterator]().next(),
+          demo = JSON.parse(ready.value);
+        await page.goto(demo.url);
+        await page.getByLabel("Adresse e-mail").fill(demo.email);
+        await page.getByLabel("Mot de passe").fill(demo.password);
+        await page.getByRole("button", { name: "Continuer" }).click();
+        await page.getByLabel("Code de vérification").fill(demo.code);
+        await page.getByRole("button", { name: "Continuer" }).click();
+        const id = "arr-00000000-0000-0000-0000-000000000001",
+          calls = [],
+          writeCalls = [],
+          accessProof = "11111111-2222-4333-8444-555555555555",
+          movieProof = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+        let denied = false,
+          granted = false,
+          submitted = false,
+          reconciled = false,
+          reconciliationAttempts = 0;
+        const additionReceipt = () => ({
+          operationId: movieProof,
+          source: id,
+          tmdbId: 420,
+          state: reconcileUnknown
+            ? reconciled
+              ? "registration-observed"
+              : "outcome-unknown"
+            : "accepted",
+          reason: reconcileUnknown
+            ? reconciled
+              ? "registration-observed"
+              : "transport-unknown"
+            : "native-accepted",
+          nativeMovieId: reconcileUnknown && !reconciled ? null : 81,
+          createdAtMs: Date.now(),
+          updatedAtMs: Date.now(),
+          searchRequested: false,
+          download: "not-verified",
+        });
+        await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+          const response = await route.fetch(),
+            body = await response.json();
+          await route.fulfill({
+            response,
+            json: { ...body, activeConnectionsAvailable: true, items: [] },
+          });
+        });
+        await page.route("**/api/v1/local/active-arr-connections", (route) => {
+          const q = route.request().postDataJSON();
+          if (q.action !== "list") {
+            writeCalls.push(q);
+            if (q.action === "movie-addition-access-status")
+              return route.fulfill({
+                json: {
+                  state: "movie-addition-access-status",
+                  enabled: granted,
+                  writeHeld: false,
+                },
+              });
+            if (
+              q.action === "movie-addition-access-prepare" &&
+              q.enable === true &&
+              !granted
+            )
+              return route.fulfill({
+                json: {
+                  state: "movie-addition-access-preview",
+                  enable: true,
+                  proof: accessProof,
+                  expiresInMs: 120000,
+                  effect: "allow-explicit-movie-addition-only",
+                },
+              });
+            if (
+              q.action === "movie-addition-access-confirm" &&
+              q.proof === accessProof &&
+              q.enable === true
+            ) {
+              granted = true;
+              return route.fulfill({
+                json: { state: "movie-addition-access-changed", enabled: true },
+              });
+            }
+            if (q.action === "movie-addition-prepare" && granted)
+              return route.fulfill({
+                json: {
+                  state: "movie-addition-review",
+                  source: id,
+                  tmdbId: 420,
+                  proof: movieProof,
+                  expiresInMs: 120000,
+                  movie: { title: "Film nouveau fictif", year: 2025 },
+                  settings: {
+                    profile: { id: 2, label: "HD" },
+                    folder: { id: 3, label: "films" },
+                    tags: [],
+                    minimumAvailability: "announced",
+                    mode: "unmonitored",
+                    monitored: false,
+                    searchRequested: false,
+                  },
+                  authorization: "confirmation-required",
+                },
+              });
+            if (
+              q.action === "movie-addition-confirm" &&
+              q.query.proof === movieProof &&
+              granted &&
+              !submitted
+            ) {
+              submitted = true;
+              return route.fulfill({
+                json: {
+                  state: "journal-result",
+                  result: { state: "recorded", receipt: additionReceipt() },
+                },
+              });
+            }
+            if (
+              q.action === "movie-addition-receipt" &&
+              q.query.operationId === movieProof &&
+              submitted
+            )
+              return route.fulfill({
+                json: {
+                  state: "movie-addition-receipt",
+                  receipt: additionReceipt(),
+                },
+              });
+            if (
+              q.action === "movie-addition-reconcile" &&
+              q.query.operationId === movieProof &&
+              submitted &&
+              reconcileUnknown
+            ) {
+              reconciliationAttempts++;
+              if (reconciliationAttempts === 1)
+                return route.fulfill({ json: { state: "not-submitted" } });
+              reconciled = true;
+              return route.fulfill({
+                json: {
+                  state: "movie-addition-receipt",
+                  receipt: additionReceipt(),
+                },
+              });
+            }
+            return route.fulfill({ status: 404 });
+          }
+          return route.fulfill({
+            json: {
+              state: "listed",
+              items: [
+                {
+                  id,
+                  kind: "radarr",
+                  name: "Source Radarr fictive",
+                  state: "active-read-only",
+                  version: "7.0.3.10918",
+                },
+              ],
+              truncated: false,
+            },
+          });
+        });
+        await page.route("**/api/v1/local/active-arr-review", (route) => {
+          const q = route.request().postDataJSON();
+          calls.push(q);
+          if (denied) return route.fulfill({ status: 404 });
+          if (q.review === "radarr-prepare-addition") {
+            const profiles = [{ id: 2, label: "HD" }],
+              folders = [{ id: 3, label: "films" }],
+              tags = [{ id: 4, label: "famille" }];
+            const selection = q.query.selection;
+            return route.fulfill({
+              json: {
+                state: selection ? "prepared" : "choose-settings",
+                source: id,
+                tmdbId: 420,
+                movie: {
+                  tmdbId: 420,
+                  title: "Film nouveau fictif",
+                  year: 2025,
+                  imdbId: null,
+                },
+                references: { profiles, folders, tags },
+                registration: "not-observed",
+                authorization: "not-granted",
+                observedAtMs: Date.now(),
+                ...(selection
+                  ? {
+                      settings: {
+                        profile: profiles[0],
+                        folder: folders[0],
+                        tags: [],
+                        minimumAvailability: selection.minimumAvailability,
+                        mode: selection.mode,
+                        monitored: false,
+                        searchForMovie: false,
+                        futureAutomaticSearchPossible: false,
+                      },
+                    }
+                  : {}),
+              },
+            });
+          }
+          return route.fulfill({
+            json: {
+              state: "observed",
+              source: id,
+              observedAtMs: Date.now(),
+              lookupVersion: "7.0.3.10918",
+              candidates: [
+                {
+                  tmdbId: 420,
+                  title: "Film nouveau fictif",
+                  year: 2025,
+                  imdbId: null,
+                  originalTitle: null,
+                  overview: "Synopsis fictif",
+                  genres: null,
+                  runtime: null,
+                  excluded: null,
+                  reportedNativeId: null,
+                  registration: "not-checked",
+                },
+              ],
+              matching: 1,
+              conflicting: 0,
+              truncated: false,
+              presence: "not-checked",
+            },
+          });
+        });
+        await page
+          .getByRole("link", { name: "Configurer une instance" })
+          .click();
+        expect(writeCalls).toEqual([]);
+        await page
+          .getByRole("button", {
+            name: "Vérifier l’autorisation d’ajout de films",
+          })
+          .click();
+        await expect(
+          page.getByText("Ajout de films non autorisé.", { exact: true }),
+        ).toBeVisible();
+        await page
+          .getByRole("button", { name: "Autoriser l’ajout de films" })
+          .click();
+        await expect(page.getByText(/Aucun ajout maintenant/u)).toBeVisible();
+        expect(granted).toBe(false);
+        await page
+          .getByRole("button", {
+            name: "Confirmer le changement d’autorisation",
+          })
+          .click();
+        await expect.poll(() => granted).toBe(true);
+        // The successful grant refreshes the source rows. Wait for the old
+        // confirmation panel to disappear before opening a newly rendered panel.
+        await expect(page.getByText(/Aucun ajout maintenant/u)).toBeHidden();
+        expect(writeCalls.map((q) => q.action)).toEqual([
+          "movie-addition-access-status",
+          "movie-addition-access-prepare",
+          "movie-addition-access-confirm",
+        ]);
+        const heading = page.getByText(
+          "Rechercher de nouveaux films dans Radarr",
+          {
+            exact: true,
+          },
+        );
+        await expect(heading).toBeVisible();
+        await heading.click();
+        const type = page.getByRole("combobox", {
+            name: "Type de recherche",
+            exact: true,
+          }),
+          term = page.getByRole("textbox", {
+            name: "Titre ou identifiant fournisseur",
+            exact: true,
+          }),
+          button = page.getByRole("button", {
+            name: "Lancer la recherche de métadonnées",
+          });
+        await type.selectOption("tmdb");
+        await term.fill("420");
+        expect(calls).toEqual([]);
+        await button.click();
+        await expect(
+          page.getByText("Film nouveau fictif (2025) · TMDB 420", {
+            exact: true,
+          }),
+        ).toBeVisible();
+        expect(calls).toEqual([
+          {
+            action: "review",
+            draftId: id,
+            review: "radarr-lookup",
+            query: { source: id, query: { mode: "tmdb", id: 420 } },
+          },
+        ]);
+        await page
+          .getByRole("button", { name: "Préparer l’ajout de ce film" })
+          .click();
+        const prepareId = page.getByRole("textbox", {
+          name: "Identifiant TMDB du film",
+        });
+        await expect(prepareId).toHaveValue("420");
+        expect(calls).toHaveLength(1);
+        await page
+          .getByRole("button", { name: "Vérifier le film et les réglages" })
+          .click();
+        await expect(
+          page.getByText(
+            "Aucune inscription observée pour cet identifiant. Choisis les réglages.",
+            { exact: true },
+          ),
+        ).toBeVisible();
+        expect(calls[1]).toEqual({
+          action: "review",
+          draftId: id,
+          review: "radarr-prepare-addition",
+          query: { source: id, tmdbId: 420 },
+        });
+        const preview = page.getByRole("button", {
+          name: "Prévisualiser les réglages choisis",
+        });
+        await expect(preview).toBeDisabled();
+        await page
+          .getByRole("combobox", { name: "Profil de qualité", exact: true })
+          .selectOption("2");
+        await page
+          .getByRole("combobox", { name: "Dossier racine", exact: true })
+          .selectOption("3");
+        await page
+          .getByRole("combobox", {
+            name: "Disponibilité minimale",
+            exact: true,
+          })
+          .selectOption("announced");
+        await page
+          .getByRole("combobox", { name: "Mode d’ajout", exact: true })
+          .selectOption("unmonitored");
+        expect(calls).toHaveLength(2);
+        await preview.click();
+        await expect(
+          page.getByText(/Prévisualisation seulement — aucun ajout/u),
+        ).toBeVisible();
+        expect(calls[2]).toEqual({
+          action: "review",
+          draftId: id,
+          review: "radarr-prepare-addition",
+          query: {
+            source: id,
+            tmdbId: 420,
+            selection: {
+              profileId: 2,
+              folderId: 3,
+              tagIds: [],
+              minimumAvailability: "announced",
+              mode: "unmonitored",
+            },
+          },
+        });
+        const request = page.getByRole("button", {
+          name: "Demander une confirmation d’ajout",
+        });
+        const confirmMovie = page.getByRole("button", {
+          name: "Confirmer l’ajout dans Radarr",
+        });
+        expect(writeCalls).toHaveLength(3);
+        await expect(confirmMovie).toBeHidden();
+        await request.click();
+        await expect(confirmMovie).toBeVisible();
+        expect(submitted).toBe(false);
+        expect(writeCalls[3]).toEqual({
+          action: "movie-addition-prepare",
+          draftId: id,
+          query: calls[2].query,
+        });
+        await page.getByRole("button", { name: "Annuler cette revue" }).click();
+        await expect(confirmMovie).toBeHidden();
+        expect(submitted).toBe(false);
+        await request.click();
+        await expect(confirmMovie).toBeVisible();
+        await confirmMovie.click();
+        await expect(
+          page.getByText(
+            reconcileUnknown
+              ? /Résultat non confirmé : ne pas relancer l’ajout/u
+              : /Film inscrit dans Radarr, ID natif 81/u,
+          ),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("textbox", { name: "Identifiant du reçu d’ajout" }),
+        ).toHaveValue(movieProof);
+        expect(submitted).toBe(true);
+        expect(
+          writeCalls.filter((q) => q.action === "movie-addition-confirm"),
+        ).toEqual([
+          {
+            action: "movie-addition-confirm",
+            draftId: id,
+            query: { source: id, proof: movieProof },
+          },
+        ]);
+        await page
+          .getByRole("button", { name: "Relire le reçu d’ajout" })
+          .click();
+        await expect
+          .poll(() => writeCalls.at(-1)?.action)
+          .toBe("movie-addition-receipt");
+        await expect(confirmMovie).toBeHidden();
+        const reconcileButton = page.getByRole("button", {
+          name: "Vérifier l’inscription Radarr sans réessayer l’ajout",
+        });
+        if (reconcileUnknown) {
+          await expect(reconcileButton).toBeVisible();
+          expect(reconciliationAttempts).toBe(0);
+          await reconcileButton.click();
+          await expect(
+            page.getByText(
+              /Inscription non vérifiée ; le résultat reste incertain/u,
+            ),
+          ).toBeVisible();
+          await expect(reconcileButton).toBeVisible();
+          await reconcileButton.click();
+          await expect(
+            page.getByText(
+              /Inscription observée après incertitude, causalité non établie/u,
+            ),
+          ).toBeVisible();
+          await expect(reconcileButton).toBeHidden();
+          expect(reconciliationAttempts).toBe(2);
+          expect(
+            writeCalls.filter((q) => q.action === "movie-addition-confirm"),
+          ).toHaveLength(1);
+          expect(
+            writeCalls.filter((q) => q.action === "movie-addition-reconcile"),
+          ).toEqual(
+            Array(2).fill({
+              action: "movie-addition-reconcile",
+              draftId: id,
+              query: { source: id, operationId: movieProof },
+            }),
+          );
+        } else await expect(reconcileButton).toBeHidden();
+        await term.fill("421");
+        await expect(
+          page
+            .getByRole("list", { name: "Résultats de recherche Radarr" })
+            .getByText("Film nouveau fictif (2025) · TMDB 420", {
+              exact: true,
+            }),
+        ).toBeHidden();
+        expect(calls).toHaveLength(3);
+        denied = true;
+        await button.click();
+        await expect(
+          page.getByText(
+            /Lecture active indisponible ou autorisation retirée/u,
+          ),
+        ).toBeVisible();
+        await expect(button).toBeDisabled();
+        expect(calls).toHaveLength(4);
+        await expect(preview).toBeHidden();
+      } finally {
+        reader.close();
+        child.kill();
+        await once(child, "close");
+      }
+    },
+  );
+
+test("active Sonarr metadata lookup is explicit and shows exact series and known seasons", async ({
+  page,
+}) => {
+  const child = spawn(
+    process.execPath,
+    ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const demo = JSON.parse(
+      (await reader[Symbol.asyncIterator]().next()).value,
+    );
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const id = "arr-00000000-0000-0000-0000-000000000001",
+      calls = [];
+    let revoked = false;
+    await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+      const response = await route.fetch(),
+        body = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...body, activeConnectionsAvailable: true, items: [] },
+      });
+    });
+    await page.route("**/api/v1/local/active-arr-connections", (route) => {
+      const q = route.request().postDataJSON();
+      if (q.action !== "list") return route.fulfill({ status: 404 });
+      return route.fulfill({
+        json: {
+          state: "listed",
+          items: [
+            {
+              id,
+              kind: "sonarr",
+              name: "Sonarr fictif",
+              state: "active-read-only",
+              version: "4.0.20.3014",
+            },
+          ],
+          truncated: false,
+        },
+      });
+    });
+    await page.route("**/api/v1/local/active-arr-review", (route) => {
+      const q = route.request().postDataJSON();
+      calls.push(q);
+      if (revoked) return route.fulfill({ status: 404 });
+      if (q.review === "sonarr-prepare-addition") {
+        const refs = {
+            profiles: [{ id: 2, label: "HD" }],
+            folders: [{ id: 3, label: "series" }],
+            tags: [{ id: 4, label: "family" }],
+          },
+          selection = q.query.selection;
+        return route.fulfill({
+          json: {
+            state: selection ? "prepared" : "choose-settings",
+            source: id,
+            tvdbId: 420,
+            series: {
+              tvdbId: 420,
+              title: "Série nouvelle",
+              year: 2025,
+              seriesType: "anime",
+              seasons: [0, 1, 2],
+            },
+            references: refs,
+            registration: "not-observed",
+            authorization: "not-granted",
+            observedAtMs: Date.now(),
+            ...(selection
+              ? {
+                  settings: {
+                    profile: refs.profiles[0],
+                    folder: refs.folders[0],
+                    tags: [],
+                    seriesType: "anime",
+                    seasonFolder: true,
+                    mode: "monitor-only",
+                    plan: {
+                      selectedSeasons: [1, 2],
+                      seasonFlags: [
+                        { seasonNumber: 0, monitored: false },
+                        { seasonNumber: 1, monitored: true },
+                        { seasonNumber: 2, monitored: true },
+                      ],
+                      monitorNewItems: "none",
+                      nativeMonitor: "skip",
+                      monitored: true,
+                      searchForMissingEpisodes: false,
+                      searchForCutoffUnmetEpisodes: false,
+                    },
+                    authorization: "not-granted",
+                  },
+                }
+              : {}),
+          },
+        });
+      }
+      if (q.review !== "sonarr-lookup") return route.fulfill({ status: 404 });
+      return route.fulfill({
+        json: {
+          state: "observed",
+          source: id,
+          observedAtMs: Date.now(),
+          lookupVersion: "4.0.20.3014",
+          candidates: [
+            {
+              tvdbId: 420,
+              title: "Série nouvelle",
+              year: 2025,
+              imdbId: "tt0000420",
+              originalTitle: null,
+              overview: "Synopsis fictif",
+              genres: null,
+              runtime: null,
+              seriesType: "anime",
+              status: "continuing",
+              seasons: [0, 1, 2],
+              nextAiring: "2027-01-02T18:00:00Z",
+              reportedNativeId: null,
+              registration: "not-checked",
+            },
+          ],
+          matching: 1,
+          conflicting: 0,
+          truncated: false,
+          presence: "not-checked",
+        },
+      });
+    });
+    await page.getByRole("link", { name: "Configurer une instance" }).click();
+    await page
+      .getByText("Rechercher de nouvelles séries dans Sonarr", { exact: true })
+      .click();
+    const mode = page.getByRole("combobox", {
+        name: "Type de recherche",
+        exact: true,
+      }),
+      term = page.getByRole("textbox", {
+        name: "Titre ou identifiant fournisseur",
+      }),
+      search = page.getByRole("button", {
+        name: "Lancer la recherche de métadonnées",
+      });
+    await mode.selectOption("tvdb");
+    await term.fill("420");
+    expect(calls).toEqual([]);
+    await search.click();
+    await expect(
+      page.getByText("Série nouvelle (2025) · TVDB 420", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Saisons connues : S00, S01, S02", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("list", { name: "Résultats de recherche Sonarr" }),
+    ).toContainText("Prochaine diffusion signalée : 2027-01-02T18:00:00Z");
+    expect(calls).toEqual([
+      {
+        action: "review",
+        draftId: id,
+        review: "sonarr-lookup",
+        query: { source: id, query: { mode: "tvdb", id: 420 } },
+      },
+    ]);
+    await page
+      .getByRole("button", { name: "Préparer l’ajout de cette série" })
+      .click();
+    await expect(
+      page.getByRole("textbox", { name: "Identifiant TVDB de la série" }),
+    ).toHaveValue("420");
+    expect(calls).toHaveLength(1);
+    await page
+      .getByRole("button", { name: "Vérifier la série et les réglages" })
+      .click();
+    await expect(
+      page.getByText(
+        "Aucune inscription observée. Choisis les réglages et saisons.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    expect(calls[1]).toEqual({
+      action: "review",
+      draftId: id,
+      review: "sonarr-prepare-addition",
+      query: { source: id, tvdbId: 420 },
+    });
+    const preview = page.getByRole("button", {
+      name: "Prévisualiser la sélection des saisons",
+    });
+    await expect(preview).toBeDisabled();
+    await page
+      .getByRole("combobox", { name: "Profil de qualité", exact: true })
+      .selectOption("2");
+    await page
+      .getByRole("combobox", { name: "Dossier racine", exact: true })
+      .selectOption("3");
+    await page
+      .getByRole("combobox", { name: "Mode d’ajout", exact: true })
+      .selectOption("monitor-only");
+    await page
+      .getByRole("combobox", { name: "Saisons à suivre", exact: true })
+      .selectOption("last-n");
+    await page
+      .getByRole("combobox", {
+        name: "Nombre de dernières saisons",
+        exact: true,
+      })
+      .selectOption("2");
+    await page
+      .getByRole("checkbox", { name: "Surveiller les nouvelles saisons" })
+      .uncheck();
+    expect(calls).toHaveLength(2);
+    await preview.click();
+    await expect(
+      page.getByText(
+        /Prévisualisation seulement — aucun ajout. Saisons sélectionnées : S01, S02/u,
+      ),
+    ).toBeVisible();
+    expect(calls[2]).toEqual({
+      action: "review",
+      draftId: id,
+      review: "sonarr-prepare-addition",
+      query: {
+        source: id,
+        tvdbId: 420,
+        selection: {
+          profileId: 2,
+          folderId: 3,
+          tagIds: [],
+          seriesType: "anime",
+          seasonFolder: true,
+          mode: "monitor-only",
+          seasonSelection: { kind: "last-n", count: 2 },
+          includeSpecials: false,
+          futureSeasons: false,
+        },
+      },
+    });
+    await term.fill("421");
+    await expect(
+      page
+        .getByRole("list", { name: "Résultats de recherche Sonarr" })
+        .getByText("Série nouvelle (2025) · TVDB 420", { exact: true }),
+    ).toBeHidden();
+    expect(calls).toHaveLength(3);
+    revoked = true;
+    await search.click();
+    await expect(
+      page.getByText(/Lecture active indisponible ou autorisation retirée/u),
+    ).toBeVisible();
+    await expect(search).toBeDisabled();
+    expect(calls).toHaveLength(4);
+  } finally {
+    reader.close();
+    child.kill();
+    await once(child, "close");
+  }
+});
+
+for (const uncertain of [false, true])
+  test(
+    "active Sonarr unmonitored addition requires its own access and one confirmation (" +
+      (uncertain ? "uncertain receipt" : "accepted receipt") +
+      ")",
+    async ({ page }) => {
+      const child = spawn(
+        process.execPath,
+        ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+        { stdio: ["ignore", "pipe", "ignore"] },
+      );
+      const reader = createInterface({ input: child.stdout });
+      try {
+        const demo = JSON.parse(
+          (await reader[Symbol.asyncIterator]().next()).value,
+        );
+        await page.goto(demo.url);
+        await page.getByLabel("Adresse e-mail").fill(demo.email);
+        await page.getByLabel("Mot de passe").fill(demo.password);
+        await page.getByRole("button", { name: "Continuer" }).click();
+        await page.getByLabel("Code de vérification").fill(demo.code);
+        await page.getByRole("button", { name: "Continuer" }).click();
+        const id = "arr-00000000-0000-0000-0000-000000000001",
+          accessProof = "11111111-2222-4333-8444-555555555555",
+          reviewProof = "66666666-7777-4888-8999-aaaaaaaaaaaa",
+          refs = {
+            profiles: [{ id: 2, label: "HD" }],
+            folders: [{ id: 3, label: "series" }],
+            tags: [{ id: 4, label: "family" }],
+          },
+          settings = {
+            profile: refs.profiles[0],
+            folder: refs.folders[0],
+            tags: [],
+            seriesType: "anime",
+            seasonFolder: true,
+            mode: "unmonitored",
+            monitored: false,
+            seasons: [0, 1, 2].map((seasonNumber) => ({
+              seasonNumber,
+              monitored: false,
+            })),
+            futureSeasons: false,
+            searchRequested: false,
+          },
+          calls = [];
+        let granted = false,
+          submitted = false,
+          observed = false;
+        const receipt = () => ({
+          operationId: reviewProof,
+          source: id,
+          tvdbId: 420,
+          state: uncertain
+            ? observed
+              ? "registration-observed"
+              : "outcome-unknown"
+            : "accepted",
+          reason: uncertain
+            ? observed
+              ? "registration-observed"
+              : "transport-unknown"
+            : "native-accepted",
+          nativeSeriesId: uncertain && !observed ? null : 81,
+          createdAtMs: Date.now(),
+          updatedAtMs: Date.now(),
+          monitoring: uncertain
+            ? "not-verified"
+            : "series-reported-unmonitored",
+          episodes: "not-verified",
+          searchRequested: false,
+          download: "not-verified",
+        });
+        await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+          const response = await route.fetch(),
+            body = await response.json();
+          await route.fulfill({
+            response,
+            json: { ...body, activeConnectionsAvailable: true, items: [] },
+          });
+        });
+        await page.route("**/api/v1/local/active-arr-connections", (route) => {
+          const q = route.request().postDataJSON();
+          if (q.action === "list")
+            return route.fulfill({
+              json: {
+                state: "listed",
+                items: [
+                  {
+                    id,
+                    kind: "sonarr",
+                    name: "Sonarr fictif",
+                    state: "active-read-only",
+                    version: "4.0.20.3014",
+                    ...(granted ? { seriesAdditionEnabled: true } : {}),
+                  },
+                ],
+                truncated: false,
+              },
+            });
+          calls.push(q);
+          if (q.action === "series-addition-access-status")
+            return route.fulfill({
+              json: {
+                state: "series-addition-access-status",
+                enabled: granted,
+                writeHeld: false,
+                nativeQualified: true,
+              },
+            });
+          if (
+            q.action === "series-addition-access-prepare" &&
+            q.enable === true &&
+            !granted
+          )
+            return route.fulfill({
+              json: {
+                state: "series-addition-access-preview",
+                enable: true,
+                proof: accessProof,
+                expiresInMs: 120000,
+                effect: "allow-explicit-unmonitored-series-addition-only",
+              },
+            });
+          if (
+            q.action === "series-addition-access-confirm" &&
+            q.proof === accessProof &&
+            q.enable === true
+          ) {
+            granted = true;
+            return route.fulfill({
+              json: { state: "series-addition-access-changed", enabled: true },
+            });
+          }
+          if (q.action === "series-addition-prepare" && granted && !submitted)
+            return route.fulfill({
+              json: {
+                state: "series-addition-review",
+                source: id,
+                tvdbId: 420,
+                proof: reviewProof,
+                expiresInMs: 120000,
+                series: { title: "Série nouvelle", year: 2025 },
+                settings,
+                authorization: "confirmation-required",
+              },
+            });
+          if (
+            q.action === "series-addition-confirm" &&
+            q.query.proof === reviewProof &&
+            granted &&
+            !submitted
+          ) {
+            submitted = true;
+            if (uncertain) return route.abort("connectionreset");
+            return route.fulfill({
+              json: {
+                state: "journal-result",
+                result: { state: "recorded", receipt: receipt() },
+              },
+            });
+          }
+          if (
+            q.action === "series-addition-receipt" &&
+            submitted &&
+            q.query.operationId === reviewProof
+          )
+            return route.fulfill({
+              json: { state: "series-addition-receipt", receipt: receipt() },
+            });
+          if (
+            q.action === "series-addition-reconcile" &&
+            uncertain &&
+            submitted &&
+            q.query.operationId === reviewProof
+          ) {
+            observed = true;
+            return route.fulfill({
+              json: { state: "series-addition-receipt", receipt: receipt() },
+            });
+          }
+          return route.fulfill({ status: 404 });
+        });
+        await page.route("**/api/v1/local/active-arr-review", (route) => {
+          const q = route.request().postDataJSON(),
+            sel = q.query?.selection;
+          if (q.review !== "sonarr-prepare-addition")
+            return route.fulfill({ status: 404 });
+          const isDormant = sel?.mode === "unmonitored";
+          return route.fulfill({
+            json: {
+              state: submitted
+                ? "existing"
+                : sel
+                  ? "prepared"
+                  : "choose-settings",
+              source: id,
+              tvdbId: 420,
+              series: submitted
+                ? { tvdbId: 420, title: "Série nouvelle", nativeId: 81 }
+                : {
+                    tvdbId: 420,
+                    title: "Série nouvelle",
+                    year: 2025,
+                    seriesType: "anime",
+                    seasons: [0, 1, 2],
+                  },
+              references: refs,
+              registration: "not-observed",
+              authorization: "not-granted",
+              observedAtMs: Date.now(),
+              ...(sel
+                ? {
+                    settings: {
+                      profile: refs.profiles[0],
+                      folder: refs.folders[0],
+                      tags: [],
+                      seriesType: "anime",
+                      seasonFolder: true,
+                      mode: sel.mode,
+                      plan: {
+                        selectedSeasons: isDormant ? [] : [1, 2],
+                        seasonFlags: [0, 1, 2].map((seasonNumber) => ({
+                          seasonNumber,
+                          monitored: !isDormant && seasonNumber > 0,
+                        })),
+                        monitorNewItems: "none",
+                        nativeMonitor: isDormant ? "none" : "skip",
+                        monitored: !isDormant,
+                        searchForMissingEpisodes: false,
+                        searchForCutoffUnmetEpisodes: false,
+                      },
+                      authorization: "not-granted",
+                    },
+                  }
+                : {}),
+            },
+          });
+        });
+        await page
+          .getByRole("link", { name: "Configurer une instance" })
+          .click();
+        await page
+          .getByRole("button", {
+            name: "Vérifier l’autorisation d’ajout de séries",
+          })
+          .click();
+        await page
+          .getByRole("button", {
+            name: "Autoriser l’ajout de séries",
+            exact: true,
+          })
+          .click();
+        await expect(
+          page.getByText(
+            /Autoriser uniquement les inscriptions explicitement confirmées de séries non surveillées/u,
+          ),
+        ).toBeVisible();
+        await page
+          .getByRole("button", {
+            name: "Confirmer le changement d’autorisation",
+          })
+          .click();
+        await expect(
+          page.getByRole("button", {
+            name: "Vérifier l’autorisation d’ajout de séries",
+          }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("button", {
+            name: "Autoriser l’ajout de séries",
+            exact: true,
+          }),
+        ).toHaveCount(0);
+        await expect(
+          page.getByRole("button", {
+            name: "Vérifier l’autorisation d’ajout de séries",
+          }),
+        ).toBeVisible();
+        expect(calls.map((q) => q.action)).toEqual([
+          "series-addition-access-status",
+          "series-addition-access-prepare",
+          "series-addition-access-confirm",
+        ]);
+        await page
+          .getByText("Préparer l’ajout d’une série", { exact: true })
+          .click();
+        const idField = page.getByRole("textbox", {
+          name: "Identifiant TVDB de la série",
+        });
+        await idField.fill("420");
+        await page
+          .getByRole("button", { name: "Vérifier la série et les réglages" })
+          .click();
+        await page
+          .getByRole("combobox", { name: "Profil de qualité", exact: true })
+          .selectOption("2");
+        await page
+          .getByRole("combobox", { name: "Dossier racine", exact: true })
+          .selectOption("3");
+        const mode = page.getByRole("combobox", {
+            name: "Mode d’ajout",
+            exact: true,
+          }),
+          seasons = page.getByRole("combobox", {
+            name: "Saisons à suivre",
+            exact: true,
+          }),
+          preview = page.getByRole("button", {
+            name: "Prévisualiser la sélection des saisons",
+          }),
+          review = page.getByRole("button", {
+            name: "Demander une confirmation d’ajout de série",
+          }),
+          confirmation = page.getByRole("button", {
+            name: "Confirmer l’ajout dans Sonarr",
+          });
+        await mode.selectOption("monitor-only");
+        await seasons.selectOption("all");
+        await page
+          .getByRole("checkbox", { name: "Surveiller les nouvelles saisons" })
+          .uncheck();
+        await preview.click();
+        await expect(
+          page.getByText(
+            /Prévisualisation seulement — aucun ajout. Saisons sélectionnées : S01, S02/u,
+          ),
+        ).toBeVisible();
+        await expect(review).toBeHidden();
+        await mode.selectOption("unmonitored");
+        await seasons.selectOption("none");
+        await preview.click();
+        await expect(review).toBeEnabled();
+        await review.click();
+        await expect(
+          page.getByText(/Toutes les saisons non surveillées/u),
+        ).toBeVisible();
+        expect(
+          calls.filter((q) => q.action === "series-addition-confirm"),
+        ).toHaveLength(0);
+        await page
+          .getByRole("checkbox", { name: "Dossiers par saison" })
+          .uncheck();
+        await expect(confirmation).toBeHidden();
+        await page
+          .getByRole("checkbox", { name: "Dossiers par saison" })
+          .check();
+        await preview.click();
+        await review.click();
+        await confirmation.click();
+        await expect(
+          page.getByRole("textbox", {
+            name: "Identifiant du reçu d’ajout de série",
+          }),
+        ).toHaveValue(reviewProof);
+        if (uncertain) {
+          await expect(
+            page.getByText(/Réponse inconnue. Relis le reçu/u),
+          ).toBeVisible();
+          await page
+            .getByRole("button", { name: "Relire le reçu d’ajout de série" })
+            .click();
+          await expect(
+            page.getByText(/Résultat non confirmé : ne pas relancer l’ajout/u),
+          ).toBeVisible();
+          await page
+            .getByRole("button", {
+              name: "Vérifier l’inscription Sonarr sans réessayer l’ajout",
+            })
+            .click();
+          await expect(
+            page.getByText(
+              /Inscription observée après incertitude, causalité non établie/u,
+            ),
+          ).toBeVisible();
+        } else
+          await expect(
+            page.getByText(
+              /Série inscrite dans Sonarr, non surveillée selon le reçu/u,
+            ),
+          ).toBeVisible();
+        expect(
+          calls.filter((q) => q.action === "series-addition-confirm"),
+        ).toHaveLength(1);
+        expect(
+          calls.filter((q) => q.action === "series-addition-prepare"),
+        ).toHaveLength(2);
+        expect(
+          calls.filter((q) => q.action === "series-addition-reconcile"),
+        ).toHaveLength(uncertain ? 1 : 0);
+        await expect(review).toBeHidden();
+        await expect(confirmation).toBeHidden();
+      } finally {
+        reader.close();
+        child.kill();
+        await once(child, "close");
+      }
+    },
+  );

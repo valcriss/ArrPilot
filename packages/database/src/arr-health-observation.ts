@@ -1,4 +1,9 @@
 import {
+  readSourceNotifications,
+  readSourceDigest,
+  pruneLocalNotifications,
+} from "./local-notifications.js";
+import {
   validServiceVersionEvidence,
   recordServiceVersionEvidence,
   readServiceVersionSummary,
@@ -128,7 +133,10 @@ export function listHealthCollectorSourcesUnderLease(
       ),
   );
 }
-function currentBinding(db: DatabaseSync, b: HealthCollectorBinding) {
+export function currentHealthCollectorBinding(
+  db: DatabaseSync,
+  b: HealthCollectorBinding,
+) {
   const cur = sourceBinding(db, b.sourceId, b.actorId);
   return (
     cur &&
@@ -201,7 +209,7 @@ export function recordHealthObservationUnderLease(
   )
     return "denied";
   return write(file, (db) => {
-    if (!currentBinding(db, b)) return "denied";
+    if (!currentHealthCollectorBinding(db, b)) return "denied";
     const at = sample.observedAtMs;
     const tracker = readTracker(db, b.sourceId, b.activationId);
     if (tracker.lastObservationMs !== null && tracker.lastObservationMs >= at)
@@ -298,6 +306,7 @@ export function recordHealthObservationUnderLease(
     );
     pruneHealthAlerts(db, now);
     pruneServiceVersions(db, now);
+    pruneLocalNotifications(db, now);
     if (sample.versionEvidence)
       recordServiceVersionEvidence(db, b, at, sample.versionEvidence);
     // Raw retention is coordinated by the rollup maintenance transaction.
@@ -323,7 +332,8 @@ export function readServiceUpdateDueUnderLease(
     return false;
   return read(
     file,
-    (db) => !!currentBinding(db, b) && serviceUpdateDue(db, b, now),
+    (db) =>
+      !!currentHealthCollectorBinding(db, b) && serviceUpdateDue(db, b, now),
   );
 }
 function readVisibleActivation(
@@ -465,10 +475,30 @@ export function readHealthHistoryUnderLease(
       now,
       latest ? Number(latest.observed_at_ms) : null,
     );
+    const notifications = readSourceNotifications(db, actor, {
+      source,
+      days,
+      page: 1,
+      unreadOnly: false,
+    });
+    const calendarChanges = readSourceNotifications(db, actor, {
+      source,
+      days,
+      page: 1,
+      unreadOnly: false,
+      category: "calendar",
+      code: "calendar-date-changed",
+    });
+    const dailyDigest = readSourceDigest(db, actor, source, "daily");
+    const weeklyDigest = readSourceDigest(db, actor, source, "weekly");
     return {
       source,
       observedAtMs: now,
       ...(versions ? { versions } : {}),
+      ...(notifications ? { notifications } : {}),
+      ...(calendarChanges ? { calendarChanges } : {}),
+      ...(dailyDigest ? { dailyDigest } : {}),
+      ...(weeklyDigest ? { weeklyDigest } : {}),
       days,
       ...(long
         ? {

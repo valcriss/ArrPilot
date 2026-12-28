@@ -1,3 +1,4 @@
+import { recordHealthNotification } from "./local-notifications.js";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type {
@@ -35,6 +36,7 @@ function openAlert(
   db.prepare(
     "INSERT INTO arr_health_alert_events(alert_id,observed_at_ms,kind) VALUES(?,?,'opened')",
   ).run(id, now);
+  recordHealthNotification(db, source, activation, id, code, "opened", now);
 }
 function closeAlert(
   db: DatabaseSync,
@@ -56,6 +58,7 @@ function closeAlert(
   db.prepare(
     "INSERT INTO arr_health_alert_events(alert_id,observed_at_ms,kind) VALUES(?,?,'closed')",
   ).run(row.id, now);
+  recordHealthNotification(db, source, activation, row.id, code, "closed", now);
 }
 export function closeOtherHealthActivationAlerts(
   db: DatabaseSync,
