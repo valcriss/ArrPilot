@@ -1,3 +1,10 @@
+import {
+  qualityTargetFacts,
+  qualityDiagnosticSummary,
+  projectQualityDiagnosticRules,
+  type QualityTargetFacts,
+} from "./private-quality-diagnostic-rules.js";
+import { projectPrivateMovieReleaseDates } from "./private-movie-release-dates.js";
 import { z } from "zod";
 import {
   isolatedReleaseLookup,
@@ -117,6 +124,7 @@ const assessment = z.strictObject({
   axes,
   diskEvidence: z.literal("not-checked"),
   actionability: z.literal("not-established"),
+  targetFacts: qualityTargetFacts.optional(),
 });
 type QualityAssessment = z.infer<typeof assessment>;
 
@@ -200,6 +208,7 @@ export type PrivateQualityAssignment = {
   profileId: number;
   monitored: boolean;
   pointer: CurrentFilePointer;
+  targetFacts?: QualityTargetFacts;
 };
 
 const nativeAssignment = z.object({
@@ -207,7 +216,12 @@ const nativeAssignment = z.object({
   qualityProfileId: positive,
   monitored: z.boolean(),
 });
-const nativeFilm = nativeAssignment.extend({ tmdbId: positive });
+const nativeFilm = nativeAssignment.extend({
+  tmdbId: positive,
+  inCinemas: z.unknown().optional(),
+  digitalRelease: z.unknown().optional(),
+  physicalRelease: z.unknown().optional(),
+});
 const nativeEpisodes = z
   .array(
     z.object({
@@ -216,6 +230,8 @@ const nativeEpisodes = z
       seasonNumber: qualityId,
       episodeNumber: qualityId,
       monitored: z.boolean(),
+      airDateUtc: z.iso.datetime({ offset: true }).nullable().catch(null),
+      airDate: z.iso.date().nullable().catch(null),
     }),
   )
   .max(1500);
@@ -241,11 +257,19 @@ export function projectPrivateQualityAssignment(
       movieId: m.data.id,
       tmdbId: m.data.tmdbId,
     };
+    const releaseDates = projectPrivateMovieReleaseDates(
+      m.data.inCinemas,
+      m.data.digitalRelease,
+      m.data.physicalRelease,
+    );
     return {
       target,
       profileId: m.data.qualityProfileId,
       monitored: m.data.monitored,
       pointer: resolveCurrentFilePointer(target, media),
+      ...(releaseDates
+        ? { targetFacts: { kind: "film" as const, releaseDates } }
+        : {}),
     };
   }
   if (kind !== "Sonarr" || lookup.kind !== "episode") return null;
@@ -283,6 +307,16 @@ export function projectPrivateQualityAssignment(
     profileId: m.data.qualityProfileId,
     monitored: m.data.monitored && found.monitored,
     pointer: resolveCurrentFilePointer(target, episodes),
+    targetFacts: {
+      kind: "episode",
+      seriesMonitored: m.data.monitored,
+      episodeMonitored: found.monitored,
+      airDateUtc:
+        found.airDateUtc === null
+          ? null
+          : new Date(found.airDateUtc).toISOString(),
+      airDate: found.airDate,
+    },
   };
 }
 export function attachPrivateQualityAssessment(
@@ -315,11 +349,17 @@ export function attachPrivateQualityAssessment(
     ),
     diskEvidence: "not-checked",
     actionability: "not-established",
+    ...(assignment.targetFacts ? { targetFacts: assignment.targetFacts } : {}),
   };
   const result = privateQualityProfileOutput.safeParse({
     ...value,
     compliance: "declared-file-axes",
     assessment: observed,
+    diagnosis: projectQualityDiagnosticRules(
+      observed,
+      value.selected,
+      value.observedAt,
+    ),
   });
   return result.success ? result.data : { state: "unavailable" };
 }
@@ -345,6 +385,7 @@ export const privateQualityProfileOutput = z
       provenance: z.literal("source-native-profile-order"),
       compliance: z.enum(["not-evaluated", "declared-file-axes"]),
       assessment: assessment.optional(),
+      diagnosis: qualityDiagnosticSummary.optional(),
     }),
   ])
   .refine((value) => {
@@ -353,9 +394,27 @@ export const privateQualityProfileOutput = z
       return false;
     const selection = value.selected;
     const review = value.assessment;
+    if (
+      value.diagnosis !== undefined &&
+      (!review ||
+        JSON.stringify(value.diagnosis) !==
+          JSON.stringify(
+            projectQualityDiagnosticRules(review, selection, value.observedAt),
+          ))
+    )
+      return false;
     if ((value.compliance === "declared-file-axes") !== (review !== undefined))
       return false;
     if (review) {
+      if (
+        review.targetFacts &&
+        (review.targetFacts.kind !== review.target.kind ||
+          (review.targetFacts.kind === "episode" &&
+            review.monitored !==
+              (review.targetFacts.seriesMonitored &&
+                review.targetFacts.episodeMonitored)))
+      )
+        return false;
       if (
         (review.target.kind === "film") !== (value.kind === "radarr") ||
         selection.state === "not-requested" ||

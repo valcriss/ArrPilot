@@ -1,4 +1,8 @@
 import {
+  createPrivateSourceDiagnosticsGroup,
+  privateSourceDiagnosticsGroupInput,
+} from "./private-source-diagnostics-group.js";
+import {
   createPrivateSourceIncidents,
   privateSourceIncidentsInput,
 } from "./private-source-incidents.js";
@@ -627,6 +631,9 @@ export function createLocalMcpApprovedCataloguePage(
     healthHistory?: ReturnType<typeof createPrivateHealthHistory>;
     downloadObservations?: ReturnType<typeof createPrivateDownloadObservations>;
     sourceDiagnostics?: ReturnType<typeof createPrivateSourceDiagnostics>;
+    sourceDiagnosticsGroup?: ReturnType<
+      typeof createPrivateSourceDiagnosticsGroup
+    >;
     sourceIncidents?: ReturnType<typeof createPrivateSourceIncidents>;
     schedulerInventory?: ReturnType<typeof createPrivateSchedulerInventory>;
     commandJournal?: ReturnType<typeof createPrivateCommandJournal>;
@@ -1286,6 +1293,32 @@ export function createLocalMcpApprovedCataloguePage(
         }
       },
     );
+  }
+  async function readSourceDiagnosticsGroup(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const q = privateSourceDiagnosticsGroupInput.safeParse(input),
+      read = options.sourceDiagnosticsGroup;
+    if (!q.success || !read || signal.aborted) return null;
+    const binding = bindAgenda(auth);
+    if (!binding) return null;
+    const actor = binding.accountId;
+    if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+    activeScopes.add(actor);
+    try {
+      return await read(actor, q.data, {
+        signal,
+        stillSignedIn: async () =>
+          !signal.aborted &&
+          (await binding.readRestriction()) !== null &&
+          !signal.aborted,
+        readRestriction: async () => await binding.readRestriction(),
+      });
+    } finally {
+      activeScopes.delete(actor);
+    }
   }
   async function readSourceDiagnostics(
     auth: AuthInfo,
@@ -2817,6 +2850,7 @@ export function createLocalMcpApprovedCataloguePage(
     readHealthHistory,
     readDownloadObservations,
     readSourceDiagnostics,
+    readSourceDiagnosticsGroup,
     readSourceIncidents,
     readCommandStatus,
     reconcileCommandReceipt,
@@ -2934,6 +2968,9 @@ export function createLocalMcpAdminConsentCatalogue(
   downloadObservations?: ReturnType<typeof createPrivateDownloadObservations>,
   sourceDiagnostics?: ReturnType<typeof createPrivateSourceDiagnostics>,
   sourceIncidents?: ReturnType<typeof createPrivateSourceIncidents>,
+  sourceDiagnosticsGroup?: ReturnType<
+    typeof createPrivateSourceDiagnosticsGroup
+  >,
 ) {
   const sources = new Set(draftIds);
   if (
@@ -3361,6 +3398,7 @@ export function createLocalMcpAdminConsentCatalogue(
     ...(downloadObservations ? { downloadObservations } : {}),
     ...(sourceDiagnostics ? { sourceDiagnostics } : {}),
     ...(sourceIncidents ? { sourceIncidents } : {}),
+    ...(sourceDiagnosticsGroup ? { sourceDiagnosticsGroup } : {}),
     ...(commandObservation ? { commandObservation } : {}),
     ...(mediaSearchAuthorized ? { mediaSearchAuthorized } : {}),
     ...(movieAdditionStore

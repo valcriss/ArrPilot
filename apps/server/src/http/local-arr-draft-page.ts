@@ -4995,6 +4995,43 @@ function makePrivateQualityProfilesPanel(row,item,group, fetchRead=fetch){
         textLine(label("Score cible configuré : ","Configured format target: ")+axis(a.configuredFormatTarget),result);
         textLine(label("Score cible effectif : ","Effective format target: ")+axis(a.effectiveFormatTarget),result);
         textLine(label("Les cibles effectives tiennent compte de l’autorisation d’amélioration. Aucune possibilité de téléchargement ni présence physique confirmée.","Effective targets reflect the upgrade setting. No download eligibility or physical file presence confirmed."),result);
+        if(data.diagnosis){
+          const d=data.diagnosis,labels={
+            "effective-monitoring-off":["Surveillance effective désactivée","Effective monitoring disabled"],
+            "series-monitoring-off":["Surveillance globale de la série désactivée","Series monitoring disabled"],
+            "episode-monitoring-off":["Surveillance de cet épisode désactivée","Episode monitoring disabled"],
+            "future-air-instant":["Diffusion future signalée (instant)","Reported future air instant"],
+            "future-air-day":["Diffusion future signalée (jour)","Reported future air day"],
+            "future-theatrical-day":["Date cinéma future signalée","Reported future theatrical day"],
+            "future-digital-day":["Date numérique future signalée","Reported future digital day"],
+            "future-physical-day":["Date physique future signalée","Reported future physical day"],
+            "declared-file-present":["Fichier déclaré par Arr","File declared by Arr"],
+            "declared-file-missing":["Absence de fichier déclaré","No file declared"],
+            "declared-file-shared":["Fichier partagé entre épisodes","Shared file between episodes"],
+            "declared-file-ambiguous":["Identité fichier ambiguë","Ambiguous file identity"],
+            "declared-file-unavailable":["Déclaration de fichier indisponible","File declaration unavailable"],
+            "profile-unavailable":["Détail du profil indisponible","Profile detail unavailable"],
+            "upgrades-disabled":["Le profil désactive les améliorations","Profile disables upgrades"],
+            "quality-not-allowed":["Qualité du fichier non autorisée","File quality not allowed"],
+            "quality-cutoff-configured-below":["Sous la cible qualité configurée","Below configured quality cutoff"],
+            "quality-cutoff-effective-below":["Sous la cible qualité effective","Below effective quality cutoff"],
+            "format-minimum-below":["Score sous le minimum du profil","Score below profile minimum"],
+            "format-target-configured-below":["Score sous la cible configurée","Score below configured target"],
+            "format-target-effective-below":["Score sous la cible effective","Score below effective target"],
+            "quality-axes-unknown":["Certains axes non vérifiables","Some axes unverifiable"]
+          },certainty={reported:["Fait remonté","Reported fact"],derived:["Dérivé","Derived"],unknown:["Inconnu","Unknown"]},
+          severity={information:["Information","Information"],warning:["Avertissement","Warning"]},
+          advice={none:["Aucune action proposée","No action proposed"],"review-monitoring-in-arr":["Consulter le suivi dans Arr","Review monitoring in Arr"],"review-calendar-in-arr":["Consulter le calendrier dans Arr","Review calendar in Arr"],"review-file-in-arr":["Consulter le fichier dans Arr","Review file in Arr"],"review-profile-in-arr":["Consulter le profil dans Arr","Review profile in Arr"]};
+          if(d.basis!=="exact-stable-assignment-native-file-and-profile"||!Array.isArray(d.findings)||d.findings.length<1||d.findings.length>21||new Set(d.findings.map(f=>f.code)).size!==d.findings.length)return unavailable();
+          const diagnosticList=document.createElement("ul");diagnosticList.setAttribute("aria-label",label("Constats du diagnostic qualité","Quality diagnosis findings"));
+          for(const f of d.findings){
+            const get=(o,k)=>Object.hasOwn(o,k)?o[k]:null,c=get(labels,f.code),s=get(severity,f.severity),v=get(certainty,f.certainty),r=get(advice,f.recommendation);
+            if(!c||!s||!v||!r)return unavailable();
+            const line=document.createElement("li"),date=typeof f.declaredDate==="string"&&f.declaredDate.length<=40&&Number.isFinite(Date.parse(f.declaredDate))?" · "+f.declaredDate:"";
+            line.textContent=label(...s)+" · "+label(...c)+date+" · "+label(...v)+" · "+label(...r);diagnosticList.append(line);
+          }
+          textLine(label("Diagnostic explicable : constats indépendants, aucune cause certaine ni éligibilité à une release.","Explainable diagnosis: independent findings, no causal or candidate-eligibility proof."),result);result.append(diagnosticList);
+        }
         details.prepend(result);
       }
       expiry=setTimeout(reset,60000);
@@ -7719,11 +7756,41 @@ function attachSeasonPolicyAccess(row,item){
   confirm.addEventListener("click",async()=>{if(!proof||performance.now()>=deadline||enabled===null){clear();status.textContent=l("Revue expirée, recommence.","Review expired; start again.");return;}const ref=proof,target=!enabled;clear();prepare.disabled=read.disabled=true;try{const r=await activeSourceRequest(prefix+"-access-confirm",item.id,ref,undefined,undefined,undefined,target);if(r.state!==prefix+"-access-changed"||r.enabled!==target)throw Error("unavailable");await load();}catch{reset();status.textContent=l("Changement non confirmé, vérifie à nouveau.","Change unconfirmed; check again.");}finally{read.disabled=false;sync();}});
   section.append(read,prepare,confirm,cancel,status);row.append(section);
 }
+function makeActiveSourceDiagnosticsGroup(items){
+  const l=(fr,en)=>fixtureLocale()==="fr"?fr:en,host=document.createElement("li"),title=document.createElement("h3"),first=document.createElement("select"),second=document.createElement("select"),read=document.createElement("button"),status=document.createElement("p"),results=document.createElement("ul");
+  title.textContent=l("Diagnostic de deux instances","Two-source diagnosis");first.setAttribute("aria-label",l("Première instance de diagnostic","First diagnostic source"));second.setAttribute("aria-label",l("Deuxième instance de diagnostic","Second diagnostic source"));
+  for(const item of items){first.add(new Option(item.name+" · "+item.kind,item.id));second.add(new Option(item.name+" · "+item.kind,item.id));}second.selectedIndex=1;
+  read.type="button";read.textContent=l("Comparer les diagnostics","Compare diagnoses");status.setAttribute("role","status");
+  const severity={information:["Information","Information"],warning:["Avertissement","Warning"],error:["Erreur","Error"],critical:["Critique","Critical"]};
+  let active;
+  function reset(){active?.abort();active=undefined;results.replaceChildren();status.textContent="";read.disabled=first.value===second.value;}
+  first.addEventListener("change",reset);second.addEventListener("change",reset);
+  read.addEventListener("click",async()=>{
+    if(first.value===second.value||!host.isConnected)return;reset();const sources=[first.value,second.value],controller=new AbortController();active=controller;read.disabled=true;status.textContent=l("Lecture…","Reading…");
+    const current=()=>active===controller&&!controller.signal.aborted&&host.isConnected&&first.value===sources[0]&&second.value===sources[1];
+    try{
+      const response=await fetch("${activeArrConnectionsPath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({action:"source-diagnostics-group",sources})});
+      if(!response.ok)throw Error("unavailable");const data=await response.json(),r=data.result;if(!current())return;
+      if(data.state!=="source-diagnostics-group"||!r||r.basis!=="two-selected-sources-same-stored-snapshot"||!Array.isArray(r.sources)||r.sources.length!==2||r.sources.some((x,i)=>x.source!==sources[i])||!Number.isSafeInteger(r.observedSources)||r.observedSources<1||r.observedSources>2||r.unavailableSources!==2-r.observedSources||!Number.isSafeInteger(r.partialSources)||r.partialSources<0||r.partialSources>r.observedSources)throw Error("unavailable");
+      for(const x of r.sources){
+        const line=document.createElement("li"),name=items.find(i=>i.id===x.source)?.name??x.source;
+        if(x.state==="unavailable")line.textContent=name+" · "+l("Indisponible ou autorisation retirée","Unavailable or grant removed");
+        else if(x.state==="observed"&&x.result?.source===x.source&&x.result.observedAtMs===r.observedAtMs&&["observed","partial"].includes(x.result.evidenceState)&&Object.hasOwn(severity,x.highestSeverity)&&Array.isArray(x.result.findings)&&x.result.findings.length<=32){
+          line.textContent=name+" · "+l(...severity[x.highestSeverity])+" · "+x.result.findings.length+" "+l("constats","findings")+" · "+(x.result.evidenceState==="partial"?l("Preuves partielles","Partial evidence"):l("Observations disponibles","Observations available"));
+        }else throw Error("unavailable");
+        results.append(line);
+      }
+      status.textContent=r.observedSources+"/2 "+l("instances lues (","sources read (")+r.partialSources+" "+l("partielles) · même instantané stocké, aucun total global ni déduplication des transferts.","partial) · same stored snapshot, no global or deduplicated transfer total.");
+    }catch{if(current()){results.replaceChildren();status.textContent=l("Diagnostic groupé indisponible.","Grouped diagnosis unavailable.");}}finally{if(active===controller){active=undefined;read.disabled=first.value===second.value;}}
+  });
+  host.append(title,first," ",second," ",read,status,results);return host;
+}
 async function renderActiveSources() {
   const result=await activeSourceRequest("list");
   if(result.state!=="listed") throw new Error("unavailable");
   attachCommandGateReview();
   attachSystemHealth();
+  if(result.items.length>=2)rows.append(makeActiveSourceDiagnosticsGroup(result.items));
   if(result.items.some(item=>item.kind==="radarr")){activeMovieBatch=makeActiveMovieBatchPanel();activeMovieMonitoringBatch=makeActiveMovieMonitoringBatchPanel();rows.append(activeMovieBatch.host,activeMovieMonitoringBatch.host);}
   if(result.items.some(item=>item.kind==="sonarr")){activeEpisodeMonitoringBatch=makeActiveEpisodeMonitoringBatchPanel();rows.append(activeEpisodeMonitoringBatch.host);}
   for(const item of result.items) {

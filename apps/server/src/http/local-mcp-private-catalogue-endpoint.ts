@@ -1,4 +1,14 @@
 import {
+  privateSourceDiagnosticsGroupInput,
+  privateSourceDiagnosticsGroupOutput,
+  matchesSourceDiagnosticsGroup,
+} from "../application/private-source-diagnostics-group.js";
+import {
+  privateQualityDiagnosticsInput,
+  privateQualityDiagnosticsOutput,
+  projectPrivateQualityDiagnostics,
+} from "../application/private-quality-diagnostics.js";
+import {
   privateSourceIncidentsInput,
   privateSourceIncidentsOutput,
 } from "../application/private-source-incidents.js";
@@ -470,6 +480,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   recordToolObservation?: McpToolRecorder;
   readDownloadObservations?: PrivateCatalogue["readDownloadObservations"];
   readSourceDiagnostics?: PrivateCatalogue["readSourceDiagnostics"];
+  readSourceDiagnosticsGroup?: PrivateCatalogue["readSourceDiagnosticsGroup"];
   readSourceIncidents?: PrivateCatalogue["readSourceIncidents"];
   readCommandStatus?: ReadCommandStatus;
   reconcileCommandReceipt?: ReconcileCommandReceipt;
@@ -1167,6 +1178,54 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               return {
                 isError: true,
                 content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
+        );
+      const sourceDiagnosticsGroup = options.readSourceDiagnosticsGroup;
+      if (sourceDiagnosticsGroup)
+        server.registerTool(
+          "diagnose_instances",
+          {
+            description:
+              "Read quick diagnostic findings for exactly two selected Arr sources from the same stored SQLite snapshot under independent current source grants. An inaccessible or revoked source is unavailable, not healthy. Per-source evidence and severity only, no global status, unique transfer count, native query, search, download or write.",
+            inputSchema: privateSourceDiagnosticsGroupInput,
+            outputSchema: privateSourceDiagnosticsGroupOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await sourceDiagnosticsGroup(authInfo, input, signal);
+            } catch {
+              /* no upstream error details */
+            }
+            const out = privateSourceDiagnosticsGroupOutput.safeParse(result);
+            if (
+              !out.success ||
+              signal.aborted ||
+              !matchesSourceDiagnosticsGroup(out.data, input)
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Selected source diagnostics not visible.",
+                  },
+                ],
               };
             return {
               content: [{ type: "text", text: JSON.stringify(out.data) }],
@@ -1948,6 +2007,51 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return {
               content: [{ type: "text", text: JSON.stringify(output.data) }],
               structuredContent: output.data,
+            };
+          },
+        );
+      if (readQualityProfiles && options.readSourceDiagnostics)
+        server.registerTool(
+          "diagnose_quality",
+          {
+            description:
+              "Explain one exact native film or episode's effective monitoring, declared dates, file state, assigned native quality profile and configured/effective quality and format score axes. Uses the existing twice-checked target/profile/file reader. No release search, command, upload, download, profile change, physical file or causal proof. Target may be film {movieId, tmdbId?} or episode {seriesId, seasonNumber, episodeNumber, episodeId?}; never uses an assumed title.",
+            inputSchema: privateQualityDiagnosticsInput,
+            outputSchema: privateQualityDiagnosticsOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = projectPrivateQualityDiagnostics(
+                  input,
+                  await readQualityProfiles(authInfo, input, signal),
+                );
+            } catch {
+              /* no upstream error details */
+            }
+            if (!result || signal.aborted)
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Exact media quality diagnosis not visible.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(result) }],
+              structuredContent: result,
             };
           },
         );

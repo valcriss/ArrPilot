@@ -1,3 +1,7 @@
+import {
+  createPrivateSourceDiagnosticsGroup,
+  privateSourceDiagnosticsGroupInput,
+} from "./private-source-diagnostics-group.js";
 import { createPrivateSourceIncidents } from "./private-source-incidents.js";
 import {
   privateMediaDiagnosticsInput,
@@ -397,6 +401,10 @@ export const activeArrInput = z.discriminatedUnion("action", [
 
   z.strictObject({ action: z.literal("source-diagnostics"), draftId }),
   z.strictObject({
+    action: z.literal("source-diagnostics-group"),
+    sources: privateSourceDiagnosticsGroupInput.shape.sources,
+  }),
+  z.strictObject({
     action: z.literal("source-incidents"),
     draftId,
     days: z
@@ -779,6 +787,7 @@ export function createActiveArrConnections(
     : undefined;
   const downloadObservations = createPrivateDownloadObservations(store);
   const sourceDiagnostics = createPrivateSourceDiagnostics(store);
+  const sourceDiagnosticsGroup = createPrivateSourceDiagnosticsGroup(store);
   const sourceIncidents = createPrivateSourceIncidents(store);
   const targetedAccess = createActiveTargetedAccess(options);
   const movieAdditionAccess = createActiveMovieAdditionAccess(options);
@@ -1415,6 +1424,16 @@ export function createActiveArrConnections(
       } finally {
         digest.fill(0);
       }
+    }
+    if (input.action === "source-diagnostics-group") {
+      const result = await sourceDiagnosticsGroup(
+        actor,
+        { sources: input.sources },
+        permission,
+      );
+      return result
+        ? { state: "source-diagnostics-group" as const, result }
+        : { state: "denied" as const };
     }
     if (input.action === "source-diagnostics") {
       const result = await sourceDiagnostics(
