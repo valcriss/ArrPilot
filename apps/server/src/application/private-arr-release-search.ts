@@ -543,6 +543,178 @@ function accepts(row: Row, filter: z.infer<typeof privateReleaseFilter>) {
       return row.scope === "pack";
   }
 }
+/** Whole bounded observation (not a page), normalized known reasons only.
+ * Counts of affected candidates may overlap; repeated strings count once per
+ * candidate, and hidden reasons remain counts, never arbitrary native text. */
+export const privateReleaseRejectionSummary = z
+  .strictObject({
+    basis: z.literal("bounded-observation-not-indexer-health"),
+    rejectedCandidates: count,
+    temporaryCandidates: count,
+    reasonCountUnknownCandidates: count,
+    noReasonReportedCandidates: count,
+    unexposedReasonEntries: z.int().min(0).max(3840),
+    known: z
+      .array(
+        z.strictObject({ reason: knownRejection, candidates: count.min(1) }),
+      )
+      .max(knownRejection.options.length),
+  })
+  .refine((v) => {
+    const total = v.rejectedCandidates + v.temporaryCandidates;
+    return (
+      total <= 120 &&
+      v.reasonCountUnknownCandidates + v.noReasonReportedCandidates <= total &&
+      v.unexposedReasonEntries <=
+        32 *
+          (total -
+            v.reasonCountUnknownCandidates -
+            v.noReasonReportedCandidates) &&
+      new Set(v.known.map((k) => k.reason)).size === v.known.length &&
+      v.known.every(
+        (k) =>
+          k.candidates <=
+          total - v.reasonCountUnknownCandidates - v.noReasonReportedCandidates,
+      )
+    );
+  });
+type ReleaseRejectionSummary = z.infer<typeof privateReleaseRejectionSummary>;
+function summarizeReleaseRejections(
+  rows: readonly Row[],
+): ReleaseRejectionSummary {
+  const blocked = rows.filter(
+    (r) => r.decision === "rejected" || r.decision === "temporary",
+  );
+  let unknown = 0,
+    empty = 0,
+    hidden = 0;
+  const counts = new Map<z.infer<typeof knownRejection>, number>();
+  for (const candidate of blocked) {
+    if (candidate.rejectionCount === null) {
+      unknown++;
+      continue;
+    }
+    if (candidate.rejectionCount === 0) {
+      empty++;
+      continue;
+    }
+    const reasons = candidate.knownRejections ?? [];
+    hidden += candidate.rejectionCount - reasons.length;
+    for (const reason of new Set(reasons))
+      counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  }
+  return {
+    basis: "bounded-observation-not-indexer-health",
+    rejectedCandidates: blocked.filter((r) => r.decision === "rejected").length,
+    temporaryCandidates: blocked.filter((r) => r.decision === "temporary")
+      .length,
+    reasonCountUnknownCandidates: unknown,
+    noReasonReportedCandidates: empty,
+    unexposedReasonEntries: hidden,
+    known: knownRejection.options
+      .filter((reason) => counts.has(reason))
+      .map((reason) => ({ reason, candidates: counts.get(reason)! })),
+  };
+}
+
+function summaryCoversPage(
+  summary: ReleaseRejectionSummary,
+  rows: readonly Row[],
+  total: number,
+) {
+  const subset = summarizeReleaseRejections(rows);
+  return (
+    summary.rejectedCandidates >= subset.rejectedCandidates &&
+    summary.temporaryCandidates >= subset.temporaryCandidates &&
+    summary.reasonCountUnknownCandidates >=
+      subset.reasonCountUnknownCandidates &&
+    summary.noReasonReportedCandidates >= subset.noReasonReportedCandidates &&
+    summary.unexposedReasonEntries >= subset.unexposedReasonEntries &&
+    subset.known.every((r) =>
+      summary.known.some(
+        (s) => s.reason === r.reason && s.candidates >= r.candidates,
+      ),
+    ) &&
+    (total !== rows.length ||
+      JSON.stringify(summary) === JSON.stringify(subset))
+  );
+}
+export const privateReleaseRejectionsInput = z.strictObject({
+  source: privateReleaseSearchInput.shape.source,
+  target: isolatedReleaseLookup,
+  sessionId: z.uuidv4(),
+});
+export const privateReleaseRejectionsOutput = z.strictObject({
+  source: privateReleaseSearchInput.shape.source,
+  target: isolatedReleaseTarget,
+  sessionId: z.uuidv4(),
+  observedAt: z.iso.datetime(),
+  status: z.enum(["empty", "observed", "partial"]),
+  omitted: count,
+  truncated: z.boolean(),
+  nativeRows: z.int().min(0).max(1_048_576),
+  observedRows: count,
+  compatible: count,
+  summary: privateReleaseRejectionSummary,
+  feedHealth: z.literal("unverified"),
+  limitations: z.tuple([
+    z.literal("known-static-reasons-only"),
+    z.literal("no-universal-absence-or-causal-proof"),
+    z.literal("no-new-search-or-write"),
+  ]),
+});
+export function releaseRejectionsQuery(
+  input: z.infer<typeof privateReleaseRejectionsInput>,
+): PrivateReleaseSearchInput {
+  return { ...input, filter: "rejected", page: 1, pageSize: 1 };
+}
+export function projectReleaseRejections(input: unknown, evidence: unknown) {
+  const q = privateReleaseRejectionsInput.safeParse(input),
+    p = privateReleasePageOutput.safeParse(evidence);
+  if (
+    !q.success ||
+    !p.success ||
+    !matchesPrivateReleasePage(p.data, releaseRejectionsQuery(q.data)) ||
+    p.data.status === "unavailable" ||
+    p.data.status === "busy" ||
+    !p.data.rejectionSummary
+  )
+    return null;
+  const {
+    source,
+    target,
+    sessionId,
+    observedAt,
+    status,
+    omitted,
+    truncated,
+    nativeRows,
+    observedRows,
+    compatible,
+    feedHealth,
+    rejectionSummary,
+  } = p.data;
+  const out = privateReleaseRejectionsOutput.safeParse({
+    source,
+    target,
+    sessionId,
+    observedAt,
+    status,
+    omitted,
+    truncated,
+    nativeRows,
+    observedRows,
+    compatible,
+    feedHealth,
+    summary: rejectionSummary,
+    limitations: [
+      "known-static-reasons-only",
+      "no-universal-absence-or-causal-proof",
+      "no-new-search-or-write",
+    ],
+  });
+  return out.success ? out.data : null;
+}
 const unavailable = { status: "unavailable" } as const;
 export const privateReleasePageOutput = z
   .discriminatedUnion("status", [
@@ -568,6 +740,7 @@ export const privateReleasePageOutput = z
       truncated: z.boolean(),
       nativeRows: z.int().min(0).max(1_048_576),
       rows: z.array(row).max(30),
+      rejectionSummary: privateReleaseRejectionSummary.optional(),
       comparison: comparison.optional(),
       fileComparison: fileComparison.optional(),
       preparation: preparation.optional(),
@@ -624,6 +797,12 @@ export const privateReleasePageOutput = z
           (i === 0 || rows[i - 1]!.rank < r.rank) &&
           rowMatchesTarget(r, target),
       ) &&
+      (value.rejectionSummary === undefined ||
+        (filter === "rejected" &&
+          value.rejectionSummary.rejectedCandidates +
+            value.rejectionSummary.temporaryCandidates ===
+            rejected &&
+          summaryCoversPage(value.rejectionSummary, rows, total))) &&
       coherentComparison(value.comparison, target, processed, rows) &&
       coherentFileComparison(value.fileComparison, target, processed, rows) &&
       [
@@ -1017,6 +1196,9 @@ export function createPrivateReleasePages(
       truncated,
       nativeRows,
       rows: filtered.slice(start, start + input.pageSize),
+      ...(input.filter === "rejected"
+        ? { rejectionSummary: summarizeReleaseRejections(rows) }
+        : {}),
       ...(input.compareRanks === undefined
         ? {}
         : { comparison: compare(rows, input.compareRanks) }),

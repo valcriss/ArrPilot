@@ -5111,17 +5111,19 @@ test("private interactive release search is explicit and pages reuse the scoped 
         const visible =
           input.filter === "compatible"
             ? [row(1, "approved", "Compatible fixture")]
-            : [
-                row(1, "approved", "Compatible fixture"),
-                row(2, "rejected", "Rejected fixture"),
-              ];
+            : input.filter === "rejected"
+              ? [row(2, "rejected", "Rejected fixture")]
+              : [
+                  row(1, "approved", "Compatible fixture"),
+                  row(2, "rejected", "Rejected fixture"),
+                ];
         return route.fulfill({
           json: {
             status: "observed",
             source: input.source,
             target: {
               kind: "film",
-              movieId: cached === 7 ? 9 : 8,
+              movieId: cached === 8 ? 9 : 8,
               tmdbId: 401,
             },
             sessionId,
@@ -5140,6 +5142,21 @@ test("private interactive release search is explicit and pages reuse the scoped 
             truncated: false,
             nativeRows: 2,
             rows: visible,
+            ...(input.filter === "rejected"
+              ? {
+                  rejectionSummary: {
+                    basis: "bounded-observation-not-indexer-health",
+                    rejectedCandidates: 1,
+                    temporaryCandidates: 0,
+                    reasonCountUnknownCandidates: 0,
+                    noReasonReportedCandidates: 0,
+                    unexposedReasonEntries: 0,
+                    known: [
+                      { reason: "Release is blocklisted", candidates: 1 },
+                    ],
+                  },
+                }
+              : {}),
             ...(input.prepareRank !== undefined
               ? {
                   preparation: {
@@ -5358,13 +5375,21 @@ test("private interactive release search is explicit and pages reuse the scoped 
       ),
     ).toBeVisible();
     expect(cached).toBe(6);
+    await panel.getByLabel("Résultats affichés").selectOption("rejected");
+    await expect(
+      panel.getByText(
+        /Motifs sur toute l’observation limitée.*Release sur liste de blocage : 1.*le résumé ne relance aucune recherche/u,
+      ),
+    ).toBeVisible();
+    expect(cached).toBe(7);
+    expect(searches).toBe(1);
     await panel.getByLabel("Résultats affichés").selectOption("compatible");
     await expect(panel.getByRole("status")).toContainText(
       "Observation indisponible",
     );
     await expect(panel.getByRole("listitem")).toHaveCount(0);
     expect(searches).toBe(1);
-    expect(cached).toBe(7);
+    expect(cached).toBe(8);
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {

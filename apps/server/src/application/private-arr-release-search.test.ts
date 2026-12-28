@@ -1276,3 +1276,79 @@ test("a cache pair observed against another exact target across Web and MCP page
     lock.release();
   }
 });
+
+test("rejection diagnosis aggregates the whole bounded cached observation without raw reasons or new search", async () => {
+  const {
+    privateReleaseRejectionsInput,
+    projectReleaseRejections,
+    releaseRejectionsQuery,
+  } = await import("./private-arr-release-search.js");
+  let time = 0;
+  const pages = createPrivateReleasePages(() => time);
+  const known = "Existing file and the Quality profile does not allow upgrades";
+  const initial = pages.save(
+    input,
+    "owner",
+    "scope",
+    "r",
+    film,
+    projectPrivateReleaseObservation(film, [
+      {
+        ...release,
+        rejected: true,
+        rejections: [known, known, "private password=SECRET"],
+      },
+      {
+        ...release,
+        rejected: true,
+        rejections: [known, "Release is blocklisted"],
+      },
+      { ...release, temporarilyRejected: true, rejections: null },
+      { ...release, rejected: true, rejections: [] },
+      release,
+    ])!,
+  );
+  expect(initial.status).toBe("observed");
+  if (initial.status !== "observed") throw Error("expected observation");
+  const q = privateReleaseRejectionsInput.parse({
+    source,
+    target: film,
+    sessionId: initial.sessionId,
+  });
+  const cached = releaseRejectionsQuery(q);
+  const page = pages.read(cached, "owner", "scope", "r");
+  const diagnosis = projectReleaseRejections(q, page)!;
+  expect(diagnosis.summary).toMatchObject({
+    rejectedCandidates: 3,
+    temporaryCandidates: 1,
+    reasonCountUnknownCandidates: 1,
+    noReasonReportedCandidates: 1,
+    unexposedReasonEntries: 1,
+    known: expect.arrayContaining([
+      { reason: known, candidates: 2 },
+      { reason: "Release is blocklisted", candidates: 1 },
+    ]),
+  });
+  expect(JSON.stringify(diagnosis)).not.toContain("SECRET");
+  expect(diagnosis.feedHealth).toBe("unverified");
+  expect(diagnosis.limitations).toContain("no-new-search-or-write");
+  expect(
+    privateReleaseRejectionsInput.safeParse({ source, target: film }).success,
+  ).toBe(false);
+  expect(
+    privateReleaseRejectionsInput.safeParse({ ...q, prepareRank: 1 }).success,
+  ).toBe(false);
+  expect(
+    projectReleaseRejections(q, pages.read(cached, "other", "scope", "r")),
+  ).toBeNull();
+  expect(
+    projectReleaseRejections(
+      q,
+      pages.read(cached, "owner", "scope", "changed"),
+    ),
+  ).toBeNull();
+  time = 15 * 60_000 + 1;
+  expect(
+    projectReleaseRejections(q, pages.read(cached, "owner", "scope", "r")),
+  ).toBeNull();
+});

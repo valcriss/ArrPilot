@@ -3415,6 +3415,7 @@ async function verifyWebConsentAndCatalogue(
         "read_local_sonarr_calendar",
         "preview_local_arr_destination",
         "search_local_arr_release_page",
+        "get_release_rejections",
       ],
     );
     const call = (source) =>
@@ -3442,6 +3443,40 @@ async function verifyWebConsentAndCatalogue(
       JSON.stringify(movieReleases),
       /private.invalid|secret\/private/,
     );
+    const beforeDiagnosis = r.countReads().received;
+    const diagnosisInput = {
+      source: radarr,
+      target: movieInput.target,
+      sessionId: movieReleases.sessionId,
+    };
+    const diagnosis = await sdk.callTool({
+      name: "get_release_rejections",
+      arguments: diagnosisInput,
+    });
+    assert.notEqual(diagnosis.isError, true);
+    assert.deepEqual(diagnosis.structuredContent.summary.known, [
+      { reason: "Release is blocklisted", candidates: 1 },
+    ]);
+    assert.equal(diagnosis.structuredContent.feedHealth, "unverified");
+    assert.equal(
+      (
+        await sdk.callTool({
+          name: "get_release_rejections",
+          arguments: { source: radarr, target: movieInput.target },
+        })
+      ).isError,
+      true,
+    );
+    assert.equal(
+      (
+        await sdk.callTool({
+          name: "get_release_rejections",
+          arguments: { ...diagnosisInput, source: sonarr },
+        })
+      ).isError,
+      true,
+    );
+    assert.equal(r.countReads().received, beforeDiagnosis);
     const beforeCompare = r.countReads().received;
     const comparison = (
       await sdk.callTool({
