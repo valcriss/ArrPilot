@@ -5774,6 +5774,53 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
             },
           });
         }
+        if (input.action === "library-growth") {
+          expect(input.draftId).toBe(id);
+          const throughDayMs = Date.parse("2026-12-28T00:00:00Z");
+          const fromDayMs = Date.parse(
+            input.months === 1
+              ? "2026-11-28T00:00:00Z"
+              : "2026-09-28T00:00:00Z",
+          );
+          const expectedDays = (throughDayMs - fromDayMs) / 86400000 + 1;
+          const all = Array.from({ length: 21 }, (_, i) => ({
+            dayStartMs: throughDayMs - i * 86400000,
+            capturedAtMs: throughDayMs - i * 86400000 + 1000,
+            kind: "sonarr",
+            titles: 4,
+            monitored: 3,
+            reported: 2,
+            noFile: 1,
+            unknownFile: 1,
+            metricKnown: 3,
+            metricUnknown: 1,
+            declaredTotal: "123",
+            metric: "declared-episode-files",
+          }));
+          return route.fulfill({
+            json: {
+              state: "library-growth",
+              result: {
+                source:
+                  input.months === 1
+                    ? "arr-00000000-0000-0000-0000-000000000099"
+                    : id,
+                scope: "current-activation-source-copies",
+                observedAtMs: throughDayMs + 2000,
+                months: input.months,
+                fromDayMs,
+                throughDayMs,
+                expectedDays,
+                recordedDays: 21,
+                missingDays: expectedDays - 21,
+                page: input.page,
+                total: 21,
+                nextPage: input.page === 1 ? 2 : null,
+                rows: all.slice((input.page - 1) * 20, input.page * 20),
+              },
+            },
+          });
+        }
         if (input.action === "download-observations") {
           expect(input.draftId).toBe(id);
           const observedAtMs = 1800000000000,
@@ -6884,6 +6931,43 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
         /Stagnation possible \(observations rapprochées\) : 1\/3.*Seuil : 120 min/u,
       ),
     ).toBeVisible();
+    const growth = page.getByRole("region", {
+      name: "Historique de la bibliothèque",
+    });
+    await growth
+      .getByRole("button", { name: "Consulter l’historique de bibliothèque" })
+      .click();
+    await expect(growth.getByRole("status")).toContainText(
+      "Jours observés : 21/92 · Non observés : 71",
+    );
+    await expect(growth.getByRole("listitem")).toHaveCount(20);
+    await expect(growth.getByRole("listitem").first()).toContainText(
+      "Fichiers épisodes déclarés connus : 123",
+    );
+    await growth.getByRole("button", { name: "Jours précédents" }).click();
+    await expect(growth.getByRole("listitem")).toHaveCount(1);
+    const exportEvent = page.waitForEvent("download");
+    await growth.getByRole("button", { name: "Exporter la page JSON" }).click();
+    const growthDownload = await exportEvent;
+    const growthPath = await growthDownload.path();
+    if (!growthPath) throw Error("Missing export");
+    const exportedGrowth = JSON.parse(await readFile(growthPath, "utf8"));
+    expect(exportedGrowth).toMatchObject({
+      source: id,
+      page: 2,
+      months: 3,
+      recordedDays: 21,
+    });
+    expect(exportedGrowth.rows).toHaveLength(1);
+    await growth.getByLabel("Période de croissance").selectOption("1");
+    await expect(growth.getByRole("listitem")).toHaveCount(0);
+    await growth
+      .getByRole("button", { name: "Consulter l’historique de bibliothèque" })
+      .click();
+    await expect(growth.getByRole("status")).toHaveText(
+      "Historique de bibliothèque indisponible.",
+    );
+    await expect(growth.getByRole("listitem")).toHaveCount(0);
     await page.getByRole("button", { name: "Consulter le diagnostic" }).click();
     await expect(
       page.getByText(/Preuves partielles.*aucune preuve disque ou causalité/u),
@@ -7301,6 +7385,10 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "system-mcp-statistics",
       "download-observations",
       "download-observations",
+      "library-growth",
+      "library-growth",
+      "library-growth",
+      "library-growth",
       "source-diagnostics",
       "source-incidents",
       "acknowledge-incident",

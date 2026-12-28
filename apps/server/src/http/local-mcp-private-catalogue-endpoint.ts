@@ -1,3 +1,8 @@
+import {
+  privateLibraryGrowthInput,
+  privateLibraryGrowthOutput,
+  matchesLibraryGrowth,
+} from "../application/private-library-growth.js";
 import { matchesPrivateCatalogueStatistics } from "../application/private-library-statistics.js";
 import {
   privateDiagnosticReportInput,
@@ -500,6 +505,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   ) => Promise<z.infer<typeof privateMcpStatisticsOutput> | null>;
   recordToolObservation?: McpToolRecorder;
   readDownloadObservations?: PrivateCatalogue["readDownloadObservations"];
+  readLibraryGrowth?: PrivateCatalogue["readLibraryGrowth"];
   readSourceDiagnostics?: PrivateCatalogue["readSourceDiagnostics"];
   readSourceDiagnosticsGroup?: PrivateCatalogue["readSourceDiagnosticsGroup"];
   readDiagnosticReport?: PrivateCatalogue["readDiagnosticReport"];
@@ -1382,6 +1388,49 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               !out.success ||
               signal.aborted ||
               !matchesDownloadObservations(out.data, input)
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
+        );
+      const libraryGrowth = options.readLibraryGrowth;
+      if (libraryGrowth)
+        server.registerTool(
+          "get_library_growth",
+          {
+            description:
+              "Read observed daily library aggregates for one currently authorized Arr source and activation, 1/3/12/24 calendar months, 20 observed days per page. Missing days (including before installation) are unobserved, never zero or backfilled. Counts are native-declared title/file states; decimal metric is known declared Radarr bytes or Sonarr episode files. No physical/deduplicated storage, no native call or write.",
+            inputSchema: privateLibraryGrowthInput,
+            outputSchema: privateLibraryGrowthOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: unknown = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await libraryGrowth(authInfo, input, signal);
+            } catch {
+              /* redact */
+            }
+            const out = privateLibraryGrowthOutput.safeParse(result);
+            if (
+              !out.success ||
+              signal.aborted ||
+              !matchesLibraryGrowth(out.data, input)
             )
               return {
                 isError: true,

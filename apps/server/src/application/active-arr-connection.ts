@@ -1,3 +1,4 @@
+import { createPrivateLibraryGrowth } from "./private-library-growth.js";
 import {
   createPrivateDiagnosticReport,
   privateDiagnosticReportInput,
@@ -447,6 +448,12 @@ export const activeArrInput = z.discriminatedUnion("action", [
     days: z.union([z.literal(1), z.literal(7)]).default(1),
   }),
   z.strictObject({
+    action: z.literal("library-growth"),
+    draftId,
+    months: z.literal([1, 3, 12, 24]).default(3),
+    page: z.int().min(1).max(37).default(1),
+  }),
+  z.strictObject({
     action: z.literal("health-history"),
     draftId,
     days: z
@@ -816,6 +823,7 @@ export function createActiveArrConnections(
     ? createPrivateSystemHealth(store, options.systemHealthRuntime)
     : undefined;
   const downloadObservations = createPrivateDownloadObservations(store);
+  const libraryGrowth = createPrivateLibraryGrowth(store);
   const sourceDiagnostics = createPrivateSourceDiagnostics(store);
   const diagnosticReport = createPrivateDiagnosticReport(store);
   const sourceDiagnosticsGroup = createPrivateSourceDiagnosticsGroup(store);
@@ -1522,6 +1530,16 @@ export function createActiveArrConnections(
       );
       return value
         ? { state: "download-observations" as const, result: value }
+        : { state: "denied" as const };
+    }
+    if (input.action === "library-growth") {
+      const value = await libraryGrowth(
+        actor,
+        { source: input.draftId, months: input.months, page: input.page },
+        permission,
+      );
+      return value
+        ? { state: "library-growth" as const, result: value }
         : { state: "denied" as const };
     }
     if (input.action === "health-history") {

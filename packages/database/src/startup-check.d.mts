@@ -956,6 +956,21 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         days: import("./arr-health-types.js").HealthHistoryDays,
         trendPage?: number,
       ) => Promise<import("./arr-health-types.js").HealthHistory | null>;
+      readonly libraryDailyObservationDue: (
+        binding: import("./arr-health-types.js").HealthCollectorBinding,
+      ) => Promise<boolean>;
+      readonly recordLibraryDailyObservation: (
+        binding: import("./arr-health-types.js").HealthCollectorBinding,
+        sample: import("./arr-library-daily-types.js").LibraryDailySample,
+      ) => Promise<import("./arr-health-types.js").HealthRecordResult>;
+      readonly readLibraryDailyGrowth: (
+        actor: string,
+        source: string,
+        months: import("./arr-library-daily-types.js").LibraryGrowthMonths,
+        page: number,
+      ) => Promise<
+        import("./arr-library-daily-types.js").LibraryDailyGrowth | null
+      >;
       readonly recordDownloadObservation: (
         binding: import("./arr-health-types.js").HealthCollectorBinding,
         sample: import("./arr-download-types.js").DownloadObservationSample,

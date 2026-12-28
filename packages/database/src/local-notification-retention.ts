@@ -1,4 +1,8 @@
 import {
+  expiredLibraryDailyObservations,
+  pruneLibraryDailyObservations,
+} from "./arr-library-daily-retention.js";
+import {
   expiredTransferConditionEpisodes,
   pruneTransferConditionEpisodes,
 } from "./arr-transfer-condition-episodes.js";
@@ -47,6 +51,7 @@ export function maintainNotificationRetentionUnderLease(file: string) {
     file,
     (db) =>
       hasExpiredScheduledDiagnostics(db, now) ||
+      expiredLibraryDailyObservations(db, now) ||
       expiredTransferConditionEpisodes(db, now) ||
       predicates.some(([table, predicate]) =>
         db
@@ -63,6 +68,7 @@ export function maintainNotificationRetentionUnderLease(file: string) {
   return write(file, (db) => {
     let removed =
       pruneScheduledDiagnostics(db, now) +
+      pruneLibraryDailyObservations(db, now) +
       pruneTransferConditionEpisodes(db, now);
     for (const [table, predicate] of predicates)
       removed += Number(

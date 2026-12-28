@@ -1425,6 +1425,43 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      libraryDailyObservationDue: (binding) =>
+        scope
+          .run(async () => {
+            const { libraryDailyObservationDueUnderLease } =
+              await import("./arr-library-daily-observation.js");
+            return libraryDailyObservationDueUnderLease(
+              lease.database,
+              binding,
+            );
+          })
+          .catch(() => false),
+      recordLibraryDailyObservation: (binding, sample) =>
+        scope
+          .run(async () => {
+            const { recordLibraryDailyObservationUnderLease } =
+              await import("./arr-library-daily-observation.js");
+            return recordLibraryDailyObservationUnderLease(
+              lease.database,
+              binding,
+              sample,
+            );
+          })
+          .catch(() => "denied"),
+      readLibraryDailyGrowth: (actor, source, months, page) =>
+        scope
+          .run(async () => {
+            const { readLibraryDailyGrowthUnderLease } =
+              await import("./arr-library-daily-observation.js");
+            return readLibraryDailyGrowthUnderLease(
+              lease.database,
+              actor,
+              source,
+              months,
+              page,
+            );
+          })
+          .catch(() => null),
       recordDownloadObservation: (
         binding,
         sample,

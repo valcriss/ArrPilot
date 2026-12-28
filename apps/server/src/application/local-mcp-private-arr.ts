@@ -1,4 +1,8 @@
 import {
+  createPrivateLibraryGrowth,
+  privateLibraryGrowthInput,
+} from "./private-library-growth.js";
+import {
   privateCatalogueObservationAvailable,
   privateCatalogueObservationEpoch,
   readPrivateCatalogueObservation,
@@ -647,6 +651,7 @@ export function createLocalMcpApprovedCataloguePage(
     enableBoundedRadarrCatalogue?: boolean;
     healthHistory?: ReturnType<typeof createPrivateHealthHistory>;
     downloadObservations?: ReturnType<typeof createPrivateDownloadObservations>;
+    libraryGrowth?: ReturnType<typeof createPrivateLibraryGrowth>;
     sourceDiagnostics?: ReturnType<typeof createPrivateSourceDiagnostics>;
     diagnosticReport?: ReturnType<typeof createPrivateDiagnosticReport>;
     sourceDiagnosticsGroup?: ReturnType<
@@ -1478,6 +1483,29 @@ export function createLocalMcpApprovedCataloguePage(
   ) {
     const query = privateDownloadObservationsInput.safeParse(input),
       read = options.downloadObservations;
+    if (!query.success || !read) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          return await read(actor, query.data, permission);
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
+  async function readLibraryGrowth(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateLibraryGrowthInput.safeParse(input),
+      read = options.libraryGrowth;
     if (!query.success || !read) return null;
     return authorize(
       auth,
@@ -3043,6 +3071,7 @@ export function createLocalMcpApprovedCataloguePage(
     readSchedulerInventory,
     readHealthHistory,
     readDownloadObservations,
+    readLibraryGrowth,
     readSourceDiagnostics,
     readSourceDiagnosticsGroup,
     readDiagnosticReport,
@@ -3167,6 +3196,7 @@ export function createLocalMcpAdminConsentCatalogue(
     typeof createPrivateSourceDiagnosticsGroup
   >,
   diagnosticReport?: ReturnType<typeof createPrivateDiagnosticReport>,
+  libraryGrowth?: ReturnType<typeof createPrivateLibraryGrowth>,
 ) {
   const sources = new Set(draftIds);
   if (
@@ -3592,6 +3622,7 @@ export function createLocalMcpAdminConsentCatalogue(
     ...(schedulerInventory ? { schedulerInventory } : {}),
     ...(healthHistory ? { healthHistory } : {}),
     ...(downloadObservations ? { downloadObservations } : {}),
+    ...(libraryGrowth ? { libraryGrowth } : {}),
     ...(sourceDiagnostics ? { sourceDiagnostics } : {}),
     ...(sourceIncidents ? { sourceIncidents } : {}),
     ...(sourceDiagnosticsGroup ? { sourceDiagnosticsGroup } : {}),

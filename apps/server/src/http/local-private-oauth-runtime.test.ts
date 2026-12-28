@@ -198,7 +198,23 @@ test("real local OIDC authorizes separate preference consent and never widens th
     state: "not-reconciled" as const,
     reason: "not-terminal" as const,
   }));
+  const readLibraryGrowth = vi.fn(async () => ({
+    source,
+    scope: "current-activation-source-copies" as const,
+    observedAtMs: Date.parse("2026-12-28T12:00:00Z"),
+    months: 3 as const,
+    fromDayMs: Date.parse("2026-09-28T00:00:00Z"),
+    throughDayMs: Date.parse("2026-12-28T00:00:00Z"),
+    expectedDays: 92,
+    recordedDays: 0,
+    missingDays: 92,
+    page: 1,
+    total: 0,
+    nextPage: null,
+    rows: [],
+  }));
   const runtime = await startLocalPrivateOAuthRuntime({
+    readLibraryGrowth,
     executeTargetedSearch,
     executeTargetedBatch,
     reconcileCommandReceipt,
@@ -377,6 +393,14 @@ test("real local OIDC authorizes separate preference consent and never widens th
       const raw = await response.text();
       return raw;
     };
+    expect(await call(basic)).toContain("get_library_growth");
+    expect(
+      await call(basic, "tools/call", {
+        name: "get_library_growth",
+        arguments: { source, months: 3, page: 1 },
+      }),
+    ).toContain('"missingDays":92');
+    expect(readLibraryGrowth).toHaveBeenCalledOnce();
     expect(await call(basic)).not.toContain(
       "read_local_arr_personal_preference",
     );

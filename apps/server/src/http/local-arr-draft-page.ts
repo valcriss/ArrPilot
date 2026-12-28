@@ -8053,6 +8053,49 @@ async function renderActiveSources() {
       }catch{downloadSamples.replaceChildren();downloadNote.textContent=healthLabel("Historique des téléchargements indisponible.","Download observations unavailable.");}finally{downloadRead.disabled=downloadDays.disabled=false;}
     });
     downloadPanel.append(downloadTitle,downloadDays,downloadRead,downloadNote,downloadSamples);
+    const growthPanel=document.createElement("section"),growthTitle=document.createElement("h3"),growthMonths=document.createElement("select"),growthRead=document.createElement("button"),growthExport=document.createElement("button"),growthStatus=document.createElement("p"),growthRows=document.createElement("ol"),growthPrev=document.createElement("button"),growthNext=document.createElement("button");
+    growthTitle.textContent=healthLabel("Historique de la bibliothèque","Library growth history");
+    growthPanel.setAttribute("aria-label",growthTitle.textContent);
+    growthStatus.setAttribute("role","status");
+    growthMonths.setAttribute("aria-label",healthLabel("Période de croissance","Growth period"));
+    for(const n of [1,3,12,24])growthMonths.add(new Option(n+" "+healthLabel("mois","months"),String(n)));
+    growthMonths.value="3";
+    growthRead.type=growthExport.type=growthPrev.type=growthNext.type="button";
+    growthRead.textContent=healthLabel("Consulter l’historique de bibliothèque","Read library growth");
+    growthExport.textContent=healthLabel("Exporter la page JSON","Export page JSON");
+    growthPrev.textContent=healthLabel("Jours plus récents","More recent days");
+    growthNext.textContent=healthLabel("Jours précédents","Earlier days");
+    let growthPage=1,growthController;
+    growthPrev.hidden=growthNext.hidden=growthExport.hidden=true;
+    function resetGrowth(){growthController?.abort();growthController=undefined;growthPage=1;growthRows.replaceChildren();growthStatus.textContent="";growthPrev.hidden=growthNext.hidden=growthExport.hidden=true;growthRead.disabled=false;}
+    async function readGrowth(page,exportPage=false){
+      growthController?.abort();const controller=new AbortController();growthController=controller;const months=Number(growthMonths.value);
+      growthRows.replaceChildren();growthPrev.hidden=growthNext.hidden=growthExport.hidden=true;growthRead.disabled=true;
+      growthStatus.textContent=healthLabel("Lecture en cours…","Reading…");
+      const current=()=>growthController===controller&&!controller.signal.aborted&&growthPanel.isConnected&&Number(growthMonths.value)===months;
+      try{
+        const response=await fetch("${activeArrConnectionsPath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({action:"library-growth",draftId:item.id,months,page})});
+        if(!response.ok)throw Error("unavailable");const data=await response.json(),r=data.result;
+        if(!current())return;
+        const day=86400000,valid=n=>Number.isSafeInteger(n)&&n>=0,validTime=n=>valid(n)&&n>0&&n<=8640000000000000;
+        if(data.state!=="library-growth"||!r||r.source!==item.id||r.scope!=="current-activation-source-copies"||r.months!==months||r.page!==page||![r.observedAtMs,r.fromDayMs,r.throughDayMs].every(validTime)||r.fromDayMs%day!==0||r.throughDayMs!==Math.floor(r.observedAtMs/day)*day||r.throughDayMs<r.fromDayMs||![r.expectedDays,r.recordedDays,r.missingDays,r.total].every(n=>valid(n)&&n<=732)||r.expectedDays!==(r.throughDayMs-r.fromDayMs)/day+1||r.recordedDays+r.missingDays!==r.expectedDays||r.total!==r.recordedDays||!Array.isArray(r.rows)||r.rows.length!==Math.max(0,Math.min(20,r.total-(page-1)*20))||r.nextPage!==(page*20<r.total?page+1:null))throw Error("coverage");
+        const start=new Date(r.throughDayMs),date=start.getUTCDate();start.setUTCDate(1);start.setUTCMonth(start.getUTCMonth()-months);const end=new Date(start.getTime());end.setUTCMonth(end.getUTCMonth()+1,0);start.setUTCDate(Math.min(date,end.getUTCDate()));if(start.getTime()!==r.fromDayMs)throw Error("period");
+        // Project only verified public aggregate fields, never opaque response metadata.
+        const cleanRows=[];
+        for(const [i,v] of r.rows.entries()){
+          if(!validTime(v.dayStartMs)||!validTime(v.capturedAtMs)||v.dayStartMs%day!==0||v.dayStartMs<r.fromDayMs||v.dayStartMs>r.throughDayMs||v.capturedAtMs<v.dayStartMs||v.capturedAtMs>=v.dayStartMs+day||v.capturedAtMs>r.observedAtMs||(i>0&&r.rows[i-1].dayStartMs<=v.dayStartMs)||v.kind!==item.kind||!["radarr","sonarr"].includes(v.kind)||![v.titles,v.monitored,v.reported,v.noFile,v.unknownFile,v.metricKnown,v.metricUnknown].every(n=>valid(n)&&n<=10000)||v.monitored>v.titles||v.reported+v.noFile+v.unknownFile!==v.titles||(v.declaredTotal!==null&&(typeof v.declaredTotal!=="string"||!/^(0|[1-9][0-9]{0,20})$/.test(v.declaredTotal)))||(v.metricKnown===0?v.declaredTotal!==(v.metricUnknown>0?null:"0"):v.declaredTotal===null))throw Error("row");
+          if(v.kind==="radarr"?(v.metric!=="declared-file-bytes"||v.unknownFile!==0||v.metricKnown+v.metricUnknown!==v.reported||(v.metricKnown>0&&v.declaredTotal==="0")):(v.metric!=="declared-episode-files"||v.metricKnown!==v.reported+v.noFile||v.metricUnknown!==v.unknownFile||(v.reported>0&&v.declaredTotal==="0")))throw Error("metric");
+          cleanRows.push({dayStartMs:v.dayStartMs,capturedAtMs:v.capturedAtMs,kind:v.kind,titles:v.titles,monitored:v.monitored,reported:v.reported,noFile:v.noFile,unknownFile:v.unknownFile,metricKnown:v.metricKnown,metricUnknown:v.metricUnknown,declaredTotal:v.declaredTotal,metric:v.metric});
+        }
+        growthStatus.textContent=healthLabel("Jours observés : ","Observed days: ")+r.recordedDays+"/"+r.expectedDays+" · "+healthLabel("Non observés : ","Unobserved: ")+r.missingDays+" · "+healthLabel("Page ","Page ")+page+". "+healthLabel("Données déclarées par cette instance uniquement. Aucun total de disque physique ni reconstitution des jours manquants.","Native declarations for this instance only. No physical disk total or reconstruction of missing days.");
+        for(const v of cleanRows){const li=document.createElement("li"),value=v.declaredTotal===null?healthLabel("Inconnu","Unknown"):v.declaredTotal;li.textContent=new Date(v.dayStartMs).toISOString().slice(0,10)+" UTC · "+healthLabel("Titres : ","Titles: ")+v.titles+" · "+healthLabel("Surveillés : ","Monitored: ")+v.monitored+" · "+healthLabel("Fichier déclaré : ","File reported: ")+v.reported+" · "+healthLabel("Sans fichier : ","No file: ")+v.noFile+" · "+healthLabel("État inconnu : ","Unknown state: ")+v.unknownFile+" · "+(v.kind==="radarr"?healthLabel("Octets déclarés connus : ","Known declared bytes: "):healthLabel("Fichiers épisodes déclarés connus : ","Known declared episode files: "))+value+" · "+healthLabel("Couverture de la mesure : ","Metric coverage: ")+v.metricKnown+" / "+(v.metricKnown+v.metricUnknown)+" · "+healthLabel("Inconnus : ","Unknown: ")+v.metricUnknown;growthRows.append(li);}
+        growthPage=page;growthPrev.hidden=page<=1;growthNext.hidden=r.nextPage===null;growthExport.hidden=false;
+        if(exportPage&&current()){const exported={source:r.source,scope:r.scope,observedAtMs:r.observedAtMs,months:r.months,fromDayMs:r.fromDayMs,throughDayMs:r.throughDayMs,expectedDays:r.expectedDays,recordedDays:r.recordedDays,missingDays:r.missingDays,page:r.page,total:r.total,nextPage:r.nextPage,rows:cleanRows};const url=URL.createObjectURL(new Blob([JSON.stringify(exported,null,2)],{type:"application/json"})),a=document.createElement("a");a.href=url;a.download="arrpilot-library-growth-"+item.kind+"-"+page+".json";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+      }catch{if(current()){growthRows.replaceChildren();growthStatus.textContent=healthLabel("Historique de bibliothèque indisponible.","Library growth unavailable.");}}finally{if(current())growthRead.disabled=false;}
+    }
+    growthMonths.addEventListener("change",resetGrowth);growthRead.addEventListener("click",()=>void readGrowth(1));growthPrev.addEventListener("click",()=>void readGrowth(growthPage-1));growthNext.addEventListener("click",()=>void readGrowth(growthPage+1));growthExport.addEventListener("click",()=>void readGrowth(growthPage,true));
+    growthPanel.append(growthTitle,growthMonths,growthRead,growthStatus,growthRows,growthPrev,growthNext,growthExport);
+
     const diagnosticsPanel=document.createElement("section"),diagnosticsTitle=document.createElement("h3"),diagnosticsRead=document.createElement("button"),diagnosticsStatus=document.createElement("p"),diagnosticsRows=document.createElement("ul");
     diagnosticsTitle.textContent=healthLabel("Diagnostic rapide de l’instance","Quick instance diagnosis");
     diagnosticsRead.type="button";diagnosticsRead.textContent=healthLabel("Consulter le diagnostic","Read diagnosis");
@@ -8379,7 +8422,7 @@ async function renderActiveSources() {
       }catch{accessNote.textContent="Changement non confirmé. Recharge la page.";}finally{accessPrepare.disabled=false;}
     });
     accessPanel.append(accessPrepare,accessConfirm,accessCancel,accessNote);
-    row.append(label,button,disable,output,accessPanel,healthPanel,downloadPanel,diagnosticsPanel,reportPanel,incidentPanel,operationLabel,daysLabel,journal,journalStatus,journalStats,journalRows,journalNext);
+    row.append(label,button,disable,output,accessPanel,healthPanel,downloadPanel,growthPanel,diagnosticsPanel,reportPanel,incidentPanel,operationLabel,daysLabel,journal,journalStatus,journalStats,journalRows,journalNext);
     if(item.kind==="radarr"||item.kind==="sonarr")attachMediaAdditionAccess(row,item);
     if(item.kind==="sonarr"||item.kind==="radarr")attachMediaAdditionAccess(row,item,true);
     if(item.kind==="sonarr"){attachSeriesPolicyAccess(row,item);attachSeasonPolicyAccess(row,item);}
