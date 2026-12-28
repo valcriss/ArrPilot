@@ -520,3 +520,281 @@ test("real local OIDC authorizes separate preference consent and never widens th
     await runtime.close();
   }
 });
+
+test.each([
+  "inspectMovieMonitoring",
+  "prepareMovieMonitoring",
+  "executeMovieMonitoring",
+  "readMovieMonitoringReceipt",
+  "reconcileMovieMonitoringReceipt",
+] as const)(
+  "partial movie monitoring capability %s fails before issuer startup",
+  async (key) => {
+    const config = options();
+    const createProvider = vi.fn(config.createProvider);
+    try {
+      await expect(
+        startLocalPrivateOAuthRuntime({
+          ...config,
+          createProvider,
+          [key]: vi.fn(async () => null),
+        }),
+      ).rejects.toThrow(
+        "Movie monitoring requires a complete independent capability",
+      );
+      expect(createProvider).not.toHaveBeenCalled();
+    } finally {
+      config.approvals.close();
+    }
+  },
+);
+
+test("complete movie monitoring is not exposed on the proxied read-only resource", async () => {
+  const config = options();
+  const createProvider = vi.fn(config.createProvider);
+  const start = vi.fn(async () => ({ close: async () => {} }));
+  const callback = vi.fn(async () => null);
+  try {
+    await expect(
+      startLocalPrivateOAuthRuntime(
+        {
+          ...config,
+          createProvider,
+          inspectMovieMonitoring: callback,
+          prepareMovieMonitoring: callback,
+          executeMovieMonitoring: callback,
+          readMovieMonitoringReceipt: callback,
+          reconcileMovieMonitoringReceipt: callback,
+        },
+        { origin: "https://127.0.0.1:48901", start },
+      ),
+    ).rejects.toThrow("scope is local only");
+    expect(start).not.toHaveBeenCalled();
+    expect(createProvider).not.toHaveBeenCalled();
+    expect(callback).not.toHaveBeenCalled();
+  } finally {
+    config.approvals.close();
+  }
+});
+
+test("history and undo cannot be mounted without the complete exact movie scope and both callbacks", async () => {
+  for (const configPart of [
+    { readMovieMonitoringHistory: vi.fn(async () => null) },
+    { prepareMovieMonitoringUndo: vi.fn(async () => null) },
+    {
+      readMovieMonitoringHistory: vi.fn(async () => null),
+      prepareMovieMonitoringUndo: vi.fn(async () => null),
+    },
+  ]) {
+    const config = options(),
+      createProvider = vi.fn(config.createProvider);
+    try {
+      await expect(
+        startLocalPrivateOAuthRuntime({
+          ...config,
+          ...configPart,
+          createProvider,
+        }),
+      ).rejects.toThrow(
+        "Movie history and undo require the complete independent monitoring capability",
+      );
+      expect(createProvider).not.toHaveBeenCalled();
+    } finally {
+      config.approvals.close();
+    }
+  }
+});
+
+test("movie monitoring group capabilities are all required and cannot be mounted on a proxy", async () => {
+  for (const key of [
+    "prepareMovieMonitoringBatch",
+    "executeMovieMonitoringBatch",
+    "readMovieMonitoringBatchReceipts",
+    "cancelMovieMonitoringBatch",
+  ] as const) {
+    const config = options(),
+      createProvider = vi.fn(config.createProvider);
+    try {
+      await expect(
+        startLocalPrivateOAuthRuntime({
+          ...config,
+          createProvider,
+          [key]: vi.fn(async () => null),
+        }),
+      ).rejects.toThrow(
+        "Movie monitoring batch requires complete standalone monitoring capability",
+      );
+      expect(createProvider).not.toHaveBeenCalled();
+    } finally {
+      config.approvals.close();
+    }
+  }
+  const config = options(),
+    createProvider = vi.fn(config.createProvider),
+    callback = vi.fn(async () => null);
+  const start = vi.fn(async () => ({ close: async () => {} }));
+  try {
+    await expect(
+      startLocalPrivateOAuthRuntime(
+        {
+          ...config,
+          createProvider,
+          prepareMovieMonitoringBatch: callback,
+          executeMovieMonitoringBatch: callback,
+          readMovieMonitoringBatchReceipts: callback,
+          cancelMovieMonitoringBatch: callback,
+        },
+        { origin: "https://127.0.0.1:48901", start },
+      ),
+    ).rejects.toThrow("scope is local only");
+    expect(start).not.toHaveBeenCalled();
+  } finally {
+    config.approvals.close();
+  }
+});
+
+test("episode monitoring group capabilities are all required and cannot be mounted on a proxy", async () => {
+  for (const key of [
+    "prepareEpisodeMonitoringBatch",
+    "executeEpisodeMonitoringBatch",
+    "readEpisodeMonitoringBatchReceipts",
+    "cancelEpisodeMonitoringBatch",
+  ] as const) {
+    const config = options(),
+      createProvider = vi.fn(config.createProvider);
+    try {
+      await expect(
+        startLocalPrivateOAuthRuntime({
+          ...config,
+          createProvider,
+          [key]: vi.fn(async () => null),
+        }),
+      ).rejects.toThrow(
+        "Episode monitoring batch requires complete standalone monitoring capability",
+      );
+      expect(createProvider).not.toHaveBeenCalled();
+    } finally {
+      config.approvals.close();
+    }
+  }
+  const config = options(),
+    createProvider = vi.fn(config.createProvider),
+    callback = vi.fn(async () => null);
+  const start = vi.fn(async () => ({ close: async () => {} }));
+  try {
+    await expect(
+      startLocalPrivateOAuthRuntime(
+        {
+          ...config,
+          createProvider,
+          prepareEpisodeMonitoringBatch: callback,
+          executeEpisodeMonitoringBatch: callback,
+          readEpisodeMonitoringBatchReceipts: callback,
+          cancelEpisodeMonitoringBatch: callback,
+        },
+        { origin: "https://127.0.0.1:48901", start },
+      ),
+    ).rejects.toThrow("scope is local only");
+    expect(start).not.toHaveBeenCalled();
+  } finally {
+    config.approvals.close();
+  }
+});
+
+test("series policy capability must be complete and cannot be mounted on a proxy", async () => {
+  const keys = [
+    "inspectSeriesMonitoringPolicy",
+    "prepareSeriesMonitoringPolicy",
+    "executeSeriesMonitoringPolicy",
+    "readSeriesMonitoringPolicyReceipt",
+    "reconcileSeriesMonitoringPolicyReceipt",
+    "readSeriesMonitoringPolicyHistory",
+    "prepareSeriesMonitoringPolicyUndo",
+    "executeSeriesMonitoringPolicyUndo",
+  ] as const;
+  for (const key of keys) {
+    const config = options(),
+      createProvider = vi.fn(config.createProvider);
+    try {
+      await expect(
+        startLocalPrivateOAuthRuntime({
+          ...config,
+          createProvider,
+          [key]: vi.fn(async () => null),
+        }),
+      ).rejects.toThrow(
+        "Series policy requires a complete independent capability",
+      );
+      expect(createProvider).not.toHaveBeenCalled();
+    } finally {
+      config.approvals.close();
+    }
+  }
+  const config = options(),
+    createProvider = vi.fn(config.createProvider),
+    start = vi.fn(async () => ({ close: async () => {} }));
+  try {
+    await expect(
+      startLocalPrivateOAuthRuntime(
+        {
+          ...config,
+          createProvider,
+          ...Object.fromEntries(keys.map((k) => [k, vi.fn(async () => null)])),
+        },
+        { origin: "https://127.0.0.1:48901", start },
+      ),
+    ).rejects.toThrow("scope is local only");
+    expect(start).not.toHaveBeenCalled();
+  } finally {
+    config.approvals.close();
+  }
+});
+
+test("season policy capability must be complete and cannot be mounted on a proxy", async () => {
+  const keys = [
+    "inspectSeasonMonitoringPolicy",
+    "prepareSeasonMonitoringPolicy",
+    "executeSeasonMonitoringPolicy",
+    "readSeasonMonitoringPolicyReceipt",
+    "reconcileSeasonMonitoringPolicyReceipt",
+    "readSeasonMonitoringPolicyHistory",
+    "prepareSeasonMonitoringPolicyUndo",
+    "executeSeasonMonitoringPolicyUndo",
+  ] as const;
+  for (const key of keys) {
+    const config = options(),
+      createProvider = vi.fn(config.createProvider);
+    try {
+      await expect(
+        startLocalPrivateOAuthRuntime({
+          ...config,
+          createProvider,
+          [key]: vi.fn(async () => null),
+        }),
+      ).rejects.toThrow(
+        "Season policy requires a complete independent capability",
+      );
+      expect(createProvider).not.toHaveBeenCalled();
+    } finally {
+      config.approvals.close();
+    }
+  }
+  const config = options(),
+    createProvider = vi.fn(config.createProvider),
+    start = vi.fn(async () => ({ close: async () => {} }));
+  try {
+    await expect(
+      startLocalPrivateOAuthRuntime(
+        {
+          ...config,
+          createProvider,
+          ...Object.fromEntries(keys.map((k) => [k, vi.fn(async () => null)])),
+        },
+        { origin: "https://127.0.0.1:48901", start },
+      ),
+    ).rejects.toThrow("scope is local only");
+    expect(start).not.toHaveBeenCalled();
+  } finally {
+    config.approvals.close();
+  }
+});

@@ -543,3 +543,194 @@ test("episode key capability is distinct from series addition and bound to live 
     undefined,
   );
 });
+
+function finishObserved(f, p) {
+  const claimId = begin(f, p);
+  assert.equal(
+    f.call("settle", { plan: p, claimId, outcome: "reported" }).state,
+    "recorded",
+  );
+  assert.equal(observe(f, p).receipt.state, "change-observed");
+}
+function inverse(g, p, n = 2) {
+  const next = plan(g, n, p.intent.tvdbId);
+  return {
+    ...next,
+    intent: {
+      ...next.intent,
+      operation: "remove-only",
+      targets: p.intent.targets.filter((t) => p.changedIds.includes(t.id)),
+    },
+    changedIds: [...p.changedIds],
+    expectedObservationDigest: "c".repeat(64),
+    undo: {
+      originalOperationId: p.intent.operationId,
+      currentObservationDigest: p.expectedObservationDigest,
+    },
+  };
+}
+test("owner history is source-bound, paginated, redacted, and preserves every observed and reversal event", async (t) => {
+  const f = await fixture(t),
+    g = f.grant(),
+    otherGrant = f.grant(other, otherToken);
+  const original = plan(g),
+    undo = inverse(g, original);
+  finishObserved(f, original);
+  const q = { source, operationId: original.intent.operationId };
+  assert.equal(f.call("undo-check", q).state, "undo-ready");
+  assert.equal(f.call("undo-check", q, other, otherToken).state, "denied");
+  assert.equal(
+    f.call("reserve", {
+      ...undo,
+      undo: { ...undo.undo, currentObservationDigest: "f".repeat(64) },
+    }).state,
+    "denied",
+  );
+  assert.equal(
+    f.call("reserve", {
+      ...undo,
+      intent: { ...undo.intent, targets: original.intent.targets },
+      changedIds: original.intent.targets.map((t) => t.id),
+    }).state,
+    "denied",
+  );
+  finishObserved(f, undo);
+  assert.equal(f.call("undo-check", q).state, "denied");
+  assert.equal(f.call("reserve", undo).state, "replayed");
+  const ordinary = { ...undo };
+  delete ordinary.undo;
+  assert.equal(f.call("reserve", ordinary).state, "denied");
+  const p = plan(otherGrant, 5, 500);
+  assert.equal(f.call("reserve", p, other, otherToken).state, "reserved");
+  const first = f.call("history", { source, limit: 1, before: null });
+  assert.equal(first.state, "history");
+  assert.equal(first.entries.length, 1);
+  assert.equal(first.entries[0].actor, owner);
+  assert.equal(first.entries[0].undoOf, original.intent.operationId);
+  assert.deepEqual(
+    first.entries[0].events.map((e) => e.reason),
+    [
+      "confirmed",
+      "claimed",
+      "dispatch-admitted",
+      "native-reported",
+      "change-observed",
+    ],
+  );
+  assert.ok(first.next);
+  const more = f.call("history", { source, limit: 1, before: first.next });
+  assert.equal(
+    more.entries[0].receipt.operationId,
+    original.intent.operationId,
+  );
+  assert.equal(more.entries[0].undoOf, null);
+  assert.equal(more.next, null);
+  assert.doesNotMatch(
+    JSON.stringify(first),
+    /activationId|writeEpoch|revision|Digest|private-name/u,
+  );
+  assert.equal(
+    f.call("history", { source, limit: 51, before: null }).state,
+    "invalid",
+  );
+  assert.equal(
+    f.call("history", { source, limit: 1, before: null }, owner, otherToken)
+      .state,
+    "denied",
+  );
+  assert.equal(
+    f.call("revoke", {
+      source,
+      activationId: g.activationId,
+      revision: g.revision,
+      expectedEpoch: g.writeEpoch,
+    }).state,
+    "revoked",
+  );
+  assert.equal(
+    f.call("history", { source, limit: 5, before: null }).entries.length,
+    2,
+  );
+  assert.equal(
+    f.call("undo-check", { source, operationId: undo.intent.operationId })
+      .state,
+    "denied",
+  );
+  assert.throws(
+    () =>
+      f.sql((db) =>
+        db
+          .prepare(
+            "DELETE FROM arr_episode_monitoring_reversals WHERE undo_intent_id=?",
+          )
+          .run(undo.intent.operationId),
+      ),
+    /IMMUTABLE/u,
+  );
+});
+test("a later intent from a different owner blocks reversal even if it never dispatches", async (t) => {
+  const f = await fixture(t),
+    g = f.grant(),
+    otherGrant = f.grant(other, otherToken);
+  const p = plan(g);
+  finishObserved(f, p);
+  assert.equal(
+    f.call("undo-check", { source, operationId: p.intent.operationId }).state,
+    "undo-ready",
+  );
+  const later = {
+    ...plan(otherGrant, 3),
+    intent: { ...plan(otherGrant, 3).intent, operation: "remove-only" },
+  };
+  assert.equal(f.call("reserve", later, other, otherToken).state, "reserved");
+  const claim = f.call("claim", later, other, otherToken);
+  assert.equal(
+    f.call(
+      "settle",
+      { plan: later, claimId: claim.claimId, outcome: "refused" },
+      other,
+      otherToken,
+    ).receipt.state,
+    "refused",
+  );
+  assert.equal(
+    f.call("undo-check", { source, operationId: p.intent.operationId }).state,
+    "denied",
+  );
+  assert.equal(f.call("reserve", inverse(g, p)).state, "denied");
+});
+test("undo admission fails after the 30 day window, and does not reinterpret an old intent as a new confirmation", async (t) => {
+  const f = await fixture(t),
+    g = f.grant(),
+    p = plan(g);
+  finishObserved(f, p);
+  const u = inverse(g, p);
+  assert.equal(f.call("reserve", u).state, "reserved");
+  const claim = f.call("claim", u);
+  assert.equal(claim.state, "claimed");
+  // Move the application clock only. Keep the fixture session valid under
+  // the shifted date, preserving the original durable creation timestamp.
+  const real = Date.now,
+    future = real() + 31 * 86400000;
+  f.sql((db) =>
+    db
+      .prepare(
+        "UPDATE web_sessions SET created_at_ms=?,last_activity_at_ms=?,absolute_expires_at_ms=? WHERE user_id=?",
+      )
+      .run(future - 2000, future - 1000, future + 120000, owner),
+  );
+  Date.now = () => future;
+  try {
+    assert.equal(
+      f.call("admit", { plan: u, claimId: claim.claimId }).state,
+      "denied",
+    );
+    assert.equal(
+      f.call("settle", { plan: u, claimId: claim.claimId, outcome: "refused" })
+        .receipt.state,
+      "refused",
+    );
+  } finally {
+    Date.now = real;
+  }
+});

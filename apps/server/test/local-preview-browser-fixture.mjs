@@ -11,6 +11,9 @@ const seriesAdditionFixture =
   process.argv[2] === "private-series-addition-consent";
 const episodeMonitoringFixture =
   process.argv[2] === "private-episode-monitoring-consent";
+const seasonPolicyFixture = process.argv[2] === "private-season-policy-consent";
+const movieMonitoringFixture =
+  process.argv[2] === "private-movie-monitoring-consent";
 const writeFixture = process.argv[2] === "private-preference-write-consent";
 const preferenceFixture =
   process.argv[2] === "private-preference-consent" || writeFixture;
@@ -19,7 +22,9 @@ const consentFixture =
   preferenceFixture ||
   supervisionFixture ||
   seriesAdditionFixture ||
-  episodeMonitoringFixture;
+  episodeMonitoringFixture ||
+  seasonPolicyFixture ||
+  movieMonitoringFixture;
 const mode =
   consentFixture || process.argv[2] === "source-setup"
     ? "source-setup"
@@ -44,6 +49,20 @@ try {
         enableMediaSearch: seriesAdditionFixture,
         enableSeriesAdd: seriesAdditionFixture,
         enableSeriesMonitor: episodeMonitoringFixture,
+        enableSeasonPolicy: seasonPolicyFixture,
+        ...(seasonPolicyFixture
+          ? {
+              readSeasonMonitoringPolicyScope: async (accountId) =>
+                accountId === fixture.adminId ? new Set([sources[1]]) : null,
+            }
+          : {}),
+        enableMovieMonitor: movieMonitoringFixture,
+        ...(movieMonitoringFixture
+          ? {
+              readMovieMonitoringScope: async (accountId) =>
+                accountId === fixture.adminId ? new Set([sources[0]]) : null,
+            }
+          : {}),
         ...(episodeMonitoringFixture
           ? {
               readEpisodeMonitoringScope: async (accountId) =>
@@ -72,6 +91,8 @@ try {
     ...(supervisionFixture ? { supervisionRead: true } : {}),
     ...(seriesAdditionFixture ? { mediaSearch: true, seriesAdd: true } : {}),
     ...(episodeMonitoringFixture ? { seriesMonitor: true } : {}),
+    ...(seasonPolicyFixture ? { seasonPolicy: true } : {}),
+    ...(movieMonitoringFixture ? { movieMonitor: true } : {}),
   });
   process.exitCode = await runLocalPreviewServe(
     fixture.file,

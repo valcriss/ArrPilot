@@ -403,6 +403,17 @@ export default {
     "The MCP client can request a Radarr movie addition after explicit confirmation of each selection; monitored modes may cause future downloads. No deletion or implicit modification access.",
   privateMediaAddConsent:
     "I authorize explicitly confirmed movie additions through the selected sources.",
+  privateMovieMonitorNote:
+    "Explicit permission to change monitoring for identified Radarr movies, separate from movie addition. No explicit search or global changes. Radarr may acquire movies later.",
+  privateMovieMonitorConsent:
+    "I authorize monitoring changes for selected movies, with separate confirmation of each action.",
+  privateSeasonPolicyNote:
+    "This grant permits reviewed changes to one existing season flag without changing global monitoring, existing episode flags, searches, or files.",
+  privateSeasonPolicyConsent: "Allow explicit season flag changes only.",
+  privateSeriesPolicyNote:
+    "This grant permits reviewed changes to one series global monitoring flag or its future-season policy, not episode flags, searches, or file moves.",
+  privateSeriesPolicyConsent:
+    "Allow explicit series monitoring policy changes only.",
   privateSeriesMonitorNote:
     "Explicit exact Sonarr episode monitoring, separate from series addition. No explicit search or global monitoring changes. Sonarr may acquire episodes later.",
   privateSeriesMonitorConsent:

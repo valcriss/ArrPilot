@@ -1,0 +1,861 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import {
+  readActiveSeasonMonitoringPolicyMaterialUnderLease,
+  readActiveEpisodeMonitoringMaterialUnderLease,
+  listActiveArrSourcesUnderLease,
+} from "../dist/arr-active-connection.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { readFileSync, readdirSync } from "node:fs";
+import { Buffer } from "node:buffer";
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { test } from "node:test";
+import { URL, fileURLToPath } from "node:url";
+import { createSecretEnvelope } from "@arrpilot/security";
+import {
+  captureSeasonMonitoringPolicyRequest,
+  runSeasonMonitoringPolicyLedgerUnderLease,
+  quarantineSeasonMonitoringPolicyUnderLease,
+} from "../dist/arr-season-policy-ledger.mjs";
+import {
+  captureEpisodeMonitoringRequest,
+  runEpisodeMonitoringLedgerUnderLease,
+} from "../dist/arr-episode-monitoring-ledger.mjs";
+import { resetRestoredAccess } from "../src/local-recovery-impact.mjs";
+const source = "arr-11111111-2222-4333-8444-555555555555",
+  activationId = "11111111-2222-4333-8444-555555555555";
+const owner = "owner",
+  other = "other",
+  token = Buffer.alloc(32, 7),
+  otherToken = Buffer.alloc(32, 8);
+const id = (n) => "aaaaaaaa-bbbb-4ccc-8ddd-" + String(n).padStart(12, "0");
+async function fixture(t) {
+  const dir = await mkdtemp(
+      join(tmpdir(), "arrpilot-movie-monitoring-ledger-"),
+    ),
+    file = join(dir, "fixture.db");
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // Exercise the real migration SQL directly on an isolated SQLite file. The
+  // separate migrations suite exercises Prisma deployment and manifest checks.
+  const db = new DatabaseSync(file);
+  try {
+    db.exec("PRAGMA foreign_keys=ON");
+    const root = fileURLToPath(
+      new URL("../prisma/migrations/", import.meta.url),
+    );
+    for (const entry of readdirSync(root, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .sort((a, b) => a.name.localeCompare(b.name))) {
+      db.exec(readFileSync(join(root, entry.name, "migration.sql"), "utf8"));
+    }
+    assert.equal(
+      db.prepare("PRAGMA journal_mode=WAL").get().journal_mode,
+      "wal",
+    );
+    const now = Date.now();
+    const env = createSecretEnvelope(
+      "fixture",
+      new Map([["fixture", Buffer.alloc(32, 12)]]),
+    );
+    db.prepare(
+      "INSERT INTO arr_instances(id,kind,name,is_enabled) VALUES(?,'sonarr','Fixture',1)",
+    ).run(source);
+    db.prepare(
+      "INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)",
+    ).run(
+      source,
+      "https://fixture.invalid",
+      env.seal(Buffer.from("fictional-key"), {
+        purpose: "arr-api-key",
+        ownerId: "arrpilot-instance",
+        recordId: source,
+      }),
+      "127.0.0.1",
+      "4.0.20.3014",
+      now,
+      activationId,
+    );
+    for (const [a, d] of [
+      [owner, token],
+      [other, otherToken],
+    ]) {
+      db.prepare(
+        "INSERT INTO user_accounts(id,email_normalized,is_active,role_key,created_at) VALUES(?,?,1,'administrator',CURRENT_TIMESTAMP)",
+      ).run(a, a + "@example.invalid");
+      db.prepare("INSERT INTO totp_factors VALUES(?,?,?,1,2,0)").run(
+        a + "-factor",
+        a,
+        env.seal(Buffer.alloc(20, 12), {
+          purpose: "totp",
+          ownerId: a,
+          recordId: a + "-factor",
+        }),
+      );
+      db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
+        a + "-session",
+        a,
+        d,
+        now - 2000,
+        now - 1000,
+        now + 120000,
+      );
+      db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')").run(
+        a,
+        source,
+      );
+    }
+  } finally {
+    db.close();
+  }
+  function sql(fn) {
+    const db = new DatabaseSync(file);
+    try {
+      db.exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON");
+      return fn(db);
+    } finally {
+      db.close();
+    }
+  }
+  function call(action, value, a = owner, d = token) {
+    const req = captureSeasonMonitoringPolicyRequest(a, action, value, d);
+    if (!req) return { state: "invalid" };
+    try {
+      return runSeasonMonitoringPolicyLedgerUnderLease(file, req);
+    } finally {
+      req.token.fill(0);
+    }
+  }
+  function grant(a = owner, d = token) {
+    const access = call("access", { source }, a, d);
+    assert.equal(access.state, "access");
+    const args = {
+      source,
+      activationId: access.activationId,
+      revision: access.revision,
+      expectedEpoch: access.writeEpoch,
+    };
+    const approved = call("grant", args, a, d);
+    assert.equal(approved.state, "granted");
+    return { ...args, writeEpoch: approved.writeEpoch };
+  }
+  return { file, sql, call, grant };
+}
+function plan(g, n = 1, tvdbId = 420) {
+  return {
+    intent: {
+      operationId: id(n),
+      source,
+      activationId: g.activationId,
+      writeEpoch: g.writeEpoch,
+      revision: g.revision,
+      channel: "web",
+      seriesId: tvdbId + 100,
+      tvdbId,
+      change: { seasonNumber: 1, monitored: true, includeSpecials: false },
+      evidenceDigest: "a".repeat(64),
+    },
+    beforeEnabled: false,
+    expectedObservationDigest: "b".repeat(64),
+  };
+}
+function begin(f, p) {
+  assert.equal(f.call("reserve", p).state, "reserved");
+  const claim = f.call("claim", p);
+  assert.equal(claim.state, "claimed");
+  assert.equal(
+    f.call("admit", { plan: p, claimId: claim.claimId }).state,
+    "admitted",
+  );
+  return claim.claimId;
+}
+function observe(f, p, overrides = {}) {
+  return f.call("reconcile", {
+    source,
+    operationId: p.intent.operationId,
+    revision: p.intent.revision,
+    observationDigest: p.expectedObservationDigest,
+    observedAtMs: Date.now(),
+    ...overrides,
+  });
+}
+test("explicit independent grant, owner-bound immutable review, single admission and observed rather than claimed execution", async (t) => {
+  const f = await fixture(t);
+  const a = f.call("access", { source });
+  assert.equal(a.enabled, false);
+  const initial = plan({ ...a, writeEpoch: id(99) });
+  assert.equal(f.call("reserve", initial).state, "denied");
+  assert.equal(
+    f.call("grant", {
+      source,
+      activationId,
+      revision: "f".repeat(64),
+      expectedEpoch: null,
+    }).state,
+    "denied",
+  );
+  const g = f.grant(),
+    otherGrant = f.grant(other, otherToken),
+    p = plan(g);
+  assert.notEqual(g.writeEpoch, otherGrant.writeEpoch);
+  assert.equal(
+    f.sql(
+      (db) =>
+        db.prepare("SELECT count(*) n FROM arr_episode_monitoring_grants").get()
+          .n,
+    ),
+    0,
+  );
+  assert.equal(
+    f.call("reserve", { ...p, beforeEnabled: true }).state,
+    "invalid",
+  );
+  assert.equal(
+    f.call("reserve", { ...p, intent: { ...p.intent, seriesId: 0 } }).state,
+    "invalid",
+  );
+  const claim = begin(f, p);
+  assert.equal(
+    f.call("reserve", {
+      ...plan(g, 9, 999),
+      intent: {
+        ...plan(g, 9, 999).intent,
+        seriesId: p.intent.seriesId,
+      },
+    }).state,
+    "conflict",
+  );
+  assert.equal(f.call("admit", { plan: p, claimId: claim }).state, "denied");
+  assert.equal(f.call("claim", p).state, "denied");
+  assert.equal(f.call("reserve", p).state, "replayed");
+  assert.equal(
+    f.call("reserve", { ...p, expectedObservationDigest: "c".repeat(64) })
+      .state,
+    "denied",
+  );
+  assert.equal(
+    f.call("reserve", plan(otherGrant, 2), other, otherToken).state,
+    "conflict",
+  );
+  assert.equal(
+    f.call("read", { operationId: p.intent.operationId }, other, otherToken)
+      .state,
+    "denied",
+  );
+  const report = f.call("settle", {
+    plan: p,
+    claimId: claim,
+    outcome: "reported",
+  });
+  assert.equal(report.receipt.state, "reported");
+  assert.equal(report.receipt.beforeEnabled, false);
+  assert.equal(report.receipt.enabled, true);
+  assert.equal(report.receipt.tvdbId, 420);
+  assert.equal(report.receipt.seriesId, 520);
+  assert.equal(report.receipt.searchRequested, false);
+  assert.equal(report.receipt.download, "not-verified");
+  assert.equal(f.call("reserve", plan(g, 2)).state, "conflict");
+  assert.equal(
+    f.call("reconcile-check", { source, operationId: p.intent.operationId })
+      .state,
+    "observation-ready",
+  );
+  assert.equal(
+    observe(f, p, { observationDigest: "c".repeat(64) }).state,
+    "denied",
+  );
+  assert.equal(observe(f, p, { revision: "c".repeat(64) }).state, "denied");
+  assert.equal(
+    observe(f, p, { observedAtMs: Date.now() - 40000 }).state,
+    "denied",
+  );
+  assert.equal(observe(f, p).receipt.state, "change-observed");
+  assert.equal(f.call("reserve", p).state, "replayed");
+  assert.equal(f.call("reserve", plan(g, 2)).state, "reserved");
+  const events = f.sql((db) =>
+    db
+      .prepare(
+        "SELECT state,reason FROM arr_season_policy_events WHERE intent_id=? ORDER BY id",
+      )
+      .all(p.intent.operationId)
+      .map((r) => [r.state, r.reason]),
+  );
+  assert.deepEqual(events, [
+    ["reserved", "confirmed"],
+    ["dispatching", "claimed"],
+    ["dispatching", "dispatch-admitted"],
+    ["reported", "native-reported"],
+    ["change-observed", "change-observed"],
+  ]);
+  assert.throws(
+    () =>
+      f.sql((db) =>
+        db
+          .prepare(
+            "UPDATE arr_season_policy_intents SET evidence_digest=? WHERE id=?",
+          )
+          .run("c".repeat(64), p.intent.operationId),
+      ),
+    /IMMUTABLE_SEASON_POLICY_IDENTITY/,
+  );
+  assert.throws(
+    () => f.sql((db) => db.exec("DELETE FROM arr_season_policy_events")),
+    /IMMUTABLE_SEASON_POLICY_EVENT/,
+  );
+});
+test("revoked and restarted admitted writes remain unknown; pre-admission refusal allows fresh review; restoration removes the grant", async (t) => {
+  const f = await fixture(t),
+    g = f.grant(),
+    p = plan(g);
+  const claim = begin(f, p);
+  assert.equal(
+    f.call("settle", { plan: p, claimId: claim, outcome: "unknown" }).receipt
+      .state,
+    "outcome-unknown",
+  );
+  assert.equal(f.call("reserve", plan(g, 2)).state, "conflict");
+  assert.equal(
+    f.call("revoke", {
+      source,
+      activationId: g.activationId,
+      revision: g.revision,
+      expectedEpoch: g.writeEpoch,
+    }).state,
+    "revoked",
+  );
+  assert.equal(
+    f.call("reconcile-check", { source, operationId: p.intent.operationId })
+      .state,
+    "observation-ready",
+  );
+  assert.equal(observe(f, p).receipt.state, "change-observed");
+  const fresh = f.grant();
+  const reserved = plan(fresh, 2),
+    dispatched = plan(fresh, 3, 421),
+    reported = plan(fresh, 4, 422);
+  assert.equal(f.call("reserve", reserved).state, "reserved");
+  begin(f, dispatched);
+  const reportedClaim = begin(f, reported);
+  assert.equal(
+    f.call("settle", {
+      plan: reported,
+      claimId: reportedClaim,
+      outcome: "reported",
+    }).receipt.state,
+    "reported",
+  );
+  assert.equal(quarantineSeasonMonitoringPolicyUnderLease(f.file), 3);
+  assert.equal(
+    f.call("read", { operationId: reserved.intent.operationId }).receipt.state,
+    "refused",
+  );
+  assert.equal(
+    f.call("read", { operationId: dispatched.intent.operationId }).receipt
+      .state,
+    "outcome-unknown",
+  );
+  assert.equal(
+    f.call("read", { operationId: reported.intent.operationId }).receipt.state,
+    "outcome-unknown",
+  );
+  assert.equal(f.call("reserve", plan(fresh, 5)).state, "reserved");
+  const restorePlan = plan(fresh, 6, 423);
+  begin(f, restorePlan);
+  resetRestoredAccess(f.file);
+  assert.equal(
+    f.sql(
+      (db) =>
+        db.prepare("SELECT count(*) n FROM arr_season_policy_grants").get().n,
+    ),
+    0,
+  );
+  assert.equal(
+    f.sql(
+      (db) =>
+        db
+          .prepare("SELECT state FROM arr_season_policy_intents WHERE id=?")
+          .get(restorePlan.intent.operationId).state,
+    ),
+    "outcome-unknown",
+  );
+  assert.equal(
+    f.sql((db) => db.prepare("PRAGMA foreign_key_check").all().length),
+    0,
+  );
+});
+test("capture freezes a caller's intent; activation change invalidates observation even if library identity was reused", async (t) => {
+  const f = await fixture(t),
+    g = f.grant(),
+    p = plan(g);
+  const captured = captureSeasonMonitoringPolicyRequest(
+    owner,
+    "reserve",
+    p,
+    token,
+  );
+  p.intent.seriesId = 99;
+  p.intent.change.monitored = false;
+  p.beforeEnabled = true;
+  try {
+    assert.equal(
+      runSeasonMonitoringPolicyLedgerUnderLease(f.file, captured).receipt
+        .seriesId,
+      520,
+    );
+  } finally {
+    captured.token.fill(0);
+  }
+  const original = plan(g),
+    c = f.call("claim", original);
+  assert.equal(
+    f.call("admit", { plan: original, claimId: c.claimId }).state,
+    "admitted",
+  );
+  assert.equal(
+    f.call("settle", {
+      plan: original,
+      claimId: c.claimId,
+      outcome: "reported",
+    }).receipt.state,
+    "reported",
+  );
+  f.sql((db) =>
+    db
+      .prepare(
+        "UPDATE arr_instance_connections SET activation_id=? WHERE instance_id=?",
+      )
+      .run(id(99), source),
+  );
+  assert.equal(
+    f.call("reconcile-check", {
+      source,
+      operationId: original.intent.operationId,
+    }).state,
+    "denied",
+  );
+  assert.equal(observe(f, original).state, "denied");
+});
+test("revocation invalidates claims and separates provably unadmitted refusal from an admitted unknown outcome", async (t) => {
+  const f = await fixture(t),
+    g = f.grant(),
+    admitted = plan(g),
+    claimed = plan(g, 2, 421);
+  const c = begin(f, admitted);
+  assert.equal(f.call("reserve", claimed).state, "reserved");
+  const pending = f.call("claim", claimed);
+  assert.equal(pending.state, "claimed");
+  assert.equal(
+    f.call("revoke", {
+      source,
+      activationId: g.activationId,
+      revision: g.revision,
+      expectedEpoch: g.writeEpoch,
+    }).state,
+    "revoked",
+  );
+  assert.equal(
+    f.call("admit", { plan: claimed, claimId: pending.claimId }).state,
+    "denied",
+  );
+  assert.equal(
+    f.call("settle", { plan: admitted, claimId: c, outcome: "reported" }).state,
+    "denied",
+  );
+  assert.equal(
+    f.call("read", { operationId: admitted.intent.operationId }).receipt.state,
+    "outcome-unknown",
+  );
+  assert.equal(
+    f.call("read", { operationId: claimed.intent.operationId }).receipt.state,
+    "refused",
+  );
+  const fresh = f.grant();
+  assert.notEqual(fresh.writeEpoch, g.writeEpoch);
+  assert.equal(f.call("reserve", plan(fresh, 3)).state, "conflict");
+  assert.equal(f.call("reserve", plan(fresh, 4, 421)).state, "reserved");
+  assert.equal(observe(f, admitted).receipt.state, "change-observed");
+  assert.equal(f.call("reserve", plan(fresh, 5)).state, "reserved");
+});
+
+test("season policy key capability is distinct from episode monitoring and bound to live source, epoch, digest and MFA session", async (t) => {
+  const f = await fixture(t);
+  const env = createSecretEnvelope(
+    "fixture",
+    new Map([["fixture", Buffer.alloc(32, 12)]]),
+  );
+  const digest = createHash("sha256").update("fictional-key").digest();
+  const args = [
+    f.file,
+    owner,
+    source,
+    "https://fixture.invalid",
+    "127.0.0.1",
+    digest,
+    token,
+    env.open,
+  ];
+  assert.equal(
+    readActiveSeasonMonitoringPolicyMaterialUnderLease(...args),
+    null,
+  );
+  const g = f.grant();
+  const b = readActiveSeasonMonitoringPolicyMaterialUnderLease(...args);
+  assert.equal(b.activationId, g.activationId);
+  assert.equal(b.revision, g.revision);
+  assert.equal(b.writeEpoch, g.writeEpoch);
+  assert.equal(readActiveEpisodeMonitoringMaterialUnderLease(...args), null);
+  assert.equal(
+    listActiveArrSourcesUnderLease(f.file, owner)[0]
+      .seasonMonitoringPolicyEnabled,
+    true,
+  );
+  assert.equal(
+    listActiveArrSourcesUnderLease(f.file, owner)[0].episodeMonitoringEnabled,
+    undefined,
+  );
+  assert.equal(
+    listActiveArrSourcesUnderLease(f.file, other)[0]
+      .seasonMonitoringPolicyEnabled,
+    undefined,
+  );
+  const key = readActiveSeasonMonitoringPolicyMaterialUnderLease(
+    ...args,
+    g.revision,
+    g.activationId,
+    g.writeEpoch,
+  );
+  assert.equal(key?.toString(), "fictional-key");
+  key.fill(0);
+  assert.equal(
+    readActiveSeasonMonitoringPolicyMaterialUnderLease(
+      ...args,
+      g.revision,
+      g.activationId,
+      id(99),
+    ),
+    null,
+  );
+  const wrongDigest = [...args];
+  wrongDigest[5] = Buffer.alloc(32);
+  assert.equal(
+    readActiveSeasonMonitoringPolicyMaterialUnderLease(...wrongDigest),
+    null,
+  );
+  const foreign = [...args];
+  foreign[1] = other;
+  foreign[6] = otherToken;
+  assert.equal(
+    readActiveSeasonMonitoringPolicyMaterialUnderLease(...foreign),
+    null,
+  );
+  assert.equal(
+    f.call("revoke", {
+      source,
+      activationId: g.activationId,
+      revision: g.revision,
+      expectedEpoch: g.writeEpoch,
+    }).state,
+    "revoked",
+  );
+  assert.equal(
+    readActiveSeasonMonitoringPolicyMaterialUnderLease(
+      ...args,
+      g.revision,
+      g.activationId,
+      g.writeEpoch,
+    ),
+    null,
+  );
+  assert.equal(
+    listActiveArrSourcesUnderLease(f.file, owner)[0]
+      .seasonMonitoringPolicyEnabled,
+    undefined,
+  );
+});
+
+function finishObserved(f, p) {
+  const claimId = begin(f, p);
+  assert.equal(
+    f.call("settle", { plan: p, claimId, outcome: "reported" }).state,
+    "recorded",
+  );
+  assert.equal(observe(f, p).receipt.state, "change-observed");
+}
+function inverse(g, p, n = 2) {
+  return {
+    ...plan(g, n, p.intent.tvdbId),
+    intent: {
+      ...plan(g, n, p.intent.tvdbId).intent,
+      change: { ...p.intent.change, monitored: p.beforeEnabled },
+    },
+    beforeEnabled: p.intent.change.monitored,
+    expectedObservationDigest: "c".repeat(64),
+    undo: {
+      originalOperationId: p.intent.operationId,
+      currentObservationDigest: p.expectedObservationDigest,
+    },
+  };
+}
+test("owner history is source-bound, paginated, redacted, and preserves every observed and reversal event", async (t) => {
+  const f = await fixture(t),
+    g = f.grant(),
+    otherGrant = f.grant(other, otherToken);
+  const original = plan(g),
+    undo = inverse(g, original);
+  finishObserved(f, original);
+  const q = { source, operationId: original.intent.operationId };
+  assert.equal(f.call("undo-check", q).state, "undo-ready");
+  assert.equal(f.call("undo-check", q, other, otherToken).state, "denied");
+  assert.equal(
+    f.call("reserve", {
+      ...undo,
+      undo: { ...undo.undo, currentObservationDigest: "f".repeat(64) },
+    }).state,
+    "denied",
+  );
+  finishObserved(f, undo);
+  assert.equal(f.call("undo-check", q).state, "denied");
+  assert.equal(f.call("reserve", undo).state, "replayed");
+  const ordinary = { ...undo };
+  delete ordinary.undo;
+  assert.equal(f.call("reserve", ordinary).state, "denied");
+  const p = plan(otherGrant, 5, 500);
+  assert.equal(f.call("reserve", p, other, otherToken).state, "reserved");
+  const first = f.call("history", { source, limit: 1, before: null });
+  assert.equal(first.state, "history");
+  assert.equal(first.entries.length, 1);
+  assert.equal(first.entries[0].actor, owner);
+  assert.equal(first.entries[0].undoOf, original.intent.operationId);
+  assert.deepEqual(
+    first.entries[0].events.map((e) => e.reason),
+    [
+      "confirmed",
+      "claimed",
+      "dispatch-admitted",
+      "native-reported",
+      "change-observed",
+    ],
+  );
+  assert.ok(first.next);
+  const more = f.call("history", { source, limit: 1, before: first.next });
+  assert.equal(
+    more.entries[0].receipt.operationId,
+    original.intent.operationId,
+  );
+  assert.equal(more.entries[0].undoOf, null);
+  assert.equal(more.next, null);
+  assert.doesNotMatch(
+    JSON.stringify(first),
+    /activationId|writeEpoch|revision|Digest|private-name/u,
+  );
+  assert.equal(
+    f.call("history", { source, limit: 51, before: null }).state,
+    "invalid",
+  );
+  assert.equal(
+    f.call("history", { source, limit: 1, before: null }, owner, otherToken)
+      .state,
+    "denied",
+  );
+  assert.equal(
+    f.call("revoke", {
+      source,
+      activationId: g.activationId,
+      revision: g.revision,
+      expectedEpoch: g.writeEpoch,
+    }).state,
+    "revoked",
+  );
+  assert.equal(
+    f.call("history", { source, limit: 5, before: null }).entries.length,
+    2,
+  );
+  assert.equal(
+    f.call("undo-check", { source, operationId: undo.intent.operationId })
+      .state,
+    "denied",
+  );
+  assert.throws(
+    () =>
+      f.sql((db) =>
+        db
+          .prepare(
+            "DELETE FROM arr_season_policy_reversals WHERE undo_intent_id=?",
+          )
+          .run(undo.intent.operationId),
+      ),
+    /IMMUTABLE/u,
+  );
+});
+test("a later intent from a different owner blocks reversal even if it never dispatches", async (t) => {
+  const f = await fixture(t),
+    g = f.grant(),
+    otherGrant = f.grant(other, otherToken);
+  const p = plan(g);
+  finishObserved(f, p);
+  assert.equal(
+    f.call("undo-check", { source, operationId: p.intent.operationId }).state,
+    "undo-ready",
+  );
+  const later = {
+    ...plan(otherGrant, 3),
+    intent: {
+      ...plan(otherGrant, 3).intent,
+      change: { seasonNumber: 1, monitored: false, includeSpecials: false },
+    },
+    beforeEnabled: true,
+  };
+  assert.equal(f.call("reserve", later, other, otherToken).state, "reserved");
+  const claim = f.call("claim", later, other, otherToken);
+  assert.equal(
+    f.call(
+      "settle",
+      { plan: later, claimId: claim.claimId, outcome: "refused" },
+      other,
+      otherToken,
+    ).receipt.state,
+    "refused",
+  );
+  assert.equal(
+    f.call("undo-check", { source, operationId: p.intent.operationId }).state,
+    "denied",
+  );
+  assert.equal(f.call("reserve", inverse(g, p)).state, "denied");
+});
+test("undo admission fails after the 30 day window, and does not reinterpret an old intent as a new confirmation", async (t) => {
+  const f = await fixture(t),
+    g = f.grant(),
+    p = plan(g);
+  finishObserved(f, p);
+  const u = inverse(g, p);
+  assert.equal(f.call("reserve", u).state, "reserved");
+  const claim = f.call("claim", u);
+  assert.equal(claim.state, "claimed");
+  // Move the application clock only. Keep the fixture session valid under
+  // the shifted date, preserving the original durable creation timestamp.
+  const real = Date.now,
+    future = real() + 31 * 86400000;
+  f.sql((db) =>
+    db
+      .prepare(
+        "UPDATE web_sessions SET created_at_ms=?,last_activity_at_ms=?,absolute_expires_at_ms=? WHERE user_id=?",
+      )
+      .run(future - 2000, future - 1000, future + 120000, owner),
+  );
+  Date.now = () => future;
+  try {
+    assert.equal(
+      f.call("admit", { plan: u, claimId: claim.claimId }).state,
+      "denied",
+    );
+    assert.equal(
+      f.call("settle", { plan: u, claimId: claim.claimId, outcome: "refused" })
+        .receipt.state,
+      "refused",
+    );
+  } finally {
+    Date.now = real;
+  }
+});
+
+function episode(f, action, raw, a = owner, d = token) {
+  const req = captureEpisodeMonitoringRequest(a, action, raw, d);
+  if (!req) return { state: "invalid" };
+  try {
+    return runEpisodeMonitoringLedgerUnderLease(f.file, req);
+  } finally {
+    req.token.fill(0);
+  }
+}
+function episodeGrant(f, a = other, d = otherToken) {
+  const access = episode(f, "access", { source }, a, d);
+  const args = {
+    source,
+    activationId: access.activationId,
+    revision: access.revision,
+    expectedEpoch: access.writeEpoch,
+  };
+  const g = episode(f, "grant", args, a, d);
+  assert.equal(g.state, "granted");
+  return { ...args, writeEpoch: g.writeEpoch };
+}
+function episodePlan(g, n = 10) {
+  return {
+    intent: {
+      operationId: id(n),
+      source,
+      activationId: g.activationId,
+      writeEpoch: g.writeEpoch,
+      revision: g.revision,
+      channel: "web",
+      seriesId: 520,
+      tvdbId: 420,
+      operation: "add-only",
+      includeSpecials: false,
+      targets: [{ id: 12, tvdbId: 600, seasonNumber: 1, episodeNumber: 1 }],
+      evidenceDigest: "a".repeat(64),
+    },
+    expectedObservationDigest: "b".repeat(64),
+    changedIds: [12],
+  };
+}
+
+test("S00 season policy is independently captured, and cross-capability reservations and inverse reviews fail closed", async (t) => {
+  const f = await fixture(t),
+    g = f.grant(),
+    eg = episodeGrant(f),
+    p = plan(g),
+    e = episodePlan(eg);
+  p.intent.change = { seasonNumber: 0, monitored: true, includeSpecials: true };
+  assert.equal(
+    f.call("reserve", {
+      ...p,
+      intent: {
+        ...p.intent,
+        change: { seasonNumber: 0, monitored: true, includeSpecials: false },
+      },
+    }).state,
+    "invalid",
+  );
+  assert.equal(f.call("reserve", p).receipt.seasonNumber, 0);
+  assert.equal(episode(f, "reserve", e, other, otherToken).state, "conflict");
+  const c = f.call("claim", p);
+  assert.equal(
+    f.call("admit", { plan: p, claimId: c.claimId }).state,
+    "admitted",
+  );
+  assert.equal(
+    f.call("settle", { plan: p, claimId: c.claimId, outcome: "reported" })
+      .receipt.enabled,
+    true,
+  );
+  assert.deepEqual(
+    f.call("reconcile-check", { source, operationId: p.intent.operationId })
+      .intent.change,
+    { seasonNumber: 0, monitored: true, includeSpecials: true },
+  );
+  assert.equal(observe(f, p).receipt.state, "change-observed");
+  assert.equal(
+    f.call("undo-check", { source, operationId: p.intent.operationId }).state,
+    "undo-ready",
+  );
+  assert.equal(episode(f, "reserve", e, other, otherToken).state, "reserved");
+  assert.equal(f.call("reserve", plan(g, 2)).state, "conflict");
+  const ec = episode(f, "claim", e, other, otherToken);
+  assert.equal(
+    episode(
+      f,
+      "settle",
+      { plan: e, claimId: ec.claimId, outcome: "refused" },
+      other,
+      otherToken,
+    ).receipt.state,
+    "refused",
+  );
+  assert.equal(
+    f.call("undo-check", { source, operationId: p.intent.operationId }).state,
+    "denied",
+  );
+  assert.equal(f.call("reserve", inverse(g, p)).state, "denied");
+});

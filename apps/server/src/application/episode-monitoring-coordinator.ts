@@ -38,6 +38,10 @@ export function createEpisodeMonitoringCoordinator(
     evidence: EpisodeMonitoringEvidence,
   ) => Promise<TransportResult>,
   now = () => Date.now(),
+  undo?: Readonly<{
+    originalOperationId: string;
+    currentObservationDigest: string;
+  }>,
 ) {
   return async (actor: string, sessionDigest: Uint8Array, raw: unknown) => {
     const parsed = episodeMonitoringIntent.safeParse(raw);
@@ -87,11 +91,21 @@ export function createEpisodeMonitoringCoordinator(
         return notSubmitted;
       const before = await readFresh();
       const expected = expectedEpisodeMonitoringObservation(intent, before);
-      if (!before || !expected) return notSubmitted;
+      if (
+        !before ||
+        !expected ||
+        (undo &&
+          !matchesEpisodeMonitoringObservation(
+            undo.currentObservationDigest,
+            before,
+          ))
+      )
+        return notSubmitted;
       const plan = {
         intent,
         expectedObservationDigest: expected.observationDigest,
         changedIds: expected.episodeIds,
+        ...(undo ? { undo } : {}),
       };
       const identity = (r: EpisodeMonitoringReceipt) => {
         const targets = [...intent.targets].sort((a, b) => a.id - b.id);
@@ -150,7 +164,12 @@ export function createEpisodeMonitoringCoordinator(
         !evidence ||
         !next ||
         next.observationDigest !== plan.expectedObservationDigest ||
-        !sameIds(next.episodeIds, plan.changedIds)
+        !sameIds(next.episodeIds, plan.changedIds) ||
+        (undo &&
+          !matchesEpisodeMonitoringObservation(
+            undo.currentObservationDigest,
+            evidence,
+          ))
       )
         return settle("refused");
       if ((await call("admit", bound)).state !== "admitted")

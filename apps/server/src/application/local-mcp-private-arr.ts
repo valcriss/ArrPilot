@@ -1,4 +1,18 @@
 import {
+  createActiveEpisodeMonitoringBatch,
+  episodeMonitoringBatchConfirmInput,
+  episodeMonitoringBatchReceiptInput,
+  type EpisodeMonitoringBatchAccess,
+} from "./active-episode-monitoring-batch.js";
+import { episodeMonitoringBatchInput } from "./sonarr-episode-monitoring-batch-contract.js";
+import {
+  createActiveMovieMonitoringBatch,
+  movieMonitoringBatchConfirmInput,
+  movieMonitoringBatchReceiptInput,
+  type MovieMonitoringBatchAccess,
+} from "./active-movie-monitoring-batch.js";
+import { movieMonitoringBatchInput } from "./radarr-movie-monitoring-batch-contract.js";
+import {
   createActiveMovieAdditionBatch,
   movieAdditionBatchConfirmInput,
   movieAdditionBatchReceiptInput,
@@ -16,7 +30,36 @@ import {
   episodeMonitoringPrepareQuery,
   episodeMonitoringConfirmQuery,
   episodeMonitoringReceiptQuery,
+  episodeMonitoringHistoryQuery,
+  episodeMonitoringUndoQuery,
 } from "./active-episode-monitoring-execution.js";
+import {
+  createActiveSeriesMonitoringPolicyExecution,
+  seriesMonitoringPolicyInspectQuery,
+  seriesMonitoringPolicyPrepareQuery,
+  seriesMonitoringPolicyConfirmQuery,
+  seriesMonitoringPolicyReceiptQuery,
+  seriesMonitoringPolicyHistoryQuery,
+  seriesMonitoringPolicyUndoQuery,
+} from "./active-series-monitoring-policy-execution.js";
+import {
+  createActiveSeasonMonitoringPolicyExecution,
+  seasonMonitoringPolicyInspectQuery,
+  seasonMonitoringPolicyPrepareQuery,
+  seasonMonitoringPolicyConfirmQuery,
+  seasonMonitoringPolicyReceiptQuery,
+  seasonMonitoringPolicyHistoryQuery,
+  seasonMonitoringPolicyUndoQuery,
+} from "./active-season-monitoring-policy-execution.js";
+import {
+  createActiveMovieMonitoringExecution,
+  movieMonitoringInspectQuery,
+  movieMonitoringPrepareQuery,
+  movieMonitoringConfirmQuery,
+  movieMonitoringReceiptQuery,
+  movieMonitoringHistoryQuery,
+  movieMonitoringUndoQuery,
+} from "./active-movie-monitoring-execution.js";
 import {
   privateSonarrSeriesPreparationInput,
   privateSonarrSeriesPreparationOutput,
@@ -432,6 +475,72 @@ const hasEpisodeMonitoringScope = (auth: AuthInfo) =>
   auth.scopes.length === 2 &&
   auth.scopes.includes("library:read") &&
   auth.scopes.includes("series:monitor");
+type SeriesMonitoringPolicyStore = Parameters<
+  typeof createActiveSeriesMonitoringPolicyExecution
+>[0]["store"] &
+  Pick<
+    Extract<
+      Awaited<ReturnType<typeof acquireStartupDatabase>>,
+      { status: "verified" }
+    >,
+    "listActiveArrSources"
+  >;
+type SeriesMonitoringPolicyBundle = {
+  execution: ReturnType<typeof createActiveSeriesMonitoringPolicyExecution>;
+  digest: (
+    auth: AuthInfo,
+    source: string,
+    signal: AbortSignal,
+  ) => Uint8Array | null;
+};
+const hasSeriesMonitoringPolicyScope = (auth: AuthInfo) =>
+  auth.scopes.length === 2 &&
+  auth.scopes.includes("library:read") &&
+  auth.scopes.includes("series:policy");
+type SeasonMonitoringPolicyStore = Parameters<
+  typeof createActiveSeasonMonitoringPolicyExecution
+>[0]["store"] &
+  Pick<
+    Extract<
+      Awaited<ReturnType<typeof acquireStartupDatabase>>,
+      { status: "verified" }
+    >,
+    "listActiveArrSources"
+  >;
+type SeasonMonitoringPolicyBundle = {
+  execution: ReturnType<typeof createActiveSeasonMonitoringPolicyExecution>;
+  digest: (
+    auth: AuthInfo,
+    source: string,
+    signal: AbortSignal,
+  ) => Uint8Array | null;
+};
+const hasSeasonMonitoringPolicyScope = (auth: AuthInfo) =>
+  auth.scopes.length === 2 &&
+  auth.scopes.includes("library:read") &&
+  auth.scopes.includes("season:policy");
+type MovieMonitoringStore = Parameters<
+  typeof createActiveMovieMonitoringExecution
+>[0]["store"] &
+  Pick<
+    Extract<
+      Awaited<ReturnType<typeof acquireStartupDatabase>>,
+      { status: "verified" }
+    >,
+    "listActiveArrSources"
+  >;
+type MovieMonitoringBundle = {
+  execution: ReturnType<typeof createActiveMovieMonitoringExecution>;
+  digest: (
+    auth: AuthInfo,
+    source: string,
+    signal: AbortSignal,
+  ) => Uint8Array | null;
+};
+const hasMovieMonitoringScope = (auth: AuthInfo) =>
+  auth.scopes.length === 2 &&
+  auth.scopes.includes("library:read") &&
+  auth.scopes.includes("movie:monitor");
 const hasTargetedScope = (auth: AuthInfo) =>
   auth.scopes.includes("releases:search") &&
   auth.scopes.includes("downloads:write") &&
@@ -450,12 +559,21 @@ export function createLocalMcpApprovedCataloguePage(
     movieAddition?: MovieAdditionBundle;
     seriesAddition?: SeriesAdditionBundle;
     episodeMonitoring?: EpisodeMonitoringBundle;
+    seriesMonitoringPolicy?: SeriesMonitoringPolicyBundle;
+    seasonMonitoringPolicy?: SeasonMonitoringPolicyBundle;
+    movieMonitoring?: MovieMonitoringBundle;
   },
 ) {
   const authorize = withPrivateConsent(options.oauth);
   const inspect = createPrivateArrDraftInspection(options, "private-web");
   const movieBatch = options.movieAddition
     ? createActiveMovieAdditionBatch(options.movieAddition.execution)
+    : undefined;
+  const episodeMonitorBatch = options.episodeMonitoring
+    ? createActiveEpisodeMonitoringBatch(options.episodeMonitoring.execution)
+    : undefined;
+  const movieMonitorBatch = options.movieMonitoring
+    ? createActiveMovieMonitoringBatch(options.movieMonitoring.execution)
     : undefined;
   const executeTargeted = options.targeted
     ? createTargetedSearchExecution({
@@ -1636,6 +1754,160 @@ export function createLocalMcpApprovedCataloguePage(
     input: unknown,
     signal: AbortSignal,
   ) => runMovieAdditionBatch("readReceipts", auth, input, signal);
+  async function runEpisodeMonitoringBatch(
+    action: "prepare" | "execute" | "readReceipts" | "cancel",
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const bundle = options.episodeMonitoring;
+    const query = (
+      action === "prepare"
+        ? episodeMonitoringBatchInput
+        : action === "execute" || action === "cancel"
+          ? episodeMonitoringBatchConfirmInput
+          : episodeMonitoringBatchReceiptInput
+    ).safeParse(input);
+    const actor = auth.extra?.["accountId"];
+    if (
+      !bundle ||
+      !episodeMonitorBatch ||
+      !query.success ||
+      !hasEpisodeMonitoringScope(auth) ||
+      signal.aborted ||
+      typeof actor !== "string" ||
+      !actor ||
+      activeScopes.size >= 2 ||
+      activeScopes.has(actor)
+    )
+      return null;
+    activeScopes.add(actor);
+    try {
+      const principal = {
+        actor,
+        scope: scopeFor(auth),
+        channel: "mcp" as const,
+      };
+      const access: EpisodeMonitoringBatchAccess = (source, work) =>
+        authorize(auth, source, signal, async (currentActor, permission) => {
+          if (currentActor !== actor || !(await permission.stillSignedIn()))
+            return null;
+          const digest = bundle.digest(auth, source, signal);
+          if (!digest) return null;
+          try {
+            return await work({
+              ...principal,
+              sessionDigest: digest,
+              permission,
+            });
+          } finally {
+            digest.fill(0);
+          }
+        });
+      if (action === "cancel")
+        return episodeMonitorBatch.cancel(principal, query.data);
+      return await episodeMonitorBatch[action](principal, query.data, access);
+    } finally {
+      activeScopes.delete(actor);
+    }
+  }
+  const prepareEpisodeMonitoringBatch = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoringBatch("prepare", auth, input, signal);
+  const executeEpisodeMonitoringBatch = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoringBatch("execute", auth, input, signal);
+  const readEpisodeMonitoringBatchReceipts = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoringBatch("readReceipts", auth, input, signal);
+  const cancelEpisodeMonitoringBatch = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoringBatch("cancel", auth, input, signal);
+  async function runMovieMonitoringBatch(
+    action: "prepare" | "execute" | "readReceipts" | "cancel",
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const bundle = options.movieMonitoring;
+    const query = (
+      action === "prepare"
+        ? movieMonitoringBatchInput
+        : action === "execute" || action === "cancel"
+          ? movieMonitoringBatchConfirmInput
+          : movieMonitoringBatchReceiptInput
+    ).safeParse(input);
+    const actor = auth.extra?.["accountId"];
+    if (
+      !bundle ||
+      !movieMonitorBatch ||
+      !query.success ||
+      !hasMovieMonitoringScope(auth) ||
+      signal.aborted ||
+      typeof actor !== "string" ||
+      !actor ||
+      activeScopes.size >= 2 ||
+      activeScopes.has(actor)
+    )
+      return null;
+    activeScopes.add(actor);
+    try {
+      const principal = {
+        actor,
+        scope: scopeFor(auth),
+        channel: "mcp" as const,
+      };
+      const access: MovieMonitoringBatchAccess = (source, work) =>
+        authorize(auth, source, signal, async (currentActor, permission) => {
+          if (currentActor !== actor || !(await permission.stillSignedIn()))
+            return null;
+          const digest = bundle.digest(auth, source, signal);
+          if (!digest) return null;
+          try {
+            return await work({
+              ...principal,
+              sessionDigest: digest,
+              permission,
+            });
+          } finally {
+            digest.fill(0);
+          }
+        });
+      if (action === "cancel")
+        return movieMonitorBatch.cancel(principal, query.data);
+      return await movieMonitorBatch[action](principal, query.data, access);
+    } finally {
+      activeScopes.delete(actor);
+    }
+  }
+  const prepareMovieMonitoringBatch = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieMonitoringBatch("prepare", auth, input, signal);
+  const executeMovieMonitoringBatch = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieMonitoringBatch("execute", auth, input, signal);
+  const readMovieMonitoringBatchReceipts = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieMonitoringBatch("readReceipts", auth, input, signal);
+  const cancelMovieMonitoringBatch = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieMonitoringBatch("cancel", auth, input, signal);
   async function runMovieAddition(
     action: "prepare" | "execute" | "readReceipt" | "reconcileReceipt",
     auth: AuthInfo,
@@ -1776,20 +2048,31 @@ export function createLocalMcpApprovedCataloguePage(
   ) => runSeriesAddition("reconcileReceipt", auth, input, signal);
   async function runEpisodeMonitoring(
     action:
-      "inspect" | "prepare" | "execute" | "readReceipt" | "reconcileReceipt",
+      | "inspect"
+      | "prepare"
+      | "execute"
+      | "readReceipt"
+      | "reconcileReceipt"
+      | "history"
+      | "prepareUndo"
+      | "executeUndo",
     auth: AuthInfo,
     input: unknown,
     signal: AbortSignal,
   ) {
     const bundle = options.episodeMonitoring,
       query = (
-        action === "inspect"
-          ? episodeMonitoringInspectQuery
-          : action === "prepare"
-            ? episodeMonitoringPrepareQuery
-            : action === "execute"
-              ? episodeMonitoringConfirmQuery
-              : episodeMonitoringReceiptQuery
+        action === "history"
+          ? episodeMonitoringHistoryQuery
+          : action === "prepareUndo"
+            ? episodeMonitoringUndoQuery
+            : action === "inspect"
+              ? episodeMonitoringInspectQuery
+              : action === "prepare"
+                ? episodeMonitoringPrepareQuery
+                : action === "execute" || action === "executeUndo"
+                  ? episodeMonitoringConfirmQuery
+                  : episodeMonitoringReceiptQuery
       ).safeParse(input);
     if (
       !bundle ||
@@ -1851,6 +2134,324 @@ export function createLocalMcpApprovedCataloguePage(
     input: unknown,
     signal: AbortSignal,
   ) => runEpisodeMonitoring("reconcileReceipt", auth, input, signal);
+  const readEpisodeMonitoringHistory = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoring("history", auth, input, signal);
+  const prepareEpisodeMonitoringUndo = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoring("prepareUndo", auth, input, signal);
+  const executeEpisodeMonitoringUndo = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoring("executeUndo", auth, input, signal);
+  async function runSeriesMonitoringPolicy(
+    action:
+      | "inspect"
+      | "prepare"
+      | "execute"
+      | "readReceipt"
+      | "reconcileReceipt"
+      | "history"
+      | "prepareUndo"
+      | "executeUndo",
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const bundle = options.seriesMonitoringPolicy,
+      query = (
+        action === "history"
+          ? seriesMonitoringPolicyHistoryQuery
+          : action === "prepareUndo"
+            ? seriesMonitoringPolicyUndoQuery
+            : action === "inspect"
+              ? seriesMonitoringPolicyInspectQuery
+              : action === "prepare"
+                ? seriesMonitoringPolicyPrepareQuery
+                : action === "execute" || action === "executeUndo"
+                  ? seriesMonitoringPolicyConfirmQuery
+                  : seriesMonitoringPolicyReceiptQuery
+      ).safeParse(input);
+    if (
+      !bundle ||
+      !query.success ||
+      !hasSeriesMonitoringPolicyScope(auth) ||
+      signal.aborted
+    )
+      return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        let digest: Uint8Array | null = null;
+        try {
+          digest = bundle.digest(auth, query.data.source, signal);
+          if (!digest || !(await permission.stillSignedIn())) return null;
+          return await bundle.execution[action](
+            {
+              actor,
+              scope: scopeFor(auth),
+              channel: "mcp",
+              sessionDigest: digest,
+              permission,
+            },
+            query.data,
+          );
+        } finally {
+          digest?.fill(0);
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
+  const inspectSeriesMonitoringPolicy = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeriesMonitoringPolicy("inspect", auth, input, signal);
+  const prepareSeriesMonitoringPolicy = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeriesMonitoringPolicy("prepare", auth, input, signal);
+  const executeSeriesMonitoringPolicy = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeriesMonitoringPolicy("execute", auth, input, signal);
+  const readSeriesMonitoringPolicyReceipt = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeriesMonitoringPolicy("readReceipt", auth, input, signal);
+  const reconcileSeriesMonitoringPolicyReceipt = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeriesMonitoringPolicy("reconcileReceipt", auth, input, signal);
+  const readSeriesMonitoringPolicyHistory = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeriesMonitoringPolicy("history", auth, input, signal);
+  const prepareSeriesMonitoringPolicyUndo = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeriesMonitoringPolicy("prepareUndo", auth, input, signal);
+  const executeSeriesMonitoringPolicyUndo = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeriesMonitoringPolicy("executeUndo", auth, input, signal);
+  async function runSeasonMonitoringPolicy(
+    action:
+      | "inspect"
+      | "prepare"
+      | "execute"
+      | "readReceipt"
+      | "reconcileReceipt"
+      | "history"
+      | "prepareUndo"
+      | "executeUndo",
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const bundle = options.seasonMonitoringPolicy,
+      query = (
+        action === "history"
+          ? seasonMonitoringPolicyHistoryQuery
+          : action === "prepareUndo"
+            ? seasonMonitoringPolicyUndoQuery
+            : action === "inspect"
+              ? seasonMonitoringPolicyInspectQuery
+              : action === "prepare"
+                ? seasonMonitoringPolicyPrepareQuery
+                : action === "execute" || action === "executeUndo"
+                  ? seasonMonitoringPolicyConfirmQuery
+                  : seasonMonitoringPolicyReceiptQuery
+      ).safeParse(input);
+    if (
+      !bundle ||
+      !query.success ||
+      !hasSeasonMonitoringPolicyScope(auth) ||
+      signal.aborted
+    )
+      return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        let digest: Uint8Array | null = null;
+        try {
+          digest = bundle.digest(auth, query.data.source, signal);
+          if (!digest || !(await permission.stillSignedIn())) return null;
+          return await bundle.execution[action](
+            {
+              actor,
+              scope: scopeFor(auth),
+              channel: "mcp",
+              sessionDigest: digest,
+              permission,
+            },
+            query.data,
+          );
+        } finally {
+          digest?.fill(0);
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
+  const inspectSeasonMonitoringPolicy = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeasonMonitoringPolicy("inspect", auth, input, signal);
+  const prepareSeasonMonitoringPolicy = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeasonMonitoringPolicy("prepare", auth, input, signal);
+  const executeSeasonMonitoringPolicy = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeasonMonitoringPolicy("execute", auth, input, signal);
+  const readSeasonMonitoringPolicyReceipt = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeasonMonitoringPolicy("readReceipt", auth, input, signal);
+  const reconcileSeasonMonitoringPolicyReceipt = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeasonMonitoringPolicy("reconcileReceipt", auth, input, signal);
+  const readSeasonMonitoringPolicyHistory = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeasonMonitoringPolicy("history", auth, input, signal);
+  const prepareSeasonMonitoringPolicyUndo = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeasonMonitoringPolicy("prepareUndo", auth, input, signal);
+  const executeSeasonMonitoringPolicyUndo = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeasonMonitoringPolicy("executeUndo", auth, input, signal);
+  async function runMovieMonitoring(
+    action:
+      | "inspect"
+      | "prepare"
+      | "execute"
+      | "readReceipt"
+      | "reconcileReceipt"
+      | "history"
+      | "prepareUndo",
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const bundle = options.movieMonitoring,
+      query = (
+        action === "history"
+          ? movieMonitoringHistoryQuery
+          : action === "prepareUndo"
+            ? movieMonitoringUndoQuery
+            : action === "inspect"
+              ? movieMonitoringInspectQuery
+              : action === "prepare"
+                ? movieMonitoringPrepareQuery
+                : action === "execute"
+                  ? movieMonitoringConfirmQuery
+                  : movieMonitoringReceiptQuery
+      ).safeParse(input);
+    if (
+      !bundle ||
+      !query.success ||
+      !hasMovieMonitoringScope(auth) ||
+      signal.aborted
+    )
+      return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        let digest: Uint8Array | null = null;
+        try {
+          digest = bundle.digest(auth, query.data.source, signal);
+          if (!digest || !(await permission.stillSignedIn())) return null;
+          return await bundle.execution[action](
+            {
+              actor,
+              scope: scopeFor(auth),
+              channel: "mcp",
+              sessionDigest: digest,
+              permission,
+            },
+            query.data,
+          );
+        } finally {
+          digest?.fill(0);
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
+  const inspectMovieMonitoring = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieMonitoring("inspect", auth, input, signal);
+  const prepareMovieMonitoring = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieMonitoring("prepare", auth, input, signal);
+  const executeMovieMonitoring = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieMonitoring("execute", auth, input, signal);
+  const readMovieMonitoringReceipt = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieMonitoring("readReceipt", auth, input, signal);
+  const reconcileMovieMonitoringReceipt = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieMonitoring("reconcileReceipt", auth, input, signal);
+  const readMovieMonitoringHistory = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieMonitoring("history", auth, input, signal);
+  const prepareMovieMonitoringUndo = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runMovieMonitoring("prepareUndo", auth, input, signal);
   async function readDestination(
     auth: AuthInfo,
     input: unknown,
@@ -1915,10 +2516,44 @@ export function createLocalMcpApprovedCataloguePage(
     readSeriesAdditionReceipt,
     reconcileSeriesAdditionReceipt,
     inspectEpisodeMonitoring,
+    readEpisodeMonitoringHistory,
+    prepareEpisodeMonitoringUndo,
+    executeEpisodeMonitoringUndo,
     prepareEpisodeMonitoring,
     executeEpisodeMonitoring,
     readEpisodeMonitoringReceipt,
     reconcileEpisodeMonitoringReceipt,
+    inspectSeriesMonitoringPolicy,
+    readSeriesMonitoringPolicyHistory,
+    prepareSeriesMonitoringPolicyUndo,
+    executeSeriesMonitoringPolicyUndo,
+    prepareSeriesMonitoringPolicy,
+    executeSeriesMonitoringPolicy,
+    readSeriesMonitoringPolicyReceipt,
+    reconcileSeriesMonitoringPolicyReceipt,
+    inspectSeasonMonitoringPolicy,
+    readSeasonMonitoringPolicyHistory,
+    prepareSeasonMonitoringPolicyUndo,
+    executeSeasonMonitoringPolicyUndo,
+    prepareSeasonMonitoringPolicy,
+    executeSeasonMonitoringPolicy,
+    readSeasonMonitoringPolicyReceipt,
+    reconcileSeasonMonitoringPolicyReceipt,
+    inspectMovieMonitoring,
+    prepareEpisodeMonitoringBatch,
+    executeEpisodeMonitoringBatch,
+    readEpisodeMonitoringBatchReceipts,
+    cancelEpisodeMonitoringBatch,
+    prepareMovieMonitoringBatch,
+    executeMovieMonitoringBatch,
+    readMovieMonitoringBatchReceipts,
+    cancelMovieMonitoringBatch,
+    readMovieMonitoringHistory,
+    prepareMovieMonitoringUndo,
+    prepareMovieMonitoring,
+    executeMovieMonitoring,
+    readMovieMonitoringReceipt,
+    reconcileMovieMonitoringReceipt,
     readQueuePair,
   });
 }
@@ -1949,6 +2584,18 @@ export function createLocalMcpAdminConsentCatalogue(
   episodeMonitoringStore?: EpisodeMonitoringStore,
   monitorConnect?: Parameters<
     typeof createActiveEpisodeMonitoringExecution
+  >[0]["monitorConnect"],
+  movieMonitoringStore?: MovieMonitoringStore,
+  movieMonitorConnect?: Parameters<
+    typeof createActiveMovieMonitoringExecution
+  >[0]["monitorConnect"],
+  seriesMonitoringPolicyStore?: SeriesMonitoringPolicyStore,
+  policyConnect?: Parameters<
+    typeof createActiveSeriesMonitoringPolicyExecution
+  >[0]["monitorConnect"],
+  seasonMonitoringPolicyStore?: SeasonMonitoringPolicyStore,
+  seasonPolicyConnect?: Parameters<
+    typeof createActiveSeasonMonitoringPolicyExecution
   >[0]["monitorConnect"],
 ) {
   const sources = new Set(draftIds);
@@ -2156,11 +2803,149 @@ export function createLocalMcpAdminConsentCatalogue(
     }
     return allowed;
   }
+  async function readSeriesMonitoringPolicyBinding(
+    actor: string,
+    source: string,
+    sessionDigest: Uint8Array,
+  ) {
+    if (!seriesMonitoringPolicyStore || !sources.has(source)) return null;
+    const pin = inspection.approval.find(source);
+    if (!pin) return null;
+    const digest = Buffer.from(pin.keySha256, "hex");
+    try {
+      return await seriesMonitoringPolicyStore.readActiveSeriesMonitoringPolicyBinding(
+        actor,
+        source,
+        pin.baseUrl,
+        pin.address,
+        digest,
+        sessionDigest,
+        inspection.openEnvelope,
+      );
+    } finally {
+      digest.fill(0);
+    }
+  }
+  async function readSeriesMonitoringPolicyScope(actor: string) {
+    const allowed = new Set<string>();
+    if (
+      !seriesMonitoringPolicyStore ||
+      !mediaSearchAuthorized ||
+      !(await mediaSearchAuthorized(actor))
+    )
+      return allowed;
+    const current =
+      await seriesMonitoringPolicyStore.listActiveArrSources(actor);
+    for (const row of current ?? []) {
+      if (
+        row.kind === "sonarr" &&
+        row.seriesMonitoringPolicyEnabled === true &&
+        sources.has(row.id) &&
+        (await readBinding(actor, row.id))?.id === row.id
+      )
+        allowed.add(row.id);
+    }
+    return allowed;
+  }
+  async function readSeasonMonitoringPolicyBinding(
+    actor: string,
+    source: string,
+    sessionDigest: Uint8Array,
+  ) {
+    if (!seasonMonitoringPolicyStore || !sources.has(source)) return null;
+    const pin = inspection.approval.find(source);
+    if (!pin) return null;
+    const digest = Buffer.from(pin.keySha256, "hex");
+    try {
+      return await seasonMonitoringPolicyStore.readActiveSeasonMonitoringPolicyBinding(
+        actor,
+        source,
+        pin.baseUrl,
+        pin.address,
+        digest,
+        sessionDigest,
+        inspection.openEnvelope,
+      );
+    } finally {
+      digest.fill(0);
+    }
+  }
+  async function readSeasonMonitoringPolicyScope(actor: string) {
+    const allowed = new Set<string>();
+    if (
+      !seasonMonitoringPolicyStore ||
+      !mediaSearchAuthorized ||
+      !(await mediaSearchAuthorized(actor))
+    )
+      return allowed;
+    const current =
+      await seasonMonitoringPolicyStore.listActiveArrSources(actor);
+    for (const row of current ?? []) {
+      if (
+        row.kind === "sonarr" &&
+        row.seasonMonitoringPolicyEnabled === true &&
+        sources.has(row.id) &&
+        (await readBinding(actor, row.id))?.id === row.id
+      )
+        allowed.add(row.id);
+    }
+    return allowed;
+  }
+  async function readMovieMonitoringBinding(
+    actor: string,
+    source: string,
+    sessionDigest: Uint8Array,
+  ) {
+    if (!movieMonitoringStore || !sources.has(source)) return null;
+    const pin = inspection.approval.find(source);
+    if (!pin) return null;
+    const digest = Buffer.from(pin.keySha256, "hex");
+    try {
+      return await movieMonitoringStore.readActiveMovieMonitoringBinding(
+        actor,
+        source,
+        pin.baseUrl,
+        pin.address,
+        digest,
+        sessionDigest,
+        inspection.openEnvelope,
+      );
+    } finally {
+      digest.fill(0);
+    }
+  }
+  async function readMovieMonitoringScope(actor: string) {
+    const allowed = new Set<string>();
+    if (
+      !movieMonitoringStore ||
+      !mediaSearchAuthorized ||
+      !(await mediaSearchAuthorized(actor))
+    )
+      return allowed;
+    const current = await movieMonitoringStore.listActiveArrSources(actor);
+    for (const row of current ?? []) {
+      if (
+        row.kind === "radarr" &&
+        row.movieMonitoringEnabled === true &&
+        sources.has(row.id) &&
+        (await readBinding(actor, row.id))?.id === row.id
+      )
+        allowed.add(row.id);
+    }
+    return allowed;
+  }
   const consent = createLocalMcpPrivateConsent({
     readBinding,
     ...(movieAdditionStore ? { readMovieAdditionBinding } : {}),
     ...(seriesAdditionStore ? { readSeriesAdditionBinding } : {}),
     ...(episodeMonitoringStore ? { readEpisodeMonitoringBinding } : {}),
+    ...(seriesMonitoringPolicyStore
+      ? { readSeriesMonitoringPolicyBinding }
+      : {}),
+    ...(seasonMonitoringPolicyStore
+      ? { readSeasonMonitoringPolicyBinding }
+      : {}),
+    ...(movieMonitoringStore ? { readMovieMonitoringBinding } : {}),
     ...(targetedStore ? { readTargetedBinding } : {}),
   });
   const readPage = createLocalMcpApprovedCataloguePage({
@@ -2217,6 +3002,55 @@ export function createLocalMcpAdminConsentCatalogue(
           },
         }
       : {}),
+    ...(seriesMonitoringPolicyStore
+      ? {
+          seriesMonitoringPolicy: {
+            execution: createActiveSeriesMonitoringPolicyExecution({
+              approval: inspection.approval,
+              openEnvelope: inspection.openEnvelope,
+              store: seriesMonitoringPolicyStore,
+              nativeQualified: () => true,
+              ...(inspection.connect ? { connect: inspection.connect } : {}),
+              ...(policyConnect ? { monitorConnect: policyConnect } : {}),
+            }),
+            digest: consent.seriesMonitoringPolicyDigest,
+          },
+        }
+      : {}),
+    ...(seasonMonitoringPolicyStore
+      ? {
+          seasonMonitoringPolicy: {
+            execution: createActiveSeasonMonitoringPolicyExecution({
+              approval: inspection.approval,
+              openEnvelope: inspection.openEnvelope,
+              store: seasonMonitoringPolicyStore,
+              nativeQualified: () => true,
+              ...(inspection.connect ? { connect: inspection.connect } : {}),
+              ...(seasonPolicyConnect
+                ? { monitorConnect: seasonPolicyConnect }
+                : {}),
+            }),
+            digest: consent.seasonMonitoringPolicyDigest,
+          },
+        }
+      : {}),
+    ...(movieMonitoringStore
+      ? {
+          movieMonitoring: {
+            execution: createActiveMovieMonitoringExecution({
+              approval: inspection.approval,
+              openEnvelope: inspection.openEnvelope,
+              store: movieMonitoringStore,
+              nativeQualified: () => true,
+              ...(inspection.connect ? { connect: inspection.connect } : {}),
+              ...(movieMonitorConnect
+                ? { monitorConnect: movieMonitorConnect }
+                : {}),
+            }),
+            digest: consent.movieMonitoringDigest,
+          },
+        }
+      : {}),
     ...(targetedStore
       ? {
           targeted: {
@@ -2236,6 +3070,9 @@ export function createLocalMcpAdminConsentCatalogue(
     readMediaAdditionScope,
     readSeriesAdditionScope,
     readEpisodeMonitoringScope,
+    readSeriesMonitoringPolicyScope,
+    readSeasonMonitoringPolicyScope,
+    readMovieMonitoringScope,
   };
 }
 

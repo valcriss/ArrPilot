@@ -1925,3 +1925,295 @@ uniquement les reçus durables visibles de chaque enfant, sans
 écriture ni reprise automatique. Un reçu invisible ne prouve ni
 absence ni échec. La réconciliation positive d'un enfant inconnu
 utilise le parcours individuel existant, sans réémission.
+
+### Qualification du changement exact de surveillance Radarr
+
+Pour Radarr 7.0.3.10918, la nouvelle capacité interne de qualification
+utilise exclusivement `PUT /api/v3/movie/editor` avec un seul identifiant
+natif, le drapeau `monitored` et `moveFiles: false`. Elle ne soumet ni
+profil, ni chemin, ni tags, ni commande de recherche. Une réponse 200 du
+serveur ne remplace jamais la relecture exacte du film par son TMDB et son
+identifiant natif : la preuve compare le drapeau et l'empreinte des
+réglages (profil, disponibilité, chemins, tags), sans exposer les chemins.
+La [qualification native isolée](https://github.com/valcriss/ArrPilot/actions/runs/51457937982/job/159015624160)
+confirme les deux sens de modification et l'absence de changement sur
+l'autre film du jeu de données. Le grant par source active, indépendant
+de l'ajout, est lié à une session MFA, une activation et une époque.
+
+Dans le Web, autoriser séparément la surveillance des films Radarr,
+inspecter le couple identifiant natif/TMDB et choisir le drapeau cible.
+Vérifier l'avant/après puis confirmer la revue à usage unique (deux
+minutes). Aucun changement ne part si le drapeau demandé est déjà actif.
+Activer la surveillance peut déclencher une acquisition automatique
+ultérieure par Radarr ; ArrPilot ne demande aucune recherche immédiate.
+
+Le MCP local utilise exclusivement **`library:read movie:monitor`**,
+avec consentement Web MFA, choix de sources Radarr et case dédiée.
+Ce consentement ne donne ni recherche de métadonnées ni ajout de film,
+ni surveillance Sonarr, ni téléchargement. Outils :
+
+- `inspect_movie_monitoring` : lecture exacte `source`, `nativeMovieId` et `tmdbId` ;
+- `review_movie_monitoring` : mêmes identifiants et `monitored` cible, sans écriture ;
+- `set_movie_monitoring` : `source`, `proof` inchangée et `confirmedByUser: true` seulement après confirmation explicite ;
+- `get_movie_monitoring_receipt` : relecture du reçu par `source` et `operationId`, sans appel natif ;
+- `reconcile_movie_monitoring_receipt` : observation indépendante du reçu rapporté ou incertain, sans réémission.
+
+Le journal SQLite réserve puis admet une seule tentative après relecture
+fraîche. Un 200 est rapporté, pas observé : une nouvelle lecture exacte
+concordante peut confirmer l'état, pas la causalité du changement ou la
+présence physique du fichier. Une issue incertaine bloque une action
+conflictuelle ; ne pas rejouer le PUT. La révocation du grant, le changement
+de révision ou d'époque invalident le consentement MCP. La lecture et
+réconciliation propriétaire Web restent possibles si la session et la
+source en lecture l'autorisent.
+
+Le suivi natif d'une collection n'est pas une règle « futurs films
+uniquement ». Le contrôleur Radarr épinglé
+[CollectionController](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Collections/CollectionController.cs)
+programme un rafraîchissement lors de la mise à jour groupée ; le
+[RefreshCollectionService](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/NzbDrone.Core/Movies/RefreshCollectionService.cs)
+inscrit aussi les films connus éligibles encore absents, hors exclusions,
+et peut demander leur recherche selon `SearchOnAdd`. Cette fonction
+native ne sera pas substituée à une demande de suivi futur uniquement.
+La sélection explicite des membres connus reste un ajout groupé distinct ;
+une éventuelle autorisation plus large doit en montrer tous les effets.
+
+### Historique réel et annulation de la surveillance d’un film
+
+La source Radarr active en lecture permet au propriétaire de consulter ses
+propres intentions effectivement enregistrées, avec les états avant/après,
+le canal, la date et les transitions du journal, sans appel natif ni accès
+aux chemins. Les opérations d’autres comptes ne sont jamais affichées.
+Dans le Web, ouvrir le panneau de surveillance d'un film puis **Lire
+l’historique de surveillance des films**. Une action observée peut proposer
+une revue d'annulation, mais seule la nouvelle revue confirme l'éligibilité.
+
+La fenêtre est de 30 jours à partir de la création de l'intention originale ;
+une nouvelle décision locale sur la même identité (même d’un autre compte
+ou refusée avant émission), une autorisation révoquée/réactivée, une révision
+changée ou une observation native discordante bloquent l'inverse. ArrPilot
+compare à nouveau le drapeau et l'empreinte des réglages, vérifie le journal
+à la réservation puis à l'admission. La confirmation explicite crée une
+nouvelle intention liée au reçu original, jamais un effacement d'historique.
+Une annulation ne peut annuler un téléchargement déjà initié ni prouver
+qu'un changement natif antérieur est imputable à ArrPilot.
+
+MCP : avec le consentement exact `library:read movie:monitor`, appeler
+`get_movie_monitoring_history` avec `source`, `limit` (1–50) et `before:null`
+pour la première page ; reprendre le curseur `next` tel quel.
+`prepare_movie_monitoring_undo` prend `source` et le `operationId` du reçu
+original observé. Présenter cette revue d'inverse et obtenir la confirmation
+distincte, puis `set_movie_monitoring` avec la **nouvelle** preuve et
+`confirmedByUser: true`. Lire les reçus et, si nécessaire, les réconcilier
+sans jamais rejouer une écriture ambiguë. La révocation du scope bloque le
+MCP ; l'historique Web propriétaire reste accessible si l'accès en lecture
+et la session restent valides.
+
+### Historique réel et annulation de la surveillance des épisodes Sonarr
+
+Dans la source Sonarr active, le propriétaire peut lire son historique
+d'actions réelles, avec identités, positions sélectionnées, identifiants
+des positions réellement modifiées, canal, date, événements et lien
+éventuel à une intention originale. La lecture ne contacte pas Sonarr.
+L'annulation est une **nouvelle action inverse** : seuls les épisodes
+effectivement changés dans le reçu original sont proposés, même si
+d'autres positions avaient été sélectionnées. Le changement de la
+série, d'une saison, des fichiers déclarés ou d'un autre épisode dans
+l'observation complète peut rendre l'inverse non vérifiable.
+
+La fenêtre de 30 jours, le droit distinct, l'activation, la révision,
+l'époque et l'absence de décision plus récente sur la série sont
+revérifiés. Aucun changement de série global, de saison, de politique
+future, ni recherche ou annulation de téléchargement n'est demandé.
+
+Pour MCP, sous `library:read series:monitor` uniquement :
+`get_episode_monitoring_history` reçoit `source`, `limit` (1–50),
+`before:null` au départ, puis le curseur `next` tel quel.
+`prepare_episode_monitoring_undo` reçoit `source` et le
+`operationId` d'un reçu observé. Montrer la revue de l'inverse,
+obtenir une nouvelle confirmation, puis appeler
+`undo_episode_monitoring` avec `source`, la nouvelle preuve et
+`confirmedByUser: true`. Une preuve d'inverse ne peut pas être
+utilisée par `set_episode_monitoring`. Après réponse perdue, relire
+le reçu et réconcilier sans réémettre.
+
+### Surveillance groupée de films Radarr
+
+Depuis le panneau de surveillance d'un film existant, lire les deux
+identifiants (natif et TMDB), choisir le drapeau souhaité puis **Ajouter à la
+sélection groupée de surveillance**. Jusqu'à 100 films, éventuellement
+issus de plusieurs sources Radarr autorisées. Le lot ne permet ni ajout de
+film ni suivi de collection et refuse les doublons d'identité sur une
+même source. La revue relit les droits et chaque état ; elle récapitule
+les changements avant/après, les éléments déjà configurés et les exclusions.
+Une confirmation unique porte sur le plan ordonné exact. Une sélection
+modifiée ou expirée impose une nouvelle revue.
+
+Chaque film prêt possède une intention durable distincte ; une réponse
+rapportée mais non vérifiée ou inconnue arrête les suivantes. Les refus
+avant émission et les films déjà configurés sont indépendants. Aucun
+déplacement, suppression, recherche explicite ou téléchargement vérifié.
+Activer la surveillance peut permettre une acquisition automatique
+ultérieure par Radarr. Un délai borné peut laisser une fin de lot non
+tentée. Le lot parent est éphémère, mais ses reçus restent lisibles après
+redémarrage via la référence de récupération (plan + batchRef) ; une
+absence de reçu visible n'établit ni échec ni absence d'action. Ne jamais
+réémettre un lot ambigu. Réconcilier individuellement les reçus incertains.
+
+Le MCP utilise le consentement exact `library:read movie:monitor` et
+expose `review_movie_monitoring_batch` (plan `items` : source,
+nativeMovieId, tmdbId, monitored), `set_movie_monitoring_batch` (batchRef,
+planDigest et `confirmedByUser: true` après validation),
+`get_movie_monitoring_batch_receipts` (batchRef et plan original),
+`cancel_movie_monitoring_batch_review` (batchRef et planDigest d'une
+revue non confirmée). Les preuves enfants ne sont pas exécutables par
+la commande singleton ; chaque autorisation de source est revérifiée.
+
+### Surveillance groupée d'épisodes Sonarr / Sonarr episode monitoring batch
+
+Depuis le panneau **Modifier la surveillance des épisodes Sonarr**, lire une
+série existante, choisir le mode additif ou retrait et les positions exactes,
+puis **Ajouter les épisodes à la sélection groupée**. Une seule entrée par
+série/identité native et TVDB dans chaque source ; jusqu'à 100 épisodes au
+total, sur plusieurs séries et sources autorisées. Les épisodes S00 exigent
+l'autorisation explicite. Le récapitulatif compte les épisodes par source et
+montre les drapeaux configurés avant/après, les fichiers déclarés, les séries
+non surveillées globalement (suivi effectif inactif), et les exclusions. La
+revue n'effectue aucune écriture. Une seule confirmation couvre le plan
+ordonné exact, non modifié, avant son expiration.
+
+Each selected series has its own durable exact episode operation. An
+already-configured series is rechecked; a denied series is independent.
+Reported-but-unobserved or unknown outcomes stop the rest of the batch;
+a bounded deadline may leave later items unattempted. No series activation,
+season or future-policy changes, explicit search or download cancellation.
+Configured monitoring can permit a later automatic acquisition. Only changed
+positions are written (not every selected episode). The ephemeral group
+cannot be retried after restart. Keep the original plan and `batchRef` for
+receipt recovery. Not visible establishes neither absence nor failure.
+Reconcile each ambiguous receipt by independent observation without a retry.
+
+MCP scope: `library:read series:monitor` uniquement / only. Tools:
+
+- `review_episode_monitoring_batch`: `items` entries with `source`, `seriesId`,
+  `tvdbId`, `operation` (`add-only` or `remove-only`), `includeSpecials`, and
+  `positions` (`seasonNumber`, `episodeNumber`).
+- `set_episode_monitoring_batch`: `batchRef`, `planDigest`, and
+  `confirmedByUser: true` after displaying the full review and receiving
+  confirmation.
+- `get_episode_monitoring_batch_receipts`: `batchRef` and unchanged original
+  `plan`; use `reconcile_episode_monitoring_receipt` for an ambiguous child.
+- `cancel_episode_monitoring_batch_review`: `batchRef`, `planDigest` of the
+  unconfirmed review, never an undo of a durable write.
+
+Le droit par source et le consentement courant sont revérifiés. Une preuve
+enfant ne fonctionne pas avec les commandes de surveillance singleton ou
+annulation inverse. Neither film nor whole-series monitoring is included.
+
+### Politique de suivi global et des futures saisons Sonarr / series policy
+
+La politique est indépendante de la surveillance précise des épisodes. Sur
+une source Sonarr active et compatible, ouvrir **Vérifier l’autorisation de
+politique de suivi**, puis confirmer le droit séparé. Ce droit ne modifie
+aucune série. Dans **Politique de suivi de la série**, renseigner l'identifiant
+Sonarr natif et l'identifiant TVDB, lire l'état, choisir une seule modification :
+
+- suivi global actif/inactif (`{kind: "series", monitored: true/false}`) ;
+- suivi des futures saisons (`{kind: "future-seasons", monitorNewItems:
+"all"/"none"}`).
+
+La revue affiche les drapeaux et les nombres d'épisodes configurés et effectifs
+avant/après. Désactiver le suivi global n'efface pas les drapeaux individuels.
+Modifier la politique des futures saisons ne réactive pas la série. Aucun
+drapeau de saison existante, épisode, fichier, profil, dossier ou tag n'est
+changé par l'opération et aucune recherche explicite n'est déclenchée ; la
+surveillance peut permettre à Sonarr de télécharger ultérieurement du contenu.
+
+MCP scope: **`library:read series:policy`** only, never combined with
+`series:monitor`, `movie:monitor`, search, registration or other write scopes.
+The local consent explicitly selects the approved source and its current
+MFA-bound grant. The tool set is all-or-nothing and is not exposed through
+an external proxy:
+
+- `inspect_series_monitoring_policy`: `source`, `seriesId`, `tvdbId`.
+- `review_series_monitoring_policy`: same identity and one exact `change`.
+  Display the before/after flags and observed counts; an already-configured
+  result needs no write.
+- `set_series_monitoring_policy`: unchanged `source` and review `proof`, with
+  `confirmedByUser: true` only after the user explicitly confirms.
+- `get_series_monitoring_policy_receipt` and
+  `reconcile_series_monitoring_policy_receipt`: `source`, `operationId`.
+  A reported or uncertain native result is not a verified change. Reconcile
+  using only read operations; never replay the write. After grant revocation,
+  receipt/history and read-only reconciliation remain available to the owner
+  through Web when the original active source is still verified.
+- `get_series_monitoring_policy_history`: `source`, `limit` (1–50), and `before`
+  (null or the returned page cursor).
+- `prepare_series_monitoring_policy_undo`: `source`, `operationId`; available
+  for an observed original operation within 30 days and exact unchanged
+  surrounding source context. `undo_series_monitoring_policy`: new unchanged
+  `source` and inverse `proof`, with `confirmedByUser: true` after displaying
+  and confirming the inverse. The audit retains both decisions; it does not
+  cancel downloads. A later policy or episode decision can block the inverse.
+
+Pending global/future policy and episode monitoring writes on the same series
+conflict in both directions, independently of the actor. Source revision,
+activation, write epoch, original login and authorization are checked again.
+One reviewed write can issue at most one native request; restart or restore
+must not turn uncertainty into a new submission. Season-level editing is a
+separate future capability.
+
+### Drapeau de suivi d’une saison existante Sonarr / season policy
+
+Ce parcours est distinct de la politique globale/futures saisons et du suivi
+précis des épisodes existants. Sur une source active compatible, vérifier puis
+confirmer **l’autorisation du suivi de saison** ; cela ne change encore aucun
+média. Dans **Drapeau de suivi de saison**, indiquer les identifiants natif
+Sonarr et TVDB, le numéro de saison et lire les drapeaux. Le numéro 0 exige
+une case d'inclusion explicite des spéciaux lors de la revue. Choisir le
+drapeau de saison actif/inactif, vérifier les états configurés/effectifs et
+les nombres d'épisodes existants avant/après, puis confirmer.
+
+Aucun épisode déjà présent dans le catalogue, drapeau global ou politique des
+futures saisons n'est modifié par ce parcours. Le drapeau de saison concerne
+notamment le suivi de ses nouveaux épisodes. Un épisode déjà configuré comme
+suivi peut rester suivi même lorsque le drapeau de sa saison est désactivé ;
+le suivi effectif des épisodes dépend du suivi global. La modification ne
+réactive pas une série désactivée. Le suivi d'un ensemble d'épisodes
+existants relève du parcours séparé de surveillance exacte ou groupée.
+Aucun fichier n'est déplacé ou supprimé, aucune recherche immédiate n'est
+lancée ; Sonarr peut acquérir ultérieurement du contenu selon sa configuration.
+
+MCP scope: **`library:read season:policy`** only, never combined with
+`series:policy`, `series:monitor`, movie monitoring, search or registration.
+The consent is independent, source-specific, and tied to the current
+MFA-bound login, source activation, revision and grant epoch. Local only;
+no external proxy. The eight tools must be available together:
+
+- `inspect_season_monitoring_policy`: `source`, `seriesId`, `tvdbId`,
+  `seasonNumber`.
+- `review_season_monitoring_policy`: `source`, `seriesId`, `tvdbId`, and
+  `change` containing `seasonNumber`, `monitored`, and `includeSpecials`
+  (true exactly for S00). Display before/after; already configured means
+  no write.
+- `set_season_monitoring_policy`: unchanged `source` and review `proof`,
+  with `confirmedByUser: true` only after explicit user confirmation.
+- `get_season_monitoring_policy_receipt` and
+  `reconcile_season_monitoring_policy_receipt`: `source`, `operationId`.
+  A 202 alone does not establish a change; reconcile with independent GET
+  observations, never a repeated write. Web receipt lookup/reconciliation
+  may remain available after grant revocation under the original readable
+  active source.
+- `get_season_monitoring_policy_history`: `source`, `limit` (1–50), `before`
+  (null or cursor).
+- `prepare_season_monitoring_policy_undo`: `source`, `operationId` for a
+  verified change in the initial 30-day window, with context unchanged.
+  `undo_season_monitoring_policy`: exact new `source`, inverse `proof`, and
+  `confirmedByUser: true` after displaying and confirming the inverse.
+  An inverse records a new decision and does not cancel a download.
+
+All three Sonarr monitoring capabilities serialize pending commands affecting
+the same source and native or TVDB series identity across actors. A later
+season, global/future or episode decision can prevent inverse execution even
+if the final flags match. Uncertain native outcomes are never submitted again
+after restart or restoration.

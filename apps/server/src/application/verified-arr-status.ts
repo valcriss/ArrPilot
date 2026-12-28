@@ -29,6 +29,11 @@ import {
   type MovieAdditionEvidence,
 } from "./radarr-addition-contract.js";
 import {
+  movieMonitoringTarget,
+  movieMonitoringNativeVersion,
+  readExactRadarrMovieMonitoring,
+} from "./radarr-movie-monitoring-contract.js";
+import {
   privateRadarrMoviePreparationInput,
   projectRadarrMoviePreparation,
   readExactRadarrRegistration,
@@ -1147,6 +1152,47 @@ export function createVerifiedRadarrMovieRegistrationObservation(
       nativeMovieId: observation.result.movie.nativeId,
       observedAtMs: Date.now(),
     };
+  };
+}
+
+/** Exact, read-only current movie monitoring and unchanged-setting evidence.
+ * The write capability remains separate and can only use a fresh observation. */
+export function createVerifiedRadarrMovieMonitoringEvidenceReader(
+  options: Options,
+) {
+  return async (input: Input, permission: ReadAdmission, raw: unknown) => {
+    const target = movieMonitoringTarget.safeParse(raw);
+    if (
+      !target.success ||
+      !permission ||
+      input.kind !== "Radarr" ||
+      target.data.source !== input.instanceId ||
+      permission.signal.aborted ||
+      !(await permission.canContinue())
+    )
+      return null;
+    const status = await createVerifiedArrStatus(options)(input, permission);
+    if (
+      status.state !== "reachable" ||
+      status.version !== movieMonitoringNativeVersion ||
+      !(await permission.canContinue())
+    )
+      return null;
+    const observation = await createVerifiedRead(
+      options,
+      `/api/v3/movie?tmdbId=${target.data.tmdbId}`,
+      (_kind, body) => ({
+        state: "movie-monitoring-evidence" as const,
+        result: readExactRadarrMovieMonitoring(target.data, body),
+      }),
+      256 * 1024,
+    )(input, permission);
+    return observation.state === "movie-monitoring-evidence" &&
+      observation.result &&
+      !permission.signal.aborted &&
+      (await permission.canContinue())
+      ? observation.result
+      : null;
   };
 }
 

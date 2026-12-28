@@ -3,7 +3,14 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -20,6 +27,10 @@ import {
 } from "./native-radarr-metadata-fixture.mjs";
 
 import { qualifyNativeRadarrBatch } from "./native-radarr-batch-proof.mjs";
+import {
+  qualifyNativeRadarrMovieMonitoring,
+  qualifyNativeRadarrMovieMonitoringBatch,
+} from "./native-radarr-movie-monitoring-proof.mjs";
 
 async function requireIsolation() {
   const interfaces = (await readFile("/proc/net/dev", "utf8"))
@@ -248,6 +259,35 @@ async function main() {
     assert.equal((await api("queue?page=1&pageSize=10")).totalRecords, 0);
     assert.equal((await api("history?page=1&pageSize=10")).totalRecords, 0);
     assert.deepEqual(await api("collection"), []);
+    const monitoringDatabase = join(work, "movie-monitoring.db");
+    await copyFile(databaseFile, monitoringDatabase);
+    await qualifyNativeRadarrMovieMonitoring({
+      databaseFile: monitoringDatabase,
+      api,
+      apiKey,
+      key: await readFile(keyFile),
+      cert: await readFile(certFile),
+      ca: await readFile(caFile, "utf8"),
+      target: {
+        tmdbId: acceptedMovies[0].film.tmdbId,
+        nativeMovieId: acceptedMovies[0].nativeMovieId,
+      },
+      unrelatedTmdbId: acceptedMovies[1].film.tmdbId,
+    });
+    const monitoringGroupDatabase = join(work, "movie-monitoring-group.db");
+    await copyFile(databaseFile, monitoringGroupDatabase);
+    await qualifyNativeRadarrMovieMonitoringBatch({
+      databaseFile: monitoringGroupDatabase,
+      api,
+      apiKey,
+      key: await readFile(keyFile),
+      cert: await readFile(certFile),
+      ca: await readFile(caFile, "utf8"),
+      targets: acceptedMovies.map((x) => ({
+        nativeMovieId: x.nativeMovieId,
+        tmdbId: x.film.tmdbId,
+      })),
+    });
     await qualifyNativeRadarrBatch({
       api,
       apiKey,

@@ -120,6 +120,15 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
     Endpoint["reconcileSeriesAdditionReceipt"]
   >;
   inspectEpisodeMonitoring?: NonNullable<Endpoint["inspectEpisodeMonitoring"]>;
+  readEpisodeMonitoringHistory?: NonNullable<
+    Endpoint["readEpisodeMonitoringHistory"]
+  >;
+  prepareEpisodeMonitoringUndo?: NonNullable<
+    Endpoint["prepareEpisodeMonitoringUndo"]
+  >;
+  executeEpisodeMonitoringUndo?: NonNullable<
+    Endpoint["executeEpisodeMonitoringUndo"]
+  >;
   prepareEpisodeMonitoring?: NonNullable<Endpoint["prepareEpisodeMonitoring"]>;
   executeEpisodeMonitoring?: NonNullable<Endpoint["executeEpisodeMonitoring"]>;
   readEpisodeMonitoringReceipt?: NonNullable<
@@ -127,6 +136,94 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   >;
   reconcileEpisodeMonitoringReceipt?: NonNullable<
     Endpoint["reconcileEpisodeMonitoringReceipt"]
+  >;
+  inspectSeriesMonitoringPolicy?: NonNullable<
+    Endpoint["inspectSeriesMonitoringPolicy"]
+  >;
+  readSeriesMonitoringPolicyHistory?: NonNullable<
+    Endpoint["readSeriesMonitoringPolicyHistory"]
+  >;
+  prepareSeriesMonitoringPolicyUndo?: NonNullable<
+    Endpoint["prepareSeriesMonitoringPolicyUndo"]
+  >;
+  executeSeriesMonitoringPolicyUndo?: NonNullable<
+    Endpoint["executeSeriesMonitoringPolicyUndo"]
+  >;
+  prepareSeriesMonitoringPolicy?: NonNullable<
+    Endpoint["prepareSeriesMonitoringPolicy"]
+  >;
+  executeSeriesMonitoringPolicy?: NonNullable<
+    Endpoint["executeSeriesMonitoringPolicy"]
+  >;
+  readSeriesMonitoringPolicyReceipt?: NonNullable<
+    Endpoint["readSeriesMonitoringPolicyReceipt"]
+  >;
+  reconcileSeriesMonitoringPolicyReceipt?: NonNullable<
+    Endpoint["reconcileSeriesMonitoringPolicyReceipt"]
+  >;
+  inspectSeasonMonitoringPolicy?: NonNullable<
+    Endpoint["inspectSeasonMonitoringPolicy"]
+  >;
+  readSeasonMonitoringPolicyHistory?: NonNullable<
+    Endpoint["readSeasonMonitoringPolicyHistory"]
+  >;
+  prepareSeasonMonitoringPolicyUndo?: NonNullable<
+    Endpoint["prepareSeasonMonitoringPolicyUndo"]
+  >;
+  executeSeasonMonitoringPolicyUndo?: NonNullable<
+    Endpoint["executeSeasonMonitoringPolicyUndo"]
+  >;
+  prepareSeasonMonitoringPolicy?: NonNullable<
+    Endpoint["prepareSeasonMonitoringPolicy"]
+  >;
+  executeSeasonMonitoringPolicy?: NonNullable<
+    Endpoint["executeSeasonMonitoringPolicy"]
+  >;
+  readSeasonMonitoringPolicyReceipt?: NonNullable<
+    Endpoint["readSeasonMonitoringPolicyReceipt"]
+  >;
+  reconcileSeasonMonitoringPolicyReceipt?: NonNullable<
+    Endpoint["reconcileSeasonMonitoringPolicyReceipt"]
+  >;
+  inspectMovieMonitoring?: NonNullable<Endpoint["inspectMovieMonitoring"]>;
+  prepareEpisodeMonitoringBatch?: NonNullable<
+    Endpoint["prepareEpisodeMonitoringBatch"]
+  >;
+  executeEpisodeMonitoringBatch?: NonNullable<
+    Endpoint["executeEpisodeMonitoringBatch"]
+  >;
+  readEpisodeMonitoringBatchReceipts?: NonNullable<
+    Endpoint["readEpisodeMonitoringBatchReceipts"]
+  >;
+  cancelEpisodeMonitoringBatch?: NonNullable<
+    Endpoint["cancelEpisodeMonitoringBatch"]
+  >;
+  prepareMovieMonitoringBatch?: NonNullable<
+    Endpoint["prepareMovieMonitoringBatch"]
+  >;
+  executeMovieMonitoringBatch?: NonNullable<
+    Endpoint["executeMovieMonitoringBatch"]
+  >;
+  readMovieMonitoringBatchReceipts?: NonNullable<
+    Endpoint["readMovieMonitoringBatchReceipts"]
+  >;
+  cancelMovieMonitoringBatch?: NonNullable<
+    Endpoint["cancelMovieMonitoringBatch"]
+  >;
+
+  readMovieMonitoringHistory?: NonNullable<
+    Endpoint["readMovieMonitoringHistory"]
+  >;
+  prepareMovieMonitoringUndo?: NonNullable<
+    Endpoint["prepareMovieMonitoringUndo"]
+  >;
+  prepareMovieMonitoring?: NonNullable<Endpoint["prepareMovieMonitoring"]>;
+  executeMovieMonitoring?: NonNullable<Endpoint["executeMovieMonitoring"]>;
+  readMovieMonitoringReceipt?: NonNullable<
+    Endpoint["readMovieMonitoringReceipt"]
+  >;
+  reconcileMovieMonitoringReceipt?: NonNullable<
+    Endpoint["reconcileMovieMonitoringReceipt"]
   >;
   readQueuePair?: NonNullable<Endpoint["readQueuePair"]>;
   readPersonalPreference?: NonNullable<Endpoint["readPersonalPreference"]>;
@@ -180,10 +277,44 @@ export async function startLocalPrivateOAuthRuntime(
       options.readSeriesAdditionReceipt ||
       options.reconcileSeriesAdditionReceipt ||
       options.inspectEpisodeMonitoring ||
+      options.readEpisodeMonitoringHistory ||
+      options.prepareEpisodeMonitoringUndo ||
+      options.executeEpisodeMonitoringUndo ||
       options.prepareEpisodeMonitoring ||
       options.executeEpisodeMonitoring ||
       options.readEpisodeMonitoringReceipt ||
       options.reconcileEpisodeMonitoringReceipt ||
+      options.inspectSeriesMonitoringPolicy ||
+      options.readSeriesMonitoringPolicyHistory ||
+      options.prepareSeriesMonitoringPolicyUndo ||
+      options.executeSeriesMonitoringPolicyUndo ||
+      options.prepareSeriesMonitoringPolicy ||
+      options.executeSeriesMonitoringPolicy ||
+      options.readSeriesMonitoringPolicyReceipt ||
+      options.reconcileSeriesMonitoringPolicyReceipt ||
+      options.inspectSeasonMonitoringPolicy ||
+      options.readSeasonMonitoringPolicyHistory ||
+      options.prepareSeasonMonitoringPolicyUndo ||
+      options.executeSeasonMonitoringPolicyUndo ||
+      options.prepareSeasonMonitoringPolicy ||
+      options.executeSeasonMonitoringPolicy ||
+      options.readSeasonMonitoringPolicyReceipt ||
+      options.reconcileSeasonMonitoringPolicyReceipt ||
+      options.inspectMovieMonitoring ||
+      options.prepareEpisodeMonitoringBatch ||
+      options.executeEpisodeMonitoringBatch ||
+      options.readEpisodeMonitoringBatchReceipts ||
+      options.cancelEpisodeMonitoringBatch ||
+      options.prepareMovieMonitoringBatch ||
+      options.executeMovieMonitoringBatch ||
+      options.readMovieMonitoringBatchReceipts ||
+      options.cancelMovieMonitoringBatch ||
+      options.readMovieMonitoringHistory ||
+      options.prepareMovieMonitoringUndo ||
+      options.prepareMovieMonitoring ||
+      options.executeMovieMonitoring ||
+      options.readMovieMonitoringReceipt ||
+      options.reconcileMovieMonitoringReceipt ||
       options.readSystemHealth ||
       options.readMcpStatistics ||
       options.recordToolObservation ||
@@ -268,6 +399,105 @@ export async function startLocalPrivateOAuthRuntime(
   )
     throw Error(
       "Episode monitoring requires a complete independent capability",
+    );
+  const enableEpisodeHistory = !!(
+    options.readEpisodeMonitoringHistory &&
+    options.prepareEpisodeMonitoringUndo &&
+    options.executeEpisodeMonitoringUndo
+  );
+  if (
+    (options.readEpisodeMonitoringHistory ||
+      options.prepareEpisodeMonitoringUndo ||
+      options.executeEpisodeMonitoringUndo) &&
+    (!enableEpisodeHistory || !enableSeriesMonitor)
+  )
+    throw Error(
+      "Episode history and undo require the complete independent monitoring capability",
+    );
+  const seriesPolicyCapabilities = [
+    options.inspectSeriesMonitoringPolicy,
+    options.prepareSeriesMonitoringPolicy,
+    options.executeSeriesMonitoringPolicy,
+    options.readSeriesMonitoringPolicyReceipt,
+    options.reconcileSeriesMonitoringPolicyReceipt,
+    options.readSeriesMonitoringPolicyHistory,
+    options.prepareSeriesMonitoringPolicyUndo,
+    options.executeSeriesMonitoringPolicyUndo,
+  ];
+  const enableSeriesPolicy = seriesPolicyCapabilities.every(Boolean);
+  if (seriesPolicyCapabilities.some(Boolean) && !enableSeriesPolicy)
+    throw Error("Series policy requires a complete independent capability");
+  const seasonPolicyCapabilities = [
+    options.inspectSeasonMonitoringPolicy,
+    options.prepareSeasonMonitoringPolicy,
+    options.executeSeasonMonitoringPolicy,
+    options.readSeasonMonitoringPolicyReceipt,
+    options.reconcileSeasonMonitoringPolicyReceipt,
+    options.readSeasonMonitoringPolicyHistory,
+    options.prepareSeasonMonitoringPolicyUndo,
+    options.executeSeasonMonitoringPolicyUndo,
+  ];
+  const enableSeasonPolicy = seasonPolicyCapabilities.every(Boolean);
+  if (seasonPolicyCapabilities.some(Boolean) && !enableSeasonPolicy)
+    throw Error("Season policy requires a complete independent capability");
+  const enableMovieMonitor = !!(
+    options.inspectMovieMonitoring &&
+    options.prepareMovieMonitoring &&
+    options.executeMovieMonitoring &&
+    options.readMovieMonitoringReceipt &&
+    options.reconcileMovieMonitoringReceipt
+  );
+  if (
+    (options.inspectMovieMonitoring ||
+      options.prepareMovieMonitoring ||
+      options.executeMovieMonitoring ||
+      options.readMovieMonitoringReceipt ||
+      options.reconcileMovieMonitoringReceipt) &&
+    !enableMovieMonitor
+  )
+    throw Error("Movie monitoring requires a complete independent capability");
+  const enableSeriesMonitorBatch = !!(
+    options.prepareEpisodeMonitoringBatch &&
+    options.executeEpisodeMonitoringBatch &&
+    options.readEpisodeMonitoringBatchReceipts &&
+    options.cancelEpisodeMonitoringBatch
+  );
+  if (
+    (options.prepareEpisodeMonitoringBatch ||
+      options.executeEpisodeMonitoringBatch ||
+      options.readEpisodeMonitoringBatchReceipts ||
+      options.cancelEpisodeMonitoringBatch) &&
+    (!enableSeriesMonitorBatch || !enableSeriesMonitor)
+  )
+    throw Error(
+      "Episode monitoring batch requires complete standalone monitoring capability",
+    );
+  const enableMovieMonitorBatch = !!(
+    options.prepareMovieMonitoringBatch &&
+    options.executeMovieMonitoringBatch &&
+    options.readMovieMonitoringBatchReceipts &&
+    options.cancelMovieMonitoringBatch
+  );
+  if (
+    (options.prepareMovieMonitoringBatch ||
+      options.executeMovieMonitoringBatch ||
+      options.readMovieMonitoringBatchReceipts ||
+      options.cancelMovieMonitoringBatch) &&
+    (!enableMovieMonitorBatch || !enableMovieMonitor)
+  )
+    throw Error(
+      "Movie monitoring batch requires complete standalone monitoring capability",
+    );
+  const enableMovieHistory = !!(
+    options.readMovieMonitoringHistory && options.prepareMovieMonitoringUndo
+  );
+  if (
+    (options.readMovieMonitoringHistory ||
+      options.prepareMovieMonitoringUndo) &&
+    (!enableMovieHistory || !enableMovieMonitor)
+  )
+    throw Error(
+      "Movie history and undo require the complete independent monitoring capability",
     );
   if (options.readSonarrSeriesPreparation && !options.readSonarrLookup)
     throw Error("Series preparation requires separate metadata search scope");
@@ -471,6 +701,16 @@ export async function startLocalPrivateOAuthRuntime(
                     options.reconcileSeriesAdditionReceipt!,
                 }
               : {}),
+            ...(enableEpisodeHistory
+              ? {
+                  readEpisodeMonitoringHistory:
+                    options.readEpisodeMonitoringHistory!,
+                  prepareEpisodeMonitoringUndo:
+                    options.prepareEpisodeMonitoringUndo!,
+                  executeEpisodeMonitoringUndo:
+                    options.executeEpisodeMonitoringUndo!,
+                }
+              : {}),
             ...(enableSeriesMonitor
               ? {
                   inspectEpisodeMonitoring: options.inspectEpisodeMonitoring!,
@@ -480,6 +720,97 @@ export async function startLocalPrivateOAuthRuntime(
                     options.readEpisodeMonitoringReceipt!,
                   reconcileEpisodeMonitoringReceipt:
                     options.reconcileEpisodeMonitoringReceipt!,
+                }
+              : {}),
+            ...(enableSeriesPolicy
+              ? {
+                  readSeriesMonitoringPolicyHistory:
+                    options.readSeriesMonitoringPolicyHistory!,
+                  prepareSeriesMonitoringPolicyUndo:
+                    options.prepareSeriesMonitoringPolicyUndo!,
+                  executeSeriesMonitoringPolicyUndo:
+                    options.executeSeriesMonitoringPolicyUndo!,
+                }
+              : {}),
+            ...(enableSeriesPolicy
+              ? {
+                  inspectSeriesMonitoringPolicy:
+                    options.inspectSeriesMonitoringPolicy!,
+                  prepareSeriesMonitoringPolicy:
+                    options.prepareSeriesMonitoringPolicy!,
+                  executeSeriesMonitoringPolicy:
+                    options.executeSeriesMonitoringPolicy!,
+                  readSeriesMonitoringPolicyReceipt:
+                    options.readSeriesMonitoringPolicyReceipt!,
+                  reconcileSeriesMonitoringPolicyReceipt:
+                    options.reconcileSeriesMonitoringPolicyReceipt!,
+                }
+              : {}),
+            ...(enableSeasonPolicy
+              ? {
+                  readSeasonMonitoringPolicyHistory:
+                    options.readSeasonMonitoringPolicyHistory!,
+                  prepareSeasonMonitoringPolicyUndo:
+                    options.prepareSeasonMonitoringPolicyUndo!,
+                  executeSeasonMonitoringPolicyUndo:
+                    options.executeSeasonMonitoringPolicyUndo!,
+                }
+              : {}),
+            ...(enableSeasonPolicy
+              ? {
+                  inspectSeasonMonitoringPolicy:
+                    options.inspectSeasonMonitoringPolicy!,
+                  prepareSeasonMonitoringPolicy:
+                    options.prepareSeasonMonitoringPolicy!,
+                  executeSeasonMonitoringPolicy:
+                    options.executeSeasonMonitoringPolicy!,
+                  readSeasonMonitoringPolicyReceipt:
+                    options.readSeasonMonitoringPolicyReceipt!,
+                  reconcileSeasonMonitoringPolicyReceipt:
+                    options.reconcileSeasonMonitoringPolicyReceipt!,
+                }
+              : {}),
+            ...(enableMovieHistory
+              ? {
+                  readMovieMonitoringHistory:
+                    options.readMovieMonitoringHistory!,
+                  prepareMovieMonitoringUndo:
+                    options.prepareMovieMonitoringUndo!,
+                }
+              : {}),
+            ...(enableSeriesMonitorBatch
+              ? {
+                  prepareEpisodeMonitoringBatch:
+                    options.prepareEpisodeMonitoringBatch!,
+                  executeEpisodeMonitoringBatch:
+                    options.executeEpisodeMonitoringBatch!,
+                  readEpisodeMonitoringBatchReceipts:
+                    options.readEpisodeMonitoringBatchReceipts!,
+                  cancelEpisodeMonitoringBatch:
+                    options.cancelEpisodeMonitoringBatch!,
+                }
+              : {}),
+            ...(enableMovieMonitorBatch
+              ? {
+                  prepareMovieMonitoringBatch:
+                    options.prepareMovieMonitoringBatch!,
+                  executeMovieMonitoringBatch:
+                    options.executeMovieMonitoringBatch!,
+                  readMovieMonitoringBatchReceipts:
+                    options.readMovieMonitoringBatchReceipts!,
+                  cancelMovieMonitoringBatch:
+                    options.cancelMovieMonitoringBatch!,
+                }
+              : {}),
+            ...(enableMovieMonitor
+              ? {
+                  inspectMovieMonitoring: options.inspectMovieMonitoring!,
+                  prepareMovieMonitoring: options.prepareMovieMonitoring!,
+                  executeMovieMonitoring: options.executeMovieMonitoring!,
+                  readMovieMonitoringReceipt:
+                    options.readMovieMonitoringReceipt!,
+                  reconcileMovieMonitoringReceipt:
+                    options.reconcileMovieMonitoringReceipt!,
                 }
               : {}),
             ...(options.readMcpStatistics
@@ -525,6 +856,9 @@ export async function startLocalPrivateOAuthRuntime(
         enableMediaAdd,
         enableSeriesAdd,
         enableSeriesMonitor,
+        enableSeriesPolicy,
+        enableSeasonPolicy,
+        enableMovieMonitor,
       },
       proxy ? "https:" : "http:",
     );
@@ -542,6 +876,9 @@ export async function startLocalPrivateOAuthRuntime(
       enableMediaAdd,
       enableSeriesAdd,
       enableSeriesMonitor,
+      enableSeriesPolicy,
+      enableSeasonPolicy,
+      enableMovieMonitor,
     });
     readToken = createLocalPrivateOAuthTokenReader({
       resource,
@@ -556,6 +893,9 @@ export async function startLocalPrivateOAuthRuntime(
       enableMediaAdd,
       enableSeriesAdd,
       enableSeriesMonitor,
+      enableSeriesPolicy,
+      enableSeasonPolicy,
+      enableMovieMonitor,
     });
     return Object.freeze({
       issuer: issuerOrigin,

@@ -1,4 +1,24 @@
 import {
+  episodeMonitoringBatchConfirmInput,
+  episodeMonitoringBatchReceiptInput,
+  episodeMonitoringBatchReviewOutput,
+  episodeMonitoringBatchExecutionOutput,
+  episodeMonitoringBatchReceiptOutput,
+  matchesEpisodeMonitoringBatchReview,
+  matchesEpisodeMonitoringBatchReceipts,
+} from "../application/active-episode-monitoring-batch.js";
+import { episodeMonitoringBatchInput } from "../application/sonarr-episode-monitoring-batch-contract.js";
+import {
+  movieMonitoringBatchConfirmInput,
+  movieMonitoringBatchReceiptInput,
+  movieMonitoringBatchReviewOutput,
+  movieMonitoringBatchExecutionOutput,
+  movieMonitoringBatchReceiptOutput,
+  matchesMovieMonitoringBatchReview,
+  matchesMovieMonitoringBatchReceipts,
+} from "../application/active-movie-monitoring-batch.js";
+import { movieMonitoringBatchInput } from "../application/radarr-movie-monitoring-batch-contract.js";
+import {
   movieAdditionBatchConfirmInput,
   movieAdditionBatchReceiptInput,
   movieAdditionBatchExecutionOutput,
@@ -18,14 +38,69 @@ import {
   episodeMonitoringPrepareQuery,
   episodeMonitoringConfirmQuery,
   episodeMonitoringReceiptQuery,
+  episodeMonitoringHistoryQuery,
+  episodeMonitoringUndoQuery,
 } from "../application/active-episode-monitoring-execution.js";
+import {
+  seriesMonitoringPolicyInspectQuery,
+  seriesMonitoringPolicyPrepareQuery,
+  seriesMonitoringPolicyConfirmQuery,
+  seriesMonitoringPolicyReceiptQuery,
+  seriesMonitoringPolicyHistoryQuery,
+  seriesMonitoringPolicyUndoQuery,
+} from "../application/active-series-monitoring-policy-execution.js";
+import {
+  seasonMonitoringPolicyInspectQuery,
+  seasonMonitoringPolicyPrepareQuery,
+  seasonMonitoringPolicyConfirmQuery,
+  seasonMonitoringPolicyReceiptQuery,
+  seasonMonitoringPolicyHistoryQuery,
+  seasonMonitoringPolicyUndoQuery,
+} from "../application/active-season-monitoring-policy-execution.js";
 import {
   episodeMonitoringInspectionOutput,
   episodeMonitoringReviewOutput,
   episodeMonitoringExecutionOutput,
   episodeMonitoringReceiptOutput,
+  episodeMonitoringHistoryOutput,
+  episodeMonitoringUndoReviewOutput,
   matchesEpisodeMonitoringReview,
 } from "../application/episode-monitoring-web-contract.js";
+import {
+  seriesMonitoringPolicyInspectionOutput,
+  seriesMonitoringPolicyReviewOutput,
+  seriesMonitoringPolicyExecutionOutput,
+  seriesMonitoringPolicyReceiptOutput,
+  seriesMonitoringPolicyHistoryOutput,
+  seriesMonitoringPolicyUndoReviewOutput,
+  matchesSeriesMonitoringPolicyReview,
+} from "../application/series-monitoring-policy-web-contract.js";
+import {
+  seasonMonitoringPolicyInspectionOutput,
+  seasonMonitoringPolicyReviewOutput,
+  seasonMonitoringPolicyExecutionOutput,
+  seasonMonitoringPolicyReceiptOutput,
+  seasonMonitoringPolicyHistoryOutput,
+  seasonMonitoringPolicyUndoReviewOutput,
+  matchesSeasonMonitoringPolicyReview,
+} from "../application/season-monitoring-policy-web-contract.js";
+import {
+  movieMonitoringInspectQuery,
+  movieMonitoringPrepareQuery,
+  movieMonitoringConfirmQuery,
+  movieMonitoringReceiptQuery,
+  movieMonitoringHistoryQuery,
+  movieMonitoringUndoQuery,
+} from "../application/active-movie-monitoring-execution.js";
+import {
+  movieMonitoringInspectionOutput,
+  movieMonitoringReviewOutput,
+  movieMonitoringExecutionOutput,
+  movieMonitoringReceiptOutput,
+  movieMonitoringHistoryOutput,
+  movieMonitoringUndoReviewOutput,
+  matchesMovieMonitoringReview,
+} from "../application/movie-monitoring-web-contract.js";
 import {
   privateSonarrSeriesPreparationInput,
   privateSonarrSeriesPreparationOutput,
@@ -361,10 +436,46 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readSeriesAdditionReceipt?: PrivateCatalogue["readSeriesAdditionReceipt"];
   reconcileSeriesAdditionReceipt?: PrivateCatalogue["reconcileSeriesAdditionReceipt"];
   inspectEpisodeMonitoring?: PrivateCatalogue["inspectEpisodeMonitoring"];
+  readEpisodeMonitoringHistory?: PrivateCatalogue["readEpisodeMonitoringHistory"];
+  prepareEpisodeMonitoringUndo?: PrivateCatalogue["prepareEpisodeMonitoringUndo"];
+  executeEpisodeMonitoringUndo?: PrivateCatalogue["executeEpisodeMonitoringUndo"];
   prepareEpisodeMonitoring?: PrivateCatalogue["prepareEpisodeMonitoring"];
   executeEpisodeMonitoring?: PrivateCatalogue["executeEpisodeMonitoring"];
   readEpisodeMonitoringReceipt?: PrivateCatalogue["readEpisodeMonitoringReceipt"];
   reconcileEpisodeMonitoringReceipt?: PrivateCatalogue["reconcileEpisodeMonitoringReceipt"];
+  inspectSeriesMonitoringPolicy?: PrivateCatalogue["inspectSeriesMonitoringPolicy"];
+  readSeriesMonitoringPolicyHistory?: PrivateCatalogue["readSeriesMonitoringPolicyHistory"];
+  prepareSeriesMonitoringPolicyUndo?: PrivateCatalogue["prepareSeriesMonitoringPolicyUndo"];
+  executeSeriesMonitoringPolicyUndo?: PrivateCatalogue["executeSeriesMonitoringPolicyUndo"];
+  prepareSeriesMonitoringPolicy?: PrivateCatalogue["prepareSeriesMonitoringPolicy"];
+  executeSeriesMonitoringPolicy?: PrivateCatalogue["executeSeriesMonitoringPolicy"];
+  readSeriesMonitoringPolicyReceipt?: PrivateCatalogue["readSeriesMonitoringPolicyReceipt"];
+  reconcileSeriesMonitoringPolicyReceipt?: PrivateCatalogue["reconcileSeriesMonitoringPolicyReceipt"];
+  inspectSeasonMonitoringPolicy?: PrivateCatalogue["inspectSeasonMonitoringPolicy"];
+  readSeasonMonitoringPolicyHistory?: PrivateCatalogue["readSeasonMonitoringPolicyHistory"];
+  prepareSeasonMonitoringPolicyUndo?: PrivateCatalogue["prepareSeasonMonitoringPolicyUndo"];
+  executeSeasonMonitoringPolicyUndo?: PrivateCatalogue["executeSeasonMonitoringPolicyUndo"];
+  prepareSeasonMonitoringPolicy?: PrivateCatalogue["prepareSeasonMonitoringPolicy"];
+  executeSeasonMonitoringPolicy?: PrivateCatalogue["executeSeasonMonitoringPolicy"];
+  readSeasonMonitoringPolicyReceipt?: PrivateCatalogue["readSeasonMonitoringPolicyReceipt"];
+  reconcileSeasonMonitoringPolicyReceipt?: PrivateCatalogue["reconcileSeasonMonitoringPolicyReceipt"];
+  inspectMovieMonitoring?: PrivateCatalogue["inspectMovieMonitoring"];
+  prepareEpisodeMonitoringBatch?: PrivateCatalogue["prepareEpisodeMonitoringBatch"];
+  executeEpisodeMonitoringBatch?: PrivateCatalogue["executeEpisodeMonitoringBatch"];
+  readEpisodeMonitoringBatchReceipts?: PrivateCatalogue["readEpisodeMonitoringBatchReceipts"];
+  cancelEpisodeMonitoringBatch?: PrivateCatalogue["cancelEpisodeMonitoringBatch"];
+
+  prepareMovieMonitoringBatch?: PrivateCatalogue["prepareMovieMonitoringBatch"];
+  executeMovieMonitoringBatch?: PrivateCatalogue["executeMovieMonitoringBatch"];
+  readMovieMonitoringBatchReceipts?: PrivateCatalogue["readMovieMonitoringBatchReceipts"];
+  cancelMovieMonitoringBatch?: PrivateCatalogue["cancelMovieMonitoringBatch"];
+
+  readMovieMonitoringHistory?: PrivateCatalogue["readMovieMonitoringHistory"];
+  prepareMovieMonitoringUndo?: PrivateCatalogue["prepareMovieMonitoringUndo"];
+  prepareMovieMonitoring?: PrivateCatalogue["prepareMovieMonitoring"];
+  executeMovieMonitoring?: PrivateCatalogue["executeMovieMonitoring"];
+  readMovieMonitoringReceipt?: PrivateCatalogue["readMovieMonitoringReceipt"];
+  reconcileMovieMonitoringReceipt?: PrivateCatalogue["reconcileMovieMonitoringReceipt"];
 
   readQueuePair?: ReadQueuePair;
   readPersonalPreference?: ReturnType<
@@ -2595,6 +2706,265 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           content: [{ type: "text" as const, text: JSON.stringify(data) }],
           structuredContent: data,
         });
+        if (
+          options.readEpisodeMonitoringHistory &&
+          options.prepareEpisodeMonitoringUndo &&
+          options.executeEpisodeMonitoringUndo
+        ) {
+          server.registerTool(
+            "get_episode_monitoring_history",
+            {
+              description:
+                "Read owner-only, source-specific recorded episode monitoring history with exact positions, actually changed IDs, actor, channel, dates, outcome and events, bounded page. No native read or write.",
+              inputSchema: episodeMonitoringHistoryQuery,
+              outputSchema: episodeMonitoringHistoryOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(10000),
+              ]);
+              const r = episodeMonitoringHistoryOutput.safeParse(
+                await options.readEpisodeMonitoringHistory!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "episode-monitoring-history" &&
+                r.data.source === input.source &&
+                r.data.entries.length <= input.limit &&
+                r.data.entries.every(
+                  (e) => e.actor === auth.extra?.["accountId"],
+                )
+                ? available(r.data)
+                : unavailable("History not visible.");
+            },
+          );
+          server.registerTool(
+            "prepare_episode_monitoring_undo",
+            {
+              description:
+                "Review inverse monitoring ONLY of the original actually changed episode positions, within 30 days and exact unchanged context. No series/season/future flag change, search or download cancellation. Obtain explicit confirmation before undo_episode_monitoring with the unchanged new proof.",
+              inputSchema: episodeMonitoringUndoQuery,
+              outputSchema: episodeMonitoringUndoReviewOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(30000),
+              ]);
+              const r = episodeMonitoringUndoReviewOutput.safeParse(
+                await options.prepareEpisodeMonitoringUndo!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "episode-monitoring-undo-review" &&
+                r.data.source === input.source &&
+                r.data.undoOf === input.operationId
+                ? available(r.data)
+                : unavailable("Undo review unavailable or conflicting.");
+            },
+          );
+          server.registerTool(
+            "undo_episode_monitoring",
+            {
+              description:
+                "Only after user explicitly confirmed the inverse review, submit the unchanged source and new proof with confirmedByUser true. Only original changed positions; one new durable inverse; never retry an uncertain outcome. Does not cancel downloads.",
+              inputSchema: episodeMonitoringConfirmQuery.extend({
+                confirmedByUser: z.literal(true),
+              }),
+              outputSchema: episodeMonitoringExecutionOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: true,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(90000),
+              ]);
+              const r = episodeMonitoringExecutionOutput.safeParse(
+                await options.executeEpisodeMonitoringUndo!(
+                  auth,
+                  { source: input.source, proof: input.proof },
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                (r.data.state !== "journal-result" ||
+                  !("receipt" in r.data.result) ||
+                  (r.data.result.receipt.source === input.source &&
+                    r.data.result.receipt.operationId === input.proof))
+                ? available(r.data)
+                : unavailable(
+                    "Outcome unconfirmed. Read receipt; never retry.",
+                  );
+            },
+          );
+        }
+        if (
+          options.prepareEpisodeMonitoringBatch &&
+          options.executeEpisodeMonitoringBatch &&
+          options.readEpisodeMonitoringBatchReceipts &&
+          options.cancelEpisodeMonitoringBatch
+        ) {
+          server.registerTool(
+            "review_episode_monitoring_batch",
+            {
+              description:
+                "Review up to 100 exact episode positions grouped by distinct existing Sonarr series across authorized sources, native series and TVDB IDs and add-only/remove-only intent, before/after, exclusions and independent outcomes. No write or search. Show complete review and obtain explicit confirmation before set_episode_monitoring_batch. Keep the exact plan and batchRef for receipt recovery.",
+              inputSchema: episodeMonitoringBatchInput,
+              outputSchema: episodeMonitoringBatchReviewOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(65000),
+              ]);
+              const r = episodeMonitoringBatchReviewOutput.safeParse(
+                await options.prepareEpisodeMonitoringBatch!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "batch-review" &&
+                matchesEpisodeMonitoringBatchReview(r.data, input)
+                ? available(r.data)
+                : unavailable("Batch review unavailable.");
+            },
+          );
+          server.registerTool(
+            "set_episode_monitoring_batch",
+            {
+              description:
+                "ONLY after explicit user confirmation submit the unchanged batchRef and planDigest plus confirmedByUser true. Each ready series uses its own durable exact monitoring operation; already configured is rechecked, refused entries independent, reported or unknown outcome stops the tail. Never retry ambiguous outcomes. No series activation, season or future flag changes, search, deletion, or download guarantee.",
+              inputSchema: episodeMonitoringBatchConfirmInput.extend({
+                confirmedByUser: z.literal(true),
+              }),
+              outputSchema: episodeMonitoringBatchExecutionOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: true,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(65000),
+              ]);
+              const r = episodeMonitoringBatchExecutionOutput.safeParse(
+                await options.executeEpisodeMonitoringBatch!(
+                  auth,
+                  { batchRef: input.batchRef, planDigest: input.planDigest },
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                (r.data.state === "not-submitted" ||
+                  (r.data.batchRef === input.batchRef &&
+                    r.data.planDigest === input.planDigest))
+                ? available(r.data)
+                : unavailable(
+                    "Batch outcome unconfirmed. Read receipts; never retry the group.",
+                  );
+            },
+          );
+          server.registerTool(
+            "get_episode_monitoring_batch_receipts",
+            {
+              description:
+                "Read durable owner-only child receipts by the prior exact batchRef and unchanged original plan. No write or new native request. Not visible establishes neither absence nor failure; reconcile individual receipts if needed.",
+              inputSchema: episodeMonitoringBatchReceiptInput,
+              outputSchema: episodeMonitoringBatchReceiptOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(65000),
+              ]);
+              const r = episodeMonitoringBatchReceiptOutput.safeParse(
+                await options.readEpisodeMonitoringBatchReceipts!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "batch-receipts" &&
+                matchesEpisodeMonitoringBatchReceipts(r.data, input)
+                ? available(r.data)
+                : unavailable("Batch receipts unavailable.");
+            },
+          );
+          server.registerTool(
+            "cancel_episode_monitoring_batch_review",
+            {
+              description:
+                "Discard an unconfirmed ephemeral group review. Does not undo any confirmed operation or cancel a download.",
+              inputSchema: episodeMonitoringBatchConfirmInput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(10000),
+              ]);
+              const r = await options.cancelEpisodeMonitoringBatch!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null);
+              return r?.state === "batch-cancelled" &&
+                r.batchRef === input.batchRef &&
+                !signal.aborted
+                ? available(r)
+                : unavailable("Review no longer available.");
+            },
+          );
+        }
         server.registerTool(
           "inspect_series_episode_monitoring",
           {
@@ -2764,6 +3134,1067 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return r.success &&
               !signal.aborted &&
               r.data.state === "episode-monitoring-receipt" &&
+              r.data.receipt.source === input.source &&
+              r.data.receipt.operationId === input.operationId &&
+              r.data.receipt.state === "change-observed"
+              ? available(r.data)
+              : unavailable(
+                  "Observation unavailable or inconsistent; never retry.",
+                );
+          },
+        );
+      }
+      const seriesPolicy =
+        !!authInfo &&
+        authInfo.scopes.length === 2 &&
+        authInfo.scopes.includes("library:read") &&
+        authInfo.scopes.includes("series:policy");
+      if (
+        seriesPolicy &&
+        authInfo &&
+        options.inspectSeriesMonitoringPolicy &&
+        options.prepareSeriesMonitoringPolicy &&
+        options.executeSeriesMonitoringPolicy &&
+        options.readSeriesMonitoringPolicyReceipt &&
+        options.reconcileSeriesMonitoringPolicyReceipt
+      ) {
+        const auth = authInfo;
+        const unavailable = (message: string) => ({
+          isError: true,
+          content: [{ type: "text" as const, text: message }],
+        });
+        const available = (data: Record<string, unknown>) => ({
+          content: [{ type: "text" as const, text: JSON.stringify(data) }],
+          structuredContent: data,
+        });
+        if (
+          options.readSeriesMonitoringPolicyHistory &&
+          options.prepareSeriesMonitoringPolicyUndo &&
+          options.executeSeriesMonitoringPolicyUndo
+        ) {
+          server.registerTool(
+            "get_series_monitoring_policy_history",
+            {
+              description:
+                "Read owner-only recorded history of exact series global or future-season policy changes, actor, channel, dates and outcome. No native read or write.",
+              inputSchema: seriesMonitoringPolicyHistoryQuery,
+              outputSchema: seriesMonitoringPolicyHistoryOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(10000),
+              ]);
+              const r = seriesMonitoringPolicyHistoryOutput.safeParse(
+                await options.readSeriesMonitoringPolicyHistory!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "series-policy-history" &&
+                r.data.source === input.source &&
+                r.data.entries.length <= input.limit &&
+                r.data.entries.every(
+                  (e) => e.actor === auth.extra?.["accountId"],
+                )
+                ? available(r.data)
+                : unavailable("History not visible.");
+            },
+          );
+          server.registerTool(
+            "prepare_series_monitoring_policy_undo",
+            {
+              description:
+                "Review the inverse of the exact original global flag or future-season policy, within 30 days and unchanged complete context. No episode/season flag change, search or file move. Obtain explicit confirmation before undo_series_monitoring_policy.",
+              inputSchema: seriesMonitoringPolicyUndoQuery,
+              outputSchema: seriesMonitoringPolicyUndoReviewOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(30000),
+              ]);
+              const r = seriesMonitoringPolicyUndoReviewOutput.safeParse(
+                await options.prepareSeriesMonitoringPolicyUndo!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "series-policy-undo-review" &&
+                r.data.source === input.source &&
+                r.data.undoOf === input.operationId
+                ? available(r.data)
+                : unavailable("Undo review unavailable or conflicting.");
+            },
+          );
+          server.registerTool(
+            "undo_series_monitoring_policy",
+            {
+              description:
+                "Only after explicit user confirmation of the inverse review, submit unchanged source and new proof with confirmedByUser true. One new durable inverse; never retry an uncertain outcome. No search or file move.",
+              inputSchema: seriesMonitoringPolicyConfirmQuery.extend({
+                confirmedByUser: z.literal(true),
+              }),
+              outputSchema: seriesMonitoringPolicyExecutionOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: true,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(90000),
+              ]);
+              const r = seriesMonitoringPolicyExecutionOutput.safeParse(
+                await options.executeSeriesMonitoringPolicyUndo!(
+                  auth,
+                  { source: input.source, proof: input.proof },
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                (r.data.state !== "journal-result" ||
+                  !("receipt" in r.data.result) ||
+                  (r.data.result.receipt.source === input.source &&
+                    r.data.result.receipt.operationId === input.proof))
+                ? available(r.data)
+                : unavailable(
+                    "Outcome unconfirmed. Read receipt; never retry.",
+                  );
+            },
+          );
+        }
+        server.registerTool(
+          "inspect_series_monitoring_policy",
+          {
+            description:
+              "Read the configured global flag and future-season policy, configured/effective counts for one registered Sonarr series. Requires native seriesId and TVDB identity in the same source and independent series:policy grant. No write or search.",
+            inputSchema: seriesMonitoringPolicyInspectQuery,
+            outputSchema: seriesMonitoringPolicyInspectionOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = seriesMonitoringPolicyInspectionOutput.safeParse(
+              await options.inspectSeriesMonitoringPolicy!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state === "series-policy-inspection" &&
+              r.data.source === input.source &&
+              r.data.seriesId === input.seriesId &&
+              r.data.tvdbId === input.tvdbId
+              ? available(r.data)
+              : unavailable("Series not verified or not authorized.");
+          },
+        );
+        server.registerTool(
+          "review_series_monitoring_policy",
+          {
+            description:
+              "Review exactly one global monitored flag OR future-season monitorNewItems all/none policy for a registered Sonarr series. No implicit activation when changing future policy, no episode or season flag changes or explicit search. Show before/after and obtain explicit confirmation; use unchanged proof with confirmedByUser true. An already-configured result needs no write.",
+            inputSchema: seriesMonitoringPolicyPrepareQuery,
+            outputSchema: seriesMonitoringPolicyReviewOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = seriesMonitoringPolicyReviewOutput.safeParse(
+              await options.prepareSeriesMonitoringPolicy!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state !== "not-submitted" &&
+              matchesSeriesMonitoringPolicyReview(r.data, input)
+              ? available(r.data)
+              : unavailable("Monitoring review unavailable or not authorized.");
+          },
+        );
+        server.registerTool(
+          "set_series_monitoring_policy",
+          {
+            description:
+              "ONLY after explicit user confirmation of the exact review, submit unchanged source and one-use proof with confirmedByUser true. At most one exact series editor PUT, no episode/season flag changes, explicit search or file move. Monitoring may affect future acquisition. A matching independent observation verifies change. Never retry an ambiguous outcome; read receipt.",
+            inputSchema: seriesMonitoringPolicyConfirmQuery.extend({
+              confirmedByUser: z.literal(true),
+            }),
+            outputSchema: seriesMonitoringPolicyExecutionOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(90000),
+            ]);
+            const r = seriesMonitoringPolicyExecutionOutput.safeParse(
+              await options.executeSeriesMonitoringPolicy!(
+                auth,
+                { source: input.source, proof: input.proof },
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              (r.data.state !== "journal-result" ||
+                !("receipt" in r.data.result) ||
+                (r.data.result.receipt.source === input.source &&
+                  r.data.result.receipt.operationId === input.proof))
+              ? available(r.data)
+              : unavailable(
+                  "Operation outcome unconfirmed. Read receipt; never retry automatically.",
+                );
+          },
+        );
+        server.registerTool(
+          "get_series_monitoring_policy_receipt",
+          {
+            description:
+              "Read owner-only recorded series policy receipt by source and exact operation ID. No native requests or retries. Reported does not mean independently observed.",
+            inputSchema: seriesMonitoringPolicyReceiptQuery,
+            outputSchema: seriesMonitoringPolicyReceiptOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(10000),
+            ]);
+            const r = seriesMonitoringPolicyReceiptOutput.safeParse(
+              await options.readSeriesMonitoringPolicyReceipt!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state === "series-policy-receipt" &&
+              r.data.receipt.source === input.source &&
+              r.data.receipt.operationId === input.operationId
+              ? available(r.data)
+              : unavailable("Receipt not visible.");
+          },
+        );
+        server.registerTool(
+          "reconcile_series_monitoring_policy_receipt",
+          {
+            description:
+              "Observe the exact complete snapshot of one reported or uncertain operation under its original readable active source. Only matching observation changes local receipt; no write, search or retry. Live series:policy consent required; after revocation use Web receipt lookup.",
+            inputSchema: seriesMonitoringPolicyReceiptQuery,
+            outputSchema: seriesMonitoringPolicyReceiptOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = seriesMonitoringPolicyReceiptOutput.safeParse(
+              await options.reconcileSeriesMonitoringPolicyReceipt!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state === "series-policy-receipt" &&
+              r.data.receipt.source === input.source &&
+              r.data.receipt.operationId === input.operationId &&
+              r.data.receipt.state === "change-observed"
+              ? available(r.data)
+              : unavailable(
+                  "Observation unavailable or inconsistent; never retry.",
+                );
+          },
+        );
+      }
+      const seasonPolicy =
+        !!authInfo &&
+        authInfo.scopes.length === 2 &&
+        authInfo.scopes.includes("library:read") &&
+        authInfo.scopes.includes("season:policy");
+      if (
+        seasonPolicy &&
+        authInfo &&
+        options.inspectSeasonMonitoringPolicy &&
+        options.prepareSeasonMonitoringPolicy &&
+        options.executeSeasonMonitoringPolicy &&
+        options.readSeasonMonitoringPolicyReceipt &&
+        options.reconcileSeasonMonitoringPolicyReceipt
+      ) {
+        const auth = authInfo;
+        const unavailable = (message: string) => ({
+          isError: true,
+          content: [{ type: "text" as const, text: message }],
+        });
+        const available = (data: Record<string, unknown>) => ({
+          content: [{ type: "text" as const, text: JSON.stringify(data) }],
+          structuredContent: data,
+        });
+        if (
+          options.readSeasonMonitoringPolicyHistory &&
+          options.prepareSeasonMonitoringPolicyUndo &&
+          options.executeSeasonMonitoringPolicyUndo
+        ) {
+          server.registerTool(
+            "get_season_monitoring_policy_history",
+            {
+              description:
+                "Read owner-only recorded history of exact existing season flag changes, actor, channel, dates and outcome. No native read or write.",
+              inputSchema: seasonMonitoringPolicyHistoryQuery,
+              outputSchema: seasonMonitoringPolicyHistoryOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(10000),
+              ]);
+              const r = seasonMonitoringPolicyHistoryOutput.safeParse(
+                await options.readSeasonMonitoringPolicyHistory!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "season-policy-history" &&
+                r.data.source === input.source &&
+                r.data.entries.length <= input.limit &&
+                r.data.entries.every(
+                  (e) => e.actor === auth.extra?.["accountId"],
+                )
+                ? available(r.data)
+                : unavailable("History not visible.");
+            },
+          );
+          server.registerTool(
+            "prepare_season_monitoring_policy_undo",
+            {
+              description:
+                "Review exact inverse of original season flag within 30 days and unchanged complete context. No global, existing episode, future-season policy, search or file move. Obtain explicit confirmation before undo_season_monitoring_policy.",
+              inputSchema: seasonMonitoringPolicyUndoQuery,
+              outputSchema: seasonMonitoringPolicyUndoReviewOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(30000),
+              ]);
+              const r = seasonMonitoringPolicyUndoReviewOutput.safeParse(
+                await options.prepareSeasonMonitoringPolicyUndo!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "season-policy-undo-review" &&
+                r.data.source === input.source &&
+                r.data.undoOf === input.operationId
+                ? available(r.data)
+                : unavailable("Undo review unavailable or conflicting.");
+            },
+          );
+          server.registerTool(
+            "undo_season_monitoring_policy",
+            {
+              description:
+                "Only after explicit user confirmation of inverse review, submit unchanged source and new proof with confirmedByUser true. One durable inverse; never retry uncertain outcome. No explicit search or file move.",
+              inputSchema: seasonMonitoringPolicyConfirmQuery.extend({
+                confirmedByUser: z.literal(true),
+              }),
+              outputSchema: seasonMonitoringPolicyExecutionOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: true,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(90000),
+              ]);
+              const r = seasonMonitoringPolicyExecutionOutput.safeParse(
+                await options.executeSeasonMonitoringPolicyUndo!(
+                  auth,
+                  { source: input.source, proof: input.proof },
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                (r.data.state !== "journal-result" ||
+                  !("receipt" in r.data.result) ||
+                  (r.data.result.receipt.source === input.source &&
+                    r.data.result.receipt.operationId === input.proof))
+                ? available(r.data)
+                : unavailable(
+                    "Outcome unconfirmed. Read receipt; never retry.",
+                  );
+            },
+          );
+        }
+        server.registerTool(
+          "inspect_season_monitoring_policy",
+          {
+            description:
+              "Read configured and effective flag of one existing season, global flag and existing episode counts. Requires native seriesId, TVDB, seasonNumber and independent season:policy grant. No write or search.",
+            inputSchema: seasonMonitoringPolicyInspectQuery,
+            outputSchema: seasonMonitoringPolicyInspectionOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = seasonMonitoringPolicyInspectionOutput.safeParse(
+              await options.inspectSeasonMonitoringPolicy!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state === "season-policy-inspection" &&
+              r.data.source === input.source &&
+              r.data.seriesId === input.seriesId &&
+              r.data.tvdbId === input.tvdbId &&
+              r.data.seasonNumber === input.seasonNumber
+              ? available(r.data)
+              : unavailable("Series not verified or not authorized.");
+          },
+        );
+        server.registerTool(
+          "review_season_monitoring_policy",
+          {
+            description:
+              "Review exactly one existing season configured flag (S00 requires includeSpecials true, otherwise false). This affects season policy, not existing episode flags, global flag or future-season policy. Show before/after and obtain explicit confirmation; use unchanged proof and confirmedByUser true. No explicit search or move.",
+            inputSchema: seasonMonitoringPolicyPrepareQuery,
+            outputSchema: seasonMonitoringPolicyReviewOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = seasonMonitoringPolicyReviewOutput.safeParse(
+              await options.prepareSeasonMonitoringPolicy!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state !== "not-submitted" &&
+              matchesSeasonMonitoringPolicyReview(r.data, input)
+              ? available(r.data)
+              : unavailable("Monitoring review unavailable or not authorized.");
+          },
+        );
+        server.registerTool(
+          "set_season_monitoring_policy",
+          {
+            description:
+              "ONLY after explicit user confirmation of exact review, submit unchanged source and one-use proof with confirmedByUser true. At most one exact seasonpass POST. No existing episode, global/future-season flag change, explicit search or file move. Matching independent observation verifies the change. Never retry ambiguous outcome.",
+            inputSchema: seasonMonitoringPolicyConfirmQuery.extend({
+              confirmedByUser: z.literal(true),
+            }),
+            outputSchema: seasonMonitoringPolicyExecutionOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(90000),
+            ]);
+            const r = seasonMonitoringPolicyExecutionOutput.safeParse(
+              await options.executeSeasonMonitoringPolicy!(
+                auth,
+                { source: input.source, proof: input.proof },
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              (r.data.state !== "journal-result" ||
+                !("receipt" in r.data.result) ||
+                (r.data.result.receipt.source === input.source &&
+                  r.data.result.receipt.operationId === input.proof))
+              ? available(r.data)
+              : unavailable(
+                  "Operation outcome unconfirmed. Read receipt; never retry automatically.",
+                );
+          },
+        );
+        server.registerTool(
+          "get_season_monitoring_policy_receipt",
+          {
+            description:
+              "Read owner-only recorded season policy receipt by exact source and operation ID. No native request or retry.",
+            inputSchema: seasonMonitoringPolicyReceiptQuery,
+            outputSchema: seasonMonitoringPolicyReceiptOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(10000),
+            ]);
+            const r = seasonMonitoringPolicyReceiptOutput.safeParse(
+              await options.readSeasonMonitoringPolicyReceipt!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state === "season-policy-receipt" &&
+              r.data.receipt.source === input.source &&
+              r.data.receipt.operationId === input.operationId
+              ? available(r.data)
+              : unavailable("Receipt not visible.");
+          },
+        );
+        server.registerTool(
+          "reconcile_season_monitoring_policy_receipt",
+          {
+            description:
+              "Observe exact complete snapshot of one reported or uncertain operation under original readable active source. Only matching observation updates receipt; no native write, search or retry. Live season:policy consent required; after revocation use Web receipt lookup.",
+            inputSchema: seasonMonitoringPolicyReceiptQuery,
+            outputSchema: seasonMonitoringPolicyReceiptOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = seasonMonitoringPolicyReceiptOutput.safeParse(
+              await options.reconcileSeasonMonitoringPolicyReceipt!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state === "season-policy-receipt" &&
+              r.data.receipt.source === input.source &&
+              r.data.receipt.operationId === input.operationId &&
+              r.data.receipt.state === "change-observed"
+              ? available(r.data)
+              : unavailable(
+                  "Observation unavailable or inconsistent; never retry.",
+                );
+          },
+        );
+      }
+      const movieMonitor =
+        !!authInfo &&
+        authInfo.scopes.length === 2 &&
+        authInfo.scopes.includes("library:read") &&
+        authInfo.scopes.includes("movie:monitor");
+      if (
+        movieMonitor &&
+        authInfo &&
+        options.inspectMovieMonitoring &&
+        options.prepareMovieMonitoring &&
+        options.executeMovieMonitoring &&
+        options.readMovieMonitoringReceipt &&
+        options.reconcileMovieMonitoringReceipt
+      ) {
+        const auth = authInfo;
+        const unavailable = (message: string) => ({
+          isError: true,
+          content: [{ type: "text" as const, text: message }],
+        });
+        const available = (data: Record<string, unknown>) => ({
+          content: [{ type: "text" as const, text: JSON.stringify(data) }],
+          structuredContent: data,
+        });
+        if (
+          options.readMovieMonitoringHistory &&
+          options.prepareMovieMonitoringUndo
+        ) {
+          server.registerTool(
+            "get_movie_monitoring_history",
+            {
+              description:
+                "Read the current authorized Radarr source's owner-only monitoring intent history, before/after, channel, actor, exact IDs, outcome, and chronological audit events. Bounded keyset page; before null for the first page. No native request or write. Reversal linkage does not prove a download was cancelled.",
+              inputSchema: movieMonitoringHistoryQuery,
+              outputSchema: movieMonitoringHistoryOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(10000),
+              ]);
+              const r = movieMonitoringHistoryOutput.safeParse(
+                await options.readMovieMonitoringHistory!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "movie-monitoring-history" &&
+                r.data.source === input.source &&
+                r.data.entries.length <= input.limit &&
+                r.data.entries.every(
+                  (e) => e.actor === auth.extra?.["accountId"],
+                )
+                ? available(r.data)
+                : unavailable("History not visible.");
+            },
+          );
+          server.registerTool(
+            "prepare_movie_monitoring_undo",
+            {
+              description:
+                "Preview a new explicit inverse monitoring action for an original observed receipt, only within 30 days and if the source, epoch, exact current snapshot and all later local decisions permit it. No write, no download cancellation. Show the complete inverse before/after review and obtain explicit confirmation; use the new proof with set_movie_monitoring and confirmedByUser true. Do not retry unknown outcomes.",
+              inputSchema: movieMonitoringUndoQuery,
+              outputSchema: movieMonitoringUndoReviewOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(30000),
+              ]);
+              const r = movieMonitoringUndoReviewOutput.safeParse(
+                await options.prepareMovieMonitoringUndo!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "movie-monitoring-undo-review" &&
+                r.data.source === input.source &&
+                r.data.undoOf === input.operationId
+                ? available(r.data)
+                : unavailable("Undo review unavailable or conflicting.");
+            },
+          );
+        }
+        if (
+          options.prepareMovieMonitoringBatch &&
+          options.executeMovieMonitoringBatch &&
+          options.readMovieMonitoringBatchReceipts &&
+          options.cancelMovieMonitoringBatch
+        ) {
+          server.registerTool(
+            "review_movie_monitoring_batch",
+            {
+              description:
+                "Review up to 100 explicitly named existing Radarr films across authorized sources, every native and TMDB ID and desired monitoring flag, before/after, exclusions and independent outcomes. No write or search. Show complete review and obtain explicit confirmation before set_movie_monitoring_batch. Keep the exact plan and batchRef for receipt recovery.",
+              inputSchema: movieMonitoringBatchInput,
+              outputSchema: movieMonitoringBatchReviewOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(65000),
+              ]);
+              const r = movieMonitoringBatchReviewOutput.safeParse(
+                await options.prepareMovieMonitoringBatch!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "batch-review" &&
+                matchesMovieMonitoringBatchReview(r.data, input)
+                ? available(r.data)
+                : unavailable("Batch review unavailable.");
+            },
+          );
+          server.registerTool(
+            "set_movie_monitoring_batch",
+            {
+              description:
+                "ONLY after explicit user confirmation submit the unchanged batchRef and planDigest plus confirmedByUser true. Each ready film uses its own durable exact monitoring operation; already configured is rechecked, refused entries independent, reported or unknown outcome stops the tail. Never retry ambiguous outcomes. No search, file move, deletion, or download guarantee.",
+              inputSchema: movieMonitoringBatchConfirmInput.extend({
+                confirmedByUser: z.literal(true),
+              }),
+              outputSchema: movieMonitoringBatchExecutionOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: true,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(65000),
+              ]);
+              const r = movieMonitoringBatchExecutionOutput.safeParse(
+                await options.executeMovieMonitoringBatch!(
+                  auth,
+                  { batchRef: input.batchRef, planDigest: input.planDigest },
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                (r.data.state === "not-submitted" ||
+                  (r.data.batchRef === input.batchRef &&
+                    r.data.planDigest === input.planDigest))
+                ? available(r.data)
+                : unavailable(
+                    "Batch outcome unconfirmed. Read receipts; never retry the group.",
+                  );
+            },
+          );
+          server.registerTool(
+            "get_movie_monitoring_batch_receipts",
+            {
+              description:
+                "Read durable owner-only child receipts by the prior exact batchRef and unchanged original plan. No write or new native request. Not visible establishes neither absence nor failure; reconcile individual receipts if needed.",
+              inputSchema: movieMonitoringBatchReceiptInput,
+              outputSchema: movieMonitoringBatchReceiptOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(65000),
+              ]);
+              const r = movieMonitoringBatchReceiptOutput.safeParse(
+                await options.readMovieMonitoringBatchReceipts!(
+                  auth,
+                  input,
+                  signal,
+                ).catch(() => null),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.state === "batch-receipts" &&
+                matchesMovieMonitoringBatchReceipts(r.data, input)
+                ? available(r.data)
+                : unavailable("Batch receipts unavailable.");
+            },
+          );
+          server.registerTool(
+            "cancel_movie_monitoring_batch_review",
+            {
+              description:
+                "Discard an unconfirmed ephemeral group review. Does not undo any confirmed operation or cancel a download.",
+              inputSchema: movieMonitoringBatchConfirmInput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(10000),
+              ]);
+              const r = await options.cancelMovieMonitoringBatch!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null);
+              return r?.state === "batch-cancelled" &&
+                r.batchRef === input.batchRef &&
+                !signal.aborted
+                ? available(r)
+                : unavailable("Review no longer available.");
+            },
+          );
+        }
+        server.registerTool(
+          "inspect_movie_monitoring",
+          {
+            description:
+              "Read exact current monitoring/file flags for one already registered Radarr movie, with native movie ID and TMDB identity in the same source. No change or search; requires separate movie:monitor consent and source grant.",
+            inputSchema: movieMonitoringInspectQuery,
+            outputSchema: movieMonitoringInspectionOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = movieMonitoringInspectionOutput.safeParse(
+              await options.inspectMovieMonitoring!(auth, input, signal).catch(
+                () => null,
+              ),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state === "movie-monitoring-inspection" &&
+              r.data.source === input.source &&
+              r.data.nativeMovieId === input.nativeMovieId &&
+              r.data.tmdbId === input.tmdbId
+              ? available(r.data)
+              : unavailable("Movie not verified or not authorized.");
+          },
+        );
+        server.registerTool(
+          "review_movie_monitoring",
+          {
+            description:
+              "Review an exact monitoring change for one already registered Radarr movie, including its current flag, requested flag and native/TMDB identity. No profile, folder, tag, file, collection or explicit search change. Present the complete result and obtain explicit user confirmation before set_movie_monitoring with its unchanged proof. Already configured needs no write.",
+            inputSchema: movieMonitoringPrepareQuery,
+            outputSchema: movieMonitoringReviewOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = movieMonitoringReviewOutput.safeParse(
+              await options.prepareMovieMonitoring!(auth, input, signal).catch(
+                () => null,
+              ),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state !== "not-submitted" &&
+              matchesMovieMonitoringReview(r.data, input)
+              ? available(r.data)
+              : unavailable("Monitoring review unavailable or not authorized.");
+          },
+        );
+        server.registerTool(
+          "set_movie_monitoring",
+          {
+            description:
+              "ONLY after explicit user confirmation submit the unchanged source and one-use proof from review_movie_monitoring, with confirmedByUser true. One movie flag only; no other settings, move, deletion, collection changes or immediate search. Enabling monitoring may lead to later acquisition by Radarr. Native response is not proof of observation; never retry an ambiguous outcome; read the receipt.",
+            inputSchema: movieMonitoringConfirmQuery.extend({
+              confirmedByUser: z.literal(true),
+            }),
+            outputSchema: movieMonitoringExecutionOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(90000),
+            ]);
+            const r = movieMonitoringExecutionOutput.safeParse(
+              await options.executeMovieMonitoring!(
+                auth,
+                { source: input.source, proof: input.proof },
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              (r.data.state !== "journal-result" ||
+                !("receipt" in r.data.result) ||
+                (r.data.result.receipt.source === input.source &&
+                  r.data.result.receipt.operationId === input.proof))
+              ? available(r.data)
+              : unavailable(
+                  "Operation outcome unconfirmed. Read receipt; never retry automatically.",
+                );
+          },
+        );
+        server.registerTool(
+          "get_movie_monitoring_receipt",
+          {
+            description:
+              "Read the owner-only recorded movie monitoring receipt by source and exact operation ID (review proof). No native requests or retries. Reported does not mean independently observed.",
+            inputSchema: movieMonitoringReceiptQuery,
+            outputSchema: movieMonitoringReceiptOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(10000),
+            ]);
+            const r = movieMonitoringReceiptOutput.safeParse(
+              await options.readMovieMonitoringReceipt!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state === "movie-monitoring-receipt" &&
+              r.data.receipt.source === input.source &&
+              r.data.receipt.operationId === input.operationId
+              ? available(r.data)
+              : unavailable("Receipt not visible.");
+          },
+        );
+        server.registerTool(
+          "reconcile_movie_monitoring_receipt",
+          {
+            description:
+              "Explicitly observe the exact complete snapshot of one reported or uncertain operation under its original readable active source. Only a matching observation changes the local receipt; no native write, search, or retry. A live movie:monitor consent is required; after revocation use the Web receipt lookup.",
+            inputSchema: movieMonitoringReceiptQuery,
+            outputSchema: movieMonitoringReceiptOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = movieMonitoringReceiptOutput.safeParse(
+              await options.reconcileMovieMonitoringReceipt!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state === "movie-monitoring-receipt" &&
               r.data.receipt.source === input.source &&
               r.data.receipt.operationId === input.operationId &&
               r.data.receipt.state === "change-observed"

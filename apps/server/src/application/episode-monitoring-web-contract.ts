@@ -4,6 +4,8 @@ import {
   episodeMonitoringPrepareQuery,
   episodeMonitoringConfirmQuery,
   episodeMonitoringReceiptQuery,
+  episodeMonitoringHistoryQuery,
+  episodeMonitoringUndoQuery,
 } from "./active-episode-monitoring-execution.js";
 const source = episodeMonitoringInspectQuery.shape.source,
   id = z.int().positive().max(2147483647);
@@ -81,7 +83,7 @@ export const episodeMonitoringReviewOutput = z.discriminatedUnion("state", [
         r.episodes.some((e) => e.before !== e.after),
     ),
 ]);
-const receipt = z
+export const episodeMonitoringReceipt = z
   .strictObject({
     operationId: z.uuidv4(),
     source: source.nullable(),
@@ -138,7 +140,10 @@ export const episodeMonitoringExecutionOutput = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("journal-result"),
     result: z.union([
-      z.strictObject({ state: z.enum(["recorded", "replayed"]), receipt }),
+      z.strictObject({
+        state: z.enum(["recorded", "replayed"]),
+        receipt: episodeMonitoringReceipt,
+      }),
       z.strictObject({
         state: z.enum(["conflict", "denied", "invalid", "unavailable"]),
       }),
@@ -147,8 +152,112 @@ export const episodeMonitoringExecutionOutput = z.discriminatedUnion("state", [
 ]);
 export const episodeMonitoringReceiptOutput = z.discriminatedUnion("state", [
   denied,
-  z.strictObject({ state: z.literal("episode-monitoring-receipt"), receipt }),
+  z.strictObject({
+    state: z.literal("episode-monitoring-receipt"),
+    receipt: episodeMonitoringReceipt,
+  }),
 ]);
+export const episodeMonitoringUndoReviewOutput = z.discriminatedUnion("state", [
+  denied,
+  z
+    .strictObject({
+      state: z.literal("episode-monitoring-undo-review"),
+      ...identity,
+      operation,
+      proof: z.uuidv4(),
+      undoOf: z.uuidv4(),
+      expiresInMs: z.literal(120000),
+      episodes: z
+        .array(
+          z.strictObject({
+            ...position,
+            before: z.boolean(),
+            after: z.boolean(),
+            hasFile: z.boolean(),
+          }),
+        )
+        .min(1)
+        .max(100)
+        .refine(distinctPositions),
+      includeSpecials: z.boolean(),
+      ...noEffect,
+      seasonFlagsChanged: z.literal(false),
+      futurePolicyChanged: z.literal(false),
+      authorization: z.literal("confirmation-required"),
+      downloadCancellation: z.literal(false),
+    })
+    .refine(
+      (r) =>
+        r.proof !== r.undoOf &&
+        r.includeSpecials === r.episodes.some((e) => e.seasonNumber === 0) &&
+        r.episodes.every(
+          (e) =>
+            e.before !== e.after && e.after === (r.operation === "add-only"),
+        ),
+    ),
+]);
+export const episodeMonitoringHistoryOutput = z.discriminatedUnion("state", [
+  denied,
+  z
+    .strictObject({
+      state: z.literal("episode-monitoring-history"),
+      source,
+      entries: z
+        .array(
+          z.strictObject({
+            actor: z.string().min(1).max(128),
+            channel: z.enum(["web", "mcp"]),
+            receipt: episodeMonitoringReceipt,
+            undoOf: z.uuidv4().nullable(),
+            events: z
+              .array(
+                z.strictObject({
+                  observedAtMs: z.int().positive(),
+                  state: episodeMonitoringReceipt.shape.state,
+                  reason: episodeMonitoringReceipt.shape.reason,
+                }),
+              )
+              .min(1)
+              .max(8),
+          }),
+        )
+        .max(50),
+      next: episodeMonitoringHistoryQuery.shape.before,
+    })
+    .refine(
+      (v) =>
+        v.entries.every(
+          (e) =>
+            e.receipt.source === v.source && e.undoOf !== e.receipt.operationId,
+        ) &&
+        new Set(v.entries.map((e) => e.receipt.operationId)).size ===
+          v.entries.length &&
+        (!v.next ||
+          (v.entries.at(-1)?.receipt.operationId === v.next.operationId &&
+            v.entries.at(-1)?.receipt.createdAtMs === v.next.createdAtMs)),
+    ),
+]);
+export const prepareEpisodeMonitoringUndoWebInput = z
+  .strictObject({
+    action: z.literal("episode-monitoring-undo-prepare"),
+    draftId: source,
+    query: episodeMonitoringUndoQuery,
+  })
+  .refine((v) => v.draftId === v.query.source);
+export const executeEpisodeMonitoringUndoWebInput = z
+  .strictObject({
+    action: z.literal("episode-monitoring-undo-confirm"),
+    draftId: source,
+    query: episodeMonitoringConfirmQuery,
+  })
+  .refine((v) => v.draftId === v.query.source);
+export const episodeMonitoringHistoryWebInput = z
+  .strictObject({
+    action: z.literal("episode-monitoring-history"),
+    draftId: source,
+    query: episodeMonitoringHistoryQuery,
+  })
+  .refine((v) => v.draftId === v.query.source);
 export const inspectEpisodeMonitoringWebInput = z
   .strictObject({
     action: z.literal("episode-monitoring-inspect"),

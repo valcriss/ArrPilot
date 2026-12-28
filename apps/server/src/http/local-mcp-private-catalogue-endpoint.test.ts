@@ -1,4 +1,12 @@
 import {
+  episodeMonitoringBatchChildId,
+  episodeMonitoringBatchDigest,
+} from "../application/sonarr-episode-monitoring-batch-contract.js";
+import {
+  movieMonitoringBatchDigest,
+  movieMonitoringBatchChildId,
+} from "../application/radarr-movie-monitoring-batch-contract.js";
+import {
   movieAdditionBatchChildId,
   movieAdditionBatchDigest,
 } from "../application/radarr-movie-addition-batch-contract.js";
@@ -1832,6 +1840,115 @@ test("episode monitoring tools are independent from metadata/addition and enforc
     reconcile = vi
       .fn<NonNullable<Options["reconcileEpisodeMonitoringReceipt"]>>()
       .mockResolvedValue(settled as never);
+  const undoProof = "22222222-2222-4222-8222-222222222222";
+  const historyData = {
+    state: "episode-monitoring-history",
+    source,
+    entries: [
+      {
+        actor: "owner",
+        channel: "mcp",
+        receipt: settled.receipt,
+        undoOf: null,
+        events: [
+          {
+            observedAtMs: 1001,
+            state: "change-observed",
+            reason: "change-observed",
+          },
+        ],
+      },
+    ],
+    next: null,
+  };
+  const undoData = {
+    ...review,
+    state: "episode-monitoring-undo-review",
+    proof: undoProof,
+    undoOf: proof,
+    operation: "remove-only",
+    episodes: [{ ...position, before: true, after: false, hasFile: true }],
+    downloadCancellation: false,
+  };
+  const undoReceipt = {
+    ...settled.receipt,
+    operationId: undoProof,
+    operation: "remove-only",
+  };
+  const history = vi
+    .fn<NonNullable<Options["readEpisodeMonitoringHistory"]>>()
+    .mockResolvedValue(historyData as never);
+  const undo = vi
+    .fn<NonNullable<Options["prepareEpisodeMonitoringUndo"]>>()
+    .mockResolvedValue(undoData as never);
+  const undoExecute = vi
+    .fn<NonNullable<Options["executeEpisodeMonitoringUndo"]>>()
+    .mockResolvedValue({
+      state: "journal-result",
+      result: { state: "recorded", receipt: undoReceipt },
+    } as never);
+  const batchPlan = {
+    items: [
+      choose,
+      { ...choose, tvdbId: 402, seriesId: 22, operation: "remove-only" },
+    ],
+  };
+  const bRef = "33333333-3333-4333-8333-333333333333",
+    bDigest = episodeMonitoringBatchDigest(batchPlan)!;
+  const bQuery = { batchRef: bRef, planDigest: bDigest };
+  const bReview = {
+    state: "batch-review",
+    ...bQuery,
+    expiresInMs: 120000,
+    confirmable: true,
+    authorization: "confirmation-required",
+    searchRequested: false,
+    entries: batchPlan.items.map((e) => ({
+      ...e,
+      outcome: "ready",
+      seriesMonitored: true,
+      episodes: e.positions.map((p) => ({
+        ...p,
+        before: e.operation !== "add-only",
+        after: e.operation === "add-only",
+        hasFile: false,
+      })),
+    })),
+  };
+  const bResult = {
+    state: "batch-result",
+    ...bQuery,
+    transfer: "not-verified",
+    entries: batchPlan.items.map((e, i) => ({
+      ...e,
+      operationId: episodeMonitoringBatchChildId(bRef, batchPlan, i)!,
+      outcome: "change-observed",
+      searchRequested: false,
+      download: "not-verified",
+    })),
+  };
+  const bReceipts = {
+    state: "batch-receipts",
+    ...bQuery,
+    absence: "not-established",
+    entries: batchPlan.items.map((e, i) => ({
+      ...e,
+      operationId: episodeMonitoringBatchChildId(bRef, batchPlan, i)!,
+      state: "not-visible",
+    })),
+  };
+  const batchPrepare = vi
+    .fn<NonNullable<Options["prepareEpisodeMonitoringBatch"]>>()
+    .mockResolvedValue(bReview as never);
+  const batchExecute = vi
+    .fn<NonNullable<Options["executeEpisodeMonitoringBatch"]>>()
+    .mockResolvedValue(bResult as never);
+  const batchReceipts = vi
+    .fn<NonNullable<Options["readEpisodeMonitoringBatchReceipts"]>>()
+    .mockResolvedValue(bReceipts as never);
+  const batchCancel = vi
+    .fn<NonNullable<Options["cancelEpisodeMonitoringBatch"]>>()
+    .mockResolvedValue({ state: "batch-cancelled", batchRef: bRef } as never);
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
     resourceOrigin: origin,
     issuer,
@@ -1847,6 +1964,13 @@ test("episode monitoring tools are independent from metadata/addition and enforc
     },
     readPage: async () => null,
     inspectEpisodeMonitoring: inspection,
+    prepareEpisodeMonitoringBatch: batchPrepare,
+    executeEpisodeMonitoringBatch: batchExecute,
+    readEpisodeMonitoringBatchReceipts: batchReceipts,
+    cancelEpisodeMonitoringBatch: batchCancel,
+    readEpisodeMonitoringHistory: history,
+    prepareEpisodeMonitoringUndo: undo,
+    executeEpisodeMonitoringUndo: undoExecute,
     prepareEpisodeMonitoring: prepare,
     executeEpisodeMonitoring: execute,
     readEpisodeMonitoringReceipt: read,
@@ -1909,6 +2033,12 @@ test("episode monitoring tools are independent from metadata/addition and enforc
         },
       });
       expect(await call(2)).not.toHaveProperty("result.structuredContent");
+      expect(
+        await post("tools/call", {
+          name: "set_episode_monitoring_batch",
+          arguments: { ...bQuery, confirmedByUser: true },
+        }),
+      ).not.toHaveProperty("result.structuredContent");
     }
     for (const cb of [inspection, prepare, execute, read, reconcile])
       expect(cb).not.toHaveBeenCalled();
@@ -1935,6 +2065,111 @@ test("episode monitoring tools are independent from metadata/addition and enforc
     expect(await call(4)).toMatchObject({
       result: { structuredContent: settled },
     });
+    const hArgs = { source, limit: 10, before: null },
+      uArgs = { source, operationId: proof };
+    expect(
+      await post("tools/call", {
+        name: "get_episode_monitoring_history",
+        arguments: hArgs,
+      }),
+    ).toMatchObject({ result: { structuredContent: historyData } });
+    expect(
+      await post("tools/call", {
+        name: "prepare_episode_monitoring_undo",
+        arguments: uArgs,
+      }),
+    ).toMatchObject({ result: { structuredContent: undoData } });
+    expect(
+      await post("tools/call", {
+        name: "undo_episode_monitoring",
+        arguments: { source, proof: undoProof },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(undoExecute).not.toHaveBeenCalled();
+    expect(
+      await post("tools/call", {
+        name: "undo_episode_monitoring",
+        arguments: { source, proof: undoProof, confirmedByUser: true },
+      }),
+    ).toMatchObject({
+      result: { structuredContent: { result: { receipt: undoReceipt } } },
+    });
+    history.mockResolvedValueOnce({
+      ...historyData,
+      entries: [{ ...historyData.entries[0], actor: "another" }],
+    } as never);
+    expect(
+      await post("tools/call", {
+        name: "get_episode_monitoring_history",
+        arguments: hArgs,
+      }),
+    ).toMatchObject({ result: { isError: true } });
+    expect(
+      await post("tools/call", {
+        name: "review_episode_monitoring_batch",
+        arguments: batchPlan,
+      }),
+    ).toMatchObject({ result: { structuredContent: bReview } });
+    expect(
+      await post("tools/call", {
+        name: "set_episode_monitoring_batch",
+        arguments: bQuery,
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(batchExecute).not.toHaveBeenCalled();
+    expect(
+      await post("tools/call", {
+        name: "set_episode_monitoring_batch",
+        arguments: { ...bQuery, confirmedByUser: true },
+      }),
+    ).toMatchObject({ result: { structuredContent: bResult } });
+    expect(
+      await post("tools/call", {
+        name: "get_episode_monitoring_batch_receipts",
+        arguments: { batchRef: bRef, plan: batchPlan },
+      }),
+    ).toMatchObject({ result: { structuredContent: bReceipts } });
+    expect(
+      await post("tools/call", {
+        name: "cancel_episode_monitoring_batch_review",
+        arguments: bQuery,
+      }),
+    ).toMatchObject({
+      result: {
+        structuredContent: { state: "batch-cancelled", batchRef: bRef },
+      },
+    });
+    batchPrepare.mockResolvedValueOnce({
+      ...bReview,
+      planDigest: "0".repeat(64),
+    } as never);
+    batchExecute.mockResolvedValueOnce({
+      ...bResult,
+      batchRef: proof,
+    } as never);
+    batchReceipts.mockResolvedValueOnce({
+      ...bReceipts,
+      entries: [
+        { ...bReceipts.entries[0], operationId: proof },
+        bReceipts.entries[1],
+      ],
+    } as never);
+    batchCancel.mockResolvedValueOnce({
+      state: "batch-cancelled",
+      batchRef: proof,
+    } as never);
+    for (const [name, args] of [
+      ["review_episode_monitoring_batch", batchPlan],
+      ["set_episode_monitoring_batch", { ...bQuery, confirmedByUser: true }],
+      [
+        "get_episode_monitoring_batch_receipts",
+        { batchRef: bRef, plan: batchPlan },
+      ],
+      ["cancel_episode_monitoring_batch_review", bQuery],
+    ] as const)
+      expect(await post("tools/call", { name, arguments: args })).toMatchObject(
+        { result: { isError: true } },
+      );
     inspection.mockResolvedValueOnce({ ...inspect, tvdbId: 999 } as never);
     prepare.mockResolvedValueOnce({
       ...review,
@@ -1953,6 +2188,456 @@ test("episode monitoring tools are independent from metadata/addition and enforc
     } as never);
     reconcile.mockResolvedValueOnce({
       state: "episode-monitoring-receipt",
+      receipt,
+    } as never);
+    for (let i = 0; i < names.length; i++)
+      expect(await call(i)).toMatchObject({ result: { isError: true } });
+    for (const cb of [inspection, prepare, execute, read, reconcile])
+      cb.mockRejectedValueOnce(Error("private fixture secret"));
+    for (let i = 0; i < names.length; i++) {
+      const r = await call(i);
+      expect(r).toMatchObject({ result: { isError: true } });
+      expect(JSON.stringify(r)).not.toContain("private fixture secret");
+    }
+  } finally {
+    await endpoint.close();
+  }
+});
+
+test("movie monitoring tools are independent from metadata/addition and enforce exact selected movie and receipts", async () => {
+  let scopes = ["library:read"];
+  const proof = "11111111-2222-4333-8444-555555555555",
+    identity = { source, nativeMovieId: 81, tmdbId: 401 };
+  const inspect = {
+    state: "movie-monitoring-inspection",
+    ...identity,
+    title: "Fixture",
+    year: 2020,
+    monitored: false,
+    effectiveMonitored: false,
+    hasFile: true,
+    searchRequested: false,
+  };
+  const choose = { ...identity, monitored: true };
+  const review = {
+    state: "movie-monitoring-review",
+    ...identity,
+    title: "Fixture",
+    year: 2020,
+    proof,
+    expiresInMs: 120000,
+    before: false,
+    after: true,
+    hasFile: true,
+    futureAutomaticSearchPossible: true,
+    searchRequested: false,
+    otherSettingsChanged: false,
+    authorization: "confirmation-required",
+  };
+  const receipt = {
+    operationId: proof,
+    ...identity,
+    channel: "mcp",
+    beforeMonitored: false,
+    monitored: true,
+    state: "reported",
+    reason: "native-reported",
+    createdAtMs: 1000,
+    updatedAtMs: 1001,
+    searchRequested: false,
+    download: "not-verified",
+  };
+  const settled = {
+    state: "movie-monitoring-receipt",
+    receipt: {
+      ...receipt,
+      state: "change-observed",
+      reason: "change-observed",
+    },
+  };
+  type Options = Parameters<typeof createLocalMcpPrivateCatalogueEndpoint>[0];
+  const inspection = vi
+      .fn<NonNullable<Options["inspectMovieMonitoring"]>>()
+      .mockResolvedValue(inspect as never),
+    prepare = vi
+      .fn<NonNullable<Options["prepareMovieMonitoring"]>>()
+      .mockResolvedValue(review as never),
+    execute = vi
+      .fn<NonNullable<Options["executeMovieMonitoring"]>>()
+      .mockResolvedValue({
+        state: "journal-result",
+        result: { state: "recorded", receipt },
+      } as never),
+    read = vi
+      .fn<NonNullable<Options["readMovieMonitoringReceipt"]>>()
+      .mockResolvedValue({
+        state: "movie-monitoring-receipt",
+        receipt,
+      } as never),
+    reconcile = vi
+      .fn<NonNullable<Options["reconcileMovieMonitoringReceipt"]>>()
+      .mockResolvedValue(settled as never);
+  const historyData = {
+    state: "movie-monitoring-history",
+    source,
+    entries: [
+      {
+        actor: "owner",
+        receipt: settled.receipt,
+        undoOf: null,
+        events: [
+          {
+            observedAtMs: 1001,
+            state: "change-observed",
+            reason: "change-observed",
+          },
+        ],
+      },
+    ],
+    next: null,
+  };
+  const undoData = {
+    ...review,
+    state: "movie-monitoring-undo-review",
+    proof: "22222222-2222-4222-8222-222222222222",
+    undoOf: proof,
+    before: true,
+    after: false,
+    futureAutomaticSearchPossible: false,
+    downloadCancellation: false,
+  };
+  const history = vi
+    .fn<NonNullable<Options["readMovieMonitoringHistory"]>>()
+    .mockResolvedValue(historyData as never);
+  const undo = vi
+    .fn<NonNullable<Options["prepareMovieMonitoringUndo"]>>()
+    .mockResolvedValue(undoData as never);
+  const batchPlan = {
+    items: [
+      choose,
+      { ...choose, tmdbId: 402, nativeMovieId: 82, monitored: false },
+    ],
+  };
+  const bRef = "33333333-3333-4333-8333-333333333333",
+    bDigest = movieMonitoringBatchDigest(batchPlan)!;
+  const bQuery = { batchRef: bRef, planDigest: bDigest };
+  const bReview = {
+    state: "batch-review",
+    ...bQuery,
+    expiresInMs: 120000,
+    confirmable: true,
+    authorization: "confirmation-required",
+    searchRequested: false,
+    entries: batchPlan.items.map((e) => ({
+      ...e,
+      outcome: "ready",
+      title: "Fixture",
+      year: 2020,
+      before: !e.monitored,
+      after: e.monitored,
+      hasFile: false,
+      futureAutomaticSearchPossible: e.monitored,
+    })),
+  };
+  const bResult = {
+    state: "batch-result",
+    ...bQuery,
+    transfer: "not-verified",
+    entries: batchPlan.items.map((e, i) => ({
+      ...e,
+      operationId: movieMonitoringBatchChildId(bRef, batchPlan, i)!,
+      outcome: "change-observed",
+      searchRequested: false,
+      download: "not-verified",
+    })),
+  };
+  const bReceipts = {
+    state: "batch-receipts",
+    ...bQuery,
+    absence: "not-established",
+    entries: batchPlan.items.map((e, i) => ({
+      ...e,
+      operationId: movieMonitoringBatchChildId(bRef, batchPlan, i)!,
+      state: "not-visible",
+    })),
+  };
+  const batchPrepare = vi
+    .fn<NonNullable<Options["prepareMovieMonitoringBatch"]>>()
+    .mockResolvedValue(bReview as never);
+  const batchExecute = vi
+    .fn<NonNullable<Options["executeMovieMonitoringBatch"]>>()
+    .mockResolvedValue(bResult as never);
+  const batchReceipts = vi
+    .fn<NonNullable<Options["readMovieMonitoringBatchReceipts"]>>()
+    .mockResolvedValue(bReceipts as never);
+  const batchCancel = vi
+    .fn<NonNullable<Options["cancelMovieMonitoringBatch"]>>()
+    .mockResolvedValue({ state: "batch-cancelled", batchRef: bRef } as never);
+  const endpoint = createLocalMcpPrivateCatalogueEndpoint({
+    resourceOrigin: origin,
+    issuer,
+    verifier: {
+      verifyAccessToken: async (token) => ({
+        token,
+        clientId: "sdk",
+        resource,
+        scopes,
+        extra: { accountId: "owner", consentId: "grant" },
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+      }),
+    },
+    readPage: async () => null,
+    inspectMovieMonitoring: inspection,
+    prepareMovieMonitoringBatch: batchPrepare,
+    executeMovieMonitoringBatch: batchExecute,
+    readMovieMonitoringBatchReceipts: batchReceipts,
+    cancelMovieMonitoringBatch: batchCancel,
+    readMovieMonitoringHistory: history,
+    prepareMovieMonitoringUndo: undo,
+    prepareMovieMonitoring: prepare,
+    executeMovieMonitoring: execute,
+    readMovieMonitoringReceipt: read,
+    reconcileMovieMonitoringReceipt: reconcile,
+  });
+  async function post(method: string, params?: unknown) {
+    const res = await endpoint.fetch(
+      new Request(resource, {
+        method: "POST",
+        body: testMessage(method, params),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+          Authorization: "Bearer fixture-token",
+        },
+      }),
+    );
+    if (res.status !== 200) return { status: res.status };
+    if (res.headers.get("content-type")?.startsWith("text/event-stream")) {
+      const line = (await res.text())
+        .split("\n")
+        .find((x) => x.startsWith("data: "));
+      if (!line) throw Error("missing event");
+      return JSON.parse(line.slice(6)) as unknown;
+    }
+    return res.json() as Promise<unknown>;
+  }
+  const names = [
+      "inspect_movie_monitoring",
+      "review_movie_monitoring",
+      "set_movie_monitoring",
+      "get_movie_monitoring_receipt",
+      "reconcile_movie_monitoring_receipt",
+    ],
+    args = [
+      identity,
+      choose,
+      { source, proof, confirmedByUser: true },
+      { source, operationId: proof },
+      { source, operationId: proof },
+    ];
+  const call = (i: number) =>
+    post("tools/call", { name: names[i], arguments: args[i] });
+  try {
+    for (const bad of [
+      ["library:read"],
+      ["library:read", "media:search"],
+      ["library:read", "media:add", "media:search"],
+      ["library:read", "media:search", "series:add"],
+      ["library:read", "series:monitor"],
+      ["library:read", "movie:monitor", "series:add"],
+      ["library:read", "movie:monitor", "media:search"],
+    ]) {
+      scopes = bad;
+      expect(await post("tools/list")).not.toMatchObject({
+        result: {
+          tools: expect.arrayContaining([
+            expect.objectContaining({ name: names[2] }),
+          ]),
+        },
+      });
+      expect(await call(2)).not.toHaveProperty("result.structuredContent");
+    }
+    for (const cb of [
+      inspection,
+      prepare,
+      execute,
+      read,
+      reconcile,
+      history,
+      undo,
+    ])
+      expect(cb).not.toHaveBeenCalled();
+    scopes = ["library:read", "movie:monitor"];
+    expect(await post("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining(
+          names.map((name) => expect.objectContaining({ name })),
+        ),
+      },
+    });
+    expect(await call(0)).toMatchObject({
+      result: { structuredContent: inspect },
+    });
+    expect(await call(1)).toMatchObject({
+      result: { structuredContent: review },
+    });
+    expect(
+      await post("tools/call", {
+        name: names[2],
+        arguments: { source, proof },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await post("tools/call", {
+        name: names[2],
+        arguments: { source, proof, confirmedByUser: false },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(execute).not.toHaveBeenCalled();
+    expect(await call(2)).toMatchObject({
+      result: { structuredContent: { result: { receipt } } },
+    });
+    expect(await call(3)).toMatchObject({
+      result: { structuredContent: { receipt } },
+    });
+    expect(await call(4)).toMatchObject({
+      result: { structuredContent: settled },
+    });
+    const hArgs = { source, limit: 10, before: null },
+      uArgs = { source, operationId: proof };
+    expect(await post("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining(
+          [
+            { name: "get_movie_monitoring_history" },
+            { name: "prepare_movie_monitoring_undo" },
+          ].map((n) => expect.objectContaining(n)),
+        ),
+      },
+    });
+    expect(
+      await post("tools/call", {
+        name: "get_movie_monitoring_history",
+        arguments: hArgs,
+      }),
+    ).toMatchObject({ result: { structuredContent: historyData } });
+    expect(
+      await post("tools/call", {
+        name: "prepare_movie_monitoring_undo",
+        arguments: uArgs,
+      }),
+    ).toMatchObject({ result: { structuredContent: undoData } });
+    history.mockResolvedValueOnce({
+      ...historyData,
+      entries: [{ ...historyData.entries[0], actor: "different-owner" }],
+    } as never);
+    undo.mockResolvedValueOnce({
+      ...undoData,
+      undoOf: "33333333-3333-4333-8333-333333333333",
+    } as never);
+    expect(
+      await post("tools/call", {
+        name: "get_movie_monitoring_history",
+        arguments: hArgs,
+      }),
+    ).toMatchObject({ result: { isError: true } });
+    expect(
+      await post("tools/call", {
+        name: "prepare_movie_monitoring_undo",
+        arguments: uArgs,
+      }),
+    ).toMatchObject({ result: { isError: true } });
+    expect(
+      await post("tools/call", {
+        name: "get_movie_monitoring_history",
+        arguments: { ...hArgs, limit: 51 },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await post("tools/call", {
+        name: "review_movie_monitoring_batch",
+        arguments: batchPlan,
+      }),
+    ).toMatchObject({ result: { structuredContent: bReview } });
+    expect(
+      await post("tools/call", {
+        name: "set_movie_monitoring_batch",
+        arguments: bQuery,
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(batchExecute).not.toHaveBeenCalled();
+    expect(
+      await post("tools/call", {
+        name: "set_movie_monitoring_batch",
+        arguments: { ...bQuery, confirmedByUser: true },
+      }),
+    ).toMatchObject({ result: { structuredContent: bResult } });
+    expect(
+      await post("tools/call", {
+        name: "get_movie_monitoring_batch_receipts",
+        arguments: { batchRef: bRef, plan: batchPlan },
+      }),
+    ).toMatchObject({ result: { structuredContent: bReceipts } });
+    expect(
+      await post("tools/call", {
+        name: "cancel_movie_monitoring_batch_review",
+        arguments: bQuery,
+      }),
+    ).toMatchObject({
+      result: {
+        structuredContent: { state: "batch-cancelled", batchRef: bRef },
+      },
+    });
+    batchPrepare.mockResolvedValueOnce({
+      ...bReview,
+      planDigest: "0".repeat(64),
+    } as never);
+    batchExecute.mockResolvedValueOnce({
+      ...bResult,
+      batchRef: proof,
+    } as never);
+    batchReceipts.mockResolvedValueOnce({
+      ...bReceipts,
+      entries: [
+        { ...bReceipts.entries[0], operationId: proof },
+        bReceipts.entries[1],
+      ],
+    } as never);
+    batchCancel.mockResolvedValueOnce({
+      state: "batch-cancelled",
+      batchRef: proof,
+    } as never);
+    for (const [name, args] of [
+      ["review_movie_monitoring_batch", batchPlan],
+      ["set_movie_monitoring_batch", { ...bQuery, confirmedByUser: true }],
+      [
+        "get_movie_monitoring_batch_receipts",
+        { batchRef: bRef, plan: batchPlan },
+      ],
+      ["cancel_movie_monitoring_batch_review", bQuery],
+    ] as const)
+      expect(await post("tools/call", { name, arguments: args })).toMatchObject(
+        { result: { isError: true } },
+      );
+    inspection.mockResolvedValueOnce({ ...inspect, tmdbId: 999 } as never);
+    prepare.mockResolvedValueOnce({
+      ...review,
+      nativeMovieId: 82,
+    } as never);
+    execute.mockResolvedValueOnce({
+      state: "journal-result",
+      result: { state: "recorded", receipt: { ...receipt, source: "other" } },
+    } as never);
+    read.mockResolvedValueOnce({
+      state: "movie-monitoring-receipt",
+      receipt: {
+        ...receipt,
+        operationId: "22222222-2222-4222-8222-222222222222",
+      },
+    } as never);
+    reconcile.mockResolvedValueOnce({
+      state: "movie-monitoring-receipt",
       receipt,
     } as never);
     for (let i = 0; i < names.length; i++)
@@ -2268,6 +2953,552 @@ test("group movie tools require exact media:add scope and independent confirmati
     expect(
       JSON.stringify(await call(names[2]!, { batchRef, plan })),
     ).not.toContain("/private/journal");
+  } finally {
+    await endpoint.close();
+  }
+});
+
+test("series policy MCP tools require an exact independent scope and explicit confirmation", async () => {
+  let scopes = ["library:read"];
+  const proof = "11111111-2222-4333-8444-555555555555",
+    undoProof = "22222222-2222-4222-8222-222222222222",
+    identity = { source, seriesId: 21, tvdbId: 401 };
+  const before = {
+      seriesMonitored: false,
+      monitorNewItems: "none",
+      configuredEpisodes: 2,
+      effectiveEpisodes: 0,
+      configuredSeasons: 1,
+      totalEpisodes: 3,
+    },
+    after = { ...before, monitorNewItems: "all" };
+  const change = { kind: "future-seasons", monitorNewItems: "all" },
+    choose = { ...identity, change };
+  const inspect = {
+    state: "series-policy-inspection",
+    ...identity,
+    flags: before,
+    searchRequested: false,
+  };
+  const review = {
+    state: "series-policy-review",
+    ...choose,
+    proof,
+    expiresInMs: 120000,
+    before,
+    after,
+    searchRequested: false,
+    fileMoveRequested: false,
+    episodeFlagsChanged: false,
+    seasonFlagsChanged: false,
+    authorization: "confirmation-required",
+  };
+  const receipt = {
+    operationId: proof,
+    ...identity,
+    channel: "mcp",
+    policyKind: "future-seasons",
+    beforeEnabled: false,
+    enabled: true,
+    state: "reported",
+    reason: "native-reported",
+    createdAtMs: 1000,
+    updatedAtMs: 1001,
+    searchRequested: false,
+    download: "not-verified",
+  };
+  const settled = {
+    state: "series-policy-receipt",
+    receipt: {
+      ...receipt,
+      state: "change-observed",
+      reason: "change-observed",
+    },
+  };
+  const undoReview = {
+    ...review,
+    state: "series-policy-undo-review",
+    change: { kind: "future-seasons", monitorNewItems: "none" },
+    before: after,
+    after: before,
+    proof: undoProof,
+    undoOf: proof,
+    downloadCancellation: false,
+  };
+  const undoReceipt = {
+    ...settled.receipt,
+    operationId: undoProof,
+    beforeEnabled: true,
+    enabled: false,
+  };
+  const history = {
+    state: "series-policy-history",
+    source,
+    entries: [
+      {
+        actor: "owner",
+        receipt: settled.receipt,
+        undoOf: null,
+        events: [
+          {
+            observedAtMs: 1001,
+            state: "change-observed",
+            reason: "change-observed",
+          },
+        ],
+      },
+    ],
+    next: null,
+  };
+  type Options = Parameters<typeof createLocalMcpPrivateCatalogueEndpoint>[0];
+  const inspection = vi
+      .fn<NonNullable<Options["inspectSeriesMonitoringPolicy"]>>()
+      .mockResolvedValue(inspect as never),
+    prepare = vi
+      .fn<NonNullable<Options["prepareSeriesMonitoringPolicy"]>>()
+      .mockResolvedValue(review as never),
+    execute = vi
+      .fn<NonNullable<Options["executeSeriesMonitoringPolicy"]>>()
+      .mockResolvedValue({
+        state: "journal-result",
+        result: { state: "recorded", receipt },
+      } as never),
+    read = vi
+      .fn<NonNullable<Options["readSeriesMonitoringPolicyReceipt"]>>()
+      .mockResolvedValue({ state: "series-policy-receipt", receipt } as never),
+    reconcile = vi
+      .fn<NonNullable<Options["reconcileSeriesMonitoringPolicyReceipt"]>>()
+      .mockResolvedValue(settled as never),
+    hist = vi
+      .fn<NonNullable<Options["readSeriesMonitoringPolicyHistory"]>>()
+      .mockResolvedValue(history as never),
+    undo = vi
+      .fn<NonNullable<Options["prepareSeriesMonitoringPolicyUndo"]>>()
+      .mockResolvedValue(undoReview as never),
+    undoExec = vi
+      .fn<NonNullable<Options["executeSeriesMonitoringPolicyUndo"]>>()
+      .mockResolvedValue({
+        state: "journal-result",
+        result: { state: "recorded", receipt: undoReceipt },
+      } as never);
+  const endpoint = createLocalMcpPrivateCatalogueEndpoint({
+    resourceOrigin: origin,
+    issuer,
+    verifier: {
+      verifyAccessToken: async (token) => ({
+        token,
+        clientId: "sdk",
+        resource,
+        scopes,
+        extra: { accountId: "owner", consentId: "grant" },
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+      }),
+    },
+    readPage: async () => null,
+    inspectSeriesMonitoringPolicy: inspection,
+    prepareSeriesMonitoringPolicy: prepare,
+    executeSeriesMonitoringPolicy: execute,
+    readSeriesMonitoringPolicyReceipt: read,
+    reconcileSeriesMonitoringPolicyReceipt: reconcile,
+    readSeriesMonitoringPolicyHistory: hist,
+    prepareSeriesMonitoringPolicyUndo: undo,
+    executeSeriesMonitoringPolicyUndo: undoExec,
+  });
+  async function post(method: string, params?: unknown) {
+    const res = await endpoint.fetch(
+      new Request(resource, {
+        method: "POST",
+        body: testMessage(method, params),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+          Authorization: "Bearer fixture-token",
+        },
+      }),
+    );
+    if (res.status !== 200) return { status: res.status };
+    if (res.headers.get("content-type")?.startsWith("text/event-stream")) {
+      const line = (await res.text())
+        .split("\n")
+        .find((x) => x.startsWith("data: "));
+      if (!line) throw Error("missing event");
+      return JSON.parse(line.slice(6)) as unknown;
+    }
+    return res.json() as Promise<unknown>;
+  }
+  const names = [
+      "inspect_series_monitoring_policy",
+      "review_series_monitoring_policy",
+      "set_series_monitoring_policy",
+      "get_series_monitoring_policy_receipt",
+      "reconcile_series_monitoring_policy_receipt",
+      "get_series_monitoring_policy_history",
+      "prepare_series_monitoring_policy_undo",
+      "undo_series_monitoring_policy",
+    ],
+    args = [
+      identity,
+      choose,
+      { source, proof, confirmedByUser: true },
+      { source, operationId: proof },
+      { source, operationId: proof },
+      { source, limit: 10, before: null },
+      { source, operationId: proof },
+      { source, proof: undoProof, confirmedByUser: true },
+    ];
+  const call = (i: number, override?: unknown) =>
+    post("tools/call", { name: names[i], arguments: override ?? args[i] });
+  try {
+    for (const bad of [
+      ["library:read"],
+      ["library:read", "series:monitor"],
+      ["library:read", "series:policy", "series:monitor"],
+      ["library:read", "movie:monitor"],
+      ["library:read", "series:policy", "media:search"],
+    ]) {
+      scopes = bad;
+      expect(await post("tools/list")).not.toMatchObject({
+        result: {
+          tools: expect.arrayContaining([
+            expect.objectContaining({ name: names[2] }),
+          ]),
+        },
+      });
+      expect(await call(2)).not.toHaveProperty("result.structuredContent");
+    }
+    expect(execute).not.toHaveBeenCalled();
+    scopes = ["library:read", "series:policy"];
+    expect(await post("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining(
+          names.map((name) => expect.objectContaining({ name })),
+        ),
+      },
+    });
+    expect(await call(0)).toMatchObject({
+      result: { structuredContent: inspect },
+    });
+    expect(await call(1)).toMatchObject({
+      result: { structuredContent: review },
+    });
+    expect(await call(2, { source, proof })).not.toHaveProperty(
+      "result.structuredContent",
+    );
+    expect(execute).not.toHaveBeenCalled();
+    expect(await call(2)).toMatchObject({
+      result: { structuredContent: { result: { receipt } } },
+    });
+    expect(execute).toHaveBeenCalledWith(
+      expect.anything(),
+      { source, proof },
+      expect.anything(),
+    );
+    expect(await call(3)).toMatchObject({
+      result: { structuredContent: { receipt } },
+    });
+    expect(await call(4)).toMatchObject({
+      result: { structuredContent: settled },
+    });
+    expect(await call(5)).toMatchObject({
+      result: { structuredContent: history },
+    });
+    expect(await call(6)).toMatchObject({
+      result: { structuredContent: undoReview },
+    });
+    expect(await call(7, { source, proof: undoProof })).not.toHaveProperty(
+      "result.structuredContent",
+    );
+    expect(undoExec).not.toHaveBeenCalled();
+    expect(await call(7)).toMatchObject({
+      result: { structuredContent: { result: { receipt: undoReceipt } } },
+    });
+    prepare.mockResolvedValueOnce({
+      ...review,
+      after: { ...after, seriesMonitored: true, effectiveEpisodes: 2 },
+    } as never);
+    expect(await call(1)).toMatchObject({ result: { isError: true } });
+    hist.mockResolvedValueOnce({
+      ...history,
+      entries: [{ ...history.entries[0], actor: "foreign" }],
+    } as never);
+    expect(await call(5)).toMatchObject({ result: { isError: true } });
+  } finally {
+    await endpoint.close();
+  }
+});
+
+test("season policy MCP tools require an exact independent scope and explicit confirmation", async () => {
+  let scopes = ["library:read"];
+  const proof = "11111111-2222-4333-8444-555555555555",
+    undoProof = "22222222-2222-4222-8222-222222222222",
+    identity = { source, seriesId: 21, tvdbId: 401 };
+  const before = {
+      seriesMonitored: false,
+      seasonNumber: 0,
+      seasonConfigured: false,
+      seasonEffective: false,
+      monitorNewItems: "none",
+      configuredEpisodes: 2,
+      effectiveEpisodes: 0,
+      totalEpisodes: 3,
+    },
+    after = { ...before, seasonConfigured: true };
+  const change = { seasonNumber: 0, monitored: true, includeSpecials: true },
+    choose = { ...identity, change };
+  const inspect = {
+    state: "season-policy-inspection",
+    ...identity,
+    seasonNumber: 0,
+    flags: before,
+    searchRequested: false,
+  };
+  const review = {
+    state: "season-policy-review",
+    ...choose,
+    proof,
+    expiresInMs: 120000,
+    before,
+    after,
+    searchRequested: false,
+    fileMoveRequested: false,
+    episodeFlagsChanged: false,
+    seriesFlagChanged: false,
+    futureSeasonPolicyChanged: false,
+    authorization: "confirmation-required",
+  };
+  const receipt = {
+    operationId: proof,
+    ...identity,
+    channel: "mcp",
+    seasonNumber: 0,
+    beforeEnabled: false,
+    enabled: true,
+    state: "reported",
+    reason: "native-reported",
+    createdAtMs: 1000,
+    updatedAtMs: 1001,
+    searchRequested: false,
+    download: "not-verified",
+  };
+  const settled = {
+    state: "season-policy-receipt",
+    receipt: {
+      ...receipt,
+      state: "change-observed",
+      reason: "change-observed",
+    },
+  };
+  const undoReview = {
+    ...review,
+    state: "season-policy-undo-review",
+    change: { seasonNumber: 0, monitored: false, includeSpecials: true },
+    before: after,
+    after: before,
+    proof: undoProof,
+    undoOf: proof,
+    downloadCancellation: false,
+  };
+  const undoReceipt = {
+    ...settled.receipt,
+    operationId: undoProof,
+    beforeEnabled: true,
+    enabled: false,
+  };
+  const history = {
+    state: "season-policy-history",
+    source,
+    entries: [
+      {
+        actor: "owner",
+        receipt: settled.receipt,
+        undoOf: null,
+        events: [
+          {
+            observedAtMs: 1001,
+            state: "change-observed",
+            reason: "change-observed",
+          },
+        ],
+      },
+    ],
+    next: null,
+  };
+  type Options = Parameters<typeof createLocalMcpPrivateCatalogueEndpoint>[0];
+  const inspection = vi
+      .fn<NonNullable<Options["inspectSeasonMonitoringPolicy"]>>()
+      .mockResolvedValue(inspect as never),
+    prepare = vi
+      .fn<NonNullable<Options["prepareSeasonMonitoringPolicy"]>>()
+      .mockResolvedValue(review as never),
+    execute = vi
+      .fn<NonNullable<Options["executeSeasonMonitoringPolicy"]>>()
+      .mockResolvedValue({
+        state: "journal-result",
+        result: { state: "recorded", receipt },
+      } as never),
+    read = vi
+      .fn<NonNullable<Options["readSeasonMonitoringPolicyReceipt"]>>()
+      .mockResolvedValue({ state: "season-policy-receipt", receipt } as never),
+    reconcile = vi
+      .fn<NonNullable<Options["reconcileSeasonMonitoringPolicyReceipt"]>>()
+      .mockResolvedValue(settled as never),
+    hist = vi
+      .fn<NonNullable<Options["readSeasonMonitoringPolicyHistory"]>>()
+      .mockResolvedValue(history as never),
+    undo = vi
+      .fn<NonNullable<Options["prepareSeasonMonitoringPolicyUndo"]>>()
+      .mockResolvedValue(undoReview as never),
+    undoExec = vi
+      .fn<NonNullable<Options["executeSeasonMonitoringPolicyUndo"]>>()
+      .mockResolvedValue({
+        state: "journal-result",
+        result: { state: "recorded", receipt: undoReceipt },
+      } as never);
+  const endpoint = createLocalMcpPrivateCatalogueEndpoint({
+    resourceOrigin: origin,
+    issuer,
+    verifier: {
+      verifyAccessToken: async (token) => ({
+        token,
+        clientId: "sdk",
+        resource,
+        scopes,
+        extra: { accountId: "owner", consentId: "grant" },
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+      }),
+    },
+    readPage: async () => null,
+    inspectSeasonMonitoringPolicy: inspection,
+    prepareSeasonMonitoringPolicy: prepare,
+    executeSeasonMonitoringPolicy: execute,
+    readSeasonMonitoringPolicyReceipt: read,
+    reconcileSeasonMonitoringPolicyReceipt: reconcile,
+    readSeasonMonitoringPolicyHistory: hist,
+    prepareSeasonMonitoringPolicyUndo: undo,
+    executeSeasonMonitoringPolicyUndo: undoExec,
+  });
+  async function post(method: string, params?: unknown) {
+    const res = await endpoint.fetch(
+      new Request(resource, {
+        method: "POST",
+        body: testMessage(method, params),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+          Authorization: "Bearer fixture-token",
+        },
+      }),
+    );
+    if (res.status !== 200) return { status: res.status };
+    if (res.headers.get("content-type")?.startsWith("text/event-stream")) {
+      const line = (await res.text())
+        .split("\n")
+        .find((x) => x.startsWith("data: "));
+      if (!line) throw Error("missing event");
+      return JSON.parse(line.slice(6)) as unknown;
+    }
+    return res.json() as Promise<unknown>;
+  }
+  const names = [
+      "inspect_season_monitoring_policy",
+      "review_season_monitoring_policy",
+      "set_season_monitoring_policy",
+      "get_season_monitoring_policy_receipt",
+      "reconcile_season_monitoring_policy_receipt",
+      "get_season_monitoring_policy_history",
+      "prepare_season_monitoring_policy_undo",
+      "undo_season_monitoring_policy",
+    ],
+    args = [
+      { ...identity, seasonNumber: 0 },
+      choose,
+      { source, proof, confirmedByUser: true },
+      { source, operationId: proof },
+      { source, operationId: proof },
+      { source, limit: 10, before: null },
+      { source, operationId: proof },
+      { source, proof: undoProof, confirmedByUser: true },
+    ];
+  const call = (i: number, override?: unknown) =>
+    post("tools/call", { name: names[i], arguments: override ?? args[i] });
+  try {
+    for (const bad of [
+      ["library:read"],
+      ["library:read", "series:monitor"],
+      ["library:read", "series:policy"],
+      ["library:read", "season:policy", "series:policy"],
+      ["library:read", "season:policy", "series:monitor"],
+      ["library:read", "movie:monitor"],
+      ["library:read", "season:policy", "media:search"],
+    ]) {
+      scopes = bad;
+      expect(await post("tools/list")).not.toMatchObject({
+        result: {
+          tools: expect.arrayContaining([
+            expect.objectContaining({ name: names[2] }),
+          ]),
+        },
+      });
+      expect(await call(2)).not.toHaveProperty("result.structuredContent");
+    }
+    expect(execute).not.toHaveBeenCalled();
+    scopes = ["library:read", "season:policy"];
+    expect(await post("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining(
+          names.map((name) => expect.objectContaining({ name })),
+        ),
+      },
+    });
+    expect(await call(0)).toMatchObject({
+      result: { structuredContent: inspect },
+    });
+    expect(await call(1)).toMatchObject({
+      result: { structuredContent: review },
+    });
+    expect(await call(2, { source, proof })).not.toHaveProperty(
+      "result.structuredContent",
+    );
+    expect(execute).not.toHaveBeenCalled();
+    expect(await call(2)).toMatchObject({
+      result: { structuredContent: { result: { receipt } } },
+    });
+    expect(execute).toHaveBeenCalledWith(
+      expect.anything(),
+      { source, proof },
+      expect.anything(),
+    );
+    expect(await call(3)).toMatchObject({
+      result: { structuredContent: { receipt } },
+    });
+    expect(await call(4)).toMatchObject({
+      result: { structuredContent: settled },
+    });
+    expect(await call(5)).toMatchObject({
+      result: { structuredContent: history },
+    });
+    expect(await call(6)).toMatchObject({
+      result: { structuredContent: undoReview },
+    });
+    expect(await call(7, { source, proof: undoProof })).not.toHaveProperty(
+      "result.structuredContent",
+    );
+    expect(undoExec).not.toHaveBeenCalled();
+    expect(await call(7)).toMatchObject({
+      result: { structuredContent: { result: { receipt: undoReceipt } } },
+    });
+    prepare.mockResolvedValueOnce({
+      ...review,
+      after: { ...after, seriesMonitored: true, effectiveEpisodes: 2 },
+    } as never);
+    expect(await call(1)).toMatchObject({ result: { isError: true } });
+    hist.mockResolvedValueOnce({
+      ...history,
+      entries: [{ ...history.entries[0], actor: "foreign" }],
+    } as never);
+    expect(await call(5)).toMatchObject({ result: { isError: true } });
   } finally {
     await endpoint.close();
   }

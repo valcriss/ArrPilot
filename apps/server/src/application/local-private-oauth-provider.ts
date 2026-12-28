@@ -16,6 +16,9 @@ export const localPrivateMediaAddScope = "library:read media:add media:search";
 export const localPrivateSeriesAddScope =
   "library:read media:search series:add";
 export const localPrivateSeriesMonitorScope = "library:read series:monitor";
+export const localPrivateSeriesPolicyScope = "library:read series:policy";
+export const localPrivateSeasonPolicyScope = "library:read season:policy";
+export const localPrivateMovieMonitorScope = "library:read movie:monitor";
 export const localPrivateTargetedSearchScope =
   "downloads:write library:read preferences:read releases:search";
 export function parsePrivateOAuthScope(
@@ -28,6 +31,9 @@ export function parsePrivateOAuthScope(
   enableMediaAdd = false,
   enableSeriesAdd = false,
   enableSeriesMonitor = false,
+  enableMovieMonitor = false,
+  enableSeriesPolicy = false,
+  enableSeasonPolicy = false,
 ) {
   if (value === localPrivateOAuthScope) return localPrivateOAuthScope;
   if (typeof value !== "string") return null;
@@ -48,6 +54,12 @@ export function parsePrivateOAuthScope(
     return localPrivateSeriesAddScope;
   if (enableSeriesMonitor && canonical === localPrivateSeriesMonitorScope)
     return localPrivateSeriesMonitorScope;
+  if (enableSeriesPolicy && canonical === localPrivateSeriesPolicyScope)
+    return localPrivateSeriesPolicyScope;
+  if (enableSeasonPolicy && canonical === localPrivateSeasonPolicyScope)
+    return localPrivateSeasonPolicyScope;
+  if (enableMovieMonitor && canonical === localPrivateMovieMonitorScope)
+    return localPrivateMovieMonitorScope;
   if (enableMediaSearch && canonical === localPrivateMediaSearchScope)
     return localPrivateMediaSearchScope;
   if (enableSupervision && canonical === localPrivateSupervisionScope)
@@ -96,6 +108,9 @@ export function createLocalPrivateOAuthProviderConfig(
     enableMediaAdd = false,
     enableSeriesAdd = false,
     enableSeriesMonitor = false,
+    enableMovieMonitor = false,
+    enableSeriesPolicy = false,
+    enableSeasonPolicy = false,
   }: {
     issuer: string;
     resource: URL;
@@ -111,6 +126,9 @@ export function createLocalPrivateOAuthProviderConfig(
     enableMediaAdd?: boolean;
     enableSeriesAdd?: boolean;
     enableSeriesMonitor?: boolean;
+    enableMovieMonitor?: boolean;
+    enableSeriesPolicy?: boolean;
+    enableSeasonPolicy?: boolean;
   },
   resourceProtocol: "http:" | "https:" = "http:",
 ) {
@@ -202,6 +220,9 @@ export function createLocalPrivateOAuthProviderConfig(
               ...(enableMediaSearch && enableMediaAdd ? ["media:add"] : []),
               ...(enableMediaSearch && enableSeriesAdd ? ["series:add"] : []),
               ...(enableSeriesMonitor ? ["series:monitor"] : []),
+              ...(enableSeriesPolicy ? ["series:policy"] : []),
+              ...(enableSeasonPolicy ? ["season:policy"] : []),
+              ...(enableMovieMonitor ? ["movie:monitor"] : []),
               ...(enablePreferences ? [localPrivatePreferencesScope] : []),
               ...(enablePreferences && enablePreferenceWrite
                 ? ["preferences:write"]
@@ -269,6 +290,9 @@ export function createLocalPrivateOAuthTokenReader({
   enableMediaAdd = false,
   enableSeriesAdd = false,
   enableSeriesMonitor = false,
+  enableMovieMonitor = false,
+  enableSeriesPolicy = false,
+  enableSeasonPolicy = false,
 }: {
   resource: URL;
   clientId: string;
@@ -285,6 +309,9 @@ export function createLocalPrivateOAuthTokenReader({
     mediaAdd?: true;
     seriesAdd?: true;
     seriesMonitor?: true;
+    seriesPolicy?: true;
+    seasonPolicy?: true;
+    movieMonitor?: true;
   } | null>;
   now?: () => number;
   enablePreferences?: boolean;
@@ -295,6 +322,9 @@ export function createLocalPrivateOAuthTokenReader({
   enableMediaAdd?: boolean;
   enableSeriesAdd?: boolean;
   enableSeriesMonitor?: boolean;
+  enableMovieMonitor?: boolean;
+  enableSeriesPolicy?: boolean;
+  enableSeasonPolicy?: boolean;
 }) {
   const audience = resource.href;
   return async (token: string): Promise<AuthInfo | null> => {
@@ -311,6 +341,9 @@ export function createLocalPrivateOAuthTokenReader({
         enableMediaAdd,
         enableSeriesAdd,
         enableSeriesMonitor,
+        enableMovieMonitor,
+        enableSeriesPolicy,
+        enableSeasonPolicy,
       );
       if (
         !record?.isValid ||
@@ -334,7 +367,10 @@ export function createLocalPrivateOAuthTokenReader({
             scope !== localPrivateMediaSearchScope &&
             scope !== localPrivateMediaAddScope &&
             scope !== localPrivateSeriesAddScope &&
-            scope !== localPrivateSeriesMonitorScope) ||
+            scope !== localPrivateSeriesMonitorScope &&
+            scope !== localPrivateSeriesPolicyScope &&
+            scope !== localPrivateSeasonPolicyScope &&
+            scope !== localPrivateMovieMonitorScope) ||
         (consent.preferencesWrite === true) !==
           (scope === localPrivatePreferenceWriteScope) ||
         (consent.targetedSearch === true) !==
@@ -350,6 +386,12 @@ export function createLocalPrivateOAuthTokenReader({
           (scope === localPrivateSeriesAddScope) ||
         (consent.seriesMonitor === true) !==
           (scope === localPrivateSeriesMonitorScope) ||
+        (consent.seriesPolicy === true) !==
+          (scope === localPrivateSeriesPolicyScope) ||
+        (consent.seasonPolicy === true) !==
+          (scope === localPrivateSeasonPolicyScope) ||
+        (consent.movieMonitor === true) !==
+          (scope === localPrivateMovieMonitorScope) ||
         !Number.isSafeInteger(time) ||
         record.exp <= Math.floor(time / 1000)
       )

@@ -109,19 +109,96 @@ export async function serveLocalMcpResource(
         const mediaSearch = scope === "library:read media:search";
         const seriesAdd = scope === "library:read media:search series:add";
         const seriesMonitor = scope === "library:read series:monitor";
-        if (!mediaAdd && !mediaSearch && !seriesAdd && !seriesMonitor) return;
+        const seriesPolicy = scope === "library:read series:policy";
+        const seasonPolicy = scope === "library:read season:policy";
+        const movieMonitor = scope === "library:read movie:monitor";
+        if (
+          !mediaAdd &&
+          !mediaSearch &&
+          !seriesAdd &&
+          !seriesMonitor &&
+          !seriesPolicy &&
+          !seasonPolicy &&
+          !movieMonitor
+        )
+          return;
         try {
           const message = JSON.parse(Buffer.from(payload).toString("utf8"));
           if (message?.method !== "tools/call") return;
           const name = message.params?.name;
-          if (seriesMonitor && name === "set_episode_monitoring")
+          if (
+            (seriesMonitor &&
+              ["set_episode_monitoring", "undo_episode_monitoring"].includes(
+                name,
+              )) ||
+            (movieMonitor && name === "set_movie_monitoring") ||
+            (seriesPolicy &&
+              [
+                "set_series_monitoring_policy",
+                "undo_series_monitoring_policy",
+              ].includes(name)) ||
+            (seasonPolicy &&
+              [
+                "set_season_monitoring_policy",
+                "undo_season_monitoring_policy",
+              ].includes(name))
+          )
             response.setTimeout(95000);
+          else if (
+            seriesMonitor &&
+            [
+              "review_episode_monitoring_batch",
+              "set_episode_monitoring_batch",
+              "get_episode_monitoring_batch_receipts",
+            ].includes(name)
+          )
+            response.setTimeout(75000);
+          else if (
+            movieMonitor &&
+            [
+              "review_movie_monitoring_batch",
+              "set_movie_monitoring_batch",
+              "get_movie_monitoring_batch_receipts",
+            ].includes(name)
+          )
+            response.setTimeout(75000);
+          else if (
+            movieMonitor &&
+            [
+              "inspect_movie_monitoring",
+              "review_movie_monitoring",
+              "prepare_movie_monitoring_undo",
+              "reconcile_movie_monitoring_receipt",
+            ].includes(name)
+          )
+            response.setTimeout(35000);
           else if (
             seriesMonitor &&
             [
               "inspect_series_episode_monitoring",
               "review_episode_monitoring",
+              "prepare_episode_monitoring_undo",
               "reconcile_episode_monitoring_receipt",
+            ].includes(name)
+          )
+            response.setTimeout(35000);
+          else if (
+            seriesPolicy &&
+            [
+              "inspect_series_monitoring_policy",
+              "review_series_monitoring_policy",
+              "prepare_series_monitoring_policy_undo",
+              "reconcile_series_monitoring_policy_receipt",
+            ].includes(name)
+          )
+            response.setTimeout(35000);
+          else if (
+            seasonPolicy &&
+            [
+              "inspect_season_monitoring_policy",
+              "review_season_monitoring_policy",
+              "prepare_season_monitoring_policy_undo",
+              "reconcile_season_monitoring_policy_receipt",
             ].includes(name)
           )
             response.setTimeout(35000);

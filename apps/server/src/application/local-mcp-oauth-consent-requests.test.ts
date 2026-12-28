@@ -575,3 +575,225 @@ test("episode monitoring web consent is an exact separate choice, rechecks sourc
   eligible = new Set();
   expect(await mgr.take(next.providerRequest)).toEqual({ kind: "deny" });
 });
+
+test("movie monitoring web consent is an exact separate choice, rechecks source eligibility at consume time", async () => {
+  let eligible = new Set(["radarr-demo"]);
+  const mgr = createLocalPrivateWebConsentRequests({
+    readScope: async () => new Set(input.sources),
+    enableMovieMonitor: true,
+    readMovieMonitoringScope: async () => eligible,
+  });
+  expect(
+    mgr.open({ ...input, movieMonitor: true, mediaSearch: true }),
+  ).toBeNull();
+  expect(
+    mgr.open({ ...input, movieMonitor: true, seriesMonitor: true }),
+  ).toBeNull();
+  const h = mgr.open({ ...input, movieMonitor: true })!;
+  expect(await mgr.preview("owner", h)).toMatchObject({
+    scope: "library:read movie:monitor",
+    sources: ["radarr-demo"],
+  });
+  const guard = async () => true,
+    digest = () => new Uint8Array(32).fill(7);
+  const decision = { kind: "approve" as const, sources: ["radarr-demo"] };
+  expect(
+    await mgr.decideBound("owner", h, decision, guard, guard, digest),
+  ).toBe(false);
+  expect(
+    await mgr.decideBound(
+      "owner",
+      h,
+      { ...decision, movieMonitor: true },
+      guard,
+      guard,
+    ),
+  ).toBe(false);
+  expect(
+    await mgr.decideBound(
+      "owner",
+      h,
+      { ...decision, movieMonitor: true },
+      guard,
+      guard,
+      digest,
+    ),
+  ).toBe(true);
+  const consumed = await mgr.take(input.providerRequest);
+  expect(consumed).toMatchObject({
+    ...decision,
+    movieMonitor: true,
+    sessionDigest: digest,
+    stillSignedIn: guard,
+  });
+  expect(consumed).not.toHaveProperty("mediaSearch");
+  const next = {
+      ...input,
+      providerRequest: "monitor-next",
+      movieMonitor: true as const,
+    },
+    nextHandle = mgr.open(next)!;
+  expect(
+    await mgr.decideBound(
+      "owner",
+      nextHandle,
+      { ...decision, movieMonitor: true },
+      guard,
+      guard,
+      digest,
+    ),
+  ).toBe(true);
+  eligible = new Set();
+  expect(await mgr.take(next.providerRequest)).toEqual({ kind: "deny" });
+});
+
+test("series policy web consent is an exact separate choice, rechecks source eligibility at consume time", async () => {
+  let eligible = new Set(["sonarr-demo"]);
+  const mgr = createLocalPrivateWebConsentRequests({
+    readScope: async () => new Set(input.sources),
+    enableSeriesPolicy: true,
+    readSeriesMonitoringPolicyScope: async () => eligible,
+  });
+  expect(
+    mgr.open({ ...input, seriesPolicy: true, mediaSearch: true }),
+  ).toBeNull();
+  expect(
+    mgr.open({ ...input, seriesPolicy: true, seriesMonitor: true }),
+  ).toBeNull();
+  expect(
+    mgr.open({ ...input, seriesPolicy: true, movieMonitor: true }),
+  ).toBeNull();
+  const h = mgr.open({ ...input, seriesPolicy: true })!;
+  expect(await mgr.preview("owner", h)).toMatchObject({
+    scope: "library:read series:policy",
+    sources: ["sonarr-demo"],
+  });
+  const guard = async () => true,
+    digest = () => new Uint8Array(32).fill(7);
+  const decision = { kind: "approve" as const, sources: ["sonarr-demo"] };
+  expect(
+    await mgr.decideBound("owner", h, decision, guard, guard, digest),
+  ).toBe(false);
+  expect(
+    await mgr.decideBound(
+      "owner",
+      h,
+      { ...decision, seriesPolicy: true },
+      guard,
+      guard,
+    ),
+  ).toBe(false);
+  expect(
+    await mgr.decideBound(
+      "owner",
+      h,
+      { ...decision, seriesPolicy: true },
+      guard,
+      guard,
+      digest,
+    ),
+  ).toBe(true);
+  const consumed = await mgr.take(input.providerRequest);
+  expect(consumed).toMatchObject({
+    ...decision,
+    seriesPolicy: true,
+    sessionDigest: digest,
+    stillSignedIn: guard,
+  });
+  expect(consumed).not.toHaveProperty("mediaSearch");
+  const next = {
+      ...input,
+      providerRequest: "monitor-next",
+      seriesPolicy: true as const,
+    },
+    nextHandle = mgr.open(next)!;
+  expect(
+    await mgr.decideBound(
+      "owner",
+      nextHandle,
+      { ...decision, seriesPolicy: true },
+      guard,
+      guard,
+      digest,
+    ),
+  ).toBe(true);
+  eligible = new Set();
+  expect(await mgr.take(next.providerRequest)).toEqual({ kind: "deny" });
+});
+
+test("season policy web consent is an exact separate choice, rechecks source eligibility at consume time", async () => {
+  let eligible = new Set(["sonarr-demo"]);
+  const mgr = createLocalPrivateWebConsentRequests({
+    readScope: async () => new Set(input.sources),
+    enableSeasonPolicy: true,
+    readSeasonMonitoringPolicyScope: async () => eligible,
+  });
+  expect(
+    mgr.open({ ...input, seasonPolicy: true, mediaSearch: true }),
+  ).toBeNull();
+  expect(
+    mgr.open({ ...input, seasonPolicy: true, seriesMonitor: true }),
+  ).toBeNull();
+  expect(
+    mgr.open({ ...input, seasonPolicy: true, movieMonitor: true }),
+  ).toBeNull();
+  expect(
+    mgr.open({ ...input, seasonPolicy: true, seriesPolicy: true }),
+  ).toBeNull();
+  const h = mgr.open({ ...input, seasonPolicy: true })!;
+  expect(await mgr.preview("owner", h)).toMatchObject({
+    scope: "library:read season:policy",
+    sources: ["sonarr-demo"],
+  });
+  const guard = async () => true,
+    digest = () => new Uint8Array(32).fill(7);
+  const decision = { kind: "approve" as const, sources: ["sonarr-demo"] };
+  expect(
+    await mgr.decideBound("owner", h, decision, guard, guard, digest),
+  ).toBe(false);
+  expect(
+    await mgr.decideBound(
+      "owner",
+      h,
+      { ...decision, seasonPolicy: true },
+      guard,
+      guard,
+    ),
+  ).toBe(false);
+  expect(
+    await mgr.decideBound(
+      "owner",
+      h,
+      { ...decision, seasonPolicy: true },
+      guard,
+      guard,
+      digest,
+    ),
+  ).toBe(true);
+  const consumed = await mgr.take(input.providerRequest);
+  expect(consumed).toMatchObject({
+    ...decision,
+    seasonPolicy: true,
+    sessionDigest: digest,
+    stillSignedIn: guard,
+  });
+  expect(consumed).not.toHaveProperty("mediaSearch");
+  const next = {
+      ...input,
+      providerRequest: "monitor-next",
+      seasonPolicy: true as const,
+    },
+    nextHandle = mgr.open(next)!;
+  expect(
+    await mgr.decideBound(
+      "owner",
+      nextHandle,
+      { ...decision, seasonPolicy: true },
+      guard,
+      guard,
+      digest,
+    ),
+  ).toBe(true);
+  eligible = new Set();
+  expect(await mgr.take(next.providerRequest)).toEqual({ kind: "deny" });
+});
