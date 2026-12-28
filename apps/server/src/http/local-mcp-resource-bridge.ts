@@ -126,7 +126,9 @@ export async function serveLocalMcpResource(
           const message = JSON.parse(Buffer.from(payload).toString("utf8"));
           if (message?.method !== "tools/call") return;
           const name = message.params?.name;
-          if (
+          if (seriesMonitor && name === "set_episode_monitoring_mode")
+            response.setTimeout(125000);
+          else if (
             (seriesMonitor &&
               ["set_episode_monitoring", "undo_episode_monitoring"].includes(
                 name,
@@ -177,6 +179,7 @@ export async function serveLocalMcpResource(
             [
               "inspect_series_episode_monitoring",
               "review_episode_monitoring",
+              "review_episode_monitoring_mode",
               "prepare_episode_monitoring_undo",
               "reconcile_episode_monitoring_receipt",
             ].includes(name)

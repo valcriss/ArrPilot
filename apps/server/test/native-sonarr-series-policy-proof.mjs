@@ -1,3 +1,5 @@
+import { createActiveMonitoringRuleReview } from "../dist/application/active-monitoring-rule-review.js";
+import { createMonitoringAutomationWorker } from "../dist/application/monitoring-automation-worker.js";
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -62,6 +64,8 @@ export async function assertNativeSonarrSeriesMonitoringPolicy(
     { seriesIds: [seriesId], monitored: true, moveFiles: false },
     { seriesIds: [seriesId], monitorNewItems: "all", moveFiles: false },
     { seriesIds: [seriesId], monitorNewItems: "none", moveFiles: false },
+    { seriesIds: [seriesId], monitored: false, moveFiles: false },
+    { seriesIds: [seriesId], monitored: true, moveFiles: false },
   ];
   const writes = [];
   const server = createServer({ key, cert }, (req, res) => {
@@ -452,6 +456,72 @@ async function durable({
         [inverse.proof, "change-observed", review.proof],
         [review.proof, "change-observed", null],
       ],
+    );
+    const options = () => ({
+      store: lease,
+      approval,
+      openEnvelope: envelope.open,
+      connect: createLocalVerifiedArrChannel(ca),
+      nativeQualified: () => true,
+    });
+    const rules = createActiveMonitoringRuleReview(options());
+    const ruleReview = await rules.prepare(cap, {
+      source: sourceId,
+      target: { kind: "sonarr-series", seriesId, tvdbId },
+      startAtMs: Date.now() + 1000,
+      desiredMonitored: false,
+      finalPolicy: { kind: "duration", durationMs: 60000 },
+    });
+    assert.equal(ruleReview.state, "monitoring-rule-preview");
+    const saved = await rules.confirm(cap, {
+      source: sourceId,
+      proof: ruleReview.proof,
+      confirmedByUser: true,
+    });
+    assert.equal(saved.state, "rule-recorded");
+    const readRule = () => {
+      const db = new DatabaseSync(databaseFile, { readOnly: true });
+      try {
+        return db
+          .prepare(
+            "SELECT status,next_check_ms FROM arr_monitoring_automation_rules WHERE id=?",
+          )
+          .get(saved.ruleId);
+      } finally {
+        db.close();
+      }
+    };
+    const dbSession = new DatabaseSync(databaseFile);
+    try {
+      dbSession.prepare("DELETE FROM web_sessions WHERE user_id=?").run(actor);
+    } finally {
+      dbSession.close();
+    }
+    const worker = () =>
+      createMonitoringAutomationWorker({
+        ...options(),
+        seriesConnect: createLocalVerifiedSeriesMonitoringPolicyChannel(ca),
+      });
+    const realClock = Date.now;
+    let clock = Math.max(realClock(), readRule().next_check_ms);
+    Date.now = () => clock;
+    try {
+      assert.equal((await worker().cycle()).state, "observed");
+      assert.equal(writes.length, 7);
+      assert.equal((await worker().cycle()).state, "idle");
+      await lease.release();
+      lease = await acquireStartupDatabase(databaseFile);
+      assert.equal(lease.status, "verified");
+      clock = readRule().next_check_ms;
+      assert.equal((await worker().cycle()).state, "observed");
+      assert.equal(readRule().status, "completed");
+      assert.equal(writes.length, 8);
+      assert.equal((await worker().cycle()).state, "idle");
+    } finally {
+      Date.now = realClock;
+    }
+    process.stdout.write(
+      "Persistent Sonarr rule: exact native monitoring start/restore, no web session, SQLite reopen, independent observation, no replay or search.\n",
     );
     process.stdout.write(
       "Durable Sonarr policy: exact MFA grant, real native lost response, SQLite reopen, GET-only reconciliation, explicit inverse, immutable history, no replay.\n",

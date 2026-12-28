@@ -5706,3 +5706,280 @@ test("episode monitoring MCP consent admits the exact source and its own session
     catalogue.consent.close();
   }
 });
+
+test("monitoring overview brackets sampled episode GETs by exact parent identity and uses no write scope", async () => {
+  const f = fixture();
+  Object.assign(f.selectedMedia.value, {
+    tvdbId: 401,
+    monitored: true,
+    monitorNewItems: "none",
+  });
+  f.episodeOverride.value = [
+    {
+      id: 91,
+      seriesId: 8,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      monitored: false,
+      hasFile: false,
+      airDateUtc: "2020-01-01T00:00:00Z",
+      path: "/private",
+    },
+    {
+      id: 92,
+      seriesId: 8,
+      seasonNumber: 1,
+      episodeNumber: 2,
+      monitored: true,
+      hasFile: true,
+      path: "/private",
+    },
+  ];
+  const target = {
+    kind: "episode" as const,
+    episodeId: 91,
+    seriesId: 8,
+    seasonNumber: 1,
+    episodeNumber: 1,
+  };
+  const preferences = vi.fn(async () => ({
+    state: "page" as const,
+    entries: [
+      {
+        target,
+        priority: "normal" as const,
+        exclusion: "none" as const,
+        effectiveExclusion: "none" as const,
+        expired: false,
+      },
+    ],
+  }));
+  const inspect = createPrivateArrDraftInspection(
+    {
+      ...f.options,
+      store: { ...f.options.store, runPersonalMediaPreference: preferences },
+    },
+    "private-web",
+  );
+  const q = {
+    source: draftId,
+    kind: "sonarr",
+    seriesSamples: [{ seriesId: 8, tvdbId: 401 }],
+    recommendations: true,
+  };
+  expect(
+    await inspect.inspectMonitoringSummary("admin", q, f.permission),
+  ).toMatchObject({
+    state: "observed",
+    copies: { total: 1, monitored: 1 },
+    episodes: {
+      coverage: "observed",
+      verified: 1,
+      totalObserved: 2,
+      configured: { monitored: 1, unmonitored: 1 },
+      effective: { monitored: 1, unmonitored: 1 },
+      airedMissingUnmonitored: 1,
+      futurePolicy: { none: 1, all: 0, unknown: 0 },
+    },
+    recommendations: { state: "preferences-not-authorized" },
+  });
+  expect(preferences).not.toHaveBeenCalled();
+  expect(
+    f.paths.filter(
+      (p) => p.endsWith("/series/8") || p.endsWith("/episode?seriesId=8"),
+    ),
+  ).toEqual([
+    "/private/api/v3/series/8",
+    "/private/api/v3/episode?seriesId=8",
+    "/private/api/v3/series/8",
+  ]);
+  const out = await inspect.inspectMonitoringSummary("admin", q, {
+    ...f.permission,
+    planPreferences: true,
+  });
+  expect(out).toMatchObject({
+    recommendations: {
+      state: "observed",
+      effect: "advisory-only",
+      candidates: [{ target, reason: "episode-aired-missing-unmonitored" }],
+    },
+  });
+  expect(preferences).toHaveBeenCalledWith("admin", "page", {
+    source: draftId,
+    revision: "a".repeat(64),
+    targets: [target],
+  });
+  expect(JSON.stringify(out)).not.toContain("/private");
+  // Parent changes during read: do not infer missing, monitored or future facts.
+  let changed = false;
+  f.onRead.callback = () => {
+    if (!changed && f.paths.at(-1)?.includes("/episode?")) {
+      changed = true;
+      Object.assign(f.selectedMedia.value, { monitored: false });
+    }
+  };
+  expect(
+    await inspect.inspectMonitoringSummary("admin", q, {
+      ...f.permission,
+      planPreferences: true,
+    }),
+  ).toMatchObject({
+    episodes: { coverage: "unavailable", verified: 0, totalObserved: 0 },
+    recommendations: { state: "unavailable" },
+  });
+  // Binding change during the read invalidates the response altogether.
+  f.onRead.callback = () => f.mutate();
+  expect(
+    await inspect.inspectMonitoringSummary("admin", q, f.permission),
+  ).toBeNull();
+});
+
+test("monitoring overview never converts an unverified or oversized catalogue to zero copies", async () => {
+  const f = fixture("radarr");
+  const inspect = createPrivateArrDraftInspection(f.options, "private-web");
+  const q = { source: draftId, kind: "radarr" };
+  f.failure.largeCatalogue = true;
+  expect(
+    await inspect.inspectMonitoringSummary("admin", q, f.permission),
+  ).toMatchObject({ state: "unavailable", reason: "catalogue-too-large" });
+  f.failure.largeCatalogue = false;
+  f.failure.wrongProduct = true;
+  expect(
+    await inspect.inspectMonitoringSummary("admin", q, f.permission),
+  ).toMatchObject({ state: "unavailable", reason: "catalogue-unverified" });
+  f.failure.wrongProduct = false;
+  expect(
+    await inspect.inspectMonitoringSummary(
+      "admin",
+      { ...q, kind: "sonarr" },
+      f.permission,
+    ),
+  ).toBeNull();
+});
+
+test("MCP monitoring summary independently revalidates source and preference consent without recommending ignored or deferred copies", async () => {
+  const f = fixture("radarr");
+  f.movies.rows = [
+    {
+      id: 8,
+      tmdbId: 401,
+      title: "Fixture A",
+      year: 2025,
+      monitored: false,
+      hasFile: false,
+    },
+    {
+      id: 9,
+      tmdbId: 402,
+      title: "Fixture B",
+      year: 2025,
+      monitored: false,
+      hasFile: false,
+    },
+    {
+      id: 10,
+      tmdbId: 403,
+      title: "Fixture C",
+      year: 2025,
+      monitored: false,
+      hasFile: false,
+    },
+  ];
+  const target = (id: number) => ({
+    kind: "film" as const,
+    movieId: id,
+    tmdbId: 401 + id - 8,
+  });
+  const prefs = vi.fn(async () => ({
+    state: "page" as const,
+    entries: [
+      {
+        target: target(8),
+        priority: "normal" as const,
+        exclusion: "ignored" as const,
+        effectiveExclusion: "ignored" as const,
+        expired: false,
+      },
+      {
+        target: target(9),
+        priority: "normal" as const,
+        exclusion: "deferred" as const,
+        effectiveExclusion: "deferred" as const,
+        expired: false,
+      },
+      {
+        target: target(10),
+        priority: "normal" as const,
+        exclusion: "none" as const,
+        effectiveExclusion: "none" as const,
+        expired: false,
+      },
+    ],
+  }));
+  let auth = {
+    token: "library-only",
+    clientId: "test-client",
+    scopes: ["library:read"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    resource: new URL("http://127.0.0.1:8081/mcp"),
+    extra: { accountId: "admin", consentId: "monitoring-overview-library" },
+  };
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    {
+      ...f.options,
+      store: { ...f.options.store, runPersonalMediaPreference: prefs },
+    },
+    [draftId],
+    async () => auth,
+  );
+  const q = { source: draftId, kind: "radarr", recommendations: true };
+  const read = () =>
+    catalogue.readPage.readMonitoringSummary(auth, q, f.permission.signal);
+  try {
+    expect(await read()).toBeNull();
+    expect(f.paths).toHaveLength(0);
+    const grant = {
+      id: auth.extra.consentId,
+      clientId: auth.clientId,
+      accountId: "admin",
+      sources: [draftId],
+      stillSignedIn: async () => true,
+    };
+    expect(await catalogue.consent.activate(grant)).toBe(true);
+    expect(await read()).toMatchObject({
+      copies: { total: 3, unmonitored: 3 },
+      recommendations: { state: "preferences-not-authorized" },
+    });
+    expect(prefs).not.toHaveBeenCalled();
+    auth = { ...auth, scopes: ["library:read", "preferences:read"] };
+    expect(await read()).toBeNull();
+    expect(prefs).not.toHaveBeenCalled();
+    auth = {
+      ...auth,
+      token: "preferences",
+      extra: { ...auth.extra, consentId: "monitoring-overview-preferences" },
+    };
+    expect(
+      await catalogue.consent.activate({
+        ...grant,
+        id: auth.extra.consentId,
+        preferencesRead: true,
+      }),
+    ).toBe(true);
+    expect(await read()).toMatchObject({
+      recommendations: {
+        state: "observed",
+        candidates: [
+          { target: target(10), reason: "film-file-missing-unmonitored" },
+        ],
+      },
+    });
+    expect(prefs).toHaveBeenCalledTimes(1);
+    const paths = f.paths.length;
+    catalogue.consent.revokeSource("admin", auth.extra.consentId, draftId);
+    expect(await read()).toBeNull();
+    expect(f.paths).toHaveLength(paths);
+  } finally {
+    catalogue.consent.close();
+  }
+});

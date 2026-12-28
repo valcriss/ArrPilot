@@ -312,6 +312,75 @@ export function assertDatabaseSchema(databasePath) {
       "SELECT rule_id, ordinal, season, episode FROM monitoring_rule_episode_positions LIMIT 0",
     );
     requireSchema(
+      table.get("arr_monitoring_automation_rules") &&
+        table.get("arr_monitoring_automation_events") &&
+        table.get("arr_monitoring_automation_runs") &&
+        table.get("arr_monitoring_automation_revisions"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT id,creator_id,instance_id,activation_id,write_epoch,revision,target_kind,native_id,external_id,review_digest,rule_json,approved_at_ms,start_at_ms,updated_at_ms,status,reason,next_check_ms FROM arr_monitoring_automation_rules LIMIT 0",
+    );
+    db.prepare(
+      "SELECT id,rule_id,observed_at_ms,status,reason,origin FROM arr_monitoring_automation_events LIMIT 0",
+    );
+    db.prepare(
+      "SELECT id,rule_id,phase,claim_digest,claimed_at_ms,expires_at_ms,finished_at_ms,state,reason,child_id FROM arr_monitoring_automation_runs LIMIT 0",
+    );
+    db.prepare(
+      "SELECT old_rule_id,new_rule_id,revised_at_ms FROM arr_monitoring_automation_revisions LIMIT 0",
+    );
+    for (const name of [
+      "arr_monitoring_automation_revision_insert_guard",
+      "arr_monitoring_automation_revision_no_update",
+      "arr_monitoring_automation_revision_no_delete",
+      "arr_monitoring_automation_run_insert_guard",
+      "arr_monitoring_automation_run_immutable_guard",
+      "arr_monitoring_automation_run_child_guard",
+      "arr_monitoring_automation_run_no_delete",
+      "arr_monitoring_automation_insert_guard",
+      "arr_monitoring_automation_identity_guard",
+      "arr_monitoring_automation_transition_guard",
+      "arr_monitoring_automation_no_delete",
+      "arr_monitoring_automation_event_no_update",
+      "arr_monitoring_automation_event_no_delete",
+      "arr_monitoring_automation_audit_insert",
+      "arr_monitoring_automation_audit_update",
+    ])
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger'",
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    for (const name of [
+      "arr_monitoring_automation_rules_external_active_idx",
+      "arr_monitoring_automation_rules_native_active_idx",
+    ])
+      requireSchema(
+        db
+          .prepare(
+            `SELECT 1 FROM pragma_index_list('arr_monitoring_automation_rules') WHERE name=? AND "unique"=1 AND partial=1`,
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    for (const name of [
+      "arr_monitoring_automation_run_active_idx",
+      "arr_monitoring_automation_run_child_idx",
+      "arr_monitoring_automation_run_phase_idx",
+    ])
+      requireSchema(
+        db
+          .prepare(
+            `SELECT 1 FROM pragma_index_list('arr_monitoring_automation_runs') WHERE name=? AND "unique"=1 AND partial=1`,
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    requireSchema(
       table.get("arr_command_ledger_state") &&
         table.get("arr_command_intents") &&
         table.get("arr_command_events") &&
@@ -743,6 +812,11 @@ export function assertDatabaseSchema(databasePath) {
         "undo_intent_id,original_intent_id",
         1,
       ],
+      [
+        "arr_episode_mode_steps",
+        "intent_id,review_id,step,decision_digest,before_observation_digest,prior_intent_id",
+        1,
+      ],
     ]) {
       requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
       db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
@@ -765,6 +839,14 @@ export function assertDatabaseSchema(databasePath) {
         .get(),
       "DATABASE_SCHEMA_LAYOUT",
     );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('arr_episode_mode_steps') WHERE name='arr_episode_mode_steps_review_step_idx' AND "unique"=1`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     for (const name of [
       "arr_episode_monitoring_identity_guard",
       "arr_episode_monitoring_state_guard",
@@ -780,6 +862,9 @@ export function assertDatabaseSchema(databasePath) {
       "arr_episode_monitoring_reversal_insert_guard",
       "arr_episode_monitoring_reversal_no_update",
       "arr_episode_monitoring_reversal_no_delete",
+      "arr_episode_mode_step_insert_guard",
+      "arr_episode_mode_step_no_update",
+      "arr_episode_mode_step_no_delete",
     ]) {
       requireSchema(
         db

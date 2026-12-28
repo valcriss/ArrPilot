@@ -701,6 +701,52 @@ test("episode monitoring group capabilities are all required and cannot be mount
   }
 });
 
+test("episode mode requires complete standalone episode capability and remains local only", async () => {
+  for (const key of [
+    "prepareEpisodeMode",
+    "executeEpisodeMode",
+    "cancelEpisodeMode",
+  ] as const) {
+    const config = options(),
+      createProvider = vi.fn(config.createProvider);
+    try {
+      await expect(
+        startLocalPrivateOAuthRuntime({
+          ...config,
+          createProvider,
+          [key]: vi.fn(async () => null),
+        }),
+      ).rejects.toThrow(
+        "Episode mode requires complete standalone episode monitoring capability",
+      );
+      expect(createProvider).not.toHaveBeenCalled();
+    } finally {
+      config.approvals.close();
+    }
+  }
+  const config = options(),
+    createProvider = vi.fn(config.createProvider),
+    callback = vi.fn(async () => null),
+    start = vi.fn(async () => ({ close: async () => {} }));
+  try {
+    await expect(
+      startLocalPrivateOAuthRuntime(
+        {
+          ...config,
+          createProvider,
+          prepareEpisodeMode: callback,
+          executeEpisodeMode: callback,
+          cancelEpisodeMode: callback,
+        },
+        { origin: "https://127.0.0.1:48901", start },
+      ),
+    ).rejects.toThrow("scope is local only");
+    expect(start).not.toHaveBeenCalled();
+  } finally {
+    config.approvals.close();
+  }
+});
+
 test("series policy capability must be complete and cannot be mounted on a proxy", async () => {
   const keys = [
     "inspectSeriesMonitoringPolicy",

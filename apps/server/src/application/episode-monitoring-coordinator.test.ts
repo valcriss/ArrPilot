@@ -215,3 +215,40 @@ test("lost response and wrong native identity remain unknown; positive 202 witho
   });
   expect(f.actions).toEqual(["reserve", "claim", "admit", "settle"]);
 });
+
+test("mode child sends exact immutable decision fence in reserve, claim, admit and settles only its own observed target", async () => {
+  const f = fixture();
+  const { createHash } = await import("node:crypto");
+  const modeStep = {
+    reviewId: "cccccccc-dddd-4eee-8fff-aaaaaaaaaaaa",
+    step: 1 as const,
+    decisionDigest: "c".repeat(64),
+    beforeObservationDigest: createHash("sha256")
+      .update(JSON.stringify(evidence))
+      .digest("hex"),
+    priorOperationId: null,
+  };
+  const exec = createEpisodeMonitoringCoordinator(
+    { runArrEpisodeMonitoringLedger: f.run },
+    f.confirm,
+    f.allowed,
+    f.read,
+    f.put,
+    () => 123,
+    undefined,
+    modeStep,
+  );
+  expect(await exec("owner", new Uint8Array(32), intent)).toMatchObject({
+    state: "journal-result",
+    result: { receipt: { state: "change-observed" } },
+  });
+  expect(f.run.mock.calls.find(([, a]) => a === "reserve")?.[2]).toMatchObject({
+    modeStep,
+  });
+  expect(f.run.mock.calls.find(([, a]) => a === "claim")?.[2]).toMatchObject({
+    modeStep,
+  });
+  expect(f.run.mock.calls.find(([, a]) => a === "admit")?.[2]).toMatchObject({
+    plan: { modeStep },
+  });
+});

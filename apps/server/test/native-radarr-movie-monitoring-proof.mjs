@@ -1,3 +1,5 @@
+import { createActiveMonitoringRuleReview } from "../dist/application/active-monitoring-rule-review.js";
+import { createMonitoringAutomationWorker } from "../dist/application/monitoring-automation-worker.js";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { randomUUID, randomBytes, createHash } from "node:crypto";
@@ -291,6 +293,85 @@ export async function qualifyNativeRadarrMovieMonitoring({
     assert.equal(
       collectionFutureOnlyMonitoringCapability("7.0.3.10918").state,
       "unsupported",
+    );
+    const options = () => ({
+      store: lease,
+      approval,
+      openEnvelope: envelope.open,
+      connect: createLocalVerifiedArrChannel(ca),
+      nativeQualified: () => true,
+    });
+    const rules = createActiveMonitoringRuleReview(options());
+    const ruleReview = await rules.prepare(cap, {
+      source: sourceId,
+      target: { kind: "radarr-movie", ...target },
+      startAtMs: Date.now() + 1000,
+      desiredMonitored: true,
+      finalPolicy: { kind: "duration", durationMs: 60000 },
+    });
+    assert.equal(ruleReview.state, "monitoring-rule-preview");
+    const saved = await rules.confirm(cap, {
+      source: sourceId,
+      proof: ruleReview.proof,
+      confirmedByUser: true,
+    });
+    assert.equal(saved.state, "rule-recorded");
+    const readRule = () => {
+      const db = new DatabaseSync(databaseFile, { readOnly: true });
+      try {
+        return db
+          .prepare(
+            "SELECT status,next_check_ms FROM arr_monitoring_automation_rules WHERE id=?",
+          )
+          .get(saved.ruleId);
+      } finally {
+        db.close();
+      }
+    };
+    const dbSession = new DatabaseSync(databaseFile);
+    try {
+      dbSession.prepare("DELETE FROM web_sessions WHERE user_id=?").run(actor);
+    } finally {
+      dbSession.close();
+    }
+    const worker = () =>
+      createMonitoringAutomationWorker({
+        ...options(),
+        movieConnect: createLocalVerifiedMovieMonitoringChannel(ca),
+      });
+    const realClock = Date.now;
+    let clock = Math.max(realClock(), readRule().next_check_ms);
+    Date.now = () => clock;
+    try {
+      assert.equal((await worker().cycle()).state, "observed");
+      assert.equal((await reader(native, permission, exact)).monitored, true);
+      assert.equal((await worker().cycle()).state, "idle");
+      await lease.release();
+      lease = await acquireStartupDatabase(databaseFile);
+      assert.equal(lease.status, "verified");
+      clock = readRule().next_check_ms;
+      assert.equal((await worker().cycle()).state, "observed");
+      assert.equal(readRule().status, "completed");
+      assert.equal((await worker().cycle()).state, "idle");
+      assert.deepEqual(await reader(native, permission, exact), original);
+    } finally {
+      Date.now = realClock;
+    }
+    assert.deepEqual(adapter.monitorWrites().slice(2), [
+      { id: target.nativeMovieId, monitored: true },
+      { id: target.nativeMovieId, monitored: false },
+    ]);
+    assert.deepEqual(
+      fields(await api("movie?tmdbId=" + unrelatedTmdbId)),
+      fields(unrelatedBefore),
+    );
+    assert.equal(
+      (await api("command")).filter((c) => c.name === "MoviesSearch").length,
+      1,
+    );
+    assert.equal((await api("queue?page=1&pageSize=10")).totalRecords, 0);
+    process.stdout.write(
+      "Persistent Radarr rule: exact pinned native start/restore, no web session, durable SQLite reopen, independent observation, previous configuration restored, no replay or search.\n",
     );
     process.stdout.write(
       "Pinned Radarr exact movie monitoring proof: real TLS editor PUT enable and explicitly reviewed inverse after SQLite reopening; linked audit and no replay, exact observed identity, no profile/folder/tag/other movie change or additional search/transfer.\n",

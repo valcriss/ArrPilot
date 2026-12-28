@@ -1,4 +1,14 @@
 import {
+  privateMonitoringSummaryInput,
+  privateMonitoringSummaryOutput,
+  matchesPrivateMonitoringSummary,
+} from "../application/private-monitoring-summary.js";
+import {
+  monitoringRuleCommand,
+  monitoringRuleOutput,
+  matchesMonitoringRuleOutput,
+} from "../application/monitoring-rule-web-contract.js";
+import {
   episodeMonitoringBatchConfirmInput,
   episodeMonitoringBatchReceiptInput,
   episodeMonitoringBatchReviewOutput,
@@ -41,6 +51,18 @@ import {
   episodeMonitoringHistoryQuery,
   episodeMonitoringUndoQuery,
 } from "../application/active-episode-monitoring-execution.js";
+import {
+  episodeModeReviewQuery,
+  episodeModeConfirmQuery,
+} from "../application/active-episode-monitoring-execution.js";
+import {
+  episodeModeReviewOutput,
+  episodeModeExecutionOutput,
+  episodeModeCancelQuery,
+  episodeModeCancelOutput,
+  matchesEpisodeModeReview,
+  matchesEpisodeModeExecution,
+} from "../application/episode-mode-web-contract.js";
 import {
   seriesMonitoringPolicyInspectQuery,
   seriesMonitoringPolicyPrepareQuery,
@@ -274,6 +296,7 @@ export type ReadPage = (
   ...args: Parameters<PrivateCatalogue>
 ) => ReturnType<PrivateCatalogue>;
 type ReadEpisodes = PrivateCatalogue["readEpisodes"];
+type ReadMonitoringSummary = PrivateCatalogue["readMonitoringSummary"];
 type ReadSonarrCalendar = PrivateCatalogue["readSonarrCalendar"];
 type ReadMixedAgenda = PrivateCatalogue["readMixedAgenda"];
 type ReadMixedCatalogue = PrivateCatalogue["readMixedCatalogue"];
@@ -393,6 +416,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   verifier: OAuthTokenVerifier;
   readPage: ReadPage;
   readEpisodes?: ReadEpisodes;
+  readMonitoringSummary?: ReadMonitoringSummary;
   readSonarrCalendar?: ReadSonarrCalendar;
   readMixedAgenda?: ReadMixedAgenda;
   readMixedCatalogue?: ReadMixedCatalogue;
@@ -436,6 +460,10 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readSeriesAdditionReceipt?: PrivateCatalogue["readSeriesAdditionReceipt"];
   reconcileSeriesAdditionReceipt?: PrivateCatalogue["reconcileSeriesAdditionReceipt"];
   inspectEpisodeMonitoring?: PrivateCatalogue["inspectEpisodeMonitoring"];
+  monitoringRule?: PrivateCatalogue["monitoringRule"];
+  prepareEpisodeMode?: PrivateCatalogue["prepareEpisodeMode"];
+  executeEpisodeMode?: PrivateCatalogue["executeEpisodeMode"];
+  cancelEpisodeMode?: PrivateCatalogue["cancelEpisodeMode"];
   readEpisodeMonitoringHistory?: PrivateCatalogue["readEpisodeMonitoringHistory"];
   prepareEpisodeMonitoringUndo?: PrivateCatalogue["prepareEpisodeMonitoringUndo"];
   executeEpisodeMonitoringUndo?: PrivateCatalogue["executeEpisodeMonitoringUndo"];
@@ -498,6 +526,60 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           options.recordToolObservation,
         );
       registerLocalPrivateCataloguePageTool(server, authInfo, options.readPage);
+      if (
+        options.monitoringRule &&
+        authInfo?.scopes.length === 2 &&
+        authInfo.scopes.includes("library:read") &&
+        (authInfo.scopes.includes("movie:monitor") ||
+          authInfo.scopes.includes("series:policy"))
+      ) {
+        server.registerTool(
+          "manage_persistent_monitoring_rule",
+          {
+            description:
+              "Review, explicitly confirm, list, inspect, revise, pause or cancel your own persistent monitoring rule for one already registered exact movie or series. UTC integer milliseconds; start only, restore at explicit time, duration after observed start, or explicit file presence or configured native quality cutoff (only when the rule-list response advertises qualityCutoffAvailable; native order and allowed groups, not effective floor, custom-format score or physical files). Review is read-only and expires; show any qualityTarget profile and cutoff ID, basis and condition state as well; show the exact target, previous/desired flag and restoration policy and obtain explicit user's confirmation before confirm. To revise an untouched future rule or operator-paused rule with no worker attempts, use prepare with replacesRuleId; show its returned previous schedule and new proposal, explicitly confirm the new ruleId and unchanged replacesRuleId. This atomically cancels the previous rule and creates a linked new rule; the old receipt remains. A previously started or attempted rule cannot be revised. Pause/cancel require explicit user confirmation, stop future execution without restoring any flag. No automatic replay, search or download cancellation. Read list or receipts after an uncertain confirmation; never retry.",
+            inputSchema: z.strictObject({ command: monitoringRuleCommand }),
+            outputSchema: monitoringRuleOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: true,
+              idempotentHint: false,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(65000),
+            ]);
+            const result = monitoringRuleOutput.safeParse(
+              await options.monitoringRule!(
+                authInfo,
+                input.command,
+                signal,
+              ).catch(() => null),
+            );
+            if (
+              !result.success ||
+              signal.aborted ||
+              !matchesMonitoringRuleOutput(result.data, input.command)
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Rule outcome unavailable. Read the rule list; do not retry an uncertain confirmation.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(result.data) }],
+              structuredContent: result.data,
+            };
+          },
+        );
+      }
       const readPersonalPreference = options.readPersonalPreference;
       if (
         readPersonalPreference &&
@@ -623,6 +705,51 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           server,
           authInfo,
           options.readEpisodes,
+        );
+      const readMonitoringSummary = options.readMonitoringSummary;
+      if (readMonitoringSummary)
+        server.registerTool(
+          "get_monitoring_summary",
+          {
+            description:
+              "Read one approved Sonarr or Radarr source: complete bounded catalogue-copy counts, optional exact sample of up to five Sonarr series with native and TVDB IDs, configured/effective episode flags, and observed future monitoring policy. Counts of sampled episodes are not a library total. Optional advisory-only bounded candidates require current preferences:read consent; ignored or deferred items are excluded. No search, writes or disk checks.",
+            inputSchema: privateMonitoringSummaryInput,
+            outputSchema: privateMonitoringSummaryOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(30000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: Awaited<ReturnType<ReadMonitoringSummary>> = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await readMonitoringSummary(authInfo, input, signal);
+            } catch {
+              /* Do not expose upstream or authorization errors. */
+            }
+            const out = privateMonitoringSummaryOutput.safeParse(result);
+            if (
+              !out.success ||
+              signal.aborted ||
+              !matchesPrivateMonitoringSummary(out.data, input)
+            )
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "Monitoring summary unavailable." },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
         );
       const readSonarrCalendar = options.readSonarrCalendar;
       if (readSonarrCalendar)
@@ -2820,6 +2947,108 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 : unavailable(
                     "Outcome unconfirmed. Read receipt; never retry.",
                   );
+            },
+          );
+        }
+        if (
+          options.prepareEpisodeMode &&
+          options.executeEpisodeMode &&
+          options.cancelEpisodeMode
+        ) {
+          server.registerTool(
+            "review_episode_monitoring_mode",
+            {
+              description:
+                "Review existing Sonarr episodes selected by all, missing-file, existing-file, future (explicit undated choice), pilot, current-season (highest regular season with a known aired episode at the review time), latest-season (highest known season), recent-seasons, custom or none. Choose additive or replacement explicitly, includeSpecials explicitly. At most 100 changed episodes. Show exact before/after changes and child receipt IDs. Replacement is not atomic; removes then adds, stops on uncertainty. Does not change global, season or future policy or trigger search. No write before explicit user confirmation.",
+              inputSchema: episodeModeReviewQuery,
+              outputSchema: episodeModeReviewOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(65000),
+              ]);
+              const r = episodeModeReviewOutput.safeParse(
+                await options.prepareEpisodeMode!(auth, input, signal).catch(
+                  () => null,
+                ),
+              );
+              return r.success &&
+                !signal.aborted &&
+                matchesEpisodeModeReview(r.data, input)
+                ? available(r.data)
+                : unavailable("Mode review unavailable.");
+            },
+          );
+          server.registerTool(
+            "set_episode_monitoring_mode",
+            {
+              description:
+                "ONLY after explicit user confirms the complete reviewed differences, send unchanged source, reviewId and planDigest with confirmedByUser true. The two commands are non-atomic. If uncertain, read each child receipt with get_episode_monitoring_receipt and reconcile if needed. Never retry a group or assume absence of receipt proves failure. Does not search or alter global/season/future flags.",
+              inputSchema: episodeModeConfirmQuery,
+              outputSchema: episodeModeExecutionOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: true,
+                idempotentHint: true,
+                openWorldHint: true,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(120000),
+              ]);
+              const r = episodeModeExecutionOutput.safeParse(
+                await options.executeEpisodeMode!(auth, input, signal).catch(
+                  () => null,
+                ),
+              );
+              return r.success &&
+                !signal.aborted &&
+                matchesEpisodeModeExecution(r.data, input)
+                ? available(r.data)
+                : unavailable(
+                    "Outcome unconfirmed. Read the prior review's child receipts; never retry the group.",
+                  );
+            },
+          );
+          server.registerTool(
+            "cancel_episode_monitoring_mode_review",
+            {
+              description:
+                "Discard an unconfirmed ephemeral mode review. No undo or download cancellation.",
+              inputSchema: episodeModeCancelQuery,
+              outputSchema: episodeModeCancelOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(10000),
+              ]);
+              const r = episodeModeCancelOutput.safeParse(
+                await options.cancelEpisodeMode!(auth, input, signal).catch(
+                  () => null,
+                ),
+              );
+              return r.success &&
+                !signal.aborted &&
+                (r.data.state === "not-submitted" ||
+                  (r.data.source === input.source &&
+                    r.data.reviewId === input.reviewId))
+                ? available(r.data)
+                : unavailable("Review no longer available.");
             },
           );
         }

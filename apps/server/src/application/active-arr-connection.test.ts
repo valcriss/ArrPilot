@@ -2678,8 +2678,11 @@ test("episode monitoring Web routes require exact source, separate grant, one co
     Awaited<ReturnType<NonNullable<Options["monitorConnect"]>>>["dispatch"]
   >(async (q) => {
     expect(q.path).toBe("/api/v3/episode/monitor");
-    expect(q.command).toEqual({ episodeIds: [12], monitored: true });
-    episodes[0]!.monitored = true;
+    expect(q.command).toEqual({
+      episodeIds: [12],
+      monitored: !episodes[0]!.monitored,
+    });
+    episodes[0]!.monitored = !episodes[0]!.monitored;
     return {
       status: 202,
       contentType: "application/json",
@@ -2739,7 +2742,7 @@ test("episode monitoring Web routes require exact source, separate grant, one co
       source: draftId,
       seriesId: 81,
       tvdbId: 420,
-      operation: "add-only",
+      operation: plan!.intent.operation,
       targets: plan!.intent.targets,
       changedIds: plan!.changedIds,
       state,
@@ -2756,6 +2759,10 @@ test("episode monitoring Web routes require exact source, separate grant, one co
     });
   f.store.runArrEpisodeMonitoringLedger.mockImplementation(
     async (_a, action, value) => {
+      if (action === "mode-fence")
+        return enabled
+          ? { state: "mode-fence", digest: "e".repeat(64) }
+          : { state: "denied" };
       if (action === "access")
         return {
           state: "access",
@@ -2952,6 +2959,74 @@ test("episode monitoring Web routes require exact source, separate grant, one co
     entries: [{ state: "not-visible" }, { state: "not-visible" }],
   });
   expect(dispatch).toHaveBeenCalledOnce();
+  const modeQuery = {
+    ...identity,
+    strategy: "replacement",
+    includeSpecials: false,
+    mode: { kind: "none" },
+  };
+  expect(
+    activeArrInput.safeParse({
+      action: "episode-mode-prepare",
+      draftId: otherId,
+      query: modeQuery,
+    }).success,
+  ).toBe(false);
+  const modeReview = await f.run({
+    action: "episode-mode-prepare",
+    draftId,
+    query: modeQuery,
+  });
+  if (modeReview.state !== "episode-mode-review") throw Error("mode review");
+  expect(modeReview).toMatchObject({
+    summary: { removals: 1, additions: 0 },
+    steps: [{ operation: "remove-only", count: 1 }],
+  });
+  expect(dispatch).toHaveBeenCalledOnce();
+  const modeConfirm = {
+    source: draftId,
+    reviewId: modeReview.reviewId,
+    planDigest: modeReview.planDigest,
+    confirmedByUser: true,
+  };
+  expect(
+    activeArrInput.safeParse({
+      action: "episode-mode-confirm",
+      draftId,
+      query: { ...modeConfirm, confirmedByUser: false },
+    }).success,
+  ).toBe(false);
+  expect(
+    await f.run(
+      { action: "episode-mode-confirm", draftId, query: modeConfirm },
+      "other-browser",
+    ),
+  ).toEqual({ state: "not-submitted" });
+  expect(
+    await f.run({
+      action: "episode-mode-confirm",
+      draftId,
+      query: modeConfirm,
+    }),
+  ).toMatchObject({
+    state: "mode-execution",
+    finalObservation: "matched",
+    steps: [
+      {
+        operationId: modeReview.steps[0]!.operationId,
+        outcome: "change-observed",
+      },
+    ],
+  });
+  expect(
+    await f.run({
+      action: "episode-mode-confirm",
+      draftId,
+      query: modeConfirm,
+    }),
+  ).toEqual({ state: "not-submitted" });
+  expect(dispatch).toHaveBeenCalledTimes(2);
+  expect(episodes[0]!.monitored).toBe(false);
 });
 
 test("movie monitoring Web routes require exact source, separate grant, one confirmation and observed receipt", async () => {

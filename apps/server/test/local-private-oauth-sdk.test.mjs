@@ -1,3 +1,4 @@
+import { parseReviewedMonitoringRule } from "../dist/application/monitoring-rule-contract.js";
 import { episodeMonitoringBatchChildId } from "../dist/application/sonarr-episode-monitoring-batch-contract.js";
 import { movieMonitoringBatchChildId } from "../dist/application/radarr-movie-monitoring-batch-contract.js";
 import { movieAdditionBatchChildId } from "../dist/application/radarr-movie-addition-batch-contract.js";
@@ -58,6 +59,8 @@ async function verifyWebConsentAndCatalogue(
   episodeMonitoringUndo = false,
   movieMonitoringBatch = false,
   episodeMonitoringBatch = false,
+  episodeMonitoringMode = false,
+  monitoringAutomation = false,
 ) {
   const f = await localPreviewFixture(t);
   const s = await startArrHttpsDraftFixture("sonarr", {
@@ -70,6 +73,7 @@ async function verifyWebConsentAndCatalogue(
     episodeMonitoringResponseLost,
     episodeMonitoringUndo,
     episodeMonitoringBatch,
+    episodeMonitoringMode,
   });
   t.after(s.close);
   const r = await startArrHttpsDraftFixture("radarr", {
@@ -83,6 +87,7 @@ async function verifyWebConsentAndCatalogue(
     movieMonitoringResponseLost,
     movieMonitoringUndo,
     movieMonitoringBatch,
+    movieMonitoringCutoff: monitoringAutomation,
   });
   t.after(r.close);
   const fixtures = new Map([
@@ -477,7 +482,11 @@ async function verifyWebConsentAndCatalogue(
     async runArrEpisodeMonitoringLedger(owner, action, raw, session) {
       if (owner !== f.adminId || session?.byteLength !== 32)
         return { state: "denied" };
-      if (episodeMonitoringBatch) {
+      if (action === "mode-fence")
+        return episodeMonitoringMode && granted
+          ? { state: "mode-fence", digest: "e".repeat(64) }
+          : { state: "denied" };
+      if (episodeMonitoringBatch || episodeMonitoringMode) {
         const id =
           raw.operationId ??
           raw.intent?.operationId ??
@@ -730,7 +739,89 @@ async function verifyWebConsentAndCatalogue(
   let movieMonitoringPlan = null;
   const priorMovieMonitoring = [];
   const groupLedger = new Map();
+  let savedRule = null;
+  const replacedRules = [];
   const movieMonitorStore = {
+    async runMonitoringAutomation(owner, action, raw, session) {
+      if (
+        !monitoringAutomation ||
+        !granted ||
+        owner !== f.adminId ||
+        session?.byteLength !== 32
+      )
+        return { state: "not-authorized" };
+      if (action === "review-authority")
+        return raw.source === radarr && raw.target.kind === "radarr-movie"
+          ? { state: "review-authorized", decisionFence: "e".repeat(64) }
+          : { state: "not-authorized" };
+      if (action === "register" || action === "replace") {
+        const r = parseReviewedMonitoringRule(raw.rule);
+        const old = action === "replace" ? savedRule : null;
+        if (
+          !r ||
+          raw.confirmedByUser !== true ||
+          (action === "register"
+            ? savedRule
+            : !old ||
+              raw.previous.ruleId !== old.ruleId ||
+              raw.previous.status !== old.status ||
+              raw.previous.updatedAtMs !== old.updatedAtMs)
+        )
+          return { state: "conflict" };
+        if (old)
+          replacedRules.push({
+            ...old,
+            status: "cancelled",
+            reason: "operator",
+            nextCheckMs: null,
+            supersededBy: r.ruleId,
+          });
+        savedRule = {
+          ...(old ? { supersedes: old.ruleId } : {}),
+          state: "rule-recorded",
+          ruleId: r.ruleId,
+          source: r.source,
+          target: r.target,
+          channel: r.channel,
+          status: "scheduled",
+          reason: "confirmed",
+          initialMonitored: r.initialMonitored,
+          desiredMonitored: r.desiredMonitored,
+          startAtMs: r.startAtMs,
+          finalPolicy: r.finalPolicy,
+          nextCheckMs: r.startAtMs,
+          approvedAtMs: Date.now(),
+          updatedAtMs: Date.now(),
+          runs: [],
+          runsTruncated: false,
+        };
+        return savedRule;
+      }
+      if (action === "list")
+        return {
+          state: "rule-list",
+          source: radarr,
+          targetKind: "radarr-movie",
+          entries: savedRule ? [savedRule, ...replacedRules] : [],
+          next: null,
+        };
+      if (action === "read")
+        return (
+          [savedRule, ...replacedRules].find(
+            (r) => r?.ruleId === raw.ruleId,
+          ) ?? { state: "not-authorized" }
+        );
+      if (action === "pause" && savedRule?.ruleId === raw.ruleId) {
+        savedRule = {
+          ...savedRule,
+          status: "suspended",
+          reason: "operator-pause",
+          nextCheckMs: null,
+        };
+        return savedRule;
+      }
+      return { state: "not-authorized" };
+    },
     readActiveArrBinding: movieStore.readActiveArrBinding,
     readActiveArrKey: movieStore.readActiveArrKey,
     listActiveArrSources: async (owner) =>
@@ -1072,6 +1163,17 @@ async function verifyWebConsentAndCatalogue(
     movieMonitoring
       ? createLocalVerifiedMovieMonitoringChannel(r.ca)
       : undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    monitoringAutomation
+      ? {
+          store: movieMonitorStore,
+          available: () => true,
+          qualityCutoffAvailable: () => true,
+        }
+      : undefined,
   );
   const pending = createLocalPrivateWebConsentRequests({
     readScope: (owner) => catalogue.readScope(owner),
@@ -1172,6 +1274,9 @@ async function verifyWebConsentAndCatalogue(
           res.end(JSON.stringify({ handle }));
         },
         readPage: catalogue.readPage,
+        ...(monitoringAutomation
+          ? { readMonitoringSummary: catalogue.readPage.readMonitoringSummary }
+          : {}),
         ...(radarrCollections
           ? { readRadarrCollections: catalogue.readPage.readRadarrCollections }
           : {}),
@@ -1214,6 +1319,13 @@ async function verifyWebConsentAndCatalogue(
           ? {
               inspectEpisodeMonitoring:
                 catalogue.readPage.inspectEpisodeMonitoring,
+              ...(episodeMonitoringMode
+                ? {
+                    prepareEpisodeMode: catalogue.readPage.prepareEpisodeMode,
+                    executeEpisodeMode: catalogue.readPage.executeEpisodeMode,
+                    cancelEpisodeMode: catalogue.readPage.cancelEpisodeMode,
+                  }
+                : {}),
               ...(episodeMonitoringBatch
                 ? {
                     prepareEpisodeMonitoringBatch:
@@ -1246,6 +1358,9 @@ async function verifyWebConsentAndCatalogue(
               reconcileEpisodeMonitoringReceipt:
                 catalogue.readPage.reconcileEpisodeMonitoringReceipt,
             }
+          : {}),
+        ...(monitoringAutomation
+          ? { monitoringRule: catalogue.readPage.monitoringRule }
           : {}),
         ...(movieMonitoring
           ? {
@@ -1667,6 +1782,166 @@ async function verifyWebConsentAndCatalogue(
         "set_episode_monitoring",
       ])
         assert.ok(!names.includes(name), name);
+      if (monitoringAutomation) {
+        assert.ok(names.includes("get_monitoring_summary"));
+        const overview = async (source) =>
+          sdk.callTool({
+            name: "get_monitoring_summary",
+            arguments: {
+              source,
+              kind: "radarr",
+              seriesSamples: [],
+              recommendations: true,
+            },
+          });
+        const monitored = await overview(radarr);
+        assert.equal(monitored.isError, undefined);
+        assert.equal(monitored.structuredContent.state, "observed");
+        assert.deepEqual(monitored.structuredContent.copies, {
+          total: 1,
+          monitored: 1,
+          unmonitored: 0,
+        });
+        assert.deepEqual(monitored.structuredContent.recommendations, {
+          state: "preferences-not-authorized",
+        });
+        assert.equal((await overview(sonarr)).isError, true);
+        assert.equal(r.countMovieMonitoringPuts(), 0);
+        const name = "manage_persistent_monitoring_rule";
+        assert.ok(names.includes(name));
+        const call = async (command) =>
+          sdk.callTool({ name, arguments: { command } });
+        const q = {
+          source: radarr,
+          target: { kind: "radarr-movie", nativeMovieId: 21, tmdbId: 401 },
+          startAtMs: Date.now() + 60000,
+          desiredMonitored: true,
+          finalPolicy: {
+            kind: "condition",
+            condition: { kind: "movie-profile-cutoff" },
+            pollMs: 900000,
+          },
+        };
+        const wrong = await call({
+          action: "prepare",
+          query: {
+            ...q,
+            source: sonarr,
+            target: { kind: "sonarr-series", seriesId: 21, tvdbId: 401 },
+          },
+        });
+        assert.equal(wrong.isError, true);
+        const preview = (await call({ action: "prepare", query: q }))
+          .structuredContent;
+        assert.equal(preview.state, "monitoring-rule-preview");
+        assert.deepEqual(preview.qualityTarget, {
+          profileId: 11,
+          cutoffId: 1001,
+          cutoffResolved: true,
+          basis: "configured-quality-order",
+          state: "not-satisfied",
+          customFormatsEvaluated: false,
+          diskEvidence: "not-checked",
+        });
+        assert.ok(savedRule === null);
+        assert.equal(r.countMovieMonitoringPuts(), 0);
+        const confirm = {
+          source: radarr,
+          targetKind: "radarr-movie",
+          ruleId: preview.ruleId,
+          proof: preview.proof,
+          confirmedByUser: true,
+        };
+        const bad = await call({
+          action: "confirm",
+          query: { ...confirm, confirmedByUser: false },
+        }).catch(() => ({ isError: true }));
+        assert.equal(bad.isError, true);
+        assert.equal(savedRule, null);
+        const recorded = (await call({ action: "confirm", query: confirm }))
+          .structuredContent;
+        assert.equal(recorded.state, "rule-recorded");
+        assert.equal(recorded.status, "scheduled");
+        assert.equal(recorded.channel, "mcp");
+        const replay = (await call({ action: "confirm", query: confirm }))
+          .structuredContent;
+        assert.equal(replay.state, "stale-review");
+        const listed = (
+          await call({
+            action: "list",
+            query: {
+              source: radarr,
+              targetKind: "radarr-movie",
+              limit: 10,
+              before: null,
+            },
+          })
+        ).structuredContent;
+        assert.equal(listed.entries.length, 1);
+        assert.equal(listed.entries[0].ruleId, recorded.ruleId);
+        const revisedQuery = {
+          ...q,
+          startAtMs: q.startAtMs + 60000,
+          replacesRuleId: recorded.ruleId,
+        };
+        const replacement = (
+          await call({ action: "prepare", query: revisedQuery })
+        ).structuredContent;
+        assert.equal(replacement.state, "monitoring-rule-preview");
+        assert.equal(replacement.replaces.ruleId, recorded.ruleId);
+        assert.equal(savedRule.ruleId, recorded.ruleId);
+        const revisionConfirmation = {
+          ...confirm,
+          ruleId: replacement.ruleId,
+          proof: replacement.proof,
+          replacesRuleId: recorded.ruleId,
+        };
+        const missing = (
+          await call({
+            action: "confirm",
+            query: {
+              ...confirm,
+              ruleId: replacement.ruleId,
+              proof: replacement.proof,
+            },
+          })
+        ).structuredContent;
+        assert.equal(missing.state, "stale-review");
+        const revised = (
+          await call({ action: "confirm", query: revisionConfirmation })
+        ).structuredContent;
+        assert.equal(revised.state, "rule-recorded");
+        assert.equal(revised.supersedes, recorded.ruleId);
+        assert.equal(replacedRules[0].supersededBy, revised.ruleId);
+        assert.equal(r.countMovieMonitoringPuts(), 0);
+        const paused = (
+          await call({
+            action: "pause",
+            query: {
+              source: radarr,
+              targetKind: "radarr-movie",
+              ruleId: revised.ruleId,
+              confirmedByUser: true,
+            },
+          })
+        ).structuredContent;
+        assert.equal(paused.status, "suspended");
+        assert.equal(r.countMovieMonitoringPuts(), 0);
+        granted = false;
+        await assert.rejects(
+          call({
+            action: "list",
+            query: {
+              source: radarr,
+              targetKind: "radarr-movie",
+              limit: 10,
+              before: null,
+            },
+          }),
+          /401|unauthorized|invalid token/iu,
+        );
+        return;
+      }
       if (movieMonitoringBatch) {
         for (const name of [
           "review_movie_monitoring_batch",
@@ -2040,6 +2315,164 @@ async function verifyWebConsentAndCatalogue(
         "review_movie_addition",
       ])
         assert.ok(!names.includes(name), name);
+      if (episodeMonitoringMode) {
+        for (const name of [
+          "review_episode_monitoring_mode",
+          "set_episode_monitoring_mode",
+          "cancel_episode_monitoring_mode_review",
+        ])
+          assert.ok(names.includes(name), name);
+        const query = {
+          source: sonarr,
+          seriesId: 21,
+          tvdbId: 401,
+          strategy: "replacement",
+          includeSpecials: false,
+          mode: { kind: "missing-file" },
+        };
+        const review = (
+          await sdk.callTool({
+            name: "review_episode_monitoring_mode",
+            arguments: query,
+          })
+        ).structuredContent;
+        assert.equal(review.state, "episode-mode-review");
+        assert.deepEqual(
+          review.steps.map((x) => [x.operation, x.count]),
+          [
+            ["remove-only", 1],
+            ["add-only", 1],
+          ],
+        );
+        assert.deepEqual(
+          review.changes.map((x) => [
+            x.seasonNumber,
+            x.episodeNumber,
+            x.before,
+            x.after,
+          ]),
+          [
+            [1, 1, true, false],
+            [1, 2, false, true],
+          ],
+        );
+        assert.equal(
+          review.changes.some((x) => "id" in x),
+          false,
+        );
+        assert.equal("decisionFence" in review, false);
+        const args = {
+          source: sonarr,
+          reviewId: review.reviewId,
+          planDigest: review.planDigest,
+        };
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: "set_episode_monitoring_mode",
+              arguments: args,
+            })
+          ).isError,
+          true,
+        );
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: "set_episode_monitoring",
+              arguments: { source: sonarr, proof: review.steps[0].operationId },
+            })
+          ).structuredContent.state,
+          "not-submitted",
+        );
+        assert.equal(s.countEpisodeMonitoringPuts(), 0);
+        const result = (
+          await sdk.callTool({
+            name: "set_episode_monitoring_mode",
+            arguments: { ...args, confirmedByUser: true },
+          })
+        ).structuredContent;
+        assert.equal(result.state, "mode-execution");
+        assert.equal(
+          result.finalObservation,
+          episodeMonitoringResponseLost ? "not-complete" : "matched",
+        );
+        assert.deepEqual(
+          result.steps.map((x) => x.outcome),
+          episodeMonitoringResponseLost
+            ? ["needs-reconciliation", "not-attempted"]
+            : ["change-observed", "change-observed"],
+        );
+        assert.equal(
+          s.countEpisodeMonitoringPuts(),
+          episodeMonitoringResponseLost ? 1 : 2,
+        );
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: "set_episode_monitoring_mode",
+              arguments: { ...args, confirmedByUser: true },
+            })
+          ).structuredContent.state,
+          "not-submitted",
+        );
+        const receiptQuery = {
+          source: sonarr,
+          operationId: review.steps[0].operationId,
+        };
+        const receipt = (
+          await sdk.callTool({
+            name: "get_episode_monitoring_receipt",
+            arguments: receiptQuery,
+          })
+        ).structuredContent.receipt;
+        assert.equal(
+          receipt.state,
+          episodeMonitoringResponseLost ? "outcome-unknown" : "change-observed",
+        );
+        if (episodeMonitoringResponseLost) {
+          const recovered = (
+            await sdk.callTool({
+              name: "reconcile_episode_monitoring_receipt",
+              arguments: receiptQuery,
+            })
+          ).structuredContent;
+          assert.equal(recovered.receipt.state, "change-observed");
+          assert.equal(
+            (
+              await sdk.callTool({
+                name: "get_episode_monitoring_receipt",
+                arguments: {
+                  source: sonarr,
+                  operationId: review.steps[1].operationId,
+                },
+              })
+            ).isError,
+            true,
+          );
+        }
+        assert.equal(
+          s.countEpisodeMonitoringPuts(),
+          episodeMonitoringResponseLost ? 1 : 2,
+        );
+        assert.deepEqual(
+          s.episodeMonitoringSnapshot().map((x) => [x.id, x.monitored]),
+          [
+            [33, false],
+            [34, false],
+            [35, !episodeMonitoringResponseLost],
+          ],
+        );
+        assert.equal(r.countReads().received, 0);
+        granted = false;
+        await assert.rejects(
+          sdk.callTool({
+            name: "get_episode_monitoring_receipt",
+            arguments: receiptQuery,
+          }),
+          /401|unauthorized|invalid token/iu,
+        );
+        return;
+      }
       if (episodeMonitoringBatch) {
         for (const name of [
           "review_episode_monitoring_batch",
@@ -3784,6 +4217,36 @@ test("actual SDK grouped Radarr movie monitoring stops ambiguous child and recov
     true,
   ));
 
+for (const lost of [false, true])
+  test(
+    "actual SDK Sonarr mode replacement with " +
+      (lost
+        ? "lost first response, GET-only recovery"
+        : "two exact observed steps"),
+    (t) =>
+      verifyWebConsentAndCatalogue(
+        t,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        lost,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+      ),
+  );
+
 test("actual SDK grouped Sonarr episode monitoring preserves exact scope and recovers stopped tail", (t) =>
   verifyWebConsentAndCatalogue(
     t,
@@ -4394,3 +4857,27 @@ test("actual SDK season policy OAuth consent is independent and confirmation is 
     assert.equal(await previewTask, 0);
   }
 });
+
+test("actual SDK persistent monitoring rule: configured cutoff, exact OAuth consent, explicit unattended approval, no native write before scheduler", (t) =>
+  verifyWebConsentAndCatalogue(
+    t,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+  ));

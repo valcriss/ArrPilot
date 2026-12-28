@@ -1,4 +1,15 @@
 import {
+  privateMonitoringSummaryInput,
+  privateMonitoringSummaryOutput,
+  matchesPrivateMonitoringSummary,
+} from "./private-monitoring-summary.js";
+import { createActiveMonitoringRuleReview } from "./active-monitoring-rule-review.js";
+import {
+  monitoringRuleCommand,
+  monitoringRuleOutput,
+  matchesMonitoringRuleOutput,
+} from "./monitoring-rule-web-contract.js";
+import {
   createActiveEpisodeMonitoringBatch,
   episodeMonitoringBatchConfirmInput,
   episodeMonitoringBatchReceiptInput,
@@ -32,7 +43,10 @@ import {
   episodeMonitoringReceiptQuery,
   episodeMonitoringHistoryQuery,
   episodeMonitoringUndoQuery,
+  episodeModeReviewQuery,
+  episodeModeConfirmQuery,
 } from "./active-episode-monitoring-execution.js";
+import { episodeModeCancelQuery } from "./episode-mode-web-contract.js";
 import {
   createActiveSeriesMonitoringPolicyExecution,
   seriesMonitoringPolicyInspectQuery,
@@ -562,6 +576,7 @@ export function createLocalMcpApprovedCataloguePage(
     seriesMonitoringPolicy?: SeriesMonitoringPolicyBundle;
     seasonMonitoringPolicy?: SeasonMonitoringPolicyBundle;
     movieMonitoring?: MovieMonitoringBundle;
+    monitoringAutomation?: ReturnType<typeof createActiveMonitoringRuleReview>;
   },
 ) {
   const authorize = withPrivateConsent(options.oauth);
@@ -758,6 +773,39 @@ export function createLocalMcpApprovedCataloguePage(
             );
           return result.state === "unavailable"
             ? { state: "unavailable" as const }
+            : null;
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
+  async function readMonitoringSummary(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateMonitoringSummaryInput.safeParse(input);
+    if (!query.success) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          const out = privateMonitoringSummaryOutput.safeParse(
+            await inspectPaged.inspectMonitoringSummary(actor, query.data, {
+              ...permission,
+              ...(auth.scopes.includes("preferences:read")
+                ? { planPreferences: true as const }
+                : {}),
+            }),
+          );
+          return out.success &&
+            matchesPrivateMonitoringSummary(out.data, query.data)
+            ? out.data
             : null;
         } finally {
           activeScopes.delete(actor);
@@ -2055,24 +2103,33 @@ export function createLocalMcpApprovedCataloguePage(
       | "reconcileReceipt"
       | "history"
       | "prepareUndo"
-      | "executeUndo",
+      | "executeUndo"
+      | "prepareMode"
+      | "executeMode"
+      | "cancelMode",
     auth: AuthInfo,
     input: unknown,
     signal: AbortSignal,
   ) {
     const bundle = options.episodeMonitoring,
       query = (
-        action === "history"
-          ? episodeMonitoringHistoryQuery
-          : action === "prepareUndo"
-            ? episodeMonitoringUndoQuery
-            : action === "inspect"
-              ? episodeMonitoringInspectQuery
-              : action === "prepare"
-                ? episodeMonitoringPrepareQuery
-                : action === "execute" || action === "executeUndo"
-                  ? episodeMonitoringConfirmQuery
-                  : episodeMonitoringReceiptQuery
+        action === "prepareMode"
+          ? episodeModeReviewQuery
+          : action === "executeMode"
+            ? episodeModeConfirmQuery
+            : action === "cancelMode"
+              ? episodeModeCancelQuery
+              : action === "history"
+                ? episodeMonitoringHistoryQuery
+                : action === "prepareUndo"
+                  ? episodeMonitoringUndoQuery
+                  : action === "inspect"
+                    ? episodeMonitoringInspectQuery
+                    : action === "prepare"
+                      ? episodeMonitoringPrepareQuery
+                      : action === "execute" || action === "executeUndo"
+                        ? episodeMonitoringConfirmQuery
+                        : episodeMonitoringReceiptQuery
       ).safeParse(input);
     if (
       !bundle ||
@@ -2149,6 +2206,75 @@ export function createLocalMcpApprovedCataloguePage(
     input: unknown,
     signal: AbortSignal,
   ) => runEpisodeMonitoring("executeUndo", auth, input, signal);
+  const prepareEpisodeMode = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoring("prepareMode", auth, input, signal);
+  const executeEpisodeMode = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoring("executeMode", auth, input, signal);
+  const cancelEpisodeMode = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoring("cancelMode", auth, input, signal);
+  async function monitoringRule(
+    auth: AuthInfo,
+    raw: unknown,
+    signal: AbortSignal,
+  ) {
+    const command = monitoringRuleCommand.safeParse(raw);
+    if (!options.monitoringAutomation || !command.success || signal.aborted)
+      return null;
+    const c = command.data,
+      kind = c.action === "prepare" ? c.query.target.kind : c.query.targetKind;
+    const bundle =
+      kind === "radarr-movie"
+        ? options.movieMonitoring
+        : options.seriesMonitoringPolicy;
+    if (
+      !bundle ||
+      (kind === "radarr-movie"
+        ? !hasMovieMonitoringScope(auth)
+        : !hasSeriesMonitoringPolicyScope(auth))
+    )
+      return null;
+    return authorize(
+      auth,
+      c.query.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        let digest: Uint8Array | null = null;
+        try {
+          digest = bundle.digest(auth, c.query.source, signal);
+          if (!digest || !(await permission.stillSignedIn())) return null;
+          const result = monitoringRuleOutput.safeParse(
+            await options.monitoringAutomation![c.action](
+              {
+                actor,
+                scope: scopeFor(auth),
+                channel: "mcp",
+                sessionDigest: digest,
+                permission,
+              },
+              c.query,
+            ),
+          );
+          return result.success && matchesMonitoringRuleOutput(result.data, c)
+            ? result.data
+            : null;
+        } finally {
+          digest?.fill(0);
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
   async function runSeriesMonitoringPolicy(
     action:
       | "inspect"
@@ -2481,6 +2607,7 @@ export function createLocalMcpApprovedCataloguePage(
   }
   return Object.assign(readPage, {
     readEpisodes,
+    readMonitoringSummary,
     readSonarrCalendar,
     readMixedAgenda,
     readMixedCatalogue,
@@ -2516,6 +2643,9 @@ export function createLocalMcpApprovedCataloguePage(
     readSeriesAdditionReceipt,
     reconcileSeriesAdditionReceipt,
     inspectEpisodeMonitoring,
+    prepareEpisodeMode,
+    executeEpisodeMode,
+    cancelEpisodeMode,
     readEpisodeMonitoringHistory,
     prepareEpisodeMonitoringUndo,
     executeEpisodeMonitoringUndo,
@@ -2523,6 +2653,7 @@ export function createLocalMcpApprovedCataloguePage(
     executeEpisodeMonitoring,
     readEpisodeMonitoringReceipt,
     reconcileEpisodeMonitoringReceipt,
+    monitoringRule,
     inspectSeriesMonitoringPolicy,
     readSeriesMonitoringPolicyHistory,
     prepareSeriesMonitoringPolicyUndo,
@@ -2597,6 +2728,11 @@ export function createLocalMcpAdminConsentCatalogue(
   seasonPolicyConnect?: Parameters<
     typeof createActiveSeasonMonitoringPolicyExecution
   >[0]["monitorConnect"],
+  monitoringAutomation?: {
+    store: Parameters<typeof createActiveMonitoringRuleReview>[0]["store"];
+    available: () => boolean;
+    qualityCutoffAvailable?: () => boolean;
+  },
 ) {
   const sources = new Set(draftIds);
   if (
@@ -2953,6 +3089,19 @@ export function createLocalMcpAdminConsentCatalogue(
     oauth: { readConsent: consent.read, revalidate },
     enableEpisodePages: true,
     enableBoundedRadarrCatalogue,
+    ...(monitoringAutomation
+      ? {
+          monitoringAutomation: createActiveMonitoringRuleReview({
+            store: monitoringAutomation.store,
+            approval: inspection.approval,
+            openEnvelope: inspection.openEnvelope,
+            nativeQualified: monitoringAutomation.available,
+            qualityCutoffQualified: () =>
+              monitoringAutomation.qualityCutoffAvailable?.() === true,
+            ...(inspection.connect ? { connect: inspection.connect } : {}),
+          }),
+        }
+      : {}),
     ...(commandJournal ? { commandJournal } : {}),
     ...(schedulerInventory ? { schedulerInventory } : {}),
     ...(healthHistory ? { healthHistory } : {}),

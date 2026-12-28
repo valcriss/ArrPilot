@@ -22,6 +22,13 @@ const notSubmitted = { state: "not-submitted" } as const,
   uncertain = { state: "needs-reconciliation" } as const;
 const sameIds = (a: readonly number[], b: readonly number[]) =>
   a.length === b.length && a.every((id, i) => id === b[i]);
+export type EpisodeModeStepBinding = Readonly<{
+  reviewId: string;
+  step: 1 | 2;
+  decisionDigest: string;
+  beforeObservationDigest: string;
+  priorOperationId: string | null;
+}>;
 /** Internal one-shot coordination. A trusted channel has separately reviewed
  * and confirmed this exact intent. Never retries a native PUT; a 202 only
  * moves the local receipt to reported, then an independent GET observation
@@ -42,6 +49,7 @@ export function createEpisodeMonitoringCoordinator(
     originalOperationId: string;
     currentObservationDigest: string;
   }>,
+  modeStep?: EpisodeModeStepBinding,
 ) {
   return async (actor: string, sessionDigest: Uint8Array, raw: unknown) => {
     const parsed = episodeMonitoringIntent.safeParse(raw);
@@ -87,13 +95,23 @@ export function createEpisodeMonitoringCoordinator(
       }
     };
     try {
-      if (!(await verifyConfirmation(intent)) || !(await allowed()))
+      if (
+        (undo && modeStep) ||
+        !(await verifyConfirmation(intent)) ||
+        !(await allowed())
+      )
         return notSubmitted;
       const before = await readFresh();
       const expected = expectedEpisodeMonitoringObservation(intent, before);
       if (
         !before ||
         !expected ||
+        (modeStep &&
+          (!matchesEpisodeMonitoringObservation(
+            modeStep.beforeObservationDigest,
+            before,
+          ) ||
+            expected.episodeIds.length !== intent.targets.length)) ||
         (undo &&
           !matchesEpisodeMonitoringObservation(
             undo.currentObservationDigest,
@@ -106,6 +124,7 @@ export function createEpisodeMonitoringCoordinator(
         expectedObservationDigest: expected.observationDigest,
         changedIds: expected.episodeIds,
         ...(undo ? { undo } : {}),
+        ...(modeStep ? { modeStep } : {}),
       };
       const identity = (r: EpisodeMonitoringReceipt) => {
         const targets = [...intent.targets].sort((a, b) => a.id - b.id);
@@ -165,6 +184,11 @@ export function createEpisodeMonitoringCoordinator(
         !next ||
         next.observationDigest !== plan.expectedObservationDigest ||
         !sameIds(next.episodeIds, plan.changedIds) ||
+        (modeStep &&
+          !matchesEpisodeMonitoringObservation(
+            modeStep.beforeObservationDigest,
+            evidence,
+          )) ||
         (undo &&
           !matchesEpisodeMonitoringObservation(
             undo.currentObservationDigest,

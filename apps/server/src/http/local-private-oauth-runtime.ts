@@ -69,6 +69,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   createProvider: (issuer: string, configuration: Configuration) => Provider;
   readPage: Endpoint["readPage"];
   readEpisodes?: NonNullable<Endpoint["readEpisodes"]>;
+  readMonitoringSummary?: NonNullable<Endpoint["readMonitoringSummary"]>;
   readMixedAgenda?: NonNullable<Endpoint["readMixedAgenda"]>;
   readMixedCatalogue?: NonNullable<Endpoint["readMixedCatalogue"]>;
   readWorkCatalogue?: NonNullable<Endpoint["readWorkCatalogue"]>;
@@ -186,6 +187,10 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
     Endpoint["reconcileSeasonMonitoringPolicyReceipt"]
   >;
   inspectMovieMonitoring?: NonNullable<Endpoint["inspectMovieMonitoring"]>;
+  monitoringRule?: NonNullable<Endpoint["monitoringRule"]>;
+  prepareEpisodeMode?: NonNullable<Endpoint["prepareEpisodeMode"]>;
+  executeEpisodeMode?: NonNullable<Endpoint["executeEpisodeMode"]>;
+  cancelEpisodeMode?: NonNullable<Endpoint["cancelEpisodeMode"]>;
   prepareEpisodeMonitoringBatch?: NonNullable<
     Endpoint["prepareEpisodeMonitoringBatch"]
   >;
@@ -301,6 +306,10 @@ export async function startLocalPrivateOAuthRuntime(
       options.readSeasonMonitoringPolicyReceipt ||
       options.reconcileSeasonMonitoringPolicyReceipt ||
       options.inspectMovieMonitoring ||
+      options.monitoringRule ||
+      options.prepareEpisodeMode ||
+      options.executeEpisodeMode ||
+      options.cancelEpisodeMode ||
       options.prepareEpisodeMonitoringBatch ||
       options.executeEpisodeMonitoringBatch ||
       options.readEpisodeMonitoringBatchReceipts ||
@@ -456,6 +465,24 @@ export async function startLocalPrivateOAuthRuntime(
     !enableMovieMonitor
   )
     throw Error("Movie monitoring requires a complete independent capability");
+  if (options.monitoringRule && !enableMovieMonitor && !enableSeriesPolicy)
+    throw Error(
+      "Monitoring automation requires independent movie and series policy capabilities",
+    );
+  const enableEpisodeMode = !!(
+    options.prepareEpisodeMode &&
+    options.executeEpisodeMode &&
+    options.cancelEpisodeMode
+  );
+  if (
+    (options.prepareEpisodeMode ||
+      options.executeEpisodeMode ||
+      options.cancelEpisodeMode) &&
+    (!enableEpisodeMode || !enableSeriesMonitor)
+  )
+    throw Error(
+      "Episode mode requires complete standalone episode monitoring capability",
+    );
   const enableSeriesMonitorBatch = !!(
     options.prepareEpisodeMonitoringBatch &&
     options.executeEpisodeMonitoringBatch &&
@@ -603,6 +630,9 @@ export async function startLocalPrivateOAuthRuntime(
       issuer: issuerOrigin,
       verifier,
       readPage: options.readPage,
+      ...(options.readMonitoringSummary
+        ? { readMonitoringSummary: options.readMonitoringSummary }
+        : {}),
       ...(options.readEpisodes ? { readEpisodes: options.readEpisodes } : {}),
       ...(options.readMixedCatalogue
         ? { readMixedCatalogue: options.readMixedCatalogue }
@@ -776,6 +806,16 @@ export async function startLocalPrivateOAuthRuntime(
                     options.readMovieMonitoringHistory!,
                   prepareMovieMonitoringUndo:
                     options.prepareMovieMonitoringUndo!,
+                }
+              : {}),
+            ...(options.monitoringRule
+              ? { monitoringRule: options.monitoringRule }
+              : {}),
+            ...(enableEpisodeMode
+              ? {
+                  prepareEpisodeMode: options.prepareEpisodeMode!,
+                  executeEpisodeMode: options.executeEpisodeMode!,
+                  cancelEpisodeMode: options.cancelEpisodeMode!,
                 }
               : {}),
             ...(enableSeriesMonitorBatch

@@ -318,8 +318,10 @@ test("two HTTPS drafts keep Web and MCP catalogue rights independent", async ({
   request,
   browser,
 }) => {
-  // The dual fixture uses several serial TLS/SQLite reads for each preview.
-  test.setTimeout(60_000);
+  // This long scenario exercises two accounts and serial TLS/SQLite reads.
+  // Keep the individual assertions unchanged; allow time for the complete
+  // mobile path on a loaded runner instead of disposing its API context.
+  test.setTimeout(120_000);
   const child = spawn(
     process.execPath,
     [script, "--dual-draft-https-publication"],

@@ -1,3 +1,11 @@
+import {
+  privateMonitoringSummaryInput,
+  privateMonitoringSummaryOutput,
+  projectPrivateMonitoringSummary,
+  collectPrivateMonitoringCandidates,
+  applyPrivateMonitoringPreferences,
+  type PrivateMonitoringEpisodeSample,
+} from "./private-monitoring-summary.js";
 import { privateRadarrCollectionsInput } from "./private-radarr-collections.js";
 import { privateSonarrSeriesPreparationInput } from "./private-sonarr-series-preparation.js";
 import { privateSonarrLookupInput } from "./private-sonarr-title-lookup.js";
@@ -81,6 +89,7 @@ import {
   createVerifiedArrStatus,
   createVerifiedPrivateCatalogueRows,
   createVerifiedPrivateSonarrEpisodeReader,
+  createVerifiedPrivateSonarrMonitoringSampleReader,
   createVerifiedPrivateSonarrCalendarReader,
   createVerifiedPrivateQueueReader,
   createVerifiedPrivateHistoryReader,
@@ -506,6 +515,108 @@ export function createPrivateArrDraftInspection(
       },
     );
     return result.state === "available" ? result.value : result;
+  }
+
+  async function inspectMonitoringSummary(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    const checked = privateMonitoringSummaryInput.safeParse(request);
+    if (contract !== "private-web" || !checked.success) return null;
+    const q = checked.data;
+    const result = await withDraft(
+      actor,
+      q.source,
+      permission,
+      async (read, input, permit, revision) => {
+        if ((input.kind === "Sonarr" ? "sonarr" : "radarr") !== q.kind)
+          return null;
+        const status = await createVerifiedArrStatus(read)(input, permit);
+        if (status.state !== "reachable")
+          return projectPrivateMonitoringSummary(q, null, [], Date.now());
+        const catalogue = await (async () => {
+          if (q.kind !== "radarr" || !optionsForPagedCatalogue.streamRadarr)
+            return createVerifiedPrivateWebCatalogue(read)(input, permit);
+          const streamed = await createVerifiedRadarrStreamProbe(read)(
+            input,
+            permit,
+          );
+          return streamed.state === "movies-streamed"
+            ? { kind: "radarr" as const, library: { movies: streamed.movies } }
+            : null;
+        })();
+        const observedAt = Date.now();
+        if (catalogue === null || "state" in catalogue)
+          return projectPrivateMonitoringSummary(q, catalogue, [], observedAt);
+        const samples: PrivateMonitoringEpisodeSample[] = [];
+        if (catalogue.kind === "sonarr") {
+          const reader =
+            createVerifiedPrivateSonarrMonitoringSampleReader(read);
+          for (const selected of q.seriesSamples) {
+            if (!(await permit.canContinue())) return null;
+            if (
+              !catalogue.library.series.some(
+                (r) =>
+                  r.id === selected.seriesId &&
+                  "canonicalId" in r &&
+                  r.canonicalId === selected.tvdbId,
+              )
+            )
+              continue;
+            const sample = await reader(
+              input,
+              permit,
+              selected.seriesId,
+              selected.tvdbId,
+            );
+            if (sample) samples.push(sample);
+          }
+        }
+        const output = projectPrivateMonitoringSummary(
+          q,
+          catalogue,
+          samples,
+          observedAt,
+        );
+        if (!output || !(await permit.canContinue())) return null;
+        if (output.state !== "observed" || !q.recommendations) return output;
+        if (permission.planPreferences !== true)
+          return {
+            ...output,
+            recommendations: { state: "preferences-not-authorized" as const },
+          };
+        const selection = collectPrivateMonitoringCandidates(
+          q,
+          catalogue,
+          samples,
+          observedAt,
+        );
+        if (!selection || !options.store.runPersonalMediaPreference)
+          return output;
+        const preferences =
+          selection.candidates.length === 0
+            ? { state: "page", entries: [] }
+            : await options.store.runPersonalMediaPreference(actor, "page", {
+                source: q.source,
+                revision,
+                targets: selection.candidates.map((c) => c.target),
+              });
+        if (!(await permit.canContinue())) return null;
+        return {
+          ...output,
+          recommendations: applyPrivateMonitoringPreferences(
+            selection,
+            preferences,
+          ),
+        };
+      },
+      "interactive-preparation",
+    );
+    const out = privateMonitoringSummaryOutput.safeParse(
+      result.state === "available" ? result.value : null,
+    );
+    return out.success ? out.data : null;
   }
 
   async function inspectSonarrCalendar(
@@ -1728,6 +1839,7 @@ export function createPrivateArrDraftInspection(
     checkApproval,
     reviewObservations,
     inspectSonarrEpisodes,
+    inspectMonitoringSummary,
     inspectSonarrCalendar,
     inspectMixedAgenda,
     exportMixedAgenda,

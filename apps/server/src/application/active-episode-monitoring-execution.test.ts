@@ -3,7 +3,10 @@ import { createWebSessionToken } from "@arrpilot/security";
 import { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
 import { createActiveEpisodeMonitoringAccess } from "./active-episode-monitoring-access.js";
 import { createActiveEpisodeMonitoringExecution } from "./active-episode-monitoring-execution.js";
-import type { EpisodeMonitoringIntent } from "./sonarr-episode-monitoring-contract.js";
+import {
+  nativeEpisodeMonitoringPayload,
+  type EpisodeMonitoringIntent,
+} from "./sonarr-episode-monitoring-contract.js";
 import type { VerifiedArrConnect } from "./verified-arr-status.js";
 import type { EpisodeMonitoringReceipt } from "@arrpilot/database";
 const source = "arr-11111111-2222-4333-8444-555555555555",
@@ -39,7 +42,8 @@ function fixture() {
     rev = revision,
     now = 1000,
     state: EpisodeMonitoringReceipt["state"] = "reserved",
-    lost = false;
+    lost = false,
+    fence = "e".repeat(64);
   let plan:
     | {
         intent: EpisodeMonitoringIntent;
@@ -113,6 +117,10 @@ function fixture() {
   });
   const run = vi.fn<Store["runArrEpisodeMonitoringLedger"]>(
     async (_actor, action, value) => {
+      if (action === "mode-fence")
+        return enabled
+          ? { state: "mode-fence", digest: fence }
+          : { state: "denied" };
       if (action === "access")
         return {
           state: "access",
@@ -244,13 +252,14 @@ function fixture() {
   });
   const dispatch = vi.fn<WriteChannel["dispatch"]>(async (q) => {
     expect(q.path).toBe("/arr/api/v3/episode/monitor");
-    expect(q.command).toEqual({
-      episodeIds: [12],
-      monitored: !episodes[0]!.monitored,
-    });
-    episodes[0]!.monitored = !episodes[0]!.monitored;
+    const command = nativeEpisodeMonitoringPayload.parse(q.command);
+    expect(command.episodeIds).toHaveLength(1);
+    const target = episodes.find((e) => e.id === command.episodeIds[0]);
+    if (!target) throw Error("unexpected target");
+    expect(command.monitored).toBe(!target.monitored);
+    target.monitored = command.monitored;
     if (lost) throw Error("Lost response after write");
-    return response([episodes[0]], 202);
+    return response([target], 202);
   });
   const options: Options = {
     store,
@@ -276,6 +285,9 @@ function fixture() {
     },
     qualify: () => {
       qualified = true;
+    },
+    setFence: (v: string) => {
+      fence = v;
     },
     setRevision: (r: string) => {
       rev = r;
@@ -654,4 +666,165 @@ test("deterministic group child cannot be executed as singleton or inverse and r
     state: "not-submitted",
   });
   expect(f.dispatch).toHaveBeenCalledOnce();
+});
+
+const modeQuery = {
+  source,
+  seriesId: 81,
+  tvdbId: 420,
+  strategy: "replacement",
+  includeSpecials: false,
+  mode: { kind: "all" },
+};
+test("mode review is redacted, exact source/session/actor/channel-bound and one use", async () => {
+  const f = fixture();
+  expect(await f.service.prepareMode(f.cap, modeQuery)).toEqual({
+    state: "not-submitted",
+  });
+  f.qualify();
+  expect(await f.service.prepareMode(f.cap, modeQuery)).toEqual({
+    state: "not-submitted",
+  });
+  f.enable();
+  const result = await f.service.prepareMode(f.cap, modeQuery);
+  expect(result).toMatchObject({
+    state: "episode-mode-review",
+    atomic: false,
+    summary: { additions: 1, removals: 0, untouchedSpecials: 1 },
+    changes: [
+      { seasonNumber: 1, episodeNumber: 1, before: false, after: true },
+    ],
+    steps: [{ operation: "add-only", count: 1 }],
+  });
+  if (result.state !== "episode-mode-review") throw Error("expected preview");
+  expect(JSON.stringify(result)).not.toContain("decisionFence");
+  expect(JSON.stringify(result)).not.toContain("evidenceDigest");
+  expect(result.changes[0]).not.toHaveProperty("id");
+  expect(f.dispatch).not.toHaveBeenCalled();
+  expect(
+    await f.service.execute(f.cap, { source, proof: result.reviewId }),
+  ).toEqual({ state: "not-submitted" });
+  const confirm = {
+    source,
+    reviewId: result.reviewId,
+    planDigest: result.planDigest,
+    confirmedByUser: true,
+  };
+  for (const [cap, q] of [
+    [{ ...f.cap, actor: "foreign" }, confirm],
+    [{ ...f.cap, scope: "another" }, confirm],
+    [{ ...f.cap, channel: "mcp" as const }, confirm],
+    [{ ...f.cap, sessionDigest: new Uint8Array(32) }, confirm],
+    [f.cap, { ...confirm, confirmedByUser: false }],
+    [f.cap, { ...confirm, planDigest: "f".repeat(64) }],
+  ] as const)
+    expect(await f.service.executeMode(cap, q)).toEqual({
+      state: "not-submitted",
+    });
+  const duplicate = await Promise.all([
+    f.service.executeMode(f.cap, confirm),
+    f.service.executeMode(f.cap, confirm),
+  ]);
+  expect(duplicate).toContainEqual({ state: "not-submitted" });
+  expect(duplicate).toContainEqual(
+    expect.objectContaining({
+      state: "mode-execution",
+      finalObservation: "matched",
+      steps: [
+        expect.objectContaining({
+          operationId: result.steps[0]!.operationId,
+          outcome: "change-observed",
+        }),
+      ],
+    }),
+  );
+  expect(f.dispatch).toHaveBeenCalledOnce();
+});
+test("mode review denies changed fence, expired proof, cancellation and revocation without dispatch", async () => {
+  const f = fixture();
+  f.qualify();
+  f.enable();
+  f.run
+    .mockImplementationOnce(async () => ({
+      state: "mode-fence",
+      digest: "e".repeat(64),
+    }))
+    .mockImplementationOnce(async () => ({
+      state: "mode-fence",
+      digest: "c".repeat(64),
+    }));
+  expect(await f.service.prepareMode(f.cap, modeQuery)).toEqual({
+    state: "not-submitted",
+  });
+  const review = async () => {
+    const r = await f.service.prepareMode(f.cap, modeQuery);
+    if (r.state !== "episode-mode-review") throw Error("preview");
+    return { source, reviewId: r.reviewId, planDigest: r.planDigest };
+  };
+  let q = await review();
+  f.setFence("c".repeat(64));
+  expect(
+    await f.service.executeMode(f.cap, { ...q, confirmedByUser: true }),
+  ).toEqual({ state: "not-submitted" });
+  q = await review();
+  f.advance(120001);
+  expect(
+    await f.service.executeMode(f.cap, { ...q, confirmedByUser: true }),
+  ).toEqual({ state: "not-submitted" });
+  q = await review();
+  expect(await f.service.cancelMode(f.cap, q)).toMatchObject({
+    state: "review-cancelled",
+    reviewId: q.reviewId,
+  });
+  expect(
+    await f.service.executeMode(f.cap, { ...q, confirmedByUser: true }),
+  ).toEqual({ state: "not-submitted" });
+  q = await review();
+  f.service.clearSource(source);
+  expect(
+    await f.service.executeMode(f.cap, { ...q, confirmedByUser: true }),
+  ).toEqual({ state: "not-submitted" });
+  q = await review();
+  f.revoke();
+  expect(
+    await f.service.executeMode(f.cap, { ...q, confirmedByUser: true }),
+  ).toEqual({ state: "not-submitted" });
+  expect(f.dispatch).not.toHaveBeenCalled();
+});
+
+test("live replacement opens one independent one-shot native transport for each exact admitted child", async () => {
+  const f = fixture();
+  f.qualify();
+  f.enable();
+  f.episodes[1]!.monitored = true;
+  const q = {
+    ...modeQuery,
+    includeSpecials: true,
+    mode: {
+      kind: "custom",
+      positions: [{ seasonNumber: 1, episodeNumber: 1 }],
+    },
+  };
+  const review = await f.service.prepareMode(f.cap, q);
+  if (review.state !== "episode-mode-review") throw Error("review");
+  expect(review.steps.map((x) => x.operation)).toEqual([
+    "remove-only",
+    "add-only",
+  ]);
+  const result = await f.service.executeMode(f.cap, {
+    source,
+    reviewId: review.reviewId,
+    planDigest: review.planDigest,
+    confirmedByUser: true,
+  });
+  expect(result).toMatchObject({
+    state: "mode-execution",
+    finalObservation: "matched",
+    steps: [{ outcome: "change-observed" }, { outcome: "change-observed" }],
+  });
+  expect(f.dispatch.mock.calls.map(([r]) => r.command)).toEqual([
+    { episodeIds: [13], monitored: false },
+    { episodeIds: [12], monitored: true },
+  ]);
+  expect(f.episodes.map((e) => e.monitored)).toEqual([true, false]);
 });
