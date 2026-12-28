@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
   maxPrivateSonarrEpisodes,
+  maxPrivateSonarrEpisodeBytes,
   projectPrivateSonarrEpisodes,
 } from "./private-sonarr-episodes.js";
 
@@ -124,4 +125,56 @@ test("projects only verified nested file size and dimensions", () => {
       true,
     )?.[0]?.declaredFile,
   ).toEqual({ sizeBytes: null, resolution: "1920x1080" });
+});
+
+test("50,000 synthetic episodes across bounded exact-series reads preserve availability and reject foreign rows", () => {
+  let total = 0,
+    reported = 0,
+    absent = 0,
+    unknown = 0;
+  // Do not increase the native request limit or claim a single 50k response.
+  for (let seriesId = 1; seriesId <= 50; seriesId++) {
+    const raw = Array.from({ length: 1000 }, (_, i) => ({
+      id: (seriesId - 1) * 1000 + i + 1,
+      seriesId,
+      seasonNumber: Math.floor(i / 100) + 1,
+      episodeNumber: (i % 100) + 1,
+      title: "Synthetic episode",
+      monitored: true,
+      hasFile: i % 4 === 0 ? null : i % 4 === 1 ? false : true,
+    })).reverse();
+    expect(Buffer.byteLength(JSON.stringify(raw))).toBeLessThan(
+      maxPrivateSonarrEpisodeBytes,
+    );
+    const rows = projectPrivateSonarrEpisodes(seriesId, raw)!;
+    expect(rows).toHaveLength(1000);
+    expect(rows[0]).toMatchObject({
+      seasonNumber: 1,
+      episodeNumber: 1,
+      hasFile: null,
+    });
+    expect(rows.at(-1)).toMatchObject({
+      seasonNumber: 10,
+      episodeNumber: 100,
+      hasFile: true,
+    });
+    total += rows.length;
+    for (const row of rows) {
+      if (row.hasFile === true) reported++;
+      else if (row.hasFile === false) absent++;
+      else unknown++;
+    }
+    expect(
+      projectPrivateSonarrEpisodes(seriesId, [
+        ...raw.slice(0, -1),
+        { ...raw.at(-1)!, seriesId: seriesId + 1 },
+      ]),
+    ).toBeNull();
+  }
+  expect({ total, reported, absent, unknown }).toEqual({
+    total: 50000,
+    reported: 25000,
+    absent: 12500,
+    unknown: 12500,
+  });
 });

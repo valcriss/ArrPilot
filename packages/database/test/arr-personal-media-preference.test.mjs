@@ -855,6 +855,117 @@ test("declarative watch status survives restart without any cross-account, serie
   );
 });
 
+test("shared library list journey preserves private watch state and source grants through item removal", async (t) => {
+  const f = await fixture(t);
+  const q = { source, revision: f.scope };
+  const denied = { source: other, revision: f.otherScope };
+  const film = { kind: "film", canonicalId: 123 };
+  f.db
+    .prepare(
+      "DELETE FROM arr_instance_grants WHERE user_id=? AND instance_id=?",
+    )
+    .run("admin", other);
+  const sourceSnapshot = () => ({
+    instances: f.db.prepare("SELECT * FROM arr_instances ORDER BY id").all(),
+    grants: f.db
+      .prepare(
+        "SELECT * FROM arr_instance_grants ORDER BY user_id, instance_id",
+      )
+      .all(),
+    connections: f.db
+      .prepare("SELECT * FROM arr_instance_connections ORDER BY instance_id")
+      .all(),
+  });
+  const before = sourceSnapshot();
+  const created = await f.listRun("member", "create", {
+    ...q,
+    name: "Shared film",
+    kind: "custom",
+  });
+  assert.equal(created.state, "saved");
+  const listId = created.list.id;
+  const read = (actor, anchor = q) =>
+    f.listRun(actor, "read", { ...anchor, listId, page: 1 });
+  const watch = (actor, anchor = q) =>
+    f.watch(actor, "read", { ...anchor, target: film });
+  assert.equal(
+    (
+      await f.listRun("member", "add-item", {
+        ...q,
+        listId,
+        expectedVersion: 1,
+        reference: film,
+        title: null,
+      })
+    ).state,
+    "saved",
+  );
+  assert.deepEqual(await read("admin"), { state: "not-visible" });
+  assert.deepEqual(await read("other"), { state: "not-visible" });
+  assert.equal(
+    (
+      await f.watch("member", "save", {
+        ...q,
+        target: film,
+        status: "watched",
+        expectedVersion: 0,
+      })
+    ).state,
+    "saved",
+  );
+  assert.equal(
+    (
+      await f.listRun("member", "share", {
+        ...q,
+        listId,
+        expectedVersion: 2,
+        recipientId: "admin",
+      })
+    ).state,
+    "saved",
+  );
+  const view = await read("admin");
+  assert.equal(view.state, "visible");
+  assert.equal(view.list.canEdit, false);
+  assert.deepEqual(view.recipients, []);
+  assert.equal(view.items[0].canonicalId, film.canonicalId);
+  assert.deepEqual(await read("admin", denied), { state: "not-visible" });
+  assert.deepEqual(await watch("admin", denied), { state: "not-visible" });
+  assert.equal((await watch("admin")).entry.status, "unknown");
+  assert.equal(
+    (
+      await f.watch("admin", "save", {
+        ...q,
+        target: film,
+        status: "in-progress",
+        expectedVersion: 0,
+      })
+    ).state,
+    "saved",
+  );
+  assert.equal(
+    (
+      await f.listRun("member", "remove-item", {
+        ...q,
+        listId,
+        expectedVersion: 3,
+        reference: film,
+      })
+    ).state,
+    "saved",
+  );
+  assert.equal((await read("admin")).items.length, 0);
+  assert.equal((await watch("member")).entry.status, "watched");
+  assert.equal((await watch("admin")).entry.status, "in-progress");
+  assert.deepEqual(sourceSnapshot(), before);
+  await f.restart();
+  assert.equal((await read("admin")).items.length, 0);
+  assert.equal((await watch("member")).entry.status, "watched");
+  assert.equal((await watch("admin")).entry.status, "in-progress");
+  assert.deepEqual(await read("admin", denied), { state: "not-visible" });
+  assert.deepEqual(sourceSnapshot(), before);
+});
+
 test("dashboard layout persists across startup lease restart and isolates account presentation preferences", async (t) => {
   const f = await fixture(t);
   const initial = await f.dashboard("member", "read", {});

@@ -169,6 +169,34 @@ test("progress checks exact canonical identity, current declaration snapshot, so
   });
   expect(mocks.sample).toHaveBeenCalledOnce();
   expect(
+    await service.series(
+      "member",
+      { ...q, episodeFilter: { seasonNumber: 1, fileState: "none" } },
+      permission,
+    ),
+  ).toMatchObject({
+    total: 1,
+    fileCoverage: { reported: 0, none: 1, unknown: 0 },
+    episodeFilter: { seasonNumber: 1, fileState: "none" },
+  });
+  const calls = mocks.withActive.mock.calls.length;
+  expect(
+    await service.series(
+      "member",
+      { ...q, episodeFilter: { seasonNumber: 0 } },
+      permission,
+    ),
+  ).toBeNull();
+  expect(
+    await service.series(
+      "member",
+      { ...q, episodeFilter: { episodeNumber: 1 } },
+      permission,
+    ),
+  ).toBeNull();
+  expect(mocks.withActive).toHaveBeenCalledTimes(calls);
+
+  expect(
     await service.series("member", { source, canonicalId: 0 }, permission),
   ).toBeNull();
   run.mockResolvedValueOnce({ state: "series", canonicalId: 43, entries: [] });

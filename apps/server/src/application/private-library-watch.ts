@@ -131,7 +131,12 @@ export function createPrivateLibraryWatch(
     },
     async series(actor: string, input: unknown, permission: Permission) {
       const q = watchSeriesInput.safeParse(input);
-      if (!q.success || seriesReadBusy || permission.signal.aborted)
+      if (
+        !q.success ||
+        (q.data.episodeFilter?.seasonNumber === 0 && !q.data.includeSpecials) ||
+        seriesReadBusy ||
+        permission.signal.aborted
+      )
         return null;
       seriesReadBusy = true;
       try {

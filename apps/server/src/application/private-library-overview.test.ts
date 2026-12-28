@@ -1,3 +1,4 @@
+import { createPrivateLibrarySearch } from "./private-library-search.js";
 import { createPrivateMediaVersions } from "./private-library-versions.js";
 import { expect, vi, test } from "vitest";
 import {
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   status: vi.fn(),
   catalogue: vi.fn(),
   stream: vi.fn(),
+  profiles: vi.fn(),
 }));
 vi.mock("./private-arr-draft-inspection.js", () => ({
   createPrivateRead: () => mocks.withActive,
@@ -21,6 +23,7 @@ vi.mock("./verified-arr-status.js", () => ({
   createVerifiedArrStatus: () => mocks.status,
   createVerifiedPrivateWebCatalogue: () => mocks.catalogue,
   createVerifiedRadarrStreamProbe: () => mocks.stream,
+  createVerifiedPrivateQualityProfileReader: () => mocks.profiles,
 }));
 const one = "arr-00000000-0000-0000-0000-000000000001",
   two = "arr-00000000-0000-0000-0000-000000000002",
@@ -316,4 +319,86 @@ test("version comparison uses the same full-group authorization and final revisi
     return { kind: "sonarr", library: { series: [] } };
   });
   expect(await read("actor", input, p)).toBeNull();
+});
+
+test("configured cutoff requires unchanged native profiles around catalogue and the assigned source-local profile", async () => {
+  const p = {
+    signal: new AbortController().signal,
+    stillSignedIn: async () => true,
+    readRestriction: async () => new Set([one]),
+  };
+  mocks.withActive.mockReset().mockImplementation(async (_a, _s, _p, fn) => {
+    const value = await fn(
+      {},
+      { kind: "Radarr" },
+      { canContinue: async () => true },
+      "rev",
+    );
+    return value === null
+      ? { state: "unavailable" }
+      : { state: "available", value };
+  });
+  mocks.status.mockReset().mockResolvedValue({ state: "reachable" });
+  mocks.stream.mockReset().mockResolvedValue({
+    state: "movies-streamed",
+    movies: [
+      {
+        id: 7,
+        title: "Exact film",
+        year: 2026,
+        canonicalId: 42,
+        monitored: true,
+        hasFile: true,
+        qualityProfileId: 9,
+      },
+      {
+        id: 8,
+        title: "Unassigned",
+        year: 2026,
+        canonicalId: 43,
+        monitored: true,
+        hasFile: false,
+      },
+    ],
+  });
+  const profiles = {
+    state: "observed",
+    kind: "radarr",
+    profiles: [{ id: 9, name: "HD", upgradeAllowed: true, cutoffId: 4 }],
+  };
+  mocks.profiles.mockReset().mockResolvedValue(profiles);
+  const read = createPrivateLibrarySearch(
+    {} as Parameters<typeof createPrivateLibrarySearch>[0],
+  );
+  const query = { sources: [one], filters: { configuredCutoffId: 4 } };
+  expect(await read("actor", query, p)).toMatchObject({
+    total: 1,
+    partial: true,
+    rows: [{ nativeId: 7, qualityProfileId: 9, configuredCutoffId: 4 }],
+    sources: [{ matched: 1, unknownFilter: 1 }],
+  });
+  expect(mocks.profiles).toHaveBeenCalledTimes(2);
+  mocks.profiles.mockResolvedValueOnce(profiles).mockResolvedValueOnce({
+    ...profiles,
+    profiles: [{ ...profiles.profiles[0], cutoffId: 5 }],
+  });
+  expect(await read("actor", query, p)).toMatchObject({
+    total: 0,
+    partial: true,
+    sources: [{ unknownFilter: 2 }],
+  });
+  const count = mocks.profiles.mock.calls.length;
+  expect(await read("actor", { sources: [one] }, p)).toMatchObject({
+    total: 2,
+    rows: [{ configuredCutoffId: null }, { configuredCutoffId: null }],
+  });
+  expect(mocks.profiles).toHaveBeenCalledTimes(count);
+  expect(
+    await read(
+      "actor",
+      { sources: [one, two], filters: { configuredCutoffId: 4 } },
+      p,
+    ),
+  ).toBeNull();
+  expect(mocks.profiles).toHaveBeenCalledTimes(count);
 });

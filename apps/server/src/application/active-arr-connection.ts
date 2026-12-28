@@ -1,6 +1,7 @@
 import {
   createPrivateLibrarySearch,
   privateLibrarySearchInput,
+  projectLibrarySearchCsv,
 } from "./private-library-search.js";
 import {
   createPrivateMediaVersions,
@@ -433,6 +434,7 @@ export const activeArrInput = z.discriminatedUnion("action", [
     canonicalId: watchSeriesInput.shape.canonicalId,
     includeSpecials: watchSeriesInput.shape.includeSpecials,
     page: watchSeriesInput.shape.page,
+    episodeFilter: watchSeriesInput.shape.episodeFilter,
   }),
   z.strictObject({ action: z.literal("taste-read"), draftId }),
   z.strictObject({
@@ -526,6 +528,7 @@ export const activeArrInput = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("library-search"),
     query: privateLibrarySearchInput,
+    exportFormat: z.literal("csv").optional(),
   }),
   z.strictObject({
     action: z.literal("library-media-versions"),
@@ -1675,9 +1678,14 @@ export function createActiveArrConnections(
     }
     if (input.action === "library-search") {
       const result = await librarySearch(actor, input.query, permission);
-      return result
-        ? { state: "library-search" as const, result }
-        : { state: "denied" as const };
+      if (!result) return { state: "denied" as const };
+      if (input.exportFormat === "csv") {
+        const exported = projectLibrarySearchCsv(result);
+        return exported
+          ? { state: "library-search" as const, result, exported }
+          : { state: "denied" as const };
+      }
+      return { state: "library-search" as const, result };
     }
     if (input.action === "library-media-versions") {
       const result = await mediaVersions(
@@ -1786,6 +1794,9 @@ export function createActiveArrConnections(
           canonicalId: input.canonicalId,
           includeSpecials: input.includeSpecials,
           page: input.page,
+          ...(input.episodeFilter === undefined
+            ? {}
+            : { episodeFilter: input.episodeFilter }),
         },
         permission,
       );
