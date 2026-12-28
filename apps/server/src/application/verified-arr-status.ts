@@ -1,3 +1,4 @@
+import type { ObservedReleaseTransfer } from "./private-release-evidence-observation.js";
 import {
   bindRuleCutoffProfile,
   classifyRuleCutoff,
@@ -274,7 +275,7 @@ function validKey(bytes: Buffer): boolean {
 type QueueReadPath =
   `/api/v3/queue?page=${number}&pageSize=25${"" | `&seriesIds=${number}` | `&movieIds=${number}`}${"" | `&status=${NonNullable<PrivateQueueFilters["nativeStatus"]>}`}${"" | `&protocol=${NonNullable<PrivateQueueFilters["protocol"]>}`}`;
 type HistoryReadPath =
-  `/api/v3/history?page=${number}&pageSize=25&sortKey=date&sortDirection=descending&${`includeSeries=true&includeEpisode=true${"" | `&seriesIds=${number}`}` | `includeMovie=true${"" | `&movieIds=${number}`}`}${"" | `&eventType=${number}`}`;
+  `/api/v3/history?page=${number}&pageSize=25&sortKey=date&sortDirection=descending&${`includeSeries=true&includeEpisode=true${"" | `&seriesIds=${number}${"" | `&episodeId=${number}`}`}` | `includeMovie=true${"" | `&movieIds=${number}`}`}${"" | `&eventType=${number}`}`;
 type ArrReadPath =
   | "/api/v3/system/status"
   | "/api/v3/update"
@@ -712,12 +713,17 @@ export function createVerifiedPrivateHistoryReader(options: Options) {
       raw: unknown,
       value: z.infer<typeof privateHistoryOutput>,
     ) => void,
+    exactEpisodeId?: number,
   ) => {
     if (
       !permit ||
       !Number.isSafeInteger(page) ||
       page < 1 ||
       page > privateHistoryMaxPage ||
+      (exactEpisodeId !== undefined &&
+        (input.kind !== "Sonarr" ||
+          nativeId === undefined ||
+          !privateMediaNativeId.safeParse(exactEpisodeId).success)) ||
       (nativeId !== undefined &&
         !privateMediaNativeId.safeParse(nativeId).success)
     )
@@ -732,7 +738,9 @@ export function createVerifiedPrivateHistoryReader(options: Options) {
       input.kind === "Sonarr"
         ? nativeId === undefined
           ? ("includeSeries=true&includeEpisode=true" as const)
-          : (`includeSeries=true&includeEpisode=true&seriesIds=${nativeId}` as const)
+          : exactEpisodeId === undefined
+            ? (`includeSeries=true&includeEpisode=true&seriesIds=${nativeId}` as const)
+            : (`includeSeries=true&includeEpisode=true&seriesIds=${nativeId}&episodeId=${exactEpisodeId}` as const)
         : nativeId === undefined
           ? ("includeMovie=true" as const)
           : (`includeMovie=true&movieIds=${nativeId}` as const);
@@ -754,6 +762,19 @@ export function createVerifiedPrivateHistoryReader(options: Options) {
           nativeId,
           chosen,
         );
+        // A server which ignores the episode constraint must not accidentally
+        // make an unrelated history page look like a proof about this episode.
+        if (
+          exactEpisodeId !== undefined &&
+          value.state === "observed" &&
+          value.rows.some(
+            (row) =>
+              row.media.kind !== "episode" ||
+              row.media.seriesId !== nativeId ||
+              row.media.episodeId !== exactEpisodeId,
+          )
+        )
+          return { state: "unavailable" as const };
         if (value.state === "observed") observe?.(raw, value);
         return value;
       },
@@ -841,6 +862,54 @@ export function createVerifiedRelatedHistoryReader(options: Options) {
           target,
           JSON.parse(Buffer.from(body).toString("utf8")),
         ),
+      maxPrivateHistoryBytes,
+    )(input, permit);
+    return result.state === "observed" ? result : unavailable;
+  };
+}
+
+/** Internal receipt observation: identity was selected from a fingerprint-
+ * matched native event in this read, never from a caller parameter. */
+export function createVerifiedReleaseTransferHistoryReader(options: Options) {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    transfer: ObservedReleaseTransfer,
+    observe: (
+      raw: unknown,
+      value: z.infer<typeof privateHistoryOutput>,
+    ) => void,
+  ) => {
+    const unavailable = { state: "unavailable" } as const;
+    const { media, downloadId } = transfer.identity;
+    if (
+      !permit ||
+      (input.kind === "Radarr") !== (media.kind === "movie") ||
+      !/^[A-Za-z0-9_-]{1,128}$/u.test(downloadId) ||
+      !(await permit.canContinue())
+    )
+      return unavailable;
+    const scope =
+      media.kind === "movie"
+        ? (`includeMovie=true&movieIds=${media.movieId}` as const)
+        : (`includeSeries=true&includeEpisode=true&seriesIds=${media.seriesId}&episodeId=${media.episodeId}` as const);
+    const path =
+      `/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&${scope}&downloadId=${encodeURIComponent(downloadId)}` as const;
+    const result = await createVerifiedRead(
+      options,
+      path,
+      (kind, body) => {
+        const raw: unknown = JSON.parse(Buffer.from(body).toString("utf8"));
+        const value = projectRelatedTransferHistory(
+          kind,
+          1,
+          { page: 1, eventId: transfer.eventId },
+          transfer.identity,
+          raw,
+        );
+        if (value.state === "observed") observe(raw, value);
+        return value;
+      },
       maxPrivateHistoryBytes,
     )(input, permit);
     return result.state === "observed" ? result : unavailable;
@@ -1408,6 +1477,9 @@ export function createVerifiedPrivateReleaseReader(options: Options) {
     input: Input,
     permit: ReadAdmission,
     target: IsolatedReleaseTarget,
+    // Optional internal observer. Never pass request-provided callbacks here.
+    // The projected observation remains the sole result of this reader.
+    observeFresh?: (raw: unknown, observedAt: number) => void,
   ) => {
     if (
       !permit ||
@@ -1422,16 +1494,28 @@ export function createVerifiedPrivateReleaseReader(options: Options) {
     const result = await createVerifiedRead(
       { ...options, timeoutMs: privateReleaseSearchTimeoutMs },
       path,
-      (_kind, body) => ({
-        state: "release-observed" as const,
-        observation: projectPrivateReleaseObservation(
-          target,
-          JSON.parse(Buffer.from(body).toString("utf8")),
-        ),
-      }),
+      (_kind, body) => {
+        const raw: unknown = JSON.parse(
+          new TextDecoder("utf-8", { fatal: true }).decode(body),
+        );
+        const observation = projectPrivateReleaseObservation(target, raw);
+        return {
+          state: "release-observed" as const,
+          observation,
+          ...(observeFresh && observation
+            ? { fresh: { raw, observedAt: Date.now() } }
+            : {}),
+        };
+      },
       maxPrivateReleaseBytes,
     )(input, permit);
-    return result.state === "release-observed" ? result.observation : null;
+    if (result.state !== "release-observed") return null;
+    if (observeFresh && result.fresh) {
+      if (permit.signal.aborted || !(await permit.canContinue())) return null;
+      if (permit.signal.aborted) return null;
+      observeFresh(result.fresh.raw, result.fresh.observedAt);
+    }
+    return result.observation;
   };
 }
 

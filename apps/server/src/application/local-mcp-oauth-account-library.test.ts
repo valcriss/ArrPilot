@@ -262,3 +262,36 @@ test("library plus movie monitoring scope cannot inherit other write or search c
     expect(await f.read(invalid)).toBeNull();
   }
 });
+
+test("release grab scope requires the same independent consent throughout account read; cannot be mixed or inherited", async () => {
+  const f = fixture();
+  const grab = { ...token, scopes: ["library:read", "release:grab"] };
+  const consent = {
+    id: "fixture-grant",
+    accountId: "fixture-account",
+    clientId: "fixture-client",
+    sources: [sonarr],
+    releaseGrab: true as const,
+  };
+  f.setAuth(grab);
+  expect(await f.read(grab)).toBeNull();
+  f.setConsent(consent);
+  expect(await f.read(grab)).not.toBeNull();
+  f.setAuth({ ...grab, scopes: ["library:read"] });
+  expect(await f.read(grab)).toBeNull();
+  f.setAuth(grab);
+  f.setConsent({ ...consent, movieMonitor: true });
+  expect(await f.read(grab)).toBeNull();
+  f.setConsent(consent);
+  for (const scope of [
+    "downloads:write",
+    "movie:monitor",
+    "series:policy",
+    "preferences:read",
+    "release:grab",
+  ]) {
+    const invalid = { ...grab, scopes: [...grab.scopes, scope] };
+    f.setAuth(invalid);
+    expect(await f.read(invalid)).toBeNull();
+  }
+});

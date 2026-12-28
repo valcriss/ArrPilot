@@ -3644,3 +3644,179 @@ test("season policy MCP tools require an exact independent scope and explicit co
     await endpoint.close();
   }
 });
+
+test("explicit grab tool requires independent exact scope and confirmation; only a verified native acknowledgment is projected", async () => {
+  let scopes = ["library:read"];
+  const operationId = "11111111-2222-4333-8444-555555555555";
+  const target = { kind: "film" as const, movieId: 8, tmdbId: 401 };
+  const time = "2026-12-24T05:30:00.000Z";
+  const receipt = {
+    operationId,
+    sourceId: source,
+    target,
+    operation: "release-grab" as const,
+    channel: "mcp" as const,
+    state: "accepted" as const,
+    reason: "adapter-accepted" as const,
+    createdAt: time,
+    updatedAt: time,
+    dispatchAdmittedAt: time,
+    nativeCommandId: null,
+    transfer: "not-checked" as const,
+    file: "not-checked" as const,
+    events: [
+      {
+        sequence: 3,
+        state: "accepted" as const,
+        reason: "adapter-accepted" as const,
+        origin: "adapter" as const,
+        observedAt: time,
+      },
+    ],
+  };
+  const execute = vi
+    .fn<
+      NonNullable<
+        Parameters<
+          typeof createLocalMcpPrivateCatalogueEndpoint
+        >[0]["executeReleaseGrab"]
+      >
+    >()
+    .mockResolvedValue({
+      state: "staged",
+      operationId,
+      outcome: {
+        state: "journal-result",
+        result: { state: "recorded", receipt },
+      },
+    });
+  const endpoint = createLocalMcpPrivateCatalogueEndpoint({
+    resourceOrigin: origin,
+    issuer,
+    verifier: {
+      verifyAccessToken: async (token) => ({
+        token,
+        clientId: "sdk",
+        resource,
+        scopes,
+        extra: { accountId: "owner", consentId: "grant" },
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+      }),
+    },
+    readPage: async () => null,
+    readReleases: async () => null,
+    executeReleaseGrab: execute,
+  });
+  async function post(method: string, params?: unknown) {
+    const res = await endpoint.fetch(
+      new Request(resource, {
+        method: "POST",
+        body: testMessage(method, params),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+          Authorization: "Bearer fixture-token",
+        },
+      }),
+    );
+    if (res.status !== 200) return { status: res.status };
+    if (res.headers.get("content-type")?.startsWith("text/event-stream")) {
+      const row = (await res.text())
+        .split("\n")
+        .find((x) => x.startsWith("data: "));
+      if (!row) throw Error("missing event");
+      return JSON.parse(row.slice(6)) as unknown;
+    }
+    return res.json() as Promise<unknown>;
+  }
+  const name = "grab_local_arr_release",
+    args = {
+      source,
+      target,
+      sessionId: "22222222-3333-4444-8555-666666666666",
+      preparationRef: "33333333-4444-4555-8666-777777777777",
+      confirmed: true,
+    };
+  try {
+    expect(await post("tools/list")).not.toMatchObject({
+      result: {
+        tools: expect.arrayContaining([expect.objectContaining({ name })]),
+      },
+    });
+    expect(
+      await post("tools/call", { name, arguments: args }),
+    ).not.toHaveProperty("result.structuredContent");
+    scopes = [
+      "library:read",
+      "preferences:read",
+      "releases:search",
+      "downloads:write",
+    ];
+    expect(
+      await post("tools/call", { name, arguments: args }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(execute).not.toHaveBeenCalled();
+    scopes = ["library:read", "release:grab"];
+    expect(await post("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining([expect.objectContaining({ name })]),
+      },
+    });
+    for (const bad of [
+      { ...args, confirmed: false },
+      { ...args, guid: "private" },
+      { ...args, preparationRef: undefined },
+    ]) {
+      expect(
+        await post("tools/call", { name, arguments: bad }),
+      ).not.toHaveProperty("result.structuredContent");
+    }
+    expect(execute).not.toHaveBeenCalled();
+    expect(await post("tools/call", { name, arguments: args })).toMatchObject({
+      result: {
+        structuredContent: {
+          state: "staged",
+          operationId,
+          acknowledgment: "accepted",
+          transfer: "not-checked",
+          file: "not-checked",
+        },
+      },
+    });
+    expect(execute).toHaveBeenCalledTimes(1);
+    execute.mockResolvedValueOnce({
+      state: "staged",
+      operationId,
+      outcome: {
+        state: "journal-result",
+        result: {
+          state: "recorded",
+          receipt: {
+            ...receipt,
+            sourceId: "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2",
+          },
+        },
+      },
+    });
+    expect(
+      await post("tools/call", { name, arguments: args }),
+    ).not.toHaveProperty("result.structuredContent");
+    execute.mockResolvedValueOnce({
+      state: "staged",
+      operationId,
+      outcome: { state: "needs-reconciliation" },
+    });
+    expect(await post("tools/call", { name, arguments: args })).toMatchObject({
+      result: {
+        structuredContent: {
+          state: "staged",
+          operationId,
+          acknowledgment: "needs-reconciliation",
+        },
+      },
+    });
+  } finally {
+    endpoint.close();
+  }
+});

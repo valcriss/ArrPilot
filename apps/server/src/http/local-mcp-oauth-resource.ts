@@ -41,6 +41,7 @@ export function createLocalMcpOAuthResource({
   enableSupervision = false,
   enableMediaSearch = false,
   enableMediaAdd = false,
+  enableReleaseGrab = false,
   read,
 }: {
   resourceOrigin: string;
@@ -53,6 +54,7 @@ export function createLocalMcpOAuthResource({
   enableSupervision?: boolean;
   enableMediaSearch?: boolean;
   enableMediaAdd?: boolean;
+  enableReleaseGrab?: boolean;
   read: (request: Request, auth: AuthInfo) => Promise<Response>;
 }) {
   const expectedOrigin = loopbackOrigin(resourceOrigin);
@@ -81,6 +83,7 @@ export function createLocalMcpOAuthResource({
           ]
         : []),
       ...(enableSupervision ? ["supervision:read"] : []),
+      ...(enableReleaseGrab ? ["release:grab"] : []),
       ...(enableMediaSearch ? ["media:search"] : []),
       ...(enableMediaSearch && enableMediaAdd ? ["media:add"] : []),
     ],

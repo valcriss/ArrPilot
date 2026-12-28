@@ -825,6 +825,16 @@ restent non vérifiés. Ce contrôle n’écrit rien, ne rejoue rien, ne débloq
 aucune commande en attente de réconciliation et ne publie ni message ni
 exception native. La consultation seule ne rapproche toujours pas le journal.
 
+### Contexte consultatif d'un grab admis
+
+Le même outil observe le contexte d'un reçu de grab accepté ou incertain.
+Une empreinte positive unique et une identité native de transfert revalidée
+peuvent donner un aperçu de la file et de l'historique associé (sans identifiant
+brut). Une file partielle ou une ancre absente reste non vérifiée. Le fichier
+déclaré pour le média peut être vérifié comme enregistrement natif distinct,
+sans vérifier le disque ni attribuer un import au reçu. Aucun rapprochement
+terminal ou nouvel envoi n'est proposé. Voir [le contrat dédié](release-grab-candidate.md#cycle-de-vie-consultatif-dun-transfert-signalé).
+
 ### Rapprocher explicitement un reçu accepté
 
 Après observation d'une commande terminale (`completed`, `failed`,

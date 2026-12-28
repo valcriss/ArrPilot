@@ -29,6 +29,7 @@ const states = [
   "unknown",
 ] as const;
 type QueueState = (typeof states)[number];
+export const privateQueueLifecycleState = z.enum(states);
 const nativeStatuses = [
   "unknown",
   "queued",
@@ -113,7 +114,7 @@ export const privateQueueInput = z.strictObject({
 const queueRow = z.strictObject({
   queueId: id,
   label: z.string().min(1).max(300).nullable(),
-  state: z.enum(states),
+  state: privateQueueLifecycleState,
   progress: z.int().min(0).max(100).nullable(),
   sizeBytes: bytes.nullable(),
   remainingBytes: bytes.nullable(),

@@ -891,3 +891,101 @@ test("season policy scope is independent of every other capability and must matc
   tokenScope = "library:read series:monitor";
   expect(await read(token)).toBeNull();
 });
+
+test("release grab tokens are opt-in and require exact independently approved scope; no generic write or preference inheritance", async () => {
+  const scope = "library:read release:grab";
+  const switches = [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+  ] as const;
+  expect(parsePrivateOAuthScope(scope)).toBeNull();
+  expect(parsePrivateOAuthScope("release:grab library:read", ...switches)).toBe(
+    scope,
+  );
+  for (const value of [
+    "release:grab",
+    scope + " release:grab",
+    scope + " downloads:write",
+    scope + " preferences:read",
+    scope + " movie:monitor",
+  ])
+    expect(parsePrivateOAuthScope(value, ...switches)).toBeNull();
+  const options = {
+    issuer,
+    resource,
+    redirectUri,
+    clientId,
+    isKnownAccount: async () => true,
+    invalidResource: () => new Error("Unapproved resource"),
+  };
+  const enabled = createLocalPrivateOAuthProviderConfig({
+    ...options,
+    enableReleaseGrab: true,
+  });
+  const disabled = createLocalPrivateOAuthProviderConfig(options);
+  try {
+    expect(
+      await enabled.configuration.features.resourceIndicators.getResourceServerInfo(
+        null,
+        resource.href,
+      ),
+    ).toMatchObject({ scope });
+    expect(
+      await disabled.configuration.features.resourceIndicators.getResourceServerInfo(
+        null,
+        resource.href,
+      ),
+    ).toMatchObject({ scope: "library:read" });
+  } finally {
+    enabled.close();
+    disabled.close();
+  }
+  const record = {
+    isValid: true,
+    clientId,
+    accountId,
+    aud: resource.href,
+    exp: 60,
+    scope,
+    grantId,
+  };
+  const consent = {
+    id: grantId,
+    accountId,
+    clientId,
+    releaseGrab: true as const,
+  };
+  const findToken = vi.fn(async () => record);
+  const readConsent = vi.fn<() => Promise<typeof consent | null>>(
+    async () => consent,
+  );
+  const settings = {
+    resource,
+    clientId,
+    findToken,
+    readConsent,
+    now: () => 1000,
+  };
+  expect(await createLocalPrivateOAuthTokenReader(settings)(token)).toBeNull();
+  const verify = createLocalPrivateOAuthTokenReader({
+    ...settings,
+    enableReleaseGrab: true,
+  });
+  expect(await verify(token)).toMatchObject({
+    scopes: ["library:read", "release:grab"],
+  });
+  readConsent.mockResolvedValueOnce(null);
+  expect(await verify(token)).toBeNull();
+  findToken.mockResolvedValueOnce({ ...record, scope: "library:read" });
+  expect(await verify(token)).toBeNull();
+});

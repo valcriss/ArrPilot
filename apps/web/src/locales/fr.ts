@@ -412,6 +412,10 @@ export default {
     "Le client MCP peut demander un ajout de film Radarr après confirmation explicite de chaque sélection ; les modes surveillés peuvent entraîner des téléchargements futurs. Aucun droit de suppression ou modification implicite.",
   privateMediaAddConsent:
     "J’autorise les ajouts de films explicitement confirmés via les sources sélectionnées.",
+  privateReleaseGrabNote:
+    "Ce droit permet de demander à Arr le téléchargement d’une seule release exacte par action, après confirmation distincte. La sélection seule n’autorise aucun envoi. Un accusé ne prouve ni le transfert ni l’importation. Aucun droit de remplacement, de suppression ou de relance automatique.",
+  privateReleaseGrabConsent:
+    "J’autorise uniquement les demandes de téléchargement de releases exactes, chacune confirmée explicitement, pour les sources sélectionnées.",
   privateMovieMonitorNote:
     "Autorisation explicite de modifier la surveillance de films Radarr identifiés, distincte de l’ajout de films. Aucune recherche explicite et aucune modification globale. Radarr peut récupérer des films ultérieurement.",
   privateMovieMonitorConsent:

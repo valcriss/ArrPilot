@@ -184,3 +184,35 @@ test("Sonarr isolates the exact episode and treats nonmatching, unavailable and 
     },
   });
 });
+
+test("the exact episode history marker is valid only for a Sonarr series binding, and does not imply a proven non-duplicate", () => {
+  const raw = page([]);
+  const q = projectPrivateQueue("Sonarr", 1, raw, timestamp, 8),
+    h = projectPrivateHistory("Sonarr", 1, raw, timestamp, 8);
+  const evidence = createPreparedDuplicateReader(
+    episode,
+    releaseDuplicateKeys(episode, candidate),
+    true,
+  ).finish(q, h);
+  expect(evidence).toMatchObject({
+    nativeFilter: "series",
+    historyFilter: "episode",
+    result: "not-proven",
+  });
+  expect(
+    duplicateEvidence.safeParse({ ...evidence, nativeFilter: "movie" }).success,
+  ).toBe(false);
+  expect(
+    duplicateEvidence.safeParse({ ...evidence, historyFilter: "unknown" })
+      .success,
+  ).toBe(false);
+  const filmEvidence = createPreparedDuplicateReader(
+    film,
+    releaseDuplicateKeys(film, candidate),
+    true,
+  ).finish(
+    projectPrivateQueue("Radarr", 1, raw, timestamp, 8),
+    projectPrivateHistory("Radarr", 1, raw, timestamp, 8),
+  );
+  expect(filmEvidence.historyFilter).toBeUndefined();
+});

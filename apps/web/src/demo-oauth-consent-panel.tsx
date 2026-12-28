@@ -26,6 +26,7 @@ type Preview = {
   seriesPolicy: boolean;
   seasonPolicy: boolean;
   movieMonitor: boolean;
+  releaseGrab: boolean;
 };
 
 export function readDemoOAuthConsentHandle(): string | null {
@@ -51,6 +52,7 @@ function readPreview(input: unknown): Preview {
       input.scope !== "library:read series:policy" &&
       input.scope !== "library:read season:policy" &&
       input.scope !== "library:read movie:monitor" &&
+      input.scope !== "library:read release:grab" &&
       input.scope !== "library:read preferences:read" &&
       input.scope !== "library:read preferences:read preferences:write" &&
       input.scope !==
@@ -80,7 +82,8 @@ function readPreview(input: unknown): Preview {
       input.scope !== "library:read series:monitor" &&
       input.scope !== "library:read series:policy" &&
       input.scope !== "library:read season:policy" &&
-      input.scope !== "library:read movie:monitor",
+      input.scope !== "library:read movie:monitor" &&
+      input.scope !== "library:read release:grab",
     supervisionRead: input.scope === "library:read supervision:read",
     mediaSearch:
       input.scope === "library:read media:search" ||
@@ -92,6 +95,7 @@ function readPreview(input: unknown): Preview {
     seriesPolicy: input.scope === "library:read series:policy",
     seasonPolicy: input.scope === "library:read season:policy",
     movieMonitor: input.scope === "library:read movie:monitor",
+    releaseGrab: input.scope === "library:read release:grab",
     preferencesWrite:
       input.scope === "library:read preferences:read preferences:write",
     targetedSearch:
@@ -125,6 +129,7 @@ export function DemoOAuthConsentPanel({
   const [seriesPolicy, setSeriesPolicy] = useState(false);
   const [seasonPolicy, setSeasonPolicy] = useState(false);
   const [movieMonitor, setMovieMonitor] = useState(false);
+  const [releaseGrab, setReleaseGrab] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [state, setState] = useState<
     "loading" | "ready" | "approved" | "denied" | "error"
@@ -146,7 +151,8 @@ export function DemoOAuthConsentPanel({
               data.seriesMonitor ||
               data.seriesPolicy ||
               data.seasonPolicy ||
-              data.movieMonitor) &&
+              data.movieMonitor ||
+              data.releaseGrab) &&
             !privateCatalogue
           )
             throw new Error("Invalid private preference scope");
@@ -168,6 +174,7 @@ export function DemoOAuthConsentPanel({
           setSeriesPolicy(false);
           setSeasonPolicy(false);
           setMovieMonitor(false);
+          setReleaseGrab(false);
           setPreview(data);
           setState("ready");
         }
@@ -201,7 +208,8 @@ export function DemoOAuthConsentPanel({
           (preview.seriesMonitor && !seriesMonitor) ||
           (preview.seriesPolicy && !seriesPolicy) ||
           (preview.seasonPolicy && !seasonPolicy) ||
-          (preview.movieMonitor && !movieMonitor)))
+          (preview.movieMonitor && !movieMonitor) ||
+          (preview.releaseGrab && !releaseGrab)))
     )
       return;
     const controller = new AbortController();
@@ -238,6 +246,9 @@ export function DemoOAuthConsentPanel({
                 : {}),
               ...(preview.seasonPolicy && seasonPolicy
                 ? { seasonPolicy: true }
+                : {}),
+              ...(preview.releaseGrab && releaseGrab
+                ? { releaseGrab: true }
                 : {}),
               ...(preview.movieMonitor && movieMonitor
                 ? { movieMonitor: true }
@@ -284,27 +295,29 @@ export function DemoOAuthConsentPanel({
           <p>
             {t(
               privateCatalogue
-                ? preview?.movieMonitor
-                  ? "privateMovieMonitorNote"
-                  : preview?.seasonPolicy
-                    ? "privateSeasonPolicyNote"
-                    : preview?.seriesPolicy
-                      ? "privateSeriesPolicyNote"
-                      : preview?.seriesMonitor
-                        ? "privateSeriesMonitorNote"
-                        : preview?.seriesAdd
-                          ? "privateSeriesAddNote"
-                          : preview?.mediaAdd
-                            ? "privateMediaAddNote"
-                            : preview?.mediaSearch
-                              ? "privateMediaSearchNote"
-                              : preview?.supervisionRead
-                                ? "privateSupervisionNote"
-                                : preview?.targetedSearch
-                                  ? "privateConsentTargetedSearchNote"
-                                  : preview?.preferencesWrite
-                                    ? "privateConsentWriteNote"
-                                    : "privateConsentNote"
+                ? preview?.releaseGrab
+                  ? "privateReleaseGrabNote"
+                  : preview?.movieMonitor
+                    ? "privateMovieMonitorNote"
+                    : preview?.seasonPolicy
+                      ? "privateSeasonPolicyNote"
+                      : preview?.seriesPolicy
+                        ? "privateSeriesPolicyNote"
+                        : preview?.seriesMonitor
+                          ? "privateSeriesMonitorNote"
+                          : preview?.seriesAdd
+                            ? "privateSeriesAddNote"
+                            : preview?.mediaAdd
+                              ? "privateMediaAddNote"
+                              : preview?.mediaSearch
+                                ? "privateMediaSearchNote"
+                                : preview?.supervisionRead
+                                  ? "privateSupervisionNote"
+                                  : preview?.targetedSearch
+                                    ? "privateConsentTargetedSearchNote"
+                                    : preview?.preferencesWrite
+                                      ? "privateConsentWriteNote"
+                                      : "privateConsentNote"
                 : "demoConsentNote",
             )}
           </p>
@@ -467,6 +480,18 @@ export function DemoOAuthConsentPanel({
               </label>
             </p>
           )}
+          {preview.releaseGrab && (
+            <p>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={releaseGrab}
+                  onChange={(event) => setReleaseGrab(event.target.checked)}
+                />{" "}
+                {t("privateReleaseGrabConsent")}
+              </label>
+            </p>
+          )}
           {preview.movieMonitor && (
             <p>
               <label>
@@ -518,7 +543,8 @@ export function DemoOAuthConsentPanel({
                 (preview.seriesMonitor && !seriesMonitor) ||
                 (preview.seriesPolicy && !seriesPolicy) ||
                 (preview.seasonPolicy && !seasonPolicy) ||
-                (preview.movieMonitor && !movieMonitor)
+                (preview.movieMonitor && !movieMonitor) ||
+                (preview.releaseGrab && !releaseGrab)
               }
               onClick={() => decide("approve")}
             >

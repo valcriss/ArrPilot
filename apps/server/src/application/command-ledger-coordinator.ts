@@ -5,6 +5,7 @@ import type {
   CommandLedgerResult,
   CommandBatchLink,
 } from "@arrpilot/database";
+import type { ReleaseEvidenceFingerprint } from "./private-release-evidence-fingerprint.js";
 
 type Journal = Pick<
   Extract<
@@ -20,6 +21,10 @@ type Intent = Readonly<{
   channel: "web" | "mcp";
   target: CommandTarget;
   batch?: CommandBatchLink;
+  releaseEvidence?: Readonly<{
+    activationId: string;
+    fingerprint: ReleaseEvidenceFingerprint;
+  }>;
 }>;
 type TransportResult =
   | { status: "accepted"; nativeCommandId?: number }
@@ -87,6 +92,16 @@ export function createCommandLedgerCoordinator(
       ...intent,
       target: Object.freeze({ ...intent.target }),
       ...(intent.batch ? { batch: Object.freeze({ ...intent.batch }) } : {}),
+      ...(intent.releaseEvidence
+        ? {
+            releaseEvidence: Object.freeze({
+              activationId: intent.releaseEvidence.activationId,
+              fingerprint: Object.freeze({
+                ...intent.releaseEvidence.fingerprint,
+              }),
+            }),
+          }
+        : {}),
     });
     if (!(await allowed())) return { state: "not-submitted" };
     const reserved = await call(actor, "reserve", requested);
@@ -95,6 +110,8 @@ export function createCommandLedgerCoordinator(
       return { state: "journal-result", result: reserved };
     if (
       reserved.receipt.state !== "reserved" ||
+      (requested.releaseEvidence !== undefined &&
+        reserved.releaseEvidenceRecorded !== true) ||
       !sameIntent(reserved.receipt, requested)
     )
       return { state: "needs-reconciliation" };

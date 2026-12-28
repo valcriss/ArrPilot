@@ -224,3 +224,31 @@ test("calendar collection flag cannot activate a source without the private acti
   );
   expect(service.acquire).not.toHaveBeenCalled();
 });
+
+test("trusted grab qualification cannot start a listener without explicitly active pinned local sources", async () => {
+  const io = capture();
+  for (const [mode, env] of [
+    ["preview", {}],
+    ["source-setup", {}],
+    ["source-setup", { ARRPILOT_ACTIVE_LOCAL_SOURCES: "1" }],
+  ] as const) {
+    expect(
+      await runLocalPreviewServe(
+        "/tmp/fixture.db",
+        env,
+        io,
+        undefined,
+        mode,
+        undefined,
+        { available: () => true },
+      ),
+    ).toBe(2);
+  }
+  expect(io.stderr).toHaveBeenLastCalledWith(
+    expect.stringContaining(
+      "Release grab qualification requires active pinned local sources",
+    ),
+  );
+  expect(io.stdout).not.toHaveBeenCalled();
+  expect(service.acquire).not.toHaveBeenCalled();
+});

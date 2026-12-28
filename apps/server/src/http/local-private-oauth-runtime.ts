@@ -88,6 +88,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readCommandStatus?: NonNullable<Endpoint["readCommandStatus"]>;
   readMediaEvidence?: NonNullable<Endpoint["readMediaEvidence"]>;
   readReleases?: NonNullable<Endpoint["readReleases"]>;
+  executeReleaseGrab?: NonNullable<Endpoint["executeReleaseGrab"]>;
   readRadarrLookup?: NonNullable<Endpoint["readRadarrLookup"]>;
   readRadarrCollections?: NonNullable<Endpoint["readRadarrCollections"]>;
   readSonarrLookup?: NonNullable<Endpoint["readSonarrLookup"]>;
@@ -251,6 +252,20 @@ export async function startLocalPrivateOAuthRuntime(
   options: LocalPrivateOAuthRuntimeOptions,
   proxy?: ProxiedRehearsalResource,
 ) {
+  const enableReleaseGrab =
+    options.enableReleaseGrab === true &&
+    !!options.executeReleaseGrab &&
+    !!options.readReleases &&
+    !!options.readCommandJournal;
+  if (
+    (options.enableReleaseGrab || options.executeReleaseGrab) &&
+    !enableReleaseGrab
+  )
+    throw Error(
+      "Release grab requires explicit local opt-in, consultative search and command journal",
+    );
+  if (proxy && enableReleaseGrab)
+    throw Error("Release grab qualification is local only");
   if (
     (options.writePersonalPreference || options.executeTargetedSearch) &&
     !options.readPersonalPreference
@@ -684,6 +699,9 @@ export async function startLocalPrivateOAuthRuntime(
         (resourceOrigin) =>
           createLocalMcpPrivateCatalogueEndpoint({
             ...capabilities,
+            ...(enableReleaseGrab
+              ? { executeReleaseGrab: options.executeReleaseGrab! }
+              : {}),
             ...(options.readRadarrCollections
               ? { readRadarrCollections: options.readRadarrCollections }
               : {}),
@@ -899,6 +917,7 @@ export async function startLocalPrivateOAuthRuntime(
         enableSeriesPolicy,
         enableSeasonPolicy,
         enableMovieMonitor,
+        enableReleaseGrab,
       },
       proxy ? "https:" : "http:",
     );
@@ -919,6 +938,7 @@ export async function startLocalPrivateOAuthRuntime(
       enableSeriesPolicy,
       enableSeasonPolicy,
       enableMovieMonitor,
+      enableReleaseGrab,
     });
     readToken = createLocalPrivateOAuthTokenReader({
       resource,
@@ -936,6 +956,7 @@ export async function startLocalPrivateOAuthRuntime(
       enableSeriesPolicy,
       enableSeasonPolicy,
       enableMovieMonitor,
+      enableReleaseGrab,
     });
     return Object.freeze({
       issuer: issuerOrigin,
