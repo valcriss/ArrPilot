@@ -716,6 +716,24 @@ export async function assertTargetedSearchNativeContract(
                   globalThis.AbortSignal.timeout(6000),
                 );
               assert.deepEqual(mcpHealth.latest, webHealth.result.latest);
+              const yearly =
+                await inventoryCatalogue.readPage.readHealthHistory(
+                  inventoryAuth,
+                  { source: draft.id, days: 365, trendPage: 1 },
+                  globalThis.AbortSignal.timeout(6000),
+                );
+              assert.equal(yearly.windowBasis, "utc-calendar-days");
+              assert.equal(yearly.quantilePrecisionMs, 100);
+              assert.equal(yearly.trend.total, 365);
+              assert.equal(yearly.trend.nextPage, 2);
+              assert.deepEqual(yearly.latest, webHealth.result.latest);
+              assert.ok(yearly.statistics.coverageRatio < 0.01);
+              assert.ok(
+                yearly.trend.buckets
+                  .slice(1)
+                  .every((b) => b.availableRatio === null),
+              );
+
               assert.equal(mcpHealth.incidents.length, 0);
               assert.doesNotMatch(
                 JSON.stringify(mcpHealth),
@@ -738,7 +756,7 @@ export async function assertTargetedSearchNativeContract(
             process.stdout.write(
               "Verified " +
                 kind +
-                " scheduler durable consent, true singleton native POSTs, scheduler provenance, Web opt-in, native health/maintenance, independent terminal reconciliation, read-only OAuth scheduler inventory and revocation, independent native observed health with Web/MCP parity, no replay; isolated fixture only\n",
+                " scheduler durable consent, true singleton native POSTs, scheduler provenance, Web opt-in, native health/maintenance, independent terminal reconciliation, read-only OAuth scheduler inventory and revocation, independent native observed health with Web/MCP parity and paginated long history, no replay; isolated fixture only\n",
             );
             return;
           }

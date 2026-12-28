@@ -10,6 +10,7 @@ export const localPrivatePreferencesScope = "preferences:read";
 export const localPrivateCombinedScope = "library:read preferences:read";
 export const localPrivatePreferenceWriteScope =
   "library:read preferences:read preferences:write";
+export const localPrivateSupervisionScope = "library:read supervision:read";
 export const localPrivateTargetedSearchScope =
   "downloads:write library:read preferences:read releases:search";
 export function parsePrivateOAuthScope(
@@ -17,12 +18,16 @@ export function parsePrivateOAuthScope(
   enablePreferences = false,
   enablePreferenceWrite = false,
   enableTargetedSearch = false,
+  enableSupervision = false,
 ) {
   if (value === localPrivateOAuthScope) return localPrivateOAuthScope;
-  if (typeof value !== "string" || !enablePreferences) return null;
+  if (typeof value !== "string") return null;
   const values = value.split(" ");
   if (new Set(values).size !== values.length) return null;
   const canonical = [...values].sort().join(" ");
+  if (enableSupervision && canonical === localPrivateSupervisionScope)
+    return localPrivateSupervisionScope;
+  if (!enablePreferences) return null;
   if (enableTargetedSearch && canonical === localPrivateTargetedSearchScope)
     return localPrivateTargetedSearchScope;
   if (canonical === localPrivateCombinedScope) return localPrivateCombinedScope;
@@ -61,6 +66,7 @@ export function createLocalPrivateOAuthProviderConfig(
     enablePreferences = false,
     enablePreferenceWrite = false,
     enableTargetedSearch = false,
+    enableSupervision = false,
   }: {
     issuer: string;
     resource: URL;
@@ -71,6 +77,7 @@ export function createLocalPrivateOAuthProviderConfig(
     enablePreferences?: boolean;
     enablePreferenceWrite?: boolean;
     enableTargetedSearch?: boolean;
+    enableSupervision?: boolean;
   },
   resourceProtocol: "http:" | "https:" = "http:",
 ) {
@@ -157,6 +164,7 @@ export function createLocalPrivateOAuthProviderConfig(
           return {
             scope: [
               localPrivateOAuthScope,
+              ...(enableSupervision ? ["supervision:read"] : []),
               ...(enablePreferences ? [localPrivatePreferencesScope] : []),
               ...(enablePreferences && enablePreferenceWrite
                 ? ["preferences:write"]
@@ -219,6 +227,7 @@ export function createLocalPrivateOAuthTokenReader({
   enablePreferences = false,
   enablePreferenceWrite = false,
   enableTargetedSearch = false,
+  enableSupervision = false,
 }: {
   resource: URL;
   clientId: string;
@@ -230,11 +239,13 @@ export function createLocalPrivateOAuthTokenReader({
     preferencesRead?: true;
     preferencesWrite?: true;
     targetedSearch?: true;
+    supervisionRead?: true;
   } | null>;
   now?: () => number;
   enablePreferences?: boolean;
   enablePreferenceWrite?: boolean;
   enableTargetedSearch?: boolean;
+  enableSupervision?: boolean;
 }) {
   const audience = resource.href;
   return async (token: string): Promise<AuthInfo | null> => {
@@ -246,6 +257,7 @@ export function createLocalPrivateOAuthTokenReader({
         enablePreferences,
         enablePreferenceWrite,
         enableTargetedSearch,
+        enableSupervision,
       );
       if (
         !record?.isValid ||
@@ -264,11 +276,14 @@ export function createLocalPrivateOAuthTokenReader({
         consent.accountId !== record.accountId ||
         consent.clientId !== record.clientId ||
         (consent.preferencesRead === true) !==
-          (scope !== localPrivateOAuthScope) ||
+          (scope !== localPrivateOAuthScope &&
+            scope !== localPrivateSupervisionScope) ||
         (consent.preferencesWrite === true) !==
           (scope === localPrivatePreferenceWriteScope) ||
         (consent.targetedSearch === true) !==
           (scope === localPrivateTargetedSearchScope) ||
+        (consent.supervisionRead === true) !==
+          (scope === localPrivateSupervisionScope) ||
         !Number.isSafeInteger(time) ||
         record.exp <= Math.floor(time / 1000)
       )

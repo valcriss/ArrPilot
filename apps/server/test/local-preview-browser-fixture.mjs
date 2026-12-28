@@ -6,11 +6,14 @@ import {
   localPreviewFixtureCode,
 } from "./local-preview-fixture.mjs";
 
+const supervisionFixture = process.argv[2] === "private-supervision-consent";
 const writeFixture = process.argv[2] === "private-preference-write-consent";
 const preferenceFixture =
   process.argv[2] === "private-preference-consent" || writeFixture;
 const consentFixture =
-  process.argv[2] === "private-consent" || preferenceFixture;
+  process.argv[2] === "private-consent" ||
+  preferenceFixture ||
+  supervisionFixture;
 const mode =
   consentFixture || process.argv[2] === "source-setup"
     ? "source-setup"
@@ -30,6 +33,7 @@ try {
   const pending = consentFixture
     ? createLocalPrivateWebConsentRequests({
         enablePreferences: preferenceFixture,
+        enableSupervision: supervisionFixture,
         enablePreferenceWrite: writeFixture,
         readScope: async (accountId) =>
           accountId === fixture.adminId ? new Set(sources) : null,
@@ -42,6 +46,7 @@ try {
     sources,
     ...(preferenceFixture ? { preferencesRead: true } : {}),
     ...(writeFixture ? { preferencesWrite: true } : {}),
+    ...(supervisionFixture ? { supervisionRead: true } : {}),
   });
   process.exitCode = await runLocalPreviewServe(
     fixture.file,

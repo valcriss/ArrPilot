@@ -406,6 +406,66 @@ export function assertDatabaseSchema(databasePath) {
         .get(),
       "DATABASE_SCHEMA_LAYOUT",
     );
+    requireSchema(table.get("arr_health_rollups"), "DATABASE_SCHEMA_LAYOUT");
+    db.prepare(
+      "SELECT instance_id,activation_id,period,bucket_start_ms,payload_json FROM arr_health_rollups LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_foreign_key_list('arr_health_rollups') WHERE "from"='instance_id' AND "table"='arr_instances' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+        )
+        .get() &&
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('arr_health_rollups') WHERE pk>0",
+          )
+          .get()?.n === 4 &&
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='arr_health_rollup_retention_idx' AND type='index'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      table.get("arr_health_alerts") && table.get("arr_health_alert_events"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT id,instance_id,activation_id,code,opened_at_ms,last_seen_ms,closed_at_ms,resolution FROM arr_health_alerts LIMIT 0",
+    );
+    db.prepare(
+      "SELECT id,alert_id,observed_at_ms,kind FROM arr_health_alert_events LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_health_alerts_open_idx' AND type='index' AND sql LIKE '%WHERE %closed_at_ms% IS NULL%'",
+        )
+        .get() &&
+        db
+          .prepare(
+            `SELECT 1 FROM pragma_foreign_key_list('arr_health_alert_events') WHERE "from"='alert_id' AND "table"='arr_health_alerts' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      table.get("arr_mcp_daily_statistics"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT day_start_ms,tool,actor,client,calls,errors,latency_total_ms,latency_min_ms,latency_max_ms FROM arr_mcp_daily_statistics LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM pragma_table_info('arr_mcp_daily_statistics') WHERE pk>0",
+        )
+        .get()?.n === 4,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     const schedulerForeignKey = db
       .prepare(
         `SELECT 1 FROM pragma_foreign_key_list('arr_command_intents') WHERE "from"='scheduler_run_id' AND "table"='arr_scheduled_search_runs' AND "to"='id' AND on_delete='RESTRICT' AND on_update='RESTRICT'`,

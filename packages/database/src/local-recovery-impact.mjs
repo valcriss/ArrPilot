@@ -113,6 +113,13 @@ function hasHealth(db) {
     )
     .get();
 }
+function hasHealthAlerts(db) {
+  return !!db
+    .prepare(
+      "SELECT 1 FROM sqlite_schema WHERE name='arr_health_alerts' AND type='table'",
+    )
+    .get();
+}
 function quarantineHealth(db, now) {
   if (!hasHealth(db)) return;
   const t = now();
@@ -124,6 +131,15 @@ function quarantineHealth(db, now) {
     "UPDATE arr_health_incidents SET closed_at_ms=max(opened_at_ms,?),resolution='restored' WHERE closed_at_ms IS NULL",
   ).run(t);
   db.exec("DELETE FROM arr_health_trackers");
+  if (hasHealthAlerts(db)) {
+    db.prepare(
+      `INSERT INTO arr_health_alert_events(alert_id,observed_at_ms,kind)
+      SELECT id,max(last_seen_ms,?),'interrupted' FROM arr_health_alerts WHERE closed_at_ms IS NULL`,
+    ).run(t);
+    db.prepare(
+      "UPDATE arr_health_alerts SET closed_at_ms=max(last_seen_ms,?),resolution='restored' WHERE closed_at_ms IS NULL",
+    ).run(t);
+  }
 }
 export function resetRestoredAccess(file, now = Date.now) {
   const db = new DatabaseSync(file, { allowExtension: false });
@@ -223,6 +239,14 @@ export function previewRestoreImpact(file, archive, format, installationKey) {
                 "WHERE closed_at_ms IS NULL",
               ),
               healthTrackersCleared: count("arr_health_trackers"),
+            }
+          : {}),
+        ...(hasHealthAlerts(db)
+          ? {
+              healthAlertsQuarantined: count(
+                "arr_health_alerts",
+                "WHERE closed_at_ms IS NULL",
+              ),
             }
           : {}),
         ...(hasCommandLedger(db)

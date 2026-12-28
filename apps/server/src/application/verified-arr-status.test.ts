@@ -8,6 +8,8 @@ import {
   createVerifiedArrFixtureRegistration,
   createVerifiedArrReferences,
   createVerifiedArrStatus,
+  projectSupervisionHealth,
+  projectSupervisionStorage,
   createVerifiedPrivateWebCatalogue,
   createVerifiedRadarrStreamProbe,
   createVerifiedPrivateSonarrCalendarReader,
@@ -1109,4 +1111,36 @@ test("scheduler native health and storage projections fail closed without leakin
     projectSchedulerStorage(bytes([{ freeSpace: 101, totalSpace: 100 }])),
   ).toEqual({ state: "blocked" });
   expect(projectSchedulerStorage(bytes([]))).toEqual({ state: "unavailable" });
+});
+
+test("supervision redacts native details and distinguishes warning and critical evidence", () => {
+  const encode = (v: unknown) => Buffer.from(JSON.stringify(v));
+  expect(
+    projectSupervisionHealth(
+      encode([{ type: "warning", message: "private indexer" }]),
+    ),
+  ).toEqual({ state: "warning" });
+  expect(
+    projectSupervisionHealth(
+      encode([{ type: "error", message: "private host" }]),
+    ),
+  ).toEqual({ state: "critical" });
+  expect(projectSupervisionHealth(encode([{ type: "unexpected" }]))).toEqual({
+    state: "unavailable",
+  });
+  expect(
+    projectSupervisionStorage(
+      encode([{ freeSpace: 7, totalSpace: 100, path: "private" }]),
+    ),
+  ).toEqual({ state: "warning" });
+  expect(
+    projectSupervisionStorage(
+      encode([{ freeSpace: 4, totalSpace: 100, path: "private" }]),
+    ),
+  ).toEqual({ state: "critical" });
+  expect(
+    projectSupervisionStorage(
+      encode([{ freeSpace: 101, totalSpace: 100, path: "private" }]),
+    ),
+  ).toEqual({ state: "unavailable" });
 });

@@ -232,3 +232,62 @@ test("write consent needs an explicit extra checkbox and an exact server-side se
   });
   expect(await c.take(request.providerRequest)).toBeNull();
 });
+
+test("global supervision must be explicitly selected with a live session digest, not a library or write consent", async () => {
+  const options = { readScope: async () => new Set(["sonarr-demo"]) };
+  const request = {
+    ...input,
+    providerRequest: "global-supervision",
+    supervisionRead: true as const,
+  };
+  const guard = async () => true,
+    sessionDigest = () => new Uint8Array(32).fill(7);
+  expect(
+    createLocalPrivateWebConsentRequests(options).open(request),
+  ).toBeNull();
+  const pending = createLocalPrivateWebConsentRequests({
+    ...options,
+    enableSupervision: true,
+  });
+  expect(pending.open({ ...request, preferencesRead: true })).toBeNull();
+  const handle = pending.open(request)!;
+  expect(await pending.preview("owner", handle)).toMatchObject({
+    scope: "library:read supervision:read",
+  });
+  const decision = { kind: "approve" as const, sources: ["sonarr-demo"] };
+  expect(
+    await pending.decideBound(
+      "owner",
+      handle,
+      decision,
+      guard,
+      guard,
+      sessionDigest,
+    ),
+  ).toBe(false);
+  expect(
+    await pending.decideBound(
+      "owner",
+      handle,
+      { ...decision, supervisionRead: true },
+      guard,
+      guard,
+    ),
+  ).toBe(false);
+  expect(
+    await pending.decideBound(
+      "owner",
+      handle,
+      { ...decision, supervisionRead: true },
+      guard,
+      guard,
+      sessionDigest,
+    ),
+  ).toBe(true);
+  expect(await pending.take(request.providerRequest)).toMatchObject({
+    kind: "approve",
+    supervisionRead: true,
+    sessionDigest,
+  });
+  expect(await pending.take(request.providerRequest)).toBeNull();
+});

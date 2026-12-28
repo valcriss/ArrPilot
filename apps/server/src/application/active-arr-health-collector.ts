@@ -96,6 +96,15 @@ export function createActiveArrHealthCollector({
       const began = performance.now();
       const status = await createVerifiedArrStatus(options)(target, perm);
       const latencyMs = Math.round(performance.now() - began);
+      const evidence: {
+        nativeHealth: "normal" | "warning" | "critical" | "unknown";
+        storage: "normal" | "warning" | "critical" | "unknown";
+        latency: "normal" | "warning" | "unknown";
+      } = { nativeHealth: "unknown", storage: "unknown", latency: "unknown" };
+      const normalize = (v: string) =>
+        v === "normal" || v === "warning" || v === "critical"
+          ? v
+          : ("unknown" as const);
       let state: HealthState;
       if (status.state === "reachable") {
         if (status.version !== first.version) state = "incompatible";
@@ -108,9 +117,14 @@ export function createActiveArrHealthCollector({
             target,
             perm,
           );
+          evidence.nativeHealth = normalize(health.state);
+          evidence.storage = normalize(storage.state);
+          evidence.latency = latencyMs > 2000 ? "warning" : "normal";
           state =
-            health.state === "degraded" ||
-            storage.state === "degraded" ||
+            evidence.nativeHealth === "warning" ||
+            evidence.nativeHealth === "critical" ||
+            evidence.storage === "warning" ||
+            evidence.storage === "critical" ||
             latencyMs > 2000
               ? "degraded"
               : health.state === "normal" && storage.state === "normal"
@@ -131,6 +145,7 @@ export function createActiveArrHealthCollector({
         observedAtMs: Date.now(),
         state,
         latencyMs: Math.min(60000, Math.max(0, latencyMs)),
+        alertEvidence: evidence,
       });
     } catch {
       /* a failed collector operation implies missing coverage */

@@ -1,3 +1,4 @@
+import { endHealthSourceObservation } from "./arr-health-alerts.js";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { DatabaseSync } from "node:sqlite";
@@ -688,7 +689,9 @@ export function disableArrConnectionUnderLease(
       .get(id);
     if (!row || typeof row.url !== "string" || typeof row.envelope !== "string")
       return false;
-    suspendSchedulerForSource(db, id, Date.now());
+    const now = Date.now();
+    suspendSchedulerForSource(db, id, now);
+    endHealthSourceObservation(db, id, now);
     db.prepare("DELETE FROM arr_instance_grants WHERE instance_id=?").run(id);
     db.prepare("UPDATE arr_instances SET is_enabled=0 WHERE id=?").run(id);
     db.prepare("DELETE FROM arr_instance_connections WHERE instance_id=?").run(

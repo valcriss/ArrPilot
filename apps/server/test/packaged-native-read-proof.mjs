@@ -363,6 +363,9 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
     });
     const caPath = join(dirname(f.file), "pinned-test-ca.pem");
     const approvalFile = join(dirname(f.file), "pinned-approval.json");
+    const metricsFile = join(dirname(f.file), "private-metrics-token");
+    const metricsToken = "mtr1_" + randomBytes(32).toString("base64url");
+    await writeFile(metricsFile, metricsToken + "\n", { mode: 0o600 });
     const sources = {};
     for (const kind of Object.keys(apis)) {
       const expected = await natives[kind].populate(feeds[kind], {
@@ -424,7 +427,13 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
               ? {
                   NODE_EXTRA_CA_CERTS: caPath,
                   ARRPILOT_PRIVATE_ARR_APPROVAL_FILE: approvalFile,
-                  ...(activeMode ? { ARRPILOT_ACTIVE_LOCAL_SOURCES: "1" } : {}),
+                  ...(activeMode
+                    ? {
+                        ARRPILOT_ACTIVE_LOCAL_SOURCES: "1",
+                        ARRPILOT_METRICS: "1",
+                        ARRPILOT_METRICS_TOKEN_FILE: metricsFile,
+                      }
+                    : {}),
                   ARRPILOT_PRIVATE_MCP_ACCOUNT: f.adminId,
                   ARRPILOT_PRIVATE_MCP_CLIENT: clientId,
                   ARRPILOT_PRIVATE_MCP_CALLBACK: redirectUri,
@@ -465,11 +474,12 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.equal(resource.hostname, "127.0.0.1");
         assert.equal(resource.pathname, "/mcp");
       }
-      return (path, { cookie, csrf, json } = {}) =>
+      return (path, { cookie, csrf, json, bearer } = {}) =>
         globalThis.fetch(origin + path, {
           method: json === undefined ? "GET" : "POST",
           headers: {
             ...(cookie ? { Cookie: cookie } : {}),
+            ...(bearer ? { Authorization: "Bearer " + bearer } : {}),
             ...(csrf ? { "X-ArrPilot-Csrf": csrf } : {}),
             ...(json
               ? { Origin: origin, "Content-Type": "application/json" }
@@ -561,6 +571,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
     );
 
     let fetch = await start(true);
+    assert.equal((await fetch("/metrics")).status, 404);
     assert.equal((await fetch(draftPath, first)).status, 401);
     assert.equal(
       (await fetch(readPath, { json: { draftId: sources.sonarr.saved.id } }))
@@ -784,6 +795,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       selectedSources,
       preferencesRead = false,
       preferencesWrite = false,
+      supervisionRead = false,
     ) {
       const verifier = randomBytes(32).toString("base64url"),
         state = randomBytes(16).toString("base64url");
@@ -793,11 +805,13 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         response_type: "code",
         client_id: clientId,
         redirect_uri: redirectUri,
-        scope: preferencesWrite
-          ? "library:read preferences:read preferences:write"
-          : preferencesRead
-            ? "library:read preferences:read"
-            : "library:read",
+        scope: supervisionRead
+          ? "library:read supervision:read"
+          : preferencesWrite
+            ? "library:read preferences:read preferences:write"
+            : preferencesRead
+              ? "library:read preferences:read"
+              : "library:read",
         resource: resource.href,
         state,
         code_challenge_method: "S256",
@@ -847,13 +861,15 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           );
           assert.equal(
             consent.scope,
-            preferencesWrite
-              ? "library:read preferences:read preferences:write"
-              : preferencesRead
-                ? "library:read preferences:read"
-                : "library:read",
+            supervisionRead
+              ? "library:read supervision:read"
+              : preferencesWrite
+                ? "library:read preferences:read preferences:write"
+                : preferencesRead
+                  ? "library:read preferences:read"
+                  : "library:read",
           );
-          if (preferencesRead) {
+          if (preferencesRead || supervisionRead) {
             assert.equal(
               (
                 await fetch(consentPath, {
@@ -888,6 +904,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
               sources: selectedSources,
               ...(preferencesRead ? { preferencesRead: true } : {}),
               ...(preferencesWrite ? { preferencesWrite: true } : {}),
+              ...(supervisionRead ? { supervisionRead: true } : {}),
             },
           });
           assert.equal(result.status, 204);
@@ -1861,6 +1878,46 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       assert.ok(Object.values(natives).every(({ key }) => !raw.includes(key)));
       return JSON.parse(raw);
     }
+    {
+      assert.equal((await fetch("/metrics")).status, 401);
+      assert.equal((await fetch("/metrics", { cookie })).status, 401);
+      assert.equal(
+        (await fetch("/metrics", { bearer: "not-the-metrics-token" })).status,
+        401,
+      );
+      const metrics = await fetch("/metrics", { bearer: metricsToken });
+      assert.equal(metrics.status, 200);
+      assert.match(metrics.headers.get("cache-control"), /no-store/u);
+      const metricText = await metrics.text();
+      assert.match(metricText, /arrpilot_database_allocated_bytes [0-9]+/u);
+      assert.match(metricText, /arrpilot_sources\{state="unknown"\} [0-9]+/u);
+      assert.ok(!metricText.includes(metricsToken));
+      assert.ok(
+        Object.values(natives).every(({ key }) => !metricText.includes(key)),
+      );
+      assert.doesNotMatch(metricText, /actorId|databaseFile|baseUrl|apiKey/);
+      process.stdout.write(
+        "Verified protected local Prometheus metrics; independent token, disabled by default, fixed aggregate labels only.\n",
+      );
+      const noSession = await fetch("/health/details");
+      assert.equal(noSession.status, 401);
+      const system = await active({ action: "system-health" });
+      assert.equal(system.state, "system-health");
+      assert.equal(system.result.database.journalMode, "wal");
+      assert.equal(system.result.runtime.backupStatus, "unknown");
+      const details = await fetch("/health/details", { cookie });
+      assert.equal(details.status, 200);
+      const raw = await details.text();
+      assert.ok(Object.values(natives).every(({ key }) => !raw.includes(key)));
+      const report = JSON.parse(raw);
+      assert.equal(report.database.journalMode, "wal");
+      assert.equal(report.sources.enabled, system.result.sources.enabled);
+      assert.ok(report.process.uptimeSeconds >= 0);
+      assert.doesNotMatch(raw, /baseUrl|apiKey|envelope|databaseFile|actorId/);
+      process.stdout.write(
+        "Verified authenticated system health exposes only aggregate runtime and SQLite evidence, public details denied.\n",
+      );
+    }
     async function personalPreference(
       action,
       source,
@@ -2067,6 +2124,10 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         "get_scheduler_status",
         "get_maintenance_windows",
         "get_instance_health",
+        "get_instance_uptime",
+        "get_instance_performance",
+        "get_supervision_history",
+        "get_active_health_alerts",
       ]) {
         const tool = activeTools.tools.find((t) => t.name === name);
         assert.equal(tool?.annotations?.readOnlyHint, true);
@@ -2074,6 +2135,111 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       const personalTool = "read_local_arr_personal_preference";
       const chosen = sources.sonarr,
         other = sources.radarr;
+      assert.ok(
+        !activeTools.tools.some(
+          (t) =>
+            t.name === "get_arrpilot_health" || t.name === "get_system_health",
+        ),
+      );
+      const supervisedToken = await obtainToken(
+        [chosen.saved.id],
+        false,
+        false,
+        true,
+      );
+      const supervisionClient = new Client({
+        name: clientId,
+        version: "1.0.0",
+      });
+      try {
+        await supervisionClient.connect(
+          new StreamableHTTPClientTransport(resource, {
+            authProvider: { token: async () => supervisedToken },
+          }),
+        );
+        const tools = await supervisionClient.listTools();
+        for (const name of [
+          "get_system_health",
+          "get_arrpilot_health",
+          "get_supervision_report",
+        ])
+          assert.equal(
+            tools.tools.find((t) => t.name === name)?.annotations?.readOnlyHint,
+            true,
+          );
+        assert.ok(
+          !tools.tools.some(
+            (t) => t.name === "read_local_arr_personal_preference",
+          ),
+        );
+        const raw = await supervisionClient.callTool({
+          name: "get_arrpilot_health",
+          arguments: {},
+        });
+        assert.notEqual(raw.isError, true);
+        assert.equal(raw.structuredContent.database.journalMode, "wal");
+        assert.equal(raw.structuredContent.sources.enabled, 2);
+        assert.equal(raw.structuredContent.runtime.backupStatus, "unknown");
+        assert.doesNotMatch(
+          JSON.stringify(raw.structuredContent),
+          /baseUrl|apiKey|actorId|databaseFile/,
+        );
+        assert.equal(
+          (
+            await supervisionClient.callTool({
+              name: "read_local_arr_catalogue_page",
+              arguments: { source: other.saved.id, page: 1 },
+            })
+          ).isError,
+          true,
+        );
+        const stats = await supervisionClient.callTool({
+          name: "get_mcp_statistics",
+          arguments: { days: 1 },
+        });
+        assert.notEqual(stats.isError, true);
+        assert.equal(
+          stats.structuredContent.basis,
+          "executed-tool-callbacks-only",
+        );
+        assert.ok(stats.structuredContent.summary.calls > 0);
+        assert.ok(
+          stats.structuredContent.tools.some(
+            (t) => t.key === "get_arrpilot_health" && t.calls >= 1,
+          ),
+        );
+        assert.ok(
+          stats.structuredContent.clients.some((t) => t.key === clientId),
+        );
+        assert.doesNotMatch(
+          JSON.stringify(stats.structuredContent),
+          /baseUrl|apiKey|token|metadata|arguments|output/,
+        );
+        const metricsAfter = await fetch("/metrics", { bearer: metricsToken });
+        assert.equal(metricsAfter.status, 200);
+        const metricsAfterText = await metricsAfter.text();
+        assert.ok(
+          Number(
+            /^arrpilot_mcp_callbacks_today ([0-9]+)$/mu.exec(
+              metricsAfterText,
+            )?.[1],
+          ) >= stats.structuredContent.summary.calls,
+        );
+        const webStatistics = await active({
+          action: "system-mcp-statistics",
+          days: 1,
+        });
+        assert.equal(webStatistics.state, "system-mcp-statistics");
+        assert.ok(
+          webStatistics.result.summary.calls >=
+            stats.structuredContent.summary.calls,
+        );
+        process.stdout.write(
+          "Verified explicitly approved supervision:read scope exposes only global aggregate, library-only token and unselected source denied.\n",
+        );
+      } finally {
+        await supervisionClient.close();
+      }
       const preferenceToken = await obtainToken([chosen.saved.id], true);
       const preferenceClient = new Client({ name: clientId, version: "1.0.0" });
       try {
@@ -2499,6 +2665,29 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.notEqual(health.isError, true);
         assert.equal(health.structuredContent.statistics.coverageRatio, 0);
         assert.equal(health.structuredContent.latest, null);
+        const alerts = await activeClient.callTool({
+          name: "get_active_health_alerts",
+          arguments: { source: id },
+        });
+        assert.notEqual(alerts.isError, true);
+        assert.deepEqual(alerts.structuredContent.alerts, []);
+
+        const trend = await activeClient.callTool({
+          name: "get_supervision_history",
+          arguments: { source: id, days: 365 },
+        });
+        assert.notEqual(trend.isError, true);
+        assert.equal(trend.structuredContent.windowBasis, "utc-calendar-days");
+        assert.equal(trend.structuredContent.quantilePrecisionMs, 100);
+        assert.equal(trend.structuredContent.trend.total, 365);
+        assert.equal(trend.structuredContent.trend.nextPage, 2);
+        assert.equal(trend.structuredContent.trend.buckets.length, 31);
+        assert.ok(
+          trend.structuredContent.trend.buckets.every(
+            (b) => b.coverageRatio === 0 && b.availableRatio === null,
+          ),
+        );
+
         assert.equal(sources[kind].hits.length, before);
         const webJournal = await active({ action: "journal", draftId: id });
         assert.equal(webJournal.state, "journal");
@@ -2637,6 +2826,10 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "get_scheduler_status",
           "get_maintenance_windows",
           "get_instance_health",
+          "get_instance_uptime",
+          "get_instance_performance",
+          "get_supervision_history",
+          "get_active_health_alerts",
         ])
           await activeClient.callTool({ name, arguments: { source: id } }).then(
             (result) => assert.equal(result.isError, true),

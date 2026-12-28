@@ -1,3 +1,5 @@
+import { createPrivateMcpStatistics } from "./private-mcp-statistics.js";
+import { createPrivateSystemHealth } from "./private-system-health.js";
 import { createPrivateHealthHistory } from "./private-health-history.js";
 import {
   privateWantedInput,
@@ -123,7 +125,10 @@ export const activeArrInput = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("health-history"),
     draftId,
-    days: z.union([z.literal(1), z.literal(7)]).default(1),
+    days: z
+      .union([z.literal(1), z.literal(7), z.literal(30), z.literal(365)])
+      .default(1),
+    trendPage: z.int().min(1).max(13).optional(),
   }),
   z.strictObject({
     action: z.literal("command-status"),
@@ -169,6 +174,13 @@ export const activeArrInput = z.discriminatedUnion("action", [
     .refine((v) => v.draftId === v.query.source),
   z.strictObject({ action: z.literal("disable"), draftId }),
   z.strictObject({ action: z.literal("list") }),
+  z.strictObject({ action: z.literal("system-health") }),
+  z.strictObject({
+    action: z.literal("system-mcp-statistics"),
+    days: z
+      .union([z.literal(1), z.literal(7), z.literal(30), z.literal(365)])
+      .default(7),
+  }),
 ]);
 // Dedicated read-only active route. The operation and source are explicit;
 // never try draft credentials after a live binding fails.
@@ -258,6 +270,7 @@ export function createActiveArrConnections(
   options: Omit<Options, "store"> & {
     store: Store;
     schedulerAvailable?: () => boolean;
+    systemHealthRuntime?: Parameters<typeof createPrivateSystemHealth>[1];
     commandConnect?: NonNullable<
       Parameters<typeof createTargetedSearchExecution>[0]["commandConnect"]
     >;
@@ -267,6 +280,10 @@ export function createActiveArrConnections(
   const withDraft = createPrivateRead(options);
   const journal = createPrivateCommandJournal(store);
   const healthHistory = createPrivateHealthHistory(store);
+  const mcpStatistics = createPrivateMcpStatistics(store);
+  const systemHealth = options.systemHealthRuntime
+    ? createPrivateSystemHealth(store, options.systemHealthRuntime)
+    : undefined;
   const targetedAccess = createActiveTargetedAccess(options);
   const gateReview = createCommandMigrationReview(store);
   const commandStatus = createPrivateCommandObservation(
@@ -500,10 +517,31 @@ export function createActiveArrConnections(
       !(await permission.stillSignedIn())
     )
       return { state: "denied" } as const;
+    if (input.action === "system-mcp-statistics") {
+      const digest = readWebSessionDigest(sessionToken);
+      const value = digest
+        ? await mcpStatistics(actor, digest, { days: input.days }, permission)
+        : null;
+      return value
+        ? { state: "system-mcp-statistics" as const, result: value }
+        : { state: "denied" as const };
+    }
+    if (input.action === "system-health") {
+      const value = await systemHealth?.(actor, sessionToken, permission);
+      return value
+        ? { state: "system-health" as const, result: value }
+        : { state: "denied" as const };
+    }
     if (input.action === "health-history") {
       const value = await healthHistory(
         actor,
-        { source: input.draftId, days: input.days },
+        {
+          source: input.draftId,
+          days: input.days,
+          ...(input.trendPage !== undefined
+            ? { trendPage: input.trendPage }
+            : {}),
+        },
         permission,
       );
       return value

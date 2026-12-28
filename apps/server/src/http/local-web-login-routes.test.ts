@@ -2380,3 +2380,71 @@ test("local MCP consent rejects CSRF reuse across session or fixture", async () 
     });
   }
 });
+
+test("metrics are disabled by default and use distinct local bearer admission when enabled", async () => {
+  let handle: ReturnType<typeof createLocalWebLoginRoutes>;
+  const server = createServer(
+    (request, response) => void handle(request, response),
+  );
+  const listening = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  try {
+    await listening;
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw Error("missing fixture socket");
+    const origin = "http://127.0.0.1:" + address.port;
+    const base = {
+      port: address.port,
+      login: {
+        beginBrowser: vi.fn(async () => null),
+        completeBrowser: vi.fn(async () => null),
+        cancelBrowser: vi.fn(async () => {}),
+      },
+      resolveSession: vi.fn(async () => null),
+      readSeries: vi.fn(() => ({ series: [] })),
+      page: { html: "<h1>fixture</h1>", assets: new Map() },
+    } satisfies Parameters<typeof createLocalWebLoginRoutes>[0];
+    handle = createLocalWebLoginRoutes(base);
+    expect((await fetch(origin + "/metrics")).status).toBe(404);
+    const read = vi
+      .fn<() => Promise<string | null>>()
+      .mockResolvedValue("arrpilot_fixture 1\n");
+    handle = createLocalWebLoginRoutes({
+      ...base,
+      privateMetrics: {
+        authorize: (raw) => raw.includes("Bearer fixture"),
+        read,
+      },
+    });
+    expect((await fetch(origin + "/metrics")).status).toBe(401);
+    expect(
+      (
+        await fetch(origin + "/metrics", {
+          headers: {
+            "x-forwarded-for": "192.0.2.1",
+            authorization: "Bearer fixture",
+          },
+        })
+      ).status,
+    ).toBe(403);
+    expect(read).not.toHaveBeenCalled();
+    const res = await fetch(origin + "/metrics", {
+      headers: { authorization: "Bearer fixture" },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    expect(await res.text()).toBe("arrpilot_fixture 1\n");
+    read.mockResolvedValueOnce(null);
+    expect(
+      (
+        await fetch(origin + "/metrics", {
+          headers: { authorization: "Bearer fixture" },
+        })
+      ).status,
+    ).toBe(503);
+  } finally {
+    server.close();
+    await once(server, "close");
+  }
+});

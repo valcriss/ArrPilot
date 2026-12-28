@@ -13,6 +13,7 @@ type Consent = Readonly<{
   preferencesRead?: true;
   preferencesWrite?: true;
   targetedSearch?: true;
+  supervisionRead?: true;
   sources: readonly string[];
 }>;
 type Activation = Consent &
@@ -83,6 +84,11 @@ export function createLocalMcpPrivateConsent({
         [input.id, input.clientId, input.accountId].some(
           (id) => !id || id.length > 128,
         ) ||
+        (input.supervisionRead === true &&
+          (!input.sessionDigest ||
+            input.preferencesRead === true ||
+            input.preferencesWrite === true ||
+            input.targetedSearch === true)) ||
         (input.preferencesWrite === true &&
           (input.preferencesRead !== true || !input.sessionDigest)) ||
         (input.targetedSearch === true &&
@@ -144,6 +150,12 @@ export function createLocalMcpPrivateConsent({
                 sessionDigest: input.sessionDigest,
               }
             : {}),
+          ...(input.supervisionRead === true && input.sessionDigest
+            ? {
+                supervisionRead: true as const,
+                sessionDigest: input.sessionDigest,
+              }
+            : {}),
           ...(input.targetedSearch === true
             ? { targetedSearch: true as const }
             : {}),
@@ -197,6 +209,9 @@ export function createLocalMcpPrivateConsent({
         ...(grant.preferencesWrite === true
           ? { preferencesWrite: true as const }
           : {}),
+        ...(grant.supervisionRead === true
+          ? { supervisionRead: true as const }
+          : {}),
         ...(grant.targetedSearch === true
           ? { targetedSearch: true as const }
           : {}),
@@ -210,6 +225,47 @@ export function createLocalMcpPrivateConsent({
   return {
     activate,
     read,
+    /** Only the explicitly approved global supervision grant may obtain its
+     * originating Web-session digest for the administrator-only read. The
+     * caller independently revalidates the token and current consent before
+     * and after the database snapshot; the digest never leaves the server. */
+    supervisionDigest(auth: AuthInfo, signal: AbortSignal) {
+      const id = auth.extra?.["consentId"],
+        actor = auth.extra?.["accountId"],
+        deadline = auth.expiresAt;
+      if (
+        typeof id !== "string" ||
+        typeof actor !== "string" ||
+        deadline === undefined ||
+        !Number.isSafeInteger(deadline) ||
+        auth.scopes.length !== 2 ||
+        !auth.scopes.includes("supervision:read") ||
+        !auth.scopes.includes("library:read") ||
+        signal.aborted
+      )
+        return null;
+      const grant = grants.get(id);
+      if (
+        !grant ||
+        grant.accountId !== actor ||
+        grant.clientId !== auth.clientId ||
+        grant.supervisionRead !== true ||
+        !grant.sessionDigest ||
+        !grant.sources.size
+      )
+        return null;
+      try {
+        if (
+          !live(id, grant) ||
+          deadline <= Math.floor(now() / 1000) ||
+          signal.aborted
+        )
+          return null;
+        return grant.sessionDigest();
+      } catch {
+        return null;
+      }
+    },
     // This closure is invoked synchronously *inside* the preference DB
     // transaction after the active revision was verified. No raw session or
     // digest crosses the MCP boundary. The fresh verifier is called before

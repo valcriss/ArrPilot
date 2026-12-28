@@ -9,6 +9,7 @@ type OpenRequest = Readonly<{
   preferencesRead?: true;
   preferencesWrite?: true;
   targetedSearch?: true;
+  supervisionRead?: true;
   sources: readonly string[];
 }>;
 type Decision =
@@ -20,6 +21,7 @@ type Decision =
       preferencesRead?: true | undefined;
       preferencesWrite?: true | undefined;
       targetedSearch?: true | undefined;
+      supervisionRead?: true | undefined;
     };
 type Entry = OpenRequest & {
   handle: string;
@@ -67,6 +69,10 @@ function createConsentRequests({
       providers.has(input.providerRequest) ||
       !/^[A-Za-z0-9_-]{1,128}$/u.test(input.providerRequest) ||
       !input.accountId ||
+      (input.supervisionRead === true &&
+        (input.preferencesRead === true ||
+          input.preferencesWrite === true ||
+          input.targetedSearch === true)) ||
       (input.preferencesWrite === true && input.preferencesRead !== true) ||
       (input.targetedSearch === true &&
         (input.preferencesRead !== true ||
@@ -114,13 +120,15 @@ function createConsentRequests({
     return {
       client: entry.client,
       scope:
-        entry.targetedSearch === true
-          ? ("downloads:write library:read preferences:read releases:search" as const)
-          : entry.preferencesWrite === true
-            ? ("library:read preferences:read preferences:write" as const)
-            : entry.preferencesRead === true
-              ? ("library:read preferences:read" as const)
-              : ("library:read" as const),
+        entry.supervisionRead === true
+          ? ("library:read supervision:read" as const)
+          : entry.targetedSearch === true
+            ? ("downloads:write library:read preferences:read releases:search" as const)
+            : entry.preferencesWrite === true
+              ? ("library:read preferences:read preferences:write" as const)
+              : entry.preferencesRead === true
+                ? ("library:read preferences:read" as const)
+                : ("library:read" as const),
       ...(entry.renewalAvailable === true
         ? { renewalAvailable: true as const }
         : {}),
@@ -147,7 +155,11 @@ function createConsentRequests({
         (request.preferencesWrite === true) !==
           (entry.preferencesWrite === true) ||
         (request.targetedSearch === true) !== (entry.targetedSearch === true) ||
-        ((entry.preferencesWrite === true || entry.targetedSearch === true) &&
+        (request.supervisionRead === true) !==
+          (entry.supervisionRead === true) ||
+        ((entry.preferencesWrite === true ||
+          entry.targetedSearch === true ||
+          entry.supervisionRead === true) &&
           !sessionDigest))
     )
       return false;
@@ -182,6 +194,9 @@ function createConsentRequests({
               ...(entry.preferencesWrite === true
                 ? { preferencesWrite: true as const }
                 : {}),
+              ...(entry.supervisionRead === true
+                ? { supervisionRead: true as const }
+                : {}),
               ...(entry.targetedSearch === true
                 ? { targetedSearch: true as const }
                 : {}),
@@ -192,7 +207,9 @@ function createConsentRequests({
       if (selected !== null && sessionGuard) entry.sessionGuard = sessionGuard;
       if (
         selected !== null &&
-        (entry.preferencesWrite === true || entry.targetedSearch === true) &&
+        (entry.preferencesWrite === true ||
+          entry.targetedSearch === true ||
+          entry.supervisionRead === true) &&
         sessionDigest
       )
         entry.sessionDigest = sessionDigest;
@@ -242,7 +259,8 @@ export function createLocalFixtureConsentRequests(options: ConsentOptions) {
     open: (input: OpenRequest) =>
       input.preferencesRead === true ||
       input.preferencesWrite === true ||
-      input.targetedSearch === true
+      input.targetedSearch === true ||
+      input.supervisionRead === true
         ? null
         : open(input),
     preview,
@@ -260,6 +278,7 @@ export function createLocalPrivateWebConsentRequests(
     enablePreferences?: boolean;
     enablePreferenceWrite?: boolean;
     enableTargetedSearch?: boolean;
+    enableSupervision?: boolean;
   },
 ) {
   const { open, preview, decide, take } = createConsentRequests(options);
@@ -269,7 +288,8 @@ export function createLocalPrivateWebConsentRequests(
       input.sources.length > 2 ||
       (input.preferencesRead === true && !options.enablePreferences) ||
       (input.preferencesWrite === true && !options.enablePreferenceWrite) ||
-      (input.targetedSearch === true && !options.enableTargetedSearch)
+      (input.targetedSearch === true && !options.enableTargetedSearch) ||
+      (input.supervisionRead === true && !options.enableSupervision)
         ? null
         : open({ ...input, renewalAvailable: false }),
     preview,
@@ -303,6 +323,12 @@ export function createLocalPrivateWebConsentRequests(
         ...(result.decision.preferencesWrite === true && result.sessionDigest
           ? {
               preferencesWrite: true as const,
+              sessionDigest: result.sessionDigest,
+            }
+          : {}),
+        ...(result.decision.supervisionRead === true && result.sessionDigest
+          ? {
+              supervisionRead: true as const,
               sessionDigest: result.sessionDigest,
             }
           : {}),

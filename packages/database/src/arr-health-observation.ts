@@ -1,3 +1,14 @@
+import {
+  updateHealthAlerts,
+  validHealthAlertEvidence,
+  readActiveHealthAlerts,
+  pruneHealthAlerts,
+} from "./arr-health-alerts.js";
+import {
+  readHealthSamples,
+  readLongHealthHistory,
+  readHealthTrend,
+} from "./arr-health-rollup-store.js";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -10,9 +21,10 @@ import {
   trackHealthIncident,
   initialHealthIncident,
   type HealthIncidentTracker,
-  type HealthSample,
   type ObservedHealthState,
 } from "./observed-health.js";
+const rawLimitPerActivation = 10800,
+  rawGlobalLimit = 200000;
 const day = 86400000;
 const sourcePattern = /^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const activationPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
@@ -30,6 +42,8 @@ import type {
   HealthHistory,
   HealthIncident,
   HealthRecordResult,
+  HealthHistoryDays,
+  HealthObservationInput,
 } from "./arr-health-types.js";
 function sourceBinding(
   db: DatabaseSync,
@@ -142,7 +156,7 @@ function readTracker(
 export function recordHealthObservationUnderLease(
   file: string,
   b: HealthCollectorBinding,
-  sample: HealthSample,
+  sample: HealthObservationInput,
 ): HealthRecordResult {
   const now = Date.now();
   if (
@@ -158,6 +172,8 @@ export function recordHealthObservationUnderLease(
     sample.observedAtMs <= 0 ||
     !stateValues.includes(sample.state) ||
     sample.state === "maintenance" ||
+    (sample.alertEvidence !== undefined &&
+      !validHealthAlertEvidence(sample.alertEvidence)) ||
     !(
       sample.latencyMs === null ||
       (Number.isSafeInteger(sample.latencyMs) &&
@@ -172,6 +188,20 @@ export function recordHealthObservationUnderLease(
     const tracker = readTracker(db, b.sourceId, b.activationId);
     if (tracker.lastObservationMs !== null && tracker.lastObservationMs >= at)
       return "duplicate";
+    // Bounded backpressure if rollup maintenance is delayed or fails. Never
+    // manufacture coverage by silently dropping older raw observations.
+    const perActivation = Number(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM arr_health_observations WHERE instance_id=? AND activation_id=?",
+        )
+        .get(b.sourceId, b.activationId)?.n,
+    );
+    const globalCount = Number(
+      db.prepare("SELECT count(*) AS n FROM arr_health_observations").get()?.n,
+    );
+    if (perActivation >= rawLimitPerActivation || globalCount >= rawGlobalLimit)
+      return "denied";
     const checked = {
       ...sample,
       state:
@@ -240,11 +270,17 @@ export function recordHealthObservationUnderLease(
       if (changed.changes !== 1)
         throw Error("HEALTH_INCIDENT_TRACKER_MISMATCH");
     }
-    // Detailed retention only; do not claim historical aggregates before a
-    // separate rollup is actually persisted. Older uncovered periods unknown.
-    db.prepare(
-      "DELETE FROM arr_health_observations WHERE observed_at_ms<?",
-    ).run(now - 7 * day);
+    updateHealthAlerts(
+      db,
+      b.sourceId,
+      b.activationId,
+      checked,
+      t,
+      sample.alertEvidence,
+    );
+    pruneHealthAlerts(db, now);
+    // Raw retention is coordinated by the rollup maintenance transaction.
+    // Never delete an observation before its complete-hour contribution.
     db.prepare(
       "DELETE FROM arr_health_incidents WHERE closed_at_ms IS NOT NULL AND closed_at_ms<?",
     ).run(now - 366 * day);
@@ -276,33 +312,32 @@ export function readHealthHistoryUnderLease(
   file: string,
   actor: string,
   source: string,
-  days: 1 | 7,
+  days: HealthHistoryDays,
+  trendPage?: number,
 ): HealthHistory | null {
   if (
     typeof actor !== "string" ||
     typeof source !== "string" ||
     !sourcePattern.test(source) ||
-    (days !== 1 && days !== 7)
+    (days !== 1 && days !== 7 && days !== 30 && days !== 365) ||
+    (trendPage !== undefined &&
+      (!Number.isSafeInteger(trendPage) || trendPage < 1 || trendPage > 13))
   )
     return null;
   return read(file, (db) => {
     const activation = readVisibleActivation(db, actor, source);
     if (!activation) return null;
-    const now = Date.now(),
-      from = now - days * day;
-    const rows = db
-      .prepare(
-        `SELECT state,observed_at_ms,latency_ms FROM arr_health_observations
-      WHERE instance_id=? AND activation_id=? AND observed_at_ms>=? AND observed_at_ms<? ORDER BY observed_at_ms LIMIT 10100`,
-      )
-      .all(source, activation, from - minute, now);
-    const samples = rows.map((r) => ({
-      state: r.state as ObservedHealthState,
-      observedAtMs: Number(r.observed_at_ms),
-      latencyMs: r.latency_ms === null ? null : Number(r.latency_ms),
-    }));
-    const statistics = aggregateObservedHealth(samples, from, now);
+    const now = Date.now();
+    const long = days === 30 || days === 365;
+    const statistics = long
+      ? readLongHealthHistory(db, source, activation, days, now)
+      : aggregateObservedHealth(
+          readHealthSamples(db, source, activation, now - days * day, now),
+          now - days * day,
+          now,
+        );
     if (!statistics) return null;
+    const from = statistics.fromMs;
     const incidentRows = db
       .prepare(
         `SELECT id,suspected_at_ms,opened_at_ms,closed_at_ms,reason,resolution FROM arr_health_incidents
@@ -340,6 +375,45 @@ export function readHealthHistoryUnderLease(
           },
         ];
       });
+    const trend =
+      trendPage === undefined
+        ? undefined
+        : readHealthTrend(db, source, activation, days, from, now, trendPage);
+    if (trendPage !== undefined && !trend) return null;
+    const sums = db
+      .prepare(
+        `SELECT count(*) AS count,
+      coalesce(sum(CASE WHEN closed_at_ms IS NULL THEN 1 ELSE 0 END),0) AS open,
+      coalesce(sum(CASE WHEN resolution='observed-recovery' THEN 1 ELSE 0 END),0) AS recovered,
+      coalesce(sum(CASE WHEN resolution IN ('activation-ended','restored') THEN 1 ELSE 0 END),0) AS interrupted,
+      coalesce(sum(max(0,min(coalesce(closed_at_ms,?),?)-max(suspected_at_ms,?))),0) AS elapsed,
+      max(max(0,min(coalesce(closed_at_ms,?),?)-max(suspected_at_ms,?))) AS longest,
+      max(opened_at_ms) AS lastOpened
+      FROM arr_health_incidents WHERE instance_id=? AND activation_id=? AND opened_at_ms<=? AND (closed_at_ms IS NULL OR closed_at_ms>=?)`,
+      )
+      .get(now, now, from, now, now, from, source, activation, now, from);
+    const incidentCount = Number(sums?.count ?? 0),
+      elapsed = Number(sums?.elapsed ?? 0);
+    const incidentTotals = {
+      count: incidentCount,
+      open: Number(sums?.open ?? 0),
+      observedRecoveries: Number(sums?.recovered ?? 0),
+      interrupted: Number(sums?.interrupted ?? 0),
+      elapsedMs: elapsed,
+      meanElapsedMs: incidentCount === 0 ? null : elapsed / incidentCount,
+      maxElapsedMs:
+        sums?.longest === null || sums?.longest === undefined
+          ? null
+          : Number(sums.longest),
+      lastOpenedAtMs:
+        sums?.lastOpened === null || sums?.lastOpened === undefined
+          ? null
+          : Number(sums.lastOpened),
+      observedUnavailableMs:
+        statistics.duration.unavailable +
+        statistics.duration["auth-rejected"] +
+        statistics.duration.incompatible,
+    };
     const latest = db
       .prepare(
         "SELECT state,observed_at_ms,latency_ms FROM arr_health_observations WHERE instance_id=? AND activation_id=? ORDER BY slot DESC LIMIT 1",
@@ -349,9 +423,18 @@ export function readHealthHistoryUnderLease(
       source,
       observedAtMs: now,
       days,
+      ...(long
+        ? {
+            windowBasis: "utc-calendar-days" as const,
+            quantilePrecisionMs: 100 as const,
+          }
+        : {}),
       statistics,
       incidents,
       incidentsTruncated: incidentRows.length > 100,
+      incidentTotals,
+      alerts: readActiveHealthAlerts(db, source, activation, now),
+      ...(trend ? { trend } : {}),
       latest: latest
         ? {
             state: latest.state as ObservedHealthState,

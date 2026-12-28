@@ -13,18 +13,33 @@ export function startSchedulerLoop(
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined,
     pending: Promise<void> | undefined;
+  let lastStartedAtMs: number | null = null,
+    lastFinishedAtMs: number | null = null,
+    lastDurationMs: number | null = null,
+    nextDueAtMs: number | null = null,
+    lastOutcome: "callback-returned" | "callback-threw" | null = null;
   const schedule = () => {
     if (controller.signal.aborted) return;
+    nextDueAtMs = Date.now() + intervalMs;
     timer = setTimeout(() => {
       timer = undefined;
+      nextDueAtMs = null;
       if (controller.signal.aborted) return;
+      const began = performance.now();
+      lastStartedAtMs = Date.now();
       pending = Promise.resolve()
         .then(() => cycle(controller.signal))
         .then(
-          () => undefined,
-          () => undefined,
+          () => {
+            lastOutcome = "callback-returned";
+          },
+          () => {
+            lastOutcome = "callback-threw";
+          },
         )
         .finally(() => {
+          lastFinishedAtMs = Date.now();
+          lastDurationMs = Math.max(0, Math.round(performance.now() - began));
           pending = undefined;
           schedule();
         });
@@ -34,10 +49,20 @@ export function startSchedulerLoop(
   schedule();
   return {
     available: () => !controller.signal.aborted,
+    snapshot: () => ({
+      installed: !controller.signal.aborted,
+      running: pending !== undefined,
+      lastStartedAtMs,
+      lastFinishedAtMs,
+      lastDurationMs,
+      lastOutcome,
+      nextDueAtMs,
+    }),
     async close() {
       controller.abort();
       if (timer !== undefined) clearTimeout(timer);
       timer = undefined;
+      nextDueAtMs = null;
       await pending;
     },
   };

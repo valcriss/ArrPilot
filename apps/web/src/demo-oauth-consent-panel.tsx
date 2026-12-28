@@ -18,6 +18,7 @@ type Preview = {
   preferencesRead: boolean;
   preferencesWrite: boolean;
   targetedSearch: boolean;
+  supervisionRead: boolean;
 };
 
 export function readDemoOAuthConsentHandle(): string | null {
@@ -35,6 +36,7 @@ function readPreview(input: unknown): Preview {
     !/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,59}$/u.test(input.client) ||
     !("scope" in input) ||
     (input.scope !== "library:read" &&
+      input.scope !== "library:read supervision:read" &&
       input.scope !== "library:read preferences:read" &&
       input.scope !== "library:read preferences:read preferences:write" &&
       input.scope !==
@@ -55,7 +57,10 @@ function readPreview(input: unknown): Preview {
     client: input.client,
     sources: input.sources,
     csrf: input.csrf,
-    preferencesRead: input.scope !== "library:read",
+    preferencesRead:
+      input.scope !== "library:read" &&
+      input.scope !== "library:read supervision:read",
+    supervisionRead: input.scope === "library:read supervision:read",
     preferencesWrite:
       input.scope === "library:read preferences:read preferences:write",
     targetedSearch:
@@ -81,6 +86,7 @@ export function DemoOAuthConsentPanel({
   const [preferencesRead, setPreferencesRead] = useState(false);
   const [preferencesWrite, setPreferencesWrite] = useState(false);
   const [targetedSearch, setTargetedSearch] = useState(false);
+  const [supervisionRead, setSupervisionRead] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [state, setState] = useState<
     "loading" | "ready" | "approved" | "denied" | "error"
@@ -95,7 +101,10 @@ export function DemoOAuthConsentPanel({
         if (!reply.ok) throw new Error("Consent unavailable");
         const data = readPreview(await reply.json());
         if (!controller.signal.aborted) {
-          if (data.preferencesRead && !privateCatalogue)
+          if (
+            (data.preferencesRead || data.supervisionRead) &&
+            !privateCatalogue
+          )
             throw new Error("Invalid private preference scope");
           if (
             privateCatalogue &&
@@ -107,6 +116,7 @@ export function DemoOAuthConsentPanel({
           setPreferencesRead(false);
           setPreferencesWrite(false);
           setTargetedSearch(false);
+          setSupervisionRead(false);
           setPreview(data);
           setState("ready");
         }
@@ -132,7 +142,8 @@ export function DemoOAuthConsentPanel({
         (selected.length === 0 ||
           (preview.preferencesRead && !preferencesRead) ||
           (preview.preferencesWrite && !preferencesWrite) ||
-          (preview.targetedSearch && !targetedSearch)))
+          (preview.targetedSearch && !targetedSearch) ||
+          (preview.supervisionRead && !supervisionRead)))
     )
       return;
     const controller = new AbortController();
@@ -155,6 +166,9 @@ export function DemoOAuthConsentPanel({
               ...(preview.renewalAvailable && renew ? { renew: true } : {}),
               ...(preview.preferencesRead && preferencesRead
                 ? { preferencesRead: true }
+                : {}),
+              ...(preview.supervisionRead && supervisionRead
+                ? { supervisionRead: true }
                 : {}),
               ...(preview.targetedSearch && targetedSearch
                 ? { targetedSearch: true }
@@ -195,11 +209,13 @@ export function DemoOAuthConsentPanel({
           <p>
             {t(
               privateCatalogue
-                ? preview?.targetedSearch
-                  ? "privateConsentTargetedSearchNote"
-                  : preview?.preferencesWrite
-                    ? "privateConsentWriteNote"
-                    : "privateConsentNote"
+                ? preview?.supervisionRead
+                  ? "privateSupervisionNote"
+                  : preview?.targetedSearch
+                    ? "privateConsentTargetedSearchNote"
+                    : preview?.preferencesWrite
+                      ? "privateConsentWriteNote"
+                      : "privateConsentNote"
                 : "demoConsentNote",
             )}
           </p>
@@ -290,6 +306,18 @@ export function DemoOAuthConsentPanel({
               </label>
             </p>
           )}
+          {preview.supervisionRead && (
+            <p>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={supervisionRead}
+                  onChange={(event) => setSupervisionRead(event.target.checked)}
+                />{" "}
+                {t("privateSupervisionConsent")}
+              </label>
+            </p>
+          )}
           {preview.renewalAvailable && (
             <p>
               <label>
@@ -309,7 +337,8 @@ export function DemoOAuthConsentPanel({
                 !selected.length ||
                 (preview.preferencesRead && !preferencesRead) ||
                 (preview.preferencesWrite && !preferencesWrite) ||
-                (preview.targetedSearch && !targetedSearch)
+                (preview.targetedSearch && !targetedSearch) ||
+                (preview.supervisionRead && !supervisionRead)
               }
               onClick={() => decide("approve")}
             >
