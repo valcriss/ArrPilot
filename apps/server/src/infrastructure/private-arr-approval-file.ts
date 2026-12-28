@@ -12,6 +12,12 @@ const entry = z.strictObject({
   baseUrl: z.string().startsWith("https://").max(2048),
   address: z.string().min(1).max(64),
   keySha256: z.string().regex(/^[0-9a-f]{64}$/u),
+  webhook: z
+    .strictObject({
+      activationId: z.uuidv4(),
+      secretSha256: z.string().regex(/^[0-9a-f]{64}$/u),
+    })
+    .optional(),
 });
 const document = z.strictObject({
   version: z.literal(1),
@@ -39,6 +45,18 @@ export function parsePrivateArrApproval(input: unknown) {
     result.data.sources.map((row) => [row.draftId, Object.freeze(row)]),
   );
   if (sources.size !== result.data.sources.length) throw invalid();
+  const apiDigests = new Set(result.data.sources.map((row) => row.keySha256));
+  const webhookDigests = new Set<string>();
+  for (const { webhook } of result.data.sources) {
+    if (!webhook) continue;
+    if (
+      apiDigests.has(webhook.secretSha256) ||
+      webhookDigests.has(webhook.secretSha256)
+    )
+      throw invalid();
+    webhookDigests.add(webhook.secretSha256);
+    Object.freeze(webhook);
+  }
   const admit = createArrPrivateTargetPolicy(
     result.data.sources.map(({ draftId, baseUrl, address }) => ({
       instanceId: draftId,

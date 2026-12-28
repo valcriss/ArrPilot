@@ -218,6 +218,8 @@ import { calendarNotificationCodes } from "@arrpilot/database";
 import type { PrivateNotificationDelivery } from "../infrastructure/private-notification-delivery-file.js";
 import { createPrivateMcpStatistics } from "./private-mcp-statistics.js";
 import { createPrivateSystemHealth } from "./private-system-health.js";
+import { createPrivateDownloadObservations } from "./private-download-observations.js";
+import type { PublicWebhookSummary } from "./arr-webhook-hints.js";
 import { createPrivateHealthHistory } from "./private-health-history.js";
 import {
   privateWantedInput,
@@ -386,6 +388,11 @@ export const activeArrInput = z.discriminatedUnion("action", [
     })
     .refine((v) => v.mode !== "inherit" || v.channel === "internal"),
 
+  z.strictObject({
+    action: z.literal("download-observations"),
+    draftId,
+    days: z.union([z.literal(1), z.literal(7)]).default(1),
+  }),
   z.strictObject({
     action: z.literal("health-history"),
     draftId,
@@ -691,6 +698,13 @@ export function createActiveArrConnections(
     monitoringQualityCutoffAvailable?: () => boolean;
     systemHealthRuntime?: Parameters<typeof createPrivateSystemHealth>[1];
     notificationDeliveryConfig?: () => Promise<PrivateNotificationDelivery>;
+    readWebhookSummary?: (
+      actor: string,
+      source: string,
+    ) => Promise<
+      | ({ state: "waiting" } | ({ state: "observed" } & PublicWebhookSummary))
+      | null
+    >;
     commandConnect?: NonNullable<
       Parameters<typeof createTargetedSearchExecution>[0]["commandConnect"]
     >;
@@ -736,6 +750,7 @@ export function createActiveArrConnections(
   const systemHealth = options.systemHealthRuntime
     ? createPrivateSystemHealth(store, options.systemHealthRuntime)
     : undefined;
+  const downloadObservations = createPrivateDownloadObservations(store);
   const targetedAccess = createActiveTargetedAccess(options);
   const movieAdditionAccess = createActiveMovieAdditionAccess(options);
   const movieAddition = createActiveMovieAdditionExecution(options);
@@ -1325,6 +1340,16 @@ export function createActiveArrConnections(
       } finally {
         digest.fill(0);
       }
+    }
+    if (input.action === "download-observations") {
+      const value = await downloadObservations(
+        actor,
+        { source: input.draftId, days: input.days },
+        permission,
+      );
+      return value
+        ? { state: "download-observations" as const, result: value }
+        : { state: "denied" as const };
     }
     if (input.action === "health-history") {
       const value = await healthHistory(
@@ -2274,13 +2299,26 @@ export function createActiveArrConnections(
       const items = await store.listActiveArrSources(actor);
       if (!(await permission.stillSignedIn()) || permission.signal.aborted)
         return { state: "denied" } as const;
-      return items === null
-        ? ({ state: "unavailable" } as const)
-        : ({
-            state: "listed",
-            items: items.slice(0, 100),
-            truncated: items.length > 100,
-          } as const);
+      if (items === null) return { state: "unavailable" } as const;
+      const rows = items.slice(0, 100);
+      const visible = options.readWebhookSummary
+        ? await Promise.all(
+            rows.map(async (item) => {
+              const summary = await options.readWebhookSummary!(
+                actor,
+                item.id,
+              ).catch(() => null);
+              return summary ? { ...item, webhook: summary } : item;
+            }),
+          )
+        : rows;
+      if (!(await permission.stillSignedIn()) || permission.signal.aborted)
+        return { state: "denied" } as const;
+      return {
+        state: "listed",
+        items: visible,
+        truncated: items.length > 100,
+      } as const;
     }
     const id = input.draftId;
     if (input.action === "read") return activeReader(actor, id, permission);

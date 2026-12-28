@@ -6,6 +6,7 @@ import {
   createLocalMcpSupervisionAccess,
 } from "../application/local-mcp-supervision.js";
 import { createPrivateSystemHealth } from "../application/private-system-health.js";
+import { createPrivateDownloadObservations } from "../application/private-download-observations.js";
 import { createPrivateHealthHistory } from "../application/private-health-history.js";
 import { createPrivateSchedulerInventory } from "../application/private-scheduler-inventory.js";
 import { createPrivateCommandObservation } from "../application/private-command-observation.js";
@@ -148,6 +149,9 @@ export async function startLocalPrivateMcpTrial(
             ? { connect: releaseGrabQualification.writeConnect }
             : {}),
         }
+      : undefined,
+    activeSources
+      ? createPrivateDownloadObservations(inspection.store)
       : undefined,
   );
   try {
@@ -372,6 +376,8 @@ export async function startLocalPrivateMcpTrial(
             readCommandJournal: catalogue.readPage.readCommandJournal,
             readSchedulerInventory: catalogue.readPage.readSchedulerInventory,
             readHealthHistory: catalogue.readPage.readHealthHistory,
+            readDownloadObservations:
+              catalogue.readPage.readDownloadObservations,
             readCommandStatus: catalogue.readPage.readCommandStatus,
             reconcileCommandReceipt: catalogue.readPage.reconcileCommandReceipt,
             executeTargetedSearch: catalogue.readPage.executeTargetedSearch,

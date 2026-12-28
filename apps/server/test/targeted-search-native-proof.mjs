@@ -1,5 +1,14 @@
 import { createActiveArrCalendarCollector } from "../dist/application/active-arr-calendar-collector.js";
 import { privateNativeCalendarObservationPath } from "../dist/application/private-native-calendar-observation.js";
+import { createActiveArrDownloadCollector } from "../dist/application/active-arr-download-collector.js";
+import { createPrivateDownloadObservations } from "../dist/application/private-download-observations.js";
+import { createArrWebhookHints } from "../dist/application/arr-webhook-hints.js";
+import { createActiveArrWebhookReconciler } from "../dist/application/active-arr-webhook-reconcile.js";
+import { createArrWebhookBus } from "../dist/application/arr-webhook-bus.js";
+import {
+  createLocalArrWebhookRoute,
+  arrWebhookPrefix,
+} from "../dist/http/local-arr-webhook-route.js";
 import { createActiveArrHealthCollector } from "../dist/application/active-arr-health-collector.js";
 import { createPrivateHealthHistory } from "../dist/application/private-health-history.js";
 import assert from "node:assert/strict";
@@ -8,8 +17,8 @@ import { Buffer } from "node:buffer";
 import { once } from "node:events";
 import { URL } from "node:url";
 import { createServer } from "node:https";
-import { request } from "node:http";
-import { createHash } from "node:crypto";
+import { request, createServer as createHttpServer } from "node:http";
+import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { readFile } from "node:fs/promises";
 import { createLocalVerifiedTargetedSearchChannel } from "../dist/network/local-verified-arr-command-channel.js";
@@ -669,6 +678,167 @@ export async function assertTargetedSearchNativeContract(
               for (const path of calendarPaths)
                 if (path) allowedReads.delete(path);
             }
+            // An authenticated synthetic webhook is only a refresh hint.
+            // Reconcile current real native API through the same leased SQLite
+            // activation and pinned TLS, without a new Arr command.
+            const webhookBinding = await lease.readHealthCollectorBinding(
+              draft.id,
+            );
+            assert.ok(webhookBinding);
+            const webhookSecret = randomBytes(32).toString("hex");
+            const webhookPin = {
+              activationId: webhookBinding.activationId,
+              secretSha256: createHash("sha256")
+                .update(webhookSecret)
+                .digest("hex"),
+            };
+            const webhookApproval = parsePrivateArrApproval({
+              version: 1,
+              sources: [{ ...approval.find(draft.id), webhook: webhookPin }],
+            });
+            const webhookBus = createArrWebhookBus();
+            const webhookHints = createArrWebhookHints({
+              find: (id) => webhookApproval.find(id)?.webhook ?? null,
+              readBinding: lease.readHealthCollectorBinding,
+              reconcile: createActiveArrWebhookReconciler({
+                approval: webhookApproval,
+                store: lease,
+                openEnvelope: envelope.open,
+                connect: createLocalVerifiedArrChannel(ca),
+                healthCollector,
+              }),
+              publish: webhookBus.publish,
+            });
+            const mediaId =
+              kind === "sonarr" ? targets[0].seriesId : targets[0].movieId;
+            const scope =
+              kind === "sonarr"
+                ? "seriesIds=" + mediaId
+                : "movieIds=" + mediaId;
+            allowedReads.add("/api/v3/queue?page=1&pageSize=25&" + scope);
+            allowedReads.add(
+              "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&" +
+                (kind === "sonarr"
+                  ? "includeSeries=true&includeEpisode=true"
+                  : "includeMovie=true") +
+                "&" +
+                scope,
+            );
+            let webhookRoute;
+            const webhookServer = createHttpServer(
+              (q, s) => void webhookRoute(q, s),
+            );
+            webhookServer.listen(0, "127.0.0.1");
+            await once(webhookServer, "listening");
+            try {
+              const endpoint = webhookServer.address();
+              assert.ok(endpoint && typeof endpoint !== "string");
+              webhookRoute = createLocalArrWebhookRoute(
+                endpoint.port,
+                webhookHints,
+              );
+              const payload = {
+                eventType: "Download",
+                [kind === "sonarr" ? "series" : "movie"]: {
+                  id: mediaId,
+                  path: "/SYNTHETIC-PRIVATE",
+                },
+                downloadId: "PRIVATE-TRANSFER",
+              };
+              const body = JSON.stringify(payload);
+              const trigger = () =>
+                globalThis.fetch(
+                  "http://127.0.0.1:" +
+                    endpoint.port +
+                    arrWebhookPrefix +
+                    draft.id,
+                  {
+                    method: "POST",
+                    headers: {
+                      "Content-Type": "application/json",
+                      "X-ArrPilot-Webhook-Secret": webhookSecret,
+                    },
+                    body,
+                    signal: globalThis.AbortSignal.timeout(6000),
+                  },
+                );
+              const writesBefore = seen.length;
+              assert.equal((await trigger()).status, 202);
+              assert.equal((await trigger()).status, 204);
+              for (
+                let i = 0;
+                i < 80 &&
+                !webhookBus.read(draft.id, webhookBinding.activationId);
+                i++
+              )
+                await delay(200);
+              const observedWebhook = webhookBus.read(
+                draft.id,
+                webhookBinding.activationId,
+              );
+              assert.ok(observedWebhook);
+              assert.equal(observedWebhook.api, "reachable");
+              assert.equal(observedWebhook.category, "transfer");
+              assert.equal(observedWebhook.queue, "complete-first-page");
+              assert.equal(observedWebhook.history, "complete-first-page");
+              assert.equal(observedWebhook.causal, "not-established");
+              assert.doesNotMatch(
+                JSON.stringify(observedWebhook),
+                /SYNTHETIC-PRIVATE|PRIVATE-TRANSFER/u,
+              );
+              assert.equal(seen.length, writesBefore);
+              process.stdout.write(
+                "Pinned " +
+                  kind +
+                  " authenticated webhook hint reconciled exact native source through SQLite/TLS, duplicate coalesced, no native write or receipt correlation.\n",
+              );
+            } finally {
+              webhookServer.close();
+              webhookServer.closeAllConnections();
+              await webhookHints.close();
+              webhookBus.clear();
+            }
+
+            // Independent periodic collection, using the existing pinned TLS
+            // and SQLite lease. No webhook, no native write and no raw data.
+            allowedReads.add(
+              "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&" +
+                (kind === "sonarr"
+                  ? "includeSeries=true&includeEpisode=true"
+                  : "includeMovie=true"),
+            );
+            const collectDownloads = createActiveArrDownloadCollector({
+              approval,
+              store: lease,
+              openEnvelope: envelope.open,
+              connect: createLocalVerifiedArrChannel(ca),
+            });
+            const commandsBefore = seen.length;
+            await collectDownloads(globalThis.AbortSignal.timeout(20000));
+            const webDownloads = await call({
+              action: "download-observations",
+              draftId: draft.id,
+              days: 1,
+            });
+            assert.equal(webDownloads.state, "download-observations");
+            assert.equal(webDownloads.result.latest.state, "observed");
+            assert.ok(webDownloads.result.latest.queue);
+            assert.deepEqual(webDownloads.result.latest.queue.stagnation, {
+              thresholdMinutes: 120,
+              eligible: 0,
+              possible: 0,
+            });
+            assert.ok(webDownloads.result.latest.history);
+            assert.equal(
+              webDownloads.result.basis,
+              "sampled-page-counts-not-transfer-totals",
+            );
+            assert.equal(seen.length, commandsBefore);
+            process.stdout.write(
+              "Pinned " +
+                kind +
+                " independent download observations persisted via SQLite/TLS, no webhook or write.\n",
+            );
             const webHealth = await call({
               action: "health-history",
               draftId: draft.id,
@@ -736,6 +906,23 @@ export async function assertTargetedSearchNativeContract(
               undefined,
               createPrivateSchedulerInventory(lease),
               createPrivateHealthHistory(lease),
+              // Additional optional write-capability arguments are deliberately omitted.
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              createPrivateDownloadObservations(lease),
             );
             try {
               assert.equal(
@@ -748,6 +935,17 @@ export async function assertTargetedSearchNativeContract(
                   stillSignedIn: async () => true,
                 }),
                 true,
+              );
+              const mcpDownloads =
+                await inventoryCatalogue.readPage.readDownloadObservations(
+                  inventoryAuth,
+                  { source: draft.id, days: 1 },
+                  globalThis.AbortSignal.timeout(6000),
+                );
+              assert.deepEqual(mcpDownloads.latest, webDownloads.result.latest);
+              assert.equal(
+                mcpDownloads.basis,
+                "sampled-page-counts-not-transfer-totals",
               );
               const readInventory = () =>
                 inventoryCatalogue.readPage.readSchedulerInventory(
@@ -814,6 +1012,15 @@ export async function assertTargetedSearchNativeContract(
               inventoryCatalogue.consent.close();
               assert.equal(await readInventory(), null);
               assert.equal(
+                await inventoryCatalogue.readPage.readDownloadObservations(
+                  inventoryAuth,
+                  { source: draft.id, days: 1 },
+                  globalThis.AbortSignal.timeout(6000),
+                ),
+                null,
+              );
+
+              assert.equal(
                 await inventoryCatalogue.readPage.readHealthHistory(
                   inventoryAuth,
                   { source: draft.id, days: 1 },
@@ -825,6 +1032,21 @@ export async function assertTargetedSearchNativeContract(
             } finally {
               inventoryCatalogue.consent.close();
             }
+            // Stop/reopen the actual lease and prove the same current activation's
+            // aggregate remains queryable without a native request.
+            await lease.release();
+            lease = await acquireStartupDatabase(fixture.file);
+            assert.equal(lease.status, "verified");
+            const reopenedDownloads = await lease.readDownloadObservations(
+              fixture.adminId,
+              draft.id,
+              1,
+            );
+            assert.deepEqual(
+              reopenedDownloads.latest,
+              webDownloads.result.latest,
+            );
+            assert.equal(seen.length, commandsBefore);
             process.stdout.write(
               "Verified " +
                 kind +

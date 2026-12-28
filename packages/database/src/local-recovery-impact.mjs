@@ -396,6 +396,14 @@ export function resetRestoredAccess(file, now = Date.now) {
     quarantineHealth(db, now);
     quarantineNotificationDelivery(db, now);
     quarantineCalendarNotifications(db, now);
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_download_stagnation' AND type='table'",
+        )
+        .get()
+    )
+      db.exec("DELETE FROM arr_download_stagnation");
     // Restored credentials are retained, but become inactive drafts. A fresh
     // operator approval and a successful connection test are mandatory.
     if (

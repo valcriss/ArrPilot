@@ -138,6 +138,8 @@ model ArrInstance {
   healthAlerts ArrHealthAlert[]
   healthRollups ArrHealthRollup[]
   healthObservations ArrHealthObservation[]
+  downloadObservations ArrDownloadObservation[]
+  downloadStagnation ArrDownloadStagnation?
   healthTrackers ArrHealthTracker[]
   healthIncidents ArrHealthIncident[]
   serviceVersions ArrServiceVersionObservation[]
@@ -1240,4 +1242,28 @@ model ArrMonitoringAutomationRevision {
   oldRule ArrMonitoringAutomationRule @relation("MonitoringRevisionOld",fields:[oldRuleId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   newRule ArrMonitoringAutomationRule @relation("MonitoringRevisionNew",fields:[newRuleId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   @@map("arr_monitoring_automation_revisions")
+}
+
+model ArrDownloadObservation {
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  slot BigInt
+  observedAtMs BigInt @map("observed_at_ms")
+  state String
+  queueJson String? @map("queue_json")
+  historyJson String? @map("history_json")
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([instanceId,activationId,slot])
+  @@index([observedAtMs],map:"arr_download_observations_retention_idx")
+  @@map("arr_download_observations")
+}
+
+model ArrDownloadStagnation {
+  instanceId String @id @map("instance_id")
+  activationId String @map("activation_id")
+  observedAtMs BigInt @map("observed_at_ms")
+  thresholdMinutes Int @map("threshold_minutes")
+  rowsJson String @map("rows_json")
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@map("arr_download_stagnation")
 }

@@ -7,6 +7,17 @@ import { createNotificationDeliveryWorker } from "../application/notification-de
 import { createLocalNotificationTransport } from "../network/local-notification-transport.js";
 import { readLocalMetricsTokenFile } from "../infrastructure/local-metrics-token.js";
 import { createLocalMetricsReader } from "../application/local-metrics.js";
+import { createActiveArrDownloadCollector } from "../application/active-arr-download-collector.js";
+import {
+  createArrWebhookHints,
+  supportsArrWebhookBinding,
+} from "../application/arr-webhook-hints.js";
+import { createArrWebhookBus } from "../application/arr-webhook-bus.js";
+import { createActiveArrWebhookReconciler } from "../application/active-arr-webhook-reconcile.js";
+import {
+  createLocalArrWebhookRoute,
+  arrWebhookPrefix,
+} from "../http/local-arr-webhook-route.js";
 import { createActiveArrHealthCollector } from "../application/active-arr-health-collector.js";
 import {
   activeArrBindingStore,
@@ -122,6 +133,26 @@ export async function runLocalPreviewServe(
       io.stderr(
         "Calendar monitoring requires explicitly active local sources and a pinned source approval file.\n",
       );
+      return 2;
+    }
+    const webhooksEnabled = env.ARRPILOT_ARR_WEBHOOKS === "1";
+    if (webhooksEnabled && (!activeSources || !approval || !healthEnabled)) {
+      io.stderr(
+        "Incoming Arr webhooks require active pinned local sources and independent health polling.\n",
+      );
+      return 2;
+    }
+    const downloadMonitorEnabled = env.ARRPILOT_DOWNLOAD_MONITOR === "1";
+    const stagnation = env.ARRPILOT_DOWNLOAD_STAGNATION_MINUTES ?? "120";
+    if (
+      downloadMonitorEnabled &&
+      (!/^[1-9][0-9]{0,3}$/u.test(stagnation) || Number(stagnation) > 1440)
+    ) {
+      io.stderr("Download stagnation threshold must be 1–1440 minutes.\n");
+      return 2;
+    }
+    if (downloadMonitorEnabled && (!activeSources || !approval)) {
+      io.stderr("Download monitoring requires active pinned local sources.\n");
       return 2;
     }
     const schedulerEnabled = env.ARRPILOT_SCHEDULED_SEARCH === "1";
@@ -273,12 +304,19 @@ export async function runLocalPreviewServe(
         };
       const readBackup = () => backupState;
 
+      let downloadMonitor: ReturnType<typeof startSchedulerLoop> | undefined;
+      let webhookHints: ReturnType<typeof createArrWebhookHints> | undefined;
+      let webhookRoute:
+        ReturnType<typeof createLocalArrWebhookRoute> | undefined;
+      const webhookBus = createArrWebhookBus();
       // A browser session from an earlier preview or another service does
       // not open this instance. This set contains digests, not session tokens.
       const issued = new Set<string>();
       let routes: ReturnType<typeof createLocalWebLoginRoutes> | undefined;
       const server = createServer((request, response) => {
-        if (routes) void routes(request, response);
+        if (webhookRoute && request.url?.startsWith(arrWebhookPrefix))
+          void webhookRoute(request, response);
+        else if (routes) void routes(request, response);
         else response.writeHead(503).end();
       });
       const stop = () => {
@@ -354,16 +392,32 @@ export async function runLocalPreviewServe(
           );
 
           if (healthEnabled && approval) {
-            const collect = createActiveArrHealthCollector({
+            const collectorOptions = {
               checkUpdates,
               store: lease,
               approval,
               openEnvelope: vault.open,
-            });
+            };
+            const collector = createActiveArrHealthCollector(collectorOptions);
             healthMonitor = startSchedulerLoop(async (signal) => {
               await lease.maintainHealthRollups();
-              if (!signal.aborted) await collect(signal);
+              if (!signal.aborted) await collector(signal);
             }, 60000);
+            if (webhooksEnabled) {
+              webhookHints = createArrWebhookHints({
+                find: (source) => approval.find(source)?.webhook ?? null,
+                readBinding: lease.readHealthCollectorBinding,
+                reconcile: createActiveArrWebhookReconciler({
+                  ...collectorOptions,
+                  healthCollector: collector,
+                }),
+                publish: webhookBus.publish,
+              });
+              webhookRoute = createLocalArrWebhookRoute(
+                address.port,
+                webhookHints,
+              );
+            }
           }
           if (calendarEnabled && approval) {
             const collect = createActiveArrCalendarCollector({
@@ -450,6 +504,16 @@ export async function runLocalPreviewServe(
               await worker.cycle(signal);
             }, 60000);
           }
+          if (downloadMonitorEnabled && approval)
+            downloadMonitor = startSchedulerLoop(
+              createActiveArrDownloadCollector({
+                store: lease,
+                approval,
+                openEnvelope: vault.open,
+                stagnationMinutes: Number(stagnation),
+              }),
+              60000,
+            );
           if (schedulerEnabled && approval) {
             const options = {
               store: lease,
@@ -588,6 +652,96 @@ export async function runLocalPreviewServe(
                                   mcpAvailable: () => runtime !== undefined,
                                   backup: readBackup,
                                 },
+                                ...(webhookHints
+                                  ? {
+                                      readWebhookSummary: async (
+                                        actor: string,
+                                        source: string,
+                                      ) => {
+                                        const pin = approval.find(source);
+                                        if (!pin?.webhook) return null;
+                                        const first =
+                                          await lease.readHealthCollectorBinding(
+                                            source,
+                                          );
+                                        if (
+                                          first?.activationId !==
+                                            pin.webhook.activationId ||
+                                          !supportsArrWebhookBinding(first)
+                                        )
+                                          return null;
+                                        const digest = Buffer.from(
+                                          pin.keySha256,
+                                          "hex",
+                                        );
+                                        try {
+                                          const bound =
+                                            await lease.readActiveArrBinding(
+                                              actor,
+                                              source,
+                                              pin.baseUrl,
+                                              pin.address,
+                                              digest,
+                                              vault.open,
+                                            );
+                                          if (!bound) return null;
+                                          const current =
+                                            await lease.readHealthCollectorBinding(
+                                              source,
+                                            );
+                                          if (
+                                            current?.activationId !==
+                                              first.activationId ||
+                                            current.version !== first.version ||
+                                            current.kind !== first.kind
+                                          )
+                                            return null;
+                                          const latest = webhookBus.read(
+                                            source,
+                                            first.activationId,
+                                          );
+                                          const still =
+                                            await lease.readActiveArrBinding(
+                                              actor,
+                                              source,
+                                              pin.baseUrl,
+                                              pin.address,
+                                              digest,
+                                              vault.open,
+                                            );
+                                          if (
+                                            still?.revision !== bound.revision
+                                          )
+                                            return null;
+                                          if (!latest)
+                                            return {
+                                              state: "waiting" as const,
+                                            };
+                                          const {
+                                            category,
+                                            observedAt,
+                                            api,
+                                            queue,
+                                            history,
+                                            targetFile,
+                                            causal,
+                                          } = latest;
+                                          return {
+                                            state: "observed" as const,
+                                            category,
+                                            observedAt,
+                                            api,
+                                            queue,
+                                            history,
+                                            targetFile,
+                                            causal,
+                                          };
+                                        } finally {
+                                          digest.fill(0);
+                                        }
+                                      },
+                                    }
+                                  : {}),
                               }),
                             }
                           : {}),
@@ -648,7 +802,10 @@ export async function runLocalPreviewServe(
             backupLoop?.close(),
             notificationDeliveryLoop?.close(),
             notificationRetentionLoop?.close(),
+            downloadMonitor?.close(),
+            webhookHints?.close(),
           ]);
+          webhookBus.clear();
         }
       } finally {
         issued.clear();

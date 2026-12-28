@@ -32,6 +32,7 @@ function fixture(
   monitorConnect?: Options["monitorConnect"],
   movieMonitorConnect?: Options["movieMonitorConnect"],
   releaseGrabFingerprints?: Options["releaseGrabFingerprints"],
+  readWebhookSummary?: Options["readWebhookSummary"],
 ) {
   const store = {
     readPrivateArrDraftBinding: vi.fn(async () => ({
@@ -159,6 +160,7 @@ function fixture(
     ...(monitorConnect ? { monitorConnect } : {}),
     ...(movieMonitorConnect ? { movieMonitorConnect } : {}),
     ...(releaseGrabFingerprints ? { releaseGrabFingerprints } : {}),
+    ...(readWebhookSummary ? { readWebhookSummary } : {}),
   };
   const activation = createActiveArrConnections(options),
     token = createWebSessionToken();
@@ -4001,4 +4003,42 @@ test("release journal follows one reverified native transfer and independent tar
   };
   expect(await f.run(query)).toEqual({ state: "denied" });
   expect(f.paths).not.toContain(relatedPath);
+});
+
+test("only currently visible active source gets a read-only webhook summary", async () => {
+  const summary = vi.fn<NonNullable<Options["readWebhookSummary"]>>(
+    async () => ({ state: "waiting" }),
+  );
+  const f = fixture(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    summary,
+  );
+  f.store.listActiveArrSources.mockResolvedValue([
+    {
+      id: draftId,
+      kind: "sonarr",
+      name: "Fixture",
+      version: "4.0.20.3014",
+      state: "active-read-only",
+    },
+  ]);
+  expect(await f.run({ action: "list" })).toMatchObject({
+    state: "listed",
+    items: [{ id: draftId, webhook: { state: "waiting" } }],
+  });
+  expect(summary).toHaveBeenCalledWith("admin", draftId);
+  expect(summary).not.toHaveBeenCalledWith("admin", otherId);
+  summary.mockResolvedValue(null);
+  expect(await f.run({ action: "list" })).toMatchObject({
+    state: "listed",
+    items: [{ id: draftId }],
+  });
+  expect(JSON.stringify(await f.run({ action: "list" }))).not.toContain(
+    "webhook",
+  );
 });

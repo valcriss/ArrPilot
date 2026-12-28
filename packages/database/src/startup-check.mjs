@@ -1392,6 +1392,32 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      recordDownloadObservation: (binding, sample, tracking) =>
+        scope
+          .run(async () => {
+            const { recordDownloadObservationUnderLease } =
+              await import("./arr-download-observation.js");
+            return recordDownloadObservationUnderLease(
+              lease.database,
+              binding,
+              sample,
+              tracking,
+            );
+          })
+          .catch(() => "denied"),
+      readDownloadObservations: (actor, source, days) =>
+        scope
+          .run(async () => {
+            const { readDownloadObservationsUnderLease } =
+              await import("./arr-download-observation.js");
+            return readDownloadObservationsUnderLease(
+              lease.database,
+              actor,
+              source,
+              days,
+            );
+          })
+          .catch(() => null),
       readSchedulerInventory: (actor, source) =>
         scope
           .run(async () => {

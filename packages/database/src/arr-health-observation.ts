@@ -96,7 +96,7 @@ function sourceBinding(
     version: row.version,
   };
 }
-function activeMaintenance(db: DatabaseSync, id: string, at: number) {
+export function activeMaintenance(db: DatabaseSync, id: string, at: number) {
   return !!db
     .prepare(
       `SELECT 1 FROM arr_scheduler_maintenance_windows
@@ -336,7 +336,7 @@ export function readServiceUpdateDueUnderLease(
       !!currentHealthCollectorBinding(db, b) && serviceUpdateDue(db, b, now),
   );
 }
-function readVisibleActivation(
+export function readVisibleActivation(
   db: DatabaseSync,
   actor: string,
   source: string,

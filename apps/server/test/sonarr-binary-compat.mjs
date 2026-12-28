@@ -12,6 +12,17 @@ import { Buffer } from "node:buffer";
 import { readExactSonarrRegistration } from "../dist/application/private-sonarr-series-preparation.js";
 import { projectPrivateSonarrLookup } from "../dist/application/private-sonarr-title-lookup.js";
 import { readExactRadarrRegistration } from "../dist/application/private-radarr-movie-preparation.js";
+import {
+  projectDownloadQueue,
+  projectDownloadHistory,
+} from "../dist/application/active-arr-download-collector.js";
+import { projectPrivateQueue } from "../dist/application/private-arr-queue.js";
+import { createServer as createHttpServer } from "node:http";
+import { createArrWebhookHints } from "../dist/application/arr-webhook-hints.js";
+import {
+  createLocalArrWebhookRoute,
+  arrWebhookPrefix,
+} from "../dist/http/local-arr-webhook-route.js";
 import { projectPrivateQualityProfiles } from "../dist/application/private-arr-quality-profile.js";
 import { projectPrivateWanted } from "../dist/application/private-arr-wanted.js";
 import {
@@ -25,7 +36,7 @@ import {
 } from "../dist/infrastructure/local-arr-read-fixture.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, createHash } from "node:crypto";
 import { once } from "node:events";
 import {
   lstat,
@@ -884,6 +895,105 @@ async function withVendor(kind, binary, version, run) {
     }
   }
 }
+/** Real pinned sender, one test message only, no provider creation.
+ * Local isolated native config and receiver; no download client or user data. */
+async function checkPinnedWebhookAuth(kind, binary, version) {
+  await withVendor(kind, binary, version, async ({ port, key }) => {
+    const sourceId = "arr-11111111-2222-4333-8444-555555555555",
+      activationId = "11111111-2222-4333-8444-555555555555";
+    const secret = randomBytes(32).toString("hex"),
+      secretSha256 = createHash("sha256").update(secret).digest("hex");
+    let received = 0,
+      reconciled = 0,
+      route;
+    const hints = createArrWebhookHints({
+      find: (id) => (id === sourceId ? { activationId, secretSha256 } : null),
+      readBinding: async () => ({ sourceId, activationId, kind, version }),
+      reconcile: async () => {
+        reconciled++;
+        return null;
+      },
+      publish: () => {
+        throw Error("unexpected publication");
+      },
+    });
+    const receiver = createHttpServer((q, s) => {
+      received++;
+      void route(q, s);
+    });
+    receiver.listen(0, "127.0.0.1");
+    await once(receiver, "listening");
+    const addr = receiver.address();
+    assert.ok(addr && typeof addr !== "string");
+    route = createLocalArrWebhookRoute(addr.port, hints);
+    const origin = "http://127.0.0.1:" + port + "/compat/api/v3/notification";
+    const call = (suffix, body) =>
+      globalThis.fetch(origin + suffix, {
+        method: body ? "POST" : "GET",
+        headers: { "X-Api-Key": key, "Content-Type": "application/json" },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+        redirect: "error",
+        signal: globalThis.AbortSignal.timeout(10000),
+      });
+    try {
+      const before = await call("");
+      assert.equal(before.status, 200);
+      const beforeRows = await before.json();
+      const schema = await call("/schema");
+      assert.equal(schema.status, 200);
+      const provider = (await schema.json()).find(
+        (v) => v.implementation === "Webhook",
+      );
+      assert.ok(provider);
+      const config = (token) => ({
+        ...provider,
+        name: "ArrPilot isolated fixture",
+        fields: provider.fields.map((f) =>
+          f.name === "url"
+            ? {
+                ...f,
+                value:
+                  "http://127.0.0.1:" + addr.port + arrWebhookPrefix + sourceId,
+              }
+            : f.name === "headers"
+              ? {
+                  ...f,
+                  value: [{ key: "X-ArrPilot-Webhook-Secret", value: token }],
+                }
+              : f,
+        ),
+      });
+      assert.ok(provider.fields.some((f) => f.name === "headers"));
+      const wrong = await call(
+        "/test",
+        config(randomBytes(32).toString("hex")),
+      );
+      assert.equal(wrong.status, 400);
+      await wrong.body?.cancel();
+      const valid = await call("/test", config(secret));
+      assert.ok(
+        valid.ok,
+        "Native webhook test with custom header must succeed, HTTP " +
+          valid.status,
+      );
+      await valid.body?.cancel();
+      assert.equal(received, 2);
+      assert.equal(reconciled, 0);
+      const after = await call("");
+      assert.equal(after.status, 200);
+      assert.deepEqual(await after.json(), beforeRows);
+      process.stdout.write(
+        "Pinned " +
+          kind +
+          " native webhook Test proves custom header authentication, wrong secret refused, no persisted provider or reconciliation.\n",
+      );
+    } finally {
+      receiver.close();
+      receiver.closeAllConnections();
+      await hints.close();
+    }
+  });
+}
 async function checkPinnedHistory(kind, binary, version) {
   await withVendor(
     kind,
@@ -1054,6 +1164,64 @@ async function checkPinnedHistory(kind, binary, version) {
       const history = createLocalArrNativeHistoryFixture(target, options);
       assert.deepEqual(await history(), empty);
       await populateNativeHistory(target, 3);
+      const snapshotKind = kind === "sonarr" ? "Sonarr" : "Radarr";
+      const snapshotRead = async (path) => {
+        const response = await globalThis.fetch(
+          "http://127.0.0.1:" + port + "/compat" + path,
+          {
+            headers: { "X-Api-Key": key },
+            redirect: "error",
+            signal: globalThis.AbortSignal.timeout(6000),
+          },
+        );
+        assert.equal(response.status, 200);
+        return response.json();
+      };
+      const historySnapshotPath =
+        "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&" +
+        (kind === "sonarr"
+          ? "includeSeries=true&includeEpisode=true"
+          : "includeMovie=true");
+      const queueSnapshot = projectDownloadQueue(
+        kind,
+        projectPrivateQueue(
+          snapshotKind,
+          1,
+          await snapshotRead("/api/v3/queue?page=1&pageSize=25"),
+        ),
+      );
+      assert.deepEqual(queueSnapshot, {
+        total: 0,
+        rows: 0,
+        waiting: 0,
+        downloading: 0,
+        paused: 0,
+        importing: 0,
+        blocked: 0,
+        failed: 0,
+        other: 0,
+        sizeKnown: 0,
+        sizeBytes: null,
+        remainingKnown: 0,
+        remainingBytes: null,
+      });
+      const historySnapshot = () =>
+        snapshotRead(historySnapshotPath).then((raw) =>
+          projectDownloadHistory(
+            kind,
+            projectPrivateHistory(snapshotKind, 1, raw),
+          ),
+        );
+      assert.deepEqual(await historySnapshot(), {
+        total: 3,
+        rows: 3,
+        grabs: 1,
+        imports: 1,
+        failures: 1,
+        other: 0,
+        dated: 3,
+      });
+
       assert.deepEqual(await history(), {
         status: "observed",
         evidence: ["grab-recorded", "import-recorded", "failure-recorded"],
@@ -1228,6 +1396,25 @@ async function checkPinnedHistory(kind, binary, version) {
           "Pinned Sonarr episode history filter runs before pagination: 26 events for one valid episode, zero for its neighbour. No native action.\n",
         );
       }
+      const partialSnapshot = await historySnapshot();
+      assert.equal(partialSnapshot.total, 26);
+      assert.equal(partialSnapshot.rows, 25);
+      assert.equal(
+        partialSnapshot.grabs +
+          partialSnapshot.imports +
+          partialSnapshot.failures +
+          partialSnapshot.other,
+        25,
+      );
+      assert.doesNotMatch(
+        JSON.stringify(partialSnapshot),
+        /arrpilot-fixture-attempt|ArrPilot fictional native history/u,
+      );
+      process.stdout.write(
+        "Pinned " +
+          kind +
+          " native sampled queue empty, history 3/3 complete and 25/26 partial, aggregate counts only, no native write.\n",
+      );
 
       assert.deepEqual(await history(), {
         status: "unverified",
@@ -2322,7 +2509,11 @@ if (kind === "mixed") {
   assert.equal(version, pinned[kind]);
   assert.equal(peerBinary, undefined);
   assert.equal(peerVersion, undefined);
-  if (process.env.ARRPILOT_CHECK_SYNTHETIC_HISTORY_ONLY === "1") {
+  if (process.env.ARRPILOT_CHECK_DOWNLOAD_OBSERVATION_ONLY === "1") {
+    await checkPinnedHistory(kind, binary, version);
+  } else if (process.env.ARRPILOT_CHECK_WEBHOOK_ONLY === "1") {
+    await checkPinnedWebhookAuth(kind, binary, version);
+  } else if (process.env.ARRPILOT_CHECK_SYNTHETIC_HISTORY_ONLY === "1") {
     await checkPinnedHistory(kind, binary, version);
   } else if (process.env.ARRPILOT_CHECK_SYNTHETIC_CACHE_ONLY === "1") {
     await checkNativeCacheIdentityCollision(kind, binary, version);
@@ -2333,6 +2524,7 @@ if (kind === "mixed") {
         await checkNativeRadarrCollections(binary, version);
       await checkPinnedHistory(kind, binary, version);
       await checkNativeCacheIdentityCollision(kind, binary, version);
+      await checkPinnedWebhookAuth(kind, binary, version);
     }
     await checkPinnedSyntheticGrab(kind, binary, version);
   }
