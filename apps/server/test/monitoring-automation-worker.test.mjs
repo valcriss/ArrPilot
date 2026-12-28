@@ -134,7 +134,9 @@ async function fixture(t, lost, viaWeb = false, cutoff = false) {
   const query = {
     source,
     target: { kind: "radarr-movie", nativeMovieId: 21, tmdbId: 401 },
-    startAtMs: Date.now() + (viaWeb === "revision" ? 60000 : 1000),
+    // The HTTP fixture exercises setup, CSRF, an overview read and MFA checks
+    // before submitting. Keep its scheduled start in the future even under CI load.
+    startAtMs: Date.now() + (viaWeb ? 60000 : 1000),
     desiredMonitored: true,
     finalPolicy: lost
       ? { kind: "none" }
