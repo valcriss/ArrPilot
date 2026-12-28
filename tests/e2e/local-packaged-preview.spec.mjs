@@ -464,6 +464,39 @@ test("the private setup saves disabled drafts after two factors and never reveal
             page: input.page,
             totalMatches: 10_000,
             fileCounts: { reported: 800, none: 8_000, unknown: 1_200 },
+            ...(input.includeStatistics
+              ? {
+                  statistics: {
+                    source: input.source,
+                    observedAt: "2026-12-28T12:00:00.000Z",
+                    scope: "filtered-source-copies",
+                    kind: "radarr",
+                    titles: 10000,
+                    monitoring: { monitored: 7000, unmonitored: 3000 },
+                    files: { reported: 800, none: 8000, unknown: 1200 },
+                    years: {
+                      buckets: [{ year: 2026, count: 9900 }],
+                      unknown: 100,
+                      omittedTitles: 0,
+                    },
+                    resolution: {
+                      buckets: [480, 576, 720, 1080, 2160].map(
+                        (resolution) => ({
+                          resolution,
+                          count: resolution === 2160 ? 500 : 0,
+                        }),
+                      ),
+                      unknownReportedFiles: 300,
+                    },
+                    storage: {
+                      knownReportedFiles: 600,
+                      unknownReportedFiles: 200,
+                      declaredBytes: "90071992547409930",
+                      basis: "source-declared-not-physical-or-deduplicated",
+                    },
+                  },
+                }
+              : {}),
             nextPage: input.page === 500 ? null : input.page + 1,
             rows: Array.from({ length: 20 }, (_, i) => ({
               title: "Film paginé " + (20 * (input.page - 1) + i + 1),
@@ -616,6 +649,46 @@ test("the private setup saves disabled drafts after two factors and never reveal
     });
     await dateEnd.fill("2027-01-02");
     await expect(coverage).toHaveCount(0);
+    await dateStart.fill("");
+    await dateEnd.fill("");
+    await radarrPage.getByLabel("Type de sortie").selectOption("");
+    await radarrPage.getByLabel("Résolution du fichier").selectOption("");
+    await radarrPage.getByLabel("Suivi").selectOption("");
+    await radarrPage.getByLabel("État du fichier").selectOption("");
+    await radarrPage.getByRole("spinbutton", { name: "Année" }).fill("");
+    await radarrPage
+      .getByRole("searchbox", { name: "Titre ou identifiant TMDB" })
+      .fill("");
+    await radarrPage.getByLabel("Statistiques des résultats").check();
+    await searchRadarr.click();
+    const statistics = radarrPage.getByText("Statistiques de cette source", {
+      exact: true,
+    });
+    await expect(statistics).toBeVisible();
+    expect(pageRequests.at(-1)).toMatchObject({
+      page: 1,
+      includeStatistics: true,
+    });
+    await expect(
+      radarrPage.getByText("Film(s) suivis : 7000 · non suivis : 3000", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      radarrPage.getByText("Taille déclarée (sous-total connu) :", {
+        exact: false,
+      }),
+    ).toContainText("taille inconnue : 200");
+    await expect(
+      radarrPage.getByText("Ni occupation physique du disque", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await radarrPage
+      .getByRole("searchbox", { name: "Titre ou identifiant TMDB" })
+      .fill("autre");
+    await expect(statistics).toBeHidden();
+
     await radarrPage
       .getByText("Parcourir le catalogue Radarr", { exact: true })
       .click();
@@ -1551,9 +1624,19 @@ test("the private setup saves disabled drafts after two factors and never reveal
       name: "Lire les sources sélectionnées",
     });
     await expect(readBoth).toBeDisabled();
-    await seriesRow.getByRole("checkbox").check();
+    await seriesRow
+      .getByRole("checkbox", {
+        name: "Sélectionner pour la lecture groupée : Sonarr de recette",
+        exact: true,
+      })
+      .check();
     await expect(readBoth).toBeDisabled();
-    await movieRow.getByRole("checkbox").check();
+    await movieRow
+      .getByRole("checkbox", {
+        name: "Sélectionner pour la lecture groupée : Radarr de recette",
+        exact: true,
+      })
+      .check();
     expect(calls).toBe(2);
     const checkBoth = groupRegion.getByRole("button", {
       name: "Vérifier les approbations sélectionnées",
@@ -1664,10 +1747,20 @@ test("the private setup saves disabled drafts after two factors and never reveal
     expect(JSON.stringify(partialFile)).not.toContain(mockObservation);
     expect(calls).toBe(4);
 
-    await movieRow.getByRole("checkbox").uncheck();
+    await movieRow
+      .getByRole("checkbox", {
+        name: "Sélectionner pour la lecture groupée : Radarr de recette",
+        exact: true,
+      })
+      .uncheck();
     await expect(combined).toHaveCount(0);
     await expect(breakdown.getByRole("listitem")).toHaveCount(0);
-    await movieRow.getByRole("checkbox").check();
+    await movieRow
+      .getByRole("checkbox", {
+        name: "Sélectionner pour la lecture groupée : Radarr de recette",
+        exact: true,
+      })
+      .check();
     expect(calls).toBe(4);
     groupMode = "complete";
     await readBoth.click();

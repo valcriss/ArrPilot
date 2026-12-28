@@ -4218,6 +4218,72 @@ function makePrivateRadarrPagePanel(row, item, group, onMediaEvidence, fetchRead
     digitalOn: label("Numérique", "Digital"),
     physicalOn: label("Disque", "Physical"),
   };
+  const statisticsLabel = document.createElement("label");
+  const statisticsInput = document.createElement("input");
+  statisticsInput.type = "checkbox";
+  statisticsLabel.append(statisticsInput, " ", label("Statistiques des résultats", "Result statistics"));
+  const statisticsPanel = document.createElement("details");
+  statisticsPanel.hidden = true;
+  const statisticsHeading = document.createElement("summary");
+  statisticsHeading.textContent = label("Statistiques de cette source", "Statistics for this source");
+  const statisticsContent = document.createElement("div");
+  statisticsPanel.append(statisticsHeading, statisticsContent);
+  function showStatistics(data, total, fileCounts) {
+    if (!data || data.kind !== "radarr" || data.scope !== "filtered-source-copies" ||
+        data.source !== item.id || data.titles !== total || !fileCounts ||
+        !data.monitoring || !data.years || !data.resolution || !data.storage ||
+        typeof data.observedAt !== "string" ||
+        !Number.isFinite(Date.parse(data.observedAt))) return false;
+    const validCount = (n) => Number.isSafeInteger(n) && n >= 0 && n <= total;
+    const validCounts = (values, target) => values.every(validCount) &&
+      values.reduce((sum, n) => sum + n, 0) === target;
+    const { monitored, unmonitored } = data.monitoring;
+    const { buckets: years, unknown: unknownYear, omittedTitles } = data.years;
+    const { buckets: resolutions, unknownReportedFiles: unknownResolution } = data.resolution;
+    const { knownReportedFiles, unknownReportedFiles, declaredBytes, basis } = data.storage;
+    const nFiles = fileCounts.reported;
+    if (!validCount(nFiles) ||
+        !validCounts([monitored, unmonitored], total) ||
+        !data.files || ["reported", "none", "unknown"].some((key) => data.files[key] !== fileCounts[key]) ||
+        !Array.isArray(years) || years.length > 128 ||
+        years.some((row) => !row || !Number.isSafeInteger(row.year) || row.year < 1800 || row.year > 9999) ||
+        new Set(years.map((row) => row.year)).size !== years.length ||
+        !validCounts([...years.map((row) => row.count), unknownYear, omittedTitles], total) ||
+        !Array.isArray(resolutions) || resolutions.length !== 5 ||
+        resolutions.some((row) => !row || ![480,576,720,1080,2160].includes(row.resolution)) ||
+        new Set(resolutions.map((row) => row.resolution)).size !== 5 ||
+        !validCounts([...resolutions.map((row) => row.count), unknownResolution], nFiles) ||
+        !validCounts([knownReportedFiles, unknownReportedFiles], nFiles) ||
+        basis !== "source-declared-not-physical-or-deduplicated" ||
+        (declaredBytes === null ? knownReportedFiles !== 0 || nFiles === 0 :
+          typeof declaredBytes !== "string" || !/^(0|[1-9][0-9]{0,20})$/.test(declaredBytes) ||
+          (knownReportedFiles === 0 && declaredBytes !== "0"))) return false;
+    const append = (value) => {
+      const row = document.createElement("p"); row.textContent = value; statisticsContent.append(row);
+    };
+    append(label("Film(s) suivis : ", "Monitored movies: ") + monitored +
+      label(" · non suivis : ", " · unmonitored: ") + unmonitored);
+    append(label("Résolutions des fichiers signalés : ", "Reported file resolutions: ") +
+      resolutions.map((row) => row.resolution + "p : " + row.count).join(" · ") +
+      label(" · inconnues : ", " · unknown: ") + unknownResolution);
+    const exactBytes = declaredBytes === null ? label("inconnue", "unknown") :
+      new Intl.NumberFormat(fixtureLocale() === "fr" ? "fr-FR" : "en-GB").format(BigInt(declaredBytes)) +
+      label(" octets", " bytes");
+    append(label("Taille déclarée (sous-total connu) : ", "Declared size (known subtotal): ") + exactBytes +
+      label(" · fichiers avec taille : ", " · files with known size: ") + knownReportedFiles +
+      label(" · taille inconnue : ", " · unknown size: ") + unknownReportedFiles);
+    append(label("Valeurs par source, uniquement pour les films filtrés. Ni occupation physique du disque, ni déduplication des volumes ou hardlinks.",
+      "Per-source values for filtered movies only. Neither physical disk usage nor deduplicated volumes or hardlinks."));
+    append(label("Années : ", "Years: ") +
+      years.map((row) => row.year + " : " + row.count).join(" · ") +
+      label(" · inconnues : ", " · unknown: ") + unknownYear +
+      label(" · autres années non affichées : ", " · other years not shown: ") + omittedTitles);
+    append(label("Lecture reçue : ", "Observation received: ") +
+      new Date(data.observedAt).toLocaleString(fixtureLocale() === "fr" ? "fr-FR" : "en-GB"));
+    statisticsPanel.hidden = false;
+    statisticsPanel.open = true;
+    return true;
+  }
   const search = document.createElement("button");
   search.type = "submit";
   search.textContent = label("Rechercher", "Search");
@@ -4278,6 +4344,9 @@ function makePrivateRadarrPagePanel(row, item, group, onMediaEvidence, fetchRead
     list.replaceChildren();
     fileSummary.textContent = "";
     releaseSummary.textContent = "";
+    statisticsContent.replaceChildren();
+    statisticsPanel.hidden = true;
+    statisticsPanel.open = false;
     previous.disabled = next.disabled = true;
     target.input.disabled = jump.disabled = true;
     target.input.value = "";
@@ -4318,6 +4387,7 @@ function makePrivateRadarrPagePanel(row, item, group, onMediaEvidence, fetchRead
         body: JSON.stringify({
           source: item.id,
           page: requestedPage,
+          ...(statisticsInput.checked ? {includeStatistics: true} : {}),
           ...(title ? {title} : {}),
           ...(year.input.value ? {year: year.input.valueAsNumber} : {}),
           ...(monitoring.input.value ? {monitoring: monitoring.input.value} : {}),
@@ -4351,6 +4421,10 @@ function makePrivateRadarrPagePanel(row, item, group, onMediaEvidence, fetchRead
         ? label("Aucun film ne correspond.", "No matching films.")
         : label("Page ", "Page ") + page + " · " + data.totalMatches + label(" films", " films");
       showFileSummary(data.fileCounts, data.totalMatches);
+      if (statisticsInput.checked && !showStatistics(data.statistics, data.totalMatches, data.fileCounts)) {
+        statisticsContent.textContent = label("Statistiques indisponibles pour cette lecture.", "Statistics unavailable for this read.");
+        statisticsPanel.hidden = false; statisticsPanel.open = true;
+      }
       if (hasPeriod) showReleaseSummary(data.releaseCoverage, data.totalMatches);
       for (const film of data.rows) {
         const li = document.createElement("li");
@@ -4418,6 +4492,7 @@ function makePrivateRadarrPagePanel(row, item, group, onMediaEvidence, fetchRead
   from.input.addEventListener("input", reset);
   to.input.addEventListener("input", reset);
   release.input.addEventListener("change", reset);
+  statisticsInput.addEventListener("change", reset);
   jumpForm.addEventListener("submit", (event) => {
     event.preventDefault();
     const requested = target.input.valueAsNumber;
@@ -4429,9 +4504,9 @@ function makePrivateRadarrPagePanel(row, item, group, onMediaEvidence, fetchRead
   });
   next.addEventListener("click", () => { if (nextPage !== null) void load(nextPage); });
   form.append(field, " ", year.field, " ", monitoring.field, " ", file.field,
-    " ", resolution.field, " ", from.field, " ", to.field, " ", release.field, " ", search);
+    " ", resolution.field, " ", from.field, " ", to.field, " ", release.field, " ", statisticsLabel, " ", search);
   jumpForm.append(target.field, " ", jump);
-  panel.append(summary, form, status, fileSummary, releaseSummary, list, previous, " ", next, jumpForm);
+  panel.append(summary, form, status, fileSummary, releaseSummary, statisticsPanel, list, previous, " ", next, jumpForm);
   reset();
   return { panel, reset, show: () => { panel.open = true; search.focus(); } };
 }

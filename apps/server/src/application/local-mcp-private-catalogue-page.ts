@@ -12,6 +12,10 @@ import {
   maxStreamedRadarrCatalogueRows,
 } from "./private-arr-catalogue-limits.js";
 import { parsePrivateCatalogueIdentity } from "./private-catalogue-identity.js";
+import {
+  privateLibraryStatistics,
+  projectPrivateLibraryStatistics,
+} from "./private-library-statistics.js";
 
 const pageSize = 20;
 export const privateCataloguePageInput = z.strictObject({
@@ -34,6 +38,7 @@ export const privateCataloguePageInput = z.strictObject({
   releaseWindow: privateMovieReleaseWindow.optional(),
   includeReleaseCoverage: z.boolean().optional(),
   includeFileCounts: z.boolean().optional(),
+  includeStatistics: z.literal(true).optional(),
   page: z
     .int()
     .min(1)
@@ -62,9 +67,10 @@ export const privateSingleCataloguePageInput = privateCataloguePageInput
       includeEpisodeRefs,
       resolution,
       includeResolution,
+      includeStatistics,
     }) =>
       extendedRadarr
-        ? !includeEpisodeRefs
+        ? !includeEpisodeRefs && !(reuseObservation && includeStatistics)
         : reuseObservation === undefined &&
           page <= maxOrdinaryPage &&
           resolution === undefined &&
@@ -79,6 +85,7 @@ export const privateWebRadarrPageInput = privateCataloguePageInput
     monitoring: true,
     fileState: true,
     releaseWindow: true,
+    includeStatistics: true,
   })
   .extend({
     resolution: radarrResolution.optional(),
@@ -116,6 +123,7 @@ const cataloguePageOutput = (countLimit: number, allowObservation = false) =>
         : z.never()
       ).optional(),
       rows: z.array(pageRow).max(pageSize),
+      statistics: privateLibraryStatistics.optional(),
       fileCounts: z
         .strictObject({
           reported: z.int().min(0).max(countLimit),
@@ -148,6 +156,7 @@ type Row = Pick<z.infer<typeof pageRow>, "title" | "year" | "monitored"> & {
 type SeriesRow = Row & { reportedEpisodeFiles?: number };
 type MovieRow = Row & {
   hasFile: boolean;
+  reportedFileBytes?: number;
   reportedResolution?: z.infer<typeof pageRow>["reportedResolution"];
   releaseDates?: PrivateMovieReleaseDates;
 };
@@ -247,12 +256,22 @@ export function projectPrivateCataloguePage(
     ? { reported: 0, none: 0, unknown: 0 }
     : undefined;
   if (fileCounts) for (const { row } of matches) fileCounts[row.files]++;
+  const statistics =
+    input.includeStatistics && input.source
+      ? projectPrivateLibraryStatistics(
+          catalogue.kind,
+          input.source,
+          matches.map(({ row }) => row),
+          new Date().toISOString(),
+        )
+      : undefined;
   return {
     state: "observed",
     kind: catalogue.kind,
     page: input.page,
     totalMatches: matches.length,
     ...(fileCounts === undefined ? {} : { fileCounts }),
+    ...(statistics === undefined ? {} : { statistics }),
     ...(coverage === undefined ? {} : { releaseCoverage: coverage }),
     nextPage: offset + pageSize < matches.length ? input.page + 1 : null,
     rows: matches.slice(offset, offset + pageSize).map(({ row, match }) => {
