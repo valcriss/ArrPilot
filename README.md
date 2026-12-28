@@ -2,13 +2,15 @@
 
 Open-source, self-hosted MCP server and web interface for Sonarr and Radarr. Planned official clients: Claude and ChatGPT.
 
-**Development status:** the [local demo](docs/local-demo.md) supports two-factor
-sign-in, simulated Sonarr/Radarr catalogues and read-only MCP using the same
-source permissions as the Web interface. The demo binds to loopback only.
-It does not activate or connect to live Arr instances. There is no production
-release or public MCP endpoint.
+**Development status:** ArrPilot is an active development candidate. The guided
+private installation, isolated native Sonarr/Radarr compatibility, Web/MCP
+catalogue and authorized operations are tested in the repository. Real Claude
+and ChatGPT client acceptance, true native release-grab evidence and full
+maintainer acceptance remain separate requirements. There is no stable
+production release or approved public MCP endpoint.
 
 - [Lire en français](LIRE_MOI.md)
+- [English user guide](docs/en/installation.md) · [Guide utilisateur français](docs/fr/installation.md)
 - [Functional and technical specifications](docs/specifications/index.md)
 - [Development backlog](BACKLOG.md)
 - [GitHub issues](https://github.com/valcriss/ArrPilot/issues)
@@ -40,6 +42,17 @@ address or configure a production instance.
 
 For a checkout-based first read rather than the simulated demo, see the
 [private local Sonarr/Radarr walkthrough](docs/local-private-read.md).
+
+## Documentation site
+
+Build the bilingual static documentation locally (the site does not run ArrPilot):
+
+```sh
+pnpm docs:build
+pnpm docs:preview
+```
+
+The documentation builder is pinned to a VitePress 2 prerelease, isolated as a development dependency, because the stable 1.6.4 dependency chain contains a high and critical Vite advisory. The high/critical dependency gate remains unchanged. GitHub Pages publication is disabled until explicitly enabled by the maintainer; the docs follow main, not a stable release.
 
 ## Try the local demo
 

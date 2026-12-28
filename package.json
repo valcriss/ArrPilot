@@ -15,7 +15,11 @@
     "test": "turbo run build --filter=@arrpilot/database && vitest run",
     "test:coverage": "turbo run build --filter=@arrpilot/database && vitest run --coverage",
     "test:e2e": "playwright test",
-    "dev": "pnpm --filter @arrpilot/server dev"
+    "dev": "pnpm --filter @arrpilot/server dev",
+    "docs:dev": "vitepress dev docs --host 127.0.0.1",
+    "docs:build": "vitepress build docs",
+    "docs:preview": "vitepress preview docs --host 127.0.0.1",
+    "docs:test": "node --test tests/docs/static-site.test.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -27,6 +31,7 @@
     "turbo": "2.11.17",
     "typescript": "6.0.3",
     "typescript-eslint": "8.77.0",
+    "vitepress": "2.0.0-alpha.21",
     "vitest": "5.1.2"
   }
 }

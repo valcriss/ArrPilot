@@ -17,7 +17,7 @@ jobs:
     name: Foundation quality
     runs-on: ubuntu-latest
     # Full pinned TLS SDK suites have grown; keep every gate and enough time to run them.
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,6 +30,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
       - run: pnpm lint
+      - name: Build bilingual documentation and validate internal links
+        run: pnpm docs:build && pnpm docs:test
       - run: pnpm typecheck
       - run: pnpm test:coverage
       - run: pnpm --filter @arrpilot/security test

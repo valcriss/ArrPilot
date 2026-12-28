@@ -1,0 +1,23 @@
+# MCP: Claude and ChatGPT
+
+::: warning Qualification pending
+Automated MCP SDK and native-capability tests do not establish that real Claude and ChatGPT clients have connected. There is no approved public endpoint for this development guide. Do not open a tunnel or change a production proxy to try a fixture.
+:::
+
+Start with the [private HTTPS OAuth walkthrough and isolated SDK tests](https://github.com/valcriss/ArrPilot/blob/main/docs/local-private-read.md). Sign in through the configured authorization flow; approve only the intended client, source and scope. No API key, installation key, OAuth token or raw secret should enter chat.
+
+For actual client qualification, use an independently approved HTTPS test endpoint and two disjoint test source grants. Verify metadata/discovery, authorization, read-only catalogue, denial for an ungranted source, revocation and no write without explicit confirmation. Record the client name/version, exact build, expected result and actual result, without tokens. See [issue #28](https://github.com/valcriss/ArrPilot/issues/28).
+
+## Conversation examples for the test catalogue
+
+These are prompts to try on a controlled fixture, not claims of successful tests in real clients.
+
+- “Show me the films that match this title. Check what is already present without adding anything.”
+- “Which episodes are missing? List sources that were unavailable separately.”
+- “Show next week's calendar, and identify any partial coverage.”
+- “Explain the latest observed queue problem for this exact transfer. Do not retry or remove it.”
+- “Prepare an unmonitored addition for this exact film and show the configuration. Wait for my confirmation.”
+
+If an interactive release query is available, make the search consultative; a selection is a separate explicitly authorized operation. Never use the client to bypass a required source permission.
+
+[Acceptance and limits](/acceptance).
