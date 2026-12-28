@@ -27,33 +27,91 @@ async function check(page, label) {
   ).toBe(true);
 }
 async function submitLoginStep(page, endpoint, expectedOrigin) {
-  const responsePromise = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === endpoint &&
-      response.request().method() === "POST",
-  );
-  await page.getByRole("button", { name: "Continuer" }).click();
-  const response = await responsePromise;
-  const headers = await response.request().allHeaders();
-  // Classify only request metadata; never log a credential, cookie or raw header.
-  const origin = headers.origin;
-  expect({
-    status: response.status(),
-    origin:
-      origin === expectedOrigin
-        ? "same-origin"
-        : origin === "null"
-          ? "null"
-          : origin === undefined
+  const submitEvidence = await page.evaluate(() => {
+    const form = globalThis.document.querySelector("form");
+    return {
+      valid: form.checkValidity(),
+      inputs: [...form.querySelectorAll("input")].map((input) => ({
+        id: input.id,
+        disabled: input.disabled,
+        empty: input.value.length === 0,
+        valid: input.validity.valid,
+      })),
+    };
+  });
+  expect(submitEvidence, "Login fixture validity").toMatchObject({
+    valid: true,
+  });
+  const events = [];
+  const isStep = (request) => new URL(request.url()).pathname === endpoint;
+  const recordRequest = (request) => {
+    if (isStep(request)) events.push("request:" + request.method());
+  };
+  const recordFailure = (request) => {
+    if (isStep(request)) events.push("request-failed");
+  };
+  const recordError = (error) => {
+    // Classify known JS errors without logging arbitrary page messages.
+    events.push(
+      /duplicate|already been declared|declaration/iu.test(error.message)
+        ? "js-declaration"
+        : "js:" + error.name,
+    );
+  };
+  page.on("request", recordRequest);
+  page.on("requestfailed", recordFailure);
+  page.on("pageerror", recordError);
+  try {
+    const responsePromise = page
+      .waitForResponse(
+        (response) =>
+          isStep(response.request()) && response.request().method() === "POST",
+        { timeout: 8000 },
+      )
+      .catch(() => null);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const response = await responsePromise;
+    if (!response) {
+      const browserEvidence = await page.evaluate(() => ({
+        ...globalThis.__arrpilotLoginEvidence,
+        status:
+          globalThis.document.querySelector("#status")?.textContent ===
+          "Connexion indisponible. Réessaie."
+            ? "unavailable"
+            : globalThis.document.querySelector("#status")?.textContent
+              ? "other"
+              : "empty",
+        buttonDisabled: globalThis.document.querySelector("button")?.disabled,
+      }));
+      throw new Error(
+        "Login POST response absent: " +
+          JSON.stringify({ events, submitEvidence, browserEvidence }),
+      );
+    }
+    const headers = await response.request().allHeaders();
+    const origin = headers.origin;
+    expect({
+      status: response.status(),
+      origin:
+        origin === expectedOrigin
+          ? "same-origin"
+          : origin === "null"
+            ? "null"
+            : origin === undefined
+              ? "missing"
+              : "other",
+      fetchSite:
+        headers["sec-fetch-site"] === "same-origin"
+          ? "same-origin"
+          : headers["sec-fetch-site"] === undefined
             ? "missing"
             : "other",
-    fetchSite:
-      headers["sec-fetch-site"] === "same-origin"
-        ? "same-origin"
-        : headers["sec-fetch-site"] === undefined
-          ? "missing"
-          : "other",
-  }).toMatchObject({ status: 204, origin: "same-origin" });
+    }).toMatchObject({ status: 204, origin: "same-origin" });
+  } finally {
+    page.off("request", recordRequest);
+    page.off("requestfailed", recordFailure);
+    page.off("pageerror", recordError);
+  }
 }
 
 test("private login MFA and authenticated source setup have no automated WCAG A/AA violations", async ({
@@ -70,6 +128,47 @@ test("private login MFA and authenticated source setup have no automated WCAG A/
     expect(first.done).toBe(false);
     const fixture = JSON.parse(first.value);
     expect(fixture.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/?$/u);
+    await page.addInitScript(() => {
+      const evidence = { submits: 0, invalids: 0, violations: [], errors: [] };
+      globalThis.__arrpilotLoginEvidence = evidence;
+      globalThis.document.addEventListener(
+        "submit",
+        () => {
+          evidence.submits += 1;
+        },
+        true,
+      );
+      globalThis.document.addEventListener(
+        "invalid",
+        () => {
+          evidence.invalids += 1;
+        },
+        true,
+      );
+      globalThis.document.addEventListener(
+        "securitypolicyviolation",
+        (event) => {
+          if (
+            [
+              "script-src",
+              "script-src-elem",
+              "connect-src",
+              "form-action",
+            ].includes(event.effectiveDirective)
+          )
+            evidence.violations.push(event.effectiveDirective);
+        },
+      );
+      globalThis.addEventListener("error", (event) => {
+        evidence.errors.push(
+          /duplicate|already been declared|declaration/iu.test(
+            event.message ?? "",
+          )
+            ? "js-declaration"
+            : "js-error",
+        );
+      });
+    });
     await page.goto(fixture.url);
     await expect(page.getByLabel("Adresse e-mail")).toBeVisible();
     await check(page, "login FR");
