@@ -74,3 +74,10 @@ export type {
   WorkerAction,
   WorkerRequest,
 } from "./scheduled-search-runtime-types.js";
+
+export type {
+  ServiceBranch,
+  ServiceVersionEvidence,
+  ServiceUpdateEvidence,
+  ServiceVersionSummary,
+} from "./arr-service-version-types.js";

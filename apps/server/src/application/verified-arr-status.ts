@@ -91,6 +91,12 @@ import {
 } from "../network/local-verified-arr-channel.js";
 import { canonicalIp } from "../network/canonical-ip.js";
 import {
+  projectArrVersionStatus,
+  projectArrUpdate,
+  maxArrUpdateBytes,
+} from "./service-version-projection.js";
+import type { ServiceBranch } from "@arrpilot/database";
+import {
   acceptsArrStatusContentType,
   arrStatusWithoutBody,
   maxArrStatusBytes,
@@ -192,6 +198,7 @@ type HistoryReadPath =
   `/api/v3/history?page=${number}&pageSize=25&sortKey=date&sortDirection=descending&${`includeSeries=true&includeEpisode=true${"" | `&seriesIds=${number}`}` | `includeMovie=true${"" | `&movieIds=${number}`}`}${"" | `&eventType=${number}`}`;
 type ArrReadPath =
   | "/api/v3/system/status"
+  | "/api/v3/update"
   | "/api/v3/health"
   | "/api/v3/diskspace"
   | "/api/v3/qualityprofile"
@@ -246,7 +253,8 @@ function createVerifiedRead<T>(
     let key: Buffer | null = null;
     try {
       signal.throwIfAborted();
-      if (releaseSearch && !permission) return { state: "read-denied" };
+      if ((releaseSearch || endpoint === "/api/v3/update") && !permission)
+        return { state: "read-denied" };
       if (
         streamMovies &&
         (!permission || kind !== "Radarr" || endpoint !== "/api/v3/movie")
@@ -344,6 +352,26 @@ function createVerifiedRead<T>(
 /** Internal read-operations. Fixed paths selected by the trusted caller. */
 export function createVerifiedArrStatus(options: Options) {
   return createVerifiedRead(options, "/api/v3/system/status", projectArrStatus);
+}
+
+export function createVerifiedArrVersionStatus(options: Options) {
+  return createVerifiedRead(
+    options,
+    "/api/v3/system/status",
+    projectArrVersionStatus,
+  );
+}
+export function createVerifiedArrUpdates(
+  options: Options,
+  installedVersion: string,
+  branch: ServiceBranch,
+) {
+  return createVerifiedRead(
+    options,
+    "/api/v3/update",
+    (_kind, bytes) => projectArrUpdate(installedVersion, branch, bytes),
+    maxArrUpdateBytes,
+  );
 }
 
 /** Scheduler readiness is intentionally more conservative than reachability.

@@ -17,7 +17,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -35,6 +35,9 @@ import {
   restoreSealedRecoveryArchive,
 } from "../src/local-recovery-sealed.mjs";
 import { applyMigrations } from "./prisma-fixture.mjs";
+import { acquireStartupDatabase } from "../dist/index.mjs";
+import { enableDatabaseWal } from "../src/wal-maintenance.mjs";
+import { acquireDatabaseMaintenance } from "../src/maintenance-lock.mjs";
 
 const at = Date.parse("2026-12-13T23:10:00Z");
 const name = "2026-12-13T23-10-00Z.arrpilot.enc";
@@ -531,4 +534,259 @@ test("refuses a disk-backed scratch directory before creating a plaintext file",
     { code: "RECOVERY_SEALED_SCRATCH" },
   );
   assert.deepEqual(await readdir(f.archives), []);
+});
+
+test("live daily backup uses the verified startup lease, persists evidence and never credits a changed archive", async (t) => {
+  const f = await setup(t);
+  if (!f) return;
+  const { database, archives, scratch, transferred } = f;
+  await chmod(archives, 0o700);
+  await chmod(transferred, 0o700);
+  await enableDatabaseWal(database);
+  const at = Date.parse("2026-12-14T03:01:00Z");
+  const opts = {
+    archives,
+    scratch,
+    journal: join(transferred, "live.sqlite"),
+    timeZone: "UTC",
+    now: at,
+    loadArchiveKey: loadKey,
+    loadVault,
+  };
+  let lease = await acquireStartupDatabase(database);
+  assert.equal(lease.status, "verified");
+  try {
+    await assert.rejects(acquireDatabaseMaintenance(database), {
+      code: "DATABASE_MAINTENANCE_LOCKED",
+    });
+    const before = await lease.runLiveDailyBackup({
+      ...opts,
+      now: at - 120000,
+    });
+    assert.equal(before.state, "unknown");
+    assert.equal(before.lastSuccessAtMs, null);
+    assert.deepEqual(await readdir(archives), []);
+    // A committed WAL update is present in the consistent online snapshot.
+    const writer = new DatabaseSync(database);
+    try {
+      writer
+        .prepare("UPDATE installation_settings SET locale='en' WHERE id=1")
+        .run();
+    } finally {
+      writer.close();
+    }
+    const result = await lease.runLiveDailyBackup(opts);
+    assert.equal(result.state, "verified");
+    assert.equal(result.archiveEvidence, "verified");
+    assert.equal(result.attemptsToday, 1);
+    assert.equal(result.lastSuccessAtMs, at);
+    assert.equal(result.overdue, false);
+    assert.doesNotMatch(
+      JSON.stringify(result),
+      /\.sqlite|\.arrpilot|fixture-sealed-admin/,
+    );
+    const files = await readdir(archives);
+    assert.equal(files.length, 1);
+    assert.match(files[0], /\.arrpilot\.enc$/u);
+    assert.ok(
+      !(await readFile(join(archives, files[0]))).includes(Buffer.from(marker)),
+    );
+    const restored = join(dirname(database), "live-restored.sqlite");
+    await restoreSealedRecoveryArchive(
+      archives,
+      files[0],
+      scratch,
+      restored,
+      loadKey,
+      loadVault,
+    );
+    const copy = new DatabaseSync(restored, { readOnly: true });
+    try {
+      assert.equal(
+        copy
+          .prepare("SELECT locale FROM installation_settings WHERE id=1")
+          .get().locale,
+        "en",
+      );
+    } finally {
+      copy.close();
+    }
+    assert.deepEqual(await readdir(scratch), []);
+    assert.equal(
+      (await lease.runLiveDailyBackup({ ...opts, now: at + 60000 }))
+        .attemptsToday,
+      1,
+    );
+    await lease.release();
+    lease = await acquireStartupDatabase(database);
+    assert.equal(lease.status, "verified");
+    assert.equal(
+      (await lease.runLiveDailyBackup({ ...opts, now: at + 120000 }))
+        .lastSuccessAtMs,
+      at,
+    );
+    const wrongCurrentKey = await lease.runLiveDailyBackup({
+      ...opts,
+      now: at + 150000,
+      verifyExistingArchive: true,
+      loadArchiveKey: wrongKey,
+    });
+    assert.equal(wrongCurrentKey.state, "failed");
+    assert.equal(wrongCurrentKey.archiveEvidence, "unknown");
+    assert.equal(wrongCurrentKey.lastSuccessAtMs, at);
+    const reverified = await lease.runLiveDailyBackup({
+      ...opts,
+      now: at + 160000,
+      verifyExistingArchive: true,
+    });
+    assert.equal(reverified.archiveEvidence, "verified");
+    await utimes(join(archives, files[0]), new Date(0), new Date(0));
+    const changed = await lease.runLiveDailyBackup({
+      ...opts,
+      now: at + 180000,
+    });
+    assert.equal(changed.archiveEvidence, "missing-or-changed");
+    assert.equal(changed.lastSuccessAtMs, at);
+    assert.equal(changed.attemptsToday, 1);
+    assert.deepEqual(await readdir(archives), files);
+    await assert.rejects(
+      lease.runLiveDailyBackup({ ...opts, journal: database }),
+    );
+  } finally {
+    await lease.release();
+  }
+});
+
+test("live backup retention keeps the newest verified archive and protects manually supplied or changed archives", async (t) => {
+  const f = await setup(t);
+  if (!f) return;
+  const { database, archives, scratch, transferred } = f;
+  await chmod(archives, 0o700);
+  await chmod(transferred, 0o700);
+  await enableDatabaseWal(database);
+  const a = Date.parse("2026-01-03T03:01:00Z"),
+    b = Date.parse("2026-03-03T03:01:00Z"),
+    c = Date.parse("2026-06-03T03:01:00Z");
+  const opts = {
+    archives,
+    scratch,
+    journal: join(transferred, "live.sqlite"),
+    timeZone: "UTC",
+    retention: { daily: 1, weekly: 1, monthly: 1 },
+    loadArchiveKey: loadKey,
+    loadVault,
+  };
+  const lease = await acquireStartupDatabase(database);
+  assert.equal(lease.status, "verified");
+  try {
+    await assert.rejects(
+      lease.validateLiveBackup({
+        ...opts,
+        retention: { daily: 0, weekly: 1, monthly: 1 },
+      }),
+    );
+    const foreign = join(transferred, "foreign.sqlite");
+    const external = new DatabaseSync(foreign);
+    try {
+      external.exec(
+        "CREATE TABLE unrelated(data TEXT); INSERT INTO unrelated VALUES('preserve')",
+      );
+    } finally {
+      external.close();
+    }
+    await chmod(foreign, 0o600);
+    const original = await readFile(foreign);
+    await assert.rejects(
+      lease.validateLiveBackup({ ...opts, journal: foreign }),
+    );
+    await assert.rejects(
+      lease.runLiveDailyBackup({ ...opts, journal: foreign, now: a }),
+    );
+    assert.deepEqual(await readFile(foreign), original);
+    assert.equal(
+      (await lease.runLiveDailyBackup({ ...opts, now: a })).state,
+      "verified",
+    );
+    const [old] = await readdir(archives);
+    await writeFile(join(archives, "operator-owned.txt"), "manual content", {
+      mode: 0o600,
+    });
+    assert.equal(
+      (await lease.runLiveDailyBackup({ ...opts, now: b })).state,
+      "verified",
+    );
+    const files = await readdir(archives);
+    assert.ok(!files.includes(old));
+    assert.ok(files.includes("operator-owned.txt"));
+    const retained = files.find((name) => name.endsWith(".enc"));
+    await utimes(join(archives, retained), new Date(0), new Date(0));
+    assert.equal(
+      (await lease.runLiveDailyBackup({ ...opts, now: c })).state,
+      "verified",
+    );
+    const after = await readdir(archives);
+    assert.ok(after.includes(retained));
+    assert.ok(after.includes("operator-owned.txt"));
+    assert.equal(after.filter((name) => name.endsWith(".enc")).length, 2);
+  } finally {
+    await lease.release();
+  }
+});
+
+test("live backup adopts an interrupted publication only after authenticated contents and never overwrites it", async (t) => {
+  const f = await setup(t);
+  if (!f) return;
+  const { database, archives, scratch, transferred } = f;
+  await chmod(archives, 0o700);
+  await chmod(transferred, 0o700);
+  await enableDatabaseWal(database);
+  const at = Date.parse("2026-12-14T03:01:00Z");
+  const opts = {
+    archives,
+    scratch,
+    journal: join(transferred, "live.sqlite"),
+    timeZone: "UTC",
+    now: at,
+    loadArchiveKey: loadKey,
+    loadVault,
+  };
+  let lease = await acquireStartupDatabase(database);
+  assert.equal(lease.status, "verified");
+  try {
+    assert.equal((await lease.runLiveDailyBackup(opts)).state, "verified");
+    const [file] = await readdir(archives),
+      original = await readFile(join(archives, file));
+    await lease.release();
+    // Model a crash after atomic archive publication but before committing
+    // the journal verification. The pending intent is already durable.
+    const journal = new DatabaseSync(opts.journal);
+    try {
+      journal.exec(
+        "UPDATE live_daily_backup SET attempts=0,stage='pending',attempted_at=NULL,verified_at=NULL,proof=NULL",
+      );
+    } finally {
+      journal.close();
+    }
+    lease = await acquireStartupDatabase(database);
+    assert.equal(lease.status, "verified");
+    const wrong = await lease.runLiveDailyBackup({
+      ...opts,
+      now: at + 60000,
+      loadArchiveKey: wrongKey,
+    });
+    assert.equal(wrong.state, "failed");
+    assert.equal(wrong.lastSuccessAtMs, null);
+    assert.deepEqual(await readFile(join(archives, file)), original);
+    const recovered = await lease.runLiveDailyBackup({
+      ...opts,
+      now: at + 120000,
+    });
+    assert.equal(recovered.state, "verified");
+    assert.equal(recovered.attemptsToday, 2);
+    assert.equal(recovered.lastSuccessAtMs, at + 120000);
+    assert.deepEqual(await readFile(join(archives, file)), original);
+    assert.deepEqual(await readdir(archives), [file]);
+  } finally {
+    await lease.release();
+  }
 });

@@ -4,6 +4,18 @@ import {
   signedInAdministrator,
 } from "./arr-active-connection.js";
 import type { LocalDatabaseHealth } from "./local-system-health-types.js";
+/** Minimal local readiness proof. A failed native source or optional
+ * notification/scheduler/backup does not make SQLite unreachable. */
+export function readLocalReadinessUnderLease(file: string): boolean {
+  return read(
+    file,
+    (db) =>
+      db.prepare("PRAGMA journal_mode").get()?.journal_mode === "wal" &&
+      db
+        .prepare("SELECT 1 AS present FROM installation_settings WHERE id=1")
+        .get()?.present === 1,
+  );
+}
 /** Global aggregate is administrator-only, bound to the exact current MFA
  * browser session. No file paths, source names, keys or account records leave
  * the lease. A live read is evidence of SQLite accessibility, not a new

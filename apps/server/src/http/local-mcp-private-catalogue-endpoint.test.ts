@@ -662,6 +662,26 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     latest: null,
     incidents: [],
     incidentsTruncated: false,
+    versions: {
+      kind: "sonarr" as const,
+      activationVersion: "4.0.20.3014",
+      observed: null,
+      activationCompatibility: "unknown" as const,
+      update: {
+        state: "unknown" as const,
+        checkedAtMs: null,
+        checkedVersion: null,
+        checkedBranch: null,
+        candidateVersion: null,
+        stale: false,
+      },
+      history: [],
+      historyTruncated: false,
+      referenceVersion: "4.0.20.3014",
+      referenceState: "unknown" as const,
+      configuredBranchFamily: "unknown" as const,
+      officialReleasesUrl: "https://github.com/Sonarr/Sonarr/releases" as const,
+    },
   };
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
     resourceOrigin: origin,
@@ -824,6 +844,31 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
         },
       },
     });
+    for (const name of [
+      "get_service_versions",
+      "get_available_updates",
+      "get_version_compatibility",
+    ]) {
+      expect(await call(name)).toMatchObject({
+        result: {
+          structuredContent: {
+            source,
+            observed: null,
+            activationVersion: "4.0.20.3014",
+            update: { state: "unknown" },
+            referenceState: "unknown",
+          },
+        },
+      });
+      expect(
+        await call(name, {
+          source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
+        }),
+      ).not.toHaveProperty("result.structuredContent");
+      expect(
+        await call(name, { source, action: "install" }),
+      ).not.toHaveProperty("result.structuredContent");
+    }
     const count = readSchedulerInventory.mock.calls.length;
     expect(
       await call("get_scheduler_status", { source, action: "cancel" }),
@@ -875,7 +920,15 @@ test("global health tools are absent for library-only tokens and read-only with 
       backupStatus: "unknown" as const,
     },
   };
-  const readSystemHealth = vi.fn(async () => snapshot);
+  const readSystemHealth = vi
+    .fn<
+      NonNullable<
+        Parameters<
+          typeof createLocalMcpPrivateCatalogueEndpoint
+        >[0]["readSystemHealth"]
+      >
+    >()
+    .mockResolvedValue(snapshot);
   const record = vi
     .fn<
       NonNullable<
@@ -938,6 +991,9 @@ test("global health tools are absent for library-only tokens and read-only with 
     expect(
       await post("tools/call", { name: "get_system_health", arguments: {} }),
     ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await post("tools/call", { name: "get_backup_status", arguments: {} }),
+    ).not.toHaveProperty("result.structuredContent");
     expect(readSystemHealth).not.toHaveBeenCalled();
     expect(record).not.toHaveBeenCalled();
     granted = true;
@@ -964,6 +1020,27 @@ test("global health tools are absent for library-only tokens and read-only with 
       outcome: "success",
       latencyMs: expect.any(Number),
     });
+    expect(
+      await post("tools/call", { name: "get_backup_status", arguments: {} }),
+    ).toMatchObject({
+      result: { structuredContent: { enabled: false, state: "unknown" } },
+    });
+    const backup = {
+      enabled: true as const,
+      state: "verified" as const,
+      archiveEvidence: "verified" as const,
+      lastSuccessAtMs: 1800000000000,
+      lastAttemptAtMs: 1800000000000,
+      attemptsToday: 1,
+      overdue: false,
+    };
+    readSystemHealth.mockResolvedValueOnce({
+      ...snapshot,
+      runtime: { ...snapshot.runtime, backupStatus: "verified", backup },
+    });
+    expect(
+      await post("tools/call", { name: "get_backup_status", arguments: {} }),
+    ).toMatchObject({ result: { structuredContent: backup } });
     expect(Object.keys(record.mock.calls[0]?.[0] ?? {}).sort()).toEqual([
       "actor",
       "client",

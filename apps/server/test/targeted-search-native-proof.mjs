@@ -644,6 +644,17 @@ export async function assertTargetedSearchNativeContract(
             assert.equal(webHealth.result.latest.stale, false);
             assert.ok(webHealth.result.statistics.coverageRatio < 0.01);
             assert.equal(webHealth.result.incidents.length, 0);
+            const version = kind === "sonarr" ? "4.0.20.3014" : "7.0.3.10918";
+            assert.equal(webHealth.result.versions.observed.version, version);
+            assert.equal(webHealth.result.versions.observed.stale, false);
+            assert.equal(webHealth.result.versions.activationVersion, version);
+            assert.equal(
+              webHealth.result.versions.referenceState,
+              "pinned-read-reference",
+            );
+            assert.equal(webHealth.result.versions.update.state, "unknown");
+            assert.ok(!reads.includes("/api/v3/update"));
+
             const inventoryAuth = {
               token: "isolated-scheduler-inventory-token",
               clientId: "fixture-client",
@@ -716,6 +727,7 @@ export async function assertTargetedSearchNativeContract(
                   globalThis.AbortSignal.timeout(6000),
                 );
               assert.deepEqual(mcpHealth.latest, webHealth.result.latest);
+              assert.deepEqual(mcpHealth.versions, webHealth.result.versions);
               const yearly =
                 await inventoryCatalogue.readPage.readHealthHistory(
                   inventoryAuth,

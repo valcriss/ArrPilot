@@ -5365,7 +5365,8 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       gateReviewed = false,
       savedScheduledDraft = false,
       savedSchedulerRule = null,
-      savedMaintenance = null;
+      savedMaintenance = null,
+      backupVerified = false;
     const scheduledProof = "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1d";
     const scheduledId = "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1e";
     const planRef = "cbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1c";
@@ -5434,7 +5435,20 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                   scheduler: null,
                   collector: null,
                   mcpAvailable: false,
-                  backupStatus: "unknown",
+                  backupStatus: backupVerified ? "verified" : "unknown",
+                  ...(backupVerified
+                    ? {
+                        backup: {
+                          enabled: true,
+                          state: "verified",
+                          archiveEvidence: "verified",
+                          lastSuccessAtMs: 1800000000000,
+                          lastAttemptAtMs: 1800000000000,
+                          attemptsToday: 1,
+                          overdue: false,
+                        },
+                      }
+                    : {}),
                 },
               },
             },
@@ -5461,6 +5475,38 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                 latest: null,
                 incidents: [],
                 incidentsTruncated: false,
+                versions: {
+                  kind: "sonarr",
+                  activationVersion: "4.0.20.3014",
+                  observed: {
+                    version: "4.0.20.3014",
+                    branch: "main",
+                    observedAtMs: 1800000000000,
+                    stale: false,
+                  },
+                  activationCompatibility: "matches-activation",
+                  update: {
+                    state: "available",
+                    checkedAtMs: 1800000000000,
+                    checkedVersion: "4.0.20.3014",
+                    checkedBranch: "main",
+                    candidateVersion: "4.0.21.1",
+                    stale: false,
+                  },
+                  history: [
+                    {
+                      version: "4.0.20.3014",
+                      branch: "main",
+                      observedAtMs: 1800000000000,
+                    },
+                  ],
+                  historyTruncated: false,
+                  referenceVersion: "4.0.20.3014",
+                  referenceState: "pinned-read-reference",
+                  configuredBranchFamily: "stable",
+                  officialReleasesUrl:
+                    "https://github.com/Sonarr/Sonarr/releases",
+                },
                 trend: {
                   page: input.trendPage,
                   total: input.days,
@@ -6279,6 +6325,16 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await page.getByLabel("Période de supervision").selectOption("30");
     await page.getByRole("button", { name: "Consulter la santé" }).click();
     await expect(page.getByText(/Latence p95 ≈ 350 ms/u)).toBeVisible();
+    await expect(page.getByLabel("Versions et mises à jour")).toContainText(
+      "Version observée: 4.0.20.3014",
+    );
+    await expect(page.getByLabel("Versions et mises à jour")).toContainText(
+      "Mise à jour signalée 4.0.21.1",
+    );
+    await expect(
+      page.getByRole("link", { name: "Versions officielles" }),
+    ).toHaveAttribute("href", "https://github.com/Sonarr/Sonarr/releases");
+
     await page.getByLabel("Période de supervision").selectOption("365");
     await page.getByRole("button", { name: "Consulter la santé" }).click();
     await expect(
@@ -6300,6 +6356,15 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       ),
     ).toBeVisible();
     await expect(page.getByText(/Sauvegarde : état inconnu/u)).toBeVisible();
+    backupVerified = true;
+    await page
+      .getByRole("button", { name: "Consulter l’état du système" })
+      .click();
+    await expect(
+      page.getByText(
+        /Sauvegarde : Archive vérifiée.*Dernière vérification réussie/u,
+      ),
+    ).toBeVisible();
     await page
       .getByRole("button", { name: "Consulter les statistiques MCP" })
       .click();
@@ -6672,6 +6737,7 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "health-history",
       "health-history",
       "health-history",
+      "system-health",
       "system-health",
       "system-mcp-statistics",
       "journal",

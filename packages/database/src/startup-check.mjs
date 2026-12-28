@@ -116,6 +116,21 @@ export async function acquireStartupDatabase(databasePath) {
       status: "verified",
       settings,
       release: scope.release,
+      // Only trusted local startup code gets this capability. No HTTP or
+      // MCP route accepts backup paths, keys or mutation parameters.
+      validateLiveBackup: (options) =>
+        scope.runBackup(async () => {
+          const { validateLiveBackupConfiguration } =
+            await import("./local-live-backup.mjs");
+          await validateLiveBackupConfiguration(lease.database, options);
+          return true;
+        }),
+      runLiveDailyBackup: (options) =>
+        scope.runBackup(async () => {
+          const { runLiveDailyBackupUnderLease } =
+            await import("./local-live-backup.mjs");
+          return runLiveDailyBackupUnderLease(lease.database, options);
+        }),
       readPendingBootstrapDeadline: () =>
         scope.run(async () => {
           const { readPendingBootstrapDeadlineUnderStartupLease } =
@@ -420,6 +435,14 @@ export async function acquireStartupDatabase(databasePath) {
             return readHealthCollectorBindingUnderLease(lease.database, source);
           })
           .catch(() => null),
+      readServiceUpdateDue: (binding) =>
+        scope
+          .run(async () => {
+            const { readServiceUpdateDueUnderLease } =
+              await import("./arr-health-observation.js");
+            return readServiceUpdateDueUnderLease(lease.database, binding);
+          })
+          .catch(() => false),
       recordHealthObservation: (binding, sample) =>
         scope
           .run(async () => {
@@ -453,6 +476,14 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      readLocalReadiness: () =>
+        scope
+          .run(async () => {
+            const { readLocalReadinessUnderLease } =
+              await import("./local-system-health.js");
+            return readLocalReadinessUnderLease(lease.database);
+          })
+          .catch(() => false),
       readLocalMetricsAggregate: () =>
         scope
           .run(async () => {

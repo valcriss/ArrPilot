@@ -7,11 +7,16 @@ import {
   instrumentMcpToolCallbacks,
   type McpToolRecorder,
 } from "../application/local-mcp-telemetry.js";
-import { privateSystemHealthOutput } from "../application/private-system-health.js";
+import {
+  privateBackupStatusOutput,
+  privateSystemHealthOutput,
+} from "../application/private-system-health.js";
 import type { createLocalMcpSupervisionReader } from "../application/local-mcp-supervision.js";
 import {
   privateHealthHistoryInput,
   privateHealthHistoryOutput,
+  privateVersionInput,
+  privateVersionToolOutput,
   matchesHealthHistory,
 } from "../application/private-health-history.js";
 import {
@@ -826,7 +831,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           ],
           [
             "get_arrpilot_health",
-            "Read ArrPilot process uptime/memory, database allocation and loop status; backup status remains unknown without proof.",
+            "Read ArrPilot process uptime/memory, database allocation and loop status; backup status is explicit and remains unknown without proof.",
           ],
           [
             "get_supervision_report",
@@ -873,6 +878,64 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               };
             },
           );
+      }
+      if (
+        systemHealth &&
+        authInfo?.scopes.length === 2 &&
+        authInfo.scopes.includes("supervision:read") &&
+        authInfo.scopes.includes("library:read")
+      ) {
+        const outputSchema = privateBackupStatusOutput
+          .extend({ enabled: z.boolean() })
+          .partial({
+            archiveEvidence: true,
+            lastSuccessAtMs: true,
+            lastAttemptAtMs: true,
+            attemptsToday: true,
+            overdue: true,
+          });
+        server.registerTool(
+          "get_backup_status",
+          {
+            description:
+              "Read the proof-based last local sealed backup status, time and archive evidence. Explicit administrator supervision consent required. No archive path, key, content, restore or backup action.",
+            inputSchema: z.strictObject({}),
+            outputSchema,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (_input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: unknown = null;
+            try {
+              if (!signal.aborted)
+                result = await systemHealth(authInfo, signal);
+            } catch {
+              /* redact */
+            }
+            const out = privateSystemHealthOutput.safeParse(result);
+            if (!out.success || signal.aborted)
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "Supervision not authorized." },
+                ],
+              };
+            const backup = outputSchema.parse(
+              out.data.runtime.backup ?? { enabled: false, state: "unknown" },
+            );
+            return {
+              content: [{ type: "text", text: JSON.stringify(backup) }],
+              structuredContent: backup,
+            };
+          },
+        );
       }
       const health = options.readHealthHistory;
       if (health) {
@@ -942,6 +1005,74 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               return {
                 content: [{ type: "text", text: JSON.stringify(out.data) }],
                 structuredContent: out.data,
+              };
+            },
+          );
+        for (const [name, description] of [
+          [
+            "get_service_versions",
+            "Read the actually observed installed Arr version, configured branch and bounded observed version history.",
+          ],
+          [
+            "get_available_updates",
+            "Read the last native same-branch update evidence; disabled, failed, absent or stale evidence is unknown. A candidate is never a recommendation to install.",
+          ],
+          [
+            "get_version_compatibility",
+            "Compare the observed version with the last activation test and exact pinned read-only reference, without claiming compatibility for untested versions or capabilities.",
+          ],
+        ] as const)
+          server.registerTool(
+            name,
+            {
+              description:
+                description +
+                " One currently authorized active source. No live request, URL, release note, update, restart or configuration change.",
+              inputSchema: privateVersionInput,
+              outputSchema: privateVersionToolOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const query = { source: input.source, days: 1 as const };
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              let result: unknown = null;
+              try {
+                if (authInfo && !signal.aborted)
+                  result = await health(authInfo, query, signal);
+              } catch {
+                /* redact */
+              }
+              const out = privateHealthHistoryOutput.safeParse(result);
+              if (
+                !out.success ||
+                !out.data.versions ||
+                signal.aborted ||
+                !matchesHealthHistory(out.data, query)
+              )
+                return {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: "Source not visible or version evidence unavailable.",
+                    },
+                  ],
+                };
+              const summary = privateVersionToolOutput.parse({
+                ...out.data.versions,
+                source: out.data.source,
+                observedAtMs: out.data.observedAtMs,
+              });
+              return {
+                content: [{ type: "text", text: JSON.stringify(summary) }],
+                structuredContent: summary,
               };
             },
           );

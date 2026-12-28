@@ -16,7 +16,16 @@ type RuntimeOptions = {
   scheduler: () => JobSnapshot | undefined;
   collector: () => JobSnapshot | undefined;
   mcpAvailable: () => boolean;
+  backup?: () => LocalBackupStatus | undefined;
 };
+type LocalBackupStatus = Awaited<
+  ReturnType<
+    Extract<
+      Awaited<ReturnType<typeof acquireStartupDatabase>>,
+      { status: "verified" }
+    >["runLiveDailyBackup"]
+  >
+>;
 const n = z.int().nonnegative(),
   time = z.int().positive();
 const job = z.strictObject({
@@ -27,6 +36,21 @@ const job = z.strictObject({
   lastDurationMs: n.nullable(),
   lastOutcome: z.enum(["callback-returned", "callback-threw"]).nullable(),
   nextDueAtMs: time.nullable(),
+});
+export const privateBackupStatusOutput = z.strictObject({
+  enabled: z.literal(true),
+  state: z.enum([
+    "unknown",
+    "pending",
+    "failed",
+    "verified",
+    "missing-or-changed",
+  ]),
+  archiveEvidence: z.enum(["unknown", "verified", "missing-or-changed"]),
+  lastSuccessAtMs: time.nullable(),
+  lastAttemptAtMs: time.nullable(),
+  attemptsToday: z.int().min(0).max(3),
+  overdue: z.boolean(),
 });
 const dbOutput = z.strictObject({
   observedAtMs: time,
@@ -66,7 +90,14 @@ export const privateSystemHealthOutput = z.strictObject({
     scheduler: job.nullable(),
     collector: job.nullable(),
     mcpAvailable: z.boolean(),
-    backupStatus: z.literal("unknown"),
+    backupStatus: z.enum([
+      "unknown",
+      "pending",
+      "failed",
+      "verified",
+      "missing-or-changed",
+    ]),
+    backup: privateBackupStatusOutput.optional(),
   }),
 });
 type Permission = {
@@ -108,6 +139,7 @@ export function createPrivateSystemHealth(
       )
         return null;
       const memory = process.memoryUsage();
+      const backup = runtime.backup?.();
       const out = privateSystemHealthOutput.safeParse({
         ...snapshot.data,
         process: {
@@ -121,7 +153,8 @@ export function createPrivateSystemHealth(
           scheduler: runtime.scheduler() ?? null,
           collector: runtime.collector() ?? null,
           mcpAvailable: runtime.mcpAvailable(),
-          backupStatus: "unknown",
+          backupStatus: backup?.state ?? "unknown",
+          ...(backup ? { backup } : {}),
         },
       });
       return out.success ? out.data : null;

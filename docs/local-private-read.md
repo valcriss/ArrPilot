@@ -1300,3 +1300,113 @@ peuvent revenir à zéro à minuit ; ne pas en calculer un taux de compteur
 monotone. Une durée non observée est omise plutôt que mise à zéro.
 L'heure de fin d'un callback ne vaut pas preuve de disponibilité native.
 Aucun appel à Sonarr/Radarr n'est provoqué par le scrape.
+
+### Sauvegarde quotidienne SQLite à chaud (option locale)
+
+Le parcours privé local permet d'activer une sauvegarde scellée
+indépendamment du collecteur Arr. Rien n'est exécuté par défaut. L'opérateur
+choisit quatre emplacements **privés**, absolus et canoniques, distincts
+de la base, les uns des autres et de ses archives manuelles :
+
+- `ARRPILOT_LIVE_BACKUP=1` dans le mode privé actif avec approbation ;
+- `ARRPILOT_LIVE_BACKUP_ARCHIVE_DIR` : répertoire dédié, 0700, idéalement
+  sur un volume séparé ;
+- `ARRPILOT_LIVE_BACKUP_SCRATCH_DIR` : répertoire privé 0700 sur tmpfs
+  (aucun repli vers du stockage persistant pour le clair) ;
+- `ARRPILOT_LIVE_BACKUP_JOURNAL_FILE` : fichier SQLite distinct dans un
+  autre répertoire privé 0700, créé 0600 si absent ;
+- `ARRPILOT_LIVE_BACKUP_KEY_FILE` : fichier régulier privé avec 64
+  caractères hexadécimaux minuscules, clé d'archive indépendante de la clé
+  d'installation. Conserver les clés requises séparément en lieu sûr.
+
+Le paramétrage invalide ne démarre pas la recette, et aucune destination
+ni clé n'est acceptée via HTTP/MCP. Le cycle sérialisé consulte le
+fuseau enregistré de l'installation ; au plus une archive quotidienne
+après 03 h locale, trois tentatives au maximum. L'intention est durable
+avant publication. Un redémarrage peut reprendre une archive déjà
+publiée mais non confirmée seulement après authentification et contrôle
+des clés nécessaires. La copie utilise l'API native de backup SQLite,
+cohérente avec les commits WAL ; elle ne relit pas une simple copie de
+fichier ouvert. Une voie de lecture dédiée conserve le verrou de
+maintenance serveur pendant le snapshot et laisse les opérations
+ordinaires admises ; l'arrêt attend le backup.
+
+La rétention par défaut garde 7 jours, 4 semaines et 6 mois calendaires
+(`ARRPILOT_LIVE_BACKUP_KEEP_DAILY` 1–30,
+`ARRPILOT_LIVE_BACKUP_KEEP_WEEKLY` 1–12,
+`ARRPILOT_LIVE_BACKUP_KEEP_MONTHLY` 1–12). Elle ne s'applique qu'aux
+archives vérifiées créées par ce journal, dont l'identité et l'empreinte
+de métadonnées n'ont pas changé ; la dernière vérifiée est protégée.
+Une archive manuelle, inconnue, modifiée ou occupée n'est jamais
+supprimée. Le répertoire est borné et un manque de capacité provoque
+un échec explicite, pas la suppression d'archives étrangères.
+
+L'administration Web MFA et `get_backup_status` (scope distinct
+`supervision:read`) affichent la date de dernière vérification
+réussie, la preuve actuelle de présence/identité, l'échec ou le retard
+de plus de 48 heures. Ces valeurs n'exposent ni chemins, ni noms
+d'archives, ni clé ni contenu ; la présence d'un fichier seule
+n'est pas une preuve de réussite. Prometheus local peut exploiter
+`arrpilot_backup_last_success_timestamp_seconds`,
+`arrpilot_backup_archive_verified` et `arrpilot_backup_overdue`.
+Une archive modifiée après vérification est signalée comme telle. Au
+redémarrage, la dernière archive est authentifiée avec les clés courantes ;
+un échec reste signalé jusqu’à une nouvelle vérification réussie.
+Ne pas confondre dernier succès historique et preuve actuelle.
+Recette de restauration hors ligne toujours obligatoire avant production ;
+aucune restauration automatique ou MCP. Ne pas monter ces volumes
+sur la recette Arr personnelle sans décision explicite de l'opérateur.
+
+### Versions observées et mises à jour Arr
+
+Le collecteur indépendant conserve la version effectivement reçue du
+`GET /api/v3/system/status` (produit attendu, version numérique bornée,
+branche configurée parmi les valeurs connues). La version du dernier
+test d'activation reste distincte. Un écart rend l'activation
+incompatible pour ses opérations ; aucune reconfiguration ni mise à jour
+automatique. La version réellement observée devient ancienne si le
+dernier contrôle de santé n'est plus celui associé à cette observation
+ou si elle dépasse deux minutes. Le collecteur de santé observe le statut
+à sa cadence existante et conserve la dernière preuve de chaque heure
+UTC, au plus 366 jours. Les changements entre deux observations horaires
+ne sont pas reconstruits. L'historique consultable montre les 30 derniers
+changements retenus, avec troncature explicite.
+
+`get_service_versions`, `get_available_updates` et
+`get_version_compatibility` consultent l'état déjà conservé pour une
+instance actuellement autorisée, comme la section « Versions et mises à
+jour » du Web. Ils ne contactent pas Arr. La référence de lecture
+épinglée est Sonarr 4.0.20.3014 / Radarr 7.0.3.10918 ; une correspondance
+n'est pas une garantie de toutes les fonctionnalités. Les autres versions
+restent non testées par cette matrice. Une version différente de celle
+approuvée à l'activation est explicitement signalée ; aucune capacité
+non établie n'est utilisée.
+
+Les mises à jour sont **désactivées par défaut**. L'opérateur peut activer
+`ARRPILOT_VERSION_UPDATES=1` avec le collecteur privé actif et épinglé
+`ARRPILOT_HEALTH_MONITOR=1` : c'est un GET natif borné `/api/v3/update`
+sur une version de référence exacte déjà approuvée. Ce point Arr peut
+interroger son fournisseur de versions ; ArrPilot n'effectue pas de
+requête Internet directe. Un seul contrôle réellement tenté au plus par
+24 heures pour cette activation est conservé, y compris un échec.
+Un résultat vide, refusé, mal formé, d'une autre branche, obsolète ou
+contradictoire est inconnu, jamais « à jour ». Une candidate doit être
+uniquement celle déclarée dernière, installable et strictement supérieure
+à la version observée, sur la branche configurée exacte ; une bêta ne
+sera pas proposée à une branche stable. Les dates de contrôle et
+d'observation sont distinctes, et les candidats périmés sont masqués.
+Les liens fixes vers les pages officielles de releases Sonarr/Radarr ne
+proviennent pas de la réponse native ; la présence de notes pour une
+candidate particulière n'est pas affirmée. Aucun URL de téléchargement,
+fichier, hash, notes brutes, identifiant de compte ou chemin n'est
+persisté ou transmis ; aucune commande de mise à jour, redémarrage ou
+installation n'est exposée.
+
+Le contrat de l'update GET est contrôlé à partir des sources épinglées
+officielles [Sonarr UpdateController](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Update/UpdateController.cs)
+et [Radarr UpdateController](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Update/UpdateController.cs)
+(déclarations latest/installable/installed) ; la branche configurée
+provient de leur SystemController au même tag. La compatibilité native
+isolée observe le statut réel ; les réponses de mise à jour sont
+testées sur fixtures sans accès au fournisseur amont. L'absence de
+preuve reste affichée comme telle.
