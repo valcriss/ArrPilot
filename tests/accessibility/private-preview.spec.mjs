@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import process from "node:process";
+import { URL } from "node:url";
 import { localPreviewFixtureCode } from "../../apps/server/test/local-preview-fixture.mjs";
 
 const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
@@ -25,6 +26,36 @@ async function check(page, label) {
     label + " responsive width",
   ).toBe(true);
 }
+async function submitLoginStep(page, endpoint, expectedOrigin) {
+  const responsePromise = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === endpoint &&
+      response.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Continuer" }).click();
+  const response = await responsePromise;
+  const headers = await response.request().allHeaders();
+  // Classify only request metadata; never log a credential, cookie or raw header.
+  const origin = headers.origin;
+  expect({
+    status: response.status(),
+    origin:
+      origin === expectedOrigin
+        ? "same-origin"
+        : origin === "null"
+          ? "null"
+          : origin === undefined
+            ? "missing"
+            : "other",
+    fetchSite:
+      headers["sec-fetch-site"] === "same-origin"
+        ? "same-origin"
+        : headers["sec-fetch-site"] === undefined
+          ? "missing"
+          : "other",
+  }).toMatchObject({ status: 204, origin: "same-origin" });
+}
+
 test("private login MFA and authenticated source setup have no automated WCAG A/AA violations", async ({
   page,
 }) => {
@@ -44,13 +75,21 @@ test("private login MFA and authenticated source setup have no automated WCAG A/
     await check(page, "login FR");
     await page.getByLabel("Adresse e-mail").fill(fixture.email);
     await page.getByLabel("Mot de passe").fill(fixture.password);
-    await page.getByRole("button", { name: "Continuer" }).click();
+    await submitLoginStep(
+      page,
+      "/api/v1/demo/login/password",
+      new URL(fixture.url).origin,
+    );
     await expect(page.getByLabel("Code de vérification")).toBeVisible();
     await check(page, "MFA FR");
     await page
       .getByLabel("Code de vérification")
       .fill(localPreviewFixtureCode());
-    await page.getByRole("button", { name: "Continuer" }).click();
+    await submitLoginStep(
+      page,
+      "/api/v1/demo/login/totp",
+      new URL(fixture.url).origin,
+    );
     await expect(
       page.getByRole("link", { name: "Configurer une instance" }),
     ).toBeVisible();
