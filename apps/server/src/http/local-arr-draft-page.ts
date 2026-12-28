@@ -20,6 +20,8 @@ import {
   maxPrivateReleaseWindowDays,
   privateMovieReleaseKinds,
 } from "../application/private-movie-release-dates.js";
+import { summarizePrivateEpisodeFiles } from "../application/private-sonarr-episode-file-statistics.js";
+import { classifyPrivateEpisodeFile } from "../application/private-sonarr-episode-file-filter.js";
 import { indexPrivateWorkKeys } from "../application/private-work-identity.js";
 import { maxPrivateCatalogueRows } from "../application/private-arr-catalogue-limits.js";
 import { maxFixtureEntries } from "../application/fixture-addition-batch.js";
@@ -2993,6 +2995,8 @@ function attachApprovalStarter(row, item) {
 }
 // The same identity rule is used by the private server projections.
 const privateWorkKeys = ${indexPrivateWorkKeys.toString()};
+const episodeFileCriterion = ${classifyPrivateEpisodeFile.toString()};
+const episodeFileStatistics = ${summarizePrivateEpisodeFiles.toString()};
 function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
   if (!entry.episodeRead) return;
   const { draftId, selection, deadline } = entry.episodeRead;
@@ -3002,7 +3006,7 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
   const files = document.createElement("input");
   files.type = "checkbox";
   const fileLabel = document.createElement("label");
-  fileLabel.append(files, " Inclure la taille et la résolution déclarées");
+  fileLabel.append(files, " Inclure les caractéristiques déclarées du fichier");
   button.setAttribute("aria-label", button.textContent + " : " + entry.title +
     (entry.sourceLabel ? " · " + entry.sourceLabel : ""));
   const status = document.createElement("p");
@@ -3054,6 +3058,56 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
     for (const season of seasons.keys()) {
       selector.add(new Option(season === 0 ? "Épisodes spéciaux" : "Saison " + season, String(season)));
     }
+    const fileFilters = document.createElement("details");
+    fileFilters.hidden = !files.checked;
+    const fileFilterTitle = document.createElement("summary");
+    fileFilterTitle.textContent = "Filtrer les fichiers déclarés des épisodes";
+    const fileFilterNote = document.createElement("p");
+    fileFilterNote.textContent = "Les filtres portent uniquement sur les fichiers exacts signalés par cette série. Les informations inconnues sont exclues des correspondances; les attributs audio doivent être présents sur une même piste.";
+    const filterCounts = document.createElement("p");
+    filterCounts.setAttribute("role", "status");
+    const fileFields = [];
+    function addFileField(key, caption, values, numeric = false) {
+      const field = document.createElement("select");
+      field.add(new Option("Tous", ""));
+      for (const value of [...new Set(values.filter(v => v !== null && v !== undefined))].sort(numeric ? (a,b)=>a-b : undefined)) {
+        field.add(new Option(String(value), String(value)));
+      }
+      const label = document.createElement("label");
+      label.append(caption + " ", field);
+      fileFields.push({ key, field, numeric });
+      fileFilters.append(label);
+      return field;
+    }
+    const declaredFiles = files.checked ? episodes.filter(e=>e.hasFile===true&&e.declaredFile).map(e=>e.declaredFile) : [];
+    const audioTracks = declaredFiles.flatMap(f=>f.technical?.audioTracks||[]);
+    fileFilters.append(fileFilterTitle, fileFilterNote);
+    addFileField("videoCodec", "Codec vidéo épisode", ${JSON.stringify(videoCodecs)});
+    addFileField("dynamicRange", "HDR épisode", ${JSON.stringify(dynamicRanges)});
+    addFileField("audioCodec", "Codec audio épisode", ${JSON.stringify(audioCodecs)});
+    addFileField("audioLanguage", "Langue audio épisode", audioTracks.map(a=>a.language));
+    addFileField("audioChannels", "Canaux audio épisode", audioTracks.map(a=>a.channels), true);
+    const audioSummaries = declaredFiles.map(f=>f.audioSummary).filter(Boolean);
+    if(audioSummaries.length){
+      const summaryNote=document.createElement("p");
+      summaryNote.textContent="Audio global Sonarr : ces trois critères sont indépendants et ne confirment pas une même piste.";
+      fileFilters.append(summaryNote);
+      addFileField("reportedAudioCodec", "Codec audio global déclaré", ${JSON.stringify(audioCodecs)});
+      addFileField("reportedAudioChannels", "Canaux audio globaux déclarés", audioSummaries.map(a=>a.channels), true);
+      addFileField("reportedAudioLanguage", "Langue audio globale déclarée", audioSummaries.flatMap(a=>a.languages||[]));
+    }
+    addFileField("subtitleLanguage", "Langue sous-titres épisode", declaredFiles.flatMap(f=>f.technical?.subtitleLanguages||[]));
+    addFileField("fileQualityId", "Qualité locale épisode", declaredFiles.map(f=>f.quality?.qualityId), true);
+    addFileField("customFormatId", "Format local épisode", declaredFiles.flatMap(f=>f.quality?.customFormatIds||[]), true);
+    const scores=declaredFiles.map(f=>f.quality?.customFormatScore);
+    const minScore=addFileField("minCustomFormatScore", "Score minimal épisode", scores, true);
+    const maxScore=addFileField("maxCustomFormatScore", "Score maximal épisode", scores, true);
+    const resetFileFilters = document.createElement("button");
+    resetFileFilters.type = "button";
+    resetFileFilters.textContent = "Réinitialiser les filtres fichier";
+    function resetFileFields() { for (const { field } of fileFields) field.value = ""; }
+    resetFileFilters.addEventListener("click", () => { resetFileFields(); page=0; render(); });
+    fileFilters.append(resetFileFilters, filterCounts);
     const coverage = document.createElement("details");
     const coverageSummary = document.createElement("summary");
     coverageSummary.textContent = "Disponibilité par saison";
@@ -3087,6 +3141,7 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
           missing.addEventListener("click", () => {
             selector.value = String(row.seasonNumber);
             availability.value = "noFileAired";
+            resetFileFields();
             page = 0;
             render();
             availability.focus();
@@ -3176,6 +3231,12 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
     preview.append(previewTitle, previewNote, modeLabel, countLabel, specialsLabel, exact, previewButton, previewOutput);
     const list = document.createElement("ul");
     const overview = document.createElement("p");
+    const statistics = document.createElement("details");
+    statistics.hidden = !files.checked;
+    const statisticsTitle=document.createElement("summary");
+    statisticsTitle.textContent="Statistiques des épisodes filtrés";
+    const statisticsBody=document.createElement("div");
+    statistics.append(statisticsTitle,statisticsBody);
     const nav = document.createElement("nav");
     nav.setAttribute("aria-label", "Pages des épisodes");
     const previous = document.createElement("button");
@@ -3189,9 +3250,43 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
     let page = 0;
     function render() {
       const seasonRows = seasons.get(Number(selector.value)) || [];
-      const rows = availability.value === "" ? seasonRows : seasonRows.filter(
+      const candidates = availability.value === "" ? seasonRows : seasonRows.filter(
         (episode) => episode.availability === availability.value
       );
+      const activeFilters = files.checked ? Object.fromEntries(fileFields.filter(({field})=>field.value!=="").map(({key,field,numeric})=>[key,numeric?Number(field.value):field.value])) : {};
+      let unknownFiles=0, excludedFiles=0;
+      const invalidBounds=minScore.value!==""&&maxScore.value!==""&&Number(minScore.value)>Number(maxScore.value);
+      const rows = invalidBounds ? [] : Object.keys(activeFilters).length===0 ? candidates :
+        candidates.filter(row=>{
+          const verdict=episodeFileCriterion(row,activeFilters);
+          if(verdict===null)unknownFiles++;else if(verdict===false)excludedFiles++;
+          return verdict===true;
+        });
+      filterCounts.textContent=invalidBounds ? "Le score minimal ne peut pas dépasser le score maximal." : Object.keys(activeFilters).length ?
+          rows.length+" correspondance(s) sur "+candidates.length+" épisodes · Exclus : "+excludedFiles+" · Informations inconnues : "+unknownFiles+".": "";
+      if(files.checked){
+        statisticsBody.replaceChildren();
+        const stats=episodeFileStatistics(rows);
+        const note=document.createElement("p");
+        note.textContent=stats.reportedFileEpisodes+"/"+stats.episodes+" épisodes avec fichier signalé, "+stats.exactDeclarationEpisodes+" déclarations exactes. Les mêmes fichiers peuvent être liés à plusieurs épisodes; aucun comptage de fichiers uniques ni stockage physique.";
+        const dl=document.createElement("dl");
+        for(const [key,label] of Object.entries({
+          videoCodecs:"Codecs vidéo",dynamicRanges:"HDR",dimensions:"Dimensions",
+          trackAudioCodecs:"Codecs audio par piste",trackAudioLanguages:"Langues audio par piste",
+          reportedAudioCodecs:"Codecs audio globaux",reportedAudioLanguages:"Langues audio globales",
+          subtitleLanguages:"Langues de sous-titres",qualityIds:"Qualités locales",customFormatIds:"Formats locaux",scoreSigns:"Signes du score déclaré",
+        })){
+          const value=stats.distributions[key];
+          const title=document.createElement("dt");title.textContent=label;
+          const detail=document.createElement("dd");
+          detail.textContent=(value.buckets.map(b=>b.value+": "+b.count).join(" · ")||"Aucune valeur connue")+
+            " · Inconnus : "+value.unknownEpisodes+" · Vides : "+value.emptyEpisodes+
+            (value.partialEpisodes?" · Partiels : "+value.partialEpisodes:"")+
+            (value.omittedMemberships?" · Appartenances non affichées : "+value.omittedMemberships:"");
+          dl.append(title,detail);
+        }
+        statisticsBody.append(note,dl);
+      }
       const start = page * pageSize;
       const end = Math.min(rows.length, start + pageSize);
       const reported = rows.filter(({ hasFile }) => hasFile === true).length;
@@ -3217,13 +3312,27 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
           episode.hasFile === true ? "Fichier signalé" : episode.hasFile === false ? "Aucun fichier signalé" : "Information fichier inconnue",
         ].join(" · ");
         const declared = episode.declaredFile;
-        if (episode.hasFile === true && declared) {
+        if (files.checked && episode.hasFile === true && declared) {
           const metadata = [
             typeof declared.resolution === "string" && /^[1-9][0-9]{0,4}x[1-9][0-9]{0,4}$/.test(declared.resolution)
               ? declared.resolution.replace("x", " × ") : "",
             Number.isSafeInteger(declared.sizeBytes) && declared.sizeBytes > 0
               ? new Intl.NumberFormat("fr-FR").format(declared.sizeBytes) + " octets" : "",
           ].filter(Boolean);
+          const t=declared.technical,q=declared.quality,lang=v=>typeof v==="string"&&/^(?!(?:und|mul|zxx|mis)(?:-|$))[a-z]{2,3}(?:-[a-z]{4})?(?:-(?:[a-z]{2}|[0-9]{3}))?$/.test(v),channels=v=>typeof v==="number"&&v>0&&v<=32&&Number.isInteger(v*10),localId=v=>Number.isSafeInteger(v)&&v>0&&v<=2147483647;
+          if(t&&typeof t==="object"&&(t.videoCodec===null||${JSON.stringify(videoCodecs)}.includes(t.videoCodec))&&(t.dynamicRange===null||${JSON.stringify(dynamicRanges)}.includes(t.dynamicRange))&&(t.audioTracks===null||(Array.isArray(t.audioTracks)&&t.audioTracks.length<=16&&t.audioTracks.every(a=>a&&(a.codec===null||${JSON.stringify(audioCodecs)}.includes(a.codec))&&(a.language===null||lang(a.language))&&(a.channels===null||channels(a.channels)))))&&(t.subtitleLanguages===null||(Array.isArray(t.subtitleLanguages)&&t.subtitleLanguages.length<=32&&t.subtitleLanguages.every(v=>v===null||lang(v))))){
+            if(t.videoCodec!==null)metadata.push("Vidéo : "+t.videoCodec);if(t.dynamicRange!==null)metadata.push("HDR : "+t.dynamicRange);
+            if(t.audioTracks!==null)metadata.push("Audio : "+(t.audioTracks.length?t.audioTracks.map(a=>[a.codec??"?",a.language??"?",a.channels??"?"].join(" / ")).join(" ; "):"aucune piste déclarée"));
+            if(t.subtitleLanguages!==null)metadata.push("Sous-titres : "+(t.subtitleLanguages.length?t.subtitleLanguages.map(v=>v??"?").join(", "):"aucun déclaré"));
+          }
+          const a=declared.audioSummary;
+          if(a&&typeof a==="object"&&(a.codec===null||${JSON.stringify(audioCodecs)}.includes(a.codec))&&(a.channels===null||channels(a.channels))&&(a.streamCount===null||(Number.isInteger(a.streamCount)&&a.streamCount>0&&a.streamCount<=64))&&(a.languages===null||(Array.isArray(a.languages)&&a.languages.length<=64&&a.languages.every(v=>v===null||lang(v))))){
+            const parts=[a.codec??"",a.channels===null?"":String(a.channels),a.streamCount===null?"":String(a.streamCount)+" flux",a.languages===null?"":a.languages.map(v=>v??"?").join(", ")].filter(Boolean);
+            if(parts.length)metadata.push("Audio global (sans association par piste) : "+parts.join(" / "));
+          }
+          if(q&&typeof q==="object"&&(q.qualityId===null||localId(q.qualityId))&&(q.customFormatIds===null||(Array.isArray(q.customFormatIds)&&q.customFormatIds.length<=64&&q.customFormatIds.every((v,i)=>localId(v)&&(i===0||v>q.customFormatIds[i-1]))))&&(q.customFormatScore===null||(Number.isSafeInteger(q.customFormatScore)&&q.customFormatScore>=-2147483648&&q.customFormatScore<=2147483647))){
+            if(q.qualityId!==null)metadata.push("Qualité locale : "+q.qualityId);if(q.customFormatIds!==null)metadata.push("Formats locaux : "+(q.customFormatIds.length?q.customFormatIds.join(", "):"aucun déclaré"));if(q.customFormatScore!==null)metadata.push("Score déclaré : "+q.customFormatScore);
+          }
           if (metadata.length) detail.textContent += " · Fichier déclaré : " + metadata.join(", ");
         }
         item.append(title, document.createElement("br"), detail);
@@ -3233,13 +3342,13 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
       previous.disabled = page === 0;
       next.disabled = end >= rows.length;
     }
-    for (const field of [selector, availability]) {
+    for (const field of [selector, availability, ...fileFields.map(f=>f.field)]) {
       field.addEventListener("change", () => { page = 0; render(); });
     }
     previous.addEventListener("click", () => { if (!previous.disabled) { page--; render(); } });
     next.addEventListener("click", () => { if (!next.disabled) { page++; render(); } });
     status.textContent = "Épisodes lus sur cette source, sans vérification des fichiers sur disque.";
-    content.replaceChildren(coverage, preview, label, availabilityLabel, overview, list, nav);
+    content.replaceChildren(coverage, preview, label, availabilityLabel, fileFilters, statistics, overview, list, nav);
     render();
   }
   async function read(choice, previewOutput) {

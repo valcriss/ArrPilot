@@ -1,3 +1,9 @@
+import { projectPrivateSonarrEpisodes } from "../dist/application/private-sonarr-episodes.js";
+import {
+  privateEpisodePageInput,
+  projectPrivateEpisodePage,
+} from "../dist/application/local-mcp-private-episode-page.js";
+import { summarizePrivateSonarrSeasons } from "../dist/application/private-sonarr-season-coverage.js";
 import { projectReleaseLifecycleHistory } from "../dist/application/private-release-lifecycle.js";
 import { createReleaseEvidenceFingerprints } from "../dist/application/private-release-evidence-fingerprint.js";
 import { projectReleaseEvidenceObservation } from "../dist/application/private-release-evidence-observation.js";
@@ -298,8 +304,13 @@ async function seedSyntheticEpisodeFileMetadata(data, target) {
       MediaInfo: JSON.stringify({
         width: 1920,
         height: 1080,
-        audioLanguages: [],
-        subtitles: [],
+        videoFormat: "hevc",
+        audioFormat: "dts",
+        audioChannels: 6,
+        audioChannelPositions: "5.1",
+        audioStreamCount: 2,
+        audioLanguages: ["fra", "eng"],
+        subtitles: ["fra"],
       }),
       Languages: "[]",
       IndexerFlags: 0,
@@ -852,6 +863,90 @@ async function withVendor(kind, binary, version, run) {
         await startChild();
         await waitForStatus(child, probe, version);
         await assert.rejects(lstat(path), { code: "ENOENT" });
+        if (kind === "sonarr") {
+          // Native 4.0.20.3014 emits flat MediaInfoResource fields, not per-track arrays.
+          // Exercise the real exact embedded-file GET after the isolated seed, not a mock.
+          const observed = await globalThis.fetch(
+            "http://127.0.0.1:" +
+              port +
+              "/compat/api/v3/episode?seriesId=" +
+              target.seriesId +
+              "&includeEpisodeFile=true",
+            {
+              headers: { "X-Api-Key": key },
+              redirect: "error",
+              signal: globalThis.AbortSignal.timeout(6000),
+            },
+          );
+          assert.equal(observed.status, 200);
+          const raw = await observed.json();
+          const project = projectPrivateSonarrEpisodes(
+            target.seriesId,
+            raw,
+            true,
+          );
+          assert.ok(project);
+          const episode = project.find(
+            (r) =>
+              r.seasonNumber === target.seasonNumber &&
+              r.episodeNumber === target.episodeNumber,
+          );
+          assert.equal(episode.hasFile, true);
+          assert.equal(episode.declaredFile.sizeBytes, 1024);
+          assert.equal(episode.declaredFile.resolution, "1920x1080");
+          assert.equal(episode.declaredFile.technical.videoCodec, "hevc");
+          assert.equal(episode.declaredFile.technical.audioTracks, null);
+          assert.deepEqual(episode.declaredFile.technical.subtitleLanguages, [
+            "fra",
+          ]);
+          assert.deepEqual(episode.declaredFile.audioSummary, {
+            codec: "dts",
+            channels: 5.1,
+            streamCount: 2,
+            languages: ["fra", "eng"],
+          });
+          assert.equal(episode.declaredFile.quality.qualityId, 3);
+          assert.doesNotMatch(
+            JSON.stringify(project),
+            /Fictional-metadata-only|fictional-series|episodeFileId/u,
+          );
+          const now = Date.now(),
+            coverage = summarizePrivateSonarrSeasons(project, now);
+          const query = privateEpisodePageInput.parse({
+            source: "arr-12345678-1234-1234-1234-123456789abc",
+            episodeRef: "eps_" + "a".repeat(43),
+            includeFileDetails: true,
+            fileFilter: {
+              videoCodec: "hevc",
+              reportedAudioCodec: "dts",
+              reportedAudioLanguage: "fra",
+              fileQualityId: 3,
+              subtitleLanguage: "fra",
+            },
+          });
+          const filter = projectPrivateEpisodePage(
+            project,
+            query,
+            coverage,
+            now,
+          );
+          assert.equal(filter.totalMatches, 1);
+          assert.deepEqual(filter.rows[0], episode);
+          const sameTrack = projectPrivateEpisodePage(
+            project,
+            {
+              ...query,
+              fileFilter: { audioCodec: "dts", audioLanguage: "fra" },
+            },
+            coverage,
+            now,
+          );
+          assert.equal(sameTrack.totalMatches, 0);
+          assert.ok(sameTrack.fileFilterSummary.unknown >= 1);
+          process.stdout.write(
+            "Verified exact native Sonarr embedded file and flat-audio filter: no invented same-track association or disk check.\n",
+          );
+        }
         return { fileId, sizeBytes: 1024 };
       },
       addFilmMetadata: async (movie) => {

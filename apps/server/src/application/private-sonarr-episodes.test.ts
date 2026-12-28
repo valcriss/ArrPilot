@@ -178,3 +178,163 @@ test("50,000 synthetic episodes across bounded exact-series reads preserve avail
     unknown: 12500,
   });
 });
+
+test("exact selected episode file declares technical and quality metadata without paths, IDs or inferred counts", () => {
+  const file = {
+    id: 501,
+    seriesId: 7,
+    path: "/private/episode-file",
+    size: 345678901,
+    mediaInfo: {
+      resolution: "1920x1080",
+      videoCodec: "HEVC",
+      videoDynamicRangeType: "HDR10",
+      audioStreams: [
+        {
+          codec: "DTS",
+          language: "fra",
+          channels: 5.1,
+          title: "private track",
+        },
+      ],
+      subtitleStreams: [{ language: "fra" }],
+    },
+    quality: { quality: { id: 5, name: "private quality" } },
+    customFormats: [{ id: 17, name: "private format" }],
+    customFormatScore: -5,
+  };
+  const entry = { ...example, episodeFileId: 501, episodeFile: file };
+  const result = projectPrivateSonarrEpisodes(7, [entry], true)!;
+  expect(result[0]?.declaredFile).toEqual({
+    sizeBytes: 345678901,
+    resolution: "1920x1080",
+    technical: {
+      videoCodec: "hevc",
+      dynamicRange: "hdr10",
+      audioTracks: [{ codec: "dts", language: "fra", channels: 5.1 }],
+      subtitleLanguages: ["fra"],
+    },
+    quality: { qualityId: 5, customFormatIds: [17], customFormatScore: -5 },
+  });
+  expect(JSON.stringify(result)).not.toMatch(/private|501/);
+  expect(
+    projectPrivateSonarrEpisodes(7, [entry], false)?.[0],
+  ).not.toHaveProperty("declaredFile");
+  for (const row of [
+    { ...entry, hasFile: false },
+    { ...entry, hasFile: null },
+    { ...entry, episodeFileId: 502 },
+    { ...entry, episodeFile: { ...file, seriesId: 8 } },
+  ])
+    expect(
+      projectPrivateSonarrEpisodes(7, [row], true)?.[0],
+    ).not.toHaveProperty("declaredFile");
+  const sparse = {
+    ...entry,
+    episodeFile: {
+      ...file,
+      size: null,
+      mediaInfo: null,
+      quality: null,
+      customFormats: [],
+      customFormatScore: 0,
+    },
+  };
+  expect(
+    projectPrivateSonarrEpisodes(7, [sparse], true)?.[0]?.declaredFile,
+  ).toEqual({
+    sizeBytes: null,
+    resolution: null,
+    quality: { qualityId: null, customFormatIds: [], customFormatScore: 0 },
+  });
+  const shared = projectPrivateSonarrEpisodes(
+    7,
+    [entry, { ...entry, id: 102, episodeNumber: 2 }],
+    true,
+  )!;
+  expect(shared).toHaveLength(2);
+  expect(shared[0]?.declaredFile).toEqual(shared[1]?.declaredFile);
+});
+
+test("refuses an expanded normalized details observation above the byte cap without truncating", () => {
+  const raw = Array.from({ length: maxPrivateSonarrEpisodes }, (_, i) => ({
+    id: i + 1,
+    seriesId: 7,
+    seasonNumber: 1,
+    episodeNumber: i + 1,
+    hasFile: true,
+    episodeFileId: i + 1,
+    episodeFile: {
+      id: i + 1,
+      seriesId: 7,
+      mediaInfo: {
+        audioStreams: Array.from({ length: 16 }, () => ({})),
+        subtitleStreams: Array.from({ length: 32 }, () => ({})),
+      },
+    },
+  }));
+  expect(Buffer.byteLength(JSON.stringify(raw))).toBeLessThan(
+    maxPrivateSonarrEpisodeBytes,
+  );
+  expect(projectPrivateSonarrEpisodes(7, raw, false)).toHaveLength(
+    maxPrivateSonarrEpisodes,
+  );
+  expect(projectPrivateSonarrEpisodes(7, raw, true)).toBeNull();
+});
+
+test("projects the pinned native Sonarr flat audio and subtitle declaration without inventing track associations", () => {
+  const raw = [
+    {
+      id: 21,
+      seriesId: 7,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      hasFile: true,
+      episodeFileId: 5,
+      episodeFile: {
+        id: 5,
+        seriesId: 7,
+        size: 1024,
+        quality: { quality: { id: 3 } },
+        mediaInfo: {
+          resolution: "1920x1080",
+          videoCodec: "HEVC",
+          videoDynamicRangeType: "HDR10",
+          audioCodec: "EAC3 Atmos",
+          audioChannels: 5.1,
+          audioStreamCount: 2,
+          audioLanguages: "fra/eng",
+          subtitles: "fra/und",
+        },
+        path: "/fixture/private.mkv",
+      },
+    },
+  ];
+  const rows = projectPrivateSonarrEpisodes(7, raw, true);
+  expect(rows?.[0]?.declaredFile).toEqual({
+    sizeBytes: 1024,
+    resolution: "1920x1080",
+    technical: {
+      videoCodec: "hevc",
+      dynamicRange: "hdr10",
+      audioTracks: null,
+      subtitleLanguages: ["fra", null],
+    },
+    audioSummary: {
+      codec: "eac3",
+      channels: 5.1,
+      streamCount: 2,
+      languages: ["fra", "eng"],
+    },
+    quality: { qualityId: 3, customFormatIds: null, customFormatScore: null },
+  });
+  expect(JSON.stringify(rows)).not.toContain("private.mkv");
+  expect(projectPrivateSonarrEpisodes(7, raw, false)?.[0]).not.toHaveProperty(
+    "declaredFile",
+  );
+  raw[0]!.episodeFile.mediaInfo.audioLanguages = "secret note/und";
+  expect(
+    projectPrivateSonarrEpisodes(7, raw, true)?.[0]?.declaredFile?.audioSummary
+      ?.languages,
+  ).toBeNull();
+});

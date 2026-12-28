@@ -268,6 +268,25 @@ test("the private setup saves disabled drafts after two factors and never reveal
                     declaredFile: {
                       sizeBytes: 345678901,
                       resolution: "1920x1080",
+                      technical: {
+                        videoCodec: "hevc",
+                        dynamicRange: "hdr10",
+                        audioTracks: [
+                          { codec: "dts", language: "fra", channels: 5.1 },
+                        ],
+                        subtitleLanguages: ["fra"],
+                      },
+                      audioSummary: {
+                        codec: "dts",
+                        channels: 5.1,
+                        streamCount: 2,
+                        languages: ["fra", "eng"],
+                      },
+                      quality: {
+                        qualityId: 5,
+                        customFormatIds: [17],
+                        customFormatScore: -5,
+                      },
                     },
                   }
                 : {}),
@@ -2011,8 +2030,14 @@ test("the private setup saves disabled drafts after two factors and never reveal
     ).toBeVisible();
     expect(episodeCalls).toHaveLength(1);
     expect(await episodeSheet.innerHTML()).not.toContain(episodeSelection);
+    await expect(episodeSheet.getByText(/Vidéo : hevc/u)).toHaveCount(0);
+    await expect(
+      episodeSheet.getByText("Filtrer les fichiers déclarés des épisodes", {
+        exact: true,
+      }),
+    ).not.toBeVisible();
     const detailsToggle = episodeSheet.getByRole("checkbox", {
-      name: "Inclure la taille et la résolution déclarées",
+      name: "Inclure les caractéristiques déclarées du fichier",
     });
     await detailsToggle.check();
     expect(episodeCalls).toHaveLength(1);
@@ -2023,6 +2048,74 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       episodeSheet.getByText(/1920 × 1080.*345\s678\s901 octets/u),
     ).toBeVisible();
+    await expect(
+      episodeSheet.getByText(
+        /Vidéo : hevc.*HDR : hdr10.*Audio : dts \/ fra \/ 5.1.*Qualité locale : 5.*Formats locaux : 17.*Score déclaré : -5/u,
+      ),
+    ).toBeVisible();
+
+    await episodeSheet
+      .getByText("Filtrer les fichiers déclarés des épisodes", { exact: true })
+      .click();
+    await episodeSheet
+      .getByRole("combobox", { name: "Codec vidéo épisode" })
+      .selectOption("hevc");
+    await episodeSheet
+      .getByRole("combobox", { name: "Codec audio épisode" })
+      .selectOption("dts");
+    await episodeSheet
+      .getByRole("combobox", { name: "Langue audio épisode" })
+      .selectOption("fra");
+    await expect(
+      episodeSheet.getByText(/1 correspondance\(s\) sur 21 épisodes/u),
+    ).toBeVisible();
+    await episodeSheet
+      .getByRole("combobox", { name: "Codec vidéo épisode" })
+      .selectOption("h264");
+    await expect(
+      episodeSheet.getByText(/0 correspondance\(s\) sur 21 épisodes/u),
+    ).toBeVisible();
+    await expect(episodeSheet.getByText(/Vidéo : hevc/u)).toHaveCount(0);
+    await episodeSheet
+      .getByRole("button", { name: "Réinitialiser les filtres fichier" })
+      .click();
+    await expect(episodeSheet.getByText(/Vidéo : hevc/u)).toBeVisible();
+
+    await episodeSheet
+      .getByRole("combobox", { name: "Codec audio global déclaré" })
+      .selectOption("dts");
+    await episodeSheet
+      .getByRole("combobox", { name: "Langue audio globale déclarée" })
+      .selectOption("eng");
+    await expect(
+      episodeSheet.getByText(/1 correspondance\(s\) sur 21 épisodes/u),
+    ).toBeVisible();
+    await expect(
+      episodeSheet.getByText(
+        /Audio global \(sans association par piste\) : dts \/ 5.1 \/ 2 flux \/ fra, eng/u,
+      ),
+    ).toBeVisible();
+    await episodeSheet
+      .getByRole("button", { name: "Réinitialiser les filtres fichier" })
+      .click();
+
+    await episodeSheet
+      .getByText("Statistiques des épisodes filtrés", { exact: true })
+      .click();
+    await expect(
+      episodeSheet.getByText(
+        /1\/21 épisodes avec fichier signalé, 1 déclarations exactes/u,
+      ),
+    ).toBeVisible();
+    await expect(
+      episodeSheet.getByText(/hevc: 1 · Inconnus : 0/u),
+    ).toBeVisible();
+    await expect(
+      episodeSheet.getByText(/eng: 1 · fra: 1 · Inconnus : 0/u),
+    ).toBeVisible();
+    await expect(episodeSheet.getByText(/dts: 1 · Inconnus : 0/u)).toHaveCount(
+      2,
+    );
     expect(episodeCalls).toEqual([
       { draftId: sonarrId, seriesId: 31, selection: episodeSelection },
       {

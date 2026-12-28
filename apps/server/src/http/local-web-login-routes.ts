@@ -3546,13 +3546,18 @@ export function createLocalWebLoginRoutes(
             "seasonCoverage" in result
               ? {
                   ...result,
-                  episodes: result.episodes.map((episode) => ({
-                    ...episode,
-                    availability: classifyPrivateEpisodeAvailability(
-                      episode,
-                      result.observedAt,
-                    ),
-                  })),
+                  episodes: result.episodes.map((episode) => {
+                    const row = { ...episode };
+                    if (selection.includeFileDetails !== true)
+                      delete row.declaredFile;
+                    return {
+                      ...row,
+                      availability: classifyPrivateEpisodeAvailability(
+                        episode,
+                        result.observedAt,
+                      ),
+                    };
+                  }),
                   ...(selection.seasonChoice === undefined
                     ? {}
                     : {

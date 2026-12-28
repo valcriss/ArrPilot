@@ -1,4 +1,12 @@
 import { z } from "zod";
+import {
+  projectSonarrDeclaredAudio,
+  projectSonarrDeclaredLanguages,
+} from "./private-sonarr-native-audio.js";
+import {
+  projectDeclaredFileQuality,
+  projectDeclaredTechnicalMetadata,
+} from "./private-library-file-metadata.js";
 
 /** Bounds for one deliberate lookup of one already-observed series. */
 export const maxPrivateSonarrEpisodes = 1500;
@@ -12,8 +20,20 @@ const fileMetadata = z
     id,
     seriesId: id,
     size: z.int().positive().nullable().catch(null),
+    quality: z.unknown().optional(),
+    customFormats: z.unknown().optional(),
+    customFormatScore: z.unknown().optional(),
     mediaInfo: z
       .object({
+        videoCodec: z.unknown().optional(),
+        videoDynamicRangeType: z.unknown().optional(),
+        audioStreams: z.unknown().optional(),
+        subtitleStreams: z.unknown().optional(),
+        subtitles: z.unknown().optional(),
+        audioCodec: z.unknown().optional(),
+        audioChannels: z.unknown().optional(),
+        audioStreamCount: z.unknown().optional(),
+        audioLanguages: z.unknown().optional(),
         resolution: z
           .string()
           .regex(/^[1-9][0-9]{0,4}x[1-9][0-9]{0,4}$/)
@@ -44,6 +64,58 @@ export function isPrivateSonarrSeriesId(value: unknown): value is number {
   return id.safeParse(value).success;
 }
 
+/** No raw file object crosses boundaries. Multi-episode files can be referenced by
+ * multiple episodes; this is a per-episode declaration, not a unique file count. */
+function exactEpisodeFileDetails(
+  seriesId: number,
+  row: z.infer<typeof episode>,
+  include: boolean,
+) {
+  const file = row.episodeFile;
+  if (
+    !include ||
+    row.hasFile !== true ||
+    !file ||
+    file.id !== row.episodeFileId ||
+    file.seriesId !== seriesId
+  )
+    return {};
+  const explicitTechnical = projectDeclaredTechnicalMetadata(file);
+  const subtitles = projectSonarrDeclaredLanguages(
+    file.mediaInfo?.subtitles,
+    32,
+  );
+  const technical =
+    explicitTechnical?.subtitleLanguages != null || subtitles === null
+      ? explicitTechnical
+      : {
+          videoCodec: null,
+          dynamicRange: null,
+          audioTracks: null,
+          ...explicitTechnical,
+          subtitleLanguages: subtitles,
+        };
+  const quality = projectDeclaredFileQuality(file);
+  const audioSummary = projectSonarrDeclaredAudio(file.mediaInfo);
+  const resolution = file.mediaInfo?.resolution ?? null;
+  if (
+    file.size === null &&
+    resolution === null &&
+    technical === undefined &&
+    quality === undefined &&
+    audioSummary === undefined
+  )
+    return {};
+  return {
+    declaredFile: {
+      sizeBytes: file.size,
+      resolution,
+      ...(technical ? { technical } : {}),
+      ...(quality ? { quality } : {}),
+      ...(audioSummary ? { audioSummary } : {}),
+    },
+  };
+}
 export function projectPrivateSonarrEpisodes(
   seriesId: number,
   raw: unknown,
@@ -67,45 +139,26 @@ export function projectPrivateSonarrEpisodes(
     ids.add(row.id);
     positions.add(position);
   }
-  return parsed.data
+  const projected = parsed.data
     .sort(
       (a, b) =>
         a.seasonNumber - b.seasonNumber || a.episodeNumber - b.episodeNumber,
     )
-    .map(
-      ({
-        id: episodeId,
-        seasonNumber,
-        episodeNumber,
-        title,
-        monitored,
-        hasFile,
-        episodeFileId,
-        episodeFile,
-        airDateUtc,
-        airDate,
-      }) => ({
-        seasonNumber,
-        episodeNumber,
-        title,
-        monitored,
-        hasFile,
-        airDateUtc,
-        airDate,
-        ...(includeNativeIdentity ? { episodeId } : {}),
-        ...(includeFileDetails &&
-        hasFile === true &&
-        episodeFile &&
-        episodeFile.id === episodeFileId &&
-        episodeFile.seriesId === seriesId &&
-        (episodeFile.size !== null || episodeFile.mediaInfo?.resolution != null)
-          ? {
-              declaredFile: {
-                sizeBytes: episodeFile.size,
-                resolution: episodeFile.mediaInfo?.resolution ?? null,
-              },
-            }
-          : {}),
-      }),
-    );
+    .map((row) => ({
+      seasonNumber: row.seasonNumber,
+      episodeNumber: row.episodeNumber,
+      title: row.title,
+      monitored: row.monitored,
+      hasFile: row.hasFile,
+      airDateUtc: row.airDateUtc,
+      airDate: row.airDate,
+      ...(includeNativeIdentity ? { episodeId: row.id } : {}),
+      ...exactEpisodeFileDetails(seriesId, row, includeFileDetails),
+    }));
+  // Normalized unknown track fields can expand compact native objects. Refuse
+  // the whole observation rather than silently truncating a season or page.
+  return Buffer.byteLength(JSON.stringify(projected)) <=
+    maxPrivateSonarrEpisodeBytes
+    ? projected
+    : null;
 }

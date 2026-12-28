@@ -82,6 +82,10 @@ const audioAliases: Record<string, (typeof audioCodecs)[number]> = {
   dtshd: "dts-hd",
   dtshdma: "dts-hd",
   truehd: "truehd",
+  truehdatmos: "truehd",
+  eac3atmos: "eac3",
+  heaac: "aac",
+  dtshdhra: "dts-hd",
   flac: "flac",
   opus: "opus",
   mp3: "mp3",
@@ -110,7 +114,10 @@ function record(value: unknown): Record<string, unknown> | null {
     ? (value as Record<string, unknown>)
     : null;
 }
-function lang(value: unknown) {
+export function projectDeclaredAudioCodec(value: unknown) {
+  return alias(value, audioAliases);
+}
+export function normalizeDeclaredLanguage(value: unknown) {
   if (typeof value !== "string") return null;
   const result = trackLanguage.safeParse(value.toLowerCase());
   return result.success ? result.data : null;
@@ -168,10 +175,11 @@ export type LibraryFileQualityMetadata = z.infer<
   typeof libraryFileQualityMetadata
 >;
 /** Source-local IDs, no native names, matching rules, paths or inferred score. */
-export function readExactRadarrFileQuality(
+/** Project normalized declarations only after the caller has checked file identity. */
+export function projectDeclaredFileQuality(
   raw: unknown,
 ): LibraryFileQualityMetadata | undefined {
-  const file = exactRadarrFile(raw);
+  const file = record(raw);
   if (!file) return undefined;
   const quality = libraryLocalFileId.safeParse(
     record(record(file.quality)?.quality)?.id,
@@ -191,13 +199,16 @@ export function readExactRadarrFileQuality(
   });
   return result.success ? result.data : undefined;
 }
-/** Only an exact current embedded movie file can establish its declared metadata.
- * Sonarr aggregate series never supply episode-file attributes. */
-export function readExactRadarrFileMetadata(
+export function readExactRadarrFileQuality(
+  raw: unknown,
+): LibraryFileQualityMetadata | undefined {
+  return projectDeclaredFileQuality(exactRadarrFile(raw));
+}
+/** Caller must verify exact embedded file identity first. */
+export function projectDeclaredTechnicalMetadata(
   raw: unknown,
 ): LibraryFileMetadata | undefined {
-  const file = exactRadarrFile(raw);
-  const info = record(file?.mediaInfo);
+  const info = record(record(raw)?.mediaInfo);
   if (!info) return undefined;
   const value = {
     videoCodec: alias(info.videoCodec, videoAliases),
@@ -206,15 +217,23 @@ export function readExactRadarrFileMetadata(
       const channels = audioChannels.safeParse(row.channels);
       return {
         codec: alias(row.codec, audioAliases),
-        language: lang(row.language),
+        language: normalizeDeclaredLanguage(row.language),
         channels: channels.success ? channels.data : null,
       };
     }),
     subtitleLanguages: tracks(info.subtitleStreams, 32, (row) =>
-      lang(row.language),
+      normalizeDeclaredLanguage(row.language),
     ),
   };
   return Object.values(value).every((field) => field === null)
     ? undefined
     : value;
+}
+
+/** Only an exact current embedded movie file can establish its declared metadata.
+ * Sonarr aggregate series never supply episode-file attributes. */
+export function readExactRadarrFileMetadata(
+  raw: unknown,
+): LibraryFileMetadata | undefined {
+  return projectDeclaredTechnicalMetadata(exactRadarrFile(raw));
 }
