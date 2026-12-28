@@ -2128,9 +2128,10 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
     }
     fetch = await start(true, "trial");
     await freshLogin();
-    const token = await obtainToken(
-      Object.values(sources).map((source) => source.saved.id),
+    const activeSourceIds = Object.values(sources).map(
+      (source) => source.saved.id,
     );
+    let token = await obtainToken(activeSourceIds);
     const activeClient = new Client({
       name: clientId,
       version: "1.0.0",
@@ -2565,6 +2566,86 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           chosen.hits.length + other.hits.length,
           afterListPresenceHits,
         );
+        const watchTarget = {
+          kind: "episode",
+          canonicalId: 2_000_000_001,
+          seasonNumber: 1,
+          episodeNumber: 1,
+        };
+        const beforeWatchHits = chosen.hits.length + other.hits.length;
+        const initialWatch = await writer.callTool({
+          name: "get_watch_status",
+          arguments: { source: chosen.saved.id, target: watchTarget },
+        });
+        assert.equal(initialWatch.structuredContent.entry.status, "unknown");
+        assert.equal(initialWatch.structuredContent.entry.version, 0);
+        const savedWatch = await writer.callTool({
+          name: "set_watch_status",
+          arguments: {
+            source: chosen.saved.id,
+            target: watchTarget,
+            status: "watched",
+            expectedVersion: 0,
+            confirmedByUser: true,
+          },
+        });
+        assert.equal(savedWatch.structuredContent.entry.status, "watched");
+        assert.equal(savedWatch.structuredContent.entry.version, 1);
+        const webWatch = await active({
+          action: "watch-read",
+          draftId: other.saved.id,
+          target: watchTarget,
+        });
+        assert.equal(webWatch.result.entry.status, "watched");
+        const deniedWatch = await writer.callTool({
+          name: "get_watch_status",
+          arguments: { source: other.saved.id, target: watchTarget },
+        });
+        assert.equal(deniedWatch.isError, true);
+        assert.equal(chosen.hits.length + other.hits.length, beforeWatchHits);
+        const progressWatch = await writer.callTool({
+          name: "get_watch_progress",
+          arguments: { source: chosen.saved.id, canonicalId: 2_000_000_001 },
+        });
+        assert.equal(progressWatch.structuredContent.total, 1);
+        assert.equal(progressWatch.structuredContent.coverage.watched, 1);
+        assert.equal(progressWatch.structuredContent.next, null);
+        assert.equal(
+          progressWatch.structuredContent.rows[0].fileState,
+          "reported",
+        );
+        const webProgress = await active({
+          action: "watch-series",
+          draftId: chosen.saved.id,
+          canonicalId: 2_000_000_001,
+          page: 1,
+          includeSpecials: false,
+        });
+        assert.equal(webProgress.result.coverage.watched, 1);
+        const resetWatch = await active({
+          action: "watch-save",
+          draftId: other.saved.id,
+          target: watchTarget,
+          status: "unknown",
+          expectedVersion: 1,
+          confirmedByUser: true,
+        });
+        assert.equal(resetWatch.result.entry.version, 2);
+        const nextWatch = await writer.callTool({
+          name: "get_next_unwatched_episode",
+          arguments: { source: chosen.saved.id, canonicalId: 2_000_000_001 },
+        });
+        assert.equal(nextWatch.structuredContent.next.status, "unknown");
+        assert.equal(nextWatch.structuredContent.next.declared, true);
+        assert.equal(nextWatch.structuredContent.next.fileState, "reported");
+        assert.equal(nextWatch.structuredContent.coverage.unknown, 1);
+        const progressDeniedHits = other.hits.length;
+        const deniedProgress = await writer.callTool({
+          name: "get_watch_progress",
+          arguments: { source: other.saved.id, canonicalId: 2_000_000_001 },
+        });
+        assert.equal(deniedProgress.isError, true);
+        assert.equal(other.hits.length, progressDeniedHits);
         const beforeSearch = feeds.sonarr.stats().searches;
         const observed = await writer.callTool({
           name: personalTool,
@@ -2623,6 +2704,10 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         await writer.close();
       }
       for (const kind of Object.keys(apis)) {
+        // A separate positive synthetic consent for each independent source
+        // journey, rather than relying on a token issued before the extended
+        // preferences/list/watch scenarios. Production OAuth TTL is unchanged.
+        token = await obtainToken(activeSourceIds);
         const id = sources[kind].saved.id;
         const own = await personalPreference(
           "preference-read",
@@ -2943,6 +3028,9 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             kind +
             ": exact assignment, native wanted, queue and linked history without search; explicit synthetic release search only.\n",
         );
+        // Start the independent supervision journey with an explicitly approved
+        // fresh token. Never retry a failed assertion or renew after revocation.
+        token = await obtainToken(activeSourceIds);
         const before = sources[kind].hits.length;
         const startsAtMs = Date.now() + 86400000;
         const createdWindow = await active({
@@ -3049,7 +3137,11 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           name: "get_daily_digest",
           arguments: { source: id },
         });
-        assert.notEqual(daily.isError, true);
+        assert.notEqual(
+          daily.isError,
+          true,
+          "Daily digest must be visible using the fresh scoped consent",
+        );
         assert.equal(daily.structuredContent.period, "daily");
         const alerts = await activeClient.callTool({
           name: "get_active_health_alerts",
@@ -3440,6 +3532,9 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       process.stdout.write(
         "Both activated native catalogues were read through the new OAuth session.\n",
       );
+      // Fresh positive token before deliberate source revocation, so an expired
+      // token cannot accidentally stand in for the expected authorization loss.
+      token = await obtainToken(activeSourceIds);
       for (const kind of Object.keys(apis)) {
         const id = sources[kind].saved.id;
         assert.equal(

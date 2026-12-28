@@ -5622,6 +5622,19 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     let personalList = null,
       listItems = [];
     const listActions = [];
+    const watchTarget = {
+      kind: "episode",
+      canonicalId: 42,
+      seasonNumber: 1,
+      episodeNumber: 1,
+    };
+    let watchEntry = {
+      target: watchTarget,
+      status: "unknown",
+      version: 0,
+      updatedAtMs: null,
+    };
+    const watchActions = [];
     const actions = [];
     await page.route("**/api/v1/demo/instance-drafts", async (route) => {
       const response = await route.fetch();
@@ -5787,6 +5800,102 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                   "no-direct-indexer-or-client-query",
                   "no-disk-or-causal-proof",
                   "no-search-download-or-write",
+                ],
+              },
+            },
+          });
+        }
+        if (
+          ["watch-read", "watch-save", "watch-series"].includes(input.action)
+        ) {
+          watchActions.push(input.action);
+          expect(input.draftId).toBe(id);
+          if (input.action === "watch-read") {
+            expect(input.target).toEqual(watchTarget);
+            return route.fulfill({
+              json: {
+                state: "watch-read",
+                result: { state: "visible", entry: watchEntry, canEdit: true },
+              },
+            });
+          }
+          if (input.action === "watch-save") {
+            expect(input).toEqual({
+              action: "watch-save",
+              draftId: id,
+              target: watchTarget,
+              status: "watched",
+              expectedVersion: 0,
+              confirmedByUser: true,
+            });
+            watchEntry = {
+              target: watchTarget,
+              status: "watched",
+              version: 1,
+              updatedAtMs: 1800000000000,
+            };
+            return route.fulfill({
+              json: {
+                state: "watch-save",
+                result: { state: "saved", entry: watchEntry, canEdit: true },
+              },
+            });
+          }
+          expect(input).toEqual({
+            action: "watch-series",
+            draftId: id,
+            canonicalId: 42,
+            includeSpecials: false,
+            page: 1,
+          });
+          return route.fulfill({
+            json: {
+              state: "watch-series",
+              result: {
+                source: id,
+                canonicalId: 42,
+                includeSpecials: false,
+                page: 1,
+                basis:
+                  "observed-source-episode-catalogue-independent-declarations",
+                observedAt: "2026-12-28T15:00:00Z",
+                total: 2,
+                nextPage: null,
+                coverage: {
+                  watched: 1,
+                  unknown: 1,
+                  toWatch: 0,
+                  inProgress: 0,
+                  abandoned: 0,
+                  rewatch: 0,
+                  explicit: 1,
+                },
+                seriesStatus: "unknown",
+                next: {
+                  seasonNumber: 1,
+                  episodeNumber: 2,
+                  title: "Second épisode",
+                  fileState: "reported",
+                  status: "unknown",
+                  declared: false,
+                },
+                rows: [
+                  {
+                    seasonNumber: 1,
+                    episodeNumber: 1,
+                    title: "Premier épisode",
+                    fileState: "none",
+                    status: "watched",
+                    declared: true,
+                  },
+                  {
+                    seasonNumber: 1,
+                    episodeNumber: 2,
+                    title: "Second épisode",
+                    fileState: "reported",
+                    status: "unknown",
+                    declared: false,
+                  },
                 ],
               },
             },
@@ -7304,6 +7413,47 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "delete",
       "list",
     ]);
+    const watch = page.getByRole("region", { name: "Visionnage déclaré" });
+    await watch
+      .getByLabel("Type de cible de visionnage")
+      .selectOption("episode");
+    await watch.getByLabel("Identifiant externe (TMDB / TVDB)").fill("42");
+    await watch.getByLabel("Numéro de saison").fill("1");
+    await watch.getByLabel("Numéro d’épisode").fill("1");
+    await expect(
+      watch.getByRole("button", { name: "Enregistrer le statut" }),
+    ).toBeDisabled();
+    await watch.getByRole("button", { name: "Lire le statut" }).click();
+    await expect(watch.getByRole("status").first()).toContainText("Version 0");
+    await watch.getByLabel("Statut déclaré").selectOption("watched");
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await watch.getByRole("button", { name: "Enregistrer le statut" }).click();
+    await expect(watch.getByRole("status").first()).toContainText("Version 0");
+    page.once("dialog", (dialog) => dialog.accept());
+    await watch.getByRole("button", { name: "Enregistrer le statut" }).click();
+    await expect(watch.getByRole("status").first()).toContainText(
+      "Statut enregistré : Vu · Version 1",
+    );
+    await watch.getByLabel("Numéro d’épisode").fill("2");
+    await expect(
+      watch.getByRole("button", { name: "Enregistrer le statut" }),
+    ).toBeDisabled();
+    await watch.getByLabel("TVDB de la série").fill("42");
+    await watch
+      .getByRole("button", { name: "Consulter la progression" })
+      .click();
+    await expect(watch.getByRole("status").last()).toContainText(
+      "Progression déclarée : 1/2 épisodes vus",
+    );
+    await expect(watch.getByRole("status").last()).toContainText(
+      "S1E2 · Second épisode · Inconnu (non déclaré) · Fichier déclaré",
+    );
+    await expect(
+      watch.getByText("S1E1 · Premier épisode · Vu · Aucun fichier déclaré", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    expect(watchActions).toEqual(["watch-read", "watch-save", "watch-series"]);
     const growth = page.getByRole("region", {
       name: "Historique de la bibliothèque",
     });
@@ -7744,7 +7894,15 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     expect(
       actions.filter(
         (a) =>
-          !["list", "lists-read", "lists-save", "lists-presence"].includes(a),
+          ![
+            "list",
+            "lists-read",
+            "lists-save",
+            "lists-presence",
+            "watch-read",
+            "watch-save",
+            "watch-series",
+          ].includes(a),
       ),
     ).toEqual([
       "command-gate",

@@ -1,4 +1,13 @@
 import {
+  watchReadInput,
+  watchWriteInput,
+  watchReadOutput,
+  watchSeriesInput,
+  watchSeriesOutput,
+} from "../application/private-library-watch-projection.js";
+import { matchesWatchEntry } from "../application/private-library-watch.js";
+import type { createLocalMcpLibraryWatch } from "../application/local-mcp-private-arr.js";
+import {
   libraryListReadInput,
   libraryListPresenceInput,
   libraryListPresenceOutput,
@@ -601,6 +610,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readQueuePair?: ReadQueuePair;
   libraryTaste?: ReturnType<typeof createLocalMcpLibraryTaste>;
   libraryLists?: ReturnType<typeof createLocalMcpLibraryLists>;
+  libraryWatch?: ReturnType<typeof createLocalMcpLibraryWatch>;
   readPersonalPreference?: ReturnType<
     typeof createLocalMcpPersonalPreferenceReader
   >;
@@ -674,6 +684,154 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+      }
+      const watch = options.libraryWatch;
+      if (watch && authInfo?.scopes.includes("preferences:read")) {
+        server.registerTool(
+          "get_watch_status",
+          {
+            description:
+              "Read your own independently declared status of a specific external TMDB movie or TVDB series/season/episode. Requires preferences:read and one currently approved source as an authorization anchor. Unknown is not proof of unwatched; file presence does not indicate viewing. No native request.",
+            inputSchema: watchReadInput,
+            outputSchema: watchReadOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let raw: unknown = null;
+            try {
+              if (!signal.aborted)
+                raw = await watch.read(authInfo, input, signal);
+            } catch {
+              /* redact */
+            }
+            const out = watchReadOutput.safeParse(raw);
+            if (
+              !out.success ||
+              signal.aborted ||
+              out.data.state !== "visible" ||
+              !matchesWatchEntry(out.data, input) ||
+              (out.data.canEdit &&
+                !authInfo.scopes.includes("preferences:write"))
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Watch status not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
+        );
+        for (const name of [
+          "get_watch_progress",
+          "get_next_unwatched_episode",
+        ] as const) {
+          server.registerTool(
+            name,
+            {
+              description:
+                "Read fresh exact TVDB series episode catalogue in one approved Sonarr source and combine with your explicit per-episode statuses. Returns coverage and a candidate first episode not declared watched/abandoned/rewatch (unknown is not proof of unwatched), bounded page and independent declared file states. Series/season status does not cascade. No native write or playback access. Requires preferences:read.",
+              inputSchema: watchSeriesInput,
+              outputSchema: watchSeriesOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              let raw: unknown = null;
+              try {
+                if (!signal.aborted)
+                  raw = await watch.series(authInfo, input, signal);
+              } catch {
+                /* redact */
+              }
+              const out = watchSeriesOutput.safeParse(raw);
+              if (
+                !out.success ||
+                signal.aborted ||
+                out.data.source !== input.source ||
+                out.data.canonicalId !== input.canonicalId ||
+                out.data.includeSpecials !== input.includeSpecials ||
+                out.data.page !== input.page
+              )
+                return {
+                  isError: true,
+                  content: [
+                    { type: "text", text: "Watch progress not visible." },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(out.data) }],
+                structuredContent: out.data,
+              };
+            },
+          );
+        }
+        if (authInfo.scopes.includes("preferences:write"))
+          server.registerTool(
+            "set_watch_status",
+            {
+              description:
+                "Only after the user explicitly confirms this exact target and status, save their own declarative local watch state. Requires preferences:read/write, confirmedByUser=true and expectedVersion from a fresh read (conflicts require rereading). Does not infer viewing from files, cascade to children or change any Arr data.",
+              inputSchema: watchWriteInput,
+              outputSchema: watchReadOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: true,
+                idempotentHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              let raw: unknown = null;
+              try {
+                if (!signal.aborted)
+                  raw = await watch.save(authInfo, input, signal);
+              } catch {
+                /* redact */
+              }
+              const out = watchReadOutput.safeParse(raw);
+              if (
+                !out.success ||
+                signal.aborted ||
+                !matchesWatchEntry(out.data, input) ||
+                !(
+                  out.data.state === "saved" ||
+                  out.data.state === "conflict" ||
+                  out.data.state === "invalid"
+                )
+              )
+                return {
+                  isError: true,
+                  content: [
+                    { type: "text", text: "Watch status not visible." },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(out.data) }],
+                structuredContent: out.data,
+              };
+            },
+          );
       }
       const lists = options.libraryLists;
       if (lists && authInfo?.scopes.includes("preferences:read")) {

@@ -24,6 +24,7 @@ import { Provider, errors } from "oidc-provider";
 import {
   createLocalMcpLibraryTaste,
   createLocalMcpLibraryLists,
+  createLocalMcpLibraryWatch,
   createLocalMcpPersonalPreferenceReader,
   createLocalMcpPersonalPreferenceWriter,
   createLocalMcpAdminConsentCatalogue,
@@ -383,6 +384,15 @@ export async function startLocalPrivateMcpTrial(
               catalogue.consent,
             ),
             libraryLists: createLocalMcpLibraryLists(
+              inspection,
+              {
+                readConsent: catalogue.consent.read,
+                revalidate: ({ token }) =>
+                  runtime?.revalidate(token) ?? Promise.resolve(null),
+              },
+              catalogue.consent,
+            ),
+            libraryWatch: createLocalMcpLibraryWatch(
               inspection,
               {
                 readConsent: catalogue.consent.read,

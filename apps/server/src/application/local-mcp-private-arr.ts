@@ -1,3 +1,9 @@
+import { createPrivateLibraryWatch } from "./private-library-watch.js";
+import {
+  watchReadInput,
+  watchWriteInput,
+  watchSeriesInput,
+} from "./private-library-watch-projection.js";
 import {
   createPrivateLibraryLists,
   libraryListReadInput,
@@ -445,6 +451,58 @@ export function createLocalMcpLibraryLists(
       if (!guard) return Promise.resolve(null);
       return authorize(auth, q.data.source, signal, (actor, permission) =>
         lists.save(actor, q.data, permission, undefined, guard),
+      );
+    },
+  };
+}
+export function createLocalMcpLibraryWatch(
+  options: Parameters<typeof createPrivateLibraryWatch>[0],
+  oauth: FixtureReadOptions["oauth"],
+  approvals: ReturnType<typeof createLocalMcpPrivateConsent>,
+) {
+  const authorize = withPrivateConsent(oauth),
+    watch = createPrivateLibraryWatch(options);
+  return {
+    read(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = watchReadInput.safeParse(input);
+      if (!q.success || !auth.scopes.includes("preferences:read"))
+        return Promise.resolve(null);
+      return authorize(
+        auth,
+        q.data.source,
+        signal,
+        async (actor, permission) => {
+          const value = await watch.read(actor, q.data, permission);
+          return value.state === "visible"
+            ? {
+                ...value,
+                canEdit:
+                  value.canEdit && auth.scopes.includes("preferences:write"),
+              }
+            : null;
+        },
+      );
+    },
+    series(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = watchSeriesInput.safeParse(input);
+      if (!q.success || !auth.scopes.includes("preferences:read"))
+        return Promise.resolve(null);
+      return authorize(auth, q.data.source, signal, (actor, permission) =>
+        watch.series(actor, q.data, permission),
+      );
+    },
+    save(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = watchWriteInput.safeParse(input);
+      if (
+        !q.success ||
+        !auth.scopes.includes("preferences:read") ||
+        !auth.scopes.includes("preferences:write")
+      )
+        return Promise.resolve(null);
+      const guard = approvals.writeAuthorization(auth, q.data.source, signal);
+      if (!guard) return Promise.resolve(null);
+      return authorize(auth, q.data.source, signal, (actor, permission) =>
+        watch.save(actor, q.data, permission, undefined, guard),
       );
     },
   };

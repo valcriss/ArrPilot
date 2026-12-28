@@ -294,9 +294,61 @@ test("real local OIDC authorizes separate preference consent and never widens th
       },
     })),
   };
+  const watchTarget = {
+    kind: "episode" as const,
+    canonicalId: 42,
+    seasonNumber: 1,
+    episodeNumber: 1,
+  };
+  const libraryWatch = {
+    read: vi.fn(async (auth: { scopes: string[] }) => ({
+      state: "visible" as const,
+      entry: {
+        target: watchTarget,
+        status: "unknown" as const,
+        version: 0,
+        updatedAtMs: null,
+      },
+      canEdit: auth.scopes.includes("preferences:write"),
+    })),
+    save: vi.fn(async () => ({
+      state: "saved" as const,
+      entry: {
+        target: watchTarget,
+        status: "watched" as const,
+        version: 1,
+        updatedAtMs: 1000,
+      },
+      canEdit: true,
+    })),
+    series: vi.fn(async () => ({
+      source,
+      canonicalId: 42,
+      includeSpecials: false,
+      page: 1,
+      observedAt: "2026-12-28T12:00:00.000Z",
+      basis:
+        "observed-source-episode-catalogue-independent-declarations" as const,
+      total: 0,
+      nextPage: null,
+      coverage: {
+        unknown: 0,
+        toWatch: 0,
+        inProgress: 0,
+        watched: 0,
+        abandoned: 0,
+        rewatch: 0,
+        explicit: 0,
+      },
+      seriesStatus: "unknown" as const,
+      next: null,
+      rows: [],
+    })),
+  };
   const runtime = await startLocalPrivateOAuthRuntime({
     libraryTaste,
     libraryLists,
+    libraryWatch,
     readLibraryGrowth,
     executeTargetedSearch,
     executeTargetedBatch,
@@ -557,6 +609,40 @@ test("real local OIDC authorizes separate preference consent and never widens th
       }),
     ).toContain('"basis":"single-approved-source-catalogue-not-file-proof"');
     expect(libraryLists.presence).toHaveBeenCalledOnce();
+    expect(await call(basic)).not.toContain("get_watch_status");
+    expect(await call(extended)).toContain("get_watch_status");
+    expect(await call(extended)).toContain("get_watch_progress");
+    expect(await call(extended)).toContain("get_next_unwatched_episode");
+    expect(await call(extended)).not.toContain("set_watch_status");
+    expect(await call(writer)).toContain("set_watch_status");
+    expect(
+      await call(extended, "tools/call", {
+        name: "get_watch_status",
+        arguments: { source, target: watchTarget },
+      }),
+    ).toContain('"canEdit":false');
+    expect(
+      await call(writer, "tools/call", {
+        name: "set_watch_status",
+        arguments: {
+          source,
+          target: watchTarget,
+          status: "watched",
+          confirmedByUser: true,
+          expectedVersion: 0,
+        },
+      }),
+    ).toContain('"version":1');
+    expect(libraryWatch.save).toHaveBeenCalledOnce();
+    expect(
+      await call(extended, "tools/call", {
+        name: "get_next_unwatched_episode",
+        arguments: { source, canonicalId: 42 },
+      }),
+    ).toContain(
+      '"basis":"observed-source-episode-catalogue-independent-declarations"',
+    );
+    expect(libraryWatch.series).toHaveBeenCalledOnce();
 
     expect(await call(basic)).not.toContain(
       "read_local_arr_personal_preference",

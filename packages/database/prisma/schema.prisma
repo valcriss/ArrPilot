@@ -60,6 +60,7 @@ model UserAccount {
   seasonPolicyIntents ArrSeasonPolicyIntent[]
   personalMediaPreferences ArrPersonalMediaPreference[]
   libraryTastePreference LibraryTastePreference?
+  libraryWatchStatus LibraryWatchStatus[]
   ownedLibraryLists LibraryPersonalList[]
   sharedLibraryLists LibraryPersonalListShare[]
 
@@ -1417,4 +1418,19 @@ model LibraryPersonalListShare {
   @@id([listId,recipientId])
   @@index([recipientId,listId],map:"library_personal_list_shares_recipient_idx")
   @@map("library_personal_list_shares")
+}
+
+model LibraryWatchStatus {
+  userId String @map("user_id")
+  kind String
+  canonicalId Int @map("canonical_id")
+  seasonNumber Int @map("season_number")
+  episodeNumber Int @map("episode_number")
+  status String
+  version Int
+  updatedAtMs BigInt @map("updated_at_ms")
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([userId,kind,canonicalId,seasonNumber,episodeNumber])
+  @@index([userId,canonicalId,kind,seasonNumber,episodeNumber],map:"library_watch_status_series_idx")
+  @@map("library_watch_status")
 }

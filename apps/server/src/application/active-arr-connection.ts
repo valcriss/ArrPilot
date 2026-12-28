@@ -1,3 +1,9 @@
+import { createPrivateLibraryWatch } from "./private-library-watch.js";
+import {
+  watchReadInput,
+  watchWriteInput,
+  watchSeriesInput,
+} from "./private-library-watch-projection.js";
 import {
   createPrivateLibraryLists,
   libraryListReadInput,
@@ -387,6 +393,26 @@ export const activeArrInput = z.discriminatedUnion("action", [
     proof: z.string().regex(/^\d{13}\.[0-9a-f]{64}$/u),
   }),
   z.strictObject({ action: z.literal("read"), draftId }),
+  z.strictObject({
+    action: z.literal("watch-read"),
+    draftId,
+    target: watchReadInput.shape.target,
+  }),
+  z.strictObject({
+    action: z.literal("watch-save"),
+    draftId,
+    target: watchWriteInput.shape.target,
+    status: watchWriteInput.shape.status,
+    expectedVersion: watchWriteInput.shape.expectedVersion,
+    confirmedByUser: z.literal(true),
+  }),
+  z.strictObject({
+    action: z.literal("watch-series"),
+    draftId,
+    canonicalId: watchSeriesInput.shape.canonicalId,
+    includeSpecials: watchSeriesInput.shape.includeSpecials,
+    page: watchSeriesInput.shape.page,
+  }),
   z.strictObject({ action: z.literal("taste-read"), draftId }),
   z.strictObject({
     action: z.literal("lists-read"),
@@ -968,6 +994,10 @@ export function createActiveArrConnections(
     for (const [token, value] of proofs)
       if (value.id === id) proofs.delete(token);
   };
+  const watch = createPrivateLibraryWatch({
+    ...options,
+    store: activeArrBindingStore(options),
+  });
   const lists = createPrivateLibraryLists({
     ...options,
     store: activeArrBindingStore(options),
@@ -1596,6 +1626,50 @@ export function createActiveArrConnections(
       );
       return value
         ? { state: "library-growth" as const, result: value }
+        : { state: "denied" as const };
+    }
+    if (input.action === "watch-read") {
+      const result = await watch.read(
+        actor,
+        { source: input.draftId, target: input.target },
+        permission,
+      );
+      return result.state === "visible"
+        ? { state: "watch-read" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "watch-save") {
+      const result = await watch.save(
+        actor,
+        {
+          source: input.draftId,
+          target: input.target,
+          status: input.status,
+          expectedVersion: input.expectedVersion,
+          confirmedByUser: input.confirmedByUser,
+        },
+        permission,
+        sessionToken,
+      );
+      return result.state === "saved" ||
+        result.state === "conflict" ||
+        result.state === "invalid"
+        ? { state: "watch-save" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "watch-series") {
+      const result = await watch.series(
+        actor,
+        {
+          source: input.draftId,
+          canonicalId: input.canonicalId,
+          includeSpecials: input.includeSpecials,
+          page: input.page,
+        },
+        permission,
+      );
+      return result
+        ? { state: "watch-series" as const, result }
         : { state: "denied" as const };
     }
     if (input.action === "lists-read") {

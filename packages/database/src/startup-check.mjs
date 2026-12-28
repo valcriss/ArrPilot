@@ -283,6 +283,27 @@ export async function acquireStartupDatabase(databasePath) {
           })
           .catch(() => null);
       },
+      runLibraryWatchStatus: (
+        actor,
+        action,
+        input,
+        sessionDigest,
+        authorizeOAuthWrite,
+      ) =>
+        scope
+          .run(async () => {
+            const { runLibraryWatchStatusUnderLease } =
+              await import("./library-watch-status.js");
+            return runLibraryWatchStatusUnderLease(
+              lease.database,
+              actor,
+              action,
+              input,
+              sessionDigest,
+              authorizeOAuthWrite,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
       runLibraryPersonalList: (
         actor,
         action,

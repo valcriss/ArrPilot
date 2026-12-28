@@ -1511,6 +1511,13 @@ export function assertDatabaseSchema(databasePath) {
     );
     for (const [name, columns, pk, index, fks] of [
       [
+        "library_watch_status",
+        "user_id,kind,canonical_id,season_number,episode_number,status,version,updated_at_ms",
+        ["user_id", "kind", "canonical_id", "season_number", "episode_number"],
+        "library_watch_status_series_idx",
+        [["user_id", "user_accounts"]],
+      ],
+      [
         "library_personal_lists",
         "id,owner_id,name,kind,version,created_at_ms,updated_at_ms",
         ["id"],
