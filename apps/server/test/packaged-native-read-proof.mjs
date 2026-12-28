@@ -2969,6 +2969,11 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.equal(deep.structuredContent.evidenceState, "partial");
         assert.equal(deep.structuredContent.downloads.missingSlots, 10080);
         assert.equal(deep.structuredContent.incidents.total, 1);
+        assert.deepEqual(deep.structuredContent.scheduled, {
+          hour: [],
+          day: [],
+          basis: "captured-utc-slots-no-backfill",
+        });
         assert.equal(
           deep.structuredContent.current.observedAtMs,
           deep.structuredContent.observedAtMs,
@@ -2981,6 +2986,10 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.equal(webReport.state, "diagnostic-report");
         assert.equal(webReport.result.days, 7);
         assert.equal(webReport.result.downloads.missingSlots, 10080);
+        assert.deepEqual(
+          webReport.result.scheduled,
+          deep.structuredContent.scheduled,
+        );
         const downloadPrefs = await activeClient.callTool({
           name: "get_notification_preferences",
           arguments: { source: id },

@@ -940,6 +940,10 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       ) => Promise<
         import("./local-system-health-types.js").LocalDatabaseHealth | null
       >;
+      readonly recordScheduledDiagnostic: (
+        binding: import("./arr-health-types.js").HealthCollectorBinding,
+        cycleStartedAt: number,
+      ) => Promise<number | null>;
       readonly maintainHealthRollups: () => Promise<{
         hoursFinalized: number;
         rawDeleted: number | bigint;
@@ -991,6 +995,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           downloads: import("./arr-download-types.js").DownloadObservationReport;
         };
         incidents: import("./arr-incident-centre-types.js").SourceIncidentReport;
+        scheduled: import("./arr-scheduled-diagnostics-types.js").ScheduledDiagnostics;
       } | null>;
       readonly readSourceDiagnosticEvidenceGroup: (
         actor: string,

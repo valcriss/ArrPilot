@@ -379,6 +379,53 @@ test("deep diagnostic report uses one current and seven-day snapshot and never a
     },
   });
   expect(JSON.stringify(result)).not.toMatch(/aaaaaaaa-bbbb|actorId|sizeBytes/);
+  const scheduled = {
+    basis: "captured-utc-slots-no-backfill",
+    hour: [
+      {
+        period: "hour",
+        slotStartMs: Math.floor(now / 3600000) * 3600000,
+        capturedAtMs: now,
+        healthState: "unknown",
+        healthObservedAtMs: now,
+        downloadState: "unknown",
+        downloadObservedAtMs: null,
+        openIncidents: 0,
+        coverage: null,
+      },
+    ],
+    day: [],
+  };
+  expect(
+    reportProject(query, { ...snapshot, scheduled }, now)?.scheduled,
+  ).toEqual(scheduled);
+  expect(
+    reportProject(
+      query,
+      {
+        ...snapshot,
+        scheduled: {
+          ...scheduled,
+          hour: [{ ...scheduled.hour[0], capturedAtMs: now + 1 }],
+        },
+      },
+      now,
+    ),
+  ).toBeNull();
+  expect(
+    reportProject(
+      query,
+      {
+        ...snapshot,
+        scheduled: {
+          ...scheduled,
+          hour: [{ ...scheduled.hour[0], title: "private" }],
+        },
+      },
+      now,
+    ),
+  ).toBeNull();
+
   expect(
     reportProject(
       query,

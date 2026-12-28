@@ -351,3 +351,28 @@ their approved route and delivery permission checks. Mode change/restore
 prevents delivery of previous events. Payload contains normalized category,
 code, transition, severity and timestamp only, no account, source, title,
 transfer ID, size or path.
+
+### Synthèses planifiées / Scheduled summaries (DIA-007)
+
+La collecte de santé périodique existante (si activée) capture au plus un
+rapport rapide par heure UTC et un rapport approfondi par jour UTC, uniquement
+après avoir enregistré une observation de l'activation autorisée. Aucun appel
+natif supplémentaire ni capture rétroactive : arrêt, doublon de créneau,
+révocation et absence de nouvelle observation ne donnent pas un rapport inventé.
+Le rapport approfondi contient des agrégats des 24 heures précédentes, pas une
+reconstruction historique complète. Le rapport Web et `get_diagnostic_report`
+exposent au plus les 24 derniers résumés horaires et 7 derniers quotidiens de
+l'activation actuelle, avec l'heure réelle de capture et les sources inconnues.
+Les résumés sont conservés au plus 90 jours (horaires) et 730 jours (quotidiens),
+avec plafond global et purge locale même si la collecte est désactivée.
+Aucun identifiant natif, titre, chemin ou destinataire n'est enregistré.
+La restauration conserve les mesures historiques de l'archive, sans les
+transformer en nouvelle observation ni envoyer une notification.
+
+The existing periodic health collector (when enabled) captures at most one
+quick summary per UTC hour and one deep summary per UTC day only after a new
+authorized activation observation. No extra native call or backfill is performed.
+The daily summary aggregates the preceding 24 hours of observed evidence.
+Web and MCP reports display up to 24 hourly and 7 daily actual captures; missing
+slots remain missing. Retention: 90/730 days, global bound, local maintenance
+even when collection is disabled. Historical archive data is not a new observation.

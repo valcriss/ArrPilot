@@ -1202,7 +1202,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "get_diagnostic_report",
           {
             description:
-              "Read a 24-hour or 7-day diagnostic report for one explicitly approved source: current findings, observed health coverage, sampled queue/history page coverage and retained incident episode groups, from one stored snapshot/current activation. This does not imply complete history, continuous uptime or unique transfer totals. No native refresh, search or write.",
+              "Read a 24-hour or 7-day diagnostic report for one explicitly approved source: current findings, observed health coverage, sampled queue/history page coverage and retained incident episode groups, from one stored snapshot/current activation. This does not imply complete history, continuous uptime or unique transfer totals. Includes recent captured hourly and daily summaries when present; no backfill. No native refresh, search or write.",
             inputSchema: privateDiagnosticReportInput,
             outputSchema: privateDiagnosticReportOutput,
             annotations: {

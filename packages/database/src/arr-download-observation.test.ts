@@ -1024,3 +1024,127 @@ test("download notification migration preserves calendar event, read and deliver
     f.close();
   }
 });
+
+test("periodic diagnostics capture actual due UTC slots only, preserve partial coverage and enforce activation and grants", async () => {
+  const { recordScheduledDiagnosticUnderLease: capture } =
+    await import("./arr-scheduled-diagnostics.js");
+  const { recordHealthObservationUnderLease: health } =
+    await import("./arr-health-observation.js");
+  const { readSourceDiagnosticReportUnderLease: report } =
+    await import("./arr-source-diagnostics.js");
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    const read = () => report(f.file, "observer", f.source, 1)?.scheduled;
+    expect(read()).toEqual({
+      hour: [],
+      day: [],
+      basis: "captured-utc-slots-no-backfill",
+    });
+    expect(capture(f.file, b, f.now())).toBe(0);
+    expect(
+      health(f.file, b, {
+        state: "operational",
+        observedAtMs: f.now(),
+        latencyMs: 20,
+      }),
+    ).toBe("recorded");
+    expect(capture(f.file, b, f.now())).toBe(2);
+    expect(capture(f.file, b, f.now())).toBe(0);
+    expect(read()?.hour[0]).toMatchObject({
+      healthState: "operational",
+      downloadState: "unknown",
+      coverage: null,
+      capturedAtMs: f.now(),
+    });
+    expect(read()?.day[0]?.coverage).toMatchObject({
+      downloadSlots: 0,
+      queueCompleteSlots: 0,
+      historyCompleteSlots: 0,
+      healthRatio: 0,
+    });
+    f.advance(3 * 60 * m);
+    expect(capture(f.file, b, f.now())).toBe(0);
+    expect(
+      health(f.file, b, {
+        state: "degraded",
+        observedAtMs: f.now(),
+        latencyMs: 2200,
+      }),
+    ).toBe("recorded");
+    expect(
+      record(f.file, b, { observedAtMs: f.now(), queue, history: page }),
+    ).toBe("recorded");
+    expect(capture(f.file, b, f.now())).toBe(1);
+    expect(read()?.hour.map((r) => r.downloadState)).toEqual([
+      "partial",
+      "unknown",
+    ]);
+    expect(read()?.hour).toHaveLength(2); // no slots invented for skipped hours
+    expect(read()?.day).toHaveLength(1);
+    expect(report(f.file, "other", f.source, 1)).toBeNull();
+    f.db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id='admin' AND instance_id=?",
+      )
+      .run(f.source);
+    f.advance(24 * 60 * m);
+    expect(capture(f.file, b, f.now())).toBeNull();
+    f.db
+      .prepare(
+        "UPDATE arr_instance_connections SET activation_id=? WHERE instance_id=?",
+      )
+      .run(randomUUID(), f.source);
+    expect(read()).toEqual({
+      hour: [],
+      day: [],
+      basis: "captured-utc-slots-no-backfill",
+    });
+    expect(capture(f.file, b, f.now())).toBeNull();
+    expect(f.db.prepare("PRAGMA integrity_check").get()?.integrity_check).toBe(
+      "ok",
+    );
+  } finally {
+    f.close();
+  }
+});
+
+test("scheduled summaries expire with local retention even without collector, archive data is never new evidence", async () => {
+  const { recordScheduledDiagnosticUnderLease: capture } =
+    await import("./arr-scheduled-diagnostics.js");
+  const { recordHealthObservationUnderLease: health } =
+    await import("./arr-health-observation.js");
+  const { maintainNotificationRetentionUnderLease: retain } =
+    await import("./local-notification-retention.js");
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    expect(
+      health(f.file, b, {
+        state: "unknown",
+        observedAtMs: f.now(),
+        latencyMs: null,
+      }),
+    ).toBe("recorded");
+    expect(capture(f.file, b, f.now())).toBe(2);
+    const count = () =>
+      f.db
+        .prepare(
+          "SELECT period,count(*) AS n FROM arr_scheduled_diagnostics GROUP BY period ORDER BY period",
+        )
+        .all();
+    expect(count()).toEqual([
+      { period: "day", n: 1 },
+      { period: "hour", n: 1 },
+    ]);
+    f.advance(91 * 86400000);
+    expect(retain(f.file)).toBe(1);
+    expect(count()).toEqual([{ period: "day", n: 1 }]);
+    expect(capture(f.file, b, f.now())).toBe(0);
+    f.advance(640 * 86400000);
+    expect(retain(f.file)).toBe(1);
+    expect(count()).toEqual([]);
+  } finally {
+    f.close();
+  }
+});
