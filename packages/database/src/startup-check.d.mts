@@ -261,6 +261,32 @@ export type StartupDatabaseCheck = VerifiedDatabase | BlockedDatabase;
 export function acquireStartupDatabase(databasePath: string): Promise<
   | (VerifiedDatabase & {
       readonly release: () => Promise<void>;
+      readonly validateLiveBackup: (
+        options: Readonly<{
+          archives: string;
+          scratch: string;
+          journal: string;
+          timeZone: string;
+          retention?: { daily: number; weekly: number; monthly: number };
+        }>,
+      ) => Promise<boolean>;
+      readonly runLiveDailyBackup: (
+        options: Readonly<{
+          archives: string;
+          scratch: string;
+          journal: string;
+          timeZone: string;
+          retention?: { daily: number; weekly: number; monthly: number };
+          now?: number;
+          verifyExistingArchive?: boolean;
+          loadArchiveKey: () =>
+            | import("node:crypto").KeyObject
+            | Promise<import("node:crypto").KeyObject>;
+          loadVault: () =>
+            | ReturnType<typeof createSecretEnvelope>
+            | Promise<ReturnType<typeof createSecretEnvelope>>;
+        }>,
+      ) => Promise<import("./local-backup-status-types.js").LocalBackupStatus>;
       readonly readPendingBootstrapDeadline: () => Promise<number | null>;
       /** Internal write for an already authenticated web administrator. */
       readonly createArrDraft: (
@@ -413,6 +439,9 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       ) => Promise<
         import("./arr-health-types.js").HealthCollectorBinding | null
       >;
+      readonly readServiceUpdateDue: (
+        binding: import("./arr-health-types.js").HealthCollectorBinding,
+      ) => Promise<boolean>;
       readonly recordHealthObservation: (
         binding: import("./arr-health-types.js").HealthCollectorBinding,
         sample: import("./arr-health-types.js").HealthObservationInput,
@@ -427,6 +456,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       ) => Promise<
         import("./local-mcp-statistics-types.js").LocalMcpStatistics | null
       >;
+      readonly readLocalReadiness: () => Promise<boolean>;
       readonly readLocalMetricsAggregate: () => Promise<
         import("./local-system-health-types.js").LocalMetricsAggregate | null
       >;

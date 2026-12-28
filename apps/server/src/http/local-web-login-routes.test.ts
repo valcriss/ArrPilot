@@ -2407,16 +2407,36 @@ test("metrics are disabled by default and use distinct local bearer admission wh
     } satisfies Parameters<typeof createLocalWebLoginRoutes>[0];
     handle = createLocalWebLoginRoutes(base);
     expect((await fetch(origin + "/metrics")).status).toBe(404);
+    expect(await (await fetch(origin + "/health/live")).json()).toEqual({
+      status: "ok",
+    });
+    expect((await fetch(origin + "/health/ready")).status).toBe(503);
     const read = vi
       .fn<() => Promise<string | null>>()
       .mockResolvedValue("arrpilot_fixture 1\n");
+    const ready = vi.fn<() => Promise<boolean>>().mockResolvedValue(true);
     handle = createLocalWebLoginRoutes({
       ...base,
+      privateReadiness: ready,
       privateMetrics: {
         authorize: (raw) => raw.includes("Bearer fixture"),
         read,
       },
     });
+    expect(
+      (
+        await fetch(origin + "/health/live", {
+          headers: { "x-forwarded-for": "192.0.2.1" },
+        })
+      ).status,
+    ).toBe(403);
+    expect(await (await fetch(origin + "/health/ready")).json()).toEqual({
+      status: "ok",
+    });
+    ready.mockRejectedValueOnce(Error("private fixture details"));
+    const notReady = await fetch(origin + "/health/ready");
+    expect(notReady.status).toBe(503);
+    expect(await notReady.json()).toEqual({ status: "not_ready" });
     expect((await fetch(origin + "/metrics")).status).toBe(401);
     expect(
       (

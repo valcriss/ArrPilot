@@ -4,13 +4,15 @@ const mocks = vi.hoisted(() => ({
   status: vi.fn(),
   health: vi.fn(),
   storage: vi.fn(),
+  updates: vi.fn(),
 }));
 vi.mock("./verified-arr-status.js", () => ({
-  createVerifiedArrStatus: () => mocks.status,
+  createVerifiedArrVersionStatus: () => mocks.status,
+  createVerifiedArrUpdates: () => mocks.updates,
   createVerifiedSupervisionHealth: () => mocks.health,
   createVerifiedSupervisionStorage: () => mocks.storage,
 }));
-function fixture() {
+function fixture(checkUpdates = false) {
   const source = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1";
   let binding: {
     sourceId: string;
@@ -23,15 +25,17 @@ function fixture() {
     activationId: "activation",
     actorId: "admin",
     kind: "radarr",
-    version: "7.0.3.100",
+    version: "7.0.3.10918",
   };
   const readBinding = vi.fn(async () => binding);
   const record = vi.fn(async () => "recorded");
+  const due = vi.fn(async () => true);
   const collector = createActiveArrHealthCollector({
     store: {
       listHealthCollectorSources: async () => [source, "unapproved"],
       readHealthCollectorBinding: readBinding,
       recordHealthObservation: record,
+      readServiceUpdateDue: due,
       readActiveArrBinding: async () => ({
         id: source,
         kind: "radarr",
@@ -52,15 +56,22 @@ function fixture() {
       admit: vi.fn(),
     },
     openEnvelope: vi.fn(),
+    checkUpdates,
   } as unknown as Parameters<typeof createActiveArrHealthCollector>[0]);
-  mocks.status
-    .mockReset()
-    .mockResolvedValue({ state: "reachable", version: "7.0.3.100" });
+  mocks.status.mockReset().mockResolvedValue({
+    state: "reachable",
+    version: "7.0.3.10918",
+    branch: "master",
+  });
   mocks.health.mockReset().mockResolvedValue({ state: "normal" });
   mocks.storage.mockReset().mockResolvedValue({ state: "normal" });
+  mocks.updates
+    .mockReset()
+    .mockResolvedValue({ state: "available", candidateVersion: "7.0.4.1" });
   return {
     record,
     readBinding,
+    due,
     run: () => collector(new AbortController().signal),
     revoke: () => (binding = null),
   };
@@ -106,4 +117,62 @@ test("no record after revocation while native observation is in flight", async (
   expect(f.record).not.toHaveBeenCalled();
   await f.run();
   expect(mocks.status).toHaveBeenCalledTimes(1);
+});
+
+test("observes actual version and checks updates only once due on opted-in tested activation and exact branch", async () => {
+  const disabled = fixture();
+  await disabled.run();
+  expect(disabled.record).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({
+      versionEvidence: {
+        status: {
+          version: "7.0.3.10918",
+          branch: "master",
+          observedAtMs: expect.any(Number),
+        },
+      },
+    }),
+  );
+  expect(disabled.due).not.toHaveBeenCalled();
+  expect(mocks.updates).not.toHaveBeenCalled();
+  const enabled = fixture(true);
+  await enabled.run();
+  expect(mocks.updates).toHaveBeenCalledTimes(1);
+  expect(enabled.record).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({
+      versionEvidence: expect.objectContaining({
+        update: {
+          state: "available",
+          candidateVersion: "7.0.4.1",
+          checkedAtMs: expect.any(Number),
+        },
+      }),
+    }),
+  );
+  enabled.due.mockResolvedValue(false);
+  await enabled.run();
+  expect(mocks.updates).toHaveBeenCalledTimes(1);
+  enabled.due.mockResolvedValue(true);
+  mocks.status.mockResolvedValue({
+    state: "reachable",
+    version: "7.0.4.1",
+    branch: "master",
+  });
+  await enabled.run();
+  expect(enabled.record).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({
+      state: "incompatible",
+      versionEvidence: {
+        status: {
+          version: "7.0.4.1",
+          branch: "master",
+          observedAtMs: expect.any(Number),
+        },
+      },
+    }),
+  );
+  expect(mocks.updates).toHaveBeenCalledTimes(1);
 });

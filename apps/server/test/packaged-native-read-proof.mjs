@@ -361,6 +361,13 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
     const f = await localPreviewFixture({
       after: (work) => cleanup.push(work),
     });
+    f.withDb((db) =>
+      db
+        .prepare(
+          "INSERT OR IGNORE INTO installation_settings VALUES(1,'fr','UTC')",
+        )
+        .run(),
+    );
     const caPath = join(dirname(f.file), "pinned-test-ca.pem");
     const approvalFile = join(dirname(f.file), "pinned-approval.json");
     const metricsFile = join(dirname(f.file), "private-metrics-token");
@@ -572,6 +579,12 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
 
     let fetch = await start(true);
     assert.equal((await fetch("/metrics")).status, 404);
+    assert.deepEqual(await (await fetch("/health/live")).json(), {
+      status: "ok",
+    });
+    const readiness = await fetch("/health/ready");
+    assert.equal(readiness.status, 200);
+    assert.deepEqual(await readiness.json(), { status: "ok" });
     assert.equal((await fetch(draftPath, first)).status, 401);
     assert.equal(
       (await fetch(readPath, { json: { draftId: sources.sonarr.saved.id } }))
@@ -2128,6 +2141,9 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         "get_instance_performance",
         "get_supervision_history",
         "get_active_health_alerts",
+        "get_service_versions",
+        "get_available_updates",
+        "get_version_compatibility",
       ]) {
         const tool = activeTools.tools.find((t) => t.name === name);
         assert.equal(tool?.annotations?.readOnlyHint, true);
@@ -2162,6 +2178,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "get_system_health",
           "get_arrpilot_health",
           "get_supervision_report",
+          "get_backup_status",
         ])
           assert.equal(
             tools.tools.find((t) => t.name === name)?.annotations?.readOnlyHint,
@@ -2180,6 +2197,15 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.equal(raw.structuredContent.database.journalMode, "wal");
         assert.equal(raw.structuredContent.sources.enabled, 2);
         assert.equal(raw.structuredContent.runtime.backupStatus, "unknown");
+        const backup = await supervisionClient.callTool({
+          name: "get_backup_status",
+          arguments: {},
+        });
+        assert.notEqual(backup.isError, true);
+        assert.deepEqual(backup.structuredContent, {
+          enabled: false,
+          state: "unknown",
+        });
         assert.doesNotMatch(
           JSON.stringify(raw.structuredContent),
           /baseUrl|apiKey|actorId|databaseFile/,
@@ -2665,6 +2691,23 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.notEqual(health.isError, true);
         assert.equal(health.structuredContent.statistics.coverageRatio, 0);
         assert.equal(health.structuredContent.latest, null);
+        for (const name of [
+          "get_service_versions",
+          "get_available_updates",
+          "get_version_compatibility",
+        ]) {
+          const versions = await activeClient.callTool({
+            name,
+            arguments: { source: id },
+          });
+          assert.notEqual(versions.isError, true);
+          assert.equal(versions.structuredContent.observed, null);
+          assert.equal(
+            versions.structuredContent.activationCompatibility,
+            "unknown",
+          );
+          assert.equal(versions.structuredContent.update.state, "unknown");
+        }
         const alerts = await activeClient.callTool({
           name: "get_active_health_alerts",
           arguments: { source: id },
@@ -2830,6 +2873,9 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "get_instance_performance",
           "get_supervision_history",
           "get_active_health_alerts",
+          "get_service_versions",
+          "get_available_updates",
+          "get_version_compatibility",
         ])
           await activeClient.callTool({ name, arguments: { source: id } }).then(
             (result) => assert.equal(result.isError, true),
