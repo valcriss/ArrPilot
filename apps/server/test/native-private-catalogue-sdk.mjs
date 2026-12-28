@@ -297,11 +297,26 @@ export async function rehearseNativeCatalogueSdk(
     assert.equal(cached.sessionId, releases.sessionId);
     assert.equal(cached.observedAt, releases.observedAt);
 
+    const diagnosisCall = () =>
+      client.callTool({
+        name: "get_release_rejections",
+        arguments: {
+          source,
+          target: fixture.releaseTarget,
+          sessionId: releases.sessionId,
+        },
+      });
+    const diagnosis = await diagnosisCall();
+    assert.notEqual(diagnosis.isError, true);
+    assert.equal(diagnosis.structuredContent.status, "empty");
+    assert.equal(diagnosis.structuredContent.summary.rejectedCandidates, 0);
+    assert.equal(diagnosis.structuredContent.feedHealth, "unverified");
     assert.equal(
       catalogue.consent.revokeSource(accountId, consentId, source),
       true,
     );
     await checkDenied();
+    assert.equal((await diagnosisCall()).isError, true);
     assert.equal((await queueCall()).isError, true);
     assert.equal((await pairCall()).isError, true);
     assert.equal((await historyCall()).isError, true);

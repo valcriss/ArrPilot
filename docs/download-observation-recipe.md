@@ -149,3 +149,27 @@ prove release compatibility, and series files do not prove episode completeness.
 Partial or unknown observations are explicit, without extrapolation or
 causation. No disk access, change, download or release search. Interactive search,
 if needed, remains a separate action.
+
+## Explication des rejets / Explain release rejections (DIA-004, DIA-008)
+
+Après une recherche interactive explicitement demandée, le filtre « Rejetées
+ou refus temporaires » présente une synthèse de toute l'observation bornée
+(jusqu'à 120 releases traitées), indépendamment de la page affichée. Les agents
+peuvent appeler `get_release_rejections {source, target, sessionId}` avec
+l'identifiant de session actif de la recherche exacte. Les raisons statiques
+autorisées sont comptées par candidat distinct pour chaque motif ; plusieurs
+motifs peuvent concerner le même candidat. Les motifs dynamiques non exposés
+restent des compteurs, et les candidats sans motif ou de nombre inconnu sont
+distingués. Les omissions et limites restent explicites. Le résumé ne
+relance pas la recherche, n'établit ni cause certaine ni santé d'indexeur, et
+ne lance aucun téléchargement ou écriture.
+
+After an explicitly requested interactive search, the “Rejected or temporary”
+filter summarizes the whole bounded observation (up to 120 processed releases),
+independent of the displayed page. Agents may call
+`get_release_rejections {source, target, sessionId}` using the active session
+ID of the exact search. Allowlisted static reasons count distinct candidates
+per reason; candidates may have multiple reasons. Hidden dynamic reasons remain
+counts, and candidates with no reported or unknown reason count are distinct.
+Omissions and bounds remain explicit. The summary does not rerun the search,
+prove causation or indexer health, download, or write.

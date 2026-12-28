@@ -1,4 +1,10 @@
 import {
+  privateReleaseRejectionsInput,
+  privateReleaseRejectionsOutput,
+  releaseRejectionsQuery,
+  projectReleaseRejections,
+} from "../application/private-arr-release-search.js";
+import {
   privateMediaDiagnosticsInput,
   privateMediaDiagnosticsOutput,
   mediaDiagnosticsQuery,
@@ -4818,6 +4824,55 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return {
               content: [{ type: "text", text: JSON.stringify(output.data) }],
               structuredContent: output.data,
+            };
+          },
+        );
+      if (readReleases)
+        server.registerTool(
+          "get_release_rejections",
+          {
+            description:
+              "Explain allowlisted native rejection reasons across a previously observed bounded release search, with affected candidate counts, unknown or hidden reason counts and observation limits. A valid sessionId from an explicit search on this exact source/target is mandatory. Never starts or refreshes a search, contacts indexers, downloads or writes. Counts overlap; absence of compatible candidates is not universal absence or proof of indexer health.",
+            inputSchema: privateReleaseRejectionsInput,
+            outputSchema: privateReleaseRejectionsOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = projectReleaseRejections(
+                  input,
+                  await readReleases(
+                    authInfo,
+                    releaseRejectionsQuery(input),
+                    signal,
+                  ),
+                );
+            } catch {
+              /* no upstream errors */
+            }
+            if (!result || signal.aborted)
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Release observation not visible. A new search requires explicit user choice.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(result) }],
+              structuredContent: result,
             };
           },
         );

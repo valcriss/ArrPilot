@@ -5831,6 +5831,14 @@ function makePrivateReleaseSearchPanel(row,item,group, fetchRead=fetch, activeSo
       "Raw DVD release":"Release DVD brute",
       "Raw Bluray release":"Release Blu-ray brute"
     };
+    if(data.filter==="rejected"&&data.rejectionSummary){
+      const r=data.rejectionSummary, bounded=n=>Number.isSafeInteger(n)&&n>=0&&n<=120;
+      if(r.basis==="bounded-observation-not-indexer-health"&&[r.rejectedCandidates,r.temporaryCandidates,r.reasonCountUnknownCandidates,r.noReasonReportedCandidates].every(bounded)&&r.rejectedCandidates+r.temporaryCandidates===data.rejected&&r.reasonCountUnknownCandidates+r.noReasonReportedCandidates<=data.rejected&&Number.isSafeInteger(r.unexposedReasonEntries)&&r.unexposedReasonEntries>=0&&r.unexposedReasonEntries<=3840&&Array.isArray(r.known)&&r.known.length<=14&&new Set(r.known.map(x=>x.reason)).size===r.known.length&&r.known.every(x=>typeof x.reason==="string"&&Object.hasOwn(reasons,x.reason)&&bounded(x.candidates)&&x.candidates>0&&x.candidates<=data.rejected)){
+        const explanation=document.createElement("span");explanation.style.display="block";explanation.textContent=label("Motifs sur toute l’observation limitée (des candidats peuvent avoir plusieurs motifs) : ","Reasons across the bounded observation (candidates may have several reasons): ")+r.known.map(x=>(french?reasons[x.reason]:x.reason)+" : "+x.candidates).join(" · ")+
+          " · "+label("Motifs non exposés : ","Reasons not exposed: ")+r.unexposedReasonEntries+" · "+label("Nombre de motifs inconnu pour ","Reason count unknown for ")+r.reasonCountUnknownCandidates+label(" candidat(s)"," candidate(s)")+" · "+label("Aucun motif déclaré pour ","No reason reported for ")+r.noReasonReportedCandidates+label(" candidat(s). État des indexeurs non confirmé ; le résumé ne relance aucune recherche."," candidate(s). Indexer health unverified; the summary does not rerun the search.");
+        counts.append(explanation);
+      }
+    }
     function renderRow(entry){const li=document.createElement("li");const title=document.createElement("strong");title.textContent="#"+entry.rank+" · "+(typeof entry.title==="string"?entry.title:label("Titre non renseigné","Title unavailable"));li.append(title," · ",decisions[entry.decision]);
       if(entry.scope==="pack")li.append(" · ",label("Pack : portée plus large, pas un épisode unique","Pack: wider scope, not a single episode"));
       if(entry.fullSeason===true)li.append(" · ",label("Saison complète signalée","Full season reported"));
