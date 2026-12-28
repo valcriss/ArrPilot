@@ -60,6 +60,7 @@ model UserAccount {
   seasonPolicyIntents ArrSeasonPolicyIntent[]
   personalMediaPreferences ArrPersonalMediaPreference[]
   libraryTastePreference LibraryTastePreference?
+  dashboardLayout DashboardLayoutPreference?
   libraryWatchStatus LibraryWatchStatus[]
   ownedLibraryLists LibraryPersonalList[]
   sharedLibraryLists LibraryPersonalListShare[]
@@ -1433,4 +1434,13 @@ model LibraryWatchStatus {
   @@id([userId,kind,canonicalId,seasonNumber,episodeNumber])
   @@index([userId,canonicalId,kind,seasonNumber,episodeNumber],map:"library_watch_status_series_idx")
   @@map("library_watch_status")
+}
+
+model DashboardLayoutPreference {
+  userId String @id @map("user_id")
+  widgets String
+  version Int
+  updatedAtMs BigInt @map("updated_at_ms")
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@map("dashboard_layout_preferences")
 }

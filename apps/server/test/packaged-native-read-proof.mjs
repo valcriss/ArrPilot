@@ -1891,6 +1891,33 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       assert.ok(Object.values(natives).every(({ key }) => !raw.includes(key)));
       return JSON.parse(raw);
     }
+    const layoutHits = Object.values(sources).map(
+      (source) => source.hits.length,
+    );
+    const initialDashboard = await active({ action: "dashboard-layout-read" });
+    assert.equal(initialDashboard.result.layout.version, 0);
+    const dashboardWidgets = initialDashboard.result.layout.widgets.map(
+      (v) => ({ ...v }),
+    );
+    [dashboardWidgets[0], dashboardWidgets[1]] = [
+      dashboardWidgets[1],
+      dashboardWidgets[0],
+    ];
+    dashboardWidgets[0].visible = false;
+    const savedDashboard = await active({
+      action: "dashboard-layout-save",
+      expectedVersion: 0,
+      widgets: dashboardWidgets,
+    });
+    assert.equal(savedDashboard.result.layout.version, 1);
+    assert.deepEqual(
+      (await active({ action: "list" })).dashboardLayout,
+      savedDashboard.result.layout,
+    );
+    assert.deepEqual(
+      Object.values(sources).map((source) => source.hits.length),
+      layoutHits,
+    );
     {
       assert.equal((await fetch("/metrics")).status, 401);
       assert.equal((await fetch("/metrics", { cookie })).status, 401);
@@ -2128,6 +2155,26 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
     }
     fetch = await start(true, "trial");
     await freshLogin();
+    const persistedLayoutHits = Object.values(sources).map(
+      (source) => source.hits.length,
+    );
+    assert.deepEqual(
+      (await active({ action: "dashboard-layout-read" })).result.layout,
+      savedDashboard.result.layout,
+    );
+    const resetDashboard = await active({
+      action: "dashboard-layout-reset",
+      expectedVersion: 1,
+    });
+    assert.equal(resetDashboard.result.layout.version, 2);
+    assert.deepEqual(
+      resetDashboard.result.layout.widgets,
+      initialDashboard.result.layout.widgets,
+    );
+    assert.deepEqual(
+      Object.values(sources).map((source) => source.hits.length),
+      persistedLayoutHits,
+    );
     const activeSourceIds = Object.values(sources).map(
       (source) => source.saved.id,
     );

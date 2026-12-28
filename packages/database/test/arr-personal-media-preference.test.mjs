@@ -111,6 +111,8 @@ async function fixture(t) {
       ),
     listOAuth: (actor, action, q, guard) =>
       lease.runLibraryPersonalList(actor, action, q, undefined, guard),
+    dashboard: (actor, action, q, digest = digests.get(actor)) =>
+      lease.runDashboardLayout(actor, action, q, digest),
     watch: (actor, action, q, digest = digests.get(actor)) =>
       lease.runLibraryWatchStatus(
         actor,
@@ -850,5 +852,44 @@ test("declarative watch status survives restart without any cross-account, serie
       })
     ).entry.version,
     2,
+  );
+});
+
+test("dashboard layout persists across startup lease restart and isolates account presentation preferences", async (t) => {
+  const f = await fixture(t);
+  const initial = await f.dashboard("member", "read", {});
+  assert.equal(initial.state, "visible");
+  assert.equal(initial.layout.version, 0);
+  const widgets = initial.layout.widgets.map((v) => ({ ...v }));
+  [widgets[0], widgets[1]] = [widgets[1], widgets[0]];
+  widgets[1].visible = false;
+  const saved = await f.dashboard("member", "save", {
+    expectedVersion: 0,
+    widgets,
+  });
+  assert.equal(saved.state, "saved");
+  assert.equal(saved.layout.version, 1);
+  await f.restart();
+  assert.deepEqual(
+    (await f.dashboard("member", "read", {})).layout,
+    saved.layout,
+  );
+  assert.equal((await f.dashboard("admin", "read", {})).layout.version, 0);
+  assert.deepEqual(
+    await f.dashboard("member", "reset", { expectedVersion: 0 }),
+    { state: "conflict" },
+  );
+  assert.equal(
+    (await f.dashboard("member", "reset", { expectedVersion: 1 })).layout
+      .version,
+    2,
+  );
+  assert.deepEqual(
+    (await f.dashboard("member", "read", {})).layout.widgets,
+    initial.layout.widgets,
+  );
+  assert.deepEqual(
+    await f.dashboard("member", "read", {}, f.digests.get("admin")),
+    { state: "not-visible" },
   );
 });

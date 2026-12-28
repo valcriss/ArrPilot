@@ -130,6 +130,7 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
           "20261228132000_library_taste_preferences",
           "20261228134000_library_personal_lists",
           "20261228140700_library_watch_status",
+          "20261228144500_dashboard_layout_preferences",
         ],
       );
       assert.deepEqual(readSettings(rerun), {

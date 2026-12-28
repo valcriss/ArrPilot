@@ -120,6 +120,57 @@ test("local Web activation and current grant bind real TLS reads and separate MC
       assert.ok(!raw.includes(fixture.apiKey));
     return JSON.parse(raw);
   };
+  const initialLayout = await run({ action: "dashboard-layout-read" });
+  assert.equal(initialLayout.state, "dashboard-layout");
+  assert.equal(initialLayout.result.layout.version, 0);
+  const widgets = initialLayout.result.layout.widgets.map((v) => ({ ...v }));
+  [widgets[0], widgets[1]] = [widgets[1], widgets[0]];
+  widgets[0].visible = false;
+  const changedLayout = await run({
+    action: "dashboard-layout-save",
+    expectedVersion: 0,
+    widgets,
+  });
+  assert.equal(changedLayout.result.state, "saved");
+  assert.equal(changedLayout.result.layout.version, 1);
+  assert.deepEqual(
+    (await run({ action: "list" })).dashboardLayout,
+    changedLayout.result.layout,
+  );
+  assert.equal(
+    (await run({ action: "dashboard-layout-reset", expectedVersion: 0 })).result
+      .state,
+    "conflict",
+  );
+  assert.equal(
+    (
+      await send({
+        action: "dashboard-layout-save",
+        expectedVersion: 1,
+        widgets,
+        actor: "foreign",
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await send(
+        { action: "dashboard-layout-reset", expectedVersion: 1 },
+        { cookie },
+      )
+    ).status,
+    403,
+  );
+  const resetLayout = await run({
+    action: "dashboard-layout-reset",
+    expectedVersion: 1,
+  });
+  assert.equal(resetLayout.result.layout.version, 2);
+  assert.deepEqual(
+    resetLayout.result.layout.widgets,
+    initialLayout.result.layout.widgets,
+  );
   const catalogue = createLocalMcpAdminConsentCatalogue(
     { ...options, store: activeArrBindingStore(options) },
     ids,

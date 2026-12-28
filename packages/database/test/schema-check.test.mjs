@@ -101,6 +101,11 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
       "DATABASE_SCHEMA_LAYOUT",
     ],
     [
+      "missing dashboard layout table",
+      "DROP TABLE dashboard_layout_preferences",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
       "missing watch status table",
       "DROP TABLE library_watch_status",
       "DATABASE_SCHEMA_LAYOUT",

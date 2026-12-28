@@ -9379,6 +9379,217 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
   }
 });
 
+test("personal dashboard layout previews, persists, resets and rejects stale versions without native requests", async ({
+  page,
+}) => {
+  const child = spawn(
+    process.execPath,
+    ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const demo = JSON.parse(
+      (await reader[Symbol.asyncIterator]().next()).value,
+    );
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const id = "arr-00000000-0000-0000-0000-000000000001";
+    const keys = [
+      "library-overview",
+      "source-diagnostics-group",
+      "mcp-statistics",
+      "source-health",
+      "downloads",
+      "library-statistics",
+      "library-growth",
+      "taste",
+      "lists",
+      "watch",
+      "diagnostics",
+      "reports",
+      "incidents",
+    ];
+    const defaults = () => keys.map((key) => ({ key, visible: true }));
+    let layout = { widgets: defaults(), version: 0, updatedAtMs: null },
+      conflict = false;
+    const calls = [];
+    await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+      const response = await route.fetch(),
+        body = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...body, activeConnectionsAvailable: true, items: [] },
+      });
+    });
+    await page.route(
+      "**/api/v1/local/active-arr-connections",
+      async (route) => {
+        const q = route.request().postDataJSON();
+        calls.push(q);
+        if (q.action === "list")
+          return route.fulfill({
+            json: {
+              state: "listed",
+              items: [
+                {
+                  id,
+                  kind: "sonarr",
+                  name: "Sonarr fictif",
+                  state: "active-read-only",
+                  version: "4.0.20.3014",
+                },
+              ],
+              truncated: false,
+              dashboardLayout: layout,
+            },
+          });
+        if (q.action === "dashboard-layout-read")
+          return route.fulfill({
+            json: {
+              state: "dashboard-layout",
+              result: { state: "visible", layout },
+            },
+          });
+        if (
+          q.action === "dashboard-layout-save" ||
+          q.action === "dashboard-layout-reset"
+        ) {
+          if (conflict) {
+            conflict = false;
+            layout = {
+              ...layout,
+              version: layout.version + 1,
+              updatedAtMs: 1800000000000,
+            };
+            return route.fulfill({
+              json: {
+                state: "dashboard-layout",
+                result: { state: "conflict" },
+              },
+            });
+          }
+          expect(q.expectedVersion).toBe(layout.version);
+          layout = {
+            widgets:
+              q.action === "dashboard-layout-reset" ? defaults() : q.widgets,
+            version: layout.version + 1,
+            updatedAtMs: 1800000000000,
+          };
+          return route.fulfill({
+            json: {
+              state: "dashboard-layout",
+              result: { state: "saved", layout },
+            },
+          });
+        }
+        throw Error("Unexpected native or admin request " + q.action);
+      },
+    );
+    await page.getByRole("link", { name: "Configurer une instance" }).click();
+    const area = page.getByRole("region", {
+      name: "Tableau de bord personnel",
+    });
+    await expect(area).toBeVisible();
+    const widgetGroup = page.locator('[aria-label="Widgets de cette source"]');
+    const listWidget = widgetGroup.locator(
+      '[aria-label="Listes personnelles"]',
+    );
+    const watchWidget = widgetGroup.locator(
+      '[aria-label="Visionnage déclaré"]',
+    );
+    const order = async () =>
+      widgetGroup
+        .locator(":scope > section")
+        .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("aria-label")));
+    await expect(listWidget).toBeVisible();
+    const before = await order();
+    expect(before.indexOf("Listes personnelles")).toBeLessThan(
+      before.indexOf("Visionnage déclaré"),
+    );
+    await area.getByText("Personnaliser les widgets", { exact: true }).click();
+    const save = area.getByRole("button", {
+        name: "Enregistrer la disposition",
+      }),
+      reset = area.getByRole("button", {
+        name: "Réinitialiser la disposition",
+      });
+    await expect(save).toBeDisabled();
+    await area
+      .getByRole("button", { name: "Monter Visionnage déclaré" })
+      .press("Enter");
+    await area.getByRole("checkbox", { name: "Listes personnelles" }).uncheck();
+    await area.getByRole("checkbox", { name: "Statistiques MCP" }).uncheck();
+    await expect(listWidget).toBeHidden();
+    await expect(watchWidget).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Vérifier le verrou de commande" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Consulter l’état du système" }),
+    ).toBeVisible();
+    const after = await order();
+    expect(after.indexOf("Visionnage déclaré")).toBeLessThan(
+      after.indexOf("Listes personnelles"),
+    );
+    expect(calls.map((c) => c.action)).toEqual(["list"]);
+    await save.click();
+    await expect(area.getByRole("status").first()).toHaveText(
+      "Disposition enregistrée.",
+    );
+    expect(layout.version).toBe(1);
+    await page.reload();
+    await expect(watchWidget).toBeVisible();
+    await expect(listWidget).toHaveCount(1);
+    await expect(listWidget).toBeHidden();
+    const restored = await order();
+    expect(restored.indexOf("Visionnage déclaré")).toBeLessThan(
+      restored.indexOf("Listes personnelles"),
+    );
+    await area.getByText("Personnaliser les widgets", { exact: true }).click();
+    await reset.click();
+    await expect(area.getByRole("status").first()).toHaveText(
+      "Disposition enregistrée.",
+    );
+    await expect(listWidget).toBeVisible();
+    const restoredDefault = await order();
+    expect(restoredDefault.indexOf("Listes personnelles")).toBeLessThan(
+      restoredDefault.indexOf("Visionnage déclaré"),
+    );
+    conflict = true;
+    await area.getByRole("checkbox", { name: "Listes personnelles" }).uncheck();
+    await save.click();
+    await expect(area.getByRole("status").first()).toContainText(
+      "Préférence modifiée ailleurs",
+    );
+    await expect(listWidget).toBeVisible();
+    await expect(save).toBeDisabled();
+    await area.getByRole("button", { name: "Relire la disposition" }).click();
+    await expect(area.getByRole("status").first()).toHaveText(
+      "Disposition lue.",
+    );
+    expect(calls.map((c) => c.action)).toEqual([
+      "list",
+      "dashboard-layout-save",
+      "list",
+      "dashboard-layout-reset",
+      "dashboard-layout-save",
+      "dashboard-layout-read",
+    ]);
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});
+
 test("active queue diagnosis is an explicit exact read with partial evidence and no actions", async ({
   page,
 }) => {

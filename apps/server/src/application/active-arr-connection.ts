@@ -1,4 +1,8 @@
 import {
+  createPrivateDashboardLayout,
+  dashboardLayoutInput,
+} from "./private-dashboard-layout.js";
+import {
   createPrivateLibraryOverview,
   privateLibraryOverviewInput,
 } from "./private-library-overview.js";
@@ -382,6 +386,7 @@ export const targetedSearchExecuteInput = z
   })
   .refine((v) => v.draftId === v.query.source);
 export const activeArrInput = z.discriminatedUnion("action", [
+  ...dashboardLayoutInput.options,
   ...releaseGrabAccessInput.options,
   z
     .strictObject({
@@ -1005,6 +1010,7 @@ export function createActiveArrConnections(
     for (const [token, value] of proofs)
       if (value.id === id) proofs.delete(token);
   };
+  const dashboard = createPrivateDashboardLayout(store);
   const overview = createPrivateLibraryOverview({
     ...options,
     store: activeArrBindingStore(options),
@@ -1601,6 +1607,19 @@ export function createActiveArrConnections(
       );
       return result
         ? { state: "diagnostic-report" as const, result }
+        : { state: "denied" as const };
+    }
+    if (
+      input.action === "dashboard-layout-read" ||
+      input.action === "dashboard-layout-save" ||
+      input.action === "dashboard-layout-reset"
+    ) {
+      const result = await dashboard(actor, sessionToken, input, permission);
+      return result.state === "visible" ||
+        result.state === "saved" ||
+        result.state === "conflict" ||
+        result.state === "invalid"
+        ? { state: "dashboard-layout" as const, result }
         : { state: "denied" as const };
     }
     if (input.action === "library-overview") {
@@ -2739,10 +2758,24 @@ export function createActiveArrConnections(
         : rows;
       if (!(await permission.stillSignedIn()) || permission.signal.aborted)
         return { state: "denied" } as const;
+      const layout =
+        typeof store.runDashboardLayout === "function"
+          ? await dashboard(
+              actor,
+              sessionToken,
+              { action: "dashboard-layout-read" },
+              permission,
+            )
+          : null;
+      if (!(await permission.stillSignedIn()) || permission.signal.aborted)
+        return { state: "denied" as const };
       return {
         state: "listed",
         items: visible,
         truncated: items.length > 100,
+        ...(layout?.state === "visible"
+          ? { dashboardLayout: layout.layout }
+          : {}),
       } as const;
     }
     const id = input.draftId;
