@@ -14,3 +14,5 @@ Les [exigences](https://github.com/valcriss/ArrPilot/blob/main/docs/specificatio
 | Release                    | Accord explicite du mainteneur, documentation versionnée, migration, scans/digests et recette privée.                       |
 
 Suivre : [#28 clients](https://github.com/valcriss/ArrPilot/issues/28), [#33 sélection release](https://github.com/valcriss/ArrPilot/issues/33), [#48 diagnostic](https://github.com/valcriss/ArrPilot/issues/48), [#49 incidents](https://github.com/valcriss/ArrPilot/issues/49), [#56–58 finalisation](https://github.com/valcriss/ArrPilot/issues/58). Ne cochez aucun critère sans preuves exactes et validation du mainteneur.
+
+Consultez la [recette reproductible performance et accessibilité](https://github.com/valcriss/ArrPilot/blob/main/docs/performance-and-accessibility.md) pour le périmètre et les limites des fixtures. Les contrôles automatisés ne remplacent pas la recette manuelle clavier et lecteur d’écran.

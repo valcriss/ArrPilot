@@ -100,7 +100,11 @@ export function createLocalOAuthFixtureProtocol({
         AuthorizationCode: 60,
         Grant: Math.max(120, tokenLifetimeSeconds + 30),
         Interaction: 120,
-        Session: 120,
+        // Bound access tokens expire with their OIDC session. The long TLS
+        // recipe configures a 240s token but previously retained only a 120s
+        // session, producing timing-dependent 401s despite an unexpired token.
+        // Keep the short/default fixture unchanged, and preserve the binding.
+        Session: Math.max(120, tokenLifetimeSeconds + 30),
         RefreshToken: 120,
       },
       cookies: { keys: [randomBytes(32).toString("base64url")] },
