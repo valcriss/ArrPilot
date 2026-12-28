@@ -1,3 +1,7 @@
+import {
+  privateMovieReleaseDates,
+  projectPrivateMovieReleaseDates,
+} from "./private-movie-release-dates.js";
 import { z } from "zod";
 import {
   privateTransferLinks,
@@ -33,6 +37,13 @@ const media = z.strictObject({
   fileState: z.enum(["reported", "none", "unknown"]),
   episodeFileCount: z.int().min(0).max(2_147_483_647).nullable(),
   observedAt: z.iso.datetime(),
+  diagnosticFacts: z
+    .strictObject({
+      monitored: z.boolean().nullable(),
+      qualityProfileId: privateMediaNativeId.nullable(),
+      releaseDates: privateMovieReleaseDates.optional(),
+    })
+    .optional(),
 });
 export type PrivateMediaEvidence = z.infer<typeof media>;
 
@@ -83,6 +94,11 @@ const nativeMedia = z.object({
   id: privateMediaNativeId,
   title: z.string().min(1).max(300),
   hasFile: z.boolean().optional().catch(undefined),
+  monitored: z.boolean().optional().catch(undefined),
+  qualityProfileId: privateMediaNativeId.optional().catch(undefined),
+  inCinemas: z.unknown().optional(),
+  digitalRelease: z.unknown().optional(),
+  physicalRelease: z.unknown().optional(),
   statistics: z
     .object({ episodeFileCount: z.int().min(0).max(2_147_483_647) })
     .optional()
@@ -98,7 +114,26 @@ export function projectPrivateMediaEvidence(
 ): PrivateMediaEvidence | null {
   const result = nativeMedia.safeParse(raw);
   if (!result.success || result.data.id !== nativeId) return null;
-  const { title, hasFile, statistics } = result.data;
+  const { title, hasFile, statistics, monitored, qualityProfileId } =
+    result.data;
+  const releaseDates =
+    kind === "Radarr"
+      ? projectPrivateMovieReleaseDates(
+          result.data.inCinemas,
+          result.data.digitalRelease,
+          result.data.physicalRelease,
+        )
+      : undefined;
+  const diagnosticFacts =
+    monitored !== undefined ||
+    qualityProfileId !== undefined ||
+    releaseDates !== undefined
+      ? {
+          monitored: monitored ?? null,
+          qualityProfileId: qualityProfileId ?? null,
+          ...(releaseDates ? { releaseDates } : {}),
+        }
+      : undefined;
   const episodeFileCount =
     kind === "Sonarr" ? (statistics?.episodeFileCount ?? null) : null;
   return {
@@ -119,6 +154,7 @@ export function projectPrivateMediaEvidence(
             : "none",
     episodeFileCount,
     observedAt: now.toISOString(),
+    ...(diagnosticFacts ? { diagnosticFacts } : {}),
   };
 }
 

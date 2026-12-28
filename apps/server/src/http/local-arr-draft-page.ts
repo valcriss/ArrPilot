@@ -5535,7 +5535,7 @@ function makePrivateHistoryPanel(row, item, group, fetchRead=fetch) {
   }};
 }
 
-function makePrivateMediaEvidencePanel(row, item, group, fetchRead=fetch) {
+function makePrivateMediaEvidencePanel(row, item, group, fetchRead=fetch, activeSource=false) {
   const panel=document.createElement("details");
   const french=fixtureLocale()==="fr", label=(fr,en)=>french?fr:en;
   const summary=document.createElement("summary");
@@ -5548,6 +5548,21 @@ function makePrivateMediaEvidencePanel(row, item, group, fetchRead=fetch) {
   input.type="number";input.min="1";input.max="2147483647";input.step="1";field.append(" ",input);
   const read=document.createElement("button"); read.type="button";read.textContent=label("Lire le suivi","Read evidence");
   const status=document.createElement("p");status.setAttribute("role","status");
+  const diagnose=document.createElement("button"),diagnosticRows=document.createElement("ul");
+  diagnose.type="button";diagnose.textContent=label("Diagnostiquer ce média","Diagnose this media");
+  diagnosticRows.setAttribute("aria-label",label("Constats du diagnostic","Diagnosis findings"));
+  const diagnosticLabels={
+    "file-reported":["Fichier déclaré par Arr","File reported by Arr"],"file-none":["Aucun fichier déclaré","No file reported"],"file-unknown":["État fichier inconnu","Unknown file state"],
+    "series-files-reported":["Fichiers d’épisodes déclarés","Episode files reported"],"series-files-none":["Aucun fichier d’épisode déclaré","No episode files reported"],"series-files-unknown":["Fichiers d’épisodes inconnus","Unknown episode files"],
+    "monitoring-on":["Suivi global actif","Global monitoring enabled"],"monitoring-off":["Suivi global désactivé","Global monitoring disabled"],"monitoring-unknown":["Suivi global inconnu","Unknown global monitoring"],
+    "profile-reported":["Identifiant de profil déclaré","Reported quality profile ID"],"profile-unknown":["Profil inconnu","Unknown profile"],
+    "future-theatrical-date":["Date cinéma future déclarée","Reported future theatrical date"],"future-digital-date":["Date numérique future déclarée","Reported future digital date"],"future-physical-date":["Date physique future déclarée","Reported future physical date"],
+    "queue-unavailable":["File indisponible","Queue unavailable"],"queue-partial":["File partielle","Partial queue"],"queue-empty":["File vide signalée","Empty queue reported"],"queue-active":["Éléments actifs ou en attente","Active or waiting items"],"queue-blocked":["Éléments bloqués ou en avertissement","Blocked or warning items"],"queue-failure":["Éléments en échec","Failed items"],"queue-paused":["Éléments en pause","Paused items"],
+    "history-unavailable":["Historique indisponible","History unavailable"],"history-partial":["Historique partiel","Partial history"],"history-empty":["Historique vide signalé","Empty history reported"],"history-failures":["Échecs sur la page","Failures on page"],"history-imports":["Imports signalés sur la page","Imports reported on page"]
+  };
+  const certaintyLabels={reported:["Fait remonté","Reported fact"],derived:["Dérivé","Derived"],unknown:["Inconnu","Unknown"]};
+  const severityLabels={information:["Information","Information"],warning:["Avertissement","Warning"],error:["Erreur","Error"]};
+  const adviceLabels={none:["Aucune action proposée","No action proposed"],"check-monitoring":["Vérifier le suivi dans Arr","Check monitoring in Arr"],"check-profile":["Consulter le profil dans Arr","Check profile in Arr"],"check-arr-media":["Consulter le média dans Arr","Check media in Arr"],"check-arr-queue":["Consulter la file dans Arr","Check queue in Arr"],"check-arr-history":["Consulter l’historique dans Arr","Check history in Arr"],"wait-for-observation":["Attendre une observation","Wait for observation"]};
   const media=document.createElement("p"), links=document.createElement("p");
   links.setAttribute("aria-label",label("Liens entre file et historique","Queue and history links"));
   const id=()=>Number(input.value);
@@ -5568,7 +5583,7 @@ function makePrivateMediaEvidencePanel(row, item, group, fetchRead=fetch) {
   function reset(){
     active?.abort();active=undefined;clearTimeout(expiry);status.textContent=media.textContent=links.textContent="";
     for(const part of [queue,history]){part.state.textContent=part.pageSummary.textContent="";part.list.replaceChildren();part.identityGroups.replaceChildren();part.page=1;part.nextPage=null;part.prev.disabled=part.next.disabled=true;}
-    read.disabled=!valid();
+    diagnosticRows.replaceChildren();read.disabled=diagnose.disabled=!valid();
   }
   function time(value){
     const datetime=new Date(typeof value==="string"?value:"invalid");
@@ -5630,7 +5645,7 @@ function makePrivateMediaEvidencePanel(row, item, group, fetchRead=fetch) {
   }
   async function load(queuePage,historyPage){
     if(!csrf||!row.isConnected||!panel.open||!valid())return;
-    const nativeId=id(),requestedQueueFilters=queueFilters.value(),requestedHistoryFilters=historyFilters.value();reset();const controller=new AbortController();active=controller;read.disabled=true;
+    const nativeId=id(),requestedQueueFilters=queueFilters.value(),requestedHistoryFilters=historyFilters.value();reset();const controller=new AbortController();active=controller;read.disabled=diagnose.disabled=true;
     status.textContent=label("Lecture en cours…","Reading…");
     const current=()=>active===controller&&row.isConnected&&panel.open&&valid()&&id()===nativeId&&!controller.signal.aborted;
     const unavailable=()=>{if(current())status.textContent=label("Média indisponible.","Media unavailable.");};
@@ -5658,16 +5673,40 @@ function makePrivateMediaEvidencePanel(row, item, group, fetchRead=fetch) {
       status.textContent=q&&h?label("Observations disponibles.","Observations available."):label("Observations partielles.","Partial observations.");
       expiry=setTimeout(reset,60000);
     }catch{unavailable();}
-    finally{if(active===controller){active=undefined;read.disabled=!valid();}}
+    finally{if(active===controller){active=undefined;read.disabled=diagnose.disabled=!valid();}}
+  }
+  async function loadDiagnosis(){
+    if(!activeSource||!csrf||!row.isConnected||!panel.open||!valid())return;
+    const nativeId=id();reset();const controller=new AbortController();active=controller;read.disabled=diagnose.disabled=true;
+    const current=()=>active===controller&&row.isConnected&&panel.open&&valid()&&id()===nativeId&&!controller.signal.aborted;
+    status.textContent=label("Diagnostic en cours…","Diagnosing…");
+    try{
+      const response=await fetchRead("/local/private-media-diagnostics",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({source:item.id,kind:item.kind,nativeId})});
+      if(!current())return;
+      if(response.status===401||response.status===403){group?.sessionUnavailable();reset();status.textContent=label("Accès à vérifier de nouveau.","Check access again.");return;}
+      if(!response.ok)throw Error("unavailable");
+      const data=await response.json();if(!current())return;
+      if(data.source!==item.id||data.kind!==item.kind||data.nativeId!==nativeId||data.basis!=="exact-media-first-unfiltered-pages"||!["observed","partial"].includes(data.evidenceState)||!Array.isArray(data.findings)||data.findings.length<1||data.findings.length>25)throw Error("unavailable");
+      for(const f of data.findings){
+        const lookup=(o,k)=>Object.hasOwn(o,k)?o[k]:null,c=lookup(diagnosticLabels,f.code),s=lookup(severityLabels,f.severity),v=lookup(certaintyLabels,f.certainty),r=lookup(adviceLabels,f.recommendation);
+        if(!c||!s||!v||!r)throw Error("unavailable");
+        const line=document.createElement("li"),count=Number.isSafeInteger(f.count)&&f.count>=0?" ("+f.count+")":"",profile=Number.isSafeInteger(f.profileId)&&f.profileId>0?" #"+f.profileId:"",day=typeof f.reportedDay==="string"&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(f.reportedDay)?" · "+f.reportedDay:"";
+        line.append(label(...s)+" · "+label(...c)+count+profile+day+" · "+label(...v)+" · ",time(f.observedAt)," · "+label(...r));diagnosticRows.append(line);
+      }
+      status.textContent=(data.evidenceState==="observed"?label("Observations disponibles","Observations available"):label("Preuves partielles","Partial evidence"))+" — "+label("Pages initiales sans filtre, aucune preuve de fichier sur disque, de compatibilité du profil ou de causalité. Aucun téléchargement, recherche de releases ou modification.","First unfiltered pages; no disk file, profile compatibility or causal proof. No download, release search or change.");
+      expiry=setTimeout(reset,60000);
+    }catch{if(current()){diagnosticRows.replaceChildren();status.textContent=label("Diagnostic indisponible.","Diagnosis unavailable.");}}
+    finally{if(active===controller){active=undefined;read.disabled=diagnose.disabled=!valid();}}
   }
   input.addEventListener("input",reset);
   read.addEventListener("click",()=>void load(1,1));
+  diagnose.addEventListener("click",()=>void loadDiagnosis());
   queue.prev.addEventListener("click",()=>{if(queue.page>1)void load(queue.page-1,history.page);});
   queue.next.addEventListener("click",()=>{if(queue.nextPage!==null)void load(queue.nextPage,history.page);});
   history.prev.addEventListener("click",()=>{if(history.page>1)void load(queue.page,history.page-1);});
   history.next.addEventListener("click",()=>{if(history.nextPage!==null)void load(queue.page,history.nextPage);});
   panel.addEventListener("toggle",()=>{if(!panel.open)reset();});
-  panel.append(summary,hint,field,read,status,media,links,queue.host,history.host);reset();
+  panel.append(summary,hint,field,read,...(activeSource?[diagnose,diagnosticRows]:[]),status,media,links,queue.host,history.host);reset();
   function selectMedia(nativeId){
     if(!row.isConnected||group?.blocked()||!Number.isSafeInteger(nativeId)||nativeId<1||nativeId>2147483647)return;
     input.value=String(nativeId);reset();panel.open=true;read.focus();
@@ -7266,7 +7305,7 @@ function activeReviewFetch(item, onDenied) {
   const routes=new Map([
     ["${privateWebWantedPath}","wanted"],["${privateWebQualityProfilesPath}","quality"],["/local/private-monitoring-summary","monitoring-summary"],
     ["${privateWebQueuePath}","queue"],["${privateWebHistoryPath}","history"],
-    ["${privateWebMediaEvidencePath}","media-evidence"],["${privateWebReleaseSearchPath}","releases"],
+    ["${privateWebMediaEvidencePath}","media-evidence"],["/local/private-media-diagnostics","media-diagnostics"],["${privateWebReleaseSearchPath}","releases"],
     ["${privateWebRadarrPagePath}","radarr-page"],["/local/private-radarr-collections","radarr-collections"],["${privateWebRadarrLookupPath}","radarr-lookup"],["${privateWebSonarrLookupPath}","sonarr-lookup"],["/local/private-sonarr-series-preparation","sonarr-prepare-addition"],["${privateWebRadarrPreparePath}","radarr-prepare-addition"],
   ]);
   return async (path, options)=>{
@@ -7493,7 +7532,7 @@ function attachActiveReviewPanels(row,item) {
   const wanted=makePrivateWantedPanel(row,item,group,quality.showProfile,quality.showTarget,fetchRead,preference.showTarget);
   const history=makePrivateHistoryPanel(row,item,group,fetchRead);
   const queue=makePrivateQueuePanel(row,item,group,history.showFromQueue,fetchRead);
-  const evidence=makePrivateMediaEvidencePanel(row,item,group,fetchRead);
+  const evidence=makePrivateMediaEvidencePanel(row,item,group,fetchRead,true);
   const release=makePrivateReleaseSearchPanel(row,item,group,fetchRead,true);
   const automation=makeActiveMonitoringRulePanel(row,item,group);
   const monitoringSummary=makeActiveMonitoringSummaryPanel(row,item,group,fetchRead);

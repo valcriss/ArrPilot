@@ -126,3 +126,26 @@ or stale queues are not treated as empty. This diagnosis does not contact Arr,
 its indexer or client, trigger searches, writes or downloads, or establish
 causation or disk files. Media/deep diagnostics and incidents remain separate
 journeys to qualify.
+
+## Diagnostic rapide d'un média / Quick media diagnosis (DIA-001–004)
+
+Sur une instance active autorisée, « Diagnostiquer ce média » ou
+`diagnose_media {source, kind, nativeId}` lit le film ou la série par son
+identifiant natif exact, puis les premières pages non filtrées de file et
+d'historique pour ce média. Les constats séparent fichier déclaré, suivi global,
+identifiant du profil, dates de sortie futures déclarées, blocages et événements
+historiques. Un profil déclaré ne signifie pas que les releases sont compatibles ;
+un fichier de série ne signifie pas que tous les épisodes sont disponibles.
+Les observations partielles ou inconnues sont indiquées, sans extrapolation ni
+causalité. Aucun accès disque, modification, téléchargement ou recherche de
+releases. La recherche interactive, si nécessaire, reste une action distincte.
+
+On an approved active source, “Diagnose this media” and
+`diagnose_media {source, kind, nativeId}` read the film or series via its exact
+local native ID, then its first unfiltered queue and history pages. Findings
+distinguish declared files, global monitoring, the profile ID, future reported
+release dates, blockers and historical events. A reported profile does not
+prove release compatibility, and series files do not prove episode completeness.
+Partial or unknown observations are explicit, without extrapolation or
+causation. No disk access, change, download or release search. Interactive search,
+if needed, remains a separate action.

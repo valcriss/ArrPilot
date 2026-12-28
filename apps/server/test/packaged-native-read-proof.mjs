@@ -2151,6 +2151,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         "get_notification_preferences",
         "get_download_observations",
         "diagnose_instance",
+        "diagnose_media",
       ]) {
         const tool = activeTools.tools.find((t) => t.name === name);
         assert.equal(tool?.annotations?.readOnlyHint, true);
@@ -2574,6 +2575,40 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           evidence.media.nativeId,
           kind === "sonarr" ? source.target.seriesId : source.target.movieId,
         );
+        const diagnosisQuery = {
+          source: id,
+          kind,
+          nativeId: evidence.media.nativeId,
+        };
+        const mediaDiagnosis = await activeReview(
+          id,
+          "media-diagnostics",
+          diagnosisQuery,
+        );
+        assert.equal(mediaDiagnosis.nativeId, evidence.media.nativeId);
+        assert.equal(
+          mediaDiagnosis.basis,
+          "exact-media-first-unfiltered-pages",
+        );
+        const mcpDiagnosis = await activeClient.callTool({
+          name: "diagnose_media",
+          arguments: diagnosisQuery,
+        });
+        assert.notEqual(mcpDiagnosis.isError, true);
+        assert.equal(
+          mcpDiagnosis.structuredContent.nativeId,
+          evidence.media.nativeId,
+        );
+        assert.equal(
+          mcpDiagnosis.structuredContent.basis,
+          "exact-media-first-unfiltered-pages",
+        );
+        assert.ok(
+          mcpDiagnosis.structuredContent.findings.some(
+            (f) => f.evidence === "media",
+          ),
+        );
+        assert.equal(feeds[kind].stats().searches, beforeSearch);
         if (kind === "radarr") {
           const page = await activeReview(id, "radarr-page", {
             source: id,

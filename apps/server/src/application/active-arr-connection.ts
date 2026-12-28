@@ -1,3 +1,8 @@
+import {
+  privateMediaDiagnosticsInput,
+  mediaDiagnosticsQuery,
+  projectPrivateMediaDiagnostics,
+} from "./private-media-diagnostics.js";
 import { createPrivateSourceDiagnostics } from "./private-source-diagnostics.js";
 import {
   createActiveReleaseGrabAccess,
@@ -601,6 +606,12 @@ export const activeArrReviewInput = z
     z.strictObject({
       action: z.literal("review"),
       draftId,
+      review: z.literal("media-diagnostics"),
+      query: privateMediaDiagnosticsInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
       review: z.literal("releases"),
       query: privateReleaseSearchInput,
     }),
@@ -1040,6 +1051,21 @@ export function createActiveArrConnections(
             input.query.relatedTo,
           )
           ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "media-diagnostics": {
+        const result = projectPrivateMediaDiagnostics(
+          input.query,
+          await activeReader.inspectMediaEvidence(
+            actor,
+            mediaDiagnosticsQuery(input.query),
+            scoped,
+          ),
+        );
+        return result &&
+          (await scoped.stillSignedIn()) &&
+          !scoped.signal.aborted
+          ? { state: "review" as const, result }
           : denied;
       }
       case "media-evidence": {
