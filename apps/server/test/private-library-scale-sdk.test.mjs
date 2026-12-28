@@ -206,7 +206,7 @@ test("SDK library scale: 10,000 films and 50,000 episodes with partial, unknown 
         } else {
           assert.equal(isSonarr, true);
           const match =
-            /^\/arr\/api\/v3\/episode\?seriesId=([1-9][0-9]*)$/u.exec(
+            /^\/arr\/api\/v3\/episode\?seriesId=([1-9][0-9]*)(?:&includeEpisodeFile=true)?$/u.exec(
               request.path,
             );
           assert.ok(match);
@@ -222,6 +222,42 @@ test("SDK library scale: 10,000 films and 50,000 episodes with partial, unknown 
             title: "Synthetic episode " + (i + 1),
             monitored: true,
             ...(i % 5 === 0 ? {} : { hasFile: i % 2 === 0 }),
+            ...(request.path.endsWith("&includeEpisodeFile=true") &&
+            [2, 4, 6].includes(i)
+              ? {
+                  episodeFileId: 9000 + i,
+                  episodeFile: {
+                    id: 9000 + i,
+                    seriesId: i === 4 ? seriesId + 1 : seriesId,
+                    size: 123456,
+                    mediaInfo:
+                      i === 6
+                        ? {
+                            resolution: "1920x1080",
+                            videoCodec: "HEVC",
+                            videoDynamicRangeType: "HDR10",
+                            audioCodec: "DTS",
+                            audioChannels: 5.1,
+                            audioStreamCount: 2,
+                            audioLanguages: "fra/eng",
+                            subtitles: "fra",
+                          }
+                        : {
+                            resolution: "1920x1080",
+                            videoCodec: "HEVC",
+                            videoDynamicRangeType: "HDR10",
+                            audioStreams: [
+                              { codec: "DTS", language: "fra", channels: 5.1 },
+                            ],
+                            subtitleStreams: [{ language: "fra" }],
+                          },
+                    quality: { quality: { id: 5 } },
+                    customFormats: [{ id: 17, name: "private episode format" }],
+                    customFormatScore: -5,
+                    path: "/private/episode-file",
+                  },
+                }
+              : {}),
             airDateUtc: "2020-01-01T00:00:00Z",
           }));
         }
@@ -598,6 +634,7 @@ test("SDK library scale: 10,000 films and 50,000 episodes with partial, unknown 
     assert.equal(result.rows.length, 20);
     assert.equal(result.nextPage, 2);
     assert.equal(result.seasonCoverage.length, 10);
+    assert.ok(result.rows.every((row) => row.declaredFile === undefined));
     total += result.seasonCoverage.reduce((sum, row) => sum + row.total, 0);
     unknown += result.seasonCoverage.reduce((sum, row) => sum + row.unknown, 0);
     reported += result.seasonCoverage.reduce(
@@ -625,6 +662,123 @@ test("SDK library scale: 10,000 films and 50,000 episodes with partial, unknown 
   assert.equal(unknownPage.nextPage, null);
   assert.ok(unknownPage.rows.every((row) => row.hasFile === null));
 
+  const beforeDetails = hits.episodes;
+  const filePage = await successful(owner, "list_local_sonarr_episodes", {
+    source: sonarr,
+    episodeRef: references[0],
+    includeFileDetails: true,
+    season: 1,
+  });
+  assert.equal(hits.episodes, beforeDetails + 1);
+  assert.deepEqual(
+    filePage.rows.find((r) => r.episodeNumber === 3).declaredFile,
+    {
+      sizeBytes: 123456,
+      resolution: "1920x1080",
+      technical: {
+        videoCodec: "hevc",
+        dynamicRange: "hdr10",
+        audioTracks: [{ codec: "dts", language: "fra", channels: 5.1 }],
+        subtitleLanguages: ["fra"],
+      },
+      quality: { qualityId: 5, customFormatIds: [17], customFormatScore: -5 },
+    },
+  );
+  assert.equal(
+    filePage.rows.find((r) => r.episodeNumber === 5).declaredFile,
+    undefined,
+  );
+  assert.ok(!JSON.stringify(filePage).includes("private episode format"));
+  assert.ok(!JSON.stringify(filePage).includes("private/episode-file"));
+  const beforeFilter = hits.episodes;
+  const episodeFiltered = await successful(
+    owner,
+    "list_local_sonarr_episodes",
+    {
+      source: sonarr,
+      episodeRef: references[0],
+      includeFileDetails: true,
+      season: 1,
+      fileFilter: {
+        videoCodec: "hevc",
+        audioCodec: "dts",
+        audioLanguage: "fra",
+        audioChannels: 5.1,
+        customFormatId: 17,
+        maxCustomFormatScore: 0,
+      },
+    },
+  );
+  assert.equal(hits.episodes, beforeFilter + 1);
+  assert.equal(episodeFiltered.totalMatches, 1);
+  assert.deepEqual(episodeFiltered.fileFilterSummary, {
+    candidates: 100,
+    matched: 1,
+    excluded: 40,
+    unknown: 59,
+  });
+  assert.deepEqual(
+    episodeFiltered.rows.map((r) => r.episodeNumber),
+    [3],
+  );
+  const nativeAudio = await successful(owner, "list_local_sonarr_episodes", {
+    source: sonarr,
+    episodeRef: references[0],
+    includeFileDetails: true,
+    includeFileStatistics: true,
+    season: 1,
+    fileFilter: {
+      reportedAudioCodec: "dts",
+      reportedAudioChannels: 5.1,
+      reportedAudioLanguage: "eng",
+      subtitleLanguage: "fra",
+    },
+  });
+  assert.equal(hits.episodes, beforeFilter + 2);
+  assert.deepEqual(
+    nativeAudio.rows.map((r) => r.episodeNumber),
+    [7],
+  );
+  assert.deepEqual(nativeAudio.rows[0].declaredFile.audioSummary, {
+    codec: "dts",
+    channels: 5.1,
+    streamCount: 2,
+    languages: ["fra", "eng"],
+  });
+  assert.equal(nativeAudio.rows[0].declaredFile.technical.audioTracks, null);
+  assert.equal(nativeAudio.fileStatistics.episodes, 1);
+  assert.deepEqual(
+    nativeAudio.fileStatistics.distributions.reportedAudioLanguages.buckets,
+    [
+      { value: "eng", count: 1 },
+      { value: "fra", count: 1 },
+    ],
+  );
+  assert.equal(
+    nativeAudio.fileStatistics.distributions.trackAudioLanguages
+      .unknownEpisodes,
+    1,
+  );
+  const invalidFilter = await owner.callTool({
+    name: "list_local_sonarr_episodes",
+    arguments: {
+      source: sonarr,
+      episodeRef: references[0],
+      fileFilter: { videoCodec: "hevc" },
+    },
+  });
+  assert.equal(invalidFilter.isError, true);
+  assert.equal(hits.episodes, beforeFilter + 2);
+  const invalidStats = await owner.callTool({
+    name: "list_local_sonarr_episodes",
+    arguments: {
+      source: sonarr,
+      episodeRef: references[0],
+      includeFileStatistics: true,
+    },
+  });
+  assert.equal(invalidStats.isError, true);
+  assert.equal(hits.episodes, beforeFilter + 2);
   sonarrUnavailable = true;
   const partialMetrics = await successful(owner, "get_library_statistics", {
     sources: [radarr, sonarr],

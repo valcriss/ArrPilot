@@ -845,3 +845,25 @@ unsubmitted tail. The expanded pinned native proof tests successful
 replacement, a lost first response, SQLite reopen, GET-only reconciliation
 and a separately confirmed repair restoring the exact original context. This
 expanded qualification must pass the pinned native CI before publication.
+
+### Selected Sonarr episode-file declarations
+
+The explicit `includeEpisodeFile=true` read of one approved series uses the
+exact current embedded episode-file identity. The pinned
+[Sonarr 4.0.20.3014 MediaInfoResource](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/EpisodeFiles/MediaInfoResource.cs)
+provides flat audio codec/channel/count/language fields and a slash-separated
+subtitle language list, not the per-track arrays of
+[Radarr 7.0.3.10918](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/MovieFiles/MediaInfoResource.cs).
+The episode projection retains the recognized flat audio summary separately;
+its filters are independent and cannot prove that a codec and language belong to
+the same track. Explicit track criteria only match actual structured track
+declarations, with unknown evidence counted separately. Empty/default flat
+metadata is unknown, and unrecognized values are discarded. Results count
+episodes, not unique files or verified physical storage; no file paths are exposed.
+The optional MCP `includeFileStatistics` (with `includeFileDetails`) and the
+Web episode sheet summarize the same filtered episode observation before
+pagination, including explicit unknown/empty/partial memberships. Flat audio
+and structured track memberships have separate distributions. Up to 64
+buckets per distribution are returned with the omitted count; quality and
+format IDs are local to the already-selected source. No additional native
+request or historical/physical aggregate is implied.

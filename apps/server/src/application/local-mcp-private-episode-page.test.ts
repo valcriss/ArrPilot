@@ -205,3 +205,200 @@ test("the availability filter applies before pagination and leaves the full cove
     ),
   ).toMatchObject({ rows: [{ episodeNumber: 42 }], nextPage: null });
 });
+
+test("explicit file details are retained only for an opted-in reported episode page", () => {
+  const detail = {
+    sizeBytes: null,
+    resolution: null,
+    technical: {
+      videoCodec: "hevc" as const,
+      dynamicRange: "hdr10" as const,
+      audioTracks: [{ codec: "dts" as const, language: "fra", channels: 5.1 }],
+      subtitleLanguages: ["fra"],
+    },
+    quality: { qualityId: 5, customFormatIds: [17], customFormatScore: -5 },
+  };
+  const rows = [
+    {
+      ...unknowns,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      hasFile: true,
+      declaredFile: detail,
+    },
+  ];
+  const query = privateEpisodePageInput.parse({ source, episodeRef });
+  const coverage = summarizePrivateSonarrSeasons(rows, 0);
+  const no = projectPrivateEpisodePage(rows, query, coverage, 0);
+  if (no.state !== "observed") throw Error("no rows");
+  expect(no.rows[0]).not.toHaveProperty("declaredFile");
+  const yes = projectPrivateEpisodePage(
+    rows,
+    { ...query, includeFileDetails: true },
+    coverage,
+    0,
+  );
+  expect(yes).toMatchObject({ rows: [{ declaredFile: detail }] });
+  expect(() =>
+    projectPrivateEpisodePage(
+      [{ ...rows[0]!, hasFile: false }],
+      { ...query, includeFileDetails: true },
+      coverage,
+      0,
+    ),
+  ).toThrow();
+});
+
+test("selected-series file filters require opt-in and explicit bounded criteria", () => {
+  for (const fields of [
+    { fileFilter: { videoCodec: "hevc" } },
+    { includeFileStatistics: true },
+    { includeFileDetails: false, fileFilter: { videoCodec: "hevc" } },
+    { includeFileDetails: true, fileFilter: {} },
+    { includeFileDetails: true, fileFilter: { fileQualityId: 0 } },
+    { includeFileDetails: true, fileFilter: { audioChannels: 5.12 } },
+    { includeFileDetails: true, fileFilter: { audioLanguage: "und" } },
+    { includeFileDetails: true, fileFilter: { path: "/secret" } },
+    {
+      includeFileDetails: true,
+      fileFilter: { minCustomFormatScore: 0, maxCustomFormatScore: -1 },
+    },
+  ]) {
+    expect(
+      privateEpisodePageInput.safeParse({ source, episodeRef, ...fields })
+        .success,
+    ).toBe(false);
+  }
+});
+
+test("file filter excludes cross-track matches, distinguishes unknown facts and paginates proven matches", () => {
+  const technical = {
+    videoCodec: "hevc" as const,
+    dynamicRange: "hdr10" as const,
+    audioTracks: [
+      { codec: "dts" as const, language: "fra", channels: 5.1 },
+      { codec: "aac" as const, language: "eng", channels: 2 },
+    ],
+    subtitleLanguages: ["fra"],
+  };
+  const quality = {
+    qualityId: 5,
+    customFormatIds: [17],
+    customFormatScore: -5,
+  };
+  const declaredFile = {
+    sizeBytes: null,
+    resolution: null,
+    technical,
+    quality,
+  };
+  const row = { ...unknowns, seasonNumber: 1, hasFile: true, declaredFile };
+  const rows = [
+    ...Array.from({ length: 21 }, (_, i) => ({ ...row, episodeNumber: i + 1 })),
+    {
+      ...row,
+      episodeNumber: 22,
+      declaredFile: {
+        ...declaredFile,
+        technical: {
+          ...technical,
+          audioTracks: [
+            { codec: "dts" as const, language: "eng", channels: 5.1 },
+            { codec: "aac" as const, language: "fra", channels: 5.1 },
+          ],
+        },
+      },
+    },
+    {
+      ...row,
+      episodeNumber: 23,
+      declaredFile: {
+        ...declaredFile,
+        technical: {
+          ...technical,
+          audioTracks: [
+            { codec: "dts" as const, language: null, channels: 5.1 },
+          ],
+        },
+      },
+    },
+    { ...unknowns, seasonNumber: 1, episodeNumber: 24, hasFile: false },
+    { ...unknowns, seasonNumber: 1, episodeNumber: 25, hasFile: true },
+    {
+      ...row,
+      episodeNumber: 26,
+      declaredFile: {
+        ...declaredFile,
+        quality: { ...quality, customFormatIds: [], customFormatScore: null },
+      },
+    },
+    { ...row, seasonNumber: 2, episodeNumber: 1 },
+  ];
+  const coverage = summarizePrivateSonarrSeasons(rows, 0);
+  const query = privateEpisodePageInput.parse({
+    source,
+    episodeRef,
+    includeFileDetails: true,
+    includeFileStatistics: true,
+    season: 1,
+    fileFilter: {
+      videoCodec: "hevc",
+      dynamicRange: "hdr10",
+      audioCodec: "dts",
+      audioLanguage: "fra",
+      audioChannels: 5.1,
+      subtitleLanguage: "fra",
+      fileQualityId: 5,
+      customFormatId: 17,
+      minCustomFormatScore: -5,
+      maxCustomFormatScore: 0,
+    },
+  });
+  const first = projectPrivateEpisodePage(rows, query, coverage, 0);
+  expect(first).toMatchObject({
+    totalMatches: 21,
+    nextPage: 2,
+    fileFilterSummary: { candidates: 26, matched: 21, excluded: 3, unknown: 2 },
+    seasonCoverage: coverage,
+    fileStatistics: {
+      episodes: 21,
+      reportedFileEpisodes: 21,
+      noFileEpisodes: 0,
+      unknownFileEpisodes: 0,
+      exactDeclarationEpisodes: 21,
+      distributions: {
+        videoCodecs: { buckets: [{ value: "hevc", count: 21 }] },
+        trackAudioLanguages: {
+          buckets: [
+            { value: "eng", count: 21 },
+            { value: "fra", count: 21 },
+          ],
+        },
+        reportedAudioLanguages: { buckets: [], unknownEpisodes: 21 },
+        qualityIds: { buckets: [{ value: "5", count: 21 }] },
+        scoreSigns: { buckets: [{ value: "negative", count: 21 }] },
+      },
+    },
+  });
+  if (first.state !== "observed") throw Error("missing results");
+  expect(first.rows.map((r) => r.episodeNumber)).toEqual(
+    Array.from({ length: 20 }, (_, i) => i + 1),
+  );
+  expect(
+    projectPrivateEpisodePage(rows, { ...query, page: 2 }, coverage, 0),
+  ).toMatchObject({
+    totalMatches: 21,
+    nextPage: null,
+    rows: [{ episodeNumber: 21 }],
+  });
+  expect(
+    projectPrivateEpisodePage(
+      rows,
+      { ...query, availability: "reported" },
+      coverage,
+      0,
+    ),
+  ).toMatchObject({
+    fileFilterSummary: { candidates: 25, matched: 21, excluded: 2, unknown: 2 },
+  });
+});

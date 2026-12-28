@@ -1,3 +1,4 @@
+import { classifyPrivateEpisodeFile } from "../application/private-sonarr-episode-file-filter.js";
 import {
   privateLibrarySearchInput,
   privateLibrarySearchExportInput,
@@ -497,7 +498,7 @@ function registerLocalPrivateEpisodePageTool(
     "list_local_sonarr_episodes",
     {
       description:
-        "Read up to 20 episodes of one Sonarr series. Request includeEpisodeRefs in read_local_arr_catalogue_page, then use an episodeRef from that approved source with the same OAuth token. Optionally select season 0 for specials. Opt into includeFileDetails for the declared size and resolution, with no file paths. Filter availability before pagination: reported, noFileAired, noFileFuture, noFileDateUnknown or unknown. With seasonChoice, preview all observed seasons, the latest observed regular seasons, or exact observed season numbers. Specials require an explicit choice. Season preview is independent of page, season and availability filters, and is not evidence that a season is complete. No disk check or writes; pages do not pin a snapshot.",
+        "Read up to 20 episodes of one Sonarr series. Request includeEpisodeRefs in read_local_arr_catalogue_page, then use an episodeRef from that approved source with the same OAuth token. Optionally select season 0 for specials. Opt into includeFileDetails for exact embedded declared file size/dimensions, technical codec/HDR/audio/subtitles and source-local quality/format IDs/signed score when present; no paths, no unique file counts or disk check. With includeFileDetails true, use fileFilter for exact selected-series video codec, HDR, subtitle language, same-track audio codec/language/channels, source-local quality/format IDs and signed score bounds. Sonarr native flat reportedAudioCodec, reportedAudioChannels and reportedAudioLanguage filters match independent file declarations, never a single track; exact track filters remain separate. With includeFileStatistics true (requires includeFileDetails), return filtered per-episode membership distributions for codec/HDR/dimensions, structured or flat audio, subtitle language, quality/formats/score signs with unknown coverage. These are not unique files or physical-storage counts. Only proven matches are returned; fileFilterSummary distinguishes excluded and unknown candidates after season and availability filters. Filter availability before pagination: reported, noFileAired, noFileFuture, noFileDateUnknown or unknown. With seasonChoice, preview all observed seasons, the latest observed regular seasons, or exact observed season numbers. Specials require an explicit choice. Season preview is independent of page, season and availability filters, and is not evidence that a season is complete. No disk check or writes; pages do not pin a snapshot.",
       inputSchema: privateEpisodePageInput,
       outputSchema: privateEpisodePageOutput,
       annotations: {
@@ -519,7 +520,26 @@ function registerLocalPrivateEpisodePageTool(
         // Keep authorization failures and internal details off the wire.
       }
       const output = privateEpisodePageOutput.safeParse(result);
-      if (!output.success || signal.aborted)
+      if (
+        !output.success ||
+        signal.aborted ||
+        (input.includeFileDetails !== true &&
+          output.data.state === "observed" &&
+          output.data.rows.some((row) => row.declaredFile !== undefined)) ||
+        (output.data.state === "observed" &&
+          (input.includeFileStatistics === true
+            ? output.data.fileStatistics?.episodes !== output.data.totalMatches
+            : output.data.fileStatistics !== undefined)) ||
+        (output.data.state === "observed" &&
+          (input.fileFilter === undefined
+            ? output.data.fileFilterSummary !== undefined
+            : output.data.fileFilterSummary?.matched !==
+                output.data.totalMatches ||
+              output.data.rows.some(
+                (row) =>
+                  classifyPrivateEpisodeFile(row, input.fileFilter!) !== true,
+              )))
+      )
         return {
           isError: true,
           content: [

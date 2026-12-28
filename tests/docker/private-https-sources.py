@@ -252,8 +252,15 @@ def launch(stack, root, kind, address, native_root):
             selected = next((row for row in rows if row.get("episodeNumber") == 2), {})
             file = selected.get("episodeFile") or {}
             media = file.get("mediaInfo") or {}
+            quality = (file.get("quality") or {}).get("quality") or {}
+            # The pinned fixture seeds quality ID 3; Sonarr explicitly reports
+            # no custom formats and a zero score. These are known facts, not
+            # missing data. Keep the synthetic and native journeys identical.
             if (selected.get("hasFile") is not True or file.get("size") != 345678901
-                    or media.get("resolution") != "1920x1080"):
+                    or media.get("resolution") != "1920x1080"
+                    or quality.get("id") != 3 or file.get("customFormats") != []
+                    or type(file.get("customFormatScore")) is not int
+                    or file["customFormatScore"] != 0):
                 raise ValueError("Pinned Sonarr returned unexpected fixture episode-file metadata.")
         (root / "sonarr-episode-path").write_text(episode_path + "\n", encoding="ascii")
         payloads[episode_path] = [{
@@ -314,6 +321,8 @@ def launch(stack, root, kind, address, native_root):
                 "id": 502, "seriesId": series_id, "size": 345678901,
                 "path": "/synthetic/fictional-sonarr-copy.mkv",
                 "mediaInfo": {"resolution": "1920x1080"},
+                "quality": {"quality": {"id": 3}},
+                "customFormats": [], "customFormatScore": 0,
             }},
         ]
 

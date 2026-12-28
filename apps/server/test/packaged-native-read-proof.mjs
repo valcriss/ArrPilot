@@ -68,6 +68,11 @@ async function openRelay(kind, native, cleanup, target) {
     assert.ok(Number.isSafeInteger(target.seriesId) && target.seriesId > 0);
     allowed.add("/api/v3/series/" + target.seriesId);
     allowed.add("/api/v3/episode?seriesId=" + target.seriesId);
+    allowed.add(
+      "/api/v3/episode?seriesId=" +
+        target.seriesId +
+        "&includeEpisodeFile=true",
+    );
     allowed.add("/api/v3/release?episodeId=" + target.episodeId);
   } else {
     allowed.add("/api/v3/movie/" + target.movieId);
@@ -1862,6 +1867,110 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             kind +
             " through Web and OAuth MCP: no-file then declared metadata, signed difference, exact repeated pointer, no new release search or disk read.\n",
         );
+        if (kind === "sonarr") {
+          const seriesId = source.target.seriesId;
+          const report = await read("sonarr");
+          const selection = report.episodeSelections[seriesId];
+          assert.match(selection, /^\d{13}[.][a-f0-9]{64}$/u);
+          const detailsPath =
+            "/api/v3/episode?seriesId=" + seriesId + "&includeEpisodeFile=true";
+          const beforeEpisodeWeb = source.hits.length;
+          const detail = await fetch(draftPath + "/private-episodes", {
+            cookie,
+            csrf: list.csrf,
+            json: {
+              draftId: source.saved.id,
+              seriesId,
+              selection,
+              includeFileDetails: true,
+            },
+          });
+          assert.equal(detail.status, 200);
+          const observed = await detail.json();
+          assert.equal(observed.state, "available");
+          const fileEpisode = observed.episodes.find(
+            (row) => row.hasFile === true,
+          );
+          assert.equal(fileEpisode.declaredFile.sizeBytes, declared.sizeBytes);
+          assert.equal(fileEpisode.declaredFile.technical.videoCodec, "hevc");
+          assert.deepEqual(fileEpisode.declaredFile.audioSummary, {
+            codec: "dts",
+            channels: 5.1,
+            streamCount: 2,
+            languages: ["fra", "eng"],
+          });
+          assert.equal(fileEpisode.declaredFile.technical.audioTracks, null);
+          assert.equal(
+            source.hits
+              .slice(beforeEpisodeWeb)
+              .filter((path) => path === detailsPath).length,
+            1,
+          );
+          const seriesPage = await client.callTool({
+            name: "read_local_arr_catalogue_page",
+            arguments: {
+              source: source.saved.id,
+              includeEpisodeRefs: true,
+              includeNativeIds: true,
+              page: 1,
+            },
+          });
+          assert.notEqual(seriesPage.isError, true);
+          const episodeRef = seriesPage.structuredContent.rows.find(
+            (row) => row.nativeId === seriesId,
+          )?.episodeRef;
+          assert.match(episodeRef, /^eps_[A-Za-z0-9_-]{43}$/u);
+          const beforeEpisodeMcp = source.hits.length;
+          const filtered = await client.callTool({
+            name: "list_local_sonarr_episodes",
+            arguments: {
+              source: source.saved.id,
+              episodeRef,
+              includeFileDetails: true,
+              includeFileStatistics: true,
+              fileFilter: {
+                videoCodec: "hevc",
+                reportedAudioCodec: "dts",
+                reportedAudioLanguage: "fra",
+                fileQualityId: 3,
+                subtitleLanguage: "fra",
+              },
+            },
+          });
+          assert.notEqual(filtered.isError, true);
+          assert.equal(filtered.structuredContent.totalMatches, 1);
+          assert.deepEqual(
+            filtered.structuredContent.fileStatistics.distributions
+              .reportedAudioLanguages.buckets,
+            [
+              { value: "eng", count: 1 },
+              { value: "fra", count: 1 },
+            ],
+          );
+          assert.equal(
+            filtered.structuredContent.fileStatistics.distributions
+              .trackAudioLanguages.unknownEpisodes,
+            1,
+          );
+          assert.deepEqual(
+            filtered.structuredContent.rows[0].declaredFile,
+            fileEpisode.declaredFile,
+          );
+          assert.equal(
+            source.hits
+              .slice(beforeEpisodeMcp)
+              .filter((path) => path === detailsPath).length,
+            1,
+          );
+          assert.doesNotMatch(
+            JSON.stringify([observed, filtered.structuredContent]),
+            /Fictional-metadata-only|fictional-series|episodeFileId/u,
+          );
+          assert.equal(feed.stats().searches, feedBeforeFile);
+          process.stdout.write(
+            "Verified exact native Sonarr episode-file declarations and flat-audio filtering through approved Web and OAuth MCP; one embedded-file GET per read, no paths or disk verification.\n",
+          );
+        }
       } finally {
         await client.close();
       }
