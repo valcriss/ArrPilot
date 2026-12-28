@@ -247,6 +247,12 @@ async function openRelay(kind, native, cleanup, target) {
   );
   return {
     hits,
+    allowImportHistory(event) {
+      const code = event === "import-recorded" ? 3 : kind === "sonarr" ? 2 : 7;
+      const path = historyBase + "&eventType=" + code;
+      allowed.add(path);
+      return path;
+    },
     allowQueueHistory() {
       allowed.add(queueHistoryPath);
       const ids =
@@ -2214,6 +2220,8 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         "get_notification_preferences",
         "get_download_observations",
         "get_library_growth",
+        "get_recently_added",
+        "get_recently_imported",
         "diagnose_instance",
         "list_source_incidents",
         "diagnose_media",
@@ -2280,6 +2288,57 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       });
       assert.equal(overviewWeb.result.total, 0);
       assert.equal(overviewWeb.result.knownDistinctWorks, 2);
+      // Fresh native catalogues: addition dates are distinct from the native history pages.
+      for (const kind of ["sonarr", "radarr"]) {
+        const source = sources[kind];
+        const id = source.saved.id;
+        const beforeActivity = source.hits.length;
+        const additions = await activeClient.callTool({
+          name: "get_recently_added",
+          arguments: { source: id, days: 90, page: 1 },
+        });
+        assert.notEqual(additions.isError, true);
+        const a = additions.structuredContent;
+        assert.equal(a.source, id);
+        assert.equal(a.kind, kind);
+        assert.equal(a.basis, "native-catalogue-registration-dates");
+        assert.equal(a.observedCopies, 1);
+        assert.equal(
+          a.total + a.unknownDates + a.futureDates + a.olderDates,
+          a.observedCopies,
+        );
+        assert.deepEqual(source.hits.slice(beforeActivity), [
+          "/api/v3/system/status",
+          "/api/v3/" + apis[kind],
+        ]);
+        const webAdded = await active({
+          action: "library-recently-added",
+          source: id,
+          days: 90,
+          page: 1,
+        });
+        assert.equal(webAdded.state, "library-recently-added");
+        assert.equal(webAdded.result.observedCopies, a.observedCopies);
+        assert.equal(webAdded.result.total, a.total);
+        // The relay allows only these explicit native event-filter paths.
+        for (const event of ["import-recorded", "folder-import-recorded"]) {
+          const expectedPath = source.allowImportHistory(event);
+          const beforeImport = source.hits.length;
+          const imported = await activeClient.callTool({
+            name: "get_recently_imported",
+            arguments: { source: id, event, page: 1 },
+          });
+          assert.notEqual(imported.isError, true);
+          assert.equal(imported.structuredContent.state, "observed");
+          assert.deepEqual(imported.structuredContent.appliedFilters, {
+            event,
+          });
+          assert.ok(
+            imported.structuredContent.rows.every((row) => row.event === event),
+          );
+          assert.ok(source.hits.slice(beforeImport).includes(expectedPath));
+        }
+      }
       const supervisedToken = await obtainToken(
         [chosen.saved.id],
         false,
@@ -2525,6 +2584,18 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.equal(
           chosen.hits.length + other.hits.length,
           beforeDeniedOverview,
+        );
+        const beforeDeniedRecent = chosen.hits.length + other.hits.length;
+        for (const name of ["get_recently_added", "get_recently_imported"]) {
+          const result = await writer.callTool({
+            name,
+            arguments: { source: other.saved.id },
+          });
+          assert.equal(result.isError, true);
+        }
+        assert.equal(
+          chosen.hits.length + other.hits.length,
+          beforeDeniedRecent,
         );
         const tasteChange = {
           source: chosen.saved.id,

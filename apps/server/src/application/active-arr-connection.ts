@@ -1,4 +1,8 @@
 import {
+  createPrivateRecentlyAdded,
+  privateRecentlyAddedInput,
+} from "./private-library-recent.js";
+import {
   createPrivateDashboardLayout,
   dashboardLayoutInput,
 } from "./private-dashboard-layout.js";
@@ -455,6 +459,12 @@ export const activeArrInput = z.discriminatedUnion("action", [
   }),
 
   z.strictObject({ action: z.literal("library-statistics"), draftId }),
+  z.strictObject({
+    action: z.literal("library-recently-added"),
+    source: privateRecentlyAddedInput.shape.source,
+    days: privateRecentlyAddedInput.shape.days,
+    page: privateRecentlyAddedInput.shape.page,
+  }),
   z.strictObject({ action: z.literal("notification-delivery-list") }),
   z.strictObject({
     action: z.literal("notification-delivery-approve"),
@@ -1011,6 +1021,10 @@ export function createActiveArrConnections(
       if (value.id === id) proofs.delete(token);
   };
   const dashboard = createPrivateDashboardLayout(store);
+  const recentlyAdded = createPrivateRecentlyAdded({
+    ...options,
+    store: activeArrBindingStore(options),
+  });
   const overview = createPrivateLibraryOverview({
     ...options,
     store: activeArrBindingStore(options),
@@ -1620,6 +1634,16 @@ export function createActiveArrConnections(
         result.state === "conflict" ||
         result.state === "invalid"
         ? { state: "dashboard-layout" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "library-recently-added") {
+      const result = await recentlyAdded(
+        actor,
+        { source: input.source, days: input.days, page: input.page },
+        permission,
+      );
+      return result
+        ? { state: "library-recently-added" as const, result }
         : { state: "denied" as const };
     }
     if (input.action === "library-overview") {

@@ -1,3 +1,7 @@
+import {
+  projectRecentlyAdded,
+  privateRecentlyAddedInput,
+} from "../application/private-library-recent.js";
 import { projectPrivateLibraryStatistics } from "../application/private-library-statistics.js";
 import { createHash, randomBytes } from "node:crypto";
 import { get } from "node:http";
@@ -391,7 +395,44 @@ test("real local OIDC authorizes separate preference consent and never widens th
       rows: [],
     };
   });
+  const recentlyAdded = vi.fn(async (_auth: unknown, input: unknown) =>
+    projectRecentlyAdded(
+      privateRecentlyAddedInput.parse(input),
+      "radarr",
+      [
+        {
+          id: 42,
+          title: "Native registered",
+          nativeAddedAt: "2026-12-27T12:00:00.000Z",
+        },
+        { id: 43, title: "Missing date" },
+      ],
+      new Date("2026-12-28T12:00:00.000Z"),
+    ),
+  );
+  const readHistory = vi.fn(async (_auth: unknown, input: unknown) => {
+    const q = input as {
+      source: string;
+      page: number;
+      filters: { event: "import-recorded" | "folder-import-recorded" };
+    };
+    return {
+      state: "observed" as const,
+      kind: "radarr" as const,
+      page: q.page,
+      totalRecords: 0,
+      nextPage: null,
+      beyondPageLimit: false,
+      observedAt: "2026-12-28T12:00:00.000Z",
+      fileEvidence: "not-checked" as const,
+      receiptCorrelation: "not-established" as const,
+      rows: [],
+      appliedFilters: q.filters,
+    };
+  });
   const runtime = await startLocalPrivateOAuthRuntime({
+    recentlyAdded,
+    readHistory,
     libraryTaste,
     libraryLists,
     libraryWatch,
@@ -704,6 +745,29 @@ test("real local OIDC authorizes separate preference consent and never widens th
       }),
     ).toContain('"duplicatesOnly":true');
     expect(libraryOverview).toHaveBeenCalledTimes(2);
+    expect(await call(basic)).toContain("get_recently_added");
+    expect(await call(basic)).toContain("get_recently_imported");
+    expect(
+      await call(basic, "tools/call", {
+        name: "get_recently_added",
+        arguments: { source },
+      }),
+    ).toContain('"unknownDates":1');
+    expect(recentlyAdded).toHaveBeenCalledOnce();
+    expect(
+      await call(basic, "tools/call", {
+        name: "get_recently_imported",
+        arguments: { source, event: "folder-import-recorded" },
+      }),
+    ).toContain('"event":"folder-import-recorded"');
+    expect(readHistory).toHaveBeenCalledOnce();
+    expect(
+      await call(basic, "tools/call", {
+        name: "get_recently_imported",
+        arguments: { source, event: "grab-recorded" },
+      }),
+    ).not.toContain('"fileEvidence":"not-checked"');
+    expect(readHistory).toHaveBeenCalledOnce();
 
     expect(await call(basic)).not.toContain(
       "read_local_arr_personal_preference",

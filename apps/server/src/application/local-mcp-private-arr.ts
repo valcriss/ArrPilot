@@ -1,4 +1,8 @@
 import {
+  createPrivateRecentlyAdded,
+  privateRecentlyAddedInput,
+} from "./private-library-recent.js";
+import {
   createPrivateLibraryOverview,
   privateLibraryOverviewInput,
 } from "./private-library-overview.js";
@@ -509,6 +513,21 @@ export function createLocalMcpLibraryWatch(
         watch.save(actor, q.data, permission, undefined, guard),
       );
     },
+  };
+}
+export function createLocalMcpRecentlyAdded(
+  options: Parameters<typeof createPrivateRecentlyAdded>[0],
+  oauth: FixtureReadOptions["oauth"],
+) {
+  const authorize = withPrivateConsent(oauth),
+    read = createPrivateRecentlyAdded(options);
+  return (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+    const q = privateRecentlyAddedInput.safeParse(input);
+    if (!q.success || !auth.scopes.includes("library:read"))
+      return Promise.resolve(null);
+    return authorize(auth, q.data.source, signal, (actor, permission) =>
+      read(actor, q.data, permission),
+    );
   };
 }
 export function createLocalMcpLibraryOverview(

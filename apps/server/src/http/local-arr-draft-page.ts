@@ -8328,6 +8328,58 @@ async function renderActiveSources() {
       }catch{libraryStatsRows.replaceChildren();libraryStatsStatus.textContent=healthLabel("Statistiques de bibliothèque indisponibles.","Library statistics unavailable.");}finally{libraryStatsRead.disabled=false;}
     });
     libraryStatsPanel.append(libraryStatsTitle,libraryStatsRead,libraryStatsStatus,libraryStatsRows);
+    // Explicit, separate reads: native registration dates versus native import history.
+    function attachRecentLibraryActivity(parent,mode){
+      const section=document.createElement("section"),title=document.createElement("h4"),filter=document.createElement("select"),label=document.createElement("label"),read=document.createElement("button"),status=document.createElement("p"),activityRows=document.createElement("ul"),nav=document.createElement("div");
+      const added=mode==="added",tr=healthLabel;
+      title.textContent=added?tr("Ajouts récents","Recently added"):tr("Imports récents","Recently imported");
+      section.setAttribute("aria-label",title.textContent);status.setAttribute("role","status");
+      label.textContent=added?tr("Période","Period"):tr("Type d’événement","Event type");
+      const filters=added?[["7",tr("7 jours","7 days")],["30",tr("30 jours","30 days")],["90",tr("90 jours","90 days")]]:[["import-recorded",tr("Import de téléchargement","Download import")],["folder-import-recorded",tr("Import de dossier","Folder import")]];
+      for(const [value,name] of filters){const option=document.createElement("option");option.value=value;option.textContent=name;filter.append(option);}
+      label.append(filter);read.type="button";read.textContent=tr("Consulter","Read");
+      let controller=null;
+      function clear(){controller?.abort();controller=null;activityRows.replaceChildren();nav.replaceChildren();status.textContent="";read.disabled=false;filter.disabled=false;}
+      filter.addEventListener("change",clear);
+      async function loadRecent(page){
+        if(!section.isConnected)return;
+        controller?.abort();const token=new AbortController();controller=token;
+        const chosen=filter.value;read.disabled=true;filter.disabled=true;activityRows.replaceChildren();nav.replaceChildren();status.textContent=tr("Lecture…","Reading…");
+        const current=()=>controller===token&&!token.signal.aborted&&section.isConnected&&filter.value===chosen;
+        try{
+          const body=added?{action:"library-recently-added",source:item.id,days:Number(chosen),page}:{action:"review",draftId:item.id,review:"history",query:{source:item.id,page,filters:{event:chosen}}};
+          const response=await fetch("${activeArrConnectionsPath}",{method:"POST",cache:"no-store",signal:token.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify(body)});
+          if(!response.ok)throw Error("unavailable");
+          const data=await response.json(),r=data.result;
+          if(!current())return;
+          const valid=n=>Number.isSafeInteger(n)&&n>=0, date=v=>typeof v==="string"&&Number.isFinite(Date.parse(v));
+          if(!r||r.kind!==item.kind||r.page!==page||!date(r.observedAt)||!Array.isArray(r.rows)||!(r.nextPage===null||r.nextPage===page+1))throw Error("unavailable");
+          if(added){
+            if(data.state!=="library-recently-added"||r.source!==item.id||r.days!==Number(chosen)||r.basis!=="native-catalogue-registration-dates"||r.scope!=="single-source-observed-copies"||!date(r.since)||![r.total,r.unknownDates,r.futureDates,r.olderDates,r.observedCopies].every(valid)||r.total+r.unknownDates+r.futureDates+r.olderDates!==r.observedCopies||r.rows.length!==Math.max(0,Math.min(20,r.total-20*(page-1))))throw Error("unavailable");
+            status.textContent=tr("Copies ajoutées : ","Added copies: ")+r.total+" · "+tr("Dates inconnues : ","Unknown dates: ")+r.unknownDates+" · "+tr("Dates futures : ","Future dates: ")+r.futureDates;
+            for(const row of r.rows){
+              if(typeof row.title!=="string"||!date(row.addedAt)||Date.parse(row.addedAt)<Date.parse(r.since)||Date.parse(row.addedAt)>Date.parse(r.observedAt))throw Error("unavailable");
+              const li=document.createElement("li");li.textContent=row.title+" · "+new Date(row.addedAt).toLocaleString();activityRows.append(li);
+            }
+          }else{
+            if(data.state!=="review"||r.state!=="observed"||r.appliedFilters?.event!==chosen||r.fileEvidence!=="not-checked"||r.receiptCorrelation!=="not-established"||!valid(r.totalRecords)||r.rows.length>25)throw Error("unavailable");
+            status.textContent=tr("Événements de cette page : ","Events on this page: ")+r.rows.length+" · "+tr("Événements natifs filtrés : ","Filtered native events: ")+r.totalRecords+" · "+tr("Fichiers non vérifiés","Files not checked");
+            for(const row of r.rows){
+              if(row.event!==chosen||!(row.occurredAt===null||date(row.occurredAt))||!row.media||row.media.kind!==(item.kind==="radarr"?"movie":"episode"))throw Error("unavailable");
+              const media=row.media.kind==="movie"?row.media.title:[row.media.seriesTitle,row.media.episodeTitle].filter(x=>typeof x==="string").join(" / ");
+              const li=document.createElement("li");li.textContent=(typeof media==="string"&&media?media:tr("Titre inconnu","Unknown title"))+" · "+(row.occurredAt===null?tr("Date inconnue","Unknown date"):new Date(row.occurredAt).toLocaleString());activityRows.append(li);
+            }
+          }
+          if(page>1){const prev=document.createElement("button");prev.type="button";prev.textContent=tr("Précédent","Previous");prev.addEventListener("click",()=>void loadRecent(page-1));nav.append(prev);}
+          if(r.nextPage!==null){const next=document.createElement("button");next.type="button";next.textContent=tr("Suivant","Next");next.addEventListener("click",()=>void loadRecent(r.nextPage));nav.append(next);}
+        }catch{if(current()){activityRows.replaceChildren();nav.replaceChildren();status.textContent=tr("Activité indisponible.","Activity unavailable.");}}
+        finally{if(controller===token){read.disabled=false;filter.disabled=false;}}
+      }
+      read.addEventListener("click",()=>void loadRecent(1));section.append(title,label,read,status,activityRows,nav);parent.append(section);
+    }
+    attachRecentLibraryActivity(libraryStatsPanel,"added");
+    attachRecentLibraryActivity(libraryStatsPanel,"imported");
+
     const growthPanel=document.createElement("section"),growthTitle=document.createElement("h3"),growthMonths=document.createElement("select"),growthRead=document.createElement("button"),growthExport=document.createElement("button"),growthStatus=document.createElement("p"),growthRows=document.createElement("ol"),growthPrev=document.createElement("button"),growthNext=document.createElement("button");
     growthTitle.textContent=healthLabel("Historique de la bibliothèque","Library growth history");
     growthPanel.setAttribute("aria-label",growthTitle.textContent);

@@ -26,6 +26,7 @@ import {
   createLocalMcpLibraryLists,
   createLocalMcpLibraryWatch,
   createLocalMcpLibraryOverview,
+  createLocalMcpRecentlyAdded,
   createLocalMcpPersonalPreferenceReader,
   createLocalMcpPersonalPreferenceWriter,
   createLocalMcpAdminConsentCatalogue,
@@ -393,6 +394,11 @@ export async function startLocalPrivateMcpTrial(
               },
               catalogue.consent,
             ),
+            recentlyAdded: createLocalMcpRecentlyAdded(inspection, {
+              readConsent: catalogue.consent.read,
+              revalidate: ({ token }) =>
+                runtime?.revalidate(token) ?? Promise.resolve(null),
+            }),
             libraryOverview: createLocalMcpLibraryOverview(inspection, {
               readConsent: catalogue.consent.read,
               revalidate: ({ token }) =>

@@ -1,4 +1,10 @@
 import {
+  privateRecentlyAddedInput,
+  privateRecentlyAddedOutput,
+  matchesRecentlyAdded,
+} from "../application/private-library-recent.js";
+import type { createLocalMcpRecentlyAdded } from "../application/local-mcp-private-arr.js";
+import {
   privateLibraryOverviewInput,
   privateLibraryOverviewOutput,
   matchesLibraryOverview,
@@ -618,6 +624,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   libraryLists?: ReturnType<typeof createLocalMcpLibraryLists>;
   libraryWatch?: ReturnType<typeof createLocalMcpLibraryWatch>;
   libraryOverview?: ReturnType<typeof createLocalMcpLibraryOverview>;
+  recentlyAdded?: ReturnType<typeof createLocalMcpRecentlyAdded>;
   readPersonalPreference?: ReturnType<
     typeof createLocalMcpPersonalPreferenceReader
   >;
@@ -692,6 +699,47 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       }
+      const recentlyAdded = options.recentlyAdded;
+      if (recentlyAdded && authInfo?.scopes.includes("library:read"))
+        server.registerTool(
+          "get_recently_added",
+          {
+            description:
+              "Read a fresh selected source catalogue, ordered by explicit native registration date. Unknown, future and older dates remain separate. Counts observed copies for the single source, not unique works, releases or imports; 20 entries per page, 1–90 days.",
+            inputSchema: privateRecentlyAddedInput,
+            outputSchema: privateRecentlyAddedOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(6000),
+            ]);
+            const raw = await recentlyAdded(authInfo, input, signal).catch(
+              () => null,
+            );
+            const out = privateRecentlyAddedOutput.safeParse(raw);
+            if (
+              !out.success ||
+              signal.aborted ||
+              !matchesRecentlyAdded(out.data, input)
+            )
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "Source not visible or unavailable." },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
+            };
+          },
+        );
       const overview = options.libraryOverview;
       if (overview && authInfo?.scopes.includes("library:read")) {
         for (const name of [
@@ -3057,6 +3105,61 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return {
               content: [{ type: "text", text: JSON.stringify(output.data) }],
               structuredContent: output.data,
+            };
+          },
+        );
+      // This alias is only part of the opted-in active-source activity surface.
+      // Do not change the legacy fixture-only catalogue tool list.
+      if (
+        recentlyAdded &&
+        readHistory &&
+        authInfo?.scopes.includes("library:read")
+      )
+        server.registerTool(
+          "get_recently_imported",
+          {
+            description:
+              "Read one newest-first native history page filtered before pagination by one explicit import event type. Import and directory-import events are distinct and never prove current file availability, transfer success or physical storage. Counts and date range cover only the current page; totalRecords is native event count for this filter, not unique imports.",
+            inputSchema: z.strictObject({
+              source: privateRecentlyAddedInput.shape.source,
+              page: z.int().min(1).max(100).default(1),
+              event: z
+                .literal(["import-recorded", "folder-import-recorded"])
+                .default("import-recorded"),
+            }),
+            outputSchema: privateHistoryOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(6000),
+            ]);
+            const filters = { event: input.event };
+            const raw = await readHistory(
+              authInfo,
+              { source: input.source, page: input.page, filters },
+              signal,
+            ).catch(() => null);
+            const out = privateHistoryOutput.safeParse(raw);
+            if (
+              !out.success ||
+              signal.aborted ||
+              !matchesPrivateHistoryPage(out.data, input.page, filters)
+            )
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "Source not visible or unavailable." },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
             };
           },
         );
