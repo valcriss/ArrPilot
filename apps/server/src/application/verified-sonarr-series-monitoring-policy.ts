@@ -1,3 +1,4 @@
+import { withPrivateCatalogueMutation } from "./private-catalogue-observation-cache.js";
 import { canonicalIp } from "../network/canonical-ip.js";
 import type { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
 import {
@@ -108,14 +109,17 @@ export function createVerifiedSonarrSeriesMonitoringPolicyTransport({
           !key.every((byte) => byte >= 33 && byte <= 126)
         )
           return unknown;
-        const response = await connected.dispatch(
-          Object.freeze({
-            authority: plan.authority,
-            path: plan.basePath + "/api/v3/series/editor",
-            apiKey: key.toString("ascii"),
-            command: Object.freeze(command.payload),
-          }),
-          signal,
+        const dispatchKey = key.toString("ascii");
+        const response = await withPrivateCatalogueMutation(() =>
+          connected.dispatch(
+            Object.freeze({
+              authority: plan.authority,
+              path: plan.basePath + "/api/v3/series/editor",
+              apiKey: dispatchKey,
+              command: Object.freeze(command.payload),
+            }),
+            signal,
+          ),
         );
         if (
           !(await permission.canContinue()) ||

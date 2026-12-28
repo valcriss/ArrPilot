@@ -2543,6 +2543,197 @@ test("work view groups two consented Radarr copies but drops a changed observati
   }
 });
 
+test("explicit private catalogue observation reuse is exact, revocable and invalidated by native mutations", async () => {
+  const {
+    beginPrivateCatalogueMutation,
+    invalidatePrivateCatalogueObservations,
+  } = await import("./private-catalogue-observation-cache.js");
+  invalidatePrivateCatalogueObservations();
+  const f = fixture("radarr");
+  let active = true,
+    movieRequests = 0,
+    title = "First synthetic film",
+    pause = false;
+  let resume!: () => void, entered!: () => void;
+  const holding = new Promise<void>((r) => {
+    resume = r;
+  });
+  const started = new Promise<void>((r) => {
+    entered = r;
+  });
+  const auth = {
+    token: "unique-fixture-cache",
+    clientId: "cache-client",
+    scopes: ["library:read"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    resource: new URL("http://127.0.0.1:8081/mcp"),
+    extra: { accountId: "cache-admin", consentId: "cache-grant" },
+  };
+  const second = {
+    ...auth,
+    token: "second-cache-token",
+    clientId: "second-cache-client",
+    extra: { accountId: "second-cache-admin", consentId: "second-cache-grant" },
+  };
+  const connect: import("./verified-arr-status.js").VerifiedArrConnect =
+    async () => ({
+      ...(await f.connect()),
+      async exchangeMovieStream(request, signal, receive) {
+        expect(request.path).toBe("/private/api/v3/movie");
+        movieRequests++;
+        if (pause) {
+          entered();
+          await holding;
+        }
+        signal.throwIfAborted();
+        return receive(
+          (async function* () {
+            yield Buffer.from(
+              JSON.stringify([
+                {
+                  id: 1,
+                  title,
+                  year: 2026,
+                  tmdbId: 420,
+                  monitored: true,
+                  hasFile: true,
+                },
+              ]),
+            );
+          })(),
+          "application/json",
+        );
+      },
+    });
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    { ...f.options, connect },
+    [draftId],
+    async ({ token }) =>
+      active
+        ? token === auth.token
+          ? auth
+          : token === second.token
+            ? second
+            : null
+        : null,
+    true,
+  );
+  const signal = f.permission.signal,
+    query = { source: draftId, extendedRadarr: true, reuseObservation: true };
+  const read = catalogue.readPage;
+  try {
+    expect(await read(auth, query, signal)).toBeNull();
+    expect(movieRequests).toBe(0);
+    for (const a of [auth, second])
+      expect(
+        await catalogue.consent.activate({
+          id: a.extra.consentId,
+          accountId: a.extra.accountId,
+          clientId: a.clientId,
+          sources: [draftId],
+          stillSignedIn: async () => active,
+        }),
+      ).toBe(true);
+    const first = await read(auth, query, signal);
+    expect(first).toMatchObject({
+      state: "observed",
+      rows: [{ title }],
+      observation: { reuse: "fresh", warning: "not-current-state-proof" },
+    });
+    expect(movieRequests).toBe(1);
+    const { privateSingleCataloguePageOutput } =
+      await import("./local-mcp-private-catalogue-page.js");
+    const parsedFirst = privateSingleCataloguePageOutput.parse(first);
+    if (parsedFirst.state !== "observed" || !parsedFirst.observation)
+      throw Error("Missing observation metadata");
+    const hit = await read(auth, query, signal);
+    expect(hit).toMatchObject({
+      state: "observed",
+      rows: [{ title }],
+      observation: {
+        reuse: "cached",
+        observedAt: parsedFirst.observation.observedAt,
+      },
+    });
+    expect(movieRequests).toBe(1);
+    title = "New synthetic film";
+    expect(
+      await read(auth, { source: draftId, extendedRadarr: true }, signal),
+    ).toMatchObject({ state: "observed", rows: [{ title }] });
+    expect(movieRequests).toBe(2); // default always fresh
+    expect(await read(second, query, signal)).toMatchObject({
+      state: "observed",
+      rows: [{ title }],
+      observation: { reuse: "fresh" },
+    });
+    expect(movieRequests).toBe(3); // no cross actor/grant reuse
+    expect(await read(auth, { ...query, year: 2026 }, signal)).toMatchObject({
+      state: "observed",
+      rows: [{ title }],
+      observation: { reuse: "fresh" },
+    });
+    expect(movieRequests).toBe(4); // no cross query reuse
+    const finish = beginPrivateCatalogueMutation();
+    try {
+      expect(await read(auth, query, signal)).toBeNull();
+      expect(movieRequests).toBe(4);
+    } finally {
+      finish();
+    }
+    expect(await read(auth, query, signal)).toMatchObject({
+      state: "observed",
+      rows: [{ title }],
+      observation: { reuse: "fresh" },
+    });
+    expect(movieRequests).toBe(5);
+    invalidatePrivateCatalogueObservations();
+    pause = true;
+    const pending = read(auth, query, signal);
+    await started;
+    const joined = read(auth, query, signal);
+    await new Promise<void>((r) => setTimeout(r, 0));
+    expect(movieRequests).toBe(6);
+    resume();
+    expect(await pending).toMatchObject({
+      state: "observed",
+      observation: { reuse: "fresh" },
+    });
+    expect(await joined).toMatchObject({
+      state: "observed",
+      observation: { reuse: "coalesced" },
+    });
+    expect(movieRequests).toBe(6);
+    expect(
+      catalogue.consent.revokeSource(
+        auth.extra.accountId,
+        auth.extra.consentId,
+        draftId,
+      ),
+    ).toBe(true);
+    expect(await read(auth, query, signal)).toBeNull();
+    expect(movieRequests).toBe(6);
+    pause = false;
+    expect(await read(second, query, signal)).toMatchObject({
+      state: "observed",
+      observation: { reuse: "fresh" },
+    });
+    expect(await read(second, query, signal)).toMatchObject({
+      state: "observed",
+      observation: { reuse: "cached" },
+    });
+    expect(movieRequests).toBe(7);
+    f.mutate(); // Exact approved revision changed, so the existing grant cannot read its cached page.
+    expect(await read(second, query, signal)).toBeNull();
+    expect(movieRequests).toBe(7);
+    active = false;
+    expect(await read(second, query, signal)).toBeNull();
+    expect(movieRequests).toBe(7);
+  } finally {
+    resume();
+    catalogue.consent.close();
+  }
+});
+
 test("the approved extended Radarr page filters the full bounded stream without publishing bulk rows or stale access", async () => {
   const f = fixture("radarr");
   let active = true;

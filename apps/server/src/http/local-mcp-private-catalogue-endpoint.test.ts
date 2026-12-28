@@ -33,6 +33,7 @@ test("the dedicated local resource never registers demo, write, or download tool
   let visible = true;
   let tooLarge = false;
   let badReply: "throw" | "metadata" | undefined;
+  let cacheEvidence = false;
   const readPage = vi.fn(async (_auth: unknown, query: unknown) => {
     if (
       !visible ||
@@ -56,6 +57,15 @@ test("the dedicated local resource never registers demo, write, or download tool
         page: 500,
         totalMatches: 10_000,
         nextPage: null,
+        ...(cacheEvidence
+          ? {
+              observation: {
+                observedAt: "2026-12-28T00:00:00.000Z",
+                reuse: "cached" as const,
+                warning: "not-current-state-proof" as const,
+              },
+            }
+          : {}),
         rows: Array.from({ length: 20 }, (_, i) => ({
           title: "Movie " + (9981 + i),
           year: 2026,
@@ -230,6 +240,33 @@ test("the dedicated local resource never registers demo, write, or download tool
       (extended as { result: { structuredContent: { rows: unknown[] } } })
         .result.structuredContent.rows,
     ).toHaveLength(20);
+    const cacheChoice = {
+      ...choice,
+      arguments: {
+        source,
+        page: 500,
+        extendedRadarr: true,
+        reuseObservation: true,
+      },
+    };
+    expect(await result("tools/call", cacheChoice)).toMatchObject({
+      result: { isError: true },
+    }); // no evidence cannot masquerade as cache
+    cacheEvidence = true;
+    expect(await result("tools/call", cacheChoice)).toMatchObject({
+      result: {
+        structuredContent: {
+          observation: { reuse: "cached", warning: "not-current-state-proof" },
+        },
+      },
+    });
+    expect(
+      await result("tools/call", {
+        ...choice,
+        arguments: { source, page: 500, extendedRadarr: true },
+      }),
+    ).toMatchObject({ result: { isError: true } }); // default always fresh
+    cacheEvidence = false;
     const calls = readPage.mock.calls.length;
     await result("tools/call", { ...choice, arguments: { source, page: 500 } });
     await result("tools/call", {
