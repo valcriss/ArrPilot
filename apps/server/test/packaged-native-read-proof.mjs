@@ -2151,6 +2151,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         "get_notification_preferences",
         "get_download_observations",
         "diagnose_instance",
+        "list_source_incidents",
         "diagnose_media",
       ]) {
         const tool = activeTools.tools.find((t) => t.name === name);
@@ -2837,6 +2838,27 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.equal(webDiagnosis.state, "source-diagnostics");
         assert.equal(webDiagnosis.result.source, id);
         assert.equal(webDiagnosis.result.evidenceState, "partial");
+        const incidents = await activeClient.callTool({
+          name: "list_source_incidents",
+          arguments: { source: id, days: 1 },
+        });
+        assert.notEqual(incidents.isError, true);
+        assert.equal(incidents.structuredContent.source, id);
+        assert.equal(incidents.structuredContent.total, 0);
+        const webIncidents = await active({
+          action: "source-incidents",
+          draftId: id,
+          days: 1,
+        });
+        assert.equal(webIncidents.state, "source-incidents");
+        assert.equal(webIncidents.result.total, 0);
+        const falseAck = await active({
+          action: "acknowledge-incident",
+          draftId: id,
+          incidentId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          confirmedByUser: true,
+        });
+        assert.equal(falseAck.state, "denied");
         assert.equal(sources[kind].hits.length, before);
         const webJournal = await active({ action: "journal", draftId: id });
         assert.equal(webJournal.state, "journal");
@@ -2989,6 +3011,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "get_notification_preferences",
           "get_download_observations",
           "diagnose_instance",
+          "list_source_incidents",
         ])
           await activeClient.callTool({ name, arguments: { source: id } }).then(
             (result) => assert.equal(result.isError, true),

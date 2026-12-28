@@ -1,4 +1,8 @@
 import {
+  privateSourceIncidentsInput,
+  privateSourceIncidentsOutput,
+} from "../application/private-source-incidents.js";
+import {
   privateReleaseRejectionsInput,
   privateReleaseRejectionsOutput,
   releaseRejectionsQuery,
@@ -466,6 +470,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   recordToolObservation?: McpToolRecorder;
   readDownloadObservations?: PrivateCatalogue["readDownloadObservations"];
   readSourceDiagnostics?: PrivateCatalogue["readSourceDiagnostics"];
+  readSourceIncidents?: PrivateCatalogue["readSourceIncidents"];
   readCommandStatus?: ReadCommandStatus;
   reconcileCommandReceipt?: ReconcileCommandReceipt;
   readMediaEvidence?: ReadMediaEvidence;
@@ -1122,6 +1127,50 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return {
               content: [{ type: "text", text: JSON.stringify(output.data) }],
               structuredContent: output.data,
+            };
+          },
+        );
+      const sourceIncidents = options.readSourceIncidents;
+      if (sourceIncidents)
+        server.registerTool(
+          "list_source_incidents",
+          {
+            description:
+              "Read incident episodes from the retained health alert history of one currently authorized Arr instance. Open, acknowledged, observed recovery, severity change and interrupted states are distinct; repeated alerts group by code without carrying acknowledgment into recurrence. Current activation only, bounded 100 recent episodes over 1/7/30/365 days. No native request, acknowledgment, search, download or write.",
+            inputSchema: privateSourceIncidentsInput,
+            outputSchema: privateSourceIncidentsOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: unknown = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await sourceIncidents(authInfo, input, signal);
+            } catch {
+              /* redact */
+            }
+            const out = privateSourceIncidentsOutput.safeParse(result);
+            if (
+              !out.success ||
+              signal.aborted ||
+              out.data.source !== input.source ||
+              out.data.days !== input.days
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(out.data) }],
+              structuredContent: out.data,
             };
           },
         );

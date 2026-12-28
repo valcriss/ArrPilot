@@ -1418,6 +1418,33 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      readSourceIncidents: (actor, source, days) =>
+        scope
+          .run(async () => {
+            const { readSourceIncidentsUnderLease } =
+              await import("./arr-incident-centre.js");
+            return readSourceIncidentsUnderLease(
+              lease.database,
+              actor,
+              source,
+              days,
+            );
+          })
+          .catch(() => null),
+      acknowledgeSourceIncident: (actor, source, id, digest) =>
+        scope
+          .run(async () => {
+            const { acknowledgeSourceIncidentUnderLease } =
+              await import("./arr-incident-centre.js");
+            return acknowledgeSourceIncidentUnderLease(
+              lease.database,
+              actor,
+              source,
+              id,
+              digest,
+            );
+          })
+          .catch(() => false),
       readSourceDiagnosticEvidence: (actor, source) =>
         scope
           .run(async () => {

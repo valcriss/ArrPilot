@@ -26,6 +26,7 @@ model Role {
 }
 
 model UserAccount {
+  incidentAcknowledgements ArrHealthAlertAcknowledgement[]
   accountSecurityNotifications ArrAccountSecurityNotification[]
   notificationDeliveryRoutes ArrNotificationDeliveryRoute[] @relation("NotificationDeliveryRecipient")
   notificationDeliveryApprovals ArrNotificationDeliveryRoute[] @relation("NotificationDeliveryApprover")
@@ -588,8 +589,17 @@ model ArrHealthAlert {
   resolution String?
   instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
   events ArrHealthAlertEvent[]
+  acknowledgement ArrHealthAlertAcknowledgement?
   @@index([closedAtMs],map:"arr_health_alerts_retention_idx")
   @@map("arr_health_alerts")
+}
+model ArrHealthAlertAcknowledgement {
+  alertId String @id @map("alert_id")
+  actorId String? @map("actor_id")
+  acknowledgedAtMs BigInt @map("acknowledged_at_ms")
+  alert ArrHealthAlert @relation(fields:[alertId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  actor UserAccount? @relation(fields:[actorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  @@map("arr_health_alert_acknowledgements")
 }
 model ArrHealthAlertEvent {
   id Int @id @default(autoincrement())

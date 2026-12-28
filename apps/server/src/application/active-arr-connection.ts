@@ -1,3 +1,4 @@
+import { createPrivateSourceIncidents } from "./private-source-incidents.js";
 import {
   privateMediaDiagnosticsInput,
   mediaDiagnosticsQuery,
@@ -396,6 +397,19 @@ export const activeArrInput = z.discriminatedUnion("action", [
 
   z.strictObject({ action: z.literal("source-diagnostics"), draftId }),
   z.strictObject({
+    action: z.literal("source-incidents"),
+    draftId,
+    days: z
+      .union([z.literal(1), z.literal(7), z.literal(30), z.literal(365)])
+      .default(30),
+  }),
+  z.strictObject({
+    action: z.literal("acknowledge-incident"),
+    draftId,
+    incidentId: z.uuidv4(),
+    confirmedByUser: z.literal(true),
+  }),
+  z.strictObject({
     action: z.literal("download-observations"),
     draftId,
     days: z.union([z.literal(1), z.literal(7)]).default(1),
@@ -765,6 +779,7 @@ export function createActiveArrConnections(
     : undefined;
   const downloadObservations = createPrivateDownloadObservations(store);
   const sourceDiagnostics = createPrivateSourceDiagnostics(store);
+  const sourceIncidents = createPrivateSourceIncidents(store);
   const targetedAccess = createActiveTargetedAccess(options);
   const movieAdditionAccess = createActiveMovieAdditionAccess(options);
   const movieAddition = createActiveMovieAdditionExecution(options);
@@ -1365,6 +1380,37 @@ export function createActiveArrConnections(
           !permission.signal.aborted &&
           (await permission.stillSignedIn())
           ? { state: "notification-saved" as const }
+          : { state: "denied" as const };
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (input.action === "source-incidents") {
+      const result = await sourceIncidents(
+        actor,
+        { source: input.draftId, days: input.days },
+        permission,
+      );
+      return result
+        ? { state: "source-incidents" as const, result }
+        : { state: "denied" as const };
+    }
+    if (input.action === "acknowledge-incident") {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "denied" as const };
+      try {
+        if (permission.signal.aborted || !(await permission.stillSignedIn()))
+          return { state: "denied" as const };
+        const ok = await store.acknowledgeSourceIncident(
+          actor,
+          input.draftId,
+          input.incidentId,
+          digest,
+        );
+        return ok &&
+          !permission.signal.aborted &&
+          (await permission.stillSignedIn())
+          ? { state: "incident-acknowledged" as const }
           : { state: "denied" as const };
       } finally {
         digest.fill(0);
