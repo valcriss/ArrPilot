@@ -1,4 +1,8 @@
 import {
+  createPrivateSourceIncidents,
+  privateSourceIncidentsInput,
+} from "./private-source-incidents.js";
+import {
   createPrivateSourceDiagnostics,
   privateSourceDiagnosticsInput,
 } from "./private-source-diagnostics.js";
@@ -623,6 +627,7 @@ export function createLocalMcpApprovedCataloguePage(
     healthHistory?: ReturnType<typeof createPrivateHealthHistory>;
     downloadObservations?: ReturnType<typeof createPrivateDownloadObservations>;
     sourceDiagnostics?: ReturnType<typeof createPrivateSourceDiagnostics>;
+    sourceIncidents?: ReturnType<typeof createPrivateSourceIncidents>;
     schedulerInventory?: ReturnType<typeof createPrivateSchedulerInventory>;
     commandJournal?: ReturnType<typeof createPrivateCommandJournal>;
     commandObservation?: ReturnType<typeof createPrivateCommandObservation>;
@@ -1259,6 +1264,29 @@ export function createLocalMcpApprovedCataloguePage(
     );
   }
 
+  async function readSourceIncidents(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateSourceIncidentsInput.safeParse(input),
+      read = options.sourceIncidents;
+    if (!query.success || !read) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          return await read(actor, query.data, permission);
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
   async function readSourceDiagnostics(
     auth: AuthInfo,
     input: unknown,
@@ -2789,6 +2817,7 @@ export function createLocalMcpApprovedCataloguePage(
     readHealthHistory,
     readDownloadObservations,
     readSourceDiagnostics,
+    readSourceIncidents,
     readCommandStatus,
     reconcileCommandReceipt,
     readMediaEvidence,
@@ -2904,6 +2933,7 @@ export function createLocalMcpAdminConsentCatalogue(
   releaseGrab?: ReleaseGrabOptions,
   downloadObservations?: ReturnType<typeof createPrivateDownloadObservations>,
   sourceDiagnostics?: ReturnType<typeof createPrivateSourceDiagnostics>,
+  sourceIncidents?: ReturnType<typeof createPrivateSourceIncidents>,
 ) {
   const sources = new Set(draftIds);
   if (
@@ -3330,6 +3360,7 @@ export function createLocalMcpAdminConsentCatalogue(
     ...(healthHistory ? { healthHistory } : {}),
     ...(downloadObservations ? { downloadObservations } : {}),
     ...(sourceDiagnostics ? { sourceDiagnostics } : {}),
+    ...(sourceIncidents ? { sourceIncidents } : {}),
     ...(commandObservation ? { commandObservation } : {}),
     ...(mediaSearchAuthorized ? { mediaSearchAuthorized } : {}),
     ...(movieAdditionStore

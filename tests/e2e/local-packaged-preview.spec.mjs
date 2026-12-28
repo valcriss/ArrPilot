@@ -5552,6 +5552,54 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
               },
             },
           });
+        if (input.action === "source-incidents") {
+          const acknowledged = actions.includes("acknowledge-incident");
+          return route.fulfill({
+            json: {
+              state: "source-incidents",
+              result: {
+                source: id,
+                days: input.days,
+                observedAtMs: 1800000000000,
+                fromMs: 1800000000000 - input.days * 86400000,
+                total: 1,
+                truncated: false,
+                incidents: [
+                  {
+                    id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+                    code: "source-incident",
+                    severity: "critical",
+                    openedAtMs: 1799999940000,
+                    lastSeenMs: 1800000000000,
+                    acknowledgedAtMs: acknowledged ? 1800000000000 : null,
+                    closedAtMs: null,
+                    resolution: null,
+                    status: acknowledged ? "acknowledged" : "open",
+                    stale: false,
+                  },
+                ],
+                groups: [
+                  {
+                    code: "source-incident",
+                    episodes: 1,
+                    open: 1,
+                    acknowledgedOpen: acknowledged ? 1 : 0,
+                  },
+                ],
+                basis: "retained-alert-episodes-current-activation",
+              },
+            },
+          });
+        }
+        if (input.action === "acknowledge-incident") {
+          expect(input).toEqual({
+            action: "acknowledge-incident",
+            draftId: id,
+            incidentId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+            confirmedByUser: true,
+          });
+          return route.fulfill({ json: { state: "incident-acknowledged" } });
+        }
         if (input.action === "source-diagnostics") {
           expect(input).toEqual({ action: "source-diagnostics", draftId: id });
           return route.fulfill({
@@ -6685,6 +6733,21 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
         /Avertissement · Stagnation possible \(1\) \/ 120 min · Possible.*Consulter la file dans Arr/u,
       ),
     ).toBeVisible();
+    await page.getByRole("button", { name: "Consulter les incidents" }).click();
+    await expect(
+      page.getByText(/Incident de disponibilité · Ouvert/u),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Acquitter cet incident" }).click();
+    expect(actions).not.toContain("acknowledge-incident");
+    await page
+      .getByRole("button", { name: "Confirmer l’acquittement" })
+      .click();
+    await expect(
+      page.getByText(/Incident de disponibilité · Acquitté/u),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/acquitter ne résout pas un incident/u),
+    ).toBeVisible();
     expect(reviews).toEqual([]);
     const wanted = page.locator("details").filter({
       has: page.getByText("Manquants et qualité cible", { exact: true }),
@@ -7073,6 +7136,9 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "download-observations",
       "download-observations",
       "source-diagnostics",
+      "source-incidents",
+      "acknowledge-incident",
+      "source-incidents",
       "journal",
       "command-status",
       "journal",

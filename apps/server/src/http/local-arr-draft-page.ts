@@ -7935,6 +7935,41 @@ async function renderActiveSources() {
       }catch{diagnosticsRows.replaceChildren();diagnosticsStatus.textContent=healthLabel("Diagnostic indisponible.","Diagnosis unavailable.");}finally{diagnosticsRead.disabled=false;}
     });
     diagnosticsPanel.append(diagnosticsTitle,diagnosticsRead,diagnosticsStatus,diagnosticsRows);
+    const incidentPanel=document.createElement("section"),incidentTitle=document.createElement("h3"),incidentDays=document.createElement("select"),incidentRead=document.createElement("button"),incidentNote=document.createElement("p"),incidentRows=document.createElement("ul");
+    incidentTitle.textContent=healthLabel("Centre d’incidents","Incident centre");incidentDays.setAttribute("aria-label",healthLabel("Période des incidents","Incident period"));
+    for(const [d,fr,en] of [[1,"24 heures","24 hours"],[7,"7 jours","7 days"],[30,"30 jours","30 days"],[365,"365 jours","365 days"]])incidentDays.add(new Option(healthLabel(fr,en),String(d)));incidentDays.value="30";
+    incidentRead.type="button";incidentRead.textContent=healthLabel("Consulter les incidents","Read incidents");incidentNote.setAttribute("role","status");
+    let incidentBusy=false;
+    const incidentStates={open:["Ouvert","Open"],acknowledged:["Acquitté","Acknowledged"],resolved:["Rétablissement observé","Observed recovery"],"severity-changed":["Gravité modifiée","Severity changed"],interrupted:["Observation interrompue","Observation interrupted"]};
+    function incidentSync(){incidentRead.disabled=incidentDays.disabled=incidentBusy;for(const b of incidentRows.querySelectorAll("button"))b.disabled=incidentBusy;}
+    async function incidentRequest(action,extra){const r=await fetch("${activeArrConnectionsPath}",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({action,draftId:item.id,...extra})});if(!r.ok)throw Error("unavailable");return r.json();}
+    async function readIncidents(){
+      if(incidentBusy||!incidentPanel.isConnected)return;incidentBusy=true;incidentRows.replaceChildren();incidentSync();incidentNote.textContent=healthLabel("Lecture…","Reading…");
+      try{
+        const days=Number(incidentDays.value),data=await incidentRequest("source-incidents",{days}),r=data.result;
+        if(!incidentPanel.isConnected)return;
+        if(data.state!=="source-incidents"||!r||r.source!==item.id||r.days!==days||r.basis!=="retained-alert-episodes-current-activation"||!Number.isSafeInteger(r.total)||r.total<0||!Array.isArray(r.incidents)||r.incidents.length!==Math.min(r.total,100)||!Array.isArray(r.groups)||r.groups.length>6)throw Error("unavailable");
+        for(const x of r.incidents){
+          if(typeof x.id!=="string"||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(x.id)||!Object.hasOwn(incidentStates,x.status)||!Object.hasOwn(diagnosticLabels,x.code)||!Number.isSafeInteger(x.openedAtMs)||!Number.isSafeInteger(x.lastSeenMs))throw Error("unavailable");
+          const line=document.createElement("li"),label=document.createElement("span");
+          label.textContent=healthLabel(...diagnosticLabels[x.code])+" · "+healthLabel(...incidentStates[x.status])+" · "+new Date(x.openedAtMs).toLocaleString()+" → "+new Date(x.lastSeenMs).toLocaleString()+(x.stale?" · "+healthLabel("observation périmée","stale observation"):"")+(Number.isSafeInteger(x.acknowledgedAtMs)?" · "+healthLabel("acquitté le ","acknowledged on ")+new Date(x.acknowledgedAtMs).toLocaleString():"");
+          line.append(label);
+          if(x.status==="open"&&x.closedAtMs===null&&x.acknowledgedAtMs===null){
+            const ack=document.createElement("button"),confirm=document.createElement("button"),cancel=document.createElement("button");ack.type=confirm.type=cancel.type="button";
+            ack.textContent=healthLabel("Acquitter cet incident","Acknowledge this incident");confirm.textContent=healthLabel("Confirmer l’acquittement","Confirm acknowledgement");cancel.textContent=healthLabel("Annuler","Cancel");confirm.hidden=cancel.hidden=true;
+            ack.addEventListener("click",()=>{ack.hidden=true;confirm.hidden=cancel.hidden=false;});cancel.addEventListener("click",()=>{ack.hidden=false;confirm.hidden=cancel.hidden=true;});
+            confirm.addEventListener("click",async()=>{if(incidentBusy||!line.isConnected)return;incidentBusy=true;incidentSync();try{const result=await incidentRequest("acknowledge-incident",{incidentId:x.id,confirmedByUser:true});if(result.state!=="incident-acknowledged")throw Error("unavailable");incidentBusy=false;await readIncidents();}catch{incidentNote.textContent=healthLabel("Acquittement non confirmé, relis les incidents.","Acknowledgement not confirmed; read incidents again.");}finally{incidentBusy=false;incidentSync();}});
+            line.append(" ",ack," ",confirm," ",cancel);
+          }
+          incidentRows.append(line);
+        }
+        incidentNote.textContent=r.total+" "+healthLabel("épisodes d’incidents · activation actuelle uniquement, acquitter ne résout pas un incident.","incident episodes · current activation only, acknowledgement does not resolve an incident.")+(r.truncated?" · "+healthLabel("100 affichés","100 shown"):"");
+        for(const g of r.groups){if(!Object.hasOwn(diagnosticLabels,g.code)||!Number.isSafeInteger(g.episodes)||g.episodes<1)throw Error("unavailable");incidentNote.append(" · "+healthLabel(...diagnosticLabels[g.code])+": "+g.episodes);}
+      }catch{incidentRows.replaceChildren();incidentNote.textContent=healthLabel("Incidents indisponibles.","Incidents unavailable.");}finally{incidentBusy=false;incidentSync();}
+    }
+    incidentRead.addEventListener("click",()=>void readIncidents());incidentDays.addEventListener("change",()=>{incidentRows.replaceChildren();incidentNote.textContent="";});
+    incidentPanel.append(incidentTitle,incidentDays,incidentRead,incidentNote,incidentRows);
+
     const journal=document.createElement("button"),journalNext=document.createElement("button"),journalRows=document.createElement("ol"),journalStatus=document.createElement("p");
     const journalOperation=document.createElement("select"),journalDays=document.createElement("select"),operationLabel=document.createElement("label"),daysLabel=document.createElement("label"),journalStats=document.createElement("section");
     journalOperation.add(new Option("Toutes les opérations",""));journalOperation.add(new Option("Recherches ciblées","targeted-search"));journalOperation.add(new Option("Sélections de release","release-grab"));
@@ -8097,7 +8132,7 @@ async function renderActiveSources() {
       }catch{accessNote.textContent="Changement non confirmé. Recharge la page.";}finally{accessPrepare.disabled=false;}
     });
     accessPanel.append(accessPrepare,accessConfirm,accessCancel,accessNote);
-    row.append(label,button,disable,output,accessPanel,healthPanel,downloadPanel,diagnosticsPanel,operationLabel,daysLabel,journal,journalStatus,journalStats,journalRows,journalNext);
+    row.append(label,button,disable,output,accessPanel,healthPanel,downloadPanel,diagnosticsPanel,incidentPanel,operationLabel,daysLabel,journal,journalStatus,journalStats,journalRows,journalNext);
     if(item.kind==="radarr"||item.kind==="sonarr")attachMediaAdditionAccess(row,item);
     if(item.kind==="sonarr"||item.kind==="radarr")attachMediaAdditionAccess(row,item,true);
     if(item.kind==="sonarr"){attachSeriesPolicyAccess(row,item);attachSeasonPolicyAccess(row,item);}

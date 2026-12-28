@@ -521,6 +521,26 @@ export function assertDatabaseSchema(databasePath) {
       "DATABASE_SCHEMA_LAYOUT",
     );
     requireSchema(
+      table.get("arr_health_alert_acknowledgements"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT alert_id,actor_id,acknowledged_at_ms FROM arr_health_alert_acknowledgements LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT count(*) AS n FROM pragma_foreign_key_list('arr_health_alert_acknowledgements') WHERE "to"='id' AND on_update='RESTRICT' AND (("from"='alert_id' AND "table"='arr_health_alerts' AND on_delete='CASCADE') OR ("from"='actor_id' AND "table"='user_accounts' AND on_delete='SET NULL'))`,
+        )
+        .get()?.n === 2 &&
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('arr_health_alert_acknowledgements') WHERE name='alert_id' AND pk=1",
+          )
+          .get()?.n === 1,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
       table.get("arr_mcp_daily_statistics"),
       "DATABASE_SCHEMA_LAYOUT",
     );

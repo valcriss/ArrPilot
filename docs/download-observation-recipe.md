@@ -173,3 +173,33 @@ per reason; candidates may have multiple reasons. Hidden dynamic reasons remain
 counts, and candidates with no reported or unknown reason count are distinct.
 Omissions and bounds remain explicit. The summary does not rerun the search,
 prove causation or indexer health, download, or write.
+
+## Centre d'incidents / Incident centre (DIA-006–007)
+
+Le centre reprend les alertes de santé durables de l'activation courante :
+indisponibilité, santé native, stockage et latence. Sur 1/7/30/365 jours, il
+affiche les épisodes retenus regroupés par règle et jusqu'à 100 épisodes, les
+ouverts en premier. La récurrence est un nouvel épisode : un acquittement
+antérieur ne l'acquitte pas. Un administrateur avec session Web MFA active et
+droit sur l'instance peut acquitter un épisode ouvert après confirmation
+explicite. L'acquittement horodaté ne ferme pas l'alerte, ne modifie pas la
+notification ni la configuration ; le rétablissement observé, changement de
+gravité et interruption restent distincts. L'outil MCP
+`list_source_incidents {source, days}` est exclusivement consultatif. La
+migration ajoute une relation d'acquittement à l'alerte, supprimée avec
+l'historique retenu ; aucune identité d'acteur n'est exposée. Le centre utilise
+la politique de rétention des alertes (366 jours). Les incidents par
+téléchargement/média et rapports approfondis restent à qualifier.
+
+The centre reuses durable health alerts for the current activation:
+availability, native health, storage and latency. It groups retained episodes by
+rule over 1/7/30/365 days and lists up to 100 episodes, open ones first.
+Recurrence creates a new episode; an earlier acknowledgement does not carry
+over. An administrator with an active MFA Web session and source grant can
+explicitly confirm acknowledgement of an open episode. A timestamped
+acknowledgement never closes an alert, changes notification or configuration;
+observed recovery, severity change and interruption remain distinct.
+`list_source_incidents {source, days}` is read-only MCP. The migration adds
+an alert-linked acknowledgement, removed along with the retained history;
+actor identity is not exposed. The centre uses the 366-day alert retention
+policy. Media/download incidents and deep reports remain to qualify.

@@ -844,6 +844,17 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
         diskEvidence: "not-checked",
       };
     },
+    readSourceIncidents: async () => ({
+      source,
+      observedAtMs,
+      days: 1,
+      fromMs: observedAtMs - 86400000,
+      total: 0,
+      truncated: false,
+      incidents: [],
+      groups: [],
+      basis: "retained-alert-episodes-current-activation",
+    }),
     readSourceDiagnostics: async () => ({
       source,
       observedAtMs,
@@ -1068,6 +1079,30 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     ).not.toHaveProperty("result.structuredContent");
     expect(
       await call("diagnose_media", { ...mediaQuery, action: "search" }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await call("list_source_incidents", { source, days: 1 }),
+    ).toMatchObject({
+      result: {
+        structuredContent: {
+          source,
+          total: 0,
+          basis: "retained-alert-episodes-current-activation",
+        },
+      },
+    });
+    expect(
+      await call("list_source_incidents", {
+        source,
+        days: 1,
+        acknowledge: true,
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await call("list_source_incidents", {
+        source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
+        days: 1,
+      }),
     ).not.toHaveProperty("result.structuredContent");
     expect(await call("diagnose_instance")).toMatchObject({
       result: {

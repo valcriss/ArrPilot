@@ -2489,3 +2489,96 @@ test("account security events are retained and projected only to the exact curre
     f.close();
   }
 });
+
+test("incident centre acknowledges only an exact open alert under current administrator MFA and grant; recurrence remains unacknowledged", async () => {
+  const {
+    readSourceIncidentsUnderLease: incidents,
+    acknowledgeSourceIncidentUnderLease: ack,
+  } = await import("./arr-incident-centre.js");
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    const token = Buffer.alloc(32, 7);
+    f.db
+      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .run(
+        randomUUID(),
+        "admin",
+        token,
+        f.now() - 1000,
+        f.now() - 100,
+        f.now() + 30 * m,
+      );
+    const observe = (state: "operational" | "auth-rejected") =>
+      record(f.file, b, { state, observedAtMs: f.now(), latencyMs: 20 });
+    expect(observe("auth-rejected")).toBe("recorded");
+    const opened = incidents(f.file, "observer", f.source, 1)!;
+    expect(opened.incidents).toHaveLength(1);
+    const id = opened.incidents[0]!.id;
+    expect(opened.incidents[0]).toMatchObject({
+      status: "open",
+      acknowledgedAtMs: null,
+      code: "source-incident",
+    });
+    expect(ack(f.file, "observer", f.source, id, token)).toBe(false);
+    expect(ack(f.file, "admin", f.source, id, Buffer.alloc(32, 8))).toBe(false);
+    expect(ack(f.file, "admin", "arr-" + randomUUID(), id, token)).toBe(false);
+    expect(ack(f.file, "admin", f.source, randomUUID(), token)).toBe(false);
+    f.advance(m);
+    expect(ack(f.file, "admin", f.source, id, token)).toBe(true);
+    const acknowledgedAtMs = f.now();
+    expect(
+      incidents(f.file, "observer", f.source, 1)?.incidents[0],
+    ).toMatchObject({
+      id,
+      status: "acknowledged",
+      acknowledgedAtMs,
+      closedAtMs: null,
+    });
+    expect(
+      f.db.prepare("SELECT count(*) AS n FROM arr_health_alert_events").get()
+        ?.n,
+    ).toBe(1);
+    expect(observe("auth-rejected")).toBe("recorded");
+    f.advance(m);
+    expect(ack(f.file, "admin", f.source, id, token)).toBe(true);
+    expect(
+      incidents(f.file, "observer", f.source, 1)?.incidents[0]
+        ?.acknowledgedAtMs,
+    ).toBe(acknowledgedAtMs);
+    expect(observe("operational")).toBe("recorded");
+    expect(
+      incidents(f.file, "observer", f.source, 1)?.incidents[0],
+    ).toMatchObject({
+      id,
+      status: "resolved",
+      acknowledgedAtMs,
+      resolution: "observed-recovery",
+    });
+    expect(ack(f.file, "admin", f.source, id, token)).toBe(false);
+    f.advance(m);
+    expect(observe("auth-rejected")).toBe("recorded");
+    const recurrence = incidents(f.file, "observer", f.source, 1)!;
+    expect(recurrence.groups).toEqual([
+      { code: "source-incident", episodes: 2, open: 1, acknowledgedOpen: 0 },
+    ]);
+    expect(recurrence.incidents[0]).toMatchObject({
+      status: "open",
+      acknowledgedAtMs: null,
+    });
+    expect(recurrence.incidents[0]!.id).not.toBe(id);
+    f.db
+      .prepare("DELETE FROM arr_instance_grants WHERE user_id='observer'")
+      .run();
+    expect(incidents(f.file, "observer", f.source, 1)).toBeNull();
+    f.db
+      .prepare("UPDATE web_sessions SET revoked_at_ms=? WHERE user_id='admin'")
+      .run(f.now());
+    expect(
+      ack(f.file, "admin", f.source, recurrence.incidents[0]!.id, token),
+    ).toBe(false);
+    expect(JSON.stringify(recurrence)).not.toContain("actor_id");
+  } finally {
+    f.close();
+  }
+});
