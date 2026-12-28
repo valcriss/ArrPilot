@@ -259,6 +259,7 @@ export async function startLocalPrivateMcpTrial(
       ...(activeSources
         ? {
             readMonitoringSummary: catalogue.readPage.readMonitoringSummary,
+            readDownloadDiagnostics: catalogue.readPage.readDownloadDiagnostics,
             readRadarrCollections: catalogue.readPage.readRadarrCollections,
             readRadarrLookup: catalogue.readPage.readRadarrLookup,
             readSonarrLookup: catalogue.readPage.readSonarrLookup,

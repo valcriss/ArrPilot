@@ -248,3 +248,27 @@ SQLite snapshot and timestamp without native requests. Each source permission
 is checked independently before and after the read. Unavailable does not mean
 healthy; partial observations are shown separately. No global or transfer
 totals, search or change are inferred.
+
+## Diagnostic d'un transfert / Exact transfer diagnosis (DIA-002–005/008)
+
+Depuis une ligne de la file active, « Diagnostiquer ce transfert » (MCP
+`diagnose_download {source,anchor:{page,queueId,filters?}}`) relit la page
+native d'origine et, si l'identité native exacte du film ou de l'épisode
+est établie, la première page d'historique du même transfert. L'identifiant
+opaque de téléchargement n'est jamais fourni ni affiché. Si la ligne est
+absente ou inaccessible, le diagnostic est indisponible ; si l'historique
+lié ne peut être établi, seule la file relue est rapportée (preuves
+partielles). État, blocage d'importation, arrêt, client indisponible,
+avertissement et événements historiques sont des constats, pas une
+résolution technique. Échec et importation signalés peuvent coexister.
+Aucune durée, preuve disque, analyse du client, recherche ou écriture.
+
+From an active queue row, “Diagnose this transfer” (MCP
+`diagnose_download {source,anchor:{page,queueId,filters?}}`) re-reads the
+original native page and, only when exact movie/episode transfer identity
+is established, its first related native history page. No supplied or
+exposed opaque download ID. A missing/inaccessible selection is unavailable;
+unavailable related history permits only the freshly read queue facts, marked
+partial. Import blocks, failures, unavailable clients, warnings and reported
+historical events remain separate; failure and import reports can coexist.
+No duration, physical file, causal proof, client query, search or write.

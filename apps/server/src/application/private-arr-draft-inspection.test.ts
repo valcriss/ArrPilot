@@ -4459,6 +4459,78 @@ test("queue selection reads the exact original native page and related history, 
       "/private/api/v3/queue?page=1&pageSize=25&status=downloading&protocol=torrent",
       historyPath,
     ]);
+    f.paths.length = 0;
+    f.history.totalRecords = 2;
+    f.history.records = [
+      { id: 12, ...media, downloadId, eventType: "downloadFailed" },
+      { id: 13, ...media, downloadId, eventType: "downloadFolderImported" },
+    ];
+    const diagnosis = await inspect.inspectDownloadDiagnostics(
+      "admin",
+      { source: draftId, anchor: relatedTo },
+      f.permission,
+    );
+    expect(diagnosis).toMatchObject({
+      kind,
+      history: "linked-page",
+      anchor: relatedTo,
+      findings: expect.arrayContaining([
+        expect.objectContaining({
+          code: "queue-state",
+          queueState: "downloading",
+        }),
+        expect.objectContaining({
+          code: "history-event-reported",
+          event: "failure-recorded",
+          count: 1,
+        }),
+        expect.objectContaining({
+          code: "history-event-reported",
+          event: "import-recorded",
+          count: 1,
+        }),
+      ]),
+    });
+    expect(JSON.stringify(diagnosis)).not.toMatch(
+      /fixture-secret-transfer|Fictional transfer|downloadId/,
+    );
+    expect(f.paths).toEqual([
+      "/private/api/v3/system/status",
+      "/private/api/v3/queue?page=1&pageSize=25&status=downloading&protocol=torrent",
+      historyPath,
+    ]);
+    f.paths.length = 0;
+    f.queue.records = [{ ...original, downloadId: undefined }];
+    expect(
+      await inspect.inspectDownloadDiagnostics(
+        "admin",
+        { source: draftId, anchor: relatedTo },
+        f.permission,
+      ),
+    ).toMatchObject({
+      history: "unavailable",
+      evidenceState: "partial",
+      findings: expect.arrayContaining([
+        expect.objectContaining({
+          code: "history-unavailable",
+          certainty: "unknown",
+        }),
+      ]),
+    });
+    expect(f.paths).toHaveLength(2);
+    f.queue.records = [{ ...original, id: 99 }];
+    expect(
+      await inspect.inspectDownloadDiagnostics(
+        "admin",
+        { source: draftId, anchor: relatedTo },
+        f.permission,
+      ),
+    ).not.toHaveProperty("findings");
+    f.queue.records = [original];
+    f.history.totalRecords = 1;
+    f.history.records = [
+      { id: 12, ...media, downloadId, eventType: "grabbed" },
+    ];
     // An ambiguous duplicate on the native page cannot be selected.
     f.paths.length = 0;
     f.queue.records = [original, { ...original, id: 4 }];
@@ -4498,6 +4570,18 @@ test("queue selection reads the exact original native page and related history, 
       await inspect.inspectHistory("admin", q, f.permission),
     ).not.toHaveProperty("rows");
     expect(f.paths).toHaveLength(2);
+    f.paths.length = 0;
+    f.onRead.callback = () => {
+      if (f.paths.at(-1)?.includes("/queue?"))
+        f.permission.stillSignedIn.mockResolvedValue(false);
+    };
+    expect(
+      await inspect.inspectDownloadDiagnostics(
+        "admin",
+        { source: draftId, anchor: relatedTo },
+        f.permission,
+      ),
+    ).not.toHaveProperty("findings");
   }
 });
 

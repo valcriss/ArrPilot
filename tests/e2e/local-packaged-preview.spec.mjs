@@ -8496,3 +8496,169 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
     }
   }
 });
+
+test("active queue diagnosis is an explicit exact read with partial evidence and no actions", async ({
+  page,
+}) => {
+  const child = spawn(
+    process.execPath,
+    ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const demo = JSON.parse(
+      (await reader[Symbol.asyncIterator]().next()).value,
+    );
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const id = "arr-00000000-0000-0000-0000-000000000001",
+      calls = [];
+    let mismatch = false;
+    await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+      const response = await route.fetch(),
+        body = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...body, activeConnectionsAvailable: true, items: [] },
+      });
+    });
+    await page.route("**/api/v1/local/active-arr-connections", (route) => {
+      const q = route.request().postDataJSON();
+      if (q.action !== "list") return route.fulfill({ status: 404 });
+      return route.fulfill({
+        json: {
+          state: "listed",
+          items: [
+            {
+              id,
+              kind: "radarr",
+              name: "Radarr fictif",
+              state: "active-read-only",
+              version: "7.0.3.1",
+            },
+          ],
+          truncated: false,
+        },
+      });
+    });
+    await page.route("**/api/v1/local/active-arr-review", (route) => {
+      const q = route.request().postDataJSON();
+      calls.push(q);
+      const now = new Date().toISOString();
+      if (q.review === "queue")
+        return route.fulfill({
+          json: {
+            state: "observed",
+            kind: "radarr",
+            page: 1,
+            totalRecords: 1,
+            nextPage: null,
+            beyondPageLimit: false,
+            observedAt: now,
+            rows: [
+              {
+                queueId: 3,
+                label: "Transfert fictif",
+                state: "import-blocked",
+                progress: 100,
+                sizeBytes: 100,
+                remainingBytes: 0,
+              },
+            ],
+          },
+        });
+      if (q.review !== "download-diagnostics")
+        return route.fulfill({ status: 404 });
+      return route.fulfill({
+        json: {
+          source: id,
+          kind: "radarr",
+          anchor: { page: 1, queueId: mismatch ? 4 : 3 },
+          observedAt: now,
+          evidenceState: "partial",
+          history: "unavailable",
+          progress: 100,
+          sizeBytes: 100,
+          remainingBytes: 0,
+          basis: "fresh-queue-anchor-and-exact-native-history-page",
+          findings: [
+            {
+              code: "queue-state",
+              queueState: "import-blocked",
+              certainty: "reported",
+              severity: "error",
+              evidence: "queue",
+              observedAt: now,
+              recommendation: "check-arr-queue",
+            },
+            {
+              code: "history-unavailable",
+              certainty: "unknown",
+              severity: "information",
+              evidence: "history",
+              observedAt: null,
+              recommendation: "wait-for-observation",
+            },
+          ],
+        },
+      });
+    });
+    await page.getByRole("link", { name: "Configurer une instance" }).click();
+    const panel = page.locator("details", {
+      has: page.getByText("File de téléchargement", { exact: true }),
+    });
+    await panel.getByText("File de téléchargement", { exact: true }).click();
+    await panel.getByRole("button", { name: "Lire la file" }).click();
+    const diagnose = panel.getByRole("button", {
+      name: "Diagnostiquer ce transfert",
+    });
+    await expect(diagnose).toBeVisible();
+    await expect(panel.getByRole("status")).toHaveCount(1);
+    expect(calls.map((q) => q.review)).toEqual(["queue"]);
+    await diagnose.click();
+    await expect(
+      panel.getByText(
+        /État signalé : Importation bloquée signalée · Erreur · Fait déclaré/u,
+      ),
+    ).toBeVisible();
+    await expect(
+      panel.getByText(/Historique lié indisponible · Information · Inconnu/u),
+    ).toBeVisible();
+    await expect(
+      panel.getByText(
+        /Preuves partielles · Ni état final, durée, causalité ni fichier prouvés/u,
+      ),
+    ).toBeVisible();
+    expect(calls[1]).toEqual({
+      action: "review",
+      draftId: id,
+      review: "download-diagnostics",
+      query: { source: id, anchor: { page: 1, queueId: 3 } },
+    });
+    mismatch = true;
+    await diagnose.click();
+    await expect(
+      panel.getByText("Diagnostic du transfert indisponible.", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      panel.getByText(/État signalé : Importation bloquée/u),
+    ).toHaveCount(0);
+    expect(calls.map((q) => q.review)).toEqual([
+      "queue",
+      "download-diagnostics",
+      "download-diagnostics",
+    ]);
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});
