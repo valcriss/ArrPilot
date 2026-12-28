@@ -25,7 +25,7 @@
     "@arrpilot/security": "workspace:*",
     "@modelcontextprotocol/server": "2.5.0",
     "fastify": "5.12.10",
-    "oidc-provider": "9.16.1",
+    "oidc-provider": "9.16.3",
     "zod": "4.6.7"
   },
   "devDependencies": {

@@ -62,8 +62,8 @@ importers:
         specifier: 5.12.10
         version: 5.12.10
       oidc-provider:
-        specifier: 9.16.1
-        version: 9.16.1
+        specifier: 9.16.3
+        version: 9.16.3
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -2003,8 +2003,8 @@ packages:
   ohash@2.0.12:
     resolution: {integrity: sha512-65S/5gk9YSsaRjcyf7Nfa6h/d3E8/1gslpXfI4W7Dxn/oap8IKRuNT5VXkLQ1YFKIEg4apRY4Pj6aiwFzrDdmw==}
 
-  oidc-provider@9.16.1:
-    resolution: {integrity: sha512-J8b7JY9OSYoAfruEwazIYeo1Tou5AuFh49c+JYH4Oxcw/UpLhJThirUQAp7slqNFKWSuMDZhao0ogS8qi5B0Bw==}
+  oidc-provider@9.16.3:
+    resolution: {integrity: sha512-5Qps3HsU4Nn42BED8JCA4aovHvN0pl5s/+F4dOUzuCmBnvCBq648pKAauHs2Fy4+vNqjrmH2b4Z7QtE54g//KA==}
 
   on-exit-leak-free@2.1.2:
     resolution: {integrity: sha512-0eJJY6hXLGf1udHwfNftBqH+g73EU4B504nZeKpz1sYRKafAghwxEJunB2O7rDZkL4PGfsMVnTXZ2EjibbqcsA==}
@@ -4153,7 +4153,7 @@ snapshots:
 
   ohash@2.0.12: {}
 
-  oidc-provider@9.16.1:
+  oidc-provider@9.16.3:
     dependencies:
       debug: 4.4.3
       jose: 6.3.1
