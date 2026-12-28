@@ -1,3 +1,27 @@
+import {
+  createActiveMovieAdditionExecution,
+  prepareMovieAdditionWebInput,
+  executeMovieAdditionWebInput,
+  readMovieAdditionReceiptWebInput,
+  reconcileMovieAdditionReceiptWebInput,
+  movieAdditionReviewOutput,
+  movieAdditionExecutionOutput,
+  movieAdditionReceiptOutput,
+} from "./active-movie-addition-execution.js";
+import {
+  createActiveMovieAdditionAccess,
+  statusMovieAdditionAccessInput,
+  prepareMovieAdditionAccessInput,
+  confirmMovieAdditionAccessInput,
+} from "./active-movie-addition-access.js";
+import {
+  privateRadarrMoviePreparationInput,
+  privateRadarrMoviePreparationOutput,
+} from "./private-radarr-movie-preparation.js";
+import {
+  privateRadarrLookupInput,
+  privateRadarrLookupOutput,
+} from "./private-radarr-title-lookup.js";
 import { calendarNotificationCodes } from "@arrpilot/database";
 import type { PrivateNotificationDelivery } from "../infrastructure/private-notification-delivery-file.js";
 import { createPrivateMcpStatistics } from "./private-mcp-statistics.js";
@@ -204,6 +228,13 @@ export const activeArrInput = z.discriminatedUnion("action", [
   cancelSchedulerMaintenanceInput,
   prepareTargetedAccessInput,
   confirmTargetedAccessInput,
+  statusMovieAdditionAccessInput,
+  prepareMovieAdditionAccessInput,
+  confirmMovieAdditionAccessInput,
+  prepareMovieAdditionWebInput,
+  executeMovieAdditionWebInput,
+  readMovieAdditionReceiptWebInput,
+  reconcileMovieAdditionReceiptWebInput,
   targetedSearchExecuteInput,
   z
     .strictObject({
@@ -265,6 +296,18 @@ export const activeArrReviewInput = z
     z.strictObject({
       action: z.literal("review"),
       draftId,
+      review: z.literal("radarr-lookup"),
+      query: privateRadarrLookupInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("radarr-prepare-addition"),
+      query: privateRadarrMoviePreparationInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
       review: z.literal("radarr-page"),
       query: privateWebRadarrPageInput,
     }),
@@ -315,6 +358,9 @@ export function createActiveArrConnections(
     commandConnect?: NonNullable<
       Parameters<typeof createTargetedSearchExecution>[0]["commandConnect"]
     >;
+    movieConnect?: NonNullable<
+      Parameters<typeof createActiveMovieAdditionExecution>[0]["movieConnect"]
+    >;
   },
 ) {
   const { store, approval } = options;
@@ -326,6 +372,8 @@ export function createActiveArrConnections(
     ? createPrivateSystemHealth(store, options.systemHealthRuntime)
     : undefined;
   const targetedAccess = createActiveTargetedAccess(options);
+  const movieAdditionAccess = createActiveMovieAdditionAccess(options);
+  const movieAddition = createActiveMovieAdditionExecution(options);
   const gateReview = createCommandMigrationReview(store);
   const commandStatus = createPrivateCommandObservation(
     { ...options, store: activeArrBindingStore(options) },
@@ -526,6 +574,28 @@ export function createActiveArrConnections(
           await activeReader.inspectReleases(actor, input.query, scoped),
         );
         return out.success && matchesPrivateReleasePage(out.data, input.query)
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "radarr-lookup": {
+        const out = privateRadarrLookupOutput.safeParse(
+          await activeReader.inspectRadarrLookup(actor, input.query, scoped),
+        );
+        return out.success && out.data.source === input.draftId
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
+      case "radarr-prepare-addition": {
+        const out = privateRadarrMoviePreparationOutput.safeParse(
+          await activeReader.inspectRadarrMoviePreparation(
+            actor,
+            input.query,
+            scoped,
+          ),
+        );
+        return out.success &&
+          out.data.source === input.draftId &&
+          out.data.tmdbId === input.query.tmdbId
           ? { state: "review" as const, result: out.data }
           : denied;
       }
@@ -754,6 +824,76 @@ export function createActiveArrConnections(
       input.action === "targeted-access-confirm"
     )
       return targetedAccess(actor, sessionToken, scope, input, permission);
+    if (
+      input.action === "movie-addition-access-status" ||
+      input.action === "movie-addition-access-prepare" ||
+      input.action === "movie-addition-access-confirm"
+    ) {
+      const result = await movieAdditionAccess(
+        actor,
+        sessionToken,
+        scope,
+        input,
+        permission,
+      );
+      if (result.state === "movie-addition-access-changed")
+        movieAddition.clearSource(input.draftId);
+      return result;
+    }
+    if (
+      input.action === "movie-addition-prepare" ||
+      input.action === "movie-addition-confirm" ||
+      input.action === "movie-addition-receipt" ||
+      input.action === "movie-addition-reconcile"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "not-submitted" as const };
+      try {
+        const cap = {
+          actor,
+          scope,
+          channel: "web" as const,
+          sessionDigest: digest,
+          permission,
+        };
+        if (input.action === "movie-addition-prepare") {
+          const result = movieAdditionReviewOutput.safeParse(
+            await movieAddition.prepare(cap, input.query),
+          );
+          return result.success &&
+            (result.data.state === "not-submitted" ||
+              (result.data.source === input.draftId &&
+                result.data.tmdbId === input.query.tmdbId))
+            ? result.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "movie-addition-confirm") {
+          const result = movieAdditionExecutionOutput.safeParse(
+            await movieAddition.execute(cap, input.query),
+          );
+          return result.success &&
+            (result.data.state !== "journal-result" ||
+              !("receipt" in result.data.result) ||
+              (result.data.result.receipt.source === input.draftId &&
+                result.data.result.receipt.operationId === input.query.proof))
+            ? result.data
+            : { state: "needs-reconciliation" as const };
+        }
+        const result = movieAdditionReceiptOutput.safeParse(
+          input.action === "movie-addition-reconcile"
+            ? await movieAddition.reconcileReceipt(cap, input.query)
+            : await movieAddition.readReceipt(cap, input.query),
+        );
+        return result.success &&
+          (result.data.state === "not-submitted" ||
+            (result.data.receipt.source === input.draftId &&
+              result.data.receipt.operationId === input.query.operationId))
+          ? result.data
+          : { state: "not-submitted" as const };
+      } finally {
+        digest.fill(0);
+      }
+    }
     if (input.action === "targeted-search-execute")
       return executeTargeted(actor, scope, input.query, "web", permission);
     if (input.action === "targeted-batch-execute")
@@ -771,7 +911,12 @@ export function createActiveArrConnections(
         stillSignedIn: async () => {
           if (!(await permission.stillSignedIn()) || permission.signal.aborted)
             return false;
-          if (input.review !== "releases") return true;
+          if (
+            input.review !== "releases" &&
+            input.review !== "radarr-lookup" &&
+            input.review !== "radarr-prepare-addition"
+          )
+            return true;
           const role = await store.readAdministratorInstallation(actor);
           return (
             role.state === "available" &&

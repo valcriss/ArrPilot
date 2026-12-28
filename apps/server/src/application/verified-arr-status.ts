@@ -1,3 +1,23 @@
+import { createHash } from "node:crypto";
+import {
+  movieAdditionIntent,
+  bindMovieAdditionEvidence,
+  type MovieAdditionEvidence,
+} from "./radarr-addition-contract.js";
+import {
+  privateRadarrMoviePreparationInput,
+  projectRadarrMoviePreparation,
+  readExactRadarrRegistration,
+  readRadarrPreparationReferences,
+} from "./private-radarr-movie-preparation.js";
+import {
+  privateRadarrLookupInput,
+  privateRadarrLookupPath,
+  projectPrivateRadarrLookup,
+  maxPrivateRadarrLookupBytes,
+  privateRadarrLookupTimeoutMs,
+  privateRadarrLookupVersion,
+} from "./private-radarr-title-lookup.js";
 import {
   maxNativeCalendarObservationBytes,
   privateNativeCalendarObservationPath,
@@ -211,6 +231,9 @@ type ArrReadPath =
   | "/api/v3/rootfolder"
   | "/api/v3/series"
   | "/api/v3/movie"
+  | `/api/v3/movie?tmdbId=${number}`
+  | "/api/v3/tag"
+  | `/api/v3/movie/lookup?${string}`
   | `/api/v3/episode?seriesId=${number}`
   | `/api/v3/episode?seriesId=${number}&includeEpisodeFile=true`
   | `/api/v3/calendar?${string}`
@@ -237,6 +260,9 @@ function createVerifiedRead<T>(
     signal: AbortSignal,
   ) => Promise<T>,
 ) {
+  const metadataLookup = endpoint.startsWith("/api/v3/movie/lookup?");
+  const moviePreparation =
+    endpoint.startsWith("/api/v3/movie?tmdbId=") || endpoint === "/api/v3/tag";
   const releaseSearch =
     /^\/api\/v3\/release\?(?:movieId|episodeId)=[1-9][0-9]{0,9}$/u.test(
       endpoint,
@@ -259,7 +285,15 @@ function createVerifiedRead<T>(
     let key: Buffer | null = null;
     try {
       signal.throwIfAborted();
-      if ((releaseSearch || endpoint === "/api/v3/update") && !permission)
+      if (
+        (releaseSearch ||
+          metadataLookup ||
+          moviePreparation ||
+          endpoint === "/api/v3/update") &&
+        !permission
+      )
+        return { state: "read-denied" };
+      if ((metadataLookup || moviePreparation) && kind !== "Radarr")
         return { state: "read-denied" };
       if (
         streamMovies &&
@@ -928,6 +962,181 @@ export function createVerifiedPrivateReleaseTargetReader(options: Options) {
     return result.state === "release-target" ? result.target : null;
   };
 }
+/** Explicit metadata lookup only, not a local catalogue or release query.
+ * First verify the actual service and pinned native contract. */
+export function createVerifiedPrivateRadarrLookupReader(options: Options) {
+  return async (input: Input, permit: ReadAdmission, raw: unknown) => {
+    const query = privateRadarrLookupInput.safeParse(raw),
+      path = privateRadarrLookupPath(raw);
+    if (
+      !permit ||
+      !query.success ||
+      !path ||
+      input.kind !== "Radarr" ||
+      query.data.source !== input.instanceId
+    )
+      return null;
+    const status = await createVerifiedArrStatus(options)(input, permit);
+    if (status.state !== "reachable") return null;
+    if (status.version !== privateRadarrLookupVersion)
+      return { state: "incompatible" as const, source: input.instanceId };
+    const result = await createVerifiedRead(
+      { ...options, timeoutMs: privateRadarrLookupTimeoutMs },
+      path,
+      (_kind, body) => ({
+        state: "lookup-result" as const,
+        result: projectPrivateRadarrLookup(query.data, body),
+      }),
+      maxPrivateRadarrLookupBytes,
+    )(input, permit);
+    return result.state === "lookup-result" ? result.result : null;
+  };
+}
+/**
+ * Internal positive-only reconciliation observation. No provider lookup,
+ * settings inference, search, admission or write. The caller must enforce
+ * owner receipt and original active binding before calling this reader.
+ */
+export function createVerifiedRadarrMovieRegistrationObservation(
+  options: Options,
+) {
+  return async (input: Input, permission: ReadAdmission, raw: unknown) => {
+    const tmdb = privateRadarrMoviePreparationInput.shape.tmdbId.safeParse(raw);
+    if (
+      !tmdb.success ||
+      !permission ||
+      input.kind !== "Radarr" ||
+      permission.signal.aborted ||
+      !(await permission.canContinue())
+    )
+      return null;
+    const status = await createVerifiedArrStatus(options)(input, permission);
+    if (
+      status.state !== "reachable" ||
+      status.version !== privateRadarrLookupVersion ||
+      !(await permission.canContinue())
+    )
+      return null;
+    const observation = await createVerifiedRead(
+      options,
+      `/api/v3/movie?tmdbId=${tmdb.data}`,
+      (_kind, body) => ({
+        state: "movie-registration" as const,
+        result: readExactRadarrRegistration(tmdb.data, body),
+      }),
+      256 * 1024,
+    )(input, permission);
+    if (
+      observation.state !== "movie-registration" ||
+      observation.result?.state !== "existing" ||
+      permission.signal.aborted ||
+      !(await permission.canContinue())
+    )
+      return null;
+    return {
+      tmdbId: tmdb.data,
+      nativeMovieId: observation.result.movie.nativeId,
+      observedAtMs: Date.now(),
+    };
+  };
+}
+
+/** Exact, consultative new-movie preparation. Get current registration before
+ * provider or reference reads; every GET uses the same revocable binding. */
+export function createVerifiedRadarrMoviePreparationReader(options: Options) {
+  return async (input: Input, permit: ReadAdmission, raw: unknown) => {
+    const parsed = privateRadarrMoviePreparationInput.safeParse(raw);
+    if (
+      !permit ||
+      !parsed.success ||
+      input.kind !== "Radarr" ||
+      parsed.data.source !== input.instanceId
+    )
+      return null;
+    const request = parsed.data;
+    const base = { source: request.source, tmdbId: request.tmdbId };
+    const status = await createVerifiedArrStatus(options)(input, permit);
+    if (status.state !== "reachable")
+      return { state: "unavailable" as const, ...base };
+    if (status.version !== privateRadarrLookupVersion)
+      return { state: "incompatible" as const, ...base };
+    const registrationResult = await createVerifiedRead(
+      options,
+      `/api/v3/movie?tmdbId=${request.tmdbId}`,
+      (_k, body) => ({
+        state: "movie-registration" as const,
+        result: readExactRadarrRegistration(request.tmdbId, body),
+      }),
+      256 * 1024,
+    )(input, permit);
+    if (
+      registrationResult.state !== "movie-registration" ||
+      registrationResult.result === null
+    )
+      return { state: "unavailable" as const, ...base };
+    const registration = registrationResult.result;
+    if (registration.state === "existing")
+      return projectRadarrMoviePreparation(request, registration, null, null);
+    const lookupRequest = {
+      source: request.source,
+      query: { mode: "tmdb" as const, id: request.tmdbId },
+    };
+    const lookupPath = privateRadarrLookupPath(lookupRequest);
+    if (!lookupPath || !(await permit.canContinue())) return null;
+    const meta = await createVerifiedRead(
+      { ...options, timeoutMs: privateRadarrLookupTimeoutMs },
+      lookupPath,
+      (_k, body) => ({
+        state: "lookup-result" as const,
+        result: projectPrivateRadarrLookup(lookupRequest, body),
+      }),
+      maxPrivateRadarrLookupBytes,
+    )(input, permit);
+    if (meta.state !== "lookup-result")
+      return { state: "unavailable" as const, ...base };
+    const preview = projectRadarrMoviePreparation(
+      request,
+      registration,
+      meta.result,
+      { profiles: [], folders: [], tags: [] },
+    );
+    if (
+      preview === null ||
+      !(
+        preview.state === "choose-settings" ||
+        preview.state === "settings-unavailable"
+      )
+    )
+      return preview;
+    const readBytes = (path: ArrReadPath, limit: number) =>
+      createVerifiedRead(
+        options,
+        path,
+        (_k, body) => ({ state: "reference-bytes" as const, body }),
+        limit,
+      )(input, permit);
+    const profiles = await readBytes("/api/v3/qualityprofile", 256 * 1024);
+    if (profiles.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const folders = await readBytes("/api/v3/rootfolder", maxArrStatusBytes);
+    if (folders.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const tags = await readBytes("/api/v3/tag", 128 * 1024);
+    if (tags.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const refs = readRadarrPreparationReferences(
+      profiles.body,
+      folders.body,
+      tags.body,
+    );
+    return projectRadarrMoviePreparation(
+      request,
+      registration,
+      meta.result,
+      refs,
+    );
+  };
+}
 /** Only the explicit interactive Arr GET has the longer search budget. */
 export function createVerifiedPrivateReleaseReader(options: Options) {
   return async (
@@ -1549,5 +1758,178 @@ export function createVerifiedPrivateCatalogueRows(options: Options) {
       permit,
     );
     return current.state === "selection" ? current.rows : null;
+  };
+}
+
+const sortedJson = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(sortedJson)
+    : value && typeof value === "object"
+      ? Object.fromEntries(
+          Object.entries(value)
+            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+            .map(([k, v]) => [k, sortedJson(v)]),
+        )
+      : value;
+/** Only an exact positive metadata identity and a currently absent native
+ * registration can yield internal evidence. The private root path and native
+ * selected profile digest are never returned by a public reader. */
+export function createVerifiedRadarrMovieAdditionEvidenceReader(
+  options: Options,
+) {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    raw: unknown,
+  ): Promise<MovieAdditionEvidence | null> => {
+    const parsed = movieAdditionIntent.safeParse(raw);
+    if (
+      !permit ||
+      !parsed.success ||
+      input.kind !== "Radarr" ||
+      parsed.data.source !== input.instanceId ||
+      !(await permit.canContinue())
+    )
+      return null;
+    const intent = parsed.data;
+    const status = await createVerifiedArrStatus(options)(input, permit);
+    if (
+      status.state !== "reachable" ||
+      status.version !== privateRadarrLookupVersion ||
+      !(await permit.canContinue())
+    )
+      return null;
+    const registration = await createVerifiedRead(
+      options,
+      `/api/v3/movie?tmdbId=${intent.tmdbId}`,
+      (_k, body) => ({
+        state: "movie-registration" as const,
+        result: readExactRadarrRegistration(intent.tmdbId, body),
+      }),
+      256 * 1024,
+    )(input, permit);
+    if (
+      registration.state !== "movie-registration" ||
+      registration.result?.state !== "not-observed" ||
+      !(await permit.canContinue())
+    )
+      return null;
+    const q = {
+        source: intent.source,
+        query: { mode: "tmdb" as const, id: intent.tmdbId },
+      },
+      path = privateRadarrLookupPath(q);
+    if (!path) return null;
+    const meta = await createVerifiedRead(
+      { ...options, timeoutMs: privateRadarrLookupTimeoutMs },
+      path,
+      (_k, body) => ({
+        state: "lookup-result" as const,
+        result: projectPrivateRadarrLookup(q, body),
+      }),
+      maxPrivateRadarrLookupBytes,
+    )(input, permit);
+    if (
+      meta.state !== "lookup-result" ||
+      meta.result?.state !== "observed" ||
+      meta.result.candidates.length !== 1 ||
+      meta.result.conflicting !== 0 ||
+      meta.result.truncated ||
+      !(await permit.canContinue())
+    )
+      return null;
+    const movie = meta.result.candidates[0];
+    if (
+      !movie ||
+      movie.tmdbId !== intent.tmdbId ||
+      movie.reportedNativeId !== null ||
+      movie.excluded === true
+    )
+      return null;
+    const readBytes = (path: ArrReadPath, limit: number) =>
+      createVerifiedRead(
+        options,
+        path,
+        (_k, body) => ({ state: "reference-bytes" as const, body }),
+        limit,
+      )(input, permit);
+    const profiles = await readBytes("/api/v3/qualityprofile", 256 * 1024);
+    if (profiles.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const folders = await readBytes("/api/v3/rootfolder", maxArrStatusBytes);
+    if (folders.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const tags = await readBytes("/api/v3/tag", 128 * 1024);
+    if (tags.state !== "reference-bytes" || !(await permit.canContinue()))
+      return null;
+    const refs = readRadarrPreparationReferences(
+      profiles.body,
+      folders.body,
+      tags.body,
+    );
+    if (!refs) return null;
+    const selectedProfile = refs.profiles.find(
+        (r) => r.id === intent.profileId,
+      ),
+      selectedFolder = refs.folders.find((r) => r.id === intent.folderId),
+      selectedTags = refs.tags.filter((r) => intent.tagIds.includes(r.id));
+    if (
+      !selectedProfile ||
+      !selectedFolder ||
+      selectedTags.length !== intent.tagIds.length
+    )
+      return null;
+    try {
+      const decode = (b: Uint8Array): unknown =>
+        JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(b));
+      const profileRows = z
+          .array(z.object({ id: z.int().positive() }).passthrough())
+          .max(64)
+          .safeParse(decode(profiles.body)),
+        folderRows = z
+          .array(
+            z.object({
+              id: z.int().positive(),
+              path: z.string().min(1).max(256),
+            }),
+          )
+          .max(64)
+          .safeParse(decode(folders.body));
+      if (!profileRows.success || !folderRows.success) return null;
+      const profile = profileRows.data.filter((p) => p.id === intent.profileId),
+        folder = folderRows.data.filter((f) => f.id === intent.folderId);
+      if (
+        profile.length !== 1 ||
+        folder.length !== 1 ||
+        !profile[0] ||
+        !folder[0]
+      )
+        return null;
+      const evidence: MovieAdditionEvidence = {
+        source: intent.source,
+        activationId: intent.activationId,
+        writeEpoch: intent.writeEpoch,
+        tmdbId: intent.tmdbId,
+        title: movie.title,
+        year: movie.year,
+        profile: {
+          id: selectedProfile.id,
+          label: selectedProfile.label,
+          nativeDigest: createHash("sha256")
+            .update(JSON.stringify(sortedJson(profile[0])))
+            .digest("hex"),
+        },
+        folder: { id: selectedFolder.id, path: folder[0].path },
+        tags: selectedTags,
+        observedRegistration: "not-observed",
+        excluded: false,
+      };
+      return bindMovieAdditionEvidence(intent, evidence) &&
+        (await permit.canContinue())
+        ? evidence
+        : null;
+    } catch {
+      return null;
+    }
   };
 }

@@ -55,7 +55,14 @@ const vendors = new Map([
 
 export async function startArrHttpsDraftFixture(
   kind = "sonarr",
-  { datedEpisodes = false, datedMovies = false, releaseSearch = false } = {},
+  {
+    datedEpisodes = false,
+    datedMovies = false,
+    releaseSearch = false,
+    metadataLookup = false,
+    movieAddition = false,
+    movieAdditionResponseLost = false,
+  } = {},
 ) {
   const vendor = vendors.get(kind);
   if (!vendor) throw new Error("Unapproved fixture vendor");
@@ -73,14 +80,66 @@ export async function startArrHttpsDraftFixture(
   let revision = 0;
   let referenceScenario = "normal";
   let currentFileDeclared = false;
+  let addedMovie = null;
+  let moviePosts = 0;
   const server = createServer(
     { key, cert, minVersion: "TLSv1.2" },
     (req, res) => {
       received += 1;
       const headers = { Connection: "close" };
-      if (req.method !== "GET") return res.writeHead(405, headers).end();
       if (req.headers["x-api-key"] !== apiKey)
         return res.writeHead(401, headers).end();
+      if (
+        req.method === "POST" &&
+        movieAddition &&
+        kind === "radarr" &&
+        req.url === basePath + "/api/v3/movie"
+      ) {
+        moviePosts += 1;
+        if (addedMovie !== null) return res.writeHead(409, headers).end();
+        const expected = {
+          tmdbId: 420,
+          title: "Film nouveau fictif",
+          qualityProfileId: 11,
+          rootFolderPath: "/demo/radarr-recette",
+          monitored: false,
+          minimumAvailability: "announced",
+          tags: [12],
+          addOptions: { searchForMovie: false },
+        };
+        const chunks = [];
+        let size = 0;
+        req.on("data", (chunk) => {
+          size += chunk.length;
+          if (size > 4096) req.destroy();
+          else chunks.push(chunk);
+        });
+        req.on("end", () => {
+          try {
+            const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            if (
+              Object.keys(payload).length !== Object.keys(expected).length ||
+              Object.entries(expected).some(
+                ([k, v]) => JSON.stringify(payload[k]) !== JSON.stringify(v),
+              )
+            ) {
+              return res.writeHead(400, headers).end();
+            }
+            addedMovie = { ...payload, id: 81 };
+            if (movieAdditionResponseLost) return res.destroy();
+            res
+              .writeHead(201, {
+                ...headers,
+                "Content-Type": "application/json",
+              })
+              .end(JSON.stringify(addedMovie));
+          } catch {
+            res.writeHead(400, headers).end();
+          }
+        });
+        return;
+      }
+      if (req.method !== "GET") return res.writeHead(405, headers).end();
       let payload;
       switch (req.url) {
         case basePath + "/api/v3/system/status":
@@ -88,6 +147,41 @@ export async function startArrHttpsDraftFixture(
             appName: product,
             version: changedVersion ? "0.0.0.1" : version,
           };
+          break;
+        case basePath + "/api/v3/movie?tmdbId=420":
+        case basePath + "/api/v3/movie?tmdbId=401":
+          if (kind !== "radarr" || !metadataLookup)
+            return res.writeHead(404, headers).end();
+          payload = [...rows, ...(addedMovie ? [addedMovie] : [])].filter(
+            (row) => row.tmdbId === Number(req.url.split("=")[1]),
+          );
+          if (
+            addedMovie &&
+            payload.some((row) => row.id === addedMovie.id) &&
+            referenceScenario === "registration-conflict"
+          )
+            payload = [...payload, { ...addedMovie, id: 82 }];
+          break;
+        case basePath + "/api/v3/tag":
+          if (kind !== "radarr" || !metadataLookup)
+            return res.writeHead(404, headers).end();
+          payload = [{ id: 12, label: "famille" }];
+          break;
+        case basePath + "/api/v3/movie/lookup?term=tmdb%3A420":
+          if (kind !== "radarr" || !metadataLookup)
+            return res.writeHead(404, headers).end();
+          payload = [
+            {
+              id: 0,
+              tmdbId: 420,
+              title: "Film nouveau fictif",
+              year: 2025,
+              imdbId: "tt0000420",
+              overview: "Synopsis fictif",
+              path: "/not-exposed/fixture",
+              remotePoster: "https://fixture.invalid/poster",
+            },
+          ];
           break;
         case basePath + path:
           if (referenceScenario === "registration-refused")
@@ -511,6 +605,7 @@ export async function startArrHttpsDraftFixture(
       currentFileDeclared = value;
     },
     countReads: () => ({ keyReads, received }),
+    countMoviePosts: () => moviePosts,
     close: () =>
       new Promise((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),

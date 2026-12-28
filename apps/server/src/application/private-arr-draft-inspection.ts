@@ -1,3 +1,5 @@
+import { privateRadarrMoviePreparationInput } from "./private-radarr-movie-preparation.js";
+import { privateRadarrLookupInput } from "./private-radarr-title-lookup.js";
 import { privateQualityProfileInput } from "./private-arr-quality-profile.js";
 import {
   privateWantedInput,
@@ -87,6 +89,8 @@ import {
   createVerifiedPrivateReleaseTargetReader,
   createVerifiedPrivateCurrentFileReader,
   createVerifiedPrivateReleaseReader,
+  createVerifiedPrivateRadarrLookupReader,
+  createVerifiedRadarrMoviePreparationReader,
   type VerifiedArrConnect,
 } from "./verified-arr-status.js";
 
@@ -146,12 +150,22 @@ export function createPrivateRead({
       permit: ReadAdmission,
       revision: string,
     ) => Promise<T | null>,
-    budget: "standard" | "interactive-release" = "standard",
+    budget:
+      | "standard"
+      | "interactive-release"
+      | "interactive-metadata"
+      | "interactive-preparation" = "standard",
   ) => {
     const selected = approval.find(draftId);
     if (selected === null) return { state: "not-approved" } as const;
     const deadline = AbortSignal.timeout(
-      budget === "interactive-release" ? privateReleaseSearchTimeoutMs : 6000,
+      budget === "interactive-release"
+        ? privateReleaseSearchTimeoutMs
+        : budget === "interactive-metadata"
+          ? 12000
+          : budget === "interactive-preparation"
+            ? 25000
+            : 6000,
     );
     const signal = AbortSignal.any([permission.signal, deadline]);
     const digest = Buffer.from(selected.keySha256, "hex");
@@ -1497,6 +1511,69 @@ export function createPrivateArrDraftInspection(
     );
   }
 
+  async function inspectRadarrLookup(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    const query = privateRadarrLookupInput.safeParse(request);
+    if (
+      contract !== "private-web" ||
+      !query.success ||
+      !permission.selectionScope
+    )
+      return {
+        state: "unavailable" as const,
+        source: query.success ? query.data.source : "",
+      };
+    const result = await withDraft(
+      actor,
+      query.data.source,
+      permission,
+      (read, approved, permit) =>
+        createVerifiedPrivateRadarrLookupReader(read)(
+          approved,
+          permit,
+          query.data,
+        ),
+      "interactive-metadata",
+    );
+    return result.state === "available"
+      ? result.value
+      : { state: "unavailable" as const, source: query.data.source };
+  }
+  async function inspectRadarrMoviePreparation(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    const parsed = privateRadarrMoviePreparationInput.safeParse(request);
+    if (
+      contract !== "private-web" ||
+      !parsed.success ||
+      !permission.selectionScope
+    )
+      return null;
+    const result = await withDraft(
+      actor,
+      parsed.data.source,
+      permission,
+      (read, approved, permit) =>
+        createVerifiedRadarrMoviePreparationReader(read)(
+          approved,
+          permit,
+          parsed.data,
+        ),
+      "interactive-preparation",
+    );
+    return result.state === "available"
+      ? result.value
+      : {
+          state: "unavailable" as const,
+          source: parsed.data.source,
+          tmdbId: parsed.data.tmdbId,
+        };
+  }
   async function inspectRadarrPage(
     actor: string,
     request: unknown,
@@ -1538,6 +1615,8 @@ export function createPrivateArrDraftInspection(
 
   return Object.assign(inspect, {
     inspectRadarrPage,
+    inspectRadarrLookup,
+    inspectRadarrMoviePreparation,
     inspectQueue,
     inspectHistory,
     inspectWanted,

@@ -48,6 +48,7 @@ model UserAccount {
   arrGrants                ArrInstanceGrant[]
   monitoringRules          MonitoringRuleIntent[]
   commandIntents           ArrCommandIntent[]
+  movieAdditionIntents     ArrMovieAdditionIntent[]
   personalMediaPreferences ArrPersonalMediaPreference[]
 
   @@index([roleKey, isActive])
@@ -115,6 +116,7 @@ model ArrInstance {
   connection               ArrInstanceConnection?
   monitoringRules          MonitoringRuleIntent[]
   commandIntents           ArrCommandIntent[]
+  movieAdditionIntents     ArrMovieAdditionIntent[]
   personalMediaPreferences ArrPersonalMediaPreference[]
 
   scheduledSearchDrafts ArrScheduledSearchDraft[]
@@ -146,6 +148,7 @@ model ArrInstanceGrant {
   instance   ArrInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
   targetedSearchGrant ArrTargetedSearchGrant?
+  movieAdditionGrant ArrMovieAdditionGrant?
 
   @@id([userId, instanceId])
   @@index([instanceId])
@@ -174,6 +177,7 @@ model ArrInstanceConnection {
   instance       ArrInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
   targetedSearchGrants ArrTargetedSearchGrant[]
+  movieAdditionGrants ArrMovieAdditionGrant[]
 
   @@map("arr_instance_connections")
 }
@@ -756,4 +760,54 @@ model ArrAccountSecurityNotification {
   @@index([userId,observedAtMs(sort:Desc),id(sort:Desc)],map:"arr_account_security_owner_idx")
   @@index([observedAtMs],map:"arr_account_security_retention_idx")
   @@map("arr_account_security_notifications")
+}
+
+model ArrMovieAdditionGrant {
+  userId String @map("user_id")
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  approvedAtMs BigInt @map("approved_at_ms")
+  grant ArrInstanceGrant @relation(fields:[userId,instanceId],references:[userId,instanceId],onDelete:Cascade,onUpdate:Restrict)
+  connection ArrInstanceConnection @relation(fields:[instanceId],references:[instanceId],onDelete:Cascade,onUpdate:Restrict)
+  @@id([userId,instanceId])
+  @@index([instanceId],map:"arr_movie_addition_grants_instance_idx")
+  @@map("arr_movie_addition_grants")
+}
+model ArrMovieAdditionIntent {
+  id String @id
+  creatorId String? @map("creator_id")
+  instanceId String? @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  channel String
+  tmdbId Int @map("tmdb_id")
+  profileId Int @map("profile_id")
+  folderId Int @map("folder_id")
+  tagsJson String @map("tags_json")
+  minimumAvailability String @map("minimum_availability")
+  additionMode String @map("addition_mode")
+  evidenceDigest String @map("evidence_digest")
+  state String
+  reason String
+  createdAtMs BigInt @map("created_at_ms")
+  updatedAtMs BigInt @map("updated_at_ms")
+  claimDigest String? @map("claim_digest")
+  dispatchedAtMs BigInt? @map("dispatched_at_ms")
+  nativeMovieId Int? @map("native_movie_id")
+  creator UserAccount? @relation(fields:[creatorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  events ArrMovieAdditionEvent[]
+  @@index([creatorId,instanceId,createdAtMs,id],map:"arr_movie_addition_owner_history_idx")
+  @@map("arr_movie_addition_intents")
+}
+model ArrMovieAdditionEvent {
+  id Int @id @default(autoincrement())
+  additionId String @map("addition_id")
+  observedAtMs BigInt @map("observed_at_ms")
+  state String
+  reason String
+  addition ArrMovieAdditionIntent @relation(fields:[additionId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([additionId,id],map:"arr_movie_addition_events_intent_idx")
+  @@map("arr_movie_addition_events")
 }

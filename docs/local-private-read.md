@@ -578,8 +578,83 @@ La campagne ne vérifie pas la recherche par nom auprès des fournisseurs de
 métadonnées ni un résultat positif Radarr. Ces chemins utilisent des services
 externes dans les versions épinglées ([Sonarr](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/MetadataSource/SkyHook/SkyHookProxy.cs),
 [Radarr](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/NzbDrone.Core/MetadataSource/SkyHook/SkyHookProxy.cs)).
-Le test n’utilise aucun de ces services, ne modifie aucun catalogue et n’active
-pas la recherche par titre sur une installation utilisateur.
+La campagne native n’utilise aucun de ces services et ne modifie aucun
+catalogue. Le parcours **actif Radarr** expose désormais une recherche de
+métadonnées explicite indépendante de la lecture du catalogue : dans la
+configuration locale, « Rechercher de nouveaux films dans Radarr », ou dans
+le MCP local l'outil `search_local_radarr_titles` sous le consentement
+**distinct** `library:read media:search` (source Radarr active, session Web
+MFA d'administrateur toujours valide). Un consentement `library:read`,
+`releases:search` ou `downloads:write` existant ne donne pas cet outil. Le
+formulaire de consentement précise que Radarr peut consulter son fournisseur
+externe ; il faut choisir la source et cocher cette autorisation séparée.
+
+La référence [MovieLookupController](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Movies/MovieLookupController.cs)
+confirme le GET `movie/lookup?term=…`; le transport vérifie d'abord le service
+Radarr et la version **7.0.3.10918** sur TLS, puis effectue une seule requête
+bornée de métadonnées. Nom avec année facultative ou ID TMDB/IMDb explicite ;
+l'identité exacte, les titres et un court synopsis sont projetés, les URL,
+chemins et champs de fichiers ignorés. Résultats uniques, année filtrée,
+30 candidats maximum et troncature explicite. Une réponse vide ou un service
+injoignable ne prouve pas l'absence du film hors de l'instance. L'identifiant
+natif éventuellement signalé dans la réponse **n'est pas une preuve de
+présence locale**. Pas de lecture fiable de qualité/présence locale à ce stade,
+pas de session paginée ni de galerie d'images, aucun ajout ni recherche de
+release. Les tests de la nouvelle route utilisent un fournisseur fictif
+injecté et un véritable serveur HTTPS isolé avec PKCE et SDK, sans appeler
+le fournisseur externe ou une instance personnelle. La recette positive
+native externe est encore à qualifier.
+
+### Préparation consultative d’un ajout Radarr
+
+Un résultat de recherche peut être sélectionné dans le Web via « Préparer
+l’ajout de ce film », puis « Vérifier le film et les réglages ». Le MCP local
+expose `prepare_movie_addition` sous **le même consentement explicite**
+`library:read media:search`, avec `{source, tmdbId}`. L’opération vérifie le
+statut et la version Radarr de référence, puis le GET exact
+`/api/v3/movie?tmdbId=<id>` (contrat [MovieController](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Movies/MovieController.cs)). Une copie existante
+est retournée sans autre appel, avec les données déclarées par Radarr ;
+plusieurs copies dans la même réponse ou une identité différente rendent
+l’observation indisponible. Aucune présomption de présence physique.
+
+En l’absence observée d’une copie, le GET de métadonnée est limité au TMDB
+choisi. Une exclusion ou une identité contradictoire arrête le parcours.
+Les GET `qualityprofile`, `rootfolder` et `tag` récupèrent les références
+courantes, sans rendre les chemins racine : uniquement ID, libellé et
+comparaison exacte. Le choix reste explicite. Pour prévisualiser, fournir
+`selection: {profileId, folderId, tagIds, minimumAvailability, mode}`.
+Disponibilité : `announced`, `inCinemas` ou `released` (pas une garantie de
+release). Modes : `automatic-search`, `manual-later`, `monitor-only`,
+`unmonitored`. Les trois premiers surveillent le film, seul le premier
+sélectionne une recherche initiale. Un film surveillé peut faire l’objet
+de recherches automatiques futures même sans recherche initiale. Les
+références sont vérifiées de nouveau au clic ; les choix obsolètes ne sont
+pas remplacés. Aucune écriture, aucun jeton de confirmation, aucun droit
+d’ajout, aucun téléchargement. `authorization: "not-granted"` est constant
+pour une prévisualisation. La revocation de la source/session arrête
+immédiatement les lectures ; délai total borné à 25 s. L’ajout effectif,
+les collections, le groupe multi-film et les autres instances restent à
+qualifier séparément.
+
+#### Socle interne de l’ajout (non exposé)
+
+Le dépôt local prépare un journal TMDB indépendant, lié au compte et à
+l’activation de la source. Une autorisation spécifique d’ajout existe comme
+capacité interne, sans modifier ou réutiliser l’autorisation de recherche
+ciblée. Elle ne s’active pas à la prévisualisation. Une confirmation exacte
+et la vérification des références privées (y compris empreintes et chemin
+résolu) doivent précéder toute réservation. Les intentions durables sont
+réservées et revendiquées sous transaction SQLite ; le doublon inter-compte
+est bloquant, l’admission ne peut se produire qu’une fois et les reçus restent
+auditables. Une révocation, une interruption ou une restauration maintient
+l’issue inconnue et interdit un rejeu automatique ; une présence native
+ultérieure observée n’établit pas la causalité du POST ni un téléchargement.
+L’adaptateur interne est borné au POST `movie` de Radarr, avec TLS, identité
+et paramètres contrôlés ; seule une réponse 201 concordante peut représenter
+une inscription acceptée, et la recherche demandée reste distincte d’une
+recherche ou d’un transfert réellement observé. **Aucun endpoint Web ou MCP
+d’ajout effectif n’est encore exposé, et aucun catalogue d’utilisateur n’a
+été modifié.** Tests transport et journal sur fixtures exclusivement.
 
 ### Aperçu des saisons Sonarr
 

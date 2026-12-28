@@ -606,6 +606,64 @@ export function assertDatabaseSchema(databasePath) {
         "DATABASE_SCHEMA_LAYOUT",
       );
     }
+    for (const [name, columns, pk] of [
+      [
+        "arr_movie_addition_grants",
+        "user_id,instance_id,activation_id,write_epoch,approved_at_ms",
+        2,
+      ],
+      [
+        "arr_movie_addition_intents",
+        "id,creator_id,instance_id,activation_id,write_epoch,channel,tmdb_id,profile_id,folder_id,tags_json,minimum_availability,addition_mode,evidence_digest,state,reason,created_at_ms,updated_at_ms,claim_digest,dispatched_at_ms,native_movie_id",
+        1,
+      ],
+      [
+        "arr_movie_addition_events",
+        "id,addition_id,observed_at_ms,state,reason",
+        1,
+      ],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('arr_movie_addition_intents') WHERE name='arr_movie_addition_duplicate_guard' AND "unique"=1 AND partial=1`,
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const name of [
+      "arr_movie_addition_intent_identity_guard",
+      "arr_movie_addition_intent_state_guard",
+      "arr_movie_addition_intent_no_delete",
+      "arr_movie_addition_event_no_update",
+      "arr_movie_addition_event_no_delete",
+      "arr_movie_addition_intent_audit_insert",
+      "arr_movie_addition_intent_audit_update",
+      "arr_movie_addition_grant_activation_guard",
+      "arr_movie_addition_grant_revoke",
+    ]) {
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger'",
+          )
+          .get(name),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
     requireSchema(
       db
         .prepare(

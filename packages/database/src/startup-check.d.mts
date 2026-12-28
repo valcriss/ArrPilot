@@ -1,3 +1,29 @@
+export type ActiveMovieAdditionBinding = Readonly<{
+  id: string;
+  kind: "radarr";
+  baseUrl: string;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+}>;
+export type MovieAdditionReceipt = {
+  operationId: string;
+  source: string | null;
+  tmdbId: number;
+  state:
+    | "reserved"
+    | "dispatching"
+    | "accepted"
+    | "outcome-unknown"
+    | "registration-observed"
+    | "refused";
+  reason: string;
+  nativeMovieId: number | null;
+  createdAtMs: number;
+  updatedAtMs: number;
+  searchRequested: boolean;
+  download: "not-verified";
+};
 type PrivateMonitoringSuspension = {
   state: "suspended";
   reason: "restored" | "operator";
@@ -75,6 +101,7 @@ export type ActiveArrSource = Readonly<{
   name: string;
   version: string;
   state: "active-read-only" | "active-targeted-search";
+  movieAdditionEnabled?: true;
 }>;
 export type PrivateArrDraftBinding = Readonly<{
   id: string;
@@ -410,6 +437,33 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         writeEpoch: unknown,
       ) => Promise<Buffer | null>;
 
+      readonly readActiveMovieAdditionBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveMovieAdditionBinding | null>;
+      readonly readActiveMovieAdditionKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        sessionDigest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
       readonly readSchedulerReceipt: (
         operationId: string,
       ) => Promise<
@@ -787,6 +841,57 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         action: CommandLedgerAction,
         candidate: unknown,
       ) => Promise<CommandLedgerResult>;
+      /** Internal TMDB addition journal. Separate source grant and exact confirmed review required upstream; no transport is accepted. */
+      readonly runArrMovieAdditionLedger: (
+        actor: unknown,
+        action:
+          | "access"
+          | "grant"
+          | "revoke"
+          | "reserve"
+          | "claim"
+          | "admit"
+          | "settle"
+          | "read"
+          | "reconcile"
+          | "reconcile-check",
+        value: unknown,
+        token: unknown,
+      ) => Promise<
+        | {
+            state: "reconcile-ready";
+            tmdbId: number;
+            activationId: string;
+            revision: string;
+          }
+        | {
+            state: "access";
+            enabled: boolean;
+            activationId: string;
+            revision: string;
+            writeEpoch: string | null;
+            writeHeld: boolean;
+          }
+        | {
+            state:
+              | "invalid"
+              | "unavailable"
+              | "denied"
+              | "conflict"
+              | "revoked"
+              | "admitted";
+          }
+        | {
+            state: "granted" | "replayed";
+            activationId: string;
+            writeEpoch: string;
+          }
+        | {
+            state: "reserved" | "replayed" | "recorded" | "observed";
+            receipt: MovieAdditionReceipt;
+          }
+        | { state: "claimed"; claimId: string; receipt: MovieAdditionReceipt }
+      >;
       /** Read-only snapshot for an already authenticated subject. */
       readonly readArrReadScope: (
         userId: unknown,
