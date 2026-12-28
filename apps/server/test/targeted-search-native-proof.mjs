@@ -855,6 +855,24 @@ export async function assertTargetedSearchNativeContract(
               (r) => r === libraryPath,
             ).length;
             await collectLibrary(globalThis.AbortSignal.timeout(35000));
+            const libraryStats = await call({
+              action: "library-statistics",
+              draftId: draft.id,
+            });
+            assert.equal(libraryStats.state, "library-statistics");
+            assert.equal(libraryStats.result.kind, kind);
+            assert.equal(
+              libraryStats.result.genres.taggedTitles +
+                libraryStats.result.genres.emptyTitles +
+                libraryStats.result.genres.unknownTitles,
+              libraryStats.result.titles,
+            );
+            if (kind === "sonarr")
+              assert.equal(
+                libraryStats.result.seriesStorage.knownSeries +
+                  libraryStats.result.seriesStorage.unknownSeries,
+                libraryStats.result.titles,
+              );
             const webGrowth = await call({
               action: "library-growth",
               draftId: draft.id,
@@ -878,7 +896,7 @@ export async function assertTargetedSearchNativeContract(
             );
             assert.equal(
               reads.filter((r) => r === libraryPath).length,
-              libraryReadsBefore + 1,
+              libraryReadsBefore + 2,
             );
             const readCount = reads.length;
             await collectLibrary(globalThis.AbortSignal.timeout(35000));

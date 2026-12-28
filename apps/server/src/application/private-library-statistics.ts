@@ -1,3 +1,8 @@
+import {
+  libraryGenreKeys,
+  type LibraryRowMetadata,
+  type LibraryGenre,
+} from "./private-library-metadata.js";
 import { z } from "zod";
 import { maxStreamedRadarrCatalogueRows } from "./private-arr-catalogue-limits.js";
 
@@ -15,6 +20,15 @@ const common = {
   titles: count,
   monitoring: z.strictObject({ monitored: count, unmonitored: count }),
   files: z.strictObject({ reported: count, none: count, unknown: count }),
+  genres: z.strictObject({
+    buckets: z
+      .array(z.strictObject({ genre: z.literal(libraryGenreKeys), count }))
+      .max(libraryGenreKeys.length),
+    taggedTitles: count,
+    emptyTitles: count,
+    unknownTitles: count,
+    basis: z.literal("multiple-genre-memberships-closed-vocabulary"),
+  }),
   years: z.strictObject({
     buckets: z
       .array(z.strictObject({ year: z.int().min(1800).max(9999), count }))
@@ -43,6 +57,12 @@ export const privateLibraryStatistics = z.discriminatedUnion("kind", [
   z.strictObject({
     ...common,
     kind: z.literal("sonarr"),
+    seriesStorage: z.strictObject({
+      knownSeries: count,
+      unknownSeries: count,
+      declaredBytes: decimal.nullable(),
+      basis: z.literal("source-declared-not-physical-or-deduplicated"),
+    }),
     episodeFiles: z.strictObject({
       knownSeries: count,
       unknownSeries: count,
@@ -53,7 +73,7 @@ export const privateLibraryStatistics = z.discriminatedUnion("kind", [
     }),
   }),
 ]);
-type StatisticsRow = {
+type StatisticsRow = LibraryRowMetadata & {
   year: number;
   monitored: boolean;
   files: "reported" | "none" | "unknown";
@@ -85,8 +105,30 @@ export function projectPrivateLibraryStatistics(
   let knownSeries = 0;
   let unknownSeries = 0;
   let episodeFiles = 0n;
+  const genreCounts = new Map<LibraryGenre, number>();
+  let taggedTitles = 0,
+    emptyTitles = 0,
+    unknownTitles = 0,
+    knownSeriesSizes = 0,
+    unknownSeriesSizes = 0,
+    seriesBytes = 0n;
+
   for (const row of rows) {
     titles++;
+    const genres = row.genreKeys;
+    if (
+      genres === undefined ||
+      genres.length > libraryGenreKeys.length ||
+      genres.some((k) => !libraryGenreKeys.includes(k))
+    )
+      unknownTitles++;
+    else if (genres.length === 0) emptyTitles++;
+    else {
+      taggedTitles++;
+      for (const genre of new Set(genres))
+        genreCounts.set(genre, (genreCounts.get(genre) ?? 0) + 1);
+    }
+
     monitoring[row.monitored ? "monitored" : "unmonitored"]++;
     files[row.files]++;
     if (Number.isSafeInteger(row.year) && row.year >= 1800 && row.year <= 9999)
@@ -104,6 +146,18 @@ export function projectPrivateLibraryStatistics(
       } else unknownSizes++;
     } else if (kind === "sonarr") {
       const n = row.reportedEpisodeFiles;
+      const size = row.reportedSeriesBytes;
+      if (
+        typeof size === "number" &&
+        Number.isSafeInteger(size) &&
+        size >= 0 &&
+        ((row.files === "none" && size === 0) ||
+          (row.files === "reported" && size > 0))
+      ) {
+        knownSeriesSizes++;
+        seriesBytes += BigInt(size);
+      } else unknownSeriesSizes++;
+
       if (
         typeof n === "number" &&
         Number.isSafeInteger(n) &&
@@ -126,6 +180,17 @@ export function projectPrivateLibraryStatistics(
     titles,
     monitoring,
     files,
+    genres: {
+      buckets: libraryGenreKeys.flatMap((genre) =>
+        genreCounts.has(genre)
+          ? [{ genre, count: genreCounts.get(genre)! }]
+          : [],
+      ),
+      taggedTitles,
+      emptyTitles,
+      unknownTitles,
+      basis: "multiple-genre-memberships-closed-vocabulary" as const,
+    },
     years: {
       buckets: yearBuckets.slice(0, maxYearBuckets),
       unknown: unknownYear,
@@ -156,6 +221,15 @@ export function projectPrivateLibraryStatistics(
     : {
         ...commonResult,
         kind,
+        seriesStorage: {
+          knownSeries: knownSeriesSizes,
+          unknownSeries: unknownSeriesSizes,
+          declaredBytes:
+            knownSeriesSizes === 0 && titles > 0
+              ? null
+              : seriesBytes.toString(),
+          basis: "source-declared-not-physical-or-deduplicated",
+        },
         episodeFiles: {
           knownSeries,
           unknownSeries,
@@ -189,9 +263,16 @@ export function matchesPrivateCatalogueStatistics(
     stats.titles !== output.totalMatches
   )
     return false;
-  const { titles, files, monitoring, years } = stats;
+  const { titles, files, monitoring, years, genres } = stats;
   const sum = (values: number[]) => values.reduce((total, n) => total + n, 0);
   if (
+    genres.taggedTitles + genres.emptyTitles + genres.unknownTitles !==
+      titles ||
+    new Set(genres.buckets.map((b) => b.genre)).size !==
+      genres.buckets.length ||
+    genres.buckets.some((b) => b.count < 1 || b.count > genres.taggedTitles) ||
+    sum(genres.buckets.map((b) => b.count)) < genres.taggedTitles ||
+    (genres.taggedTitles === 0 && genres.buckets.length !== 0) ||
     sum(Object.values(files)) !== titles ||
     sum(Object.values(monitoring)) !== titles ||
     sum(years.buckets.map((row) => row.count)) +
@@ -221,8 +302,13 @@ export function matchesPrivateCatalogueStatistics(
         : storage.declaredBytes === (files.reported > 0 ? null : "0"))
     );
   }
-  const { episodeFiles } = stats;
+  const { episodeFiles, seriesStorage } = stats;
   return (
+    seriesStorage.knownSeries + seriesStorage.unknownSeries === titles &&
+    seriesStorage.knownSeries <= episodeFiles.knownSeries &&
+    (seriesStorage.knownSeries === 0 && titles > 0
+      ? seriesStorage.declaredBytes === null
+      : seriesStorage.declaredBytes !== null) &&
     episodeFiles.knownSeries + episodeFiles.unknownSeries === titles &&
     episodeFiles.knownSeries === files.reported + files.none &&
     episodeFiles.unknownSeries === files.unknown &&

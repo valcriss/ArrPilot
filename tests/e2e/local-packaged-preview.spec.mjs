@@ -474,6 +474,17 @@ test("the private setup saves disabled drafts after two factors and never reveal
                     titles: 10000,
                     monitoring: { monitored: 7000, unmonitored: 3000 },
                     files: { reported: 800, none: 8000, unknown: 1200 },
+                    genres: {
+                      buckets: [
+                        { genre: "drama", count: 400 },
+                        { genre: "comedy", count: 300 },
+                      ],
+                      taggedTitles: 600,
+                      emptyTitles: 400,
+                      unknownTitles: 9000,
+                      basis: "multiple-genre-memberships-closed-vocabulary",
+                    },
+
                     years: {
                       buckets: [{ year: 2026, count: 9900 }],
                       unknown: 100,
@@ -665,6 +676,9 @@ test("the private setup saves disabled drafts after two factors and never reveal
       exact: true,
     });
     await expect(statistics).toBeVisible();
+    await expect(
+      radarrPage.getByText("Genres (plusieurs par titre) :", { exact: false }),
+    ).toContainText("drama : 400");
     expect(pageRequests.at(-1)).toMatchObject({
       page: 1,
       includeStatistics: true,
@@ -5774,6 +5788,46 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
             },
           });
         }
+        if (input.action === "library-statistics") {
+          expect(input.draftId).toBe(id);
+          return route.fulfill({
+            json: {
+              state: "library-statistics",
+              result: {
+                source: id,
+                observedAt: "2026-12-28T12:00:00.000Z",
+                scope: "filtered-source-copies",
+                kind: "sonarr",
+                titles: 4,
+                monitoring: { monitored: 3, unmonitored: 1 },
+                files: { reported: 2, none: 1, unknown: 1 },
+                genres: {
+                  buckets: [
+                    { genre: "drama", count: 2 },
+                    { genre: "comedy", count: 1 },
+                  ],
+                  taggedTitles: 2,
+                  emptyTitles: 1,
+                  unknownTitles: 1,
+                  basis: "multiple-genre-memberships-closed-vocabulary",
+                },
+                seriesStorage: {
+                  knownSeries: 3,
+                  unknownSeries: 1,
+                  declaredBytes: "90071992547409930",
+                  basis: "source-declared-not-physical-or-deduplicated",
+                },
+                episodeFiles: {
+                  knownSeries: 3,
+                  unknownSeries: 1,
+                  declaredCount: "123",
+                  basis:
+                    "source-reported-series-file-count-not-episode-completeness",
+                },
+              },
+            },
+          });
+        }
         if (input.action === "library-growth") {
           expect(input.draftId).toBe(id);
           const throughDayMs = Date.parse("2026-12-28T00:00:00Z");
@@ -6931,6 +6985,27 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
         /Stagnation possible \(observations rapprochées\) : 1\/3.*Seuil : 120 min/u,
       ),
     ).toBeVisible();
+    const activeStats = page.getByRole("region", {
+      name: "Statistiques de la bibliothèque",
+    });
+    await activeStats
+      .getByRole("button", {
+        name: "Consulter les statistiques de bibliothèque",
+      })
+      .click();
+    await expect(
+      activeStats.getByText("Octets déclarés connus : 90071992547409930", {
+        exact: false,
+      }),
+    ).toContainText("couverture : 3/4");
+    await expect(
+      activeStats.getByText("Genres (plusieurs par titre) :", { exact: false }),
+    ).toContainText("drama : 2");
+    await expect(
+      activeStats.getByText("Fichiers épisodes déclarés connus : 123", {
+        exact: false,
+      }),
+    ).toBeVisible();
     const growth = page.getByRole("region", {
       name: "Historique de la bibliothèque",
     });
@@ -7385,6 +7460,7 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "system-mcp-statistics",
       "download-observations",
       "download-observations",
+      "library-statistics",
       "library-growth",
       "library-growth",
       "library-growth",

@@ -135,6 +135,7 @@ type Store = Pick<
 type Permission = Readonly<{
   signal: AbortSignal;
   selectionScope?: string;
+  includeLibraryMetadata?: true;
   planPreferences?: true;
   planWriteEpoch?: string;
   targetedExecutionReview?: true;
@@ -356,13 +357,16 @@ export function createPrivateArrDraftInspection(
           if (contract !== "private-web")
             return createVerifiedArrFixtureCatalogue(read)(input, permit);
           if (!optionsForPagedCatalogue.streamRadarr || input.kind !== "Radarr")
-            return createVerifiedPrivateWebCatalogue(read)(input, permit);
+            return createVerifiedPrivateWebCatalogue(
+              read,
+              permission.includeLibraryMetadata === true,
+            )(input, permit);
           // Only a paged consumer may select this once for a verified private
           // source. Never retry a rejected stream using the buffered reader.
-          const streamed = await createVerifiedRadarrStreamProbe(read)(
-            input,
-            permit,
-          );
+          const streamed = await createVerifiedRadarrStreamProbe(
+            read,
+            permission.includeLibraryMetadata === true,
+          )(input, permit);
           return streamed.state === "movies-streamed"
             ? ({
                 kind: "radarr",
@@ -2032,10 +2036,10 @@ export function createPrivateArrDraftInspection(
         if (input.kind !== "Radarr") return null;
         const status = await createVerifiedArrStatus(read)(input, permit);
         if (status.state !== "reachable") return null;
-        const catalogue = await createVerifiedRadarrStreamProbe(read)(
-          input,
-          permit,
-        );
+        const catalogue = await createVerifiedRadarrStreamProbe(
+          read,
+          query.data.includeStatistics === true,
+        )(input, permit);
         if (catalogue.state !== "movies-streamed") return null;
         return projectPrivateCataloguePage(
           { kind: "radarr", library: { movies: catalogue.movies } },

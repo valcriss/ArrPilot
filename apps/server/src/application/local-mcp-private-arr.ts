@@ -816,7 +816,13 @@ export function createLocalMcpApprovedCataloguePage(
             const result = await read(
               actor,
               query.data.source,
-              { ...permission, ...(scope ? { selectionScope: scope } : {}) },
+              {
+                ...permission,
+                ...(scope ? { selectionScope: scope } : {}),
+                ...(query.data.includeStatistics
+                  ? { includeLibraryMetadata: true as const }
+                  : {}),
+              },
               extendedRadarr ? "Radarr" : undefined,
             );
             if (result.state === "available")

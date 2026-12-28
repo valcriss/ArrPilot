@@ -1,3 +1,4 @@
+import { libraryGenreKeys } from "../application/private-library-metadata.js";
 import {
   maxPrivateSonarrCalendarDays,
   maxPrivateSonarrCalendarRows,
@@ -4241,6 +4242,8 @@ function makePrivateRadarrPagePanel(row, item, group, onMediaEvidence, fetchRead
     const { buckets: years, unknown: unknownYear, omittedTitles } = data.years;
     const { buckets: resolutions, unknownReportedFiles: unknownResolution } = data.resolution;
     const { knownReportedFiles, unknownReportedFiles, declaredBytes, basis } = data.storage;
+    const genre=data.genres;
+    if(!genre || genre.basis!=="multiple-genre-memberships-closed-vocabulary" || !validCounts([genre.taggedTitles,genre.emptyTitles,genre.unknownTitles],total)||!Array.isArray(genre.buckets)||genre.buckets.length>${libraryGenreKeys.length}||new Set(genre.buckets.map(b=>b.genre)).size!==genre.buckets.length||genre.buckets.some(b=>!${JSON.stringify(libraryGenreKeys)}.includes(b.genre)||!validCount(b.count)||b.count<1||b.count>genre.taggedTitles)||genre.buckets.reduce((n,b)=>n+b.count,0)<genre.taggedTitles)return false;
     const nFiles = fileCounts.reported;
     if (!validCount(nFiles) ||
         !validCounts([monitored, unmonitored], total) ||
@@ -4274,6 +4277,7 @@ function makePrivateRadarrPagePanel(row, item, group, onMediaEvidence, fetchRead
       label(" · taille inconnue : ", " · unknown size: ") + unknownReportedFiles);
     append(label("Valeurs par source, uniquement pour les films filtrés. Ni occupation physique du disque, ni déduplication des volumes ou hardlinks.",
       "Per-source values for filtered movies only. Neither physical disk usage nor deduplicated volumes or hardlinks."));
+    append(label("Genres (plusieurs par titre) : ","Genres (multiple per title): ")+genre.buckets.map(b=>b.genre+" : "+b.count).join(" · ")+label(" · titres avec genres : "," · tagged titles: ")+genre.taggedTitles+label(" · aucun genre déclaré : "," · empty: ")+genre.emptyTitles+label(" · inconnus : "," · unknown: ")+genre.unknownTitles);
     append(label("Années : ", "Years: ") +
       years.map((row) => row.year + " : " + row.count).join(" · ") +
       label(" · inconnues : ", " · unknown: ") + unknownYear +
@@ -8053,6 +8057,29 @@ async function renderActiveSources() {
       }catch{downloadSamples.replaceChildren();downloadNote.textContent=healthLabel("Historique des téléchargements indisponible.","Download observations unavailable.");}finally{downloadRead.disabled=downloadDays.disabled=false;}
     });
     downloadPanel.append(downloadTitle,downloadDays,downloadRead,downloadNote,downloadSamples);
+    const libraryStatsPanel=document.createElement("section"),libraryStatsTitle=document.createElement("h3"),libraryStatsRead=document.createElement("button"),libraryStatsStatus=document.createElement("p"),libraryStatsRows=document.createElement("ul");
+    libraryStatsTitle.textContent=healthLabel("Statistiques de la bibliothèque","Library statistics");libraryStatsPanel.setAttribute("aria-label",libraryStatsTitle.textContent);libraryStatsRead.type="button";libraryStatsRead.textContent=healthLabel("Consulter les statistiques de bibliothèque","Read library statistics");libraryStatsStatus.setAttribute("role","status");
+    libraryStatsRead.addEventListener("click",async()=>{
+      libraryStatsRead.disabled=true;libraryStatsRows.replaceChildren();libraryStatsStatus.textContent=healthLabel("Lecture en cours…","Reading…");
+      try{
+        const response=await fetch("${activeArrConnectionsPath}",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({action:"library-statistics",draftId:item.id})});
+        if(!response.ok)throw Error("unavailable");const data=await response.json(),r=data.result;
+        if(!libraryStatsPanel.isConnected)return;
+        const valid=n=>Number.isSafeInteger(n)&&n>=0&&n<=r.titles,decimal=n=>n===null||typeof n==="string"&&/^(0|[1-9][0-9]{0,20})$/.test(n);
+        if(data.state!=="library-statistics"||!r||r.source!==item.id||r.kind!==item.kind||!["sonarr","radarr"].includes(r.kind)||r.scope!=="filtered-source-copies"||!Number.isSafeInteger(r.titles)||r.titles<0||r.titles>10000||!r.monitoring||!r.files||!r.genres||![r.monitoring.monitored,r.monitoring.unmonitored,r.files.reported,r.files.none,r.files.unknown].every(valid)||r.monitoring.monitored+r.monitoring.unmonitored!==r.titles||r.files.reported+r.files.none+r.files.unknown!==r.titles||typeof r.observedAt!=="string"||!Number.isFinite(Date.parse(r.observedAt)))throw Error("scope");
+        const g=r.genres;
+        if(g.basis!=="multiple-genre-memberships-closed-vocabulary"||![g.taggedTitles,g.emptyTitles,g.unknownTitles].every(valid)||g.taggedTitles+g.emptyTitles+g.unknownTitles!==r.titles||!Array.isArray(g.buckets)||g.buckets.length>${libraryGenreKeys.length}||new Set(g.buckets.map(b=>b.genre)).size!==g.buckets.length||g.buckets.some(b=>!${JSON.stringify(libraryGenreKeys)}.includes(b.genre)||!valid(b.count)||b.count<1||b.count>g.taggedTitles)||g.buckets.reduce((n,b)=>n+b.count,0)<g.taggedTitles)throw Error("genres");
+        const storage=r.kind==="sonarr"?r.seriesStorage:r.storage,known=r.kind==="sonarr"?storage?.knownSeries:storage?.knownReportedFiles,unknown=r.kind==="sonarr"?storage?.unknownSeries:storage?.unknownReportedFiles,coverage=r.kind==="sonarr"?r.titles:r.files.reported;
+        if(!storage||storage.basis!=="source-declared-not-physical-or-deduplicated"||![known,unknown].every(valid)||known+unknown!==coverage||!decimal(storage.declaredBytes)||(known===0&&coverage>0?storage.declaredBytes!==null:storage.declaredBytes===null))throw Error("storage");
+        const add=value=>{const li=document.createElement("li");li.textContent=value;libraryStatsRows.append(li);};
+        libraryStatsStatus.textContent=healthLabel("Titres : ","Titles: ")+r.titles+" · "+healthLabel("Surveillés : ","Monitored: ")+r.monitoring.monitored+" · "+healthLabel("Fichier déclaré : ","File reported: ")+r.files.reported+" · "+healthLabel("Sans fichier : ","No file: ")+r.files.none+" · "+healthLabel("État inconnu : ","Unknown state: ")+r.files.unknown;
+        add(healthLabel("Genres (plusieurs par titre) : ","Genres (multiple per title): ")+g.buckets.map(b=>b.genre+" : "+b.count).join(" · ")+healthLabel(" · titres avec genres : "," · tagged titles: ")+g.taggedTitles+healthLabel(" · aucun genre déclaré : "," · empty: ")+g.emptyTitles+healthLabel(" · inconnus : "," · unknown: ")+g.unknownTitles);
+        add(healthLabel("Octets déclarés connus : ","Known declared bytes: ")+(storage.declaredBytes??healthLabel("Inconnu","Unknown"))+healthLabel(" · couverture : "," · coverage: ")+known+"/"+coverage+healthLabel(" · inconnus : "," · unknown: ")+unknown+". "+healthLabel("Pas de mesure disque physique ni déduplication des volumes ou hardlinks.","Not physical disk usage or deduplicated volumes or hardlinks."));
+        if(r.kind==="sonarr"){const f=r.episodeFiles;if(!f||![f.knownSeries,f.unknownSeries].every(valid)||f.knownSeries+f.unknownSeries!==r.titles||!decimal(f.declaredCount))throw Error("episode files");add(healthLabel("Fichiers épisodes déclarés connus : ","Known declared episode files: ")+(f.declaredCount??healthLabel("Inconnu","Unknown"))+healthLabel(" · séries renseignées : "," · known series: ")+f.knownSeries+"/"+r.titles);}
+        add(healthLabel("Lecture reçue : ","Observation received: ")+new Date(r.observedAt).toLocaleString(fixtureLocale()));
+      }catch{libraryStatsRows.replaceChildren();libraryStatsStatus.textContent=healthLabel("Statistiques de bibliothèque indisponibles.","Library statistics unavailable.");}finally{libraryStatsRead.disabled=false;}
+    });
+    libraryStatsPanel.append(libraryStatsTitle,libraryStatsRead,libraryStatsStatus,libraryStatsRows);
     const growthPanel=document.createElement("section"),growthTitle=document.createElement("h3"),growthMonths=document.createElement("select"),growthRead=document.createElement("button"),growthExport=document.createElement("button"),growthStatus=document.createElement("p"),growthRows=document.createElement("ol"),growthPrev=document.createElement("button"),growthNext=document.createElement("button");
     growthTitle.textContent=healthLabel("Historique de la bibliothèque","Library growth history");
     growthPanel.setAttribute("aria-label",growthTitle.textContent);
@@ -8422,7 +8449,7 @@ async function renderActiveSources() {
       }catch{accessNote.textContent="Changement non confirmé. Recharge la page.";}finally{accessPrepare.disabled=false;}
     });
     accessPanel.append(accessPrepare,accessConfirm,accessCancel,accessNote);
-    row.append(label,button,disable,output,accessPanel,healthPanel,downloadPanel,growthPanel,diagnosticsPanel,reportPanel,incidentPanel,operationLabel,daysLabel,journal,journalStatus,journalStats,journalRows,journalNext);
+    row.append(label,button,disable,output,accessPanel,healthPanel,downloadPanel,libraryStatsPanel,growthPanel,diagnosticsPanel,reportPanel,incidentPanel,operationLabel,daysLabel,journal,journalStatus,journalStats,journalRows,journalNext);
     if(item.kind==="radarr"||item.kind==="sonarr")attachMediaAdditionAccess(row,item);
     if(item.kind==="sonarr"||item.kind==="radarr")attachMediaAdditionAccess(row,item,true);
     if(item.kind==="sonarr"){attachSeriesPolicyAccess(row,item);attachSeasonPolicyAccess(row,item);}
