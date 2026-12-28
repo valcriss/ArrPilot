@@ -322,6 +322,22 @@ test("the dedicated socket stages and confirms only an admitted administrator", 
   );
   try {
     const origin = "http://127.0.0.1:" + listener.port;
+    const page = await globalThis.fetch(origin, {
+      headers: { "Accept-Language": "fr-FR" },
+      signal: globalThis.AbortSignal.timeout(3_000),
+    });
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get("referrer-policy"), "no-referrer");
+    assert.match(
+      page.headers.get("content-security-policy"),
+      /form-action 'none'/u,
+    );
+    // IDN domain names are canonicalized by the server, not rejected by a
+    // browser's inconsistent HTML type=email validity implementation.
+    assert.match(
+      await page.text(),
+      /id="email" type="text" inputmode="email" maxlength="1024"[^>]+required/u,
+    );
     const post = (url, body, suppliedOrigin = origin) =>
       globalThis.fetch(origin + url, {
         method: "POST",

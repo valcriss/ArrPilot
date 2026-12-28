@@ -149,7 +149,7 @@ listen(confirmation,async()=>{
 <label>${t.admission}<input id="terminal-code" type="password" maxlength="43" autocomplete="off" spellcheck="false" required></label>
 <footer><button disabled type="submit">${t.next}</button></footer></form>
 <form id="identity" method="post" autocomplete="off" hidden>
-<label>${t.email}<input id="email" type="email" maxlength="254" autocomplete="off" required></label>
+<label>${t.email}<input id="email" type="text" inputmode="email" maxlength="1024" autocomplete="off" spellcheck="false" required></label>
 <label>${t.password}<input id="password" type="password" maxlength="256" autocomplete="off" required></label>
 <footer><button disabled type="submit">${t.prepare}</button></footer></form>
 <form id="confirmation" method="post" autocomplete="off" hidden>

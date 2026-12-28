@@ -39,7 +39,10 @@ async function submitLoginStep(page, endpoint, expectedOrigin) {
       })),
     };
   });
-  expect(submitEvidence, "Login fixture validity").toMatchObject({
+  expect(
+    submitEvidence,
+    "Login fixture validity: " + JSON.stringify(submitEvidence),
+  ).toMatchObject({
     valid: true,
   });
   const events = [];
@@ -69,7 +72,7 @@ async function submitLoginStep(page, endpoint, expectedOrigin) {
         { timeout: 8000 },
       )
       .catch(() => null);
-    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.keyboard.press("Enter");
     const response = await responsePromise;
     if (!response) {
       const browserEvidence = await page.evaluate(() => ({
@@ -172,14 +175,27 @@ test("private login MFA and authenticated source setup have no automated WCAG A/
     await page.goto(fixture.url);
     await expect(page.getByLabel("Adresse e-mail")).toBeVisible();
     await check(page, "login FR");
-    await page.getByLabel("Adresse e-mail").fill(fixture.email);
-    await page.getByLabel("Mot de passe").fill(fixture.password);
+    const email = page.getByLabel("Adresse e-mail");
+    const password = page.getByLabel("Mot de passe");
+    // The fictitious administrator has an IDN domain. WebKit's email input
+    // rejects Unicode that the server deliberately canonicalizes to ASCII.
+    expect(
+      [...fixture.email].some((character) => character.charCodeAt(0) > 127),
+    ).toBe(true);
+    await expect(email).toHaveAttribute("inputmode", "email");
+    await expect(email).toHaveAttribute("autocomplete", "username");
+    await email.fill(fixture.email);
+    await expect(email).toHaveValue(fixture.email);
+    await page.keyboard.press("Tab");
+    await expect(password).toBeFocused();
+    await password.fill(fixture.password);
     await submitLoginStep(
       page,
       "/api/v1/demo/login/password",
       new URL(fixture.url).origin,
     );
     await expect(page.getByLabel("Code de vérification")).toBeVisible();
+    await expect(page.getByLabel("Code de vérification")).toBeFocused();
     await check(page, "MFA FR");
     await page
       .getByLabel("Code de vérification")

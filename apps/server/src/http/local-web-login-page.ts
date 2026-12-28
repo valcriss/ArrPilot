@@ -81,7 +81,7 @@ function loginPage(script: string, notice: string) {
 <body><main><h1>Connexion ArrPilot</h1><p>${notice}</p>
 <form>
 <div id="account">
-<label for="email">Adresse e-mail</label><input id="email" type="email" autocomplete="username" required>
+<label for="email">Adresse e-mail</label><input id="email" type="text" inputmode="email" maxlength="1024" autocomplete="username" spellcheck="false" required>
 <label for="password">Mot de passe</label><input id="password" type="password" autocomplete="current-password" required>
 </div>
 <div id="second" hidden>
