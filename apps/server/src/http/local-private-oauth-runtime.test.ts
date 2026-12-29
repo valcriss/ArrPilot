@@ -145,7 +145,17 @@ test("failed OAuth configuration closes the opt-in proxied resource", async () =
   expect(closeApproval).toHaveBeenCalledOnce();
 });
 
-test("real local OIDC authorizes separate preference consent and never widens the old grant", async () => {
+// Four independent real-OIDC scenarios use the same fixture setup and issue
+// all four independently consented grants before checking their own features.
+// Keep every assertion and the ordinary test timeout; avoid one growing
+// cross-feature scenario spending its entire deadline on unrelated HTTP calls.
+async function runSeparatePreferenceConsent(
+  group:
+    | "growth-taste-lists"
+    | "quality-goals-watch"
+    | "catalogue-history"
+    | "targeted-preferences",
+) {
   const base = options();
   const source = base.sourceIds[0]!;
   const pending = createLocalPrivateWebConsentRequests({
@@ -831,506 +841,524 @@ test("real local OIDC authorizes separate preference consent and never widens th
       const raw = await response.text();
       return raw;
     };
-    expect(await call(basic)).toContain("get_library_growth");
-    expect(
-      await call(basic, "tools/call", {
-        name: "get_library_growth",
-        arguments: { source, months: 3, page: 1 },
-      }),
-    ).toContain('"missingDays":92');
-    expect(readLibraryGrowth).toHaveBeenCalledOnce();
-    expect(await call(basic)).not.toContain("get_media_preferences");
-    expect(await call(basic)).not.toContain("get_recommendation_candidates");
-    expect(await call(extended)).toContain("get_media_preferences");
-    expect(await call(extended)).toContain("get_recommendation_candidates");
-    expect(await call(extended)).not.toContain("update_media_preferences");
-    expect(await call(writer)).toContain("update_media_preferences");
-    expect(
-      await call(extended, "tools/call", {
-        name: "get_media_preferences",
-        arguments: { source },
-      }),
-    ).toContain('"canEdit":false');
-    expect(
-      await call(extended, "tools/call", {
-        name: "get_recommendation_candidates",
-        arguments: { source },
-      }),
-    ).toContain('"preferenceVersion":2');
-    const tasteChange = {
-      source,
-      expectedVersion: 2,
-      preference: {
-        likedGenres: ["drama"],
-        excludedGenres: [],
-        minimumRatingTenths: 70,
-        endedSeriesOnly: true,
-      },
-      confirmedByUser: true,
-    };
-    expect(
-      await call(writer, "tools/call", {
-        name: "update_media_preferences",
-        arguments: tasteChange,
-      }),
-    ).toContain('"version":3');
-    expect(libraryTaste.save).toHaveBeenCalledOnce();
-    expect(await call(basic)).not.toContain("read_personal_lists");
-    expect(await call(extended)).toContain("read_personal_lists");
-    expect(await call(extended)).not.toContain("update_personal_list");
-    expect(await call(writer)).toContain("update_personal_list");
-    expect(
-      await call(extended, "tools/call", {
-        name: "read_personal_lists",
-        arguments: { source, operation: { action: "list", page: 1 } },
-      }),
-    ).toContain('"canCreate":false');
-    expect(
-      await call(writer, "tools/call", {
-        name: "update_personal_list",
-        arguments: {
-          source,
-          confirmedByUser: true,
-          operation: {
-            action: "create",
-            name: "Watch later",
-            kind: "watch-later",
-          },
-        },
-      }),
-    ).toContain('"version":1');
-    expect(libraryLists.save).toHaveBeenCalledOnce();
-    expect(await call(basic)).not.toContain("check_personal_list_presence");
-    expect(
-      await call(extended, "tools/call", {
-        name: "check_personal_list_presence",
-        arguments: {
-          source,
-          listId: "11111111-1111-4111-8111-111111111111",
-          page: 1,
-        },
-      }),
-    ).toContain('"basis":"single-approved-source-catalogue-not-file-proof"');
-    expect(libraryLists.presence).toHaveBeenCalledOnce();
-    expect(await call(basic)).not.toContain("get_quality_goals");
-    expect(await call(extended)).toContain("get_quality_goals");
-    expect(await call(basic)).not.toContain("preview_quality_goal_group");
-    expect(await call(extended)).toContain("preview_quality_goal_group");
-    expect(
-      await call(extended, "tools/call", {
-        name: "preview_quality_goal_group",
-        arguments: { kind: "radarr-instance", source },
-      }),
-    ).toContain('"knownCount":1');
-    expect(libraryQualityGoals.previewGroup).toHaveBeenCalledOnce();
-
-    expect(await call(extended)).not.toContain("create_quality_goal");
-    expect(await call(extended)).not.toContain("evaluate_quality_goal");
-    expect(await call(writer)).toContain("create_quality_goal");
-    const goalQuery = { goalId: qualityGoalId, sources: [source] };
-    expect(await call(basic)).not.toContain("get_notification_overview");
-    expect(await call(extended)).toContain("get_notification_overview");
-    expect(
-      await call(extended, "tools/call", {
-        name: "get_notification_overview",
-        arguments: { sources: [source], days: 7 },
-      }),
-    ).toContain('"retentionDays":366');
-    expect(libraryQualityGoals.notificationOverview).toHaveBeenCalledOnce();
-    expect(
-      await call(extended, "tools/call", {
-        name: "get_notification_overview",
-        arguments: { sources: [source], days: 30 },
-      }),
-    ).not.toContain('"retentionDays":366');
-    expect(await call(basic)).not.toContain("get_quality_goal_notifications");
-    expect(await call(extended)).toContain("get_quality_goal_notifications");
-    expect(await call(extended)).not.toContain(
-      "set_quality_goal_notification_preference",
-    );
-    expect(await call(writer)).toContain(
-      "set_quality_goal_notification_preference",
-    );
-    expect(
-      await call(extended, "tools/call", {
-        name: "get_quality_goal_notifications",
-        arguments: { sources: [source], page: 1, unreadOnly: false },
-      }),
-    ).toContain('"goal-met"');
-    expect(
-      await call(writer, "tools/call", {
-        name: "set_quality_goal_notification_preference",
-        arguments: {
-          ...goalQuery,
-          expectedVersion: 0,
-          mode: "internal",
-          confirmedByUser: true,
-        },
-      }),
-    ).toContain('"mode":"internal"');
-    expect(libraryQualityGoals.setNoticePreference).toHaveBeenCalledOnce();
-    expect(await call(basic)).not.toContain("get_quality_goal_schedule");
-    expect(await call(extended)).toContain("get_quality_goal_schedule");
-    expect(await call(extended)).not.toContain(
-      "configure_quality_goal_schedule",
-    );
-    expect(await call(writer)).toContain("configure_quality_goal_schedule");
-    expect(
-      await call(extended, "tools/call", {
-        name: "get_quality_goal_schedule",
-        arguments: goalQuery,
-      }),
-    ).toContain('"schedule":null');
-    expect(
-      await call(writer, "tools/call", {
-        name: "configure_quality_goal_schedule",
-        arguments: {
-          ...goalQuery,
-          expectedDefinitionVersion: 1,
-          expectedScheduleVersion: 0,
-          mode: "daily",
-          confirmedByUser: true,
-        },
-      }),
-    ).toContain('"status":"enabled"');
-    expect(libraryQualityGoals.configureSchedule).toHaveBeenCalledOnce();
-
-    expect(
-      await call(extended, "tools/call", {
-        name: "get_quality_goal",
-        arguments: goalQuery,
-      }),
-    ).toContain('"canEdit":false');
-    expect(
-      await call(extended, "tools/call", {
-        name: "get_quality_goals",
-        arguments: { sources: [source], page: 1 },
-      }),
-    ).toContain('"canEdit":false');
-    expect(
-      await call(writer, "tools/call", {
-        name: "create_quality_goal",
-        arguments: {
-          criterion: "configured-quality-cutoff",
-          dueOn: null,
-          targets: qualityGoal.targets,
-          confirmedByUser: true,
-        },
-      }),
-    ).toContain('"state":"created"');
-    expect(libraryQualityGoals.create).toHaveBeenCalledOnce();
-    expect(
-      await call(writer, "tools/call", {
-        name: "evaluate_quality_goal",
-        arguments: { ...goalQuery, expectedVersion: 1, confirmedByUser: true },
-      }),
-    ).toContain('"notMet":1');
-    expect(
-      await call(writer, "tools/call", {
-        name: "manage_quality_goal",
-        arguments: {
-          ...goalQuery,
-          expectedVersion: 1,
-          action: "pause",
-          confirmedByUser: true,
-        },
-      }),
-    ).toContain('"version":2');
-    // Foreign or mismatched response is refused even when the adapter returns a well-formed goal.
-    expect(
-      await call(extended, "tools/call", {
-        name: "get_quality_goal",
-        arguments: {
-          ...goalQuery,
-          goalId: "33333333-3333-4333-8333-333333333333",
-        },
-      }),
-    ).toContain('"isError":true');
-    expect(await call(basic)).not.toContain("get_watch_status");
-    expect(await call(extended)).toContain("get_watch_status");
-    expect(await call(extended)).toContain("get_watch_progress");
-    expect(await call(extended)).toContain("get_next_unwatched_episode");
-    expect(await call(extended)).not.toContain("set_watch_status");
-    expect(await call(writer)).toContain("set_watch_status");
-    expect(
-      await call(extended, "tools/call", {
-        name: "get_watch_status",
-        arguments: { source, target: watchTarget },
-      }),
-    ).toContain('"canEdit":false');
-    expect(
-      await call(writer, "tools/call", {
-        name: "set_watch_status",
-        arguments: {
-          source,
-          target: watchTarget,
-          status: "watched",
-          confirmedByUser: true,
-          expectedVersion: 0,
-        },
-      }),
-    ).toContain('"version":1');
-    expect(libraryWatch.save).toHaveBeenCalledOnce();
-    expect(
-      await call(extended, "tools/call", {
-        name: "get_next_unwatched_episode",
-        arguments: { source, canonicalId: 42 },
-      }),
-    ).toContain(
-      '"basis":"observed-source-episode-catalogue-independent-declarations"',
-    );
-    expect(libraryWatch.series).toHaveBeenCalledOnce();
-    expect(
-      await call(extended, "tools/call", {
-        name: "get_watch_progress",
-        arguments: {
-          source,
-          canonicalId: 42,
-          episodeFilter: {
-            seasonNumber: 1,
-            episodeNumber: 2,
-            fileState: "unknown",
-          },
-        },
-      }),
-    ).toContain(
-      '"episodeFilter":{"seasonNumber":1,"episodeNumber":2,"fileState":"unknown"}',
-    );
-    expect(libraryWatch.series).toHaveBeenCalledTimes(2);
-
-    expect(await call(basic)).toContain("get_library_summary");
-    expect(
-      await call(basic, "tools/call", {
-        name: "get_library_summary",
-        arguments: { sources: [source] },
-      }),
-    ).toContain('"duplicatesOnly":false');
-    expect(
-      await call(basic, "tools/call", {
-        name: "get_library_duplicates",
-        arguments: { sources: [source] },
-      }),
-    ).toContain('"duplicatesOnly":true');
-    expect(libraryOverview).toHaveBeenCalledTimes(2);
-    expect(await call(basic)).toContain("get_media_versions");
-    expect(await call(basic)).toContain("get_library_statistics");
-    expect(await call(basic)).toContain("get_library_storage");
-    expect(
-      await call(basic, "tools/call", {
-        name: "get_media_versions",
-        arguments: { sources: [source], kind: "film", canonicalId: 42 },
-      }),
-    ).toContain('"canonicalId":42');
-    expect(mediaVersions).toHaveBeenCalledOnce();
-    expect(
-      await call(basic, "tools/call", {
-        name: "get_library_statistics",
-        arguments: { sources: [source] },
-      }),
-    ).toContain('"view":"statistics"');
-    const storage = await call(basic, "tools/call", {
-      name: "get_library_storage",
-      arguments: { sources: [source] },
-    });
-    expect(storage).toContain('"view":"storage"');
-    expect(storage).toContain('"physicalStorageTotal":null');
-    expect(storage).not.toContain('"rows"');
-    expect(libraryOverview).toHaveBeenCalledTimes(4);
-
-    for (const name of [
-      "search_library",
-      "list_library_movies",
-      "list_library_series",
-      "export_library",
-    ])
-      expect(await call(basic)).toContain(name);
-    expect(
-      await call(basic, "tools/call", {
-        name: "search_library",
-        arguments: {
-          sources: [source],
-          filters: { genres: ["drama"], yearFrom: 2026, minRuntimeMinutes: 45 },
-        },
-      }),
-    ).toContain('"minRuntimeMinutes":45');
-    expect(
-      await call(basic, "tools/call", {
-        name: "list_library_movies",
-        arguments: { sources: [source] },
-      }),
-    ).toContain('"kind":"film"');
-    expect(
-      await call(basic, "tools/call", {
-        name: "list_library_series",
-        arguments: { sources: [source] },
-      }),
-    ).toContain('"kind":"series"');
-    expect(
-      await call(basic, "tools/call", {
-        name: "export_library",
-        arguments: { sources: [source], pageSize: 100 },
-      }),
-    ).toContain('"pageSize":100');
-    expect(librarySearch).toHaveBeenCalledTimes(4);
-    expect(await call(basic)).toContain("get_recently_added");
-    expect(await call(basic)).toContain("get_recently_imported");
-    expect(
-      await call(basic, "tools/call", {
-        name: "get_recently_added",
-        arguments: { source },
-      }),
-    ).toContain('"unknownDates":1');
-    expect(recentlyAdded).toHaveBeenCalledOnce();
-    expect(
-      await call(basic, "tools/call", {
-        name: "get_recently_imported",
-        arguments: { source, event: "folder-import-recorded" },
-      }),
-    ).toContain('"event":"folder-import-recorded"');
-    expect(readHistory).toHaveBeenCalledOnce();
-    expect(
-      await call(basic, "tools/call", {
-        name: "get_recently_imported",
-        arguments: { source, event: "grab-recorded" },
-      }),
-    ).not.toContain('"fileEvidence":"not-checked"');
-    expect(readHistory).toHaveBeenCalledOnce();
-
-    expect(await call(basic)).not.toContain(
-      "read_local_arr_personal_preference",
-    );
-    expect(await call(extended)).toContain(
-      "read_local_arr_personal_preference",
-    );
-    const args = {
-      name: "read_local_arr_personal_preference",
-      arguments: { source, target },
-    };
-    expect(await call(basic, "tools/call", args)).not.toContain(
-      preference.reason,
-    );
-    expect(readPersonalPreference).not.toHaveBeenCalled();
-    expect(await call(extended, "tools/call", args)).toContain(
-      preference.reason,
-    );
-    expect(readPersonalPreference).toHaveBeenCalledOnce();
-    wrongTarget = true;
-    expect(await call(extended, "tools/call", args)).not.toContain(
-      preference.reason,
-    );
-    wrongTarget = false;
-    canEdit = true;
-    expect(await call(extended, "tools/call", args)).not.toContain(
-      preference.reason,
-    );
-    const writeTool = "write_local_arr_personal_preference";
-    expect(await call(basic)).not.toContain(writeTool);
-    expect(await call(extended)).not.toContain(writeTool);
-    expect(await call(writer)).toContain(writeTool);
-    const change = {
-      name: writeTool,
-      arguments: {
+    if (group === "growth-taste-lists") {
+      expect(await call(basic)).toContain("get_library_growth");
+      expect(
+        await call(basic, "tools/call", {
+          name: "get_library_growth",
+          arguments: { source, months: 3, page: 1 },
+        }),
+      ).toContain('"missingDays":92');
+      expect(readLibraryGrowth).toHaveBeenCalledOnce();
+      expect(await call(basic)).not.toContain("get_media_preferences");
+      expect(await call(basic)).not.toContain("get_recommendation_candidates");
+      expect(await call(extended)).toContain("get_media_preferences");
+      expect(await call(extended)).toContain("get_recommendation_candidates");
+      expect(await call(extended)).not.toContain("update_media_preferences");
+      expect(await call(writer)).toContain("update_media_preferences");
+      expect(
+        await call(extended, "tools/call", {
+          name: "get_media_preferences",
+          arguments: { source },
+        }),
+      ).toContain('"canEdit":false');
+      expect(
+        await call(extended, "tools/call", {
+          name: "get_recommendation_candidates",
+          arguments: { source },
+        }),
+      ).toContain('"preferenceVersion":2');
+      const tasteChange = {
         source,
-        target,
-        expectedVersion: 1,
+        expectedVersion: 2,
         preference: {
-          priority: preference.priority,
-          exclusion: preference.exclusion,
-          untilMs: preference.untilMs,
-          reason: preference.reason,
+          likedGenres: ["drama"],
+          excludedGenres: [],
+          minimumRatingTenths: 70,
+          endedSeriesOnly: true,
         },
-      },
-    };
-    expect(await call(extended, "tools/call", change)).not.toContain(
-      preference.reason,
-    );
-    expect(writePersonalPreference).not.toHaveBeenCalled();
-    expect(await call(writer, "tools/call", change)).toContain(
-      preference.reason,
-    );
-    expect(writePersonalPreference).toHaveBeenCalledOnce();
-    const executeTool = "execute_local_arr_targeted_search";
-    for (const token of [basic, extended, writer])
-      expect(await call(token)).not.toContain(executeTool);
-    expect(await call(targeted)).toContain(executeTool);
-    const executeArgs = {
-      name: executeTool,
-      arguments: {
         confirmedByUser: true,
-        query: {
+      };
+      expect(
+        await call(writer, "tools/call", {
+          name: "update_media_preferences",
+          arguments: tasteChange,
+        }),
+      ).toContain('"version":3');
+      expect(libraryTaste.save).toHaveBeenCalledOnce();
+      expect(await call(basic)).not.toContain("read_personal_lists");
+      expect(await call(extended)).toContain("read_personal_lists");
+      expect(await call(extended)).not.toContain("update_personal_list");
+      expect(await call(writer)).toContain("update_personal_list");
+      expect(
+        await call(extended, "tools/call", {
+          name: "read_personal_lists",
+          arguments: { source, operation: { action: "list", page: 1 } },
+        }),
+      ).toContain('"canCreate":false');
+      expect(
+        await call(writer, "tools/call", {
+          name: "update_personal_list",
+          arguments: {
+            source,
+            confirmedByUser: true,
+            operation: {
+              action: "create",
+              name: "Watch later",
+              kind: "watch-later",
+            },
+          },
+        }),
+      ).toContain('"version":1');
+      expect(libraryLists.save).toHaveBeenCalledOnce();
+      expect(await call(basic)).not.toContain("check_personal_list_presence");
+      expect(
+        await call(extended, "tools/call", {
+          name: "check_personal_list_presence",
+          arguments: {
+            source,
+            listId: "11111111-1111-4111-8111-111111111111",
+            page: 1,
+          },
+        }),
+      ).toContain('"basis":"single-approved-source-catalogue-not-file-proof"');
+      expect(libraryLists.presence).toHaveBeenCalledOnce();
+    }
+    if (group === "quality-goals-watch") {
+      expect(await call(basic)).not.toContain("get_quality_goals");
+      expect(await call(extended)).toContain("get_quality_goals");
+      expect(await call(basic)).not.toContain("preview_quality_goal_group");
+      expect(await call(extended)).toContain("preview_quality_goal_group");
+      expect(
+        await call(extended, "tools/call", {
+          name: "preview_quality_goal_group",
+          arguments: { kind: "radarr-instance", source },
+        }),
+      ).toContain('"knownCount":1');
+      expect(libraryQualityGoals.previewGroup).toHaveBeenCalledOnce();
+
+      expect(await call(extended)).not.toContain("create_quality_goal");
+      expect(await call(extended)).not.toContain("evaluate_quality_goal");
+      expect(await call(writer)).toContain("create_quality_goal");
+      const goalQuery = { goalId: qualityGoalId, sources: [source] };
+      expect(await call(basic)).not.toContain("get_notification_overview");
+      expect(await call(extended)).toContain("get_notification_overview");
+      expect(
+        await call(extended, "tools/call", {
+          name: "get_notification_overview",
+          arguments: { sources: [source], days: 7 },
+        }),
+      ).toContain('"retentionDays":366');
+      expect(libraryQualityGoals.notificationOverview).toHaveBeenCalledOnce();
+      expect(
+        await call(extended, "tools/call", {
+          name: "get_notification_overview",
+          arguments: { sources: [source], days: 30 },
+        }),
+      ).not.toContain('"retentionDays":366');
+      expect(await call(basic)).not.toContain("get_quality_goal_notifications");
+      expect(await call(extended)).toContain("get_quality_goal_notifications");
+      expect(await call(extended)).not.toContain(
+        "set_quality_goal_notification_preference",
+      );
+      expect(await call(writer)).toContain(
+        "set_quality_goal_notification_preference",
+      );
+      expect(
+        await call(extended, "tools/call", {
+          name: "get_quality_goal_notifications",
+          arguments: { sources: [source], page: 1, unreadOnly: false },
+        }),
+      ).toContain('"goal-met"');
+      expect(
+        await call(writer, "tools/call", {
+          name: "set_quality_goal_notification_preference",
+          arguments: {
+            ...goalQuery,
+            expectedVersion: 0,
+            mode: "internal",
+            confirmedByUser: true,
+          },
+        }),
+      ).toContain('"mode":"internal"');
+      expect(libraryQualityGoals.setNoticePreference).toHaveBeenCalledOnce();
+      expect(await call(basic)).not.toContain("get_quality_goal_schedule");
+      expect(await call(extended)).toContain("get_quality_goal_schedule");
+      expect(await call(extended)).not.toContain(
+        "configure_quality_goal_schedule",
+      );
+      expect(await call(writer)).toContain("configure_quality_goal_schedule");
+      expect(
+        await call(extended, "tools/call", {
+          name: "get_quality_goal_schedule",
+          arguments: goalQuery,
+        }),
+      ).toContain('"schedule":null');
+      expect(
+        await call(writer, "tools/call", {
+          name: "configure_quality_goal_schedule",
+          arguments: {
+            ...goalQuery,
+            expectedDefinitionVersion: 1,
+            expectedScheduleVersion: 0,
+            mode: "daily",
+            confirmedByUser: true,
+          },
+        }),
+      ).toContain('"status":"enabled"');
+      expect(libraryQualityGoals.configureSchedule).toHaveBeenCalledOnce();
+
+      expect(
+        await call(extended, "tools/call", {
+          name: "get_quality_goal",
+          arguments: goalQuery,
+        }),
+      ).toContain('"canEdit":false');
+      expect(
+        await call(extended, "tools/call", {
+          name: "get_quality_goals",
+          arguments: { sources: [source], page: 1 },
+        }),
+      ).toContain('"canEdit":false');
+      expect(
+        await call(writer, "tools/call", {
+          name: "create_quality_goal",
+          arguments: {
+            criterion: "configured-quality-cutoff",
+            dueOn: null,
+            targets: qualityGoal.targets,
+            confirmedByUser: true,
+          },
+        }),
+      ).toContain('"state":"created"');
+      expect(libraryQualityGoals.create).toHaveBeenCalledOnce();
+      expect(
+        await call(writer, "tools/call", {
+          name: "evaluate_quality_goal",
+          arguments: {
+            ...goalQuery,
+            expectedVersion: 1,
+            confirmedByUser: true,
+          },
+        }),
+      ).toContain('"notMet":1');
+      expect(
+        await call(writer, "tools/call", {
+          name: "manage_quality_goal",
+          arguments: {
+            ...goalQuery,
+            expectedVersion: 1,
+            action: "pause",
+            confirmedByUser: true,
+          },
+        }),
+      ).toContain('"version":2');
+      // Foreign or mismatched response is refused even when the adapter returns a well-formed goal.
+      expect(
+        await call(extended, "tools/call", {
+          name: "get_quality_goal",
+          arguments: {
+            ...goalQuery,
+            goalId: "33333333-3333-4333-8333-333333333333",
+          },
+        }),
+      ).toContain('"isError":true');
+      expect(await call(basic)).not.toContain("get_watch_status");
+      expect(await call(extended)).toContain("get_watch_status");
+      expect(await call(extended)).toContain("get_watch_progress");
+      expect(await call(extended)).toContain("get_next_unwatched_episode");
+      expect(await call(extended)).not.toContain("set_watch_status");
+      expect(await call(writer)).toContain("set_watch_status");
+      expect(
+        await call(extended, "tools/call", {
+          name: "get_watch_status",
+          arguments: { source, target: watchTarget },
+        }),
+      ).toContain('"canEdit":false');
+      expect(
+        await call(writer, "tools/call", {
+          name: "set_watch_status",
+          arguments: {
+            source,
+            target: watchTarget,
+            status: "watched",
+            confirmedByUser: true,
+            expectedVersion: 0,
+          },
+        }),
+      ).toContain('"version":1');
+      expect(libraryWatch.save).toHaveBeenCalledOnce();
+      expect(
+        await call(extended, "tools/call", {
+          name: "get_next_unwatched_episode",
+          arguments: { source, canonicalId: 42 },
+        }),
+      ).toContain(
+        '"basis":"observed-source-episode-catalogue-independent-declarations"',
+      );
+      expect(libraryWatch.series).toHaveBeenCalledOnce();
+      expect(
+        await call(extended, "tools/call", {
+          name: "get_watch_progress",
+          arguments: {
+            source,
+            canonicalId: 42,
+            episodeFilter: {
+              seasonNumber: 1,
+              episodeNumber: 2,
+              fileState: "unknown",
+            },
+          },
+        }),
+      ).toContain(
+        '"episodeFilter":{"seasonNumber":1,"episodeNumber":2,"fileState":"unknown"}',
+      );
+      expect(libraryWatch.series).toHaveBeenCalledTimes(2);
+    }
+    if (group === "catalogue-history") {
+      expect(await call(basic)).toContain("get_library_summary");
+      expect(
+        await call(basic, "tools/call", {
+          name: "get_library_summary",
+          arguments: { sources: [source] },
+        }),
+      ).toContain('"duplicatesOnly":false');
+      expect(
+        await call(basic, "tools/call", {
+          name: "get_library_duplicates",
+          arguments: { sources: [source] },
+        }),
+      ).toContain('"duplicatesOnly":true');
+      expect(libraryOverview).toHaveBeenCalledTimes(2);
+      expect(await call(basic)).toContain("get_media_versions");
+      expect(await call(basic)).toContain("get_library_statistics");
+      expect(await call(basic)).toContain("get_library_storage");
+      expect(
+        await call(basic, "tools/call", {
+          name: "get_media_versions",
+          arguments: { sources: [source], kind: "film", canonicalId: 42 },
+        }),
+      ).toContain('"canonicalId":42');
+      expect(mediaVersions).toHaveBeenCalledOnce();
+      expect(
+        await call(basic, "tools/call", {
+          name: "get_library_statistics",
+          arguments: { sources: [source] },
+        }),
+      ).toContain('"view":"statistics"');
+      const storage = await call(basic, "tools/call", {
+        name: "get_library_storage",
+        arguments: { sources: [source] },
+      });
+      expect(storage).toContain('"view":"storage"');
+      expect(storage).toContain('"physicalStorageTotal":null');
+      expect(storage).not.toContain('"rows"');
+      expect(libraryOverview).toHaveBeenCalledTimes(4);
+
+      for (const name of [
+        "search_library",
+        "list_library_movies",
+        "list_library_series",
+        "export_library",
+      ])
+        expect(await call(basic)).toContain(name);
+      expect(
+        await call(basic, "tools/call", {
+          name: "search_library",
+          arguments: {
+            sources: [source],
+            filters: {
+              genres: ["drama"],
+              yearFrom: 2026,
+              minRuntimeMinutes: 45,
+            },
+          },
+        }),
+      ).toContain('"minRuntimeMinutes":45');
+      expect(
+        await call(basic, "tools/call", {
+          name: "list_library_movies",
+          arguments: { sources: [source] },
+        }),
+      ).toContain('"kind":"film"');
+      expect(
+        await call(basic, "tools/call", {
+          name: "list_library_series",
+          arguments: { sources: [source] },
+        }),
+      ).toContain('"kind":"series"');
+      expect(
+        await call(basic, "tools/call", {
+          name: "export_library",
+          arguments: { sources: [source], pageSize: 100 },
+        }),
+      ).toContain('"pageSize":100');
+      expect(librarySearch).toHaveBeenCalledTimes(4);
+      expect(await call(basic)).toContain("get_recently_added");
+      expect(await call(basic)).toContain("get_recently_imported");
+      expect(
+        await call(basic, "tools/call", {
+          name: "get_recently_added",
+          arguments: { source },
+        }),
+      ).toContain('"unknownDates":1');
+      expect(recentlyAdded).toHaveBeenCalledOnce();
+      expect(
+        await call(basic, "tools/call", {
+          name: "get_recently_imported",
+          arguments: { source, event: "folder-import-recorded" },
+        }),
+      ).toContain('"event":"folder-import-recorded"');
+      expect(readHistory).toHaveBeenCalledOnce();
+      expect(
+        await call(basic, "tools/call", {
+          name: "get_recently_imported",
+          arguments: { source, event: "grab-recorded" },
+        }),
+      ).not.toContain('"fileEvidence":"not-checked"');
+      expect(readHistory).toHaveBeenCalledOnce();
+    }
+    if (group === "targeted-preferences") {
+      expect(await call(basic)).not.toContain(
+        "read_local_arr_personal_preference",
+      );
+      expect(await call(extended)).toContain(
+        "read_local_arr_personal_preference",
+      );
+      const args = {
+        name: "read_local_arr_personal_preference",
+        arguments: { source, target },
+      };
+      expect(await call(basic, "tools/call", args)).not.toContain(
+        preference.reason,
+      );
+      expect(readPersonalPreference).not.toHaveBeenCalled();
+      expect(await call(extended, "tools/call", args)).toContain(
+        preference.reason,
+      );
+      expect(readPersonalPreference).toHaveBeenCalledOnce();
+      wrongTarget = true;
+      expect(await call(extended, "tools/call", args)).not.toContain(
+        preference.reason,
+      );
+      wrongTarget = false;
+      canEdit = true;
+      expect(await call(extended, "tools/call", args)).not.toContain(
+        preference.reason,
+      );
+      const writeTool = "write_local_arr_personal_preference";
+      expect(await call(basic)).not.toContain(writeTool);
+      expect(await call(extended)).not.toContain(writeTool);
+      expect(await call(writer)).toContain(writeTool);
+      const change = {
+        name: writeTool,
+        arguments: {
           source,
-          mode: "missing",
-          monitored: true,
-          page: 1,
-          triage: true,
-          selection: [target],
-          targetedSearch: {
-            stage: "confirm",
-            preparationRef: "11111111-1111-4111-8111-111111111111",
+          target,
+          expectedVersion: 1,
+          preference: {
+            priority: preference.priority,
+            exclusion: preference.exclusion,
+            untilMs: preference.untilMs,
+            reason: preference.reason,
           },
         },
-      },
-    };
-    await call(extended, "tools/call", executeArgs);
-    expect(executeTargetedSearch).not.toHaveBeenCalled();
-    await call(targeted, "tools/call", {
-      ...executeArgs,
-      arguments: { ...executeArgs.arguments, confirmedByUser: false },
-    });
-    expect(executeTargetedSearch).not.toHaveBeenCalled();
-    expect(await call(targeted, "tools/call", executeArgs)).toContain(
-      "not-submitted",
-    );
-    expect(executeTargetedSearch).toHaveBeenCalledOnce();
-    const batchTool = "execute_local_arr_targeted_search_batch";
-    for (const token of [basic, extended, writer])
-      expect(await call(token)).not.toContain(batchTool);
-    expect(await call(targeted)).toContain(batchTool);
-    const batchArgs = {
-      name: batchTool,
-      arguments: {
-        confirmedByUser: true,
-        query: {
-          ...executeArgs.arguments.query,
-          selection: [target, { ...target, movieId: 8, tmdbId: 83 }],
+      };
+      expect(await call(extended, "tools/call", change)).not.toContain(
+        preference.reason,
+      );
+      expect(writePersonalPreference).not.toHaveBeenCalled();
+      expect(await call(writer, "tools/call", change)).toContain(
+        preference.reason,
+      );
+      expect(writePersonalPreference).toHaveBeenCalledOnce();
+      const executeTool = "execute_local_arr_targeted_search";
+      for (const token of [basic, extended, writer])
+        expect(await call(token)).not.toContain(executeTool);
+      expect(await call(targeted)).toContain(executeTool);
+      const executeArgs = {
+        name: executeTool,
+        arguments: {
+          confirmedByUser: true,
+          query: {
+            source,
+            mode: "missing",
+            monitored: true,
+            page: 1,
+            triage: true,
+            selection: [target],
+            targetedSearch: {
+              stage: "confirm",
+              preparationRef: "11111111-1111-4111-8111-111111111111",
+            },
+          },
         },
-      },
-    };
-    await call(extended, "tools/call", batchArgs);
-    await call(targeted, "tools/call", {
-      ...batchArgs,
-      arguments: { ...batchArgs.arguments, confirmedByUser: false },
-    });
-    expect(executeTargetedBatch).not.toHaveBeenCalled();
-    expect(await call(targeted, "tools/call", batchArgs)).toContain(
-      "not-submitted",
-    );
-    expect(executeTargetedBatch).toHaveBeenCalledOnce();
-    const reconcileTool = "reconcile_local_arr_targeted_search";
-    for (const token of [basic, extended, writer])
-      expect(await call(token)).not.toContain(reconcileTool);
-    expect(await call(targeted)).toContain(reconcileTool);
-    const reconcileArgs = {
-      name: reconcileTool,
-      arguments: {
-        confirmedByUser: true,
-        query: { source, operationId: "11111111-1111-4111-8111-111111111111" },
-      },
-    };
-    await call(extended, "tools/call", reconcileArgs);
-    await call(targeted, "tools/call", {
-      ...reconcileArgs,
-      arguments: { ...reconcileArgs.arguments, confirmedByUser: false },
-    });
-    expect(reconcileCommandReceipt).not.toHaveBeenCalled();
-    expect(await call(targeted, "tools/call", reconcileArgs)).toContain(
-      "not-terminal",
-    );
-    expect(reconcileCommandReceipt).toHaveBeenCalledOnce();
-    writeEpoch = "b28aa3bb-85ac-4a2e-901e-aa1a7f6dbe80";
-    expect(await runtime.revalidate(targeted)).toBeNull();
-    writeEpoch = "a28aa3bb-85ac-4a2e-901e-aa1a7f6dbe80";
-    expect(await runtime.revalidate(targeted)).toBeNull();
+      };
+      await call(extended, "tools/call", executeArgs);
+      expect(executeTargetedSearch).not.toHaveBeenCalled();
+      await call(targeted, "tools/call", {
+        ...executeArgs,
+        arguments: { ...executeArgs.arguments, confirmedByUser: false },
+      });
+      expect(executeTargetedSearch).not.toHaveBeenCalled();
+      expect(await call(targeted, "tools/call", executeArgs)).toContain(
+        "not-submitted",
+      );
+      expect(executeTargetedSearch).toHaveBeenCalledOnce();
+      const batchTool = "execute_local_arr_targeted_search_batch";
+      for (const token of [basic, extended, writer])
+        expect(await call(token)).not.toContain(batchTool);
+      expect(await call(targeted)).toContain(batchTool);
+      const batchArgs = {
+        name: batchTool,
+        arguments: {
+          confirmedByUser: true,
+          query: {
+            ...executeArgs.arguments.query,
+            selection: [target, { ...target, movieId: 8, tmdbId: 83 }],
+          },
+        },
+      };
+      await call(extended, "tools/call", batchArgs);
+      await call(targeted, "tools/call", {
+        ...batchArgs,
+        arguments: { ...batchArgs.arguments, confirmedByUser: false },
+      });
+      expect(executeTargetedBatch).not.toHaveBeenCalled();
+      expect(await call(targeted, "tools/call", batchArgs)).toContain(
+        "not-submitted",
+      );
+      expect(executeTargetedBatch).toHaveBeenCalledOnce();
+      const reconcileTool = "reconcile_local_arr_targeted_search";
+      for (const token of [basic, extended, writer])
+        expect(await call(token)).not.toContain(reconcileTool);
+      expect(await call(targeted)).toContain(reconcileTool);
+      const reconcileArgs = {
+        name: reconcileTool,
+        arguments: {
+          confirmedByUser: true,
+          query: {
+            source,
+            operationId: "11111111-1111-4111-8111-111111111111",
+          },
+        },
+      };
+      await call(extended, "tools/call", reconcileArgs);
+      await call(targeted, "tools/call", {
+        ...reconcileArgs,
+        arguments: { ...reconcileArgs.arguments, confirmedByUser: false },
+      });
+      expect(reconcileCommandReceipt).not.toHaveBeenCalled();
+      expect(await call(targeted, "tools/call", reconcileArgs)).toContain(
+        "not-terminal",
+      );
+      expect(reconcileCommandReceipt).toHaveBeenCalledOnce();
+      writeEpoch = "b28aa3bb-85ac-4a2e-901e-aa1a7f6dbe80";
+      expect(await runtime.revalidate(targeted)).toBeNull();
+      writeEpoch = "a28aa3bb-85ac-4a2e-901e-aa1a7f6dbe80";
+      expect(await runtime.revalidate(targeted)).toBeNull();
+    }
+
     signedIn = false;
     expect(await runtime.revalidate(writer)).toBeNull();
     expect(await runtime.revalidate(basic)).toBeNull();
@@ -1338,7 +1366,17 @@ test("real local OIDC authorizes separate preference consent and never widens th
   } finally {
     await runtime.close();
   }
-});
+}
+
+test.each([
+  "growth-taste-lists",
+  "quality-goals-watch",
+  "catalogue-history",
+  "targeted-preferences",
+] as const)(
+  "real local OIDC authorizes separate preference consent and never widens the old grant: %s",
+  runSeparatePreferenceConsent,
+);
 
 test.each([
   "inspectMovieMonitoring",

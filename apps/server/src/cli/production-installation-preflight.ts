@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { createSecretKey, type KeyObject } from "node:crypto";
+import { createHmac, createSecretKey, type KeyObject } from "node:crypto";
 import { constants } from "node:fs";
 import { access, lstat, realpath } from "node:fs/promises";
 import { readProductionOrigin } from "../network/production-origin.js";
@@ -7,7 +7,10 @@ import { posix } from "node:path";
 import process from "node:process";
 import { reviewDeploymentConfiguration } from "../application/deployment-configuration-review.js";
 import { createTrustedProxyTransportPolicy } from "../http/web-auth-origin.js";
-import { loadPrivateRecoveryKeyFile } from "../infrastructure/external-encryption-key.js";
+import {
+  externalSecretEnvelopeFromKey,
+  loadPrivateInstallationKeyFile,
+} from "../infrastructure/external-encryption-key.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
 type DirectoryCheck = "private-readable-writable" | "invalid-or-inaccessible";
@@ -80,7 +83,7 @@ async function secret(
       // In particular: no symlinks, special files, hard links or group/world access.
       return {
         check: "file-validated",
-        key: await loadPrivateRecoveryKeyFile(file),
+        key: await loadPrivateInstallationKeyFile(file),
       };
     }
     if (!value || !/^[0-9a-f]{64}$/u.test(value))
@@ -123,7 +126,7 @@ function edgePolicy(env: Env) {
 /** Operator-side production-preparation check. No DB open, network request,
  * mutation, listener, secret output or production-readiness assertion. The
  * supplied paths refer to the filesystem of the effective service user. */
-export async function productionInstallationPreflight(env: Env) {
+async function inspectProductionInstallation(env: Env) {
   const review = reviewDeploymentConfiguration(env);
   const identity =
     process.platform === "linux" && (process.geteuid?.() ?? 0) > 0
@@ -187,7 +190,7 @@ export async function productionInstallationPreflight(env: Env) {
     checks.hostBind === "loopback" &&
     checks.publishedPort === "valid" &&
     separation === "distinct-material";
-  return {
+  const report = {
     status: valid ? "configuration-and-local-access-checked" : "blocked",
     checks,
     readiness: "not-assessed",
@@ -200,4 +203,54 @@ export async function productionInstallationPreflight(env: Env) {
       runtime: false,
     },
   } as const;
+  if (
+    !valid ||
+    !("key" in encryption) ||
+    !encryption.key ||
+    !("key" in session) ||
+    !session.key ||
+    !distinct
+  )
+    return { report, admission: null };
+  const origin = readProductionOrigin(env.ARRPILOT_PUBLIC_URL);
+  if (!origin) return { report, admission: null };
+  // Retain the actual admitted material in a closure, not in serializable
+  // settings. Browser cookies use a dedicated derived key, never the vault key.
+  const encryptionMaterial = encryption.key,
+    sessionMaterial = session.key;
+  function derive(label: string) {
+    const bytes = createHmac("sha256", sessionMaterial)
+      .update(label, "utf8")
+      .digest();
+    try {
+      return createSecretKey(bytes);
+    } finally {
+      bytes.fill(0);
+    }
+  }
+  const cookieKey = derive("arrpilot/browser-cookie/v1\0");
+  const csrfKey = derive("arrpilot/browser-consent-csrf/v1\0");
+  const admission = Object.freeze({
+    origin: origin.origin,
+    proxyAddresses: Object.freeze(
+      env.ARRPILOT_TRUST_PROXY!.split(",").map((entry) => entry.trim()),
+    ),
+    databaseFile: posix.join(data, "arrpilot.sqlite"),
+    createVault: () =>
+      externalSecretEnvelopeFromKey("installation-v1", encryptionMaterial),
+    browserCookieKey: () => cookieKey,
+    consentCsrfKey: () => csrfKey,
+  });
+  return { report, admission };
+}
+
+/** Public redacted CLI output, never key capabilities. */
+export async function productionInstallationPreflight(env: Env) {
+  return (await inspectProductionInstallation(env)).report;
+}
+
+/** Internal preparation for the admitted service. No keys are re-read after
+ * validation; no database or network is opened here. */
+export async function admitProductionInstallation(env: Env) {
+  return (await inspectProductionInstallation(env)).admission;
 }

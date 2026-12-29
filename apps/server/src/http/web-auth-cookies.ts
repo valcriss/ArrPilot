@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer";
+import { createHmac, timingSafeEqual, type KeyObject } from "node:crypto";
 import { readWebSessionDigest } from "@arrpilot/security";
 import { isWebLoginChallengeToken } from "../application/web-login-challenge-token.js";
 
@@ -19,11 +21,56 @@ function validToken(kind: Kind, token: unknown): token is string {
  * provide the remaining lifetime, and check/consume credentials server-side.
  * Clearing a browser cookie does not revoke a server-side session.
  */
-export function createWebAuthCookies(mode: Mode = "production") {
+export function createWebAuthCookies(
+  mode: Mode = "production",
+  bindingKey?: KeyObject,
+) {
   if (mode !== "production" && mode !== "loopback-development") {
     throw new Error("Invalid web authentication cookie mode");
   }
   const secure = mode === "production";
+  if (
+    bindingKey &&
+    (!secure ||
+      bindingKey.type !== "secret" ||
+      bindingKey.symmetricKeySize !== 32)
+  )
+    throw new Error("Invalid web authentication cookie binding");
+  function authenticate(kind: Kind, token: string) {
+    return createHmac("sha256", bindingKey!)
+      .update("arrpilot-web-cookie/v1\0")
+      .update(kind)
+      .update("\0")
+      .update(token)
+      .digest();
+  }
+  function encode(kind: Kind, token: string) {
+    if (!bindingKey) return token;
+    const tag = authenticate(kind, token);
+    try {
+      return token + "." + tag.toString("base64url");
+    } finally {
+      tag.fill(0);
+    }
+  }
+  function decode(kind: Kind, value: string): string | null {
+    if (!bindingKey) return validToken(kind, value) ? value : null;
+    const match = /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43})$/u.exec(value);
+    if (!match || !validToken(kind, match[1])) return null;
+    const tag = Buffer.from(match[2]!, "base64url");
+    const expected = authenticate(kind, match[1]!);
+    try {
+      return tag.length === 32 &&
+        tag.toString("base64url") === match[2] &&
+        timingSafeEqual(tag, expected)
+        ? match[1]!
+        : null;
+    } finally {
+      tag.fill(0);
+      expected.fill(0);
+    }
+  }
+
   const prefix = secure ? "__Host-arrpilot-" : "arrpilot-dev-";
   const names = {
     challenge: prefix + "challenge",
@@ -40,7 +87,14 @@ export function createWebAuthCookies(mode: Mode = "production") {
     ) {
       throw new Error("Invalid web authentication cookie");
     }
-    return names[kind] + "=" + token + flags + "; Max-Age=" + remainingSeconds;
+    return (
+      names[kind] +
+      "=" +
+      encode(kind, token) +
+      flags +
+      "; Max-Age=" +
+      remainingSeconds
+    );
   }
 
   function expire(kind: Kind): string {
@@ -67,8 +121,8 @@ export function createWebAuthCookies(mode: Mode = "production") {
       const eq = field.indexOf("=");
       if ((eq < 0 ? field : field.slice(0, eq)).trimEnd() !== name) continue;
       if (found !== null || !field.startsWith(name + "=")) return null;
-      const token = field.slice(eq + 1);
-      if (!validToken(kind, token)) return null;
+      const token = decode(kind, field.slice(eq + 1));
+      if (token === null) return null;
       found = token;
     }
     return found;

@@ -512,6 +512,19 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         actorId: unknown,
         candidate: unknown,
       ) => Promise<"changed" | "stale" | "forbidden" | "invalid" | null>;
+      /** Internal startup admission: redacted aggregate flags, no account data. */
+      readonly readInstallationAdmission: () => Promise<
+        Readonly<{
+          database: "verified" | "wal-required" | "unavailable";
+          administrator:
+            | "unchecked"
+            | "missing"
+            | "inactive"
+            | "password-required"
+            | "configured";
+          secondFactor: "unchecked" | "missing" | "pending" | "confirmed";
+        }>
+      >;
       /** Redacted diagnostic and current role check under the same lease. */
       readonly readAdministratorInstallation: (actorId: unknown) => Promise<
         | Readonly<{ state: "forbidden" | "unavailable" }>
@@ -1921,6 +1934,11 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       readonly readWebSession: (
         digest: unknown,
       ) => Promise<WebSessionSnapshot | null>;
+      /** Revoke only the authenticated subject's exact session under lease. */
+      readonly revokeOwnWebSession: (
+        userId: unknown,
+        digest: unknown,
+      ) => Promise<boolean>;
       readonly checkWebPasswordFactor: (
         normalizedEmail: string | null,
         password: unknown,

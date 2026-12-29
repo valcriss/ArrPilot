@@ -1,3 +1,4 @@
+import type { KeyObject } from "node:crypto";
 import { createWebAuthCookies } from "./web-auth-cookies.js";
 import {
   createTrustedProxyTransportPolicy,
@@ -18,6 +19,7 @@ type BrowserAdmissionOptions =
       kind: "trusted-https-edge";
       origin: string;
       proxyAddresses: readonly string[];
+      cookieBindingKey?: KeyObject;
     }>;
 
 function browserHeaders(request: BrowserRequest) {
@@ -141,7 +143,7 @@ export function createWebBrowserAdmission(options: BrowserAdmissionOptions) {
   }
   return Object.freeze({
     origin,
-    cookies: createWebAuthCookies("production"),
+    cookies: createWebAuthCookies("production", options.cookieBindingKey),
     admitsRequest,
     mutationClient: (request: BrowserRequest) =>
       admitsRequest(request) ? mutationClient(request) : null,
