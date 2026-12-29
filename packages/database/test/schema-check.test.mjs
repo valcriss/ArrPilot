@@ -141,6 +141,21 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
       "DATABASE_SCHEMA_LAYOUT",
     ],
     [
+      "missing calendar subscription table",
+      "DROP TABLE arr_calendar_subscriptions",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing calendar subscription clock",
+      "DROP TABLE arr_calendar_subscription_clock",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing calendar subscription revocation trigger",
+      "DROP TRIGGER arr_calendar_subscriptions_connection_changed",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
       "missing goal group table",
       "DROP TABLE library_quality_goal_groups",
       "DATABASE_SCHEMA_LAYOUT",

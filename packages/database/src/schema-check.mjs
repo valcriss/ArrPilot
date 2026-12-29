@@ -1677,6 +1677,78 @@ export function assertDatabaseSchema(databasePath) {
       "DATABASE_SCHEMA_LAYOUT",
     );
     requireSchema(
+      table.get("arr_calendar_subscription_clock") &&
+        table.get("arr_calendar_subscriptions"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT singleton,high_water_ms FROM arr_calendar_subscription_clock LIMIT 0",
+    );
+    db.prepare(
+      "SELECT id,owner_id,sonarr_source_id,radarr_source_id,sonarr_revision,radarr_revision,digest,horizon_days,include_unmonitored,file_state,event_kind,monitoring,expires_at_ms FROM arr_calendar_subscriptions LIMIT 0",
+    );
+    const subscriptionGrants = db
+      .prepare(
+        `SELECT id,seq,"from","to","table",on_delete,on_update FROM pragma_foreign_key_list('arr_calendar_subscriptions') ORDER BY id,seq`,
+      )
+      .all();
+    const subscriptionGrantKeys = new Map();
+    for (const fk of subscriptionGrants) {
+      requireSchema(
+        fk.table === "arr_instance_grants" &&
+          fk.on_delete === "CASCADE" &&
+          fk.on_update === "RESTRICT",
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+      const entries = subscriptionGrantKeys.get(fk.id) ?? [];
+      entries.push(fk.from + ":" + fk.to);
+      subscriptionGrantKeys.set(fk.id, entries);
+    }
+    const subscriptionUnique = db
+      .prepare(
+        `SELECT name FROM pragma_index_list('arr_calendar_subscriptions') WHERE "unique"=1`,
+      )
+      .all()
+      .some(
+        (idx) =>
+          JSON.stringify(
+            db
+              .prepare("SELECT name FROM pragma_index_info(?) ORDER BY seqno")
+              .all(idx.name)
+              .map((row) => row.name),
+          ) === JSON.stringify(["digest"]),
+      );
+    requireSchema(
+      JSON.stringify(
+        [...subscriptionGrantKeys.values()].map((v) => v.join(",")).sort(),
+      ) ===
+        JSON.stringify([
+          "owner_id:user_id,radarr_source_id:instance_id",
+          "owner_id:user_id,sonarr_source_id:instance_id",
+        ]) &&
+        subscriptionUnique &&
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM arr_calendar_subscription_clock WHERE singleton=1 AND typeof(high_water_ms)='integer' AND high_water_ms BETWEEN 0 AND 253370764800000",
+          )
+          .get()?.n === 1 &&
+        [
+          "owner_changed",
+          "connection_deleted",
+          "connection_changed",
+          "instance_changed",
+          "draft_created",
+        ].every(
+          (name) =>
+            !!db
+              .prepare(
+                "SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name=? AND sql LIKE '%DELETE FROM arr_calendar_subscriptions%'",
+              )
+              .get("arr_calendar_subscriptions_" + name),
+        ),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
       table.get("library_quality_goal_groups"),
       "DATABASE_SCHEMA_LAYOUT",
     );

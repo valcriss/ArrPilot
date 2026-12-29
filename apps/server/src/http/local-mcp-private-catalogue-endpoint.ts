@@ -8,6 +8,14 @@ import {
   matchesPrivateSeasonCalendar,
 } from "../application/private-season-calendar.js";
 import {
+  calendarSubscriptionListOutput,
+  calendarSubscriptionCreateInput,
+  calendarSubscriptionCreateOutput,
+  calendarSubscriptionRevokeInput,
+  calendarSubscriptionRevokeOutput,
+  type createLocalMcpCalendarSubscriptions,
+} from "../application/local-mcp-calendar-subscriptions.js";
+import {
   privateUpcomingMoviesInput,
   privateMovieDatesInput,
   upcomingMoviesQuery,
@@ -619,6 +627,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readMonitoringSummary?: ReadMonitoringSummary;
   readSonarrCalendar?: ReadSonarrCalendar;
   readMixedAgenda?: ReadMixedAgenda;
+  calendarSubscriptions?: ReturnType<
+    typeof createLocalMcpCalendarSubscriptions
+  >;
   readMixedCatalogue?: ReadMixedCatalogue;
   readWorkCatalogue?: ReadWorkCatalogue;
   readDestination?: ReadDestination;
@@ -2428,6 +2439,116 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             }
           },
         );
+      const subscriptions = options.calendarSubscriptions;
+      if (subscriptions && authInfo?.scopes.includes("preferences:read")) {
+        server.registerTool(
+          "list_calendar_subscriptions",
+          {
+            description:
+              "List your private calendar subscription metadata for only the two currently authorized sources. Never returns an URL, token or digest.",
+            inputSchema: z.strictObject({}),
+            outputSchema: calendarSubscriptionListOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (_input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(15000),
+              ctx.mcpReq.signal,
+            ]);
+            try {
+              const out = calendarSubscriptionListOutput.safeParse(
+                await subscriptions.list(authInfo, signal),
+              );
+              return out.success && !signal.aborted
+                ? {
+                    content: [{ type: "text", text: JSON.stringify(out.data) }],
+                    structuredContent: out.data,
+                  }
+                : calendarReadError();
+            } catch {
+              return calendarReadError();
+            }
+          },
+        );
+        if (authInfo.scopes.includes("preferences:write")) {
+          server.registerTool(
+            "create_calendar_subscription",
+            {
+              description:
+                "Create a private read-only calendar subscription for an explicitly selected pair (30/90/180/365 days) after explicit user confirmation. No Arr writes. No secret or URL is returned via MCP; rotate in the authenticated Web calendar panel to obtain it.",
+              inputSchema: calendarSubscriptionCreateInput,
+              outputSchema: calendarSubscriptionCreateOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(15000),
+                ctx.mcpReq.signal,
+              ]);
+              try {
+                const out = calendarSubscriptionCreateOutput.safeParse(
+                  await subscriptions.create(authInfo, input, signal),
+                );
+                return out.success && !signal.aborted
+                  ? {
+                      content: [
+                        { type: "text", text: JSON.stringify(out.data) },
+                      ],
+                      structuredContent: out.data,
+                    }
+                  : calendarReadError();
+              } catch {
+                return calendarReadError();
+              }
+            },
+          );
+          server.registerTool(
+            "revoke_calendar_subscription",
+            {
+              description:
+                "Revoke one owned private subscription after explicit user confirmation. Its previous URL becomes invalid. No Arr writes or calendar client deletion.",
+              inputSchema: calendarSubscriptionRevokeInput,
+              outputSchema: calendarSubscriptionRevokeOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: true,
+                idempotentHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(10000),
+                ctx.mcpReq.signal,
+              ]);
+              try {
+                const out = calendarSubscriptionRevokeOutput.safeParse(
+                  await subscriptions.revoke(authInfo, input, signal),
+                );
+                return out.success && !signal.aborted
+                  ? {
+                      content: [
+                        { type: "text", text: JSON.stringify(out.data) },
+                      ],
+                      structuredContent: out.data,
+                    }
+                  : calendarReadError();
+              } catch {
+                return calendarReadError();
+              }
+            },
+          );
+        }
+      }
       const readMixedAgenda = options.readMixedAgenda;
       if (readMixedAgenda) {
         const configs = [

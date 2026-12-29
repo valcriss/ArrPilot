@@ -6589,11 +6589,84 @@ function makePrivateMixedAgenda(items, active=false) {
   const exportStatus = make("p");
   exportStatus.setAttribute("aria-live", "polite");
   section.append(make("summary", copy.title), make("p", copy.help), form, status, ...(active?[stats]:[]), results, pages, save, exportStatus);
+  let subscriptionAbort = null;
+  let subscriptionClear = () => {};
+  if(active){
+    const tr=(fr,en)=>locale==="fr"?fr:en;
+    const subPanel=make("details"),subList=make("ul"),subStatus=make("p");
+    subStatus.setAttribute("role","status");
+    const horizon=make("select"),lifetime=make("input");
+    for(const n of [30,90,180,365])horizon.add(new Option(String(n),String(n)));
+    horizon.value="90";
+    lifetime.type="number";lifetime.min="1";lifetime.max="365";lifetime.value="90";
+    const labeled=(text,node)=>{const label=make("label",text+" ");label.append(node);return label;};
+    const secret=make("input");secret.type="text";secret.readOnly=true;secret.autocomplete="off";secret.spellcheck=false;secret.hidden=true;
+    secret.setAttribute("aria-label",tr("URL privée à copier","Private URL to copy"));
+    secret.addEventListener("focus",()=>secret.select());
+    const btn=(name,fn)=>{const b=make("button",name);b.type="button";b.addEventListener("click",fn);return b;};
+    const clearSecret=()=>{secret.value="";secret.hidden=true;};
+    const sourceName=id=>items.find(x=>x.id===id)?.name??tr("Source sélectionnée","Selected source");
+    const validSub=s=>s&&typeof s.id==="string"&&/^[a-f0-9]{32}$/.test(s.id)&&[30,90,180,365].includes(s.horizon)&&Number.isSafeInteger(s.expiresAtMs)&&typeof s.sonarr==="string"&&typeof s.radarr==="string"&&typeof s.includeUnmonitored==="boolean";
+    async function requestSub(input){
+      if(!csrf||!section.open||!subPanel.open||!section.isConnected||subscriptionAbort)return null;
+      clearSecret();const stop=new AbortController();subscriptionAbort=stop;
+      subStatus.textContent=copy.reading;
+      const valid=()=>subscriptionAbort===stop&&section.open&&subPanel.open&&section.isConnected;
+      try{
+        const r=await fetch("/api/v1/local/active-arr-connections",{method:"POST",cache:"no-store",signal:stop.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify(input)});
+        if(!valid())return null;
+        if(!r.ok)throw Error("unavailable");
+        const data=await r.json();if(!valid())return null;return data;
+      }catch{if(valid())subStatus.textContent=tr("Opération non confirmée. Relis la liste avant de réessayer.","Operation unconfirmed. Read the list before trying again.");return null;}
+      finally{if(subscriptionAbort===stop)subscriptionAbort=null;}
+    }
+    const showIssued=data=>{
+      if(!data||data.state!=="calendar-subscription-issued"||!validSub(data.subscription)||typeof data.feedPath!=="string")return false;
+      const prefix="/api/v1/local/calendar-feed/";
+      if(!data.feedPath.startsWith(prefix)||!data.feedPath.endsWith(".ics")||! /^[A-Za-z0-9_-]{43}$/.test(data.feedPath.slice(prefix.length,-4)))return false;
+      secret.value=location.origin+data.feedPath;secret.hidden=false;
+      subStatus.textContent=tr("URL affichée une seule fois : copie-la dans ton client calendrier. Toute personne qui la possède peut lire ce flux jusqu’à révocation ou expiration.","URL shown once: copy it into your calendar client. Anyone holding it can read this feed until revocation or expiry.");
+      return true;
+    };
+    async function loadSubs(){
+      const data=await requestSub({action:"calendar-subscriptions-list"});
+      if(!data)return;
+      if(data.state!=="calendar-subscriptions"||!Array.isArray(data.result)||data.result.length>5||!data.result.every(validSub)){subStatus.textContent=copy.denied;return;}
+      subList.replaceChildren();
+      for(const s of data.result){
+        const selectedFilters=s.filters??{}, filterLabels=[copy.files[selectedFilters.fileState],copy.events[selectedFilters.eventKind],selectedFilters.monitoring==="monitored"?tr("Surveillés","Monitored"):selectedFilters.monitoring==="unmonitored"?tr("Non surveillés","Unmonitored"):selectedFilters.monitoring==="unknown"?tr("Suivi inconnu","Unknown monitoring"):null].filter(Boolean);
+        const li=make("li",sourceName(s.sonarr)+" + "+sourceName(s.radarr)+" · "+s.horizon+" "+tr("jours","days")+" · "+new Date(s.expiresAtMs).toLocaleDateString(locale)+(filterLabels.length?" · "+filterLabels.join(" · "):""));
+        li.append(" ",btn(tr("Régénérer l’URL","Rotate URL"),async()=>{
+          if(!window.confirm(tr("Invalider l’ancienne URL et créer une nouvelle URL privée ?","Invalidate the previous URL and create a new private URL?")))return;
+          const result=await requestSub({action:"calendar-subscription-rotate",id:s.id,confirmedByUser:true});
+          if(!showIssued(result))subStatus.textContent=copy.denied;
+        })," ",btn(tr("Révoquer","Revoke"),async()=>{
+          if(!window.confirm(tr("Révoquer ce flux et rendre son URL inutilisable ?","Revoke this feed and invalidate its URL?")))return;
+          const result=await requestSub({action:"calendar-subscription-revoke",id:s.id,confirmedByUser:true});
+          if(result?.state==="calendar-subscription-revoked")await loadSubs();else subStatus.textContent=copy.denied;
+        }));
+        subList.append(li);
+      }
+      subStatus.textContent=data.result.length?String(data.result.length)+" "+tr("abonnement(s)","subscription(s)"):tr("Aucun abonnement visible.","No visible subscriptions.");
+    }
+    const create=btn(tr("Créer un abonnement privé","Create private subscription"),async()=>{
+      const life=Number(lifetime.value);
+      if(!sonarr.value||!radarr.value||!Number.isInteger(life)||life<1||life>365){subStatus.textContent=copy.invalid;return;}
+      if(!window.confirm(tr("Créer une URL privée lecture seule, accessible à quiconque la possède jusqu’à révocation ou expiration ?","Create a private read-only URL accessible to anyone holding it until revocation or expiry?")))return;
+      const data=await requestSub({action:"calendar-subscription-issue",query:{sonarr:sonarr.value,radarr:radarr.value,horizon:Number(horizon.value),lifetimeDays:life,includeUnmonitored:include.checked,filters:{...(files.value?{fileState:files.value}:{}),...(eventTypes.value?{eventKind:eventTypes.value}:{}),...(monitoring.value?{monitoring:monitoring.value}:{})}},confirmedByUser:true});
+      if(!showIssued(data))subStatus.textContent=copy.denied;
+    });
+    subPanel.append(make("summary",tr("Abonnements calendrier privés","Private calendar subscriptions")),make("p",tr("Abonnement aux deux sources et filtres de l’agenda sélectionnés. Pas d’accès Arr en écriture. Les applications calendrier peuvent conserver des copies et choisir leur fréquence d’actualisation.","Subscription to the two selected sources and agenda filters. No Arr write access. Calendar apps may retain copies and set their own refresh schedule.")),labeled(tr("Horizon (jours)","Horizon (days)"),horizon)," ",labeled(tr("Validité (jours)","Lifetime (days)"),lifetime)," ",create," ",btn(tr("Lister mes abonnements","List my subscriptions"),()=>void loadSubs()),subStatus,secret,subList);
+    subscriptionClear=()=>{subscriptionAbort?.abort();subscriptionAbort=null;clearSecret();subList.replaceChildren();subStatus.textContent="";};
+    subPanel.addEventListener("toggle",()=>{if(!subPanel.open)subscriptionClear();});
+    section.append(subPanel);
+  }
   let current = null;
   let exportAbort = null;
   let selectedQuery = null;
   let expiration;
   function clear() {
+    subscriptionClear();
     current?.abort();
     current = null;
     exportAbort?.abort();

@@ -601,6 +601,20 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => ({ state: "unavailable" })),
+      runCalendarSubscription: (actor, action, input, authorization) =>
+        scope
+          .run(async () => {
+            const { runCalendarSubscriptionUnderLease } =
+              await import("./arr-calendar-subscriptions.js");
+            return runCalendarSubscriptionUnderLease(
+              lease.database,
+              actor,
+              action,
+              input,
+              authorization,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
       runPersonalMediaPreference: (
         actor,
         action,

@@ -25,6 +25,7 @@ import {
   createLocalMcpLibraryWatch,
   createLocalMcpLibraryQualityGoals,
 } from "../dist/application/local-mcp-private-arr.js";
+import { createLocalMcpCalendarSubscriptions } from "../dist/application/local-mcp-calendar-subscriptions.js";
 import { createLocalMcpPrivateCatalogueEndpoint } from "../dist/http/local-mcp-private-catalogue-endpoint.js";
 import { startLocalMcpPrivateCatalogueListener } from "../dist/http/local-mcp-private-catalogue-listener.js";
 import {
@@ -357,6 +358,11 @@ test("local Web activation and current grant bind real TLS reads and separate MC
         readMixedAgenda: catalogue.readPage.readMixedAgenda,
         readSonarrCalendar: catalogue.readPage.readSonarrCalendar,
         readSeasonCalendar: catalogue.readPage.readSeasonCalendar,
+        calendarSubscriptions: createLocalMcpCalendarSubscriptions(
+          mcpOptions,
+          oauth,
+          catalogue.consent,
+        ),
         libraryOverview: createLocalMcpLibraryOverview(mcpOptions, oauth),
         libraryLists: createLocalMcpLibraryLists(
           mcpOptions,
@@ -599,6 +605,107 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   assert.equal(
     fixtures.get(sonarrId).fixture.countReads().received,
     beforeDeniedSeason,
+  );
+
+  const subSelection = {
+    sonarr: sonarrId,
+    radarr: radarrId,
+    horizon: 30,
+    lifetimeDays: 10,
+    includeUnmonitored: true,
+    filters: {
+      eventKind: "episode",
+      fileState: "none",
+      monitoring: "monitored",
+    },
+  };
+  const webSubscription = await run({
+    action: "calendar-subscription-issue",
+    query: subSelection,
+    confirmedByUser: true,
+  });
+  assert.equal(
+    webSubscription.state,
+    "calendar-subscription-issued",
+    JSON.stringify(webSubscription),
+  );
+  assert.match(
+    webSubscription.feedPath,
+    /^\/api\/v1\/local\/calendar-feed\/[A-Za-z0-9_-]{43}\.ics$/,
+  );
+  const feed = await globalThis.fetch(origin + webSubscription.feedPath);
+  assert.equal(feed.status, 200);
+  assert.equal(feed.headers.get("cache-control"), "no-store");
+  const issuedCalendar = await feed.text();
+  assert.match(issuedCalendar, /Upcoming synthetic episode/);
+  assert.doesNotMatch(issuedCalendar, /Film fictif/);
+  assert.deepEqual(webSubscription.subscription.filters, subSelection.filters);
+  const hiddenSubs = await secondRun({ action: "calendar-subscriptions-list" });
+  assert.deepEqual(hiddenSubs.result, []);
+  const mcpList = await ownerSdk.callTool({
+    name: "list_calendar_subscriptions",
+    arguments: {},
+  });
+  assert.equal(mcpList.structuredContent.subscriptions.length, 1);
+  assert.deepEqual(
+    mcpList.structuredContent.subscriptions[0].filters,
+    subSelection.filters,
+  );
+  assert.doesNotMatch(JSON.stringify(mcpList), /calendar-feed|secret|digest/);
+  assert.equal(
+    (
+      await recipientSdk.callTool({
+        name: "create_calendar_subscription",
+        arguments: { selection: subSelection, confirmedByUser: true },
+      })
+    ).isError,
+    true,
+  );
+  const mcpCreated = await ownerSdk.callTool({
+    name: "create_calendar_subscription",
+    arguments: { selection: subSelection, confirmedByUser: true },
+  });
+  assert.equal(
+    mcpCreated.structuredContent.requiresWebRotation,
+    true,
+    JSON.stringify(mcpCreated),
+  );
+  assert.doesNotMatch(
+    JSON.stringify(mcpCreated),
+    /calendar-feed|secret|digest/,
+  );
+  const rotated = await run({
+    action: "calendar-subscription-rotate",
+    id: mcpCreated.structuredContent.subscription.id,
+    confirmedByUser: true,
+  });
+  assert.equal(rotated.state, "calendar-subscription-issued");
+  assert.equal(
+    (
+      await ownerSdk.callTool({
+        name: "revoke_calendar_subscription",
+        arguments: {
+          id: mcpCreated.structuredContent.subscription.id,
+          confirmedByUser: true,
+        },
+      })
+    ).structuredContent.revoked,
+    true,
+  );
+  assert.equal((await globalThis.fetch(origin + rotated.feedPath)).status, 404);
+  assert.equal(
+    (
+      await run({
+        action: "calendar-subscription-revoke",
+        id: webSubscription.subscription.id,
+        confirmedByUser: true,
+      })
+    ).state,
+    "calendar-subscription-revoked",
+  );
+  assert.equal(
+    (await globalThis.fetch(origin + webSubscription.feedPath)).status,
+    404,
   );
 
   const sdkReadList = (client, source, listId) =>

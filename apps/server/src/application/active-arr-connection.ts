@@ -1,4 +1,9 @@
 import {
+  createActiveCalendarSubscriptions,
+  activeCalendarSubscriptionSelection,
+} from "./active-calendar-subscriptions.js";
+import { idPattern } from "./private-agenda-subscription-store.js";
+import {
   privateMixedAgendaRequest,
   privateMixedAgendaOutput,
   matchesPrivateMixedAgendaOutput,
@@ -422,6 +427,22 @@ export const targetedSearchExecuteInput = z
   })
   .refine((v) => v.draftId === v.query.source);
 export const activeArrInput = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("calendar-subscriptions-list") }),
+  z.strictObject({
+    action: z.literal("calendar-subscription-issue"),
+    query: activeCalendarSubscriptionSelection,
+    confirmedByUser: z.literal(true),
+  }),
+  z.strictObject({
+    action: z.literal("calendar-subscription-rotate"),
+    id: z.string().regex(idPattern),
+    confirmedByUser: z.literal(true),
+  }),
+  z.strictObject({
+    action: z.literal("calendar-subscription-revoke"),
+    id: z.string().regex(idPattern),
+    confirmedByUser: z.literal(true),
+  }),
   z.strictObject({
     action: z.literal("calendar-overview"),
     query: privateMixedAgendaRequest,
@@ -1176,6 +1197,10 @@ export function createActiveArrConnections(
       releaseGrabStaging: options.releaseGrabQualified !== undefined,
     },
   );
+  const calendarSubscriptions = createActiveCalendarSubscriptions(
+    store,
+    activeReader,
+  );
   const releaseGrabAccess = options.releaseGrabQualified
     ? createActiveReleaseGrabAccess({
         store,
@@ -1489,7 +1514,7 @@ export function createActiveArrConnections(
     }
   }
 
-  return async (
+  const run = async (
     actor: string,
     sessionToken: string,
     scope: string,
@@ -1849,6 +1874,48 @@ export function createActiveArrConnections(
       return value
         ? { state: "library-growth" as const, result: value }
         : { state: "denied" as const };
+    }
+    if (
+      input.action === "calendar-subscriptions-list" ||
+      input.action === "calendar-subscription-issue" ||
+      input.action === "calendar-subscription-rotate" ||
+      input.action === "calendar-subscription-revoke"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "denied" as const };
+      try {
+        if (input.action === "calendar-subscriptions-list") {
+          const result = await calendarSubscriptions.list(actor, {
+            sessionDigest: digest,
+          });
+          return result && (await permission.stillSignedIn())
+            ? { state: "calendar-subscriptions" as const, result }
+            : { state: "denied" as const };
+        }
+        if (input.action === "calendar-subscription-revoke")
+          return (await calendarSubscriptions.revoke(actor, input.id, {
+            sessionDigest: digest,
+          })) && (await permission.stillSignedIn())
+            ? { state: "calendar-subscription-revoked" as const }
+            : { state: "denied" as const };
+        const result =
+          input.action === "calendar-subscription-issue"
+            ? await calendarSubscriptions.issueWeb(actor, input.query, digest)
+            : await calendarSubscriptions.rotateWeb(actor, input.id, digest);
+        if (
+          !result ||
+          permission.signal.aborted ||
+          !(await permission.stillSignedIn())
+        )
+          return { state: "denied" as const };
+        return {
+          state: "calendar-subscription-issued" as const,
+          subscription: result.subscription,
+          feedPath: "/api/v1/local/calendar-feed/" + result.secret + ".ics",
+        };
+      } finally {
+        digest.fill(0);
+      }
     }
     if (
       input.action === "calendar-overview" ||
@@ -3331,4 +3398,8 @@ export function createActiveArrConnections(
       digest.fill(0);
     }
   };
+  const exposed: typeof run & {
+    renderCalendarFeed?: typeof calendarSubscriptions.render;
+  } = Object.assign(run, { renderCalendarFeed: calendarSubscriptions.render });
+  return exposed;
 }

@@ -813,6 +813,7 @@ export function createPrivateArrDraftInspection(
       includeUnmonitored?: boolean;
       fileState?: z.infer<typeof privateMixedAgendaInput>["fileState"];
       eventKind?: z.infer<typeof privateMixedAgendaInput>["eventKind"];
+      monitoring?: z.infer<typeof privateMixedAgendaInput>["monitoring"];
     }> = {},
   ) {
     if (contract !== "private-web" || sources.sonarr.id === sources.radarr.id)
@@ -825,6 +826,7 @@ export function createPrivateArrDraftInspection(
       },
       fileState: filters.fileState,
       eventKind: filters.eventKind,
+      monitoring: filters.monitoring,
     });
     if (!initial.success) return null;
     const signal = AbortSignal.any([

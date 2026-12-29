@@ -246,6 +246,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   libraryLists?: NonNullable<Endpoint["libraryLists"]>;
   libraryWatch?: NonNullable<Endpoint["libraryWatch"]>;
   libraryQualityGoals?: NonNullable<Endpoint["libraryQualityGoals"]>;
+  calendarSubscriptions?: NonNullable<Endpoint["calendarSubscriptions"]>;
   libraryOverview?: NonNullable<Endpoint["libraryOverview"]>;
   mediaVersions?: NonNullable<Endpoint["mediaVersions"]>;
   librarySearch?: NonNullable<Endpoint["librarySearch"]>;
@@ -364,6 +365,7 @@ export async function startLocalPrivateOAuthRuntime(
       options.libraryLists ||
       options.libraryWatch ||
       options.libraryQualityGoals ||
+      options.calendarSubscriptions ||
       options.libraryOverview ||
       options.mediaVersions ||
       options.librarySearch ||
@@ -379,7 +381,8 @@ export async function startLocalPrivateOAuthRuntime(
     (options.libraryTaste ||
       options.libraryLists ||
       options.libraryWatch ||
-      options.libraryQualityGoals) &&
+      options.libraryQualityGoals ||
+      options.calendarSubscriptions) &&
     !options.readPersonalPreference
   )
     throw new Error(
@@ -957,6 +960,9 @@ export async function startLocalPrivateOAuthRuntime(
               : {}),
             ...(options.libraryQualityGoals
               ? { libraryQualityGoals: options.libraryQualityGoals }
+              : {}),
+            ...(options.calendarSubscriptions
+              ? { calendarSubscriptions: options.calendarSubscriptions }
               : {}),
             ...(options.libraryLists
               ? { libraryLists: options.libraryLists }
