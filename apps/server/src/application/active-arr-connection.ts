@@ -1,3 +1,5 @@
+import { createActivePersonalCalendar } from "./active-personal-calendar.js";
+import { privatePersonalCalendarInput } from "./private-personal-calendar.js";
 import {
   createActiveCalendarSubscriptions,
   activeCalendarSubscriptionSelection,
@@ -446,6 +448,10 @@ export const activeArrInput = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("calendar-overview"),
     query: privateMixedAgendaRequest,
+  }),
+  z.strictObject({
+    action: z.literal("personal-calendar"),
+    query: privatePersonalCalendarInput,
   }),
   z.strictObject({
     action: z.literal("calendar-export"),
@@ -1185,6 +1191,10 @@ export function createActiveArrConnections(
     ...options,
     store: activeArrBindingStore(options),
   });
+  const personalCalendar = createActivePersonalCalendar({
+    ...options,
+    store: activeArrBindingStore(options),
+  });
   const preference = createPrivatePersonalMediaPreference({
     ...options,
     store: activeArrBindingStore(options),
@@ -1873,6 +1883,12 @@ export function createActiveArrConnections(
       );
       return value
         ? { state: "library-growth" as const, result: value }
+        : { state: "denied" as const };
+    }
+    if (input.action === "personal-calendar") {
+      const result = await personalCalendar(actor, input.query, permission);
+      return result
+        ? { state: "personal-calendar" as const, result }
         : { state: "denied" as const };
     }
     if (

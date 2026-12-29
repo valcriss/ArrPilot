@@ -53,7 +53,12 @@ const nativeCalendarRow = z.object({
   airDateUtc: z.iso.datetime({ offset: true }),
   monitored: knownFlag,
   hasFile: knownFlag,
-  series: z.object({ id: nativeId, title, monitored: knownFlag }),
+  series: z.object({
+    id: nativeId,
+    title,
+    monitored: knownFlag,
+    tvdbId: nativeId.optional().catch(undefined),
+  }),
 });
 const nativeCalendar = z
   .array(nativeCalendarRow)
@@ -71,6 +76,16 @@ export type PrivateSonarrCalendarRow = {
 
 // Keep the identity needed for a private export out of Web and MCP rows.
 const nativeIdentities = new WeakMap<PrivateSonarrCalendarRow, string>();
+const canonicalSeriesIdentities = new WeakMap<
+  PrivateSonarrCalendarRow,
+  number
+>();
+/** Explicit source-supplied TVDB identity only; no title guessing or raw ID in public rows. */
+export function privateSonarrCalendarCanonicalSeries(
+  row: PrivateSonarrCalendarRow,
+) {
+  return canonicalSeriesIdentities.get(row);
+}
 
 export function privateSonarrCalendarIdentity(row: PrivateSonarrCalendarRow) {
   return nativeIdentities.get(row);
@@ -116,6 +131,8 @@ export function projectPrivateSonarrCalendar(
       hasFile: row.hasFile ?? null,
     };
     nativeIdentities.set(projected, key);
+    if (row.series.tvdbId !== undefined)
+      canonicalSeriesIdentities.set(projected, row.series.tvdbId);
     result.push(projected);
   }
   return result.sort(

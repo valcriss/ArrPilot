@@ -71,6 +71,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readEpisodes?: NonNullable<Endpoint["readEpisodes"]>;
   readMonitoringSummary?: NonNullable<Endpoint["readMonitoringSummary"]>;
   readMixedAgenda?: NonNullable<Endpoint["readMixedAgenda"]>;
+  readPersonalCalendar?: NonNullable<Endpoint["readPersonalCalendar"]>;
   readMixedCatalogue?: NonNullable<Endpoint["readMixedCatalogue"]>;
   readWorkCatalogue?: NonNullable<Endpoint["readWorkCatalogue"]>;
   readSonarrCalendar?: NonNullable<Endpoint["readSonarrCalendar"]>;
@@ -366,6 +367,7 @@ export async function startLocalPrivateOAuthRuntime(
       options.libraryWatch ||
       options.libraryQualityGoals ||
       options.calendarSubscriptions ||
+      options.readPersonalCalendar ||
       options.libraryOverview ||
       options.mediaVersions ||
       options.librarySearch ||
@@ -382,7 +384,8 @@ export async function startLocalPrivateOAuthRuntime(
       options.libraryLists ||
       options.libraryWatch ||
       options.libraryQualityGoals ||
-      options.calendarSubscriptions) &&
+      options.calendarSubscriptions ||
+      options.readPersonalCalendar) &&
     !options.readPersonalPreference
   )
     throw new Error(
@@ -954,6 +957,9 @@ export async function startLocalPrivateOAuthRuntime(
               : {}),
             ...(options.libraryOverview
               ? { libraryOverview: options.libraryOverview }
+              : {}),
+            ...(options.readPersonalCalendar
+              ? { readPersonalCalendar: options.readPersonalCalendar }
               : {}),
             ...(options.libraryWatch
               ? { libraryWatch: options.libraryWatch }

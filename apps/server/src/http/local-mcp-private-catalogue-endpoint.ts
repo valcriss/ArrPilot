@@ -1,4 +1,10 @@
 import {
+  privatePersonalCalendarInput,
+  privatePersonalCalendarOutput,
+  matchesPrivatePersonalCalendar,
+} from "../application/private-personal-calendar.js";
+import type { createLocalMcpPersonalCalendar } from "../application/local-mcp-private-arr.js";
+import {
   privateSeasonCalendarQuery,
   privateSeasonScheduleInput,
   privateUpcomingSeasonsInput,
@@ -627,6 +633,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readMonitoringSummary?: ReadMonitoringSummary;
   readSonarrCalendar?: ReadSonarrCalendar;
   readMixedAgenda?: ReadMixedAgenda;
+  readPersonalCalendar?: ReturnType<typeof createLocalMcpPersonalCalendar>;
   calendarSubscriptions?: ReturnType<
     typeof createLocalMcpCalendarSubscriptions
   >;
@@ -2439,6 +2446,46 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             }
           },
         );
+      const personalCalendar = options.readPersonalCalendar;
+      if (personalCalendar && authInfo?.scopes.includes("preferences:read")) {
+        server.registerTool(
+          "get_personal_calendar",
+          {
+            description:
+              "Read the calendar for one explicitly selected visible favorites, watch-later or custom personal list of at most 100 canonical items, and one approved Sonarr/Radarr pair with preferences:read. Filters exact source-declared TMDB/TVDB identities before paging, not title guesses. Unidentified rows are counted separately from the received Sonarr window and bounded Radarr catalogue before final agenda filters. No claim of actual broadcast, files or availability and no writes.",
+            inputSchema: privatePersonalCalendarInput,
+            outputSchema: privatePersonalCalendarOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(22000),
+              ctx.mcpReq.signal,
+            ]);
+            try {
+              const out = privatePersonalCalendarOutput.safeParse(
+                await personalCalendar(authInfo, input, signal),
+              );
+              if (
+                !out.success ||
+                signal.aborted ||
+                !matchesPrivatePersonalCalendar(out.data, input)
+              )
+                return calendarReadError();
+              return {
+                content: [{ type: "text", text: JSON.stringify(out.data) }],
+                structuredContent: out.data,
+              };
+            } catch {
+              return calendarReadError();
+            }
+          },
+        );
+      }
       const subscriptions = options.calendarSubscriptions;
       if (subscriptions && authInfo?.scopes.includes("preferences:read")) {
         server.registerTool(

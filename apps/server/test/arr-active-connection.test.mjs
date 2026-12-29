@@ -21,6 +21,7 @@ import {
 import {
   createLocalMcpAdminConsentCatalogue,
   createLocalMcpLibraryLists,
+  createLocalMcpPersonalCalendar,
   createLocalMcpLibraryOverview,
   createLocalMcpLibraryWatch,
   createLocalMcpLibraryQualityGoals,
@@ -364,6 +365,7 @@ test("local Web activation and current grant bind real TLS reads and separate MC
           catalogue.consent,
         ),
         libraryOverview: createLocalMcpLibraryOverview(mcpOptions, oauth),
+        readPersonalCalendar: createLocalMcpPersonalCalendar(mcpOptions, oauth),
         libraryLists: createLocalMcpLibraryLists(
           mcpOptions,
           oauth,
@@ -470,6 +472,117 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   assert.deepEqual(
     await secondRun({ action: "calendar-export", query: calendarQuery }),
     { state: "denied" },
+  );
+
+  // The explicitly selected list is private and distinct from the ordinary agenda.
+  const personalList = await run({
+    action: "lists-save",
+    draftId: sonarrId,
+    confirmedByUser: true,
+    operation: {
+      action: "create",
+      name: "Personal calendar fixture",
+      kind: "watch-later",
+    },
+  });
+  assert.equal(personalList.result.state, "saved");
+  const personalId = personalList.result.list.id;
+  const personalAdd = async (version, reference) =>
+    run({
+      action: "lists-save",
+      draftId: sonarrId,
+      confirmedByUser: true,
+      operation: {
+        action: "add-item",
+        listId: personalId,
+        expectedVersion: version,
+        reference,
+        title: null,
+      },
+    });
+  assert.equal(
+    (await personalAdd(1, { kind: "series", canonicalId: 401 })).result.state,
+    "saved",
+  );
+  const personalQuery = { ...calendarQuery, listId: personalId };
+  const ownPersonal = await run({
+    action: "personal-calendar",
+    query: personalQuery,
+  });
+  assert.equal(
+    ownPersonal.state,
+    "personal-calendar",
+    JSON.stringify(ownPersonal),
+  );
+  assert.equal(ownPersonal.result.agenda.totalMatches, 3);
+  assert.ok(ownPersonal.result.agenda.rows.every((r) => r.kind === "episode"));
+  assert.deepEqual(ownPersonal.result.unidentifiedSourceRows, {
+    sonarr: 0,
+    radarr: 0,
+  });
+  assert.deepEqual(
+    (
+      await ownerSdk.callTool({
+        name: "get_personal_calendar",
+        arguments: personalQuery,
+      })
+    ).structuredContent,
+    ownPersonal.result,
+  );
+  const addedFilm = await personalAdd(2, { kind: "film", canonicalId: 401 });
+  assert.equal(addedFilm.result.state, "saved");
+  const withFilm = await ownerSdk.callTool({
+    name: "get_personal_calendar",
+    arguments: personalQuery,
+  });
+  assert.equal(withFilm.structuredContent.agenda.totalMatches, 4);
+  assert.equal(withFilm.structuredContent.list.version, 3);
+  assert.doesNotMatch(
+    JSON.stringify(withFilm),
+    /canonicalId|Personal calendar fixture|recipients/,
+  );
+  const personalBeforeDenied =
+    fixtures.get(sonarrId).fixture.countReads().received +
+    fixtures.get(radarrId).fixture.countReads().received;
+  assert.equal(
+    (
+      await recipientSdk.callTool({
+        name: "get_personal_calendar",
+        arguments: personalQuery,
+      })
+    ).isError,
+    true,
+  );
+  assert.equal(
+    (await secondRun({ action: "personal-calendar", query: personalQuery }))
+      .state,
+    "denied",
+  );
+  assert.equal(
+    fixtures.get(sonarrId).fixture.countReads().received +
+      fixtures.get(radarrId).fixture.countReads().received,
+    personalBeforeDenied,
+  );
+
+  assert.equal(
+    (
+      await run({
+        action: "lists-save",
+        draftId: sonarrId,
+        confirmedByUser: true,
+        operation: { action: "delete", listId: personalId, expectedVersion: 3 },
+      })
+    ).result.state,
+    "deleted",
+  );
+  assert.equal(
+    (
+      await ownerSdk.callTool({
+        name: "get_personal_calendar",
+        arguments: personalQuery,
+      })
+    ).isError,
+    true,
   );
 
   const today = new Date().toISOString().slice(0, 10);
