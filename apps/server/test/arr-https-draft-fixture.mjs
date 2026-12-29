@@ -60,6 +60,7 @@ export async function startArrHttpsDraftFixture(
     datedEpisodes = false,
     datedMovies = false,
     calendarFixture = false,
+    shiftedCalendarFixture = false,
     futureCalendarFixture = false,
     seasonCalendarFixture = false,
     releaseSearch = false,
@@ -528,7 +529,9 @@ export async function startArrHttpsDraftFixture(
               seasonNumber: 1,
               episodeNumber: 1,
               title: "Calendar fixture premiere",
-              airDateUtc: "2025-03-01T10:00:00Z",
+              airDateUtc: shiftedCalendarFixture
+                ? "2025-03-01T11:00:00Z"
+                : "2025-03-01T10:00:00Z",
               monitored: true,
               hasFile: false,
               series: {

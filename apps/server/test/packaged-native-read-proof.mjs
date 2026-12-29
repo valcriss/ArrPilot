@@ -2316,8 +2316,14 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       // The existing library:read grant is not expanded to personal preferences.
       const activeTools = await activeClient.listTools();
       assert.ok(
-        !activeTools.tools.some(
-          (t) => t.name === "read_local_arr_personal_preference",
+        !activeTools.tools.some((t) =>
+          [
+            "read_local_arr_personal_preference",
+            "get_personal_calendar",
+            "list_calendar_subscriptions",
+            "create_calendar_subscription",
+            "revoke_calendar_subscription",
+          ].includes(t.name),
         ),
       );
       for (const name of [
@@ -2333,6 +2339,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         "get_version_compatibility",
         "get_notifications",
         "get_calendar_changes",
+        "get_grouped_calendar",
         "get_daily_digest",
         "get_weekly_digest",
         "get_notification_preferences",
@@ -2781,6 +2788,21 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         );
         const tools = await preferenceClient.listTools();
         assert.ok(tools.tools.some((t) => t.name === personalTool));
+        for (const name of [
+          "get_personal_calendar",
+          "list_calendar_subscriptions",
+        ]) {
+          const tool = tools.tools.find((t) => t.name === name);
+          assert.equal(tool?.annotations?.readOnlyHint, true);
+        }
+        assert.ok(
+          !tools.tools.some((t) =>
+            [
+              "create_calendar_subscription",
+              "revoke_calendar_subscription",
+            ].includes(t.name),
+          ),
+        );
         assert.ok(tools.tools.some((t) => t.name === "get_media_preferences"));
         assert.ok(
           tools.tools.some((t) => t.name === "get_recommendation_candidates"),
@@ -2888,6 +2910,13 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         );
         const tools = await writer.listTools();
         assert.ok(tools.tools.some((t) => t.name === writeTool));
+        for (const name of [
+          "create_calendar_subscription",
+          "revoke_calendar_subscription",
+        ]) {
+          const tool = tools.tools.find((t) => t.name === name);
+          assert.equal(tool?.annotations?.readOnlyHint, false);
+        }
         assert.ok(
           tools.tools.some((t) => t.name === "update_media_preferences"),
         );

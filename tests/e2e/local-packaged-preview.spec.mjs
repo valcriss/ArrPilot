@@ -11972,14 +11972,16 @@ test("active source agenda filters surveillance with full-window statistics and 
     await page.getByLabel("Code de vérification").fill(demo.code);
     await page.getByRole("button", { name: "Continuer" }).click();
     const radarr = "arr-00000000-0000-0000-0000-000000000022",
-      sonarr = "arr-00000000-0000-0000-0000-000000000033";
+      sonarr = "arr-00000000-0000-0000-0000-000000000033",
+      sonarr2 = "arr-00000000-0000-0000-0000-000000000055";
     const requests = [];
     const subscriptionRequests = [];
     let subscription = null;
     const subscriptionId = "a".repeat(32),
       firstSecret = "x".repeat(43),
       secondSecret = "y".repeat(43);
-    let partial = false;
+    let partial = false,
+      onlySonarr = false;
     const personalId = "00000000-0000-4000-8000-000000000044";
     await page.route("**/api/v1/demo/instance-drafts", async (route) => {
       const response = await route.fetch();
@@ -12015,9 +12017,70 @@ test("active source agenda filters surveillance with full-window statistics and 
                   version: "4.0.20.3014",
                   state: "active-read-only",
                 },
-              ],
+                {
+                  id: sonarr2,
+                  kind: "sonarr",
+                  name: "Second series fixture",
+                  version: "4.0.20.3014",
+                  state: "active-read-only",
+                },
+              ].filter((item) => !onlySonarr || item.kind === "sonarr"),
             },
           });
+        if (q.action === "grouped-calendar") {
+          requests.push(q);
+          const episode = {
+            kind: "episode",
+            day: "2025-03-02",
+            seriesTitle: "Series fixture",
+            seasonNumber: 1,
+            episodeNumber: 2,
+            episodeTitle: "Épisode regroupé",
+            airDateUtc: "2025-03-02T10:00:00.000Z",
+            monitored: false,
+            hasFile: false,
+          };
+          return route.fulfill({
+            json: {
+              state: "grouped-calendar",
+              result: {
+                basis: "canonical-source-declared-events-only",
+                state: q.query.sources.some((s) => s.source === radarr)
+                  ? "partial"
+                  : "observed",
+                sources: q.query.sources.map((s) => ({
+                  ...s,
+                  state: s.source === radarr ? "unavailable" : "observed",
+                  events: s.source === radarr ? null : 1,
+                })),
+                page: 1,
+                totalMatches: 1,
+                totalCopies: 2,
+                sourceOnlyGroups: 0,
+                nextPage: null,
+                groups: [
+                  {
+                    identity: "canonical",
+                    kind: "episode",
+                    day: "2025-03-02",
+                    dateConsistency: "different-declared-dates",
+                    copies: [
+                      { source: sonarr, event: episode },
+                      {
+                        source: sonarr2,
+                        event: {
+                          ...episode,
+                          day: "2025-03-03",
+                          airDateUtc: "2025-03-03T10:00:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          });
+        }
         if (q.action === "lists-read") {
           requests.push(q);
           return route.fulfill({
@@ -12328,6 +12391,87 @@ test("active source agenda filters surveillance with full-window statistics and 
     await panel.getByRole("button", { name: "Lire l’agenda commun" }).click();
     await expect(save).toBeEnabled();
     expect(requests.at(-1).query.listId).toBeUndefined();
+    await panel.getByLabel("Regrouper plusieurs sources").check();
+    await panel.getByLabel("Series fixture (Sonarr)", { exact: true }).check();
+    await panel
+      .getByLabel("Second series fixture (Sonarr)", { exact: true })
+      .check();
+    await panel.getByLabel("Film fixture (Radarr)", { exact: true }).check();
+    await panel.getByRole("button", { name: "Lire l’agenda commun" }).click();
+    await expect(
+      panel.getByText(/Événements regroupés : 1 · Copies observées : 2/),
+    ).toBeVisible();
+    await expect(panel.getByText(/Dates déclarées différentes/)).toBeVisible();
+    await expect(
+      panel.getByText(/Résultat partiel. Source indisponible : Film fixture/),
+    ).toBeVisible();
+    await expect(
+      panel.getByText(/Second series fixture · Series fixture/),
+    ).toBeVisible();
+    await expect(save).toBeDisabled();
+    await expect(
+      subPanel.getByRole("button", { name: "Créer un abonnement privé" }),
+    ).toBeDisabled();
+    expect(requests.at(-1)).toMatchObject({
+      action: "grouped-calendar",
+      query: {
+        sources: [
+          { source: radarr, kind: "radarr" },
+          { source: sonarr, kind: "sonarr" },
+          { source: sonarr2, kind: "sonarr" },
+        ],
+        monitoring: "unmonitored",
+      },
+    });
+    expect(requests.at(-1).query.sonarrSource).toBeUndefined();
+    await panel.getByLabel("Regrouper plusieurs sources").uncheck();
+    await panel.getByRole("button", { name: "Lire l’agenda commun" }).click();
+    await expect(save).toBeEnabled();
+    // Only same-type active instances still expose the group agenda, with no
+    // impossible pair selection or accidental full-pair subscription.
+    onlySonarr = true;
+    await page.reload();
+    const stayedOnSetup = await panel
+      .waitFor({ state: "visible", timeout: 5000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    if (!stayedOnSetup)
+      await page.getByRole("link", { name: "Configurer une instance" }).click();
+    await expect(panel).toBeVisible();
+    await panel
+      .getByText("Agenda des sources actives", { exact: true })
+      .click();
+    await expect(panel.getByLabel("Regrouper plusieurs sources")).toBeChecked();
+    await expect(
+      panel.getByLabel("Regrouper plusieurs sources"),
+    ).toBeDisabled();
+    await expect(panel.getByLabel("Radarr", { exact: true })).toBeHidden();
+    await panel.getByLabel("Series fixture (Sonarr)", { exact: true }).check();
+    await panel
+      .getByLabel("Second series fixture (Sonarr)", { exact: true })
+      .check();
+    await panel.getByLabel("Début (UTC)").fill("2025-02-25");
+    await panel.getByLabel("Fin (UTC)").fill("2025-03-03");
+    await panel
+      .getByLabel("Filtre de surveillance")
+      .selectOption("unmonitored");
+    await panel.getByRole("button", { name: "Lire l’agenda commun" }).click();
+    await expect(
+      panel.getByText(/Événements regroupés : 1 · Copies observées : 2/),
+    ).toBeVisible();
+    await expect(panel.getByText(/Dates déclarées différentes/)).toBeVisible();
+    await expect(save).toBeDisabled();
+    expect(requests.at(-1)).toMatchObject({
+      action: "grouped-calendar",
+      query: {
+        sources: [
+          { source: sonarr, kind: "sonarr" },
+          { source: sonarr2, kind: "sonarr" },
+        ],
+      },
+    });
     expect(
       await page.evaluate(
         () =>

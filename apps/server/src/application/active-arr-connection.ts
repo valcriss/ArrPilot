@@ -1,3 +1,8 @@
+import {
+  privateGroupedCalendarInput,
+  privateGroupedCalendarOutput,
+  matchesPrivateGroupedCalendarOutput,
+} from "./private-grouped-calendar.js";
 import { createActivePersonalCalendar } from "./active-personal-calendar.js";
 import { privatePersonalCalendarInput } from "./private-personal-calendar.js";
 import {
@@ -448,6 +453,10 @@ export const activeArrInput = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("calendar-overview"),
     query: privateMixedAgendaRequest,
+  }),
+  z.strictObject({
+    action: z.literal("grouped-calendar"),
+    query: privateGroupedCalendarInput,
   }),
   z.strictObject({
     action: z.literal("personal-calendar"),
@@ -1883,6 +1892,30 @@ export function createActiveArrConnections(
       );
       return value
         ? { state: "library-growth" as const, result: value }
+        : { state: "denied" as const };
+    }
+    if (input.action === "grouped-calendar") {
+      const signal = AbortSignal.any([
+        permission.signal,
+        AbortSignal.timeout(25000),
+      ]);
+      const permit = { ...permission, signal };
+      const value = privateGroupedCalendarOutput.safeParse(
+        await activeReader.inspectGroupedAgenda(
+          actor,
+          input.query.sources.map((s) => ({
+            id: s.source,
+            kind: s.kind,
+            permission: permit,
+          })),
+          input.query,
+        ),
+      );
+      return value.success &&
+        !signal.aborted &&
+        (await permission.stillSignedIn()) &&
+        matchesPrivateGroupedCalendarOutput(value.data, input.query)
+        ? { state: "grouped-calendar" as const, result: value.data }
         : { state: "denied" as const };
     }
     if (input.action === "personal-calendar") {

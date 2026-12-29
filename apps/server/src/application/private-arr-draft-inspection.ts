@@ -1,4 +1,9 @@
 import {
+  privateGroupedCalendarInput,
+  projectPrivateGroupedCalendar,
+  type SelectedGroupedCalendarObservation,
+} from "./private-grouped-calendar.js";
+import {
   privateDownloadDiagnosticsInput,
   projectPrivateDownloadDiagnostics,
 } from "./private-download-diagnostics.js";
@@ -774,6 +779,83 @@ export function createPrivateArrDraftInspection(
           ? { state: "observed" as const, rows: radarr.value.rows }
           : { state: "unavailable" as const },
     };
+  }
+
+  async function inspectGroupedAgenda(
+    actor: string,
+    sources: readonly (AgendaSource & { kind: "sonarr" | "radarr" })[],
+    request: unknown,
+  ) {
+    const checked = privateGroupedCalendarInput.safeParse(request);
+    if (
+      contract !== "private-web" ||
+      !checked.success ||
+      sources.length !== checked.data.sources.length ||
+      sources.some(
+        (s, i) =>
+          s.id !== checked.data.sources[i]!.source ||
+          s.kind !== checked.data.sources[i]!.kind,
+      )
+    )
+      return null;
+    const q = checked.data;
+    const readings = [];
+    // The local startup lease does not permit overlapping operations.
+    for (const s of sources) {
+      const available =
+        !s.permission.signal.aborted && (await s.permission.stillSignedIn());
+      if (s.kind === "sonarr") {
+        const value = available
+          ? await readAgendaSonarr(actor, s, q.window)
+          : null;
+        readings.push({ source: s, kind: "sonarr" as const, value });
+      } else {
+        const value = available ? await readAgendaRadarr(actor, s) : null;
+        readings.push({ source: s, kind: "radarr" as const, value });
+      }
+    }
+    const observed: SelectedGroupedCalendarObservation[] = [];
+    for (const r of readings) {
+      const current =
+        r.value?.state === "available" &&
+        !r.source.permission.signal.aborted &&
+        (await agendaBindingCurrent(actor, r.source, r.value.value.revision));
+      const unavailable = { state: "unavailable" as const };
+      if (r.kind === "sonarr") {
+        observed.push({
+          source: r.source.id,
+          kind: r.kind,
+          observation:
+            current && r.value?.state === "available"
+              ? { state: "observed", rows: r.value.value.rows }
+              : unavailable,
+        });
+      } else {
+        observed.push({
+          source: r.source.id,
+          kind: r.kind,
+          observation:
+            current && r.value?.state === "available"
+              ? { state: "observed", rows: r.value.value.rows }
+              : unavailable,
+        });
+      }
+    }
+    // A grant can disappear while another source is being rechecked. Discard
+    // such observations instead of returning a stale authorized copy.
+    for (let i = 0; i < observed.length; i++) {
+      const s = sources[i]!;
+      if (
+        observed[i]!.observation.state === "observed" &&
+        (s.permission.signal.aborted || !(await s.permission.stillSignedIn()))
+      )
+        observed[i] = {
+          source: s.id,
+          kind: s.kind,
+          observation: { state: "unavailable" },
+        };
+    }
+    return projectPrivateGroupedCalendar(q, observed);
   }
 
   async function inspectPersonalMixedAgenda(
@@ -2115,6 +2197,7 @@ export function createPrivateArrDraftInspection(
     inspectSonarrCalendar,
     inspectMixedAgenda,
     inspectPersonalMixedAgenda,
+    inspectGroupedAgenda,
     exportMixedAgenda,
     collectMixedAgendaSubscription,
     checkMixedAgendaSubscriptionAccess,

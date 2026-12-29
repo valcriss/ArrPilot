@@ -14,6 +14,7 @@ import { createSqliteFixtureRehearsalCatalogue } from "../infrastructure/fixture
 import { expect, test, vi } from "vitest";
 import {
   createLocalMcpAdminConsentCatalogue,
+  createLocalMcpGroupedCalendar,
   createLocalMcpPrivateArrAddition,
   createLocalMcpPrivateArrFixtureScope,
   createLocalMcpPrivateArrRead,
@@ -245,8 +246,8 @@ function fixture(
     paths,
     issued,
     close,
-    mutate: () => {
-      revision = "b".repeat(64);
+    mutate: (nextRevision = "b".repeat(64)) => {
+      revision = nextRevision;
       externalTitle = "À ne pas servir";
     },
     onRead,
@@ -2467,6 +2468,137 @@ test("private mixed agenda rechecks the first draft after reading the second", a
   });
   expect(sonarr.paths).toHaveLength(3);
   expect(radarr.paths).toHaveLength(6);
+
+  const groupSources = [
+    { id: draftId, kind: "sonarr" as const, permission: sonarr.permission },
+    { id: radarrId, kind: "radarr" as const, permission: radarr.permission },
+  ];
+  const groupedQuery = {
+    ...query,
+    sources: groupSources.map((s) => ({ source: s.id, kind: s.kind })),
+  };
+  expect(
+    await inspect.inspectGroupedAgenda("admin", groupSources, {
+      ...groupedQuery,
+      sources: [groupedQuery.sources[0]],
+    }),
+  ).toBeNull();
+  expect(
+    await inspect.inspectGroupedAgenda("admin", groupSources, groupedQuery),
+  ).toMatchObject({ state: "unavailable", groups: [] });
+  expect(sonarr.paths).toHaveLength(3);
+  expect(radarr.paths).toHaveLength(6);
+  sonarr.permission.stillSignedIn.mockResolvedValue(true);
+  radarr.permission.stillSignedIn.mockResolvedValue(true);
+  // A later source changes the earlier binding during native observation.
+  radarr.onRead.callback = () => sonarr.mutate("c".repeat(64));
+  expect(
+    await inspect.inspectGroupedAgenda("admin", groupSources, groupedQuery),
+  ).toMatchObject({
+    state: "partial",
+    sources: [{ events: null }, { events: 1 }],
+    groups: [{ copies: [{ source: radarrId }] }],
+  });
+  radarr.onRead.callback = () => undefined;
+  expect(
+    await inspect.inspectGroupedAgenda("admin", groupSources, groupedQuery),
+  ).toMatchObject({ state: "observed", totalCopies: 2, totalMatches: 2 });
+  const wrongKinds = [
+    { ...groupSources[0]!, kind: "radarr" as const },
+    { ...groupSources[1]!, kind: "sonarr" as const },
+  ];
+  const before = sonarr.paths.length + radarr.paths.length;
+  expect(
+    await inspect.inspectGroupedAgenda("admin", wrongKinds, {
+      ...groupedQuery,
+      sources: wrongKinds.map((s) => ({ source: s.id, kind: s.kind })),
+    }),
+  ).toMatchObject({ state: "unavailable", groups: [] });
+  expect(sonarr.paths.length + radarr.paths.length).toBe(before);
+  expect(rejectedConcurrentBindings).toBe(0);
+});
+
+test("grouped MCP calendar requires every selected current consent before reading and fails closed on revocation", async () => {
+  const f = fixture();
+  const auth = {
+    token: "mock",
+    clientId: "group-client",
+    scopes: ["library:read"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    resource: new URL("http://127.0.0.1:8081/mcp"),
+    extra: { accountId: "admin", consentId: "group-grant" },
+  };
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    f.options,
+    [draftId],
+    async () => auth,
+  );
+  let live = true;
+  const reader = createLocalMcpGroupedCalendar(f.options, {
+    readConsent: catalogue.consent.read,
+    revalidate: async () => (live ? auth : null),
+  });
+  const input = {
+    sources: [{ source: draftId, kind: "sonarr" }],
+    window: { from: "2027-01-02", to: "2027-01-03" },
+  };
+  try {
+    expect(await reader(auth, input, f.permission.signal)).toBeNull();
+    expect(f.paths).toEqual([]);
+    expect(
+      await catalogue.consent.activate({
+        id: "group-grant",
+        accountId: "admin",
+        clientId: "group-client",
+        sources: [draftId],
+        stillSignedIn: async () => live,
+      }),
+    ).toBe(true);
+    expect(
+      await reader(
+        auth,
+        {
+          ...input,
+          sources: [
+            ...input.sources,
+            {
+              source: "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2",
+              kind: "radarr",
+            },
+          ],
+        },
+        f.permission.signal,
+      ),
+    ).toBeNull();
+    expect(
+      await reader({ ...auth, scopes: [] }, input, f.permission.signal),
+    ).toBeNull();
+    expect(await reader(auth, input, AbortSignal.abort())).toBeNull();
+    expect(f.paths).toEqual([]);
+    f.calendar.rows = [
+      {
+        seriesId: 8,
+        seasonNumber: 1,
+        episodeNumber: 2,
+        title: "Retour",
+        airDateUtc: "2027-01-02T18:00:00Z",
+        monitored: true,
+        series: { id: 8, title: "Série fictive", monitored: true, tvdbId: 401 },
+      },
+    ];
+    expect(await reader(auth, input, f.permission.signal)).toMatchObject({
+      state: "observed",
+      totalMatches: 1,
+      groups: [{ identity: "canonical" }],
+    });
+    expect(f.paths).toHaveLength(1);
+    f.onRead.callback = () => {
+      live = false;
+    };
+    expect(await reader(auth, input, f.permission.signal)).toBeNull();
+  } finally {
+    catalogue.consent.close();
+  }
 });
 
 test("the mixed MCP catalogue does not contact the other choice or a wrong source type", async () => {

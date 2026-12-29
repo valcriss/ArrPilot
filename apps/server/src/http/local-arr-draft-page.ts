@@ -6463,7 +6463,7 @@ function makePrivateMixedAgenda(items, active=false) {
     shortcuts: "Raccourcis de période (UTC)", today: "Aujourd’hui", tomorrow: "Demain",
     nextWeek: "7 jours, aujourd’hui inclus", nextMonth: "31 jours, aujourd’hui inclus",
     read: "Lire l’agenda commun", previous: "Page précédente", next: "Page suivante",
-    help: "Choisis une source de chaque type. Rien n’est lu avant ta demande.",
+    help: active?"Choisis une source de chaque type ou regroupe une à quatre sources actives. Rien n’est lu avant ta demande.":"Choisis une source de chaque type. Rien n’est lu avant ta demande.",
     invalid: "Choisis une période chronologique de 1 à 31 jours.",
     reading: "Lecture de l’agenda…", denied: "L’approbation ou la session n’est plus disponible.",
     unavailable: "Agenda indisponible.", empty: "Aucun événement signalé sur cette période.",
@@ -6483,7 +6483,7 @@ function makePrivateMixedAgenda(items, active=false) {
     shortcuts: "Date shortcuts (UTC)", today: "Today", tomorrow: "Tomorrow",
     nextWeek: "7 days, including today", nextMonth: "31 days, including today",
     read: "Read combined agenda", previous: "Previous page", next: "Next page",
-    help: "Choose one source of each type. Nothing is read until requested.",
+    help: active?"Choose one source of each type or group one to four active sources. Nothing is read until requested.":"Choose one source of each type. Nothing is read until requested.",
     invalid: "Choose an ordered period of 1 to 31 days.",
     reading: "Reading agenda…", denied: "Approval or session is no longer available.",
     unavailable: "Agenda unavailable.", empty: "No events reported in this period.",
@@ -6528,8 +6528,26 @@ function makePrivateMixedAgenda(items, active=false) {
     node.required = true;
     return field(label, node);
   };
+  const groupMode=make("input");groupMode.type="checkbox";
+  const pairAvailable=items.some(x=>x.kind==="sonarr")&&items.some(x=>x.kind==="radarr");
+  if(active){groupMode.checked=!pairAvailable;groupMode.disabled=!pairAvailable;field(locale==="fr"?"Regrouper plusieurs sources":"Group multiple sources",groupMode);}
   const sonarr = select("sonarr", "Sonarr");
   const radarr = select("radarr", "Radarr");
+  const groupFields=make("fieldset"),groupChoices=[];
+  groupFields.hidden=true;
+  groupFields.append(make("legend",locale==="fr"?"Sources à regrouper (1–4)":"Sources to group (1–4)"));
+  for(const item of items.filter(x=>["sonarr","radarr"].includes(x.kind))){
+    const box=make("input");box.type="checkbox";
+    const label=make("label",item.name+" ("+(item.kind==="sonarr"?"Sonarr":"Radarr")+") ");
+    label.prepend(box);
+    const row=make("p");row.append(label);groupFields.append(row);
+    groupChoices.push({box,source:item.id,kind:item.kind});
+    box.addEventListener("change",()=>{
+      const count=groupChoices.filter(x=>x.box.checked).length;
+      for(const choice of groupChoices)choice.box.disabled=!choice.box.checked&&count>=4;
+    });
+  }
+  if(active)form.append(groupFields);
   const personalList = make("select");
   const personalLabel = locale==="fr"?"Liste personnelle":"Personal list";
   const personalAll = locale==="fr"?"Agenda complet (sans liste)":"Full calendar (no list)";
@@ -6578,6 +6596,14 @@ function makePrivateMixedAgenda(items, active=false) {
     personalLoad.addEventListener("click",()=>void loadPersonalLists(1));
     sonarr.addEventListener("change",resetPersonalLists);
     radarr.addEventListener("change",resetPersonalLists);
+    groupMode.addEventListener("change",syncGroupMode);
+  }
+  function syncGroupMode(){
+    const grouped=groupMode.checked;
+    sonarr.required=!grouped;radarr.required=!grouped;
+    for(const element of [sonarr.parentElement.parentElement,radarr.parentElement.parentElement,...(active?[personalList.parentElement.parentElement,personalLoad,personalStatus,personalPages]:[])])element.hidden=grouped;
+    groupFields.hidden=!grouped;
+    resetPersonalLists();clear();
   }
   const date = (label) => {
     const input = make("input");
@@ -6700,14 +6726,14 @@ function makePrivateMixedAgenda(items, active=false) {
     }
     const create=btn(tr("Créer un abonnement privé","Create private subscription"),async()=>{
       const life=Number(lifetime.value);
-      if(personalList.value){subStatus.textContent=tr("Désactive le filtre de liste pour créer un abonnement.","Clear the list filter before creating a subscription.");return;}
+      if(personalList.value||groupMode.checked){subStatus.textContent=tr("Reviens à l’agenda complet de deux sources pour créer un abonnement.","Return to the full two-source agenda to create a subscription.");return;}
       if(!sonarr.value||!radarr.value||!Number.isInteger(life)||life<1||life>365){subStatus.textContent=copy.invalid;return;}
       if(!window.confirm(tr("Créer une URL privée lecture seule, accessible à quiconque la possède jusqu’à révocation ou expiration ?","Create a private read-only URL accessible to anyone holding it until revocation or expiry?")))return;
       const data=await requestSub({action:"calendar-subscription-issue",query:{sonarr:sonarr.value,radarr:radarr.value,horizon:Number(horizon.value),lifetimeDays:life,includeUnmonitored:include.checked,filters:{...(files.value?{fileState:files.value}:{}),...(eventTypes.value?{eventKind:eventTypes.value}:{}),...(monitoring.value?{monitoring:monitoring.value}:{})}},confirmedByUser:true});
       if(!showIssued(data))subStatus.textContent=copy.denied;
     });
-    subPanel.append(make("summary",tr("Abonnements calendrier privés","Private calendar subscriptions")),make("p",tr("Abonnement aux deux sources et filtres de l’agenda complet, hors listes personnelles. Pas d’accès Arr en écriture. Les applications calendrier peuvent conserver des copies et choisir leur fréquence d’actualisation.","Subscription to the two selected sources and full calendar filters, excluding personal lists. No Arr write access. Calendar apps may retain copies and set their own refresh schedule.")),labeled(tr("Horizon (jours)","Horizon (days)"),horizon)," ",labeled(tr("Validité (jours)","Lifetime (days)"),lifetime)," ",create," ",btn(tr("Lister mes abonnements","List my subscriptions"),()=>void loadSubs()),subStatus,secret,subList);
-    subscriptionClear=()=>{subscriptionAbort?.abort();subscriptionAbort=null;clearSecret();subList.replaceChildren();create.disabled=Boolean(personalList.value);subStatus.textContent=personalList.value?tr("Désactive le filtre de liste pour créer un abonnement.","Clear the list filter before creating a subscription."):"";};
+    subPanel.append(make("summary",tr("Abonnements calendrier privés","Private calendar subscriptions")),make("p",tr("Abonnement aux deux sources et filtres de l’agenda complet, hors listes personnelles et regroupement. Pas d’accès Arr en écriture. Les applications calendrier peuvent conserver des copies et choisir leur fréquence d’actualisation.","Subscription to the two selected sources and full calendar filters, excluding personal lists and grouping. No Arr write access. Calendar apps may retain copies and set their own refresh schedule.")),labeled(tr("Horizon (jours)","Horizon (days)"),horizon)," ",labeled(tr("Validité (jours)","Lifetime (days)"),lifetime)," ",create," ",btn(tr("Lister mes abonnements","List my subscriptions"),()=>void loadSubs()),subStatus,secret,subList);
+    subscriptionClear=()=>{subscriptionAbort?.abort();subscriptionAbort=null;clearSecret();subList.replaceChildren();create.disabled=Boolean(personalList.value)||groupMode.checked;subStatus.textContent=create.disabled?tr("Reviens à l’agenda complet de deux sources pour créer un abonnement.","Return to the full two-source agenda to create a subscription."):"";};
     subPanel.addEventListener("toggle",()=>{if(!subPanel.open)subscriptionClear();});
     section.append(subPanel);
   }
@@ -6731,21 +6757,79 @@ function makePrivateMixedAgenda(items, active=false) {
     results.replaceChildren();
     pages.replaceChildren();
   }
+  function renderGrouped(data,query){
+    const tr=(fr,en)=>locale==="fr"?fr:en, validCount=n=>Number.isSafeInteger(n)&&n>=0&&n<=6144;
+    if(!data||data.basis!=="canonical-source-declared-events-only"||data.page!==query.page||
+      !Array.isArray(data.sources)||data.sources.length!==query.sources.length||
+      !["observed","partial","unavailable"].includes(data.state)||!validCount(data.totalMatches)||!validCount(data.totalCopies)||!validCount(data.sourceOnlyGroups)||
+      data.totalMatches>data.totalCopies||data.sourceOnlyGroups>data.totalMatches||!Array.isArray(data.groups)||
+      data.groups.length!==Math.min(20,Math.max(0,data.totalMatches-(query.page-1)*20))||data.nextPage!==(query.page*20<data.totalMatches?query.page+1:null))throw Error("grouped result");
+    const states=new Map(),unavailable=[];
+    let sum=0;
+    for(const [i,s] of data.sources.entries()){
+      if(s.source!==query.sources[i].source||s.kind!==query.sources[i].kind||!["observed","unavailable"].includes(s.state)||
+        (s.state==="unavailable"?s.events!==null:!validCount(s.events)))throw Error("grouped source");
+      states.set(s.source,s);
+      if(s.state==="unavailable")unavailable.push(items.find(x=>x.id===s.source)?.name??s.kind);else sum+=s.events;
+    }
+    const expected=unavailable.length===0?"observed":unavailable.length===data.sources.length?"unavailable":"partial";
+    if(data.state!==expected||sum!==data.totalCopies)throw Error("grouped coverage");
+    const formatter=new Intl.DateTimeFormat(locale,{dateStyle:"medium",timeStyle:"short",timeZone:"UTC"});
+    const lines=document.createDocumentFragment(),pageCounts=new Map();
+    for(const group of data.groups){
+      if(!group||!["canonical","source-only"].includes(group.identity)||!["episode","movie-release"].includes(group.kind)||!Array.isArray(group.copies)||group.copies.length<1||group.copies.length>4||
+        (group.identity==="source-only"&&group.copies.length!==1)||new Set(group.copies.map(c=>c.source)).size!==group.copies.length)throw Error("grouped identity");
+      const li=make("li"),label=make("p"),children=make("ul"),dates=[],instants=[];
+      for(const c of group.copies){
+        const src=states.get(c.source),e=c.event;
+        if(!src||src.state!=="observed"||!e||e.kind!==group.kind||typeof e.day!=="string"||e.day<query.window.from||e.day>query.window.to||
+          (src.kind==="sonarr")!==(e.kind==="episode")||![true,false,null].includes(e.monitored)||![true,false,null].includes(e.hasFile)||
+          (!query.window.includeUnmonitored&&e.monitored!==true))throw Error("grouped copy");
+        const reported=e.hasFile===null?"unknown":e.hasFile?"reported":"none",monitor=e.monitored===null?"unknown":e.monitored?"monitored":"unmonitored";
+        if((query.fileState&&query.fileState!==reported)||(query.monitoring&&query.monitoring!==monitor)||(query.eventKind&&query.eventKind!==e.kind&&query.eventKind!==e.releaseKind))throw Error("grouped filter");
+        const child=make("li"),time=make("time");
+        let text;
+        if(e.kind==="episode"){
+          if(typeof e.seriesTitle!=="string"||!Number.isSafeInteger(e.seasonNumber)||!Number.isSafeInteger(e.episodeNumber)||typeof e.airDateUtc!=="string"||e.airDateUtc.slice(0,10)!==e.day||!Number.isFinite(Date.parse(e.airDateUtc)))throw Error("grouped episode");
+          time.dateTime=e.airDateUtc;time.textContent=formatter.format(new Date(e.airDateUtc))+" UTC";
+          text=e.seriesTitle+" · S"+e.seasonNumber+" E"+e.episodeNumber+(e.episodeTitle?" · "+e.episodeTitle:"");
+        }else{
+          if(typeof e.title!=="string"||!Object.hasOwn(copy.kinds,e.releaseKind)||typeof e.hasFile!=="boolean"||typeof e.monitored!=="boolean")throw Error("grouped movie");
+          time.dateTime=e.day;time.textContent=e.day;text=e.title+" · "+copy.kinds[e.releaseKind];
+        }
+        const name=items.find(x=>x.id===c.source)?.name??src.kind;
+        child.append(time," · "+name+" · "+text+" · "+copy.files[reported]+" · "+(monitor==="monitored"?tr("Surveillé","Monitored"):monitor==="unmonitored"?tr("Non surveillé","Unmonitored"):tr("Suivi inconnu","Unknown monitoring")));
+        children.append(child);dates.push(e.day);instants.push(e.kind==="episode"?e.airDateUtc:e.day);
+        pageCounts.set(c.source,(pageCounts.get(c.source)??0)+1);
+      }
+      const consistency=instants.length===1?"single-copy":new Set(instants).size===1?"same-declared-date":"different-declared-dates";
+      if(group.day!==dates.sort()[0]||group.dateConsistency!==consistency)throw Error("grouped dates");
+      label.textContent=group.day+" · "+group.copies.length+" "+tr("copie(s)","copy/copies")+(group.identity==="source-only"?" · "+tr("Identité non recoupée","Identity not matched"):"")+(consistency==="different-declared-dates"?" · "+tr("Dates déclarées différentes","Different declared dates"):"");
+      li.append(label,children);lines.append(li);
+    }
+    for(const [id,n] of pageCounts)if(n>states.get(id).events)throw Error("grouped counts");
+    results.replaceChildren(lines);
+    stats.textContent=tr("Événements regroupés : ","Grouped events: ")+data.totalMatches+" · "+tr("Copies observées : ","Observed copies: ")+data.totalCopies+" · "+tr("Identités non recoupées : ","Unmatched identities: ")+data.sourceOnlyGroups+". "+tr("Déclarations Arr uniquement. Export et création d’abonnement disponibles pour l’agenda de deux sources.","Arr declarations only. Export and new subscriptions are available for the two-source agenda.");
+    status.textContent=(unavailable.length?copy.partial+unavailable.join(", ")+". ":"")+(data.totalMatches?copy.count+data.totalMatches:copy.empty);
+    const button=(name,target)=>{const b=make("button",name);b.type="button";b.addEventListener("click",()=>void read(target));return b;};
+    if(query.page>1)pages.append(button(copy.previous,query.page-1)," ");
+    if(data.nextPage!==null)pages.append(button(copy.next,data.nextPage));
+    expiration=setTimeout(clear,5*60_000);
+  }
   async function read(page) {
     if (!csrf || !section.open || !section.isConnected || submit.disabled) return;
     clear();
     const window = { from: from.value, to: to.value, includeUnmonitored: include.checked };
     const fileState = files.value;
     const eventKind = eventTypes.value;
-    const listId=active?personalList.value:"";
+    const grouped=active&&groupMode.checked;
+    const selected=groupChoices.filter(x=>x.box.checked).map(x=>({source:x.source,kind:x.kind}));
+    const listId=active&&!grouped?personalList.value:"";
     if(listId&&listSource!==sonarr.value){resetPersonalLists();status.textContent=copy.denied;return;}
-    const query = { sonarrSource: sonarr.value, radarrSource: radarr.value, window, page,
-      ...(fileState ? { fileState } : {}),
-      ...(eventKind ? { eventKind } : {}),
-      ...(active?{includeStatistics:true,...(monitoring.value?{monitoring:monitoring.value}:{}),...(listId?{listId}:{})}:{}),
-    };
+    const filters={window,page,...(fileState?{fileState}:{}),...(eventKind?{eventKind}:{}),...(active&&monitoring.value?{monitoring:monitoring.value}:{})};
+    const query=grouped?{sources:selected,...filters}:{sonarrSource:sonarr.value,radarrSource:radarr.value,...filters,...(active?{includeStatistics:true,...(listId?{listId}:{})}:{})};
     const start = Date.parse(window.from), end = Date.parse(window.to);
-    if (!sonarr.value || !radarr.value || !Number.isFinite(start) || !Number.isFinite(end) ||
+    if ((grouped?selected.length<1||selected.length>4:!sonarr.value||!radarr.value) || !Number.isFinite(start) || !Number.isFinite(end) ||
         end < start || end - start >= ${maxPrivateSonarrCalendarDays} * 86_400_000 ||
         window.from.length !== 10 || window.to.length !== 10) {
       status.textContent = copy.invalid;
@@ -6760,7 +6844,7 @@ function makePrivateMixedAgenda(items, active=false) {
       const response = await fetch(active?"${activeArrConnectionsPath}":"${privateArrDraftMixedAgendaPath}", {
         method: "POST", cache: "no-store", signal: stop.signal,
         headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
-        body: JSON.stringify(active?{action:listId?"personal-calendar":"calendar-overview",query}:query),
+        body: JSON.stringify(active?{action:grouped?"grouped-calendar":listId?"personal-calendar":"calendar-overview",query}:query),
       });
       if (!valid()) return;
       if (response.status === 401 || response.status === 403) {
@@ -6769,6 +6853,7 @@ function makePrivateMixedAgenda(items, active=false) {
       }
       if (!response.ok) throw new Error("unavailable");
       const parsed = await response.json();
+      if(grouped){if(parsed.state!=="grouped-calendar"||!valid())throw Error("unavailable");renderGrouped(parsed.result,query);return;}
       const personal=active&&listId&&parsed.state==="personal-calendar"?parsed.result:null;
       if(listId&&(!personal||personal.basis!=="selected-visible-list-canonical-identity-only"||personal.list?.id!==listId||!Number.isSafeInteger(personal.list.version)||!Number.isSafeInteger(personal.list.items)||personal.list.items<0||personal.list.items>100||!["favorites","watch-later","custom"].includes(personal.list.kind)||!personal.unidentifiedSourceRows))throw Error("unavailable");
       const data=active?(listId?personal.agenda:parsed.state==="calendar-overview"?parsed.result:null):parsed;
@@ -6888,6 +6973,7 @@ function makePrivateMixedAgenda(items, active=false) {
     event.preventDefault();
     void read(1);
   });
+  if(active&&groupMode.checked)syncGroupMode();
   return { section, clear };
 }
 function makePrivateReadGroup() {
@@ -8448,7 +8534,7 @@ async function renderActiveSources() {
   if(result.items.length>=2)globalNodes["source-diagnostics-group"]=makeActiveSourceDiagnosticsGroup(result.items);
   dashboard.register(dashboard.globalHost,globalNodes);
   if(result.items.length)rows.append(makeNotificationOverviewPanel(result.items));
-  if(result.items.some(i=>i.kind==="sonarr")&&result.items.some(i=>i.kind==="radarr")){
+  if(result.items.some(i=>i.kind==="sonarr"||i.kind==="radarr")){
     activeMixedAgenda=makePrivateMixedAgenda(result.items,true);const host=document.createElement("li");host.append(activeMixedAgenda.section);rows.append(host);
   }
   if(result.items.some(item=>item.kind==="radarr")){activeMovieBatch=makeActiveMovieBatchPanel();activeMovieMonitoringBatch=makeActiveMovieMonitoringBatchPanel();rows.append(activeMovieBatch.host,activeMovieMonitoringBatch.host);}

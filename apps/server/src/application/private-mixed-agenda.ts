@@ -7,6 +7,7 @@ import {
 import {
   maxPrivateSonarrCalendarRows,
   privateSonarrCalendarIdentity,
+  privateSonarrCalendarCanonicalSeries,
   privateSonarrCalendarWindow,
   type PrivateSonarrCalendarRow,
 } from "./private-sonarr-calendar.js";
@@ -114,6 +115,7 @@ type Observation<Row> =
 
 type Movie = {
   id?: number;
+  canonicalId?: number;
   title: string;
   year: number;
   monitored: boolean;
@@ -165,6 +167,7 @@ function collectPrivateMixedAgenda(
     radarr.rows.length <= maxPrivateCatalogueRows;
   const events: (EpisodeEvent | MovieEvent)[] = [];
   const identities = new WeakMap<EpisodeEvent | MovieEvent, string>();
+  const canonical = new WeakMap<EpisodeEvent | MovieEvent, string>();
 
   if (
     sonarrOk &&
@@ -201,6 +204,12 @@ function collectPrivateMixedAgenda(
       };
       const identity = privateSonarrCalendarIdentity(row);
       if (identity !== undefined) identities.set(event, identity);
+      const series = privateSonarrCalendarCanonicalSeries(row);
+      if (series !== undefined)
+        canonical.set(
+          event,
+          `series:${series}:${seasonNumber}:${episodeNumber}`,
+        );
       events.push(event);
     }
   }
@@ -232,6 +241,13 @@ function collectPrivateMixedAgenda(
         };
         if (row.id !== undefined)
           identities.set(event, row.id + ":" + releaseKind);
+        if (
+          typeof row.canonicalId === "number" &&
+          Number.isSafeInteger(row.canonicalId) &&
+          row.canonicalId > 0 &&
+          row.canonicalId <= 2147483647
+        )
+          canonical.set(event, `film:${row.canonicalId}:${releaseKind}`);
         events.push(event);
       }
     }
@@ -256,7 +272,7 @@ function collectPrivateMixedAgenda(
       );
     return 0;
   });
-  return { sonarrOk, radarrOk, events, identities };
+  return { sonarrOk, radarrOk, events, identities, canonical };
 }
 
 function agendaCoverage(sonarrOk: boolean, radarrOk: boolean) {
@@ -451,4 +467,30 @@ export function privateMixedAgendaExportEntries(
     entries.push({ event, identity });
   }
   return entries;
+}
+
+/** Internal one-source input for cross-instance grouping. Canonical keys never
+ * leave the grouping projection. Existing pair and iCal contracts stay intact. */
+export type GroupedCalendarSourceObservation =
+  | { kind: "sonarr"; observation: Observation<PrivateSonarrCalendarRow> }
+  | { kind: "radarr"; observation: Observation<Movie> };
+export function collectPrivateAgendaSourceEvents(
+  input: Input,
+  source: GroupedCalendarSourceObservation,
+) {
+  const absent = { state: "unavailable" } as const;
+  const out =
+    source.kind === "sonarr"
+      ? collectPrivateMixedAgenda(input, source.observation, absent)
+      : collectPrivateMixedAgenda(input, absent, source.observation);
+  const observed = source.kind === "sonarr" ? out.sonarrOk : out.radarrOk;
+  return observed
+    ? {
+        state: "observed" as const,
+        candidates: out.events.map((event) => ({
+          event,
+          canonical: out.canonical.get(event),
+        })),
+      }
+    : absent;
 }

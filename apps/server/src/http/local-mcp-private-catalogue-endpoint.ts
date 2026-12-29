@@ -1,4 +1,10 @@
 import {
+  privateGroupedCalendarMcpInput,
+  privateGroupedCalendarOutput,
+  matchesPrivateGroupedCalendarOutput,
+} from "../application/private-grouped-calendar.js";
+import type { createLocalMcpGroupedCalendar } from "../application/local-mcp-private-arr.js";
+import {
   privatePersonalCalendarInput,
   privatePersonalCalendarOutput,
   matchesPrivatePersonalCalendar,
@@ -634,6 +640,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readSonarrCalendar?: ReadSonarrCalendar;
   readMixedAgenda?: ReadMixedAgenda;
   readPersonalCalendar?: ReturnType<typeof createLocalMcpPersonalCalendar>;
+  readGroupedCalendar?: ReturnType<typeof createLocalMcpGroupedCalendar>;
   calendarSubscriptions?: ReturnType<
     typeof createLocalMcpCalendarSubscriptions
   >;
@@ -2446,6 +2453,46 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             }
           },
         );
+      const groupedCalendar = options.readGroupedCalendar;
+      if (groupedCalendar && authInfo?.scopes.includes("library:read")) {
+        server.registerTool(
+          "get_grouped_calendar",
+          {
+            description:
+              "Read one or two sources explicitly authorized by the current local OAuth enrollment for a bounded UTC period; the Web agenda supports up to four. Group exact TVDB series+season+episode or TMDB film+release kind; unknown or ambiguous identities remain source-only, and conflicting declared dates retain all source copies. Filters before grouping and paging, source counts distinguish incomplete coverage. No native writes, file or broadcast claims.",
+            inputSchema: privateGroupedCalendarMcpInput,
+            outputSchema: privateGroupedCalendarOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(26000),
+              ctx.mcpReq.signal,
+            ]);
+            try {
+              const value = privateGroupedCalendarOutput.safeParse(
+                await groupedCalendar(authInfo, input, signal),
+              );
+              if (
+                !value.success ||
+                signal.aborted ||
+                !matchesPrivateGroupedCalendarOutput(value.data, input)
+              )
+                return calendarReadError();
+              return {
+                content: [{ type: "text", text: JSON.stringify(value.data) }],
+                structuredContent: value.data,
+              };
+            } catch {
+              return calendarReadError();
+            }
+          },
+        );
+      }
       const personalCalendar = options.readPersonalCalendar;
       if (personalCalendar && authInfo?.scopes.includes("preferences:read")) {
         server.registerTool(

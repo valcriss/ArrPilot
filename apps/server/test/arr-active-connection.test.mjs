@@ -22,6 +22,7 @@ import {
   createLocalMcpAdminConsentCatalogue,
   createLocalMcpLibraryLists,
   createLocalMcpPersonalCalendar,
+  createLocalMcpGroupedCalendar,
   createLocalMcpLibraryOverview,
   createLocalMcpLibraryWatch,
   createLocalMcpLibraryQualityGoals,
@@ -53,11 +54,16 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   assert.equal(lease.status, "verified");
   cleanup.push(() => lease.release());
   const fixtures = new Map();
-  for (const kind of ["sonarr", "radarr"]) {
+  for (const [kind, copy] of [
+    ["sonarr", false],
+    ["radarr", false],
+    ["sonarr", true],
+  ]) {
     const fixture = await startArrHttpsDraftFixture(kind, {
       detailedLibrary: true,
       metadataLookup: kind === "radarr",
       calendarFixture: kind === "sonarr",
+      shiftedCalendarFixture: copy,
       datedMovies: kind === "radarr",
       futureCalendarFixture: true,
       seasonCalendarFixture: kind === "sonarr",
@@ -65,7 +71,12 @@ test("local Web activation and current grant bind real TLS reads and separate MC
     cleanup.push(fixture.close);
     const draft = await lease.createArrDraft(
       f.adminId,
-      { kind, name: kind, baseUrl: fixture.baseUrl, apiKey: fixture.apiKey },
+      {
+        kind,
+        name: copy ? "sonarr-copy" : kind,
+        baseUrl: fixture.baseUrl,
+        apiKey: fixture.apiKey,
+      },
       vault,
     );
     assert.ok(draft);
@@ -76,6 +87,7 @@ test("local Web activation and current grant bind real TLS reads and separate MC
     });
   }
   const ids = [...fixtures.keys()];
+  const trialIds = ids.slice(0, 2);
   const approval = {
     find(id) {
       const f = fixtures.get(id);
@@ -210,7 +222,7 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   );
   const catalogue = createLocalMcpAdminConsentCatalogue(
     { ...options, store: activeArrBindingStore(options) },
-    ids,
+    trialIds,
     async ({ token }) => tokens.get(token) ?? null,
     true,
   );
@@ -252,8 +264,8 @@ test("local Web activation and current grant bind real TLS reads and separate MC
     assert.equal(Object.values(observed.library)[0].length, 1);
     baselineLibraries.set(id, observed.library);
   }
-  assert.deepEqual(await catalogue.readScope(f.adminId), new Set(ids));
-  assert.equal((await run({ action: "list" })).items.length, 2);
+  assert.deepEqual(await catalogue.readScope(f.adminId), new Set(trialIds));
+  assert.equal((await run({ action: "list" })).items.length, 3);
   assert.deepEqual((await lease.listArrDrafts(f.adminId)).items, []);
   // The actual HTTP route resolves two different persisted Web sessions.
   // Both are local fixture administrators, but only one has both source grants.
@@ -262,7 +274,10 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   const secondDigest = readWebSessionDigest(secondToken);
   const radarrId = ids.find((id) => fixtures.get(id).draft.kind === "radarr");
   const sonarrId = ids.find((id) => fixtures.get(id).draft.kind === "sonarr");
-  assert.ok(radarrId && sonarrId);
+  const sonarrCopyId = ids.find(
+    (id) => id !== sonarrId && fixtures.get(id).draft.kind === "sonarr",
+  );
+  assert.ok(radarrId && sonarrId && sonarrCopyId);
   try {
     f.withDb((db) => {
       const now = Date.now();
@@ -316,7 +331,7 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   // identities; this deliberately does not claim multi-account OIDC login.
   const tokens = new Map();
   const actors = [
-    { id: f.adminId, session: f.previous, sources: ids },
+    { id: f.adminId, session: f.previous, sources: trialIds },
     { id: secondId, session: secondToken, sources: [radarrId] },
   ].map((actor, index) => ({
     ...actor,
@@ -366,6 +381,7 @@ test("local Web activation and current grant bind real TLS reads and separate MC
         ),
         libraryOverview: createLocalMcpLibraryOverview(mcpOptions, oauth),
         readPersonalCalendar: createLocalMcpPersonalCalendar(mcpOptions, oauth),
+        readGroupedCalendar: createLocalMcpGroupedCalendar(mcpOptions, oauth),
         libraryLists: createLocalMcpLibraryLists(
           mcpOptions,
           oauth,
@@ -451,6 +467,179 @@ test("local Web activation and current grant bind real TLS reads and separate MC
     recipientCalendar.structuredContent.rows.every(
       (row) => row.kind === "movie-release",
     ),
+  );
+  const groupedQuery = {
+    sources: [
+      { source: sonarrId, kind: "sonarr" },
+      { source: sonarrCopyId, kind: "sonarr" },
+      { source: radarrId, kind: "radarr" },
+    ],
+    window: calendarQuery.window,
+    page: 1,
+  };
+  const groupedWeb = await run({
+    action: "grouped-calendar",
+    query: groupedQuery,
+  });
+  assert.equal(
+    groupedWeb.state,
+    "grouped-calendar",
+    JSON.stringify(groupedWeb),
+  );
+  assert.equal(groupedWeb.result.state, "observed");
+  assert.equal(groupedWeb.result.totalMatches, 4);
+  assert.equal(groupedWeb.result.totalCopies, 7);
+  assert.deepEqual(
+    groupedWeb.result.sources.map((s) => s.events),
+    [3, 3, 1],
+  );
+  assert.equal(
+    groupedWeb.result.groups.filter(
+      (g) => g.dateConsistency === "different-declared-dates",
+    ).length,
+    1,
+  );
+  assert.ok(
+    groupedWeb.result.groups
+      .filter((g) => g.kind === "episode")
+      .every((g) => g.copies.length === 2),
+  );
+  const sdkGroupedQuery = {
+    ...groupedQuery,
+    sources: groupedQuery.sources.filter((s) => s.source !== sonarrCopyId),
+  };
+  const sdkGroupedWeb = await run({
+    action: "grouped-calendar",
+    query: sdkGroupedQuery,
+  });
+  const groupedSdk = await ownerSdk.callTool({
+    name: "get_grouped_calendar",
+    arguments: sdkGroupedQuery,
+  });
+  assert.deepEqual(groupedSdk.structuredContent, sdkGroupedWeb.result);
+  const scopeOverflowBefore = fixtures
+    .get(sonarrCopyId)
+    .fixture.countReads().received;
+  assert.equal(
+    (
+      await ownerSdk.callTool({
+        name: "get_grouped_calendar",
+        arguments: groupedQuery,
+      })
+    ).isError,
+    true,
+  );
+  assert.equal(
+    fixtures.get(sonarrCopyId).fixture.countReads().received,
+    scopeOverflowBefore,
+  );
+  // A separate real SDK enrollment selects exactly the two Sonarr instances.
+  // This proves deduplication through MCP without relaxing the two-source consent cap.
+  let pairAuth;
+  const pairCatalogue = createLocalMcpAdminConsentCatalogue(
+    mcpOptions,
+    [sonarrId, sonarrCopyId],
+    async ({ token }) => (token === pairAuth?.token ? pairAuth : null),
+    true,
+  );
+  cleanup.push(() => pairCatalogue.consent.close());
+  const pairToken = randomBytes(32).toString("base64url"),
+    pairClientId = "fixture-group-pair-client",
+    pairConsentId = "fixture-group-pair-consent";
+  const pairListener = await startLocalMcpPrivateCatalogueListener(
+    (resourceOrigin) => {
+      pairAuth = {
+        token: pairToken,
+        clientId: pairClientId,
+        resource: new URL("/mcp", resourceOrigin),
+        scopes: ["library:read"],
+        expiresAt: Math.floor(Date.now() / 1000) + 240,
+        extra: { accountId: f.adminId, consentId: pairConsentId },
+      };
+      return createLocalMcpPrivateCatalogueEndpoint({
+        resourceOrigin,
+        issuer: resourceOrigin,
+        verifier: {
+          async verifyAccessToken(token) {
+            if (token !== pairToken)
+              throw new OAuthError(
+                OAuthErrorCode.InvalidToken,
+                "Invalid pair token",
+              );
+            return pairAuth;
+          },
+        },
+        readPage: pairCatalogue.readPage,
+        readGroupedCalendar: createLocalMcpGroupedCalendar(mcpOptions, {
+          readConsent: pairCatalogue.consent.read,
+          revalidate: async ({ token }) =>
+            token === pairToken ? pairAuth : null,
+        }),
+      });
+    },
+  );
+  cleanup.push(pairListener.close);
+  assert.equal(
+    await pairCatalogue.consent.activate({
+      id: pairConsentId,
+      accountId: f.adminId,
+      clientId: pairClientId,
+      sources: [sonarrId, sonarrCopyId],
+      sessionDigest: () => readWebSessionDigest(f.previous),
+      stillSignedIn: async () => true,
+    }),
+    true,
+  );
+  const pairSdk = new Client({ name: pairClientId, version: "1.0.0" });
+  cleanup.push(() => pairSdk.close());
+  await pairSdk.connect(
+    new StreamableHTTPClientTransport(new URL("/mcp", pairListener.origin), {
+      authProvider: { token: async () => pairToken },
+    }),
+  );
+  const duplicateQuery = {
+    ...groupedQuery,
+    sources: groupedQuery.sources.filter((s) => s.kind === "sonarr"),
+  };
+  const duplicateWeb = await run({
+    action: "grouped-calendar",
+    query: duplicateQuery,
+  });
+  const duplicateSdk = await pairSdk.callTool({
+    name: "get_grouped_calendar",
+    arguments: duplicateQuery,
+  });
+  assert.deepEqual(duplicateSdk.structuredContent, duplicateWeb.result);
+  assert.equal(duplicateSdk.structuredContent.totalMatches, 3);
+  assert.equal(duplicateSdk.structuredContent.totalCopies, 6);
+  assert.equal(
+    duplicateSdk.structuredContent.groups.filter(
+      (g) => g.dateConsistency === "different-declared-dates",
+    ).length,
+    1,
+  );
+  const groupedReadBefore =
+    fixtures.get(sonarrId).fixture.countReads().received +
+    fixtures.get(sonarrCopyId).fixture.countReads().received;
+  const groupedDenied = await recipientSdk.callTool({
+    name: "get_grouped_calendar",
+    arguments: sdkGroupedQuery,
+  });
+  assert.equal(groupedDenied.isError, true);
+  const groupedPartial = await secondRun({
+    action: "grouped-calendar",
+    query: groupedQuery,
+  });
+  assert.equal(groupedPartial.result.state, "partial");
+  assert.deepEqual(
+    groupedPartial.result.sources.map((s) => s.events),
+    [null, null, 1],
+  );
+  assert.equal(groupedPartial.result.groups[0].copies[0].source, radarrId);
+  assert.equal(
+    fixtures.get(sonarrId).fixture.countReads().received +
+      fixtures.get(sonarrCopyId).fixture.countReads().received,
+    groupedReadBefore,
   );
   const notMonitored = await run({
     action: "calendar-overview",
