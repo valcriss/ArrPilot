@@ -11980,6 +11980,7 @@ test("active source agenda filters surveillance with full-window statistics and 
       firstSecret = "x".repeat(43),
       secondSecret = "y".repeat(43);
     let partial = false;
+    const personalId = "00000000-0000-4000-8000-000000000044";
     await page.route("**/api/v1/demo/instance-drafts", async (route) => {
       const response = await route.fetch();
       return route.fulfill({
@@ -12017,50 +12018,93 @@ test("active source agenda filters surveillance with full-window statistics and 
               ],
             },
           });
-        if (q.action === "calendar-overview") {
+        if (q.action === "lists-read") {
           requests.push(q);
-          const coverage = partial ? "partial" : "observed";
           return route.fulfill({
             json: {
-              state: "calendar-overview",
+              state: "lists-read",
               result: {
-                state: coverage,
-                sources: {
-                  sonarr: "observed",
-                  radarr: partial ? "unavailable" : "observed",
-                },
+                state: "listed",
                 page: 1,
-                totalMatches: 1,
+                total: 1,
                 nextPage: null,
-                rows: [
+                lists: [
                   {
-                    kind: "episode",
-                    day: "2025-03-02",
-                    seriesTitle: "Series fixture",
-                    seasonNumber: 1,
-                    episodeNumber: 2,
-                    episodeTitle: "Épisode non surveillé",
-                    airDateUtc: "2025-03-02T10:00:00.000Z",
-                    monitored: false,
-                    hasFile: false,
+                    id: personalId,
+                    name: "Ma liste",
+                    kind: "favorites",
+                    itemCount: 2,
                   },
                 ],
-                statistics: {
-                  basis: "filtered-source-declared-events",
-                  coverage,
-                  sourceEvents: { sonarr: 1, radarr: partial ? null : 0 },
-                  kinds: {
-                    episode: 1,
-                    theatricalOn: 0,
-                    digitalOn: 0,
-                    physicalOn: 0,
-                  },
-                  monitoring: { monitored: 0, unmonitored: 1, unknown: 0 },
-                  fileState: { reported: 0, none: 1, unknown: 0 },
-                  days: [{ day: "2025-03-02", count: 1 }],
-                },
+                canCreate: false,
               },
             },
+          });
+        }
+        if (
+          q.action === "calendar-overview" ||
+          q.action === "personal-calendar"
+        ) {
+          requests.push(q);
+          const coverage = partial ? "partial" : "observed";
+          const agenda = {
+            state: coverage,
+            sources: {
+              sonarr: "observed",
+              radarr: partial ? "unavailable" : "observed",
+            },
+            page: 1,
+            totalMatches: 1,
+            nextPage: null,
+            rows: [
+              {
+                kind: "episode",
+                day: "2025-03-02",
+                seriesTitle: "Series fixture",
+                seasonNumber: 1,
+                episodeNumber: 2,
+                episodeTitle: "Épisode non surveillé",
+                airDateUtc: "2025-03-02T10:00:00.000Z",
+                monitored: false,
+                hasFile: false,
+              },
+            ],
+            statistics: {
+              basis: "filtered-source-declared-events",
+              coverage,
+              sourceEvents: { sonarr: 1, radarr: partial ? null : 0 },
+              kinds: {
+                episode: 1,
+                theatricalOn: 0,
+                digitalOn: 0,
+                physicalOn: 0,
+              },
+              monitoring: { monitored: 0, unmonitored: 1, unknown: 0 },
+              fileState: { reported: 0, none: 1, unknown: 0 },
+              days: [{ day: "2025-03-02", count: 1 }],
+            },
+          };
+          return route.fulfill({
+            json:
+              q.action === "personal-calendar"
+                ? {
+                    state: "personal-calendar",
+                    result: {
+                      basis: "selected-visible-list-canonical-identity-only",
+                      list: {
+                        id: personalId,
+                        version: 3,
+                        kind: "favorites",
+                        items: 2,
+                      },
+                      unidentifiedSourceRows: {
+                        sonarr: 1,
+                        radarr: partial ? null : 0,
+                      },
+                      agenda,
+                    },
+                  }
+                : { state: "calendar-overview", result: agenda },
           });
         }
         if (q.action === "calendar-export") {
@@ -12254,6 +12298,36 @@ test("active source agenda filters surveillance with full-window statistics and 
           q.confirmedByUser === true,
       ),
     ).toBe(true);
+    partial = false;
+    await panel.getByRole("button", { name: "Charger mes listes" }).click();
+    await expect(
+      panel.getByText("Listes visibles : 1. 100 éléments maximum par liste."),
+    ).toBeVisible();
+    await panel.getByLabel("Liste personnelle").selectOption(personalId);
+    await expect(
+      subPanel.getByRole("button", { name: "Créer un abonnement privé" }),
+    ).toBeDisabled();
+    await panel.getByRole("button", { name: "Lire l’agenda commun" }).click();
+    await expect(
+      panel.getByText(/Liste sélectionnée, éléments : 2/),
+    ).toBeVisible();
+    await expect(
+      panel.getByText(
+        /Lignes sans identité canonique exclues : Sonarr 1 · Radarr 0/,
+      ),
+    ).toBeVisible();
+    await expect(save).toBeDisabled();
+    expect(requests.at(-1)).toMatchObject({
+      action: "personal-calendar",
+      query: { listId: personalId, sonarrSource: sonarr, radarrSource: radarr },
+    });
+    await panel.getByLabel("Liste personnelle").selectOption("");
+    await expect(
+      subPanel.getByRole("button", { name: "Créer un abonnement privé" }),
+    ).toBeEnabled();
+    await panel.getByRole("button", { name: "Lire l’agenda commun" }).click();
+    await expect(save).toBeEnabled();
+    expect(requests.at(-1).query.listId).toBeUndefined();
     expect(
       await page.evaluate(
         () =>

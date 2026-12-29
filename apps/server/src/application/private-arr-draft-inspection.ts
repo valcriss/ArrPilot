@@ -69,6 +69,11 @@ import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
 import { summarizePrivateSonarrSeasons } from "./private-sonarr-season-coverage.js";
 import {
+  privatePersonalCalendarInput,
+  projectPrivatePersonalCalendar,
+  type PersonalCalendarManifest,
+} from "./private-personal-calendar.js";
+import {
   privateMixedAgendaInput,
   privateMixedAgendaExportEntries,
   projectPrivateMixedAgenda,
@@ -769,6 +774,32 @@ export function createPrivateArrDraftInspection(
           ? { state: "observed" as const, rows: radarr.value.rows }
           : { state: "unavailable" as const },
     };
+  }
+
+  async function inspectPersonalMixedAgenda(
+    actor: string,
+    sources: AgendaSources,
+    request: unknown,
+    manifest: PersonalCalendarManifest,
+  ) {
+    const input = privatePersonalCalendarInput.safeParse(request);
+    if (!input.success) return null;
+    const { listId, sonarrSource, radarrSource, ...query } = input.data;
+    if (
+      sonarrSource !== sources.sonarr.id ||
+      radarrSource !== sources.radarr.id ||
+      listId !== manifest.id
+    )
+      return null;
+    const observed = await readMixedAgenda(actor, sources, query);
+    return observed === null
+      ? null
+      : projectPrivatePersonalCalendar(
+          { ...input.data, listId },
+          manifest,
+          observed.sonarr,
+          observed.radarr,
+        );
   }
 
   async function inspectMixedAgenda(
@@ -2083,6 +2114,7 @@ export function createPrivateArrDraftInspection(
     inspectMonitoringSummary,
     inspectSonarrCalendar,
     inspectMixedAgenda,
+    inspectPersonalMixedAgenda,
     exportMixedAgenda,
     collectMixedAgendaSubscription,
     checkMixedAgendaSubscriptionAccess,

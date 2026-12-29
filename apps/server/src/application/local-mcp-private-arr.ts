@@ -1,3 +1,5 @@
+import { createActivePersonalCalendar } from "./active-personal-calendar.js";
+import { privatePersonalCalendarInput } from "./private-personal-calendar.js";
 import {
   createPrivateNotificationOverview,
   notificationOverviewInput,
@@ -436,6 +438,39 @@ export function createLocalMcpLibraryTaste(
     },
   };
 }
+export function createLocalMcpPersonalCalendar(
+  options: Parameters<typeof createActivePersonalCalendar>[0],
+  oauth: FixtureReadOptions["oauth"],
+) {
+  const bind = createLocalMcpOAuthReadBinding(oauth);
+  const calendar = createActivePersonalCalendar(options);
+  return async (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+    const q = privatePersonalCalendarInput.safeParse(input);
+    if (
+      !q.success ||
+      !auth.scopes.includes("preferences:read") ||
+      signal.aborted
+    )
+      return null;
+    const binding = bind(auth);
+    if (!binding) return null;
+    const allowed = async () => {
+      const current = await binding.readRestriction();
+      return (
+        !signal.aborted &&
+        current?.has(q.data.sonarrSource) === true &&
+        current.has(q.data.radarrSource)
+      );
+    };
+    if (!(await allowed())) return null;
+    const result = await calendar(binding.accountId, q.data, {
+      signal,
+      stillSignedIn: allowed,
+    });
+    return (await allowed()) ? result : null;
+  };
+}
+
 export function createLocalMcpLibraryLists(
   options: Parameters<typeof createPrivateLibraryLists>[0],
   oauth: FixtureReadOptions["oauth"],

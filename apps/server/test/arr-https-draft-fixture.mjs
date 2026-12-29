@@ -531,7 +531,12 @@ export async function startArrHttpsDraftFixture(
               airDateUtc: "2025-03-01T10:00:00Z",
               monitored: true,
               hasFile: false,
-              series: { id: 21, title: "Série fictive", monitored: true },
+              series: {
+                id: 21,
+                title: "Série fictive",
+                monitored: true,
+                tvdbId: 401,
+              },
             },
             {
               id: 35,
@@ -542,7 +547,12 @@ export async function startArrHttpsDraftFixture(
               airDateUtc: "2025-03-02T10:00:00Z",
               monitored: false,
               hasFile: false,
-              series: { id: 21, title: "Série fictive", monitored: true },
+              series: {
+                id: 21,
+                title: "Série fictive",
+                monitored: true,
+                tvdbId: 401,
+              },
             },
             {
               id: 36,
@@ -552,7 +562,12 @@ export async function startArrHttpsDraftFixture(
               title: "Calendar fixture unknown",
               airDateUtc: "2025-03-03T10:00:00Z",
               hasFile: false,
-              series: { id: 21, title: "Série fictive", monitored: true },
+              series: {
+                id: 21,
+                title: "Série fictive",
+                monitored: true,
+                tvdbId: 401,
+              },
             },
             ...(futureCalendarFixture
               ? [
