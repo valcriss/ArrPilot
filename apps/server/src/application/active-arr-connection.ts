@@ -1,4 +1,10 @@
 import {
+  privateWebSeasonCalendarQuery,
+  privateSeasonCalendarOutput,
+  projectPrivateSeasonCalendar,
+  matchesPrivateSeasonCalendar,
+} from "./private-season-calendar.js";
+import {
   privateGroupedCalendarInput,
   privateGroupedCalendarOutput,
   matchesPrivateGroupedCalendarOutput,
@@ -454,6 +460,15 @@ export const activeArrInput = z.discriminatedUnion("action", [
     action: z.literal("calendar-overview"),
     query: privateMixedAgendaRequest,
   }),
+  z
+    .strictObject({
+      action: z.literal("season-calendar"),
+      draftId,
+      seriesId: z.int().positive().max(2147483647),
+      selection: z.string().regex(/^\d{13}[.][a-f0-9]{64}$/u),
+      query: privateWebSeasonCalendarQuery,
+    })
+    .refine((v) => v.draftId === v.query.source),
   z.strictObject({
     action: z.literal("grouped-calendar"),
     query: privateGroupedCalendarInput,
@@ -1892,6 +1907,36 @@ export function createActiveArrConnections(
       );
       return value
         ? { state: "library-growth" as const, result: value }
+        : { state: "denied" as const };
+    }
+    if (input.action === "season-calendar") {
+      const signal = AbortSignal.any([
+        permission.signal,
+        AbortSignal.timeout(12000),
+      ]);
+      const observed = await activeReader.inspectSonarrEpisodes(
+        actor,
+        input.draftId,
+        input.seriesId,
+        input.selection,
+        { ...permission, signal },
+      );
+      const result =
+        observed.state === "available"
+          ? projectPrivateSeasonCalendar(
+              observed.episodes,
+              input.query,
+              observed.observedAt,
+            )
+          : observed.state === "unavailable"
+            ? { state: "unavailable" as const }
+            : null;
+      const checked = privateSeasonCalendarOutput.safeParse(result);
+      return checked.success &&
+        !signal.aborted &&
+        (await permission.stillSignedIn()) &&
+        matchesPrivateSeasonCalendar(checked.data, input.query)
+        ? { state: "season-calendar" as const, result: checked.data }
         : { state: "denied" as const };
     }
     if (input.action === "grouped-calendar") {

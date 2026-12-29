@@ -12027,6 +12027,63 @@ test("active source agenda filters surveillance with full-window statistics and 
               ].filter((item) => !onlySonarr || item.kind === "sonarr"),
             },
           });
+        if (q.action === "read" && q.draftId === sonarr) {
+          return route.fulfill({
+            json: {
+              state: "available",
+              kind: "sonarr",
+              library: { series: [{ id: 21, title: "Série saison fixture" }] },
+              episodeSelections: { 21: Date.now() + "." + "a".repeat(64) },
+            },
+          });
+        }
+        if (q.action === "season-calendar") {
+          requests.push(q);
+          const base = {
+            state: "observed",
+            mode: q.query.mode,
+            source: sonarr,
+            observedAt: "2025-03-01T10:00:00.000Z",
+            basis: "one-source-series-episode-declarations",
+            page: 1,
+            totalMatches: 1,
+            nextPage: null,
+            counts: { candidates: 2, excluded: 0, unknown: 1 },
+          };
+          const episode = {
+            kind: "episode",
+            seasonNumber: 3,
+            episodeNumber: 2,
+            title: "Finale fixture",
+            airDateUtc: null,
+            airDate: "2025-03-03",
+            timing: "upcoming-declared-day",
+            episodeMonitored: true,
+            fileReported: true,
+            premiere: null,
+            declaredFinale: "season",
+          };
+          const completed = {
+            kind: "season",
+            seasonNumber: 3,
+            declaredEpisodes: 2,
+            finaleEpisodeNumber: 2,
+            declaredFinale: "season",
+            finaleAirDateUtc: null,
+            finaleAirDate: "2025-03-03",
+            evidence:
+              "all-contiguous-declared-episodes-report-file-with-declared-finale",
+          };
+          return route.fulfill({
+            json: {
+              state: "season-calendar",
+              result: {
+                ...base,
+                rows: [q.query.mode === "completed" ? completed : episode],
+              },
+            },
+          });
+        }
         if (q.action === "grouped-calendar") {
           requests.push(q);
           const episode = {
@@ -12427,6 +12484,57 @@ test("active source agenda filters surveillance with full-window statistics and 
     await panel.getByLabel("Regrouper plusieurs sources").uncheck();
     await panel.getByRole("button", { name: "Lire l’agenda commun" }).click();
     await expect(save).toBeEnabled();
+    const seasonPanel = page.locator(
+      'details[aria-label="Calendrier des saisons · Series fixture"]',
+    );
+    await seasonPanel
+      .getByText("Calendrier des saisons", { exact: true })
+      .click();
+    await seasonPanel
+      .getByRole("button", { name: "Charger les séries" })
+      .click();
+    const seasonSelect = seasonPanel.getByRole("combobox", {
+      name: "Série",
+      exact: true,
+    });
+    await expect(seasonSelect).toBeEnabled();
+    await seasonSelect.selectOption({ label: "Série saison fixture" });
+    await expect(seasonSelect).toHaveValue("21");
+    await seasonPanel
+      .getByLabel("Numéro de saison (0 pour les spéciaux)")
+      .fill("3");
+    await seasonPanel
+      .getByRole("button", { name: "Lire le calendrier de saison" })
+      .click();
+    await expect(
+      seasonPanel.getByText(
+        /S3 E2 · Finale fixture · 2025-03-03 · Heure inconnue/,
+      ),
+    ).toBeVisible();
+    expect(requests.at(-1)).toMatchObject({
+      action: "season-calendar",
+      draftId: sonarr,
+      seriesId: 21,
+      query: { mode: "schedule", season: 3 },
+    });
+    await seasonPanel.getByLabel("Vue de saison").selectOption("completed");
+    await seasonPanel
+      .getByRole("button", { name: "Lire le calendrier de saison" })
+      .click();
+    await expect(
+      seasonPanel.getByText(/2 épisodes contigus déclarent un fichier/),
+    ).toBeVisible();
+    expect(requests.at(-1).query.season).toBeUndefined();
+    await seasonPanel
+      .getByText("Calendrier des saisons", { exact: true })
+      .click();
+    await expect(seasonPanel.locator("select").first()).toBeDisabled();
+    await seasonPanel
+      .getByText("Calendrier des saisons", { exact: true })
+      .click();
+    await expect(
+      seasonPanel.getByRole("button", { name: "Lire le calendrier de saison" }),
+    ).toBeDisabled();
     // Only same-type active instances still expose the group agenda, with no
     // impossible pair selection or accidental full-pair subscription.
     onlySonarr = true;

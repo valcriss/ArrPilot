@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import {
   matchesPrivateSeasonCalendar,
   privateSeasonCalendarQuery,
+  privateWebSeasonCalendarQuery,
   privateSeasonCalendarOutput,
   projectPrivateSeasonCalendar,
 } from "./private-season-calendar.js";
@@ -263,5 +264,45 @@ test("chronological rows keep unknown dates last and reject duplicate or falsifi
       mode: "finales",
       season: 0,
     }).success,
+  ).toBe(false);
+});
+
+test("Web season queries use their own exact selection without an MCP reference and preserve the same projection", () => {
+  const q = privateWebSeasonCalendarQuery.parse({
+    source,
+    mode: "schedule",
+    season: 1,
+  });
+  const episodes = projectPrivateSonarrEpisodes(21, [
+    raw(1, 1, { airDate: "2027-01-03", finaleType: "season" }),
+  ])!;
+  const result = projectPrivateSeasonCalendar(episodes, q, now);
+  expect(matchesPrivateSeasonCalendar(result, q)).toBe(true);
+  expect(result).toMatchObject({
+    state: "observed",
+    totalMatches: 1,
+    rows: [{ declaredFinale: "season", airDate: "2027-01-03" }],
+  });
+  expect(
+    privateWebSeasonCalendarQuery.safeParse({ ...q, episodeRef }).success,
+  ).toBe(false);
+  expect(
+    privateWebSeasonCalendarQuery.safeParse({
+      source,
+      mode: "finales",
+      season: 0,
+    }).success,
+  ).toBe(false);
+  expect(
+    privateWebSeasonCalendarQuery.safeParse({
+      source,
+      mode: "finales",
+      season: 0,
+      includeSpecials: true,
+    }).success,
+  ).toBe(true);
+  expect(
+    privateWebSeasonCalendarQuery.safeParse({ source, mode: "upcoming" })
+      .success,
   ).toBe(false);
 });

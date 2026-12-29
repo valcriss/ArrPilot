@@ -36,7 +36,24 @@ export const privateSeasonCalendarQuery = z
     privateCompletedSeasonsInput.extend({ mode: z.literal("completed") }),
   ])
   .refine((q) => q.mode !== "finales" || q.season !== 0 || q.includeSpecials);
-type Query = z.infer<typeof privateSeasonCalendarQuery>;
+/** Active Web uses an independently signed catalogue selection, not an MCP reference. */
+export const privateWebSeasonCalendarQuery = z
+  .discriminatedUnion("mode", [
+    privateSeasonScheduleInput
+      .omit({ episodeRef: true })
+      .extend({ mode: z.literal("schedule") }),
+    privateUpcomingSeasonsInput
+      .omit({ episodeRef: true })
+      .extend({ mode: z.literal("upcoming") }),
+    privateSeasonFinalesInput
+      .omit({ episodeRef: true })
+      .extend({ mode: z.literal("finales") }),
+    privateCompletedSeasonsInput
+      .omit({ episodeRef: true })
+      .extend({ mode: z.literal("completed") }),
+  ])
+  .refine((q) => q.mode !== "finales" || q.season !== 0 || q.includeSpecials);
+type Query = z.infer<typeof privateWebSeasonCalendarQuery>;
 type Episodes = NonNullable<ReturnType<typeof projectPrivateSonarrEpisodes>>;
 type Episode = Episodes[number];
 const finale = z.enum(["season", "series", "midseason"]).nullable();
