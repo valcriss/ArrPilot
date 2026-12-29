@@ -1,0 +1,466 @@
+import { z } from "zod";
+import type { acquireStartupDatabase } from "@arrpilot/database";
+import { createPrivateRead } from "./private-arr-draft-inspection.js";
+import {
+  createVerifiedArrStatus,
+  createVerifiedPrivateQualityAssessmentReader,
+} from "./verified-arr-status.js";
+import { privateQualityProfileInput } from "./private-arr-quality-profile.js";
+import { isolatedReleaseTarget } from "./isolated-arr-release-projection.js";
+import {
+  privateQualityGoalSelection,
+  preparePrivateQualityGoal,
+  projectPrivateQualityGoalProgress,
+} from "./private-quality-goal-projection.js";
+type Lease = Extract<
+  Awaited<ReturnType<typeof acquireStartupDatabase>>,
+  { status: "verified" }
+>;
+type Store = Pick<
+  Lease,
+  | "createLibraryQualityGoal"
+  | "loadLibraryQualityGoal"
+  | "listLibraryQualityGoals"
+  | "listOwnedLibraryQualityGoalHeaders"
+  | "recordLibraryQualityGoalProgress"
+  | "manageLibraryQualityGoal"
+>;
+type ReadOptions = Parameters<typeof createPrivateRead>[0];
+type Permission = Parameters<ReturnType<typeof createPrivateRead>>[2];
+type ReadAuth = Parameters<Store["loadLibraryQualityGoal"]>[2];
+type WriteAuth = Parameters<Store["createLibraryQualityGoal"]>[2];
+type Definition = Extract<
+  Awaited<ReturnType<Store["loadLibraryQualityGoal"]>>,
+  { state: "loaded" }
+>["definition"];
+const source = privateQualityProfileInput.shape.source;
+const sources = z
+  .array(source)
+  .min(1)
+  .max(25)
+  .refine((v) => new Set(v).size === v.length);
+const goalId = z.uuid();
+const version = z.int().min(1).max(2_147_483_646);
+export const qualityGoalCreateInput = privateQualityGoalSelection.extend({
+  confirmedByUser: z.literal(true),
+});
+export const qualityGoalReadInput = z.strictObject({ goalId, sources });
+export const qualityGoalHeadersInput = z.strictObject({
+  page: z.int().min(1).max(100),
+});
+export const qualityGoalHeadersOutput = z
+  .strictObject({
+    state: z.literal("headers"),
+    page: z.int().min(1).max(100),
+    total: z.int().min(0).max(100),
+    canEdit: z.boolean(),
+    headers: z
+      .array(
+        z.strictObject({
+          id: goalId,
+          criterion: privateQualityGoalSelection.shape.criterion,
+          dueOn: privateQualityGoalSelection.shape.dueOn,
+          status: z.enum(["active", "paused"]),
+          version: z.int().min(1).max(2147483647),
+        }),
+      )
+      .max(20),
+  })
+  .refine(
+    (v) =>
+      v.headers.length ===
+        Math.min(20, Math.max(0, v.total - (v.page - 1) * 20)) &&
+      new Set(v.headers.map((h) => h.id)).size === v.headers.length,
+  );
+export const qualityGoalListInput = z.strictObject({
+  sources,
+  page: z.int().min(1).max(100),
+});
+export const qualityGoalRefreshInput = qualityGoalReadInput.extend({
+  expectedVersion: version,
+  confirmedByUser: z.literal(true),
+});
+export const qualityGoalManageInput = qualityGoalReadInput.extend({
+  action: z.enum(["pause", "resume", "delete"]),
+  expectedVersion: version,
+  confirmedByUser: z.literal(true),
+});
+const progress = z
+  .strictObject({
+    evaluatedAt: z.iso.datetime(),
+    total: z.int().min(1).max(25),
+    met: z.int().min(0).max(25),
+    notMet: z.int().min(0).max(25),
+    unknown: z.int().min(0).max(25),
+    profileChanged: z.int().min(0).max(25),
+  })
+  .refine((p) => p.met + p.notMet + p.unknown + p.profileChanged === p.total);
+export const qualityGoalView = z
+  .strictObject({
+    id: goalId,
+    status: z.enum(["active", "paused"]),
+    canEdit: z.boolean(),
+    version: z.int().min(1).max(2_147_483_647),
+    createdAt: z.iso.datetime(),
+    updatedAt: z.iso.datetime(),
+    criterion: privateQualityGoalSelection.shape.criterion,
+    dueOn: privateQualityGoalSelection.shape.dueOn,
+    targets: z
+      .array(z.strictObject({ source, target: isolatedReleaseTarget }))
+      .min(1)
+      .max(25),
+    progress: progress.nullable(),
+    basis: z.literal("exact-selected-targets-native-declarations"),
+    diskEvidence: z.literal("not-checked"),
+    actionability: z.literal("not-established"),
+  })
+  .refine((v) => v.progress === null || v.progress.total === v.targets.length);
+export const qualityGoalCreatedOutput = z.strictObject({
+  state: z.literal("created"),
+  goalId,
+  version: z.literal(1),
+});
+export const qualityGoalVisibleOutput = z.strictObject({
+  state: z.literal("visible"),
+  goal: qualityGoalView,
+});
+export const qualityGoalListedOutput = z
+  .strictObject({
+    state: z.literal("listed"),
+    page: z.int().min(1).max(100),
+    total: z.int().min(0).max(100),
+    canEdit: z.boolean(),
+    goals: z.array(qualityGoalView).max(20),
+  })
+  .refine(
+    (v) =>
+      v.goals.length ===
+        Math.min(20, Math.max(0, v.total - (v.page - 1) * 20)) &&
+      new Set(v.goals.map((g) => g.id)).size === v.goals.length,
+  );
+export const qualityGoalManagedOutput = z.strictObject({
+  state: z.enum(["updated", "deleted"]),
+  id: goalId,
+  version: z.int().min(1).max(2147483647),
+});
+export function matchesQualityGoalSources(
+  goal: z.infer<typeof qualityGoalView>,
+  selected: string[],
+) {
+  const actual = new Set(goal.targets.map((t) => t.source));
+  return (
+    actual.size === selected.length && selected.every((s) => actual.has(s))
+  );
+}
+const unavailable = { state: "unavailable" as const };
+function redact(value: Definition) {
+  const p = value.progress;
+  const result = qualityGoalView.safeParse({
+    id: value.id,
+    status: value.status,
+    canEdit: value.canEdit,
+    version: value.version,
+    createdAt: new Date(value.createdAtMs).toISOString(),
+    updatedAt: new Date(value.updatedAtMs).toISOString(),
+    criterion: value.criterion,
+    dueOn: value.dueOn,
+    targets: value.targets.map(({ source, target }) => ({ source, target })),
+    progress:
+      p === null
+        ? null
+        : {
+            evaluatedAt: new Date(p.evaluatedAtMs).toISOString(),
+            total: p.total,
+            met: p.met,
+            notMet: p.notMet,
+            unknown: p.unknown,
+            profileChanged: p.profileChanged,
+          },
+    basis: "exact-selected-targets-native-declarations",
+    diskEvidence: "not-checked",
+    actionability: "not-established",
+  });
+  return result.success ? result.data : null;
+}
+function sameSources(value: Definition, selected: string[]) {
+  const actual = new Set(value.targets.map((x) => x.source));
+  return (
+    actual.size === selected.length && selected.every((s) => actual.has(s))
+  );
+}
+const live = async (p: Permission) => {
+  try {
+    return !p.signal.aborted && (await p.stillSignedIn()) && !p.signal.aborted;
+  } catch {
+    return false;
+  }
+};
+let activeGoalObservation = false;
+
+/** Active-only, read-only Arr observations. Local goal CRUD is separately
+ * confirmed. Both Web and OAuth adapters must derive authorization from the
+ * current session and exact scopes, never from supplied goal payload fields. */
+export function createPrivateLibraryQualityGoals(
+  options: ReadOptions & { store: ReadOptions["store"] & Store },
+) {
+  const active = createPrivateRead(options);
+  type Entry = z.infer<typeof privateQualityGoalSelection>["targets"][number];
+  async function observe(actor: string, entry: Entry, permission: Permission) {
+    const value = await active(
+      actor,
+      entry.source,
+      permission,
+      async (read, input, permit, revision) => {
+        const status = await createVerifiedArrStatus(read)(input, permit);
+        if (status.state !== "reachable") return null;
+        const evidence = await createVerifiedPrivateQualityAssessmentReader(
+          read,
+        )(input, permit, entry);
+        return evidence.state === "observed" ? { evidence, revision } : null;
+      },
+    );
+    return value.state === "available" ? value.value : null;
+  }
+  const budget = (p: Permission) => ({
+    ...p,
+    signal: AbortSignal.any([p.signal, AbortSignal.timeout(25_000)]),
+  });
+  return {
+    async create(
+      actor: string,
+      input: unknown,
+      p: Permission,
+      authorization: WriteAuth,
+    ) {
+      const q = qualityGoalCreateInput.safeParse(input);
+      if (!q.success || activeGoalObservation || !(await live(p)))
+        return unavailable;
+      activeGoalObservation = true;
+      try {
+        const permission = budget(p),
+          evidence = [],
+          revisions: string[] = [];
+        for (const entry of q.data.targets) {
+          if (!(await live(permission))) return unavailable;
+          const sample = await observe(actor, entry, permission);
+          if (!sample) return unavailable;
+          evidence.push(sample.evidence);
+          revisions.push(sample.revision);
+        }
+        if (!(await live(permission))) return unavailable;
+        const { confirmedByUser: _, ...selection } = q.data;
+        void _;
+        const now = Date.now(),
+          definition = preparePrivateQualityGoal(selection, evidence, now);
+        if (!definition) return unavailable;
+        return await options.store.createLibraryQualityGoal(
+          actor,
+          {
+            criterion: definition.selection.criterion,
+            dueOn: definition.selection.dueOn,
+            preparedAtMs: now,
+            targets: definition.targets.map((entry, i) => ({
+              ...entry,
+              activationId: null,
+              sourceRevision: revisions[i]!,
+            })),
+          },
+          authorization,
+        );
+      } catch {
+        return unavailable;
+      } finally {
+        activeGoalObservation = false;
+      }
+    },
+    async read(
+      actor: string,
+      input: unknown,
+      p: Permission,
+      authorization: ReadAuth,
+    ) {
+      const q = qualityGoalReadInput.safeParse(input);
+      if (!q.success || !(await live(p))) return unavailable;
+      const value = await options.store.loadLibraryQualityGoal(
+        actor,
+        q.data.goalId,
+        authorization,
+      );
+      if (
+        value.state !== "loaded" ||
+        value.definition.id !== q.data.goalId ||
+        !sameSources(value.definition, q.data.sources) ||
+        !(await live(p))
+      )
+        return unavailable;
+      const view = redact(value.definition);
+      return view ? { state: "visible" as const, goal: view } : unavailable;
+    },
+    async headers(
+      actor: string,
+      input: unknown,
+      p: Permission,
+      authorization: { sessionDigest: Uint8Array },
+    ) {
+      const q = qualityGoalHeadersInput.safeParse(input);
+      if (!q.success || !(await live(p))) return unavailable;
+      const raw = await options.store.listOwnedLibraryQualityGoalHeaders(
+        actor,
+        q.data,
+        authorization,
+      );
+      const out = qualityGoalHeadersOutput.safeParse(raw);
+      return out.success && out.data.page === q.data.page && (await live(p))
+        ? out.data
+        : unavailable;
+    },
+    async list(
+      actor: string,
+      input: unknown,
+      p: Permission,
+      authorization: ReadAuth,
+    ) {
+      const q = qualityGoalListInput.safeParse(input);
+      if (!q.success || !(await live(p))) return unavailable;
+      const value = await options.store.listLibraryQualityGoals(
+        actor,
+        q.data,
+        authorization,
+      );
+      if (
+        value.state !== "listed" ||
+        value.page !== q.data.page ||
+        value.total < 0 ||
+        value.total > 100 ||
+        value.definitions.length > 20 ||
+        value.definitions.some((d) =>
+          d.targets.some((t) => !q.data.sources.includes(t.source)),
+        ) ||
+        !(await live(p))
+      )
+        return unavailable;
+      const goals = value.definitions.map(redact);
+      if (goals.some((g) => g === null)) return unavailable;
+      return {
+        state: "listed" as const,
+        page: value.page,
+        total: value.total,
+        canEdit: value.canEdit,
+        goals: goals.filter((g) => g !== null),
+      };
+    },
+    async refresh(
+      actor: string,
+      input: unknown,
+      p: Permission,
+      authorization: WriteAuth,
+    ) {
+      const q = qualityGoalRefreshInput.safeParse(input);
+      if (!q.success || activeGoalObservation || !(await live(p)))
+        return unavailable;
+      activeGoalObservation = true;
+      try {
+        const value = await options.store.loadLibraryQualityGoal(
+          actor,
+          q.data.goalId,
+          authorization,
+        );
+        if (
+          value.state !== "loaded" ||
+          value.definition.id !== q.data.goalId ||
+          value.definition.status !== "active" ||
+          value.definition.version !== q.data.expectedVersion ||
+          !sameSources(value.definition, q.data.sources) ||
+          !(await live(p))
+        )
+          return unavailable;
+        const d = value.definition,
+          permission = budget(p),
+          evidence = [];
+        for (const entry of d.targets) {
+          if (!(await live(permission))) return unavailable;
+          const sample = await observe(
+            actor,
+            { source: entry.source, target: entry.target },
+            permission,
+          );
+          // A missing observation stays unknown, not a declaration of failure.
+          if (sample && sample.revision !== entry.sourceRevision)
+            return unavailable;
+          evidence.push(sample?.evidence ?? { state: "unavailable" });
+        }
+        if (!(await live(permission))) return unavailable;
+        const now = Date.now(),
+          result = projectPrivateQualityGoalProgress(
+            {
+              selection: { criterion: d.criterion, dueOn: d.dueOn },
+              createdAt: new Date(d.createdAtMs).toISOString(),
+              targets: d.targets.map(({ source, target, profileRevision }) => ({
+                source,
+                target,
+                profileRevision,
+              })),
+            },
+            evidence,
+            now,
+          );
+        if (!result) return unavailable;
+        const saved = await options.store.recordLibraryQualityGoalProgress(
+          actor,
+          d.id,
+          {
+            definitionVersion: d.version,
+            evaluatedAtMs: now,
+            total: result.total,
+            met: result.met,
+            notMet: result.notMet,
+            unknown: result.unknown,
+            profileChanged: result.profileChanged,
+          },
+          authorization,
+        );
+        if (saved.state !== "recorded") return unavailable;
+        if (!(await live(p))) return unavailable;
+        const view = redact({ ...d, progress: saved.progress });
+        return view ? { state: "visible" as const, goal: view } : unavailable;
+      } catch {
+        return unavailable;
+      } finally {
+        activeGoalObservation = false;
+      }
+    },
+    async manage(
+      actor: string,
+      input: unknown,
+      p: Permission,
+      authorization: WriteAuth,
+    ) {
+      const q = qualityGoalManageInput.safeParse(input);
+      if (!q.success || !(await live(p))) return unavailable;
+      // OAuth is source-scoped even for local management. Web owners can pause
+      // or delete a previously known goal when a source becomes unavailable.
+      if (!("sessionDigest" in authorization) || q.data.action === "resume") {
+        const value = await options.store.loadLibraryQualityGoal(
+          actor,
+          q.data.goalId,
+          authorization,
+        );
+        if (
+          value.state !== "loaded" ||
+          !sameSources(value.definition, q.data.sources) ||
+          !(await live(p))
+        )
+          return unavailable;
+      }
+      return options.store.manageLibraryQualityGoal(
+        actor,
+        {
+          id: q.data.goalId,
+          action: q.data.action,
+          expectedVersion: q.data.expectedVersion,
+        },
+        authorization,
+      );
+    },
+  };
+}

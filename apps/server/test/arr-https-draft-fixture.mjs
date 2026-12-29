@@ -87,6 +87,7 @@ export async function startArrHttpsDraftFixture(
           ? {
               ...row,
               runtime: 102,
+              qualityProfileId: 11,
               hasFile: true,
               movieFileId: 71,
               movieFile: {
@@ -738,6 +739,10 @@ export async function startArrHttpsDraftFixture(
           ];
           break;
         case basePath + "/api/v3/movie/21":
+          if (kind === "radarr" && detailedLibrary) {
+            payload = rows[0];
+            break;
+          }
           if (kind !== "radarr" || !releaseSearch)
             return res.writeHead(404, headers).end();
           payload = {
@@ -748,6 +753,14 @@ export async function startArrHttpsDraftFixture(
           break;
         case basePath + "/api/v3/moviefile/71":
         case basePath + "/api/v3/episodefile/71":
+          if (
+            kind === "radarr" &&
+            detailedLibrary &&
+            req.url === basePath + "/api/v3/moviefile/71"
+          ) {
+            payload = rows[0].movieFile;
+            break;
+          }
           if (
             movieMonitoringCutoff &&
             kind === "radarr" &&
@@ -902,6 +915,33 @@ export async function startArrHttpsDraftFixture(
           break;
         }
         case basePath + "/api/v3/qualityprofile":
+          if (detailedLibrary && kind === "radarr") {
+            payload = [
+              {
+                id: 11,
+                name:
+                  referenceScenario === "profile-renamed"
+                    ? "Renamed exact profile"
+                    : "Exact fixture profile",
+                cutoff: 5,
+                upgradeAllowed: true,
+                items: [
+                  {
+                    id: 0,
+                    name: null,
+                    quality: { id: 5, name: "Fixture 1080p" },
+                    allowed: true,
+                    items: [],
+                  },
+                ],
+                minFormatScore: -10,
+                cutoffFormatScore: 0,
+                minUpgradeFormatScore: 0,
+                formatItems: [],
+              },
+            ];
+            break;
+          }
           if (movieMonitoringCutoff && kind === "radarr") {
             const leaf = (id) => ({
               id: 0,

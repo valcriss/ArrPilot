@@ -1,4 +1,13 @@
 import {
+  createPrivateLibraryQualityGoals,
+  qualityGoalHeadersInput,
+  qualityGoalCreateInput,
+  qualityGoalListInput,
+  qualityGoalReadInput,
+  qualityGoalRefreshInput,
+  qualityGoalManageInput,
+} from "./private-library-quality-goals.js";
+import {
   createPrivateLibrarySearch,
   privateLibrarySearchInput,
   projectLibrarySearchCsv,
@@ -399,6 +408,30 @@ export const targetedSearchExecuteInput = z
   })
   .refine((v) => v.draftId === v.query.source);
 export const activeArrInput = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("quality-goal-headers"),
+    query: qualityGoalHeadersInput,
+  }),
+  z.strictObject({
+    action: z.literal("quality-goal-create"),
+    query: qualityGoalCreateInput,
+  }),
+  z.strictObject({
+    action: z.literal("quality-goal-list"),
+    query: qualityGoalListInput,
+  }),
+  z.strictObject({
+    action: z.literal("quality-goal-read"),
+    query: qualityGoalReadInput,
+  }),
+  z.strictObject({
+    action: z.literal("quality-goal-refresh"),
+    query: qualityGoalRefreshInput,
+  }),
+  z.strictObject({
+    action: z.literal("quality-goal-manage"),
+    query: qualityGoalManageInput,
+  }),
   ...dashboardLayoutInput.options,
   ...releaseGrabAccessInput.options,
   z
@@ -1056,6 +1089,10 @@ export function createActiveArrConnections(
     store: activeArrBindingStore(options),
   });
   const overview = createPrivateLibraryOverview({
+    ...options,
+    store: activeArrBindingStore(options),
+  });
+  const qualityGoals = createPrivateLibraryQualityGoals({
     ...options,
     store: activeArrBindingStore(options),
   });
@@ -1756,6 +1793,67 @@ export function createActiveArrConnections(
       return value
         ? { state: "library-growth" as const, result: value }
         : { state: "denied" as const };
+    }
+    if (
+      input.action === "quality-goal-headers" ||
+      input.action === "quality-goal-create" ||
+      input.action === "quality-goal-list" ||
+      input.action === "quality-goal-read" ||
+      input.action === "quality-goal-refresh" ||
+      input.action === "quality-goal-manage"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "denied" as const };
+      try {
+        const authorization = { sessionDigest: digest };
+        const result =
+          input.action === "quality-goal-headers"
+            ? await qualityGoals.headers(
+                actor,
+                input.query,
+                permission,
+                authorization,
+              )
+            : input.action === "quality-goal-create"
+              ? await qualityGoals.create(
+                  actor,
+                  input.query,
+                  permission,
+                  authorization,
+                )
+              : input.action === "quality-goal-list"
+                ? await qualityGoals.list(
+                    actor,
+                    input.query,
+                    permission,
+                    authorization,
+                  )
+                : input.action === "quality-goal-read"
+                  ? await qualityGoals.read(
+                      actor,
+                      input.query,
+                      permission,
+                      authorization,
+                    )
+                  : input.action === "quality-goal-refresh"
+                    ? await qualityGoals.refresh(
+                        actor,
+                        input.query,
+                        permission,
+                        authorization,
+                      )
+                    : await qualityGoals.manage(
+                        actor,
+                        input.query,
+                        permission,
+                        authorization,
+                      );
+        return result.state === "unavailable" || result.state === "not-visible"
+          ? { state: "denied" as const }
+          : { state: "quality-goal" as const, result };
+      } finally {
+        digest.fill(0);
+      }
     }
     if (input.action === "watch-read") {
       const result = await watch.read(

@@ -300,6 +300,58 @@ test("real local OIDC authorizes separate preference consent and never widens th
       },
     })),
   };
+  const qualityGoalId = "22222222-2222-4222-8222-222222222222";
+  const qualityGoal = {
+    id: qualityGoalId,
+    status: "active" as const,
+    canEdit: true,
+    version: 1,
+    createdAt: "2026-12-28T10:00:00Z",
+    updatedAt: "2026-12-28T10:00:00Z",
+    criterion: "configured-quality-cutoff" as const,
+    dueOn: null,
+    targets: [
+      { source, target: { kind: "film" as const, movieId: 21, tmdbId: 401 } },
+    ],
+    progress: null,
+    basis: "exact-selected-targets-native-declarations" as const,
+    diskEvidence: "not-checked" as const,
+    actionability: "not-established" as const,
+  };
+  const libraryQualityGoals = {
+    list: vi.fn(async () => ({
+      state: "listed" as const,
+      page: 1,
+      total: 1,
+      canEdit: true,
+      goals: [qualityGoal],
+    })),
+    read: vi.fn(async () => ({ state: "visible" as const, goal: qualityGoal })),
+    create: vi.fn(async () => ({
+      state: "created" as const,
+      goalId: qualityGoalId,
+      version: 1 as const,
+    })),
+    refresh: vi.fn(async () => ({
+      state: "visible" as const,
+      goal: {
+        ...qualityGoal,
+        progress: {
+          evaluatedAt: "2026-12-28T10:01:00Z",
+          total: 1,
+          met: 0,
+          notMet: 1,
+          unknown: 0,
+          profileChanged: 0,
+        },
+      },
+    })),
+    manage: vi.fn(async () => ({
+      state: "updated" as const,
+      id: qualityGoalId,
+      version: 2,
+    })),
+  };
   const watchTarget = {
     kind: "episode" as const,
     canonicalId: 42,
@@ -526,6 +578,7 @@ test("real local OIDC authorizes separate preference consent and never widens th
     libraryTaste,
     libraryLists,
     libraryWatch,
+    libraryQualityGoals,
     mediaVersions,
     libraryOverview,
     readLibraryGrowth,
@@ -788,6 +841,63 @@ test("real local OIDC authorizes separate preference consent and never widens th
       }),
     ).toContain('"basis":"single-approved-source-catalogue-not-file-proof"');
     expect(libraryLists.presence).toHaveBeenCalledOnce();
+    expect(await call(basic)).not.toContain("get_quality_goals");
+    expect(await call(extended)).toContain("get_quality_goals");
+    expect(await call(extended)).not.toContain("create_quality_goal");
+    expect(await call(extended)).not.toContain("evaluate_quality_goal");
+    expect(await call(writer)).toContain("create_quality_goal");
+    const goalQuery = { goalId: qualityGoalId, sources: [source] };
+    expect(
+      await call(extended, "tools/call", {
+        name: "get_quality_goal",
+        arguments: goalQuery,
+      }),
+    ).toContain('"canEdit":false');
+    expect(
+      await call(extended, "tools/call", {
+        name: "get_quality_goals",
+        arguments: { sources: [source], page: 1 },
+      }),
+    ).toContain('"canEdit":false');
+    expect(
+      await call(writer, "tools/call", {
+        name: "create_quality_goal",
+        arguments: {
+          criterion: "configured-quality-cutoff",
+          dueOn: null,
+          targets: qualityGoal.targets,
+          confirmedByUser: true,
+        },
+      }),
+    ).toContain('"state":"created"');
+    expect(libraryQualityGoals.create).toHaveBeenCalledOnce();
+    expect(
+      await call(writer, "tools/call", {
+        name: "evaluate_quality_goal",
+        arguments: { ...goalQuery, expectedVersion: 1, confirmedByUser: true },
+      }),
+    ).toContain('"notMet":1');
+    expect(
+      await call(writer, "tools/call", {
+        name: "manage_quality_goal",
+        arguments: {
+          ...goalQuery,
+          expectedVersion: 1,
+          action: "pause",
+          confirmedByUser: true,
+        },
+      }),
+    ).toContain('"version":2');
+    // Foreign or mismatched response is refused even when the adapter returns a well-formed goal.
+    expect(
+      await call(extended, "tools/call", {
+        name: "get_quality_goal",
+        arguments: {
+          ...goalQuery,
+          goalId: "33333333-3333-4333-8333-333333333333",
+        },
+      }),
+    ).toContain('"isError":true');
     expect(await call(basic)).not.toContain("get_watch_status");
     expect(await call(extended)).toContain("get_watch_status");
     expect(await call(extended)).toContain("get_watch_progress");

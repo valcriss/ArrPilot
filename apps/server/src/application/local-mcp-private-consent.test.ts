@@ -907,3 +907,44 @@ test("release grab consent is separate, bound to originating MFA session and exa
   expect(await policy.read(grant.id)).toBeNull();
   expect(policy.releaseGrabDigest(auth, series, signal)).toBeNull();
 });
+
+test("quality goal read capability is exact, revocable and cannot authorize a preference write", async () => {
+  let revision = "v1";
+  const policy = createLocalMcpPrivateConsent({
+    readBinding: async (_actor, id) => ({ id, revision }),
+  });
+  expect(
+    await policy.activate({
+      ...grant,
+      preferencesRead: true,
+      stillSignedIn: async () => true,
+    }),
+  ).toBe(true);
+  const signal = new AbortController();
+  const auth = {
+    token: "fixture",
+    clientId: grant.clientId,
+    scopes: ["library:read", "preferences:read"],
+    expiresAt: Math.floor(Date.now() / 1000) + 120,
+    extra: { accountId: grant.accountId, consentId: grant.id },
+  };
+  const read = policy.qualityGoalReadAuthorization(auth, series, signal.signal);
+  expect(read?.(grant.accountId, series, "v1")).toBe(true);
+  expect(read?.("other", series, "v1")).toBe(false);
+  expect(read?.(grant.accountId, movies, "v1")).toBe(false);
+  expect(read?.(grant.accountId, series, "other-rev")).toBe(false);
+  expect(policy.writeAuthorization(auth, series, signal.signal)).toBeNull();
+  expect(
+    policy.qualityGoalReadAuthorization(
+      { ...auth, scopes: ["library:read"] },
+      series,
+      signal.signal,
+    ),
+  ).toBeNull();
+  revision = "v2";
+  await policy.read(grant.id);
+  expect(read?.(grant.accountId, series, "v1")).toBe(false);
+  signal.abort();
+  expect(read?.(grant.accountId, series, "v1")).toBe(false);
+  policy.close();
+});

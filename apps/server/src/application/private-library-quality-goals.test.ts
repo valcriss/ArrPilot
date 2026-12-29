@@ -1,0 +1,336 @@
+import { expect, test, vi } from "vitest";
+import { createPrivateLibraryQualityGoals } from "./private-library-quality-goals.js";
+import {
+  attachPrivateQualityAssessment,
+  projectPrivateQualityProfiles,
+} from "./private-arr-quality-profile.js";
+const mocks = vi.hoisted(() => ({
+  withActive: vi.fn(),
+  status: vi.fn(),
+  assessment: vi.fn(),
+}));
+vi.mock("./private-arr-draft-inspection.js", () => ({
+  createPrivateRead: () => mocks.withActive,
+}));
+vi.mock("./verified-arr-status.js", () => ({
+  createVerifiedArrStatus: () => mocks.status,
+  createVerifiedPrivateQualityAssessmentReader: () => mocks.assessment,
+}));
+const source = "arr-00000000-0000-0000-0000-000000000001",
+  other = "arr-00000000-0000-0000-0000-000000000002",
+  id = "44444444-4444-4444-8444-444444444444";
+const t = { kind: "film" as const, movieId: 21, tmdbId: 401 };
+const selected = { source, target: t },
+  revision = "a".repeat(64),
+  profileRevision = "b".repeat(64);
+const query = { goalId: id, sources: [source] };
+const auth = { sessionDigest: new Uint8Array(32) },
+  guard = { authorize: () => new Uint8Array(32) };
+function makeEvidence(at = Date.now()) {
+  const p = {
+    id: 11,
+    name: "Fixture profile",
+    cutoff: 5,
+    upgradeAllowed: true,
+    items: [
+      {
+        id: 0,
+        name: null,
+        quality: { id: 5, name: "Fixture" },
+        allowed: true,
+        items: [],
+      },
+    ],
+    minFormatScore: -10,
+    cutoffFormatScore: 0,
+    minUpgradeFormatScore: 0,
+    formatItems: [],
+  };
+  return attachPrivateQualityAssessment(
+    source,
+    projectPrivateQualityProfiles(
+      "Radarr",
+      { source, profileId: 11 },
+      [p],
+      new Date(at),
+    ),
+    {
+      target: t,
+      profileId: 11,
+      monitored: true,
+      pointer: { state: "present", fileId: 71 },
+    },
+    {
+      state: "observed",
+      file: {
+        fileId: 71,
+        sizeBytes: 1200,
+        qualityId: 5,
+        qualityName: null,
+        qualitySource: null,
+        reportedResolution: 1080,
+        customFormatScore: -5,
+        customFormatNames: null,
+        languageNames: null,
+        mediaResolution: null,
+      },
+    },
+  );
+}
+function fixture() {
+  const now = Date.now() - 1000;
+  const definition = {
+    id,
+    status: "active" as const,
+    canEdit: true,
+    version: 1,
+    createdAtMs: now,
+    updatedAtMs: now,
+    criterion: "declared-file" as const,
+    dueOn: null,
+    targets: [
+      {
+        ...selected,
+        activationId: "11111111-1111-4111-8111-111111111111",
+        sourceRevision: revision,
+        profileRevision: null,
+      },
+    ],
+    progress: null,
+  };
+  const created = vi.fn(async () => ({
+    state: "created" as const,
+    goalId: id,
+    version: 1 as const,
+  }));
+  const load = vi.fn(async () => ({ state: "loaded" as const, definition }));
+  const list = vi.fn(async () => ({
+    state: "listed" as const,
+    page: 1,
+    total: 1,
+    canEdit: true,
+    definitions: [definition],
+  }));
+  const headers = vi.fn(async () => ({
+    state: "headers" as const,
+    page: 1,
+    total: 1,
+    canEdit: true,
+    headers: [
+      {
+        id,
+        criterion: "declared-file",
+        dueOn: null,
+        status: "active",
+        version: 1,
+      },
+    ],
+  }));
+  const record = vi.fn(async (_a: unknown, _i: unknown, p: unknown) => ({
+    state: "recorded" as const,
+    progress: p,
+  }));
+  const manage = vi.fn(async () => ({
+    state: "updated" as const,
+    id,
+    version: 2,
+  }));
+  const store = {
+    createLibraryQualityGoal: created,
+    loadLibraryQualityGoal: load,
+    listLibraryQualityGoals: list,
+    listOwnedLibraryQualityGoalHeaders: headers,
+    recordLibraryQualityGoalProgress: record,
+    manageLibraryQualityGoal: manage,
+  };
+  const permission = {
+    signal: new AbortController().signal,
+    stillSignedIn: async () => true,
+  };
+  mocks.withActive.mockReset().mockImplementation(async (_a, _s, _p, fn) => ({
+    state: "available",
+    value: await fn(
+      {},
+      { kind: "Radarr" },
+      { canContinue: async () => true },
+      revision,
+    ),
+  }));
+  mocks.status.mockReset().mockResolvedValue({ state: "reachable" });
+  mocks.assessment.mockReset().mockImplementation(async () => makeEvidence());
+  return {
+    service: createPrivateLibraryQualityGoals({
+      store,
+    } as unknown as Parameters<typeof createPrivateLibraryQualityGoals>[0]),
+    definition,
+    created,
+    load,
+    list,
+    headers,
+    record,
+    manage,
+    permission,
+  };
+}
+const proposal = {
+  criterion: "declared-file",
+  dueOn: null,
+  targets: [selected],
+  confirmedByUser: true,
+};
+test("explicit creation binds verified exact observation and no caller revision or activation", async () => {
+  const f = fixture();
+  expect(
+    await f.service.create(
+      "owner",
+      { ...proposal, confirmedByUser: false },
+      f.permission,
+      auth,
+    ),
+  ).toEqual({ state: "unavailable" });
+  expect(f.created).not.toHaveBeenCalled();
+  expect(
+    await f.service.create("owner", proposal, f.permission, auth),
+  ).toMatchObject({ state: "created" });
+  expect(f.created).toHaveBeenCalledWith(
+    "owner",
+    expect.objectContaining({
+      criterion: "declared-file",
+      targets: [
+        {
+          ...selected,
+          sourceRevision: revision,
+          activationId: null,
+          profileRevision: null,
+        },
+      ],
+    }),
+    auth,
+  );
+  expect(mocks.assessment).toHaveBeenCalledTimes(1);
+  mocks.status.mockResolvedValue({ state: "unavailable" });
+  expect(await f.service.create("owner", proposal, f.permission, auth)).toEqual(
+    { state: "unavailable" },
+  );
+  expect(f.created).toHaveBeenCalledTimes(1);
+});
+test("read/list project only approved local goal and never return internal revisions", async () => {
+  const f = fixture();
+  const result = await f.service.read("owner", query, f.permission, auth);
+  expect(result).toMatchObject({
+    state: "visible",
+    goal: { id, targets: [selected], progress: null },
+  });
+  expect(JSON.stringify(result)).not.toMatch(
+    /activationId|sourceRevision|profileRevision/u,
+  );
+  expect(
+    await f.service.read(
+      "owner",
+      { ...query, sources: [other] },
+      f.permission,
+      auth,
+    ),
+  ).toEqual({ state: "unavailable" });
+  expect(
+    await f.service.list(
+      "owner",
+      { sources: [source], page: 1 },
+      f.permission,
+      auth,
+    ),
+  ).toMatchObject({ state: "listed", total: 1 });
+  expect(
+    await f.service.list(
+      "owner",
+      { sources: [other], page: 1 },
+      f.permission,
+      auth,
+    ),
+  ).toEqual({ state: "unavailable" });
+  expect(
+    await f.service.headers("owner", { page: 1 }, f.permission, auth),
+  ).toMatchObject({ state: "headers", total: 1 });
+  expect(mocks.assessment).not.toHaveBeenCalled();
+});
+test("fresh exact evaluation writes only normalized counts, revision changes refuse, unavailable stays unknown", async () => {
+  const f = fixture();
+  const input = { ...query, expectedVersion: 1, confirmedByUser: true };
+  expect(
+    await f.service.refresh("owner", input, f.permission, auth),
+  ).toMatchObject({
+    state: "visible",
+    goal: { progress: { met: 1, total: 1, unknown: 0 } },
+  });
+  expect(f.record).toHaveBeenCalledWith(
+    "owner",
+    id,
+    expect.objectContaining({
+      total: 1,
+      met: 1,
+      notMet: 0,
+      unknown: 0,
+      profileChanged: 0,
+      definitionVersion: 1,
+    }),
+    auth,
+  );
+  mocks.withActive.mockResolvedValueOnce({
+    state: "available",
+    value: { evidence: makeEvidence(), revision: profileRevision },
+  });
+  expect(await f.service.refresh("owner", input, f.permission, auth)).toEqual({
+    state: "unavailable",
+  });
+  expect(f.record).toHaveBeenCalledTimes(1);
+  mocks.withActive.mockResolvedValueOnce({ state: "unavailable" });
+  expect(
+    await f.service.refresh("owner", input, f.permission, auth),
+  ).toMatchObject({
+    state: "visible",
+    goal: { progress: { met: 0, total: 1, unknown: 1 } },
+  });
+  expect(
+    await f.service.refresh(
+      "owner",
+      { ...input, expectedVersion: 2 },
+      f.permission,
+      auth,
+    ),
+  ).toEqual({ state: "unavailable" });
+});
+test("same-source OAuth management or local Web housekeeping, no implicit Arr observation", async () => {
+  const f = fixture();
+  const input = {
+    ...query,
+    expectedVersion: 1,
+    confirmedByUser: true,
+    action: "pause",
+  };
+  expect(
+    await f.service.manage(
+      "owner",
+      { ...input, sources: [other] },
+      f.permission,
+      guard,
+    ),
+  ).toEqual({ state: "unavailable" });
+  expect(f.manage).not.toHaveBeenCalled();
+  expect(
+    await f.service.manage("owner", input, f.permission, guard),
+  ).toMatchObject({ state: "updated" });
+  expect(f.manage).toHaveBeenCalledWith(
+    "owner",
+    { id, action: "pause", expectedVersion: 1 },
+    guard,
+  );
+  expect(
+    await f.service.manage(
+      "owner",
+      { ...input, sources: [other] },
+      f.permission,
+      auth,
+    ),
+  ).toMatchObject({ state: "updated" });
+  expect(mocks.assessment).not.toHaveBeenCalled();
+});

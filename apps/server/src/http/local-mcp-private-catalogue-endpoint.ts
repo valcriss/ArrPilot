@@ -1,3 +1,16 @@
+import {
+  qualityGoalCreateInput,
+  qualityGoalListInput,
+  qualityGoalReadInput,
+  qualityGoalRefreshInput,
+  qualityGoalManageInput,
+  qualityGoalCreatedOutput,
+  qualityGoalListedOutput,
+  qualityGoalVisibleOutput,
+  qualityGoalManagedOutput,
+  matchesQualityGoalSources,
+} from "../application/private-library-quality-goals.js";
+import type { createLocalMcpLibraryQualityGoals } from "../application/local-mcp-private-arr.js";
 import { classifyPrivateEpisodeFile } from "../application/private-sonarr-episode-file-filter.js";
 import {
   privateLibrarySearchInput,
@@ -663,6 +676,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   libraryTaste?: ReturnType<typeof createLocalMcpLibraryTaste>;
   libraryLists?: ReturnType<typeof createLocalMcpLibraryLists>;
   libraryWatch?: ReturnType<typeof createLocalMcpLibraryWatch>;
+  libraryQualityGoals?: ReturnType<typeof createLocalMcpLibraryQualityGoals>;
   libraryOverview?: ReturnType<typeof createLocalMcpLibraryOverview>;
   mediaVersions?: ReturnType<typeof createLocalMcpMediaVersions>;
   librarySearch?: ReturnType<typeof createLocalMcpLibrarySearch>;
@@ -1030,6 +1044,208 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 content: [{ type: "text", text: JSON.stringify(result) }],
                 structuredContent: result,
               };
+            },
+          );
+        }
+      }
+      const qualityGoals = options.libraryQualityGoals;
+      if (qualityGoals && authInfo?.scopes.includes("preferences:read")) {
+        const denied = () => ({
+          isError: true,
+          content: [
+            {
+              type: "text" as const,
+              text: "Quality goal not visible or unavailable. Read the goal state before repeating an unconfirmed change.",
+            },
+          ],
+        });
+        const answer = (value: object) => ({
+          content: [{ type: "text" as const, text: JSON.stringify(value) }],
+          structuredContent: value as Record<string, unknown>,
+        });
+        const readHints = {
+          readOnlyHint: true,
+          destructiveHint: false,
+          openWorldHint: false,
+        };
+        const writeHints = {
+          readOnlyHint: false,
+          destructiveHint: false,
+          openWorldHint: false,
+          idempotentHint: false,
+        };
+        server.registerTool(
+          "get_quality_goals",
+          {
+            description:
+              "List your own quality goals in the explicitly selected currently approved sources. No profile definition is changed; unknown and changed-profile observations remain distinct. Requires preferences:read.",
+            inputSchema: qualityGoalListInput,
+            outputSchema: qualityGoalListedOutput,
+            annotations: readHints,
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            try {
+              const out = qualityGoalListedOutput.safeParse(
+                await qualityGoals.list(authInfo, input, signal),
+              );
+              if (
+                !out.success ||
+                signal.aborted ||
+                out.data.page !== input.page ||
+                out.data.goals.some((g) =>
+                  g.targets.some((t) => !input.sources.includes(t.source)),
+                )
+              )
+                return denied();
+              return answer({
+                ...out.data,
+                canEdit:
+                  out.data.canEdit &&
+                  authInfo.scopes.includes("preferences:write"),
+                goals: out.data.goals.map((g) => ({
+                  ...g,
+                  canEdit:
+                    g.canEdit && authInfo.scopes.includes("preferences:write"),
+                })),
+              });
+            } catch {
+              return denied();
+            }
+          },
+        );
+        server.registerTool(
+          "get_quality_goal",
+          {
+            description:
+              "Read your exact personal goal and last declared progress. Include every selected approved source. No native request, no filesystem proof. Requires preferences:read.",
+            inputSchema: qualityGoalReadInput,
+            outputSchema: qualityGoalVisibleOutput,
+            annotations: readHints,
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            try {
+              const out = qualityGoalVisibleOutput.safeParse(
+                await qualityGoals.read(authInfo, input, signal),
+              );
+              if (
+                !out.success ||
+                signal.aborted ||
+                out.data.goal.id !== input.goalId ||
+                !matchesQualityGoalSources(out.data.goal, input.sources)
+              )
+                return denied();
+              return answer({
+                ...out.data,
+                goal: {
+                  ...out.data.goal,
+                  canEdit:
+                    out.data.goal.canEdit &&
+                    authInfo.scopes.includes("preferences:write"),
+                },
+              });
+            } catch {
+              return denied();
+            }
+          },
+        );
+        if (authInfo.scopes.includes("preferences:write")) {
+          server.registerTool(
+            "create_quality_goal",
+            {
+              description:
+                "After explicit confirmation, create a private consultative goal for exact selected film/episode identities, declared file or configured quality/format cutoff. Reads native declarations to pin the current profile, but never changes Arr or triggers searches or downloads. Requires preferences:write. Do not retry an uncertain create without listing existing goals.",
+              inputSchema: qualityGoalCreateInput,
+              outputSchema: qualityGoalCreatedOutput,
+              annotations: writeHints,
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(30000),
+                ctx.mcpReq.signal,
+              ]);
+              try {
+                const out = qualityGoalCreatedOutput.safeParse(
+                  await qualityGoals.create(authInfo, input, signal),
+                );
+                if (!out.success || signal.aborted) return denied();
+                return answer(out.data);
+              } catch {
+                return denied();
+              }
+            },
+          );
+          server.registerTool(
+            "evaluate_quality_goal",
+            {
+              description:
+                "Explicitly evaluate and record fresh declared progress for your exact goal version. No Arr write, search, download or physical evidence. If a profile changed, review is required. Requires preferences:write.",
+              inputSchema: qualityGoalRefreshInput,
+              outputSchema: qualityGoalVisibleOutput,
+              annotations: writeHints,
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(30000),
+                ctx.mcpReq.signal,
+              ]);
+              try {
+                const out = qualityGoalVisibleOutput.safeParse(
+                  await qualityGoals.refresh(authInfo, input, signal),
+                );
+                if (
+                  !out.success ||
+                  signal.aborted ||
+                  out.data.goal.id !== input.goalId ||
+                  out.data.goal.version !== input.expectedVersion ||
+                  !matchesQualityGoalSources(out.data.goal, input.sources)
+                )
+                  return denied();
+                return answer(out.data);
+              } catch {
+                return denied();
+              }
+            },
+          );
+          server.registerTool(
+            "manage_quality_goal",
+            {
+              description:
+                "With explicit confirmation, pause, resume or delete only your local quality goal at the exact version. Deleting a goal never deletes Arr media or files. Resume requires unchanged current source grants. Requires preferences:write.",
+              inputSchema: qualityGoalManageInput,
+              outputSchema: qualityGoalManagedOutput,
+              annotations: { ...writeHints, destructiveHint: true },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              try {
+                const out = qualityGoalManagedOutput.safeParse(
+                  await qualityGoals.manage(authInfo, input, signal),
+                );
+                if (
+                  !out.success ||
+                  signal.aborted ||
+                  out.data.id !== input.goalId ||
+                  out.data.state !==
+                    (input.action === "delete" ? "deleted" : "updated") ||
+                  out.data.version !==
+                    input.expectedVersion + (input.action === "delete" ? 0 : 1)
+                )
+                  return denied();
+                return answer(out.data);
+              } catch {
+                return denied();
+              }
             },
           );
         }

@@ -945,6 +945,63 @@ export function createLocalMcpPrivateConsent({
     // digest crosses the MCP boundary. The fresh verifier is called before
     // acquiring the DB lock; the closure checks expiry, grant, source and
     // process-local revocation again after the lock is acquired.
+    /** Read-only snapshot guard for an internal goal definition. The async
+     * originating-session check is still mandatory outside the DB read. */
+    qualityGoalReadAuthorization(
+      auth: AuthInfo,
+      source: string,
+      signal: AbortSignal,
+    ) {
+      const id = auth.extra?.["consentId"],
+        actor = auth.extra?.["accountId"],
+        deadline = auth.expiresAt;
+      if (
+        typeof id !== "string" ||
+        typeof actor !== "string" ||
+        deadline === undefined ||
+        !Number.isSafeInteger(deadline) ||
+        !auth.scopes.includes("library:read") ||
+        !auth.scopes.includes("preferences:read") ||
+        auth.scopes.some(
+          (s) =>
+            !["library:read", "preferences:read", "preferences:write"].includes(
+              s,
+            ),
+        )
+      )
+        return null;
+      const grant = grants.get(id),
+        snapshot = grant?.sources.get(source);
+      if (
+        !grant ||
+        !snapshot ||
+        grant.accountId !== actor ||
+        grant.clientId !== auth.clientId ||
+        grant.preferencesRead !== true ||
+        (auth.scopes.includes("preferences:write") &&
+          grant.preferencesWrite !== true)
+      )
+        return null;
+      return (
+        currentActor: string,
+        currentSource: string,
+        revision: string,
+      ) => {
+        try {
+          return (
+            !signal.aborted &&
+            live(id, grant) &&
+            deadline > Math.floor(now() / 1000) &&
+            currentActor === actor &&
+            currentSource === source &&
+            revision === snapshot.revision &&
+            grant.sources.get(source) === snapshot
+          );
+        } catch {
+          return false;
+        }
+      };
+    },
     writeAuthorization(auth: AuthInfo, source: string, signal: AbortSignal) {
       const id = auth.extra?.["consentId"],
         actor = auth.extra?.["accountId"];

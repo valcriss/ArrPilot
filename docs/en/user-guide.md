@@ -16,6 +16,20 @@ The integrated `diagnose_instance`, `diagnose_download` and `get_diagnostic_repo
 
 Upcoming work on periodic capture of diagnostic reports and exact masked incident episodes is integrated only after the corresponding PRs pass and merge; check the current branch and [acceptance status](/acceptance) rather than assuming release availability.
 
+## Personal quality goals (exact selection)
+
+In the active source's **Declared viewing** panel, open **Personal quality goals** and read your goals. An account with permission to edit its preferences can select exact Radarr film or Sonarr episode identities in that source, choose a criterion and optional due date, and confirm. A goal does not change an Arr profile or start a search or download. Targets are source copies, not unique works.
+
+- **Declared file**: exact file declaration reported by Arr, not a physical disk check.
+- **Configured quality cutoff**: allowed quality, configured cutoff and known minimum format score; the effective floor with upgrades disabled is not the personal target.
+- **Configured quality and format score**: additionally requires the configured custom-format target score.
+
+Use **Evaluate this goal** to record a fresh explicitly confirmed observation. Met, not met, unknown and changed-profile counts are separate, over the whole selected denominator. A changed profile requires review rather than silently replacing the target. Pause, resume or delete only the local goal. If a response is uncertain, read the list before recreating a goal.
+
+**Manage my local records** shows only your own goal headers, even after source access is revoked. You can pause or delete the record without accessing old media details.
+
+This first tranche covers 1–25 explicit identities and a per-source Web view; MCP supports a selection of currently approved sources. Dynamic lists and collections, whole-series expansion, automatic periodic evaluation and goal notifications remain to be qualified. Current source permissions and activation remain required. No historical or physical-file proof is invented.
+
 ## Safe controls
 
 A release search is consultative. Explicit selection requires the right source and candidate under a current approved grant; test that the command is not replayed after an ambiguous response. No direct client pause, purge or media deletion is part of this V1 scope.

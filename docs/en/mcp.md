@@ -21,3 +21,7 @@ These are prompts to try on a controlled fixture, not claims of successful tests
 If an interactive release query is available, make the search consultative; a selection is a separate explicitly authorized operation. Never use the client to bypass a required source permission.
 
 [Acceptance and limits](/acceptance).
+
+## Personal quality goals
+
+`get_quality_goals` and `get_quality_goal` require `library:read` and `preferences:read`. Supply the selected sources and local goal ID for detail; every goal source must still be approved. `create_quality_goal`, `evaluate_quality_goal` and `manage_quality_goal` also require `preferences:write`, explicit confirmation, and the current version for existing-goal changes. Evaluation is read-only towards Arr and records bounded local counts. No profile writes or download effects. Internal source and profile revisions are never returned. If a response is ambiguous, read before repeating the request.

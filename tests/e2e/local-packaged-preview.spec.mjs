@@ -5814,6 +5814,9 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       updatedAtMs: null,
     };
     const watchActions = [];
+    const goalActions = [];
+    let goal = null;
+    const goalId = "44444444-4444-4444-8444-444444444444";
     const actions = [];
     await page.route("**/api/v1/demo/instance-drafts", async (route) => {
       const response = await route.fetch();
@@ -5983,6 +5986,121 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
               },
             },
           });
+        }
+        if (input.action.startsWith("quality-goal-")) {
+          goalActions.push(input.action);
+          const q = input.query;
+          if (input.action === "quality-goal-headers") {
+            expect(q).toEqual({ page: 1 });
+            return route.fulfill({
+              json: {
+                state: "quality-goal",
+                result: {
+                  state: "headers",
+                  page: 1,
+                  total: goal ? 1 : 0,
+                  canEdit: true,
+                  headers: goal
+                    ? [
+                        {
+                          id: goal.id,
+                          criterion: goal.criterion,
+                          dueOn: goal.dueOn,
+                          status: goal.status,
+                          version: goal.version,
+                        },
+                      ]
+                    : [],
+                },
+              },
+            });
+          }
+          if (input.action === "quality-goal-list") {
+            expect(q).toEqual({ sources: [id], page: 1 });
+            return route.fulfill({
+              json: {
+                state: "quality-goal",
+                result: {
+                  state: "listed",
+                  page: 1,
+                  total: goal ? 1 : 0,
+                  canEdit: true,
+                  goals: goal ? [goal] : [],
+                },
+              },
+            });
+          }
+          if (input.action === "quality-goal-create") {
+            expect(q).toEqual({
+              criterion: "configured-quality-cutoff",
+              dueOn: null,
+              targets: [{ source: id, target: selectedTarget }],
+              confirmedByUser: true,
+            });
+            goal = {
+              id: goalId,
+              status: "active",
+              canEdit: true,
+              version: 1,
+              createdAt: "2026-12-28T10:00:00Z",
+              updatedAt: "2026-12-28T10:00:00Z",
+              criterion: q.criterion,
+              dueOn: null,
+              targets: q.targets,
+              progress: null,
+              basis: "exact-selected-targets-native-declarations",
+              diskEvidence: "not-checked",
+              actionability: "not-established",
+            };
+            return route.fulfill({
+              json: {
+                state: "quality-goal",
+                result: { state: "created", goalId, version: 1 },
+              },
+            });
+          }
+          if (input.action === "quality-goal-refresh") {
+            expect(q).toEqual({
+              goalId,
+              sources: [id],
+              expectedVersion: 1,
+              confirmedByUser: true,
+            });
+            goal = {
+              ...goal,
+              progress: {
+                evaluatedAt: "2026-12-28T10:01:00Z",
+                total: 1,
+                met: 0,
+                notMet: 1,
+                unknown: 0,
+                profileChanged: 0,
+              },
+            };
+            return route.fulfill({
+              json: {
+                state: "quality-goal",
+                result: { state: "visible", goal },
+              },
+            });
+          }
+          if (input.action === "quality-goal-manage") {
+            expect(q).toEqual({
+              goalId,
+              sources: [id],
+              expectedVersion: 1,
+              confirmedByUser: true,
+              action: "delete",
+            });
+            goal = null;
+            return route.fulfill({
+              json: {
+                state: "quality-goal",
+                result: { state: "deleted", id: goalId, version: 1 },
+              },
+            });
+          }
+          throw Error("unexpected quality goal action");
         }
         if (
           ["watch-read", "watch-save", "watch-series"].includes(input.action)
@@ -7860,6 +7978,73 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "watch-series",
       "watch-series",
     ]);
+    const goals = page.getByRole("region", {
+      name: "Objectifs personnels de qualité",
+    });
+    await goals.getByRole("button", { name: "Lire mes objectifs" }).click();
+    await expect(goals.getByRole("status")).toHaveText(
+      "0 objectif(s) dans cette source",
+    );
+    await goals
+      .getByLabel("Critère personnel")
+      .selectOption("configured-quality-cutoff");
+    await goals.getByLabel("Identifiant natif de la série").fill("2");
+    await goals.getByLabel("Identifiant natif de l’épisode").fill("3");
+    await goals.getByLabel("Saison (0 pour les spéciaux)").fill("1");
+    await goals.getByLabel("Numéro de l’épisode").fill("3");
+    await goals
+      .getByRole("button", { name: "Ajouter la cible à la sélection" })
+      .click();
+    await expect(
+      goals.getByText("Série #2 · S1 E3 (#3)", { exact: false }),
+    ).toBeVisible();
+    page.once("dialog", (d) => d.dismiss());
+    await goals
+      .getByRole("button", { name: "Créer l’objectif personnel" })
+      .click();
+    expect(goalActions).toEqual(["quality-goal-list"]);
+    page.once("dialog", (d) => d.accept());
+    await goals
+      .getByRole("button", { name: "Créer l’objectif personnel" })
+      .click();
+    await expect(goals.getByRole("status")).toHaveText(
+      "1 objectif(s) dans cette source",
+    );
+    await expect(
+      goals.getByRole("heading", { name: "Qualité cible configurée" }),
+    ).toBeVisible();
+    page.once("dialog", (d) => d.accept());
+    await goals.getByRole("button", { name: "Évaluer cet objectif" }).click();
+    await expect(
+      goals.getByText(/Atteints : 0\/1 · Non atteints : 1 · Inconnus : 0/u),
+    ).toBeVisible();
+    page.once("dialog", (d) => d.dismiss());
+    await goals.getByRole("button", { name: "Supprimer l’objectif" }).click();
+    await expect(
+      goals.getByRole("heading", { name: "Qualité cible configurée" }),
+    ).toBeVisible();
+    page.once("dialog", (d) => d.accept());
+    await goals.getByRole("button", { name: "Supprimer l’objectif" }).click();
+    await expect(goals.getByRole("status")).toHaveText(
+      "0 objectif(s) dans cette source",
+    );
+    await goals
+      .getByRole("button", { name: "Gérer mes fiches locales" })
+      .click();
+    await expect(goals.getByRole("status")).toHaveText(
+      "0 fiche(s) personnelle(s)",
+    );
+    expect(goalActions).toEqual([
+      "quality-goal-list",
+      "quality-goal-create",
+      "quality-goal-list",
+      "quality-goal-refresh",
+      "quality-goal-list",
+      "quality-goal-manage",
+      "quality-goal-list",
+      "quality-goal-headers",
+    ]);
+
     const growth = page.getByRole("region", {
       name: "Historique de la bibliothèque",
     });
@@ -8308,6 +8493,11 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
             "watch-read",
             "watch-save",
             "watch-series",
+            "quality-goal-list",
+            "quality-goal-create",
+            "quality-goal-refresh",
+            "quality-goal-manage",
+            "quality-goal-headers",
           ].includes(a),
       ),
     ).toEqual([

@@ -25,6 +25,7 @@ import {
   createLocalMcpLibraryTaste,
   createLocalMcpLibraryLists,
   createLocalMcpLibraryWatch,
+  createLocalMcpLibraryQualityGoals,
   createLocalMcpLibraryOverview,
   createLocalMcpMediaVersions,
   createLocalMcpLibrarySearch,
@@ -416,6 +417,15 @@ export async function startLocalPrivateMcpTrial(
               revalidate: ({ token }) =>
                 runtime?.revalidate(token) ?? Promise.resolve(null),
             }),
+            libraryQualityGoals: createLocalMcpLibraryQualityGoals(
+              inspection,
+              {
+                readConsent: catalogue.consent.read,
+                revalidate: ({ token }) =>
+                  runtime?.revalidate(token) ?? Promise.resolve(null),
+              },
+              catalogue.consent,
+            ),
             libraryWatch: createLocalMcpLibraryWatch(
               inspection,
               {

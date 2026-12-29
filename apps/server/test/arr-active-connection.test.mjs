@@ -20,6 +20,7 @@ import {
   createLocalMcpLibraryLists,
   createLocalMcpLibraryOverview,
   createLocalMcpLibraryWatch,
+  createLocalMcpLibraryQualityGoals,
 } from "../dist/application/local-mcp-private-arr.js";
 import { createLocalMcpPrivateCatalogueEndpoint } from "../dist/http/local-mcp-private-catalogue-endpoint.js";
 import { startLocalMcpPrivateCatalogueListener } from "../dist/http/local-mcp-private-catalogue-listener.js";
@@ -345,6 +346,11 @@ test("local Web activation and current grant bind real TLS reads and separate MC
           oauth,
           catalogue.consent,
         ),
+        libraryQualityGoals: createLocalMcpLibraryQualityGoals(
+          mcpOptions,
+          oauth,
+          catalogue.consent,
+        ),
         libraryWatch: createLocalMcpLibraryWatch(
           mcpOptions,
           oauth,
@@ -532,6 +538,110 @@ test("local Web activation and current grant bind real TLS reads and separate MC
     true,
   );
   assert.equal(totalReads(), beforeDeniedMetrics);
+  // Exact personal goals through real authenticated Web and SDK routes; the
+  // synthetic Arr fixture provides stable declared file/profile evidence.
+  const goalTargets = [
+    { source: radarrId, target: { kind: "film", movieId: 21, tmdbId: 401 } },
+  ];
+  const radix = fixtures.get(radarrId).fixture;
+  const goalWrites = radix.countMovieMonitoringPuts() + radix.countMoviePosts();
+  const goalQuery = {
+    criterion: "configured-quality-and-format-target",
+    dueOn: "2027-01-31",
+    targets: goalTargets,
+    confirmedByUser: true,
+  };
+  const ownerGoal = await run({
+    action: "quality-goal-create",
+    query: goalQuery,
+  });
+  assert.equal(ownerGoal.state, "quality-goal");
+  assert.equal(ownerGoal.result.state, "created");
+  const goalId = ownerGoal.result.goalId,
+    goalRead = { goalId, sources: [radarrId] };
+  const goalReadCall = { name: "get_quality_goal", arguments: goalRead };
+  const beforeGoalReads = totalReads();
+  assert.deepEqual(
+    await secondRun({ action: "quality-goal-read", query: goalRead }),
+    { state: "denied" },
+  );
+  assert.equal((await recipientSdk.callTool(goalReadCall)).isError, true);
+  const ownerView = await ownerSdk.callTool(goalReadCall);
+  assert.equal(ownerView.structuredContent.goal.id, goalId);
+  assert.equal(ownerView.structuredContent.goal.progress, null);
+  assert.doesNotMatch(
+    JSON.stringify(ownerView),
+    /profileRevision|sourceRevision|activationId|private-stats-file/u,
+  );
+  assert.equal(totalReads(), beforeGoalReads);
+  const evaluation = await ownerSdk.callTool({
+    name: "evaluate_quality_goal",
+    arguments: { ...goalRead, expectedVersion: 1, confirmedByUser: true },
+  });
+  assert.notEqual(evaluation.isError, true);
+  assert.equal(evaluation.structuredContent.goal.progress.notMet, 1);
+  assert.equal(evaluation.structuredContent.goal.progress.met, 0);
+  const ownerWebView = await run({
+    action: "quality-goal-read",
+    query: goalRead,
+  });
+  assert.deepEqual(ownerWebView.result.goal, evaluation.structuredContent.goal);
+  radix.setReferenceScenario("profile-renamed");
+  const changed = await run({
+    action: "quality-goal-refresh",
+    query: { ...goalRead, expectedVersion: 1, confirmedByUser: true },
+  });
+  assert.equal(changed.result.goal.progress.profileChanged, 1);
+  assert.equal(changed.result.goal.progress.met, 0);
+  radix.setReferenceScenario("normal");
+  const ownSecond = await recipientSdk.callTool({
+    name: "create_quality_goal",
+    arguments: { ...goalQuery, criterion: "declared-file" },
+  });
+  assert.notEqual(ownSecond.isError, true);
+  const secondGoalId = ownSecond.structuredContent.goalId;
+  assert.deepEqual(
+    await run({
+      action: "quality-goal-read",
+      query: { goalId: secondGoalId, sources: [radarrId] },
+    }),
+    { state: "denied" },
+  );
+  const ownList = await recipientSdk.callTool({
+    name: "get_quality_goals",
+    arguments: { sources: [radarrId], page: 1 },
+  });
+  assert.equal(ownList.structuredContent.total, 1);
+  assert.equal(ownList.structuredContent.goals[0].id, secondGoalId);
+  const deniedGoalBefore = totalReads();
+  assert.equal(
+    (
+      await recipientSdk.callTool({
+        name: "create_quality_goal",
+        arguments: {
+          ...goalQuery,
+          targets: [
+            {
+              source: sonarrId,
+              target: {
+                kind: "episode",
+                seriesId: 21,
+                episodeId: 91,
+                seasonNumber: 1,
+                episodeNumber: 1,
+              },
+            },
+          ],
+        },
+      })
+    ).isError,
+    true,
+  );
+  assert.equal(totalReads(), deniedGoalBefore);
+  assert.equal(
+    radix.countMovieMonitoringPuts() + radix.countMoviePosts(),
+    goalWrites,
+  );
   const beforeList = totalReads();
   const writeList = (operation) =>
     run({
@@ -716,6 +826,22 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   );
   assert.deepEqual(await secondRun(readList), { state: "denied" });
   assert.deepEqual(await secondRun(watchRead), { state: "denied" });
+  assert.deepEqual(
+    await secondRun({
+      action: "quality-goal-read",
+      query: { goalId: secondGoalId, sources: [radarrId] },
+    }),
+    { state: "denied" },
+  );
+  assert.equal(
+    (
+      await recipientSdk.callTool({
+        name: "get_quality_goal",
+        arguments: { goalId: secondGoalId, sources: [radarrId] },
+      })
+    ).isError,
+    true,
+  );
   assert.equal(
     (await sdkReadList(recipientSdk, radarrId, listId)).isError,
     true,
@@ -729,6 +855,28 @@ test("local Web activation and current grant bind real TLS reads and separate MC
       .length,
     0,
   );
+  const staleHeaders = await secondRun({
+    action: "quality-goal-headers",
+    query: { page: 1 },
+  });
+  assert.equal(staleHeaders.result.state, "headers");
+  assert.equal(staleHeaders.result.total, 1);
+  assert.equal(staleHeaders.result.headers[0].id, secondGoalId);
+  assert.doesNotMatch(
+    JSON.stringify(staleHeaders),
+    /sourceRevision|activationId|targets|profileRevision/u,
+  );
+  const staleDelete = await secondRun({
+    action: "quality-goal-manage",
+    query: {
+      goalId: secondGoalId,
+      sources: [radarrId],
+      expectedVersion: 1,
+      action: "delete",
+      confirmedByUser: true,
+    },
+  });
+  assert.equal(staleDelete.result.state, "deleted");
   assert.equal(totalReads(), afterPresence);
   const ownerAfterRemoval = await run({ action: "read", draftId: radarrId });
   assert.equal(ownerAfterRemoval.state, "available");

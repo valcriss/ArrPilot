@@ -101,6 +101,31 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
       "DATABASE_SCHEMA_LAYOUT",
     ],
     [
+      "missing quality goal table",
+      "DROP TABLE library_quality_goals",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing quality goal target table",
+      "DROP TABLE library_quality_goal_targets",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing quality goal progress table",
+      "DROP TABLE library_quality_goal_progress",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing quality goal exact target index",
+      "DROP INDEX library_quality_goal_targets_identity_idx",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "nonunique quality goal exact target index",
+      "DROP INDEX library_quality_goal_targets_identity_idx; CREATE INDEX library_quality_goal_targets_identity_idx ON library_quality_goal_targets(goal_id,source_id,kind,native_id)",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
       "missing dashboard layout table",
       "DROP TABLE dashboard_layout_preferences",
       "DATABASE_SCHEMA_LAYOUT",

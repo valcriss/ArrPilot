@@ -21,3 +21,17 @@ La capture périodique de rapports et les épisodes d'incidents par transfert ma
 Une recherche de release reste consultative. La sélection explicite exige la bonne source et le bon candidat avec un droit courant approuvé ; testez l'absence de rejeu après réponse ambiguë. La pause directe du client, l'effacement et la suppression de médias ne font pas partie du périmètre V1.
 
 À lire : [parcours privés et commandes](https://github.com/valcriss/ArrPilot/blob/main/docs/local-private-read.md), [compatibilité native](https://github.com/valcriss/ArrPilot/blob/main/docs/arr-compatibility.md).
+
+## Objectifs personnels de qualité (sélection exacte)
+
+Dans le panneau **Visionnage déclaré** d'une source active, ouvrez **Objectifs personnels de qualité** et lisez vos objectifs. Avec un compte autorisé à modifier ses préférences, composez une sélection d'identifiants exacts (film Radarr ou épisode Sonarr) de cette source, choisissez un critère et éventuellement une échéance, puis confirmez. L'objectif ne change aucun profil Arr et ne lance aucune recherche, aucun téléchargement. Les cibles sont des copies dans les sources, pas des œuvres uniques.
+
+- **Fichier déclaré** : présence exacte remontée par Arr, pas de contrôle du disque.
+- **Qualité cible configurée** : qualité autorisée, cutoff configuré et score minimal connu ; le seuil effectif lorsque les upgrades sont désactivés ne remplace pas l'objectif.
+- **Qualité et score cibles configurés** : inclut aussi le score cible configuré des formats personnalisés.
+
+Utilisez **Évaluer cet objectif** pour enregistrer une nouvelle observation explicitement confirmée. Atteints, non atteints, inconnus et profils modifiés sont comptés séparément sur le dénominateur de toute la sélection. Un profil modifié impose une nouvelle revue ; il n'est pas silencieusement substitué. Vous pouvez mettre en pause, reprendre ou supprimer le seul objectif local. Après une réponse incertaine, relisez la liste avant de recréer une fiche.
+
+Le bouton **Gérer mes fiches locales** affiche uniquement les en-têtes de vos objectifs personnels, même après révocation d’une source. Vous pouvez mettre la fiche en pause ou la supprimer sans accéder aux anciens détails média.
+
+La première tranche couvre 1 à 25 identités explicites et la consultation Web par source ; le MCP permet une sélection de sources autorisées. Les listes et collections dynamiques, la reconstitution de séries entières, l'évaluation automatique périodique et les notifications d'objectif restent à qualifier. Les droits et activations actuels restent nécessaires ; aucun historique de qualité ou preuve physique n'est inventé.
