@@ -1,0 +1,63 @@
+name: Weekly upstream review
+on:
+  schedule:
+    - cron: "53 4 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arrpilot-upstream-review
+  cancel-in-progress: false
+
+jobs:
+  dependencies:
+    if: github.repository == 'valcriss/ArrPilot' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: npm install --global "$(node -p "require('./package.json').packageManager")"
+      - run: pnpm install --frozen-lockfile
+      - name: Collect outdated dependencies without modifying the lockfile
+        run: |
+          bash .github/scripts/outdated-review.sh "$RUNNER_TEMP/arrpilot-outdated.json"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arrpilot-outdated-dependencies
+          path: ${{ runner.temp }}/arrpilot-outdated.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  openapi:
+    if: github.repository == 'valcriss/ArrPilot' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Compare selected reads against the latest official stable Arr schemas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash .github/scripts/upstream-openapi-review.sh "$RUNNER_TEMP/arrpilot-openapi-review"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arrpilot-upstream-openapi-review
+          path: ${{ runner.temp }}/arrpilot-openapi-review/
+          if-no-files-found: warn
+          retention-days: 90

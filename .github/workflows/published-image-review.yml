@@ -1,0 +1,49 @@
+name: Published image review
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arrpilot-published-image-review
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    # Only official, numeric published releases. No candidate tags, push or login.
+    if: github.repository == 'valcriss/ArrPilot' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the pinned Trivy executable
+        run: |
+          set -euo pipefail
+          scanner=trivy_0.77.0_Linux-64bit.tar.gz
+          mkdir "$RUNNER_TEMP/arrpilot-review-scanner"
+          curl --proto '=https' --proto-redir '=https' -fLsS --retry 2 --max-time 180 \
+            "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/$scanner" \
+            -o "$RUNNER_TEMP/arrpilot-review-scanner/$scanner"
+          cd "$RUNNER_TEMP/arrpilot-review-scanner"
+          printf '%s  %s\n' c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 "$scanner" | sha256sum --check
+          tar -xzf "$scanner" trivy
+          ./trivy --version
+      - name: Scan unique anonymous release platform digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/scripts/published-image-review.py \
+            "$RUNNER_TEMP/arrpilot-review-scanner/trivy" "$RUNNER_TEMP/arrpilot-published-review"
+      - name: Retain the report even if incomplete
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arrpilot-published-image-review
+          path: ${{ runner.temp }}/arrpilot-published-review/
+          if-no-files-found: warn
+          retention-days: 30

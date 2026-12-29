@@ -4,9 +4,16 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: "41 3 * * 0"
 
 permissions:
   contents: read
+
+# Superseded PR runs alone may be cancelled; main and manual runs keep separate groups.
+concurrency:
+  group: arrpilot-ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CI: "true"
@@ -34,6 +41,14 @@ jobs:
         run: pnpm docs:build && pnpm docs:test
       - run: pnpm typecheck
       - run: pnpm test:coverage
+      - name: Retain coverage evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: isolated-unit-coverage
+          path: coverage/lcov.info
+          if-no-files-found: warn
+          retention-days: 30
       - run: pnpm --filter @arrpilot/security test
       - run: pnpm --filter @arrpilot/database test:migrations
       - run: pnpm --filter @arrpilot/database test:settings
@@ -123,7 +138,7 @@ jobs:
             playwright-report/
             test-results/
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 14
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: success()
@@ -135,7 +150,7 @@ jobs:
             test-results/**/arrpilot-local-setup.png
             test-results/**/arrpilot-installation-diagnostics.png
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
 
   acceptance-evidence:
     name: Performance and accessibility evidence
