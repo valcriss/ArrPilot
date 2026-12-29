@@ -5816,6 +5816,7 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     const watchActions = [];
     const goalActions = [];
     let goal = null;
+    let goalSchedule = null;
     const goalId = "44444444-4444-4444-8444-444444444444";
     const actions = [];
     await page.route("**/api/v1/demo/instance-drafts", async (route) => {
@@ -6026,6 +6027,49 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                   total: goal ? 1 : 0,
                   canEdit: true,
                   goals: goal ? [goal] : [],
+                },
+              },
+            });
+          }
+          if (input.action === "quality-goal-schedule") {
+            expect(q).toEqual({ goalId, sources: [id] });
+            return route.fulfill({
+              json: {
+                state: "quality-goal",
+                result: {
+                  state: "schedule",
+                  goalId,
+                  runnerAvailable: true,
+                  schedule: goalSchedule,
+                },
+              },
+            });
+          }
+          if (input.action === "quality-goal-configure-schedule") {
+            expect(q).toEqual({
+              goalId,
+              sources: [id],
+              expectedDefinitionVersion: 1,
+              expectedScheduleVersion: goalSchedule?.version ?? 0,
+              mode: goalSchedule ? "off" : "daily",
+              confirmedByUser: true,
+            });
+            goalSchedule = {
+              definitionVersion: 1,
+              version: (goalSchedule?.version ?? 0) + 1,
+              intervalDays: 1,
+              status: q.mode === "off" ? "disabled" : "enabled",
+              reason: q.mode === "off" ? "disabled" : "configured",
+              nextDueAtMs: q.mode === "off" ? null : Date.now() + 86400000,
+            };
+            return route.fulfill({
+              json: {
+                state: "quality-goal",
+                result: {
+                  state: "configured",
+                  goalId,
+                  runnerAvailable: true,
+                  schedule: goalSchedule,
                 },
               },
             });
@@ -8018,6 +8062,29 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await expect(
       goals.getByText(/Atteints : 0\/1 · Non atteints : 1 · Inconnus : 0/u),
     ).toBeVisible();
+    await goals
+      .getByRole("button", { name: "Planification de cet objectif" })
+      .click();
+    await expect(
+      goals.getByText("Évaluation périodique désactivée", { exact: true }),
+    ).toBeVisible();
+    page.once("dialog", (d) => d.dismiss());
+    await goals.getByRole("button", { name: "Activer chaque jour" }).click();
+    expect(
+      goalActions.filter((a) => a === "quality-goal-configure-schedule"),
+    ).toHaveLength(0);
+    page.once("dialog", (d) => d.accept());
+    await goals.getByRole("button", { name: "Activer chaque jour" }).click();
+    await expect(
+      goals.getByText(/Évaluation activée · Chaque jour/u),
+    ).toBeVisible();
+    page.once("dialog", (d) => d.accept());
+    await goals
+      .getByRole("button", { name: "Désactiver l’évaluation périodique" })
+      .click();
+    await expect(
+      goals.getByText("Évaluation périodique désactivée", { exact: true }),
+    ).toBeVisible();
     page.once("dialog", (d) => d.dismiss());
     await goals.getByRole("button", { name: "Supprimer l’objectif" }).click();
     await expect(
@@ -8040,6 +8107,11 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "quality-goal-list",
       "quality-goal-refresh",
       "quality-goal-list",
+      "quality-goal-schedule",
+      "quality-goal-configure-schedule",
+      "quality-goal-schedule",
+      "quality-goal-configure-schedule",
+      "quality-goal-schedule",
       "quality-goal-manage",
       "quality-goal-list",
       "quality-goal-headers",
@@ -8498,6 +8570,8 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
             "quality-goal-refresh",
             "quality-goal-manage",
             "quality-goal-headers",
+            "quality-goal-schedule",
+            "quality-goal-configure-schedule",
           ].includes(a),
       ),
     ).toEqual([

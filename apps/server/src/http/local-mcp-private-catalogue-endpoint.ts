@@ -4,6 +4,8 @@ import {
   qualityGoalReadInput,
   qualityGoalRefreshInput,
   qualityGoalManageInput,
+  qualityGoalScheduleInput,
+  qualityGoalScheduleOutput,
   qualityGoalCreatedOutput,
   qualityGoalListedOutput,
   qualityGoalVisibleOutput,
@@ -1156,7 +1158,78 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             }
           },
         );
+        server.registerTool(
+          "get_quality_goal_schedule",
+          {
+            description:
+              "Read your exact goal's automatic evaluation opt-in and next due date. No native request. Include every selected approved source. Requires preferences:read.",
+            inputSchema: qualityGoalReadInput,
+            outputSchema: qualityGoalScheduleOutput,
+            annotations: readHints,
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            try {
+              const out = qualityGoalScheduleOutput.safeParse(
+                await qualityGoals.schedule(authInfo, input, signal),
+              );
+              if (
+                !out.success ||
+                signal.aborted ||
+                out.data.state !== "schedule" ||
+                out.data.goalId !== input.goalId
+              )
+                return denied();
+              return answer(out.data);
+            } catch {
+              return denied();
+            }
+          },
+        );
         if (authInfo.scopes.includes("preferences:write")) {
+          server.registerTool(
+            "configure_quality_goal_schedule",
+            {
+              description:
+                "After explicit informed confirmation, enable read-only daily or weekly evaluation of this exact personal goal, or turn it off. This is a persistent opt-in, not reuse of your OAuth session. No Arr write, search or download. Read the goal and schedule first for both expected versions. Requires preferences:write and the optional server scheduler for enabling.",
+              inputSchema: qualityGoalScheduleInput,
+              outputSchema: qualityGoalScheduleOutput,
+              annotations: writeHints,
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              try {
+                const out = qualityGoalScheduleOutput.safeParse(
+                  await qualityGoals.configureSchedule(authInfo, input, signal),
+                );
+                const v = out.success ? out.data.schedule : null;
+                if (
+                  !out.success ||
+                  signal.aborted ||
+                  out.data.state !== "configured" ||
+                  out.data.goalId !== input.goalId ||
+                  !v ||
+                  v.definitionVersion !== input.expectedDefinitionVersion ||
+                  v.version !== input.expectedScheduleVersion + 1 ||
+                  v.status !==
+                    (input.mode === "off" ? "disabled" : "enabled") ||
+                  (input.mode !== "off" &&
+                    (!out.data.runnerAvailable ||
+                      v.intervalDays !== (input.mode === "daily" ? 1 : 7)))
+                )
+                  return denied();
+                return answer(out.data);
+              } catch {
+                return denied();
+              }
+            },
+          );
           server.registerTool(
             "create_quality_goal",
             {

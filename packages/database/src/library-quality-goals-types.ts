@@ -98,3 +98,52 @@ export type LibraryQualityGoalHeadersResult =
       canEdit: boolean;
       headers: LibraryQualityGoalHeader[];
     };
+
+/** Only local display metadata; claim IDs and private binding revisions never
+ * belong to Web/MCP outputs. Version is independent of goal definition CAS. */
+export type LibraryQualityGoalSchedule = {
+  version: number;
+  definitionVersion: number;
+  intervalDays: 1 | 7;
+  status: "enabled" | "disabled" | "suspended";
+  reason:
+    | "configured"
+    | "disabled"
+    | "authority-changed"
+    | "goal-changed"
+    | "profile-changed"
+    | "restored"
+    | "interrupted";
+  nextDueAtMs: number | null;
+};
+export type LibraryQualityGoalScheduledClaim = {
+  goalId: string;
+  claimId: string;
+};
+export type LibraryQualityGoalScheduleResult =
+  | Failed
+  | { state: "configured"; schedule: LibraryQualityGoalSchedule }
+  | { state: "schedule"; schedule: LibraryQualityGoalSchedule | null };
+/** Internal capability, not a user-visible tool result. */
+export type LibraryQualityGoalScheduleCycleResult =
+  | Failed
+  | {
+      state:
+        | "idle"
+        | "busy"
+        | "interrupted"
+        | "suspended"
+        | "finished"
+        | "superseded";
+    }
+  | {
+      state: "claimed";
+      claim: LibraryQualityGoalScheduledClaim;
+      actor: string;
+      definition: LibraryQualityGoalDefinition;
+    }
+  | {
+      state: "authorized";
+      actor: string;
+      definition: LibraryQualityGoalDefinition;
+    };

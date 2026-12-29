@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -11,6 +11,12 @@ import {
   listLibraryQualityGoalsUnderLease as list,
   listOwnedLibraryQualityGoalHeadersUnderLease as headers,
   manageLibraryQualityGoalUnderLease as manage,
+  configureLibraryQualityGoalScheduleUnderLease as configure,
+  readLibraryQualityGoalScheduleUnderLease as readSchedule,
+  claimLibraryQualityGoalScheduleUnderLease as claim,
+  preflightLibraryQualityGoalScheduleUnderLease as preflight,
+  finishLibraryQualityGoalScheduleUnderLease as finish,
+  readLibraryQualityGoalScheduleKeyUnderLease as readClaimKey,
   type LibraryQualityGoalDraft,
 } from "./library-quality-goals.js";
 const migrations = [
@@ -20,6 +26,7 @@ const migrations = [
   "20261209024500_arr_instance_drafts",
   "20261222125000_arr_active_connections",
   "20261229000500_library_quality_goals",
+  "20261229005000_library_quality_goal_schedules",
 ];
 const sources = [
   "arr-00000000-0000-0000-0000-000000000001",
@@ -517,6 +524,488 @@ test("owner list filters exact authorized source selection and local pause/delet
     ).toMatchObject({ state: "deleted" });
     expect(count(f, "library_quality_goals")).toBe(1);
     expect(count(f, "library_quality_goal_targets")).toBe(1);
+  } finally {
+    f.close();
+  }
+});
+
+const day = 86_400_000;
+function scheduledGoal(f: ReturnType<typeof fixture>) {
+  const auth = { sessionDigest: f.sessions.get("owner") };
+  const g = create(f.file, "owner", f.draft, auth);
+  if (g.state !== "created") throw Error("fixture goal not created");
+  const input = {
+    goalId: g.goalId,
+    expectedDefinitionVersion: 1,
+    expectedScheduleVersion: 0,
+    mode: "daily",
+    confirmedByUser: true,
+  };
+  return { auth, id: g.goalId, input };
+}
+function due(f: ReturnType<typeof fixture>, id: string) {
+  f.db
+    .prepare(
+      "UPDATE library_quality_goal_schedules SET next_due_at_ms=? WHERE goal_id=?",
+    )
+    .run(Date.now(), id);
+}
+test("periodic evaluation is separately enabled with owner, definition and schedule CAS", () => {
+  const f = fixture();
+  try {
+    const { auth, id, input } = scheduledGoal(f);
+    expect(readSchedule(f.file, "owner", id, auth)).toEqual({
+      state: "schedule",
+      schedule: null,
+    });
+    expect(claim(f.file)).toEqual({ state: "idle" });
+    expect(
+      configure(f.file, "owner", { ...input, confirmedByUser: false }, auth),
+    ).toEqual({ state: "invalid" });
+    expect(
+      configure(f.file, "other", input, {
+        sessionDigest: f.sessions.get("other"),
+      }),
+    ).toEqual({ state: "not-visible" });
+    expect(configure(f.file, "owner", input, auth)).toMatchObject({
+      state: "configured",
+      schedule: { status: "enabled", version: 1, intervalDays: 1 },
+    });
+    expect(configure(f.file, "owner", input, auth)).toEqual({
+      state: "conflict",
+    });
+    expect(claim(f.file)).toEqual({ state: "idle" });
+    const r = readSchedule(f.file, "owner", id, auth);
+    expect(r).toMatchObject({
+      state: "schedule",
+      schedule: { nextDueAtMs: expect.any(Number) },
+    });
+    expect(JSON.stringify(r)).not.toContain("claimId");
+    expect(
+      readSchedule(f.file, "other", id, {
+        sessionDigest: f.sessions.get("other"),
+      }),
+    ).toEqual({ state: "not-visible" });
+  } finally {
+    f.close();
+  }
+});
+test("background claims have no session, one claim globally, exact completion and no replay", () => {
+  const f = fixture();
+  try {
+    const { auth, id, input } = scheduledGoal(f);
+    expect(configure(f.file, "owner", input, auth).state).toBe("configured");
+    due(f, id);
+    f.db.exec("DELETE FROM web_sessions");
+    const c = claim(f.file);
+    if (c.state !== "claimed") throw Error(JSON.stringify(c));
+    expect(c.actor).toBe("owner");
+    expect(claim(f.file)).toEqual({ state: "busy" });
+    expect(preflight(f.file, { ...c.claim, claimId: randomUUID() })).toEqual({
+      state: "not-visible",
+    });
+    expect(preflight(f.file, c.claim)).toMatchObject({
+      state: "authorized",
+      actor: "owner",
+    });
+    const progress = {
+      definitionVersion: 1,
+      evaluatedAtMs: Date.now(),
+      total: 2,
+      met: 2,
+      notMet: 0,
+      unknown: 0,
+      profileChanged: 0,
+    };
+    expect(
+      finish(f.file, c.claim, { progress: { ...progress, total: 1 } }),
+    ).toEqual({ state: "invalid" });
+    expect(finish(f.file, c.claim, { progress })).toEqual({
+      state: "finished",
+    });
+    expect(finish(f.file, c.claim, { progress })).toEqual({
+      state: "not-visible",
+    });
+    expect(claim(f.file)).toEqual({ state: "idle" });
+    expect(
+      f.db
+        .prepare(
+          "SELECT met,total FROM library_quality_goal_progress WHERE goal_id=?",
+        )
+        .get(id),
+    ).toEqual({ met: 2, total: 2 });
+    expect(
+      f.db
+        .prepare(
+          "SELECT next_due_at_ms AS due,claim_id AS claim FROM library_quality_goal_schedules WHERE goal_id=?",
+        )
+        .get(id),
+    ).toMatchObject({ due: expect.any(Number), claim: null });
+    expect(
+      Number(
+        f.db
+          .prepare(
+            "SELECT next_due_at_ms AS due FROM library_quality_goal_schedules WHERE goal_id=?",
+          )
+          .get(id)?.due,
+      ),
+    ).toBeGreaterThan(Date.now() + day - 1000);
+  } finally {
+    f.close();
+  }
+});
+test("grant revoke then regrant before the next check suspends the durable opt-in", () => {
+  const f = fixture();
+  try {
+    const { auth, id, input } = scheduledGoal(f);
+    expect(configure(f.file, "owner", input, auth).state).toBe("configured");
+    due(f, id);
+    const c = claim(f.file);
+    if (c.state !== "claimed") throw Error("not claimed");
+    f.db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id='owner' AND instance_id=?",
+      )
+      .run(sources[1]!);
+    f.db
+      .prepare("INSERT INTO arr_instance_grants VALUES('owner',?,'read')")
+      .run(sources[1]!);
+    expect(preflight(f.file, c.claim)).toEqual({ state: "not-visible" });
+    expect(finish(f.file, c.claim, { progress: null })).toEqual({
+      state: "not-visible",
+    });
+    expect(readSchedule(f.file, "owner", id, auth)).toMatchObject({
+      state: "schedule",
+      schedule: {
+        status: "suspended",
+        reason: "authority-changed",
+        version: 2,
+        nextDueAtMs: null,
+      },
+    });
+    expect(
+      configure(
+        f.file,
+        "owner",
+        { ...input, expectedScheduleVersion: 1 },
+        auth,
+      ),
+    ).toEqual({ state: "conflict" });
+    expect(claim(f.file)).toEqual({ state: "idle" });
+    expect(
+      configure(
+        f.file,
+        "owner",
+        { ...input, expectedScheduleVersion: 2, mode: "weekly" },
+        auth,
+      ),
+    ).toMatchObject({
+      state: "configured",
+      schedule: { status: "enabled", version: 3, intervalDays: 7 },
+    });
+  } finally {
+    f.close();
+  }
+});
+test("expired claim consumes its interval without catch-up; profile replacement suspends rather than invents success", () => {
+  const f = fixture();
+  try {
+    const { auth, id, input } = scheduledGoal(f);
+    expect(configure(f.file, "owner", input, auth).state).toBe("configured");
+    due(f, id);
+    const c = claim(f.file);
+    if (c.state !== "claimed") throw Error("not claimed");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 61_000);
+    expect(preflight(f.file, c.claim)).toEqual({ state: "not-visible" });
+    expect(claim(f.file)).toEqual({ state: "interrupted" });
+    expect(claim(f.file)).toEqual({ state: "idle" });
+    due(f, id);
+    const next = claim(f.file);
+    if (next.state !== "claimed") throw Error("not claimed");
+    expect(
+      finish(f.file, next.claim, {
+        progress: {
+          definitionVersion: 1,
+          evaluatedAtMs: Date.now(),
+          total: 2,
+          met: 0,
+          notMet: 0,
+          unknown: 1,
+          profileChanged: 1,
+        },
+      }),
+    ).toEqual({ state: "suspended" });
+    expect(readSchedule(f.file, "owner", id, auth)).toMatchObject({
+      state: "schedule",
+      schedule: {
+        status: "suspended",
+        reason: "profile-changed",
+        nextDueAtMs: null,
+      },
+    });
+    expect(claim(f.file)).toEqual({ state: "idle" });
+  } finally {
+    vi.useRealTimers();
+    f.close();
+  }
+});
+test("disabling an orphaned objective is allowed; pause invalidates claim and resume does not enroll", () => {
+  const f = fixture();
+  try {
+    const { auth, id, input } = scheduledGoal(f);
+    expect(configure(f.file, "owner", input, auth).state).toBe("configured");
+    due(f, id);
+    const c = claim(f.file);
+    if (c.state !== "claimed") throw Error("not claimed");
+    expect(
+      manage(
+        f.file,
+        "owner",
+        { id, action: "pause", expectedVersion: 1 },
+        auth,
+      ),
+    ).toMatchObject({ state: "updated", version: 2 });
+    expect(preflight(f.file, c.claim)).toEqual({ state: "not-visible" });
+    expect(
+      manage(
+        f.file,
+        "owner",
+        { id, action: "resume", expectedVersion: 2 },
+        auth,
+      ),
+    ).toMatchObject({ state: "updated", version: 3 });
+    expect(readSchedule(f.file, "owner", id, auth)).toMatchObject({
+      state: "schedule",
+      schedule: { status: "suspended", reason: "goal-changed", version: 2 },
+    });
+    f.db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id='owner' AND instance_id=?",
+      )
+      .run(sources[0]!);
+    expect(
+      configure(
+        f.file,
+        "owner",
+        {
+          ...input,
+          expectedDefinitionVersion: 3,
+          expectedScheduleVersion: 2,
+          mode: "off",
+        },
+        auth,
+      ),
+    ).toMatchObject({
+      state: "configured",
+      schedule: { status: "disabled", version: 3 },
+    });
+    expect(claim(f.file)).toEqual({ state: "idle" });
+  } finally {
+    f.close();
+  }
+});
+
+test("claim-specific pinned key admits only exact sources, zeroes rejected bytes and rejects revoked claims", () => {
+  const f = fixture();
+  try {
+    const { auth, id, input } = scheduledGoal(f);
+    expect(configure(f.file, "owner", input, auth).state).toBe("configured");
+    due(f, id);
+    const c = claim(f.file);
+    if (c.state !== "claimed") throw Error("not claimed");
+    const material = Buffer.from("fixture-local-key"),
+      digest = createHash("sha256").update(material).digest();
+    const open = vi.fn(() => Buffer.from(material));
+    expect(
+      readClaimKey(
+        f.file,
+        c.claim,
+        sources[0],
+        "https://other.invalid/",
+        "192.168.10.2",
+        digest,
+        open,
+      ),
+    ).toBeNull();
+    expect(
+      readClaimKey(
+        f.file,
+        c.claim,
+        "arr-00000000-0000-0000-0000-000000000003",
+        "https://fixture.invalid/",
+        "192.168.10.2",
+        digest,
+        open,
+      ),
+    ).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    const wrong = Buffer.from(material),
+      badOpen = vi.fn(() => wrong);
+    expect(
+      readClaimKey(
+        f.file,
+        c.claim,
+        sources[0],
+        "https://fixture.invalid/",
+        "192.168.10.2",
+        Buffer.alloc(32),
+        badOpen,
+      ),
+    ).toBeNull();
+    expect(wrong.every((b) => b === 0)).toBe(true);
+    const key = readClaimKey(
+      f.file,
+      c.claim,
+      sources[0],
+      "https://fixture.invalid/",
+      "192.168.10.2",
+      digest,
+      open,
+    );
+    expect(key).toEqual(material);
+    key?.fill(0);
+    expect(open).toHaveBeenCalledWith("fake", {
+      purpose: "arr-api-key",
+      ownerId: "arrpilot-instance",
+      recordId: sources[0],
+    });
+    f.db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id='owner' AND instance_id=?",
+      )
+      .run(sources[1]!);
+    expect(
+      readClaimKey(
+        f.file,
+        c.claim,
+        sources[0],
+        "https://fixture.invalid/",
+        "192.168.10.2",
+        digest,
+        open,
+      ),
+    ).toBeNull();
+    expect(open).toHaveBeenCalledTimes(1);
+  } finally {
+    f.close();
+  }
+});
+
+test("single global claim does not starve another due goal and a newer manual observation wins CAS", () => {
+  const f = fixture();
+  try {
+    const first = scheduledGoal(f),
+      second = scheduledGoal(f);
+    expect(configure(f.file, "owner", first.input, first.auth).state).toBe(
+      "configured",
+    );
+    expect(configure(f.file, "owner", second.input, second.auth).state).toBe(
+      "configured",
+    );
+    f.db
+      .prepare(
+        "UPDATE library_quality_goal_schedules SET next_due_at_ms=? WHERE goal_id=?",
+      )
+      .run(Date.now() - 100, first.id);
+    due(f, second.id);
+    const c = claim(f.file);
+    if (c.state !== "claimed") throw Error("not claimed");
+    expect(c.claim.goalId).toBe(first.id);
+    expect(claim(f.file)).toEqual({ state: "busy" });
+    const at = Date.now();
+    const auto = {
+      definitionVersion: 1,
+      evaluatedAtMs: at,
+      total: 2,
+      met: 0,
+      notMet: 2,
+      unknown: 0,
+      profileChanged: 0,
+    };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(at + 100);
+    expect(
+      record(
+        f.file,
+        "owner",
+        first.id,
+        { ...auto, evaluatedAtMs: Date.now(), met: 2, notMet: 0 },
+        first.auth,
+      ).state,
+    ).toBe("recorded");
+    expect(finish(f.file, c.claim, { progress: auto })).toEqual({
+      state: "superseded",
+    });
+    expect(
+      f.db
+        .prepare(
+          "SELECT met FROM library_quality_goal_progress WHERE goal_id=?",
+        )
+        .get(first.id),
+    ).toEqual({ met: 2 });
+    const next = claim(f.file);
+    if (next.state !== "claimed") throw Error("second not claimed");
+    expect(next.claim.goalId).toBe(second.id);
+    expect(finish(f.file, next.claim, { progress: null })).toEqual({
+      state: "interrupted",
+    });
+    expect(claim(f.file)).toEqual({ state: "idle" });
+  } finally {
+    vi.useRealTimers();
+    f.close();
+  }
+});
+test("brief source revision change and account role downgrade permanently suspend automatic consent", () => {
+  const f = fixture();
+  try {
+    const a = scheduledGoal(f);
+    expect(configure(f.file, "owner", a.input, a.auth).state).toBe(
+      "configured",
+    );
+    const row = f.db
+      .prepare(
+        "SELECT activation_id FROM arr_instance_connections WHERE instance_id=?",
+      )
+      .get(sources[0]!);
+    f.db
+      .prepare(
+        "UPDATE arr_instance_connections SET activation_id=? WHERE instance_id=?",
+      )
+      .run(randomUUID(), sources[0]!);
+    f.db
+      .prepare(
+        "UPDATE arr_instance_connections SET activation_id=? WHERE instance_id=?",
+      )
+      .run(row!.activation_id as string, sources[0]!);
+    expect(readSchedule(f.file, "owner", a.id, a.auth)).toMatchObject({
+      state: "schedule",
+      schedule: {
+        status: "suspended",
+        reason: "authority-changed",
+        version: 2,
+      },
+    });
+    expect(
+      configure(
+        f.file,
+        "owner",
+        { ...a.input, expectedScheduleVersion: 2 },
+        a.auth,
+      ).state,
+    ).toBe("configured");
+    f.db.exec(
+      "UPDATE user_accounts SET role_key='observer' WHERE id='owner'; UPDATE user_accounts SET role_key='user' WHERE id='owner';",
+    );
+    expect(readSchedule(f.file, "owner", a.id, a.auth)).toMatchObject({
+      state: "schedule",
+      schedule: {
+        status: "suspended",
+        reason: "authority-changed",
+        version: 4,
+      },
+    });
+    expect(claim(f.file)).toEqual({ state: "idle" });
   } finally {
     f.close();
   }

@@ -5,6 +5,7 @@ import {
   qualityGoalReadInput,
   qualityGoalRefreshInput,
   qualityGoalManageInput,
+  qualityGoalScheduleInput,
 } from "./private-library-quality-goals.js";
 import {
   createPrivateLibrarySearch,
@@ -515,6 +516,26 @@ export function createLocalMcpLibraryQualityGoals(
       : null;
   }
   return {
+    schedule(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = qualityGoalReadInput.safeParse(input);
+      if (!q.success) return Promise.resolve(null);
+      const guard = readGuard(auth, q.data.sources, signal);
+      return guard
+        ? authorize(auth, q.data.sources, signal, (actor, p) =>
+            goals.schedule(actor, q.data, p, guard),
+          )
+        : Promise.resolve(null);
+    },
+    configureSchedule(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = qualityGoalScheduleInput.safeParse(input);
+      if (!q.success) return Promise.resolve(null);
+      const guard = writeGuard(auth, q.data.sources, signal);
+      return guard
+        ? authorize(auth, q.data.sources, signal, (actor, p) =>
+            goals.configureSchedule(actor, q.data, p, guard),
+          )
+        : Promise.resolve(null);
+    },
     create(auth: AuthInfo, input: unknown, signal: AbortSignal) {
       const q = qualityGoalCreateInput.safeParse(input);
       if (!q.success) return Promise.resolve(null);

@@ -28,10 +28,12 @@ Use **Evaluate this goal** to record a fresh explicitly confirmed observation. M
 
 **Manage my local records** shows only your own goal headers, even after source access is revoked. You can pause or delete the record without accessing old media details.
 
-This first tranche covers 1–25 explicit identities and a per-source Web view; MCP supports a selection of currently approved sources. Dynamic lists and collections, whole-series expansion, automatic periodic evaluation and goal notifications remain to be qualified. Current source permissions and activation remain required. No historical or physical-file proof is invented.
+This first tranche covers 1–25 explicit identities and a per-source Web view; MCP supports a selection of currently approved sources. Dynamic lists and collections, whole-series expansion, and goal notifications remain to be qualified. Current source permissions and activation remain required. No historical or physical-file proof is invented.
 
 ## Safe controls
 
 A release search is consultative. Explicit selection requires the right source and candidate under a current approved grant; test that the command is not replayed after an ambiguous response. No direct client pause, purge or media deletion is part of this V1 scope.
 
 Read more: [private read and command recipes](https://github.com/valcriss/ArrPilot/blob/main/docs/local-private-read.md), [native compatibility](https://github.com/valcriss/ArrPilot/blob/main/docs/arr-compatibility.md).
+
+**Optional periodic evaluation.** Start the private server with `ARRPILOT_QUALITY_GOAL_SCHEDULER=1` and active pinned sources. Read **Goal evaluation schedule** for status and next due time. Each exact goal separately requires explicit persistent daily or weekly consent; disable at any time. No Arr search, write or download. One bounded claim globally, no catch-up burst, and pause, profile/source changes, grant revocation and restoration require a fresh opt-in. The result remains in personal goals; central notifications and dynamic groups are not included. To adopt a changed profile, explicitly create a new goal; re-enabling an old schedule does not replace the pinned criterion.

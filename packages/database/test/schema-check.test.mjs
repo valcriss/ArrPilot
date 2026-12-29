@@ -126,6 +126,21 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
       "DATABASE_SCHEMA_LAYOUT",
     ],
     [
+      "missing goal schedule table",
+      "DROP TABLE library_quality_goal_schedules",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing global claim index",
+      "DROP INDEX library_quality_goal_schedules_single_claim_idx",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing durable revocation trigger",
+      "DROP TRIGGER library_quality_schedule_grant_deleted",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
       "missing dashboard layout table",
       "DROP TABLE dashboard_layout_preferences",
       "DATABASE_SCHEMA_LAYOUT",

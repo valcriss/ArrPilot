@@ -1,5 +1,6 @@
 import { createActiveArrLibraryCollector } from "../application/active-arr-library-collector.js";
 import type { LocalReleaseGrabQualification } from "./local-private-mcp-trial.js";
+import { createQualityGoalScheduleWorker } from "../application/quality-goal-schedule-worker.js";
 import { createMonitoringAutomationWorker } from "../application/monitoring-automation-worker.js";
 import { createActiveArrCalendarCollector } from "../application/active-arr-calendar-collector.js";
 import { calendarPollMs } from "@arrpilot/database";
@@ -178,6 +179,14 @@ export async function runLocalPreviewServe(
       );
       return 2;
     }
+    const qualityGoalScheduleEnabled =
+      env.ARRPILOT_QUALITY_GOAL_SCHEDULER === "1";
+    if (qualityGoalScheduleEnabled && (!activeSources || !approval)) {
+      io.stderr(
+        "Personal quality goal evaluation requires explicitly active pinned local sources.\n",
+      );
+      return 2;
+    }
     const metricsEnabled = env.ARRPILOT_METRICS === "1";
     let metricsAuthorize:
       Awaited<ReturnType<typeof readLocalMetricsTokenFile>> | undefined;
@@ -289,6 +298,8 @@ export async function runLocalPreviewServe(
       }
       const login = createPrivateWebLogin(lease, vault.open);
       let scheduler: ReturnType<typeof startSchedulerLoop> | undefined;
+      let qualityGoalScheduleLoop:
+        ReturnType<typeof startSchedulerLoop> | undefined;
       let monitoringAutomationLoop:
         ReturnType<typeof startSchedulerLoop> | undefined;
       let healthMonitor: ReturnType<typeof startSchedulerLoop> | undefined;
@@ -385,6 +396,7 @@ export async function runLocalPreviewServe(
                 : undefined,
               releaseGrabQualification,
               vault.releaseEvidenceFingerprints,
+              () => qualityGoalScheduleLoop?.available() === true,
             );
           if (signal?.aborted) return 0;
           const consent = runtime?.pending ?? privateMcpConsent;
@@ -501,6 +513,15 @@ export async function runLocalPreviewServe(
               transport: createLocalNotificationTransport(vault.open),
             });
             notificationDeliveryLoop = startSchedulerLoop(worker, 60000);
+          }
+          if (qualityGoalScheduleEnabled && approval) {
+            const worker = createQualityGoalScheduleWorker({
+              store: lease,
+              approval,
+              openEnvelope: vault.open,
+              qualified: () => qualityGoalScheduleEnabled,
+            });
+            qualityGoalScheduleLoop = startSchedulerLoop(worker, 60_000);
           }
           if (monitoringAutomationEnabled && approval) {
             const worker = createMonitoringAutomationWorker({
@@ -664,6 +685,8 @@ export async function runLocalPreviewServe(
                                 monitoringAutomationAvailable: () =>
                                   monitoringAutomationLoop?.available() ===
                                   true,
+                                qualityGoalSchedulerAvailable: () =>
+                                  qualityGoalScheduleLoop?.available() === true,
                                 monitoringQualityCutoffAvailable: () =>
                                   monitoringAutomationLoop?.available() ===
                                   true,
@@ -824,6 +847,7 @@ export async function runLocalPreviewServe(
             runtime?.close(),
             scheduler?.close(),
             monitoringAutomationLoop?.close(),
+            qualityGoalScheduleLoop?.close(),
             healthMonitor?.close(),
             calendarMonitor?.close(),
             backupLoop?.close(),

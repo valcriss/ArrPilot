@@ -77,7 +77,7 @@ function makeEvidence(at = Date.now()) {
     },
   );
 }
-function fixture() {
+function fixture(schedulerEnabled = false) {
   const now = Date.now() - 1000;
   const definition = {
     id,
@@ -135,6 +135,21 @@ function fixture() {
     id,
     version: 2,
   }));
+  const schedule = vi.fn(async () => ({
+    state: "schedule" as const,
+    schedule: null,
+  }));
+  const configureSchedule = vi.fn(async () => ({
+    state: "configured" as const,
+    schedule: {
+      version: 1,
+      definitionVersion: 1,
+      intervalDays: 1,
+      status: "enabled",
+      reason: "configured",
+      nextDueAtMs: Date.now() + 86400000,
+    },
+  }));
   const store = {
     createLibraryQualityGoal: created,
     loadLibraryQualityGoal: load,
@@ -142,6 +157,8 @@ function fixture() {
     listOwnedLibraryQualityGoalHeaders: headers,
     recordLibraryQualityGoalProgress: record,
     manageLibraryQualityGoal: manage,
+    readLibraryQualityGoalSchedule: schedule,
+    configureLibraryQualityGoalSchedule: configureSchedule,
   };
   const permission = {
     signal: new AbortController().signal,
@@ -161,6 +178,7 @@ function fixture() {
   return {
     service: createPrivateLibraryQualityGoals({
       store,
+      qualityGoalSchedulerAvailable: () => schedulerEnabled,
     } as unknown as Parameters<typeof createPrivateLibraryQualityGoals>[0]),
     definition,
     created,
@@ -169,6 +187,8 @@ function fixture() {
     headers,
     record,
     manage,
+    schedule,
+    configureSchedule,
     permission,
   };
 }
@@ -332,5 +352,79 @@ test("same-source OAuth management or local Web housekeeping, no implicit Arr ob
       auth,
     ),
   ).toMatchObject({ state: "updated" });
+  expect(mocks.assessment).not.toHaveBeenCalled();
+});
+
+test("periodic goal opt-in is separate from creation, guarded by exact source and server runner", async () => {
+  const input = {
+    ...query,
+    expectedDefinitionVersion: 1,
+    expectedScheduleVersion: 0,
+    mode: "daily",
+    confirmedByUser: true,
+  };
+  const disabled = fixture(false);
+  expect(
+    await disabled.service.schedule("owner", query, disabled.permission, auth),
+  ).toEqual({
+    state: "schedule",
+    goalId: id,
+    runnerAvailable: false,
+    schedule: null,
+  });
+  expect(
+    await disabled.service.configureSchedule(
+      "owner",
+      input,
+      disabled.permission,
+      auth,
+    ),
+  ).toEqual({ state: "unavailable" });
+  expect(disabled.configureSchedule).not.toHaveBeenCalled();
+  const f = fixture(true);
+  expect(
+    await f.service.configureSchedule(
+      "owner",
+      { ...input, confirmedByUser: false },
+      f.permission,
+      auth,
+    ),
+  ).toEqual({ state: "unavailable" });
+  expect(
+    await f.service.configureSchedule(
+      "owner",
+      { ...input, sources: [other] },
+      f.permission,
+      auth,
+    ),
+  ).toEqual({ state: "unavailable" });
+  expect(
+    await f.service.configureSchedule(
+      "owner",
+      { ...input, expectedDefinitionVersion: 2 },
+      f.permission,
+      auth,
+    ),
+  ).toEqual({ state: "unavailable" });
+  expect(f.configureSchedule).not.toHaveBeenCalled();
+  expect(
+    await f.service.configureSchedule("owner", input, f.permission, auth),
+  ).toMatchObject({
+    state: "configured",
+    goalId: id,
+    runnerAvailable: true,
+    schedule: { version: 1, status: "enabled" },
+  });
+  expect(f.configureSchedule).toHaveBeenCalledWith(
+    "owner",
+    {
+      goalId: id,
+      mode: "daily",
+      expectedDefinitionVersion: 1,
+      expectedScheduleVersion: 0,
+      confirmedByUser: true,
+    },
+    auth,
+  );
   expect(mocks.assessment).not.toHaveBeenCalled();
 });
