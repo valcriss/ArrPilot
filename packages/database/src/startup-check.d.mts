@@ -560,6 +560,13 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       ) => Promise<
         import("./library-quality-goals-types.js").LibraryQualityGoalNoticeResult
       >;
+      readonly readNotificationOverview: (
+        actor: unknown,
+        input: unknown,
+        authorization: import("./library-quality-goals-types.js").LibraryQualityGoalReadAuthorization,
+      ) => Promise<
+        import("./library-quality-goals-types.js").NotificationOverviewReadResult
+      >;
       readonly listLibraryQualityGoalNotices: (
         actor: unknown,
         input: unknown,

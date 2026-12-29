@@ -499,10 +499,13 @@ export function readSourceNotifications(
   db: DatabaseSync,
   actor: string,
   q: NotificationQuery,
+  now = Date.now(),
 ): NotificationInbox | null {
   if (
     typeof actor !== "string" ||
     !q ||
+    !time(now) ||
+    now > Date.now() ||
     !sourcePattern.test(q.source) ||
     ![1, 7, 30, 365].includes(q.days) ||
     !Number.isSafeInteger(q.page) ||
@@ -520,8 +523,7 @@ export function readSourceNotifications(
     return null;
   const v = visible(db, actor, q.source);
   if (!v) return null;
-  const now = Date.now(),
-    prefs = preferences(db, actor, q.source, v.role);
+  const prefs = preferences(db, actor, q.source, v.role);
   const filter = sourceFilter(
     actor,
     q.source,

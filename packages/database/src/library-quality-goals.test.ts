@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -20,6 +20,7 @@ import {
   setLibraryQualityGoalNoticePreferenceUnderLease as setNoticePref,
   readLibraryQualityGoalNoticePreferenceUnderLease as getNoticePref,
   listLibraryQualityGoalNoticesUnderLease as listNotices,
+  readNotificationOverviewUnderLease as overview,
   markLibraryQualityGoalNoticeUnderLease as markNotice,
   type LibraryQualityGoalDraft,
 } from "./library-quality-goals.js";
@@ -42,18 +43,30 @@ const sources = [
   "arr-00000000-0000-0000-0000-000000000001",
   "arr-00000000-0000-0000-0000-000000000002",
 ];
-function fixture(includeGroup = true, includeList = true, includeMixed = true) {
+function fixture(
+  includeGroup = true,
+  includeList = true,
+  includeMixed = true,
+  allMigrations = false,
+) {
   const dir = mkdtempSync(join(tmpdir(), "arrpilot-qgoal-")),
     file = join(dir, "fixture.db"),
     db = new DatabaseSync(file, { allowExtension: false });
   db.exec("PRAGMA foreign_keys=ON;PRAGMA journal_mode=WAL");
-  for (const name of includeGroup
-    ? includeList
-      ? includeMixed
-        ? migrations
-        : migrations.slice(0, -1)
-      : migrations.slice(0, -3)
-    : migrations.slice(0, -4))
+  for (const name of allMigrations
+    ? readdirSync(new URL("../prisma/migrations/", import.meta.url), {
+        withFileTypes: true,
+      })
+        .filter((e) => e.isDirectory())
+        .map((e) => e.name)
+        .sort()
+    : includeGroup
+      ? includeList
+        ? includeMixed
+          ? migrations
+          : migrations.slice(0, -1)
+        : migrations.slice(0, -3)
+      : migrations.slice(0, -4))
     db.exec(
       readFileSync(
         new URL(
@@ -2061,6 +2074,191 @@ test("migration to mixed lists preserves a prior Sonarr list reference and canon
       },
     });
     expect(f.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  } finally {
+    f.close();
+  }
+});
+
+test("notification overview uses current grants and activation for every selected source, private goals, and independent windows", () => {
+  const f = fixture(true, true, true, true);
+  try {
+    const { auth, id } = scheduledGoal(f);
+    const now = Date.now();
+    const noticeId = randomUUID();
+    f.db
+      .prepare(
+        "INSERT INTO library_quality_goal_notices VALUES(?,?,1,'goal-met',?,NULL)",
+      )
+      .run(noticeId, id, now - 8 * 86400000);
+    const ids = sources.map(() => randomUUID());
+    for (const [index, source] of sources.entries()) {
+      f.db
+        .prepare(
+          "INSERT INTO arr_notification_preferences VALUES(?,?,'health','individual')",
+        )
+        .run("owner", source);
+      const target = f.draft.targets[index]!;
+      f.db
+        .prepare(
+          "INSERT INTO arr_notification_events VALUES(?,?,?,?,?,?,?,?,?,?)",
+        )
+        .run(
+          ids[index]!,
+          "fixture-" + index,
+          source,
+          target.activationId!,
+          "health",
+          "native-health-warning",
+          "opened",
+          "warning",
+          now - 100 - index,
+          null,
+        );
+    }
+    // Older activation, stale source period, system event, and another user's
+    // read receipt must not change the owner's overview.
+    const extra = f.db.prepare(
+      "INSERT INTO arr_notification_events VALUES(?,?,?,?,?,?,?,?,?,?)",
+    );
+    extra.run(
+      randomUUID(),
+      "old-activation",
+      sources[0]!,
+      randomUUID(),
+      "health",
+      "native-health-warning",
+      "opened",
+      "warning",
+      now - 100,
+      null,
+    );
+    extra.run(
+      randomUUID(),
+      "old-period",
+      sources[0]!,
+      f.draft.targets[0]!.activationId!,
+      "health",
+      "native-health-warning",
+      "opened",
+      "warning",
+      now - 8 * 86400000,
+      null,
+    );
+    extra.run(
+      randomUUID(),
+      "system",
+      null,
+      null,
+      "system",
+      "backup-failed",
+      "opened",
+      "critical",
+      now - 10,
+      null,
+    );
+    f.db
+      .prepare("INSERT INTO arr_notification_reads VALUES(?,?,?)")
+      .run("other", ids[0]!, now);
+    expect(overview(f.file, "owner", { sources, days: 7 }, auth)).toMatchObject(
+      {
+        state: "overview",
+        inboxes: [
+          {
+            source: sources[0],
+            unread: 1,
+            items: [{ id: ids[0], readAtMs: null }],
+          },
+          {
+            source: sources[1],
+            unread: 1,
+            items: [{ id: ids[1], readAtMs: null }],
+          },
+        ],
+        goals: { total: 1, unread: 1, notices: [{ id: noticeId }] },
+      },
+    );
+    expect(
+      overview(f.file, "owner", { sources: [sources[0]], days: 7 }, auth),
+    ).toMatchObject({ state: "overview", goals: { total: 0 } });
+    expect(
+      overview(
+        f.file,
+        "other",
+        { sources, days: 7 },
+        { sessionDigest: f.sessions.get("other") },
+      ),
+    ).toEqual({ state: "not-visible" });
+    expect(
+      overview(
+        f.file,
+        "other",
+        { sources: [sources[0]], days: 7 },
+        { sessionDigest: f.sessions.get("other") },
+      ),
+    ).toMatchObject({
+      state: "overview",
+      inboxes: [{ unread: 0, items: [] }],
+      goals: { total: 0 },
+    });
+    const queried: string[] = [];
+    const authorizeRead = (actor: string, source: string, revision: string) => {
+      queried.push(source);
+      return (
+        actor === "owner" &&
+        f.draft.targets.some(
+          (t) => t.source === source && t.sourceRevision === revision,
+        )
+      );
+    };
+    expect(
+      overview(f.file, "owner", { sources, days: 7 }, { authorizeRead }),
+    ).toMatchObject({ state: "overview" });
+    expect(new Set(queried)).toEqual(new Set(sources));
+    expect(
+      overview(
+        f.file,
+        "owner",
+        { sources, days: 7 },
+        { authorizeRead: (_: string, s: string) => s === sources[0] },
+      ),
+    ).toEqual({ state: "not-visible" });
+    let requests = 0;
+    expect(
+      overview(
+        f.file,
+        "owner",
+        { sources, days: 7 },
+        { authorizeRead: () => ++requests <= 2 },
+      ),
+    ).toEqual({ state: "not-visible" });
+    expect(
+      overview(
+        f.file,
+        "owner",
+        { sources: [sources[0], sources[0]], days: 7 },
+        auth,
+      ),
+    ).toEqual({ state: "invalid" });
+    expect(overview(f.file, "owner", { sources, days: 2 }, auth)).toEqual({
+      state: "invalid",
+    });
+    f.db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id='owner' AND instance_id=?",
+      )
+      .run(sources[1]!);
+    expect(overview(f.file, "owner", { sources, days: 7 }, auth)).toEqual({
+      state: "not-visible",
+    });
+    expect(
+      overview(f.file, "owner", { sources: [sources[0]], days: 7 }, auth),
+    ).toMatchObject({ state: "overview", goals: { total: 0 } });
+    f.db
+      .prepare("UPDATE web_sessions SET revoked_at_ms=? WHERE user_id='owner'")
+      .run(Date.now());
+    expect(
+      overview(f.file, "owner", { sources: [sources[0]], days: 7 }, auth),
+    ).toEqual({ state: "not-visible" });
   } finally {
     f.close();
   }

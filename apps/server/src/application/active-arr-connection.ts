@@ -1,3 +1,7 @@
+import {
+  createPrivateNotificationOverview,
+  notificationOverviewInput,
+} from "./private-notification-overview.js";
 import { qualityGoalGroupReference } from "./private-quality-goal-group.js";
 import {
   createPrivateLibraryQualityGoals,
@@ -413,6 +417,10 @@ export const targetedSearchExecuteInput = z
   })
   .refine((v) => v.draftId === v.query.source);
 export const activeArrInput = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("notification-overview"),
+    query: notificationOverviewInput,
+  }),
   z.strictObject({
     action: z.literal("quality-goal-notices"),
     query: qualityGoalNoticeListInput,
@@ -1126,6 +1134,7 @@ export function createActiveArrConnections(
     ...options,
     store: activeArrBindingStore(options),
   });
+  const notificationOverview = createPrivateNotificationOverview(options.store);
   const qualityGoals = createPrivateLibraryQualityGoals({
     ...options,
     store: activeArrBindingStore(options),
@@ -1827,6 +1836,23 @@ export function createActiveArrConnections(
       return value
         ? { state: "library-growth" as const, result: value }
         : { state: "denied" as const };
+    }
+    if (input.action === "notification-overview") {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "denied" as const };
+      try {
+        const result = await notificationOverview(
+          actor,
+          input.query,
+          permission,
+          { sessionDigest: digest },
+        );
+        return result
+          ? { state: "notification-overview" as const, result }
+          : { state: "denied" as const };
+      } finally {
+        digest.fill(0);
+      }
     }
     if (
       input.action === "quality-goal-notices" ||

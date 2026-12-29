@@ -1,4 +1,9 @@
 import {
+  notificationOverviewInput,
+  notificationOverviewOutput,
+  matchesNotificationOverview,
+} from "../application/private-notification-overview.js";
+import {
   qualityGoalGroupReference,
   qualityGoalGroupPreviewOutput,
   matchesQualityGoalGroupReference,
@@ -1258,6 +1263,38 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               )
                 return denied();
               return answer(out.data);
+            } catch {
+              return denied();
+            }
+          },
+        );
+        server.registerTool(
+          "get_notification_overview",
+          {
+            description:
+              "Read a bounded private overview of recent notifications for the exact selected active sources and your own eligible quality goals. Source lookback and goal retention are separate; no system/security alerts or external delivery. Requires preferences:read.",
+            inputSchema: notificationOverviewInput,
+            outputSchema: notificationOverviewOutput,
+            annotations: readHints,
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            try {
+              const out = notificationOverviewOutput.safeParse(
+                await qualityGoals.notificationOverview(
+                  authInfo,
+                  input,
+                  signal,
+                ),
+              );
+              return out.success &&
+                !signal.aborted &&
+                matchesNotificationOverview(out.data, input)
+                ? answer(out.data)
+                : denied();
             } catch {
               return denied();
             }

@@ -8233,6 +8233,55 @@ function makeActiveSourceDiagnosticsGroup(items){
   });
   host.append(title,first," ",second," ",read,status,results);return host;
 }
+function makeNotificationOverviewPanel(activeSources){
+  const tr=(fr,en)=>fixtureLocale()==="en"?en:fr;
+  const host=document.createElement("li"),panel=document.createElement("section"),title=document.createElement("h3"),help=document.createElement("p"),field=document.createElement("fieldset"),legend=document.createElement("legend"),period=document.createElement("select"),periodLabel=document.createElement("label"),run=document.createElement("button"),status=document.createElement("p"),counts=document.createElement("ul"),events=document.createElement("ol");
+  title.textContent=tr("Centre de notifications","Notification centre");panel.setAttribute("aria-label",title.textContent);legend.textContent=tr("Sources à inclure (16 maximum)","Sources to include (16 maximum)");field.append(legend);
+  help.textContent=tr("Notifications internes de tes sources sélectionnées et de tes objectifs encore accessibles. Les alertes système et de sécurité ne sont pas incluses. Aucun envoi externe.","Internal notifications from your selected sources and your still-accessible goals. System and security alerts are excluded. No external delivery.");
+  const selectors=activeSources.map(item=>{
+    const label=document.createElement("label"),box=document.createElement("input");box.type="checkbox";box.value=item.id;label.append(box," "+item.name+" · "+item.kind);field.append(label,document.createElement("br"));return box;
+  });
+  const selected=()=>selectors.filter(s=>s.checked).map(s=>s.value);
+  const names=new Map(activeSources.map(s=>[s.id,s.name]));
+  for(const [value,caption] of [[1,tr("24 dernières heures","Last 24 hours")],[7,tr("7 derniers jours","Last 7 days")],[30,tr("30 derniers jours","Last 30 days")],[365,tr("365 derniers jours","Last 365 days")]])period.add(new Option(caption,String(value)));
+  period.value="30";periodLabel.append(tr("Période des sources : ","Source period: "),period);run.type="button";run.textContent=tr("Lire le centre de notifications","Read notification centre");status.setAttribute("role","status");counts.setAttribute("aria-label",tr("Compteurs par source et objectifs","Source and goal counts"));events.setAttribute("aria-label",tr("Notifications récentes","Recent notifications"));
+  const labels={"source-incident":tr("Incident de connexion","Connectivity incident"),"native-health-warning":tr("Avertissement natif","Native warning"),"native-health-error":tr("Erreur native","Native error"),"storage-warning":tr("Stockage faible","Low storage"),"storage-critical":tr("Stockage critique","Critical storage"),"latency-warning":tr("Latence élevée","High latency"),"download-queue-blocked":tr("File : blocages observés","Queue: observed blocks"),"download-queue-failed":tr("File : échecs observés","Queue: observed failures"),"download-possible-stagnation":tr("File : stagnation possible","Queue: possible stagnation"),"version-update":tr("Mise à jour signalée","Update reported"),"calendar-date-changed":tr("Date annoncée modifiée","Reported date changed"),"episode-file-available":tr("Fichier épisode constaté","Episode file observed"),"movie-file-available":tr("Fichier film constaté","Movie file observed"),"digital-date-declared":tr("Date numérique annoncée","Digital date reported"),"finale-declared":tr("Finale déclarée par Sonarr","Finale declared by Sonarr")};
+  const goalLabels={"goal-met":tr("Objectif atteint selon Arr","Goal met according to Arr"),"profile-changed":tr("Profil modifié : nouvel objectif à revoir","Profile changed: goal needs review"),"group-changed":tr("Composition modifiée : nouvel objectif à confirmer","Group membership changed: confirm a new goal")};
+  const uuid=v=>typeof v==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
+  const number=v=>Number.isSafeInteger(v)&&v>=0;
+  let busy=false;
+  function clear(){counts.replaceChildren();events.replaceChildren();status.textContent="";}
+  function controls(){const n=selected().length;for(const box of selectors)box.disabled=busy||(!box.checked&&n>=16);period.disabled=busy;run.disabled=busy||!n||n>16;for(const btn of events.querySelectorAll("button"))btn.disabled=busy;}
+  function change(){clear();controls();}
+  for(const box of selectors)box.addEventListener("change",change);period.addEventListener("change",change);
+  async function request(body){const r=await fetch("${activeArrConnectionsPath}",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify(body)});if(!r.ok)throw Error("unavailable");return r.json();}
+  async function load(){
+    const scope=selected(),days=Number(period.value);clear();status.textContent=tr("Lecture des notifications…","Reading notifications…");
+    const data=await request({action:"notification-overview",query:{sources:scope,days}}),r=data.result;
+    if(!panel.isConnected)return;
+    if(data.state!=="notification-overview"||r?.state!=="overview"||r.sourceDays!==days||!number(r.observedAtMs)||!Array.isArray(r.sources)||r.sources.length!==scope.length||!r.sources.every((s,i)=>s.source===scope[i]&&number(s.unread)&&number(s.observedAtMs)&&s.observedAtMs<=r.observedAtMs&&typeof s.more==="boolean")||r.goals?.retentionDays!==366||!number(r.goals.unread)||!number(r.goals.total)||r.goals.unread>r.goals.total||typeof r.truncated!=="boolean"||!Array.isArray(r.items)||r.items.length>20)throw Error("unavailable");
+    const seen=new Set();
+    for(const entry of r.items){
+      const sourceEvent=entry.kind==="source",goal=entry.kind==="goal",n=sourceEvent?entry.event:entry.notice;
+      if((!sourceEvent&&!goal)||!n||!uuid(n.id)||!number(n.observedAtMs)||n.observedAtMs>r.observedAtMs||(n.readAtMs!==null&&(!number(n.readAtMs)||n.readAtMs<n.observedAtMs||n.readAtMs>r.observedAtMs))||seen.has(entry.kind+":"+n.id)||(sourceEvent?(!scope.includes(n.source)||!Object.hasOwn(labels,n.code)||n.category==="system"):(!uuid(n.goalId)||!Object.hasOwn(goalLabels,n.code))))throw Error("unavailable");seen.add(entry.kind+":"+n.id);
+    }
+    for(const s of r.sources){const li=document.createElement("li");li.textContent=names.get(s.source)+" · "+s.unread+" "+tr("non lue(s)","unread")+" · "+days+" "+tr("jour(s) glissant(s)","rolling day(s)")+(s.more?" · "+tr("historique supplémentaire","more history"):"");counts.append(li);}
+    const gc=document.createElement("li");gc.textContent=tr("Objectifs personnels","Personal goals")+" · "+r.goals.unread+" "+tr("non lue(s) sur","unread out of")+" "+r.goals.total+" · "+tr("rétention 366 jours","366-day retention");counts.append(gc);
+    status.textContent=tr("Consulté le ","Read at ")+new Date(r.observedAtMs).toLocaleString(fixtureLocale())+". "+(r.truncated?tr("20 dernières notifications au maximum. Pour les anciennes, consulte les vues par source ou objectifs.","Latest 20 notifications at most. Use source or goal views for older notices."):r.items.length===0?tr("Aucune notification visible pour cette sélection.","No visible notifications for this selection."):tr("Notifications récentes de cette sélection.","Recent notices for this selection."));
+    for(const entry of r.items){
+      const sourceEvent=entry.kind==="source",n=sourceEvent?entry.event:entry.notice,li=document.createElement("li");
+      li.textContent=(sourceEvent?names.get(n.source)+" · "+labels[n.code]:tr("Objectif personnel","Personal goal")+" · "+goalLabels[n.code]+" · #"+n.goalId)+" · "+new Date(n.observedAtMs).toLocaleString(fixtureLocale())+(sourceEvent&&n.candidateVersion?" · "+n.candidateVersion:"")+(sourceEvent&&n.calendarDetail?" · "+n.calendarDetail.label:"")+(sourceEvent&&n.transition==="closed"?" · "+tr("Rétablissement","Recovery"):sourceEvent&&n.transition==="condition-ended"?" · "+tr("Condition non observée, pas de preuve de résolution","Condition not observed, not proof of resolution"):sourceEvent&&n.transition==="interrupted"?" · "+tr("Observation interrompue","Observation interrupted"):"");
+      if(n.readAtMs===null){const mark=document.createElement("button");mark.type="button";mark.textContent=tr("Marquer lu","Mark read");mark.addEventListener("click",()=>void execute(async()=>{
+        const result=await request(sourceEvent?{action:"notification-mark",draftId:n.source,eventId:n.id}:{action:"quality-goal-mark-notice",query:{sources:scope,id:n.id}});
+        if(sourceEvent?result.state!=="notification-saved":result.state!=="quality-goal"||result.result?.state!=="marked"||result.result.id!==n.id)throw Error("denied");
+        await load();
+      }));li.append(" ",mark);}else li.append(" · "+tr("Lu","Read"));
+      events.append(li);
+    }
+  }
+  async function execute(fn){if(busy)return;busy=true;controls();try{await fn();}catch{clear();status.textContent=tr("Notifications indisponibles ou autorisation retirée.","Notices unavailable or authorization withdrawn.");}finally{busy=false;controls();}}
+  run.addEventListener("click",()=>void execute(load));panel.append(title,help,field,periodLabel,run,status,counts,events);host.append(panel);controls();return host;
+}
 async function renderActiveSources() {
   const result=await activeSourceRequest("list");
   if(result.state!=="listed") throw new Error("unavailable");
@@ -8243,6 +8292,7 @@ async function renderActiveSources() {
   if(result.items.length)globalNodes["library-overview"]=makeLibraryOverviewPanel(result.items);
   if(result.items.length>=2)globalNodes["source-diagnostics-group"]=makeActiveSourceDiagnosticsGroup(result.items);
   dashboard.register(dashboard.globalHost,globalNodes);
+  if(result.items.length)rows.append(makeNotificationOverviewPanel(result.items));
   if(result.items.some(item=>item.kind==="radarr")){activeMovieBatch=makeActiveMovieBatchPanel();activeMovieMonitoringBatch=makeActiveMovieMonitoringBatchPanel();rows.append(activeMovieBatch.host,activeMovieMonitoringBatch.host);}
   if(result.items.some(item=>item.kind==="sonarr")){activeEpisodeMonitoringBatch=makeActiveEpisodeMonitoringBatchPanel();rows.append(activeEpisodeMonitoringBatch.host);}
   for(const item of result.items) {
