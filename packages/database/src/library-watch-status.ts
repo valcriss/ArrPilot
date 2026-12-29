@@ -127,8 +127,9 @@ export function runLibraryWatchStatusUnderLease(
   ) => Uint8Array | null,
 ): LibraryWatchResult {
   const saving = action === "save";
+  const batch = action === "read-batch";
   if (
-    (action !== "read" && action !== "read-series" && !saving) ||
+    (action !== "read" && action !== "read-series" && !batch && !saving) ||
     typeof actor !== "string" ||
     actor.length < 1 ||
     actor.length > 128 ||
@@ -138,7 +139,9 @@ export function runLibraryWatchStatusUnderLease(
         ? ["source", "revision", "expectedVersion", "target", "status"]
         : action === "read-series"
           ? ["source", "revision", "canonicalId"]
-          : ["source", "revision", "target"],
+          : batch
+            ? ["source", "revision", "targets"]
+            : ["source", "revision", "target"],
     ) ||
     typeof raw.source !== "string" ||
     !sourcePattern.test(raw.source) ||
@@ -150,8 +153,23 @@ export function runLibraryWatchStatusUnderLease(
     return { state: "invalid" };
   const source = raw.source,
     revision = raw.revision,
-    t = action === "read-series" ? null : target(raw.target);
-  if (action === "read-series" ? !number(raw.canonicalId, 1, 2147483647) : !t)
+    t = action === "read-series" || batch ? null : target(raw.target);
+  const batchTargets: LibraryWatchTarget[] = [];
+  if (batch) {
+    if (!Array.isArray(raw.targets) || raw.targets.length > 512)
+      return { state: "invalid" };
+    const seen = new Set<string>();
+    for (const entry of raw.targets) {
+      const parsed = target(entry);
+      if (!parsed) return { state: "invalid" };
+      const key = JSON.stringify(parsed);
+      if (seen.has(key)) return { state: "invalid" };
+      seen.add(key);
+      batchTargets.push(parsed);
+    }
+  } else if (
+    action === "read-series" ? !number(raw.canonicalId, 1, 2147483647) : !t
+  )
     return { state: "invalid" };
   if (
     saving &&
@@ -219,6 +237,35 @@ export function runLibraryWatchStatusUnderLease(
         !validSession(db, actor, digest, now)
       )
         return denied;
+    }
+    if (batch) {
+      // A calendar batch is bound to the exact active source and media kind.
+      // Read-only, one SQLite snapshot, no inferred statuses from files.
+      if (
+        batchTargets.some((ref) =>
+          binding.kind === "radarr"
+            ? ref.kind !== "film"
+            : binding.kind !== "sonarr" || ref.kind === "film",
+        )
+      )
+        return denied;
+      const statement = db.prepare(
+        "SELECT status,version,updated_at_ms FROM library_watch_status WHERE user_id=? AND kind=? AND canonical_id=? AND season_number=? AND episode_number=?",
+      );
+      const entries: LibraryWatchEntry[] = [];
+      for (const ref of batchTargets) {
+        const row = statement.get(
+          actor,
+          ref.kind,
+          ref.canonicalId,
+          "seasonNumber" in ref ? ref.seasonNumber : -1,
+          "episodeNumber" in ref ? ref.episodeNumber : -1,
+        );
+        const entry = view(row, ref, now);
+        if (!entry) return { state: "unavailable" };
+        entries.push(entry);
+      }
+      return { state: "batch", entries };
     }
     if (action === "read-series") {
       const canonicalId = raw.canonicalId as number;

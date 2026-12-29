@@ -2320,6 +2320,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           [
             "read_local_arr_personal_preference",
             "get_personal_calendar",
+            "get_watch_calendar",
             "list_calendar_subscriptions",
             "create_calendar_subscription",
             "revoke_calendar_subscription",
@@ -2790,6 +2791,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.ok(tools.tools.some((t) => t.name === personalTool));
         for (const name of [
           "get_personal_calendar",
+          "get_watch_calendar",
           "list_calendar_subscriptions",
         ]) {
           const tool = tools.tools.find((t) => t.name === name);

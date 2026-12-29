@@ -385,6 +385,39 @@ test("SQLite local list lifetime, owner/recipient isolation, CAS, invalid reques
     expect(w("owner", "read", { target: show })).toMatchObject({
       entry: { status: "unknown", version: 0 },
     });
+    const anotherMovie = { kind: "film", canonicalId: 23 };
+    expect(
+      w("owner", "read-batch", { targets: [anotherMovie, movie] }),
+    ).toMatchObject({
+      state: "batch",
+      entries: [
+        { target: anotherMovie, status: "unknown", version: 0 },
+        { target: movie, status: "watched", version: 1 },
+      ],
+    });
+    expect(w("recipient", "read-batch", { targets: [movie] })).toMatchObject({
+      state: "batch",
+      entries: [{ status: "unknown", version: 0 }],
+    });
+    expect(w("observer", "read-batch", { targets: [] })).toEqual({
+      state: "batch",
+      entries: [],
+    });
+    expect(w("owner", "read-batch", { targets: [movie, movie] })).toEqual(
+      invalid,
+    );
+    expect(w("owner", "read-batch", { targets: [movie, show] })).toEqual(
+      denied,
+    );
+    expect(
+      w("owner", "read-batch", {
+        targets: Array.from({ length: 513 }, (_, i) => ({
+          kind: "film",
+          canonicalId: i + 1,
+        })),
+      }),
+    ).toEqual(invalid);
+
     expect(w("recipient", "read", { target: movie })).toMatchObject({
       entry: { status: "unknown" },
     });
@@ -460,6 +493,7 @@ test("SQLite local list lifetime, owner/recipient isolation, CAS, invalid reques
       "DELETE FROM arr_instance_grants WHERE user_id=? AND instance_id=?",
     ).run("recipient", source);
     expect(w("recipient", "read-series", { canonicalId: 22 })).toEqual(denied);
+    expect(w("recipient", "read-batch", { targets: [movie] })).toEqual(denied);
   } finally {
     db.close();
     rmSync(dir, { recursive: true, force: true });

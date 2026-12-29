@@ -1,3 +1,5 @@
+import { createActiveWatchCalendar } from "./active-watch-calendar.js";
+import { privateWatchCalendarInput } from "./private-watch-calendar.js";
 import {
   privateWebSeasonCalendarQuery,
   privateSeasonCalendarOutput,
@@ -469,6 +471,10 @@ export const activeArrInput = z.discriminatedUnion("action", [
       query: privateWebSeasonCalendarQuery,
     })
     .refine((v) => v.draftId === v.query.source),
+  z.strictObject({
+    action: z.literal("watch-calendar"),
+    query: privateWatchCalendarInput,
+  }),
   z.strictObject({
     action: z.literal("grouped-calendar"),
     query: privateGroupedCalendarInput,
@@ -1215,6 +1221,10 @@ export function createActiveArrConnections(
     ...options,
     store: activeArrBindingStore(options),
   });
+  const watchCalendar = createActiveWatchCalendar({
+    ...options,
+    store: activeArrBindingStore(options),
+  });
   const personalCalendar = createActivePersonalCalendar({
     ...options,
     store: activeArrBindingStore(options),
@@ -1937,6 +1947,12 @@ export function createActiveArrConnections(
         (await permission.stillSignedIn()) &&
         matchesPrivateSeasonCalendar(checked.data, input.query)
         ? { state: "season-calendar" as const, result: checked.data }
+        : { state: "denied" as const };
+    }
+    if (input.action === "watch-calendar") {
+      const result = await watchCalendar(actor, input.query, permission);
+      return result
+        ? { state: "watch-calendar" as const, result }
         : { state: "denied" as const };
     }
     if (input.action === "grouped-calendar") {

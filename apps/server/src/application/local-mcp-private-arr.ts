@@ -1,3 +1,5 @@
+import { createActiveWatchCalendar } from "./active-watch-calendar.js";
+import { privateWatchCalendarMcpInput } from "./private-watch-calendar.js";
 import { privateGroupedCalendarMcpInput } from "./private-grouped-calendar.js";
 import { createActivePersonalCalendar } from "./active-personal-calendar.js";
 import { privatePersonalCalendarInput } from "./private-personal-calendar.js";
@@ -437,6 +439,24 @@ export function createLocalMcpLibraryTaste(
         taste.candidates(actor, q.data, permission),
       );
     },
+  };
+}
+export function createLocalMcpWatchCalendar(
+  options: Parameters<typeof createActiveWatchCalendar>[0],
+  oauth: FixtureReadOptions["oauth"],
+) {
+  const authorize = withPrivateGroupConsent(oauth),
+    calendar = createActiveWatchCalendar(options);
+  return (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+    const q = privateWatchCalendarMcpInput.safeParse(input);
+    if (!q.success || !auth.scopes.includes("preferences:read"))
+      return Promise.resolve(null);
+    return authorize(
+      auth,
+      q.data.sources.map((s) => s.source),
+      signal,
+      (actor, p) => calendar(actor, q.data, p),
+    );
   };
 }
 export function createLocalMcpGroupedCalendar(

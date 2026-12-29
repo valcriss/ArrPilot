@@ -73,6 +73,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readMixedAgenda?: NonNullable<Endpoint["readMixedAgenda"]>;
   readPersonalCalendar?: NonNullable<Endpoint["readPersonalCalendar"]>;
   readGroupedCalendar?: NonNullable<Endpoint["readGroupedCalendar"]>;
+  readWatchCalendar?: NonNullable<Endpoint["readWatchCalendar"]>;
   readMixedCatalogue?: NonNullable<Endpoint["readMixedCatalogue"]>;
   readWorkCatalogue?: NonNullable<Endpoint["readWorkCatalogue"]>;
   readSonarrCalendar?: NonNullable<Endpoint["readSonarrCalendar"]>;
@@ -370,6 +371,7 @@ export async function startLocalPrivateOAuthRuntime(
       options.calendarSubscriptions ||
       options.readPersonalCalendar ||
       options.readGroupedCalendar ||
+      options.readWatchCalendar ||
       options.libraryOverview ||
       options.mediaVersions ||
       options.librarySearch ||
@@ -387,7 +389,8 @@ export async function startLocalPrivateOAuthRuntime(
       options.libraryWatch ||
       options.libraryQualityGoals ||
       options.calendarSubscriptions ||
-      options.readPersonalCalendar) &&
+      options.readPersonalCalendar ||
+      options.readWatchCalendar) &&
     !options.readPersonalPreference
   )
     throw new Error(
@@ -959,6 +962,9 @@ export async function startLocalPrivateOAuthRuntime(
               : {}),
             ...(options.libraryOverview
               ? { libraryOverview: options.libraryOverview }
+              : {}),
+            ...(options.readWatchCalendar
+              ? { readWatchCalendar: options.readWatchCalendar }
               : {}),
             ...(options.readGroupedCalendar
               ? { readGroupedCalendar: options.readGroupedCalendar }
