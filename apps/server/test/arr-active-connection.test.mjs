@@ -10,6 +10,7 @@ import { acquireStartupDatabase } from "@arrpilot/database";
 import { localPreviewFixture } from "./local-preview-fixture.mjs";
 import { startArrHttpsDraftFixture } from "./arr-https-draft-fixture.mjs";
 import { loadExternalSecretEnvelope } from "../dist/infrastructure/external-encryption-key.js";
+import { createQualityGoalScheduleWorker } from "../dist/application/quality-goal-schedule-worker.js";
 import { createLocalVerifiedArrChannel } from "../dist/network/local-verified-arr-channel.js";
 import {
   createActiveArrConnections,
@@ -85,7 +86,13 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   const connect = createLocalVerifiedArrChannel(
     [...fixtures.values()].map(({ fixture }) => fixture.ca).join("\n"),
   );
-  const options = { approval, store: lease, openEnvelope: vault.open, connect };
+  const options = {
+    approval,
+    store: lease,
+    openEnvelope: vault.open,
+    connect,
+    qualityGoalSchedulerAvailable: () => true,
+  };
   const activation = createActiveArrConnections(options);
   let routes;
   const server = createServer((req, res) => void routes(req, res));
@@ -586,6 +593,73 @@ test("local Web activation and current grant bind real TLS reads and separate MC
     query: goalRead,
   });
   assert.deepEqual(ownerWebView.result.goal, evaluation.structuredContent.goal);
+  // Explicit Web opt-in, read-only SDK metadata, then real claim evaluation
+  // over the same isolated TLS Arr. No OAuth session is used by the worker.
+  const scheduleInput = {
+    ...goalRead,
+    expectedDefinitionVersion: 1,
+    expectedScheduleVersion: 0,
+    mode: "daily",
+    confirmedByUser: true,
+  };
+  const schedRead = { name: "get_quality_goal_schedule", arguments: goalRead };
+  assert.equal(
+    (await ownerSdk.callTool(schedRead)).structuredContent.schedule,
+    null,
+  );
+  assert.equal((await recipientSdk.callTool(schedRead)).isError, true);
+  const enabled = await run({
+    action: "quality-goal-configure-schedule",
+    query: scheduleInput,
+  });
+  assert.equal(enabled.result.schedule.status, "enabled");
+  assert.equal(enabled.result.schedule.version, 1);
+  assert.equal(
+    (await ownerSdk.callTool(schedRead)).structuredContent.schedule.version,
+    1,
+  );
+  f.withDb((db) =>
+    db
+      .prepare(
+        "UPDATE library_quality_goal_schedules SET next_due_at_ms=? WHERE goal_id=?",
+      )
+      .run(Date.now(), goalId),
+  );
+  const worker = createQualityGoalScheduleWorker({
+    store: lease,
+    approval,
+    openEnvelope: vault.open,
+    connect,
+    qualified: () => true,
+  });
+  assert.equal((await worker()).state, "finished");
+  assert.equal(
+    (await ownerSdk.callTool(goalReadCall)).structuredContent.goal.progress
+      .notMet,
+    1,
+  );
+  assert.equal((await worker()).state, "idle");
+  radix.setReferenceScenario("profile-renamed");
+  f.withDb((db) =>
+    db
+      .prepare(
+        "UPDATE library_quality_goal_schedules SET next_due_at_ms=? WHERE goal_id=?",
+      )
+      .run(Date.now(), goalId),
+  );
+  assert.equal((await worker()).state, "suspended");
+  assert.equal(
+    (await ownerSdk.callTool(schedRead)).structuredContent.schedule.reason,
+    "profile-changed",
+  );
+  assert.equal((await worker()).state, "idle");
+  radix.setReferenceScenario("normal");
+  const disabled = await ownerSdk.callTool({
+    name: "configure_quality_goal_schedule",
+    arguments: { ...scheduleInput, expectedScheduleVersion: 2, mode: "off" },
+  });
+  assert.equal(disabled.structuredContent.schedule.status, "disabled");
+  assert.equal(disabled.structuredContent.schedule.version, 3);
   radix.setReferenceScenario("profile-renamed");
   const changed = await run({
     action: "quality-goal-refresh",

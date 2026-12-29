@@ -118,6 +118,22 @@ async function seed(path) {
 test("snapshot contains the settings and restored copy cannot reuse the old access", async (t) => {
   const { db, archive, recovered } = await setup(t);
   const oldHash = await seed(db);
+  const speculativeWriter = new DatabaseSync(db, { allowExtension: false });
+  try {
+    const goal = "33333333-3333-4333-8333-333333333333";
+    speculativeWriter
+      .prepare(
+        "INSERT INTO library_quality_goals VALUES(?,?, 'declared-file',NULL,'active',1,1,1)",
+      )
+      .run(goal, admin);
+    speculativeWriter
+      .prepare(
+        "INSERT INTO library_quality_goal_schedules VALUES(?,1,1,1,'enabled','configured',2,?,3)",
+      )
+      .run(goal, "44444444-4444-4444-8444-444444444444");
+  } finally {
+    speculativeWriter.close();
+  }
   const original = await readFile(db);
   await backupLocalInstallation(db, archive);
   const archived = await readFile(archive);
@@ -161,6 +177,21 @@ test("snapshot contains the settings and restored copy cannot reuse the old acce
     0,
   );
   assert.equal(read(db, "SELECT is_enabled FROM arr_instances").is_enabled, 1);
+  const scheduleSql =
+    "SELECT status,reason,next_due_at_ms,claim_id,claimed_at_ms FROM library_quality_goal_schedules";
+  assert.deepEqual(
+    { ...read(recovered, scheduleSql) },
+    {
+      status: "suspended",
+      reason: "restored",
+      next_due_at_ms: null,
+      claim_id: null,
+      claimed_at_ms: null,
+    },
+  );
+  assert.equal(read(db, scheduleSql).status, "enabled");
+  assert.equal(read(archive, scheduleSql).status, "enabled");
+
   if (process.platform !== "win32") {
     assert.equal((await lstat(archive)).mode & 0o777, 0o600);
     assert.equal((await lstat(recovered)).mode & 0o777, 0o600);

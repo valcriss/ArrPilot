@@ -1,5 +1,7 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { isIP } from "node:net";
+import type { SecretEnvelopeContext } from "@arrpilot/security";
 import { pathToFileURL } from "node:url";
 import { isSupportedWalEngine } from "./wal-maintenance.mjs";
 import type {
@@ -894,4 +896,537 @@ export function listOwnedLibraryQualityGoalHeadersUnderLease(
     if (db?.isTransaction) db.exec("ROLLBACK");
     db?.close();
   }
+}
+
+// The opt-in periodic evaluator has a separate durable authority. It is never
+// a synthetic Web/OAuth session and cannot admit a native mutation.
+type GoalSchedule =
+  import("./library-quality-goals-types.js").LibraryQualityGoalSchedule;
+type ScheduleResult =
+  import("./library-quality-goals-types.js").LibraryQualityGoalScheduleResult;
+type CycleResult =
+  import("./library-quality-goals-types.js").LibraryQualityGoalScheduleCycleResult;
+type Claim =
+  import("./library-quality-goals-types.js").LibraryQualityGoalScheduledClaim;
+type ScheduleRow = GoalSchedule & {
+  goalId: string;
+  claimId: string | null;
+  claimedAtMs: number | null;
+};
+const maxScheduledGoals = 500;
+const claimTtlMs = 60_000;
+const scheduleColumns =
+  "goal_id AS goalId,definition_version AS definitionVersion,version,interval_days AS intervalDays,status,reason,next_due_at_ms AS nextDueAtMs,claim_id AS claimId,claimed_at_ms AS claimedAtMs";
+const scheduleReasons = [
+  "configured",
+  "disabled",
+  "authority-changed",
+  "goal-changed",
+  "profile-changed",
+  "restored",
+  "interrupted",
+] as const;
+function asSchedule(
+  row: Record<string, unknown> | undefined,
+): ScheduleRow | null {
+  if (
+    !row ||
+    !text(row.goalId, uuid) ||
+    !int(row.definitionVersion, 1, 2147483647) ||
+    !int(row.version, 1, 2147483647) ||
+    (row.intervalDays !== 1 && row.intervalDays !== 7) ||
+    !["enabled", "disabled", "suspended"].includes(String(row.status)) ||
+    !scheduleReasons.includes(row.reason as GoalSchedule["reason"]) ||
+    (row.status === "enabled"
+      ? !int(row.nextDueAtMs, 1, Number.MAX_SAFE_INTEGER)
+      : row.nextDueAtMs !== null) ||
+    (row.claimId === null
+      ? row.claimedAtMs !== null
+      : !text(row.claimId, uuid) ||
+        !int(row.claimedAtMs, 1, Number.MAX_SAFE_INTEGER) ||
+        row.status !== "enabled")
+  )
+    return null;
+  return row as ScheduleRow;
+}
+function showSchedule(row: ScheduleRow): GoalSchedule {
+  return {
+    version: row.version,
+    definitionVersion: row.definitionVersion,
+    intervalDays: row.intervalDays,
+    status: row.status,
+    reason: row.reason,
+    nextDueAtMs: row.nextDueAtMs,
+  };
+}
+function scheduleFor(db: DatabaseSync, goalId: string) {
+  return asSchedule(
+    db
+      .prepare(
+        `SELECT ${scheduleColumns} FROM library_quality_goal_schedules WHERE goal_id=?`,
+      )
+      .get(goalId),
+  );
+}
+function scheduleTx<T>(
+  canonical: string,
+  work: (db: DatabaseSync) => T,
+): T | typeof unavailable {
+  let db: DatabaseSync | null = null;
+  try {
+    const uri = pathToFileURL(canonical);
+    uri.searchParams.set("mode", "rw");
+    db = new DatabaseSync(uri.href, { allowExtension: false, timeout: 500 });
+    db.exec("PRAGMA trusted_schema=OFF;PRAGMA foreign_keys=ON");
+    if (
+      !isSupportedWalEngine(
+        db.prepare("SELECT sqlite_version() AS version").get()?.version,
+      ) ||
+      db.prepare("PRAGMA journal_mode").get()?.journal_mode !== "wal"
+    )
+      return unavailable;
+    db.exec("PRAGMA synchronous=FULL;BEGIN IMMEDIATE");
+    const result = work(db);
+    db.exec("COMMIT");
+    return result;
+  } catch {
+    return unavailable;
+  } finally {
+    if (db?.isTransaction) db.exec("ROLLBACK");
+    db?.close();
+  }
+}
+function scheduleRead<T>(
+  canonical: string,
+  work: (db: DatabaseSync) => T,
+): T | null {
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(canonical, {
+      readOnly: true,
+      allowExtension: false,
+      timeout: 500,
+    });
+    db.exec("PRAGMA trusted_schema=OFF;PRAGMA query_only=ON;BEGIN");
+    return work(db);
+  } catch {
+    return null;
+  } finally {
+    if (db?.isTransaction) db.exec("ROLLBACK");
+    db?.close();
+  }
+}
+function scheduleOwner(db: DatabaseSync, row: ScheduleRow, now: number) {
+  const owner = db
+    .prepare("SELECT creator_id AS actor FROM library_quality_goals WHERE id=?")
+    .get(row.goalId)?.actor;
+  if (!validActor(owner)) return null;
+  const d = readOwnedDefinition(db, owner, row.goalId, now);
+  if (
+    !d ||
+    !d.canEdit ||
+    d.status !== "active" ||
+    d.version !== row.definitionVersion ||
+    !d.targets.every((t) => !!binding(db, owner, t, true))
+  )
+    return null;
+  return { actor: owner, definition: d };
+}
+function suspendSchedule(
+  db: DatabaseSync,
+  goalId: string,
+  reason: "authority-changed" | "goal-changed" | "profile-changed",
+) {
+  db.prepare(
+    "UPDATE library_quality_goal_schedules SET status='suspended',reason=?,version=min(2147483647,version+1),next_due_at_ms=NULL,claim_id=NULL,claimed_at_ms=NULL WHERE goal_id=? AND status='enabled'",
+  ).run(reason, goalId);
+}
+function exactClaim(raw: unknown): raw is Claim {
+  return (
+    exact(raw, ["goalId", "claimId"]) &&
+    text(raw.goalId, uuid) &&
+    text(raw.claimId, uuid)
+  );
+}
+function liveClaim(db: DatabaseSync, claim: Claim, now: number) {
+  const row = scheduleFor(db, claim.goalId);
+  if (
+    !row ||
+    row.status !== "enabled" ||
+    row.claimId !== claim.claimId ||
+    row.claimedAtMs === null ||
+    !int(row.claimedAtMs, now - claimTtlMs + 1, now)
+  )
+    return null;
+  const owner = scheduleOwner(db, row, now);
+  return owner ? { row, ...owner } : null;
+}
+
+/** Explicit local opt-in only: live current owner, current definition and
+ * independent schedule CAS. Turning a schedule off also invalidates a claim.
+ * No operator or global switch can silently enroll existing goals. */
+export function configureLibraryQualityGoalScheduleUnderLease(
+  canonical: string,
+  actor: unknown,
+  raw: unknown,
+  auth: unknown,
+): ScheduleResult {
+  if (
+    !validActor(actor) ||
+    !validAuthorization(auth) ||
+    !exact(raw, [
+      "goalId",
+      "expectedDefinitionVersion",
+      "expectedScheduleVersion",
+      "mode",
+      "confirmedByUser",
+    ]) ||
+    !text(raw.goalId, uuid) ||
+    !int(raw.expectedDefinitionVersion, 1, 2147483647) ||
+    !int(raw.expectedScheduleVersion, 0, 2147483646) ||
+    !["off", "daily", "weekly"].includes(String(raw.mode)) ||
+    raw.confirmedByUser !== true
+  )
+    return invalid;
+  const { goalId, expectedDefinitionVersion, expectedScheduleVersion, mode } =
+    raw;
+  return scheduleTx(canonical, (db): ScheduleResult => {
+    const now = Date.now(),
+      d = readOwnedDefinition(db, actor, goalId, now);
+    if (!d?.canEdit) return denied;
+    const bindRequired = mode !== "off" || !("sessionDigest" in auth);
+    const first = bindRequired
+      ? authorizeAll(db, actor, d.targets, auth, true)
+      : null;
+    try {
+      if (
+        bindRequired
+          ? !first
+          : !("sessionDigest" in auth) ||
+            !validSession(db, actor, auth.sessionDigest, now)
+      )
+        return denied;
+      if (
+        d.version !== expectedDefinitionVersion ||
+        (mode !== "off" && d.status !== "active")
+      )
+        return { state: "conflict" };
+      const existing = scheduleFor(db, goalId);
+      if ((existing?.version ?? 0) !== expectedScheduleVersion)
+        return { state: "conflict" };
+      if (mode !== "off") {
+        const count = db
+          .prepare(
+            "SELECT count(*) AS n FROM library_quality_goal_schedules WHERE status='enabled' AND goal_id<>?",
+          )
+          .get(goalId)?.n;
+        if (!int(count, 0, maxScheduledGoals - 1)) return unavailable;
+      }
+      const days =
+        mode === "weekly"
+          ? 7
+          : mode === "daily"
+            ? 1
+            : (existing?.intervalDays ?? 1);
+      const version = expectedScheduleVersion + 1;
+      db.prepare(
+        `INSERT INTO library_quality_goal_schedules VALUES(?,?,?,?,?,?,?,NULL,NULL)
+       ON CONFLICT(goal_id) DO UPDATE SET definition_version=excluded.definition_version,version=excluded.version,interval_days=excluded.interval_days,status=excluded.status,reason=excluded.reason,next_due_at_ms=excluded.next_due_at_ms,claim_id=NULL,claimed_at_ms=NULL`,
+      ).run(
+        goalId,
+        d.version,
+        version,
+        days,
+        mode === "off" ? "disabled" : "enabled",
+        mode === "off" ? "disabled" : "configured",
+        mode === "off" ? null : now + days * dayMs,
+      );
+      const last = bindRequired
+        ? authorizeAll(db, actor, d.targets, auth, true, first ?? undefined)
+        : null;
+      try {
+        if (
+          bindRequired
+            ? !last || !first || !timingSafeEqual(first, last)
+            : !("sessionDigest" in auth) ||
+              !validSession(db, actor, auth.sessionDigest, Date.now())
+        )
+          throw Error("GOAL_SCHEDULE_REVOKED");
+      } finally {
+        last?.fill(0);
+      }
+      const row = scheduleFor(db, goalId);
+      if (!row) throw Error("GOAL_SCHEDULE_INVALID");
+      return { state: "configured", schedule: showSchedule(row) };
+    } finally {
+      first?.fill(0);
+    }
+  });
+}
+
+/** Read metadata for the exact owner. OAuth must still be authorized for all
+ * selected sources; Web may inspect its own disabled or orphaned schedule. */
+export function readLibraryQualityGoalScheduleUnderLease(
+  canonical: string,
+  actor: unknown,
+  id: unknown,
+  auth: unknown,
+): ScheduleResult {
+  if (
+    !validActor(actor) ||
+    !text(id, uuid) ||
+    (!validAuthorization(auth) && !isReadAuthorization(auth))
+  )
+    return invalid;
+  return (
+    scheduleRead(canonical, (db): ScheduleResult => {
+      const d = readOwnedDefinition(db, actor, id, Date.now());
+      if (!d) return denied;
+      if (validAuthorization(auth) && "sessionDigest" in auth) {
+        if (!validSession(db, actor, auth.sessionDigest, Date.now()))
+          return denied;
+      } else if (isReadAuthorization(auth)) {
+        const ok = () =>
+          d.targets.every(
+            (t) =>
+              !!binding(db, actor, t, false) &&
+              auth.authorizeRead(actor, t.source, t.sourceRevision) === true,
+          );
+        if (!ok() || !ok()) return denied;
+      } else if (validAuthorization(auth)) {
+        const first = authorizeAll(db, actor, d.targets, auth, false);
+        if (!first) return denied;
+        const last = authorizeAll(db, actor, d.targets, auth, false, first);
+        try {
+          if (!last || !timingSafeEqual(first, last)) return denied;
+        } finally {
+          first.fill(0);
+          last?.fill(0);
+        }
+      } else return denied;
+      const row = scheduleFor(db, id);
+      return { state: "schedule", schedule: row ? showSchedule(row) : null };
+    }) ?? unavailable
+  );
+}
+
+/** One claim globally; a crash or expired claim consumes its interval instead
+ * of producing a restart burst. No changes to native media are possible. */
+export function claimLibraryQualityGoalScheduleUnderLease(
+  canonical: string,
+): CycleResult {
+  return scheduleTx(canonical, (db): CycleResult => {
+    const now = Date.now();
+    const prior = asSchedule(
+      db
+        .prepare(
+          `SELECT ${scheduleColumns} FROM library_quality_goal_schedules WHERE claim_id IS NOT NULL LIMIT 1`,
+        )
+        .get(),
+    );
+    if (prior) {
+      if (!scheduleOwner(db, prior, now)) {
+        suspendSchedule(db, prior.goalId, "authority-changed");
+        return { state: "suspended" };
+      }
+      if (
+        prior.claimedAtMs !== null &&
+        int(prior.claimedAtMs, now - claimTtlMs + 1, now)
+      )
+        return { state: "busy" };
+      db.prepare(
+        "UPDATE library_quality_goal_schedules SET reason='interrupted',claim_id=NULL,claimed_at_ms=NULL,next_due_at_ms=? WHERE goal_id=? AND claim_id=?",
+      ).run(now + prior.intervalDays * dayMs, prior.goalId, prior.claimId);
+      return { state: "interrupted" };
+    }
+    const row = asSchedule(
+      db
+        .prepare(
+          `SELECT ${scheduleColumns} FROM library_quality_goal_schedules WHERE status='enabled' AND next_due_at_ms<=? ORDER BY next_due_at_ms,goal_id LIMIT 1`,
+        )
+        .get(now),
+    );
+    if (!row) return { state: "idle" };
+    const owner = scheduleOwner(db, row, now);
+    if (!owner) {
+      suspendSchedule(db, row.goalId, "authority-changed");
+      return { state: "suspended" };
+    }
+    const claimId = randomUUID();
+    const changed = db
+      .prepare(
+        "UPDATE library_quality_goal_schedules SET claim_id=?,claimed_at_ms=? WHERE goal_id=? AND version=? AND status='enabled' AND claim_id IS NULL",
+      )
+      .run(claimId, now, row.goalId, row.version);
+    if (changed.changes !== 1) return unavailable;
+    return {
+      state: "claimed",
+      claim: { goalId: row.goalId, claimId },
+      ...owner,
+    };
+  });
+}
+/** Called before each network request and again immediately before commit. */
+export function preflightLibraryQualityGoalScheduleUnderLease(
+  canonical: string,
+  raw: unknown,
+): CycleResult {
+  if (!exactClaim(raw)) return invalid;
+  return (
+    scheduleRead(canonical, (db): CycleResult => {
+      const ctx = liveClaim(db, raw, Date.now());
+      return ctx
+        ? { state: "authorized", actor: ctx.actor, definition: ctx.definition }
+        : denied;
+    }) ?? unavailable
+  );
+}
+/** Commit only trusted aggregate observations from the claim-specific worker.
+ * No replay, no fabricated retroactive history and no native mutation. */
+export function finishLibraryQualityGoalScheduleUnderLease(
+  canonical: string,
+  raw: unknown,
+  result: unknown,
+): CycleResult {
+  if (!exactClaim(raw) || !exact(result, ["progress"])) return invalid;
+  return scheduleTx(canonical, (db): CycleResult => {
+    const now = Date.now(),
+      ctx = liveClaim(db, raw, now);
+    if (!ctx) return denied;
+    const { row, definition: d } = ctx;
+    const progress =
+      result.progress === null
+        ? null
+        : progressValue(
+            result.progress,
+            d.targets.length,
+            d.version,
+            d.createdAtMs,
+            now,
+          );
+    if (
+      result.progress !== null &&
+      (!progress ||
+        now - progress.evaluatedAtMs > 30_000 ||
+        progress.evaluatedAtMs < (row.claimedAtMs ?? now))
+    )
+      return invalid;
+    const superseded = !!(
+      progress &&
+      d.progress &&
+      progress.evaluatedAtMs <= d.progress.evaluatedAtMs
+    );
+    if (progress && !superseded) {
+      db.prepare(
+        "INSERT INTO library_quality_goal_progress VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(goal_id) DO UPDATE SET definition_version=excluded.definition_version,evaluated_at_ms=excluded.evaluated_at_ms,total=excluded.total,met=excluded.met,not_met=excluded.not_met,unknown=excluded.unknown,profile_changed=excluded.profile_changed",
+      ).run(
+        d.id,
+        progress.definitionVersion,
+        progress.evaluatedAtMs,
+        progress.total,
+        progress.met,
+        progress.notMet,
+        progress.unknown,
+        progress.profileChanged,
+      );
+    }
+    if (!liveClaim(db, raw, Date.now())) throw Error("GOAL_SCHEDULE_REVOKED");
+    if (progress && !superseded && progress.profileChanged > 0) {
+      suspendSchedule(db, d.id, "profile-changed");
+      return { state: "suspended" };
+    }
+    db.prepare(
+      "UPDATE library_quality_goal_schedules SET reason=?,next_due_at_ms=?,claim_id=NULL,claimed_at_ms=NULL WHERE goal_id=? AND claim_id=?",
+    ).run(
+      progress ? "configured" : "interrupted",
+      now + row.intervalDays * dayMs,
+      d.id,
+      raw.claimId,
+    );
+    return {
+      state: superseded ? "superseded" : progress ? "finished" : "interrupted",
+    };
+  });
+}
+
+/** Internal key material is available only through the live exact claim and
+ * current pin. The worker never creates a Web session or receives a broad
+ * reusable credential. Every target remains read-only. */
+export function readLibraryQualityGoalScheduleKeyUnderLease(
+  canonical: string,
+  raw: unknown,
+  source: unknown,
+  baseUrl: unknown,
+  address: unknown,
+  digest: unknown,
+  open: (encoded: string, context: SecretEnvelopeContext) => Buffer | null,
+): Buffer | null {
+  if (
+    !exactClaim(raw) ||
+    !text(source, sourcePattern) ||
+    typeof baseUrl !== "string" ||
+    typeof address !== "string" ||
+    !isIP(address) ||
+    !(digest instanceof Uint8Array) ||
+    digest.length !== 32 ||
+    typeof open !== "function"
+  )
+    return null;
+  let handed: Buffer | null = null;
+  try {
+    return scheduleRead(canonical, (db) => {
+      const ctx = liveClaim(db, raw, Date.now());
+      if (!ctx || !ctx.definition.targets.some((t) => t.source === source))
+        return null;
+      const row = db
+        .prepare(
+          "SELECT base_url AS baseUrl,address,api_key_envelope AS envelope FROM arr_instance_connections WHERE instance_id=?",
+        )
+        .get(source);
+      if (
+        !row ||
+        row.baseUrl !== baseUrl ||
+        row.address !== address ||
+        typeof row.envelope !== "string"
+      )
+        return null;
+      const key = open(row.envelope, {
+        purpose: "arr-api-key",
+        ownerId: "arrpilot-instance",
+        recordId: source,
+      });
+      if (!Buffer.isBuffer(key)) return null;
+      try {
+        if (
+          key.length < 1 ||
+          key.length > 256 ||
+          !key.every((b) => b >= 33 && b <= 126) ||
+          !timingSafeEqual(createHash("sha256").update(key).digest(), digest) ||
+          !liveClaim(db, raw, Date.now())
+        )
+          return null;
+        handed = key;
+        return key;
+      } finally {
+        if (!handed) key.fill(0);
+      }
+    });
+  } catch {
+    (handed as Buffer | null)?.fill(0);
+    return null;
+  }
+}
+
+/** A missing or changed approved network pin requires an explicit new opt-in. */
+export function suspendLibraryQualityGoalScheduleUnderLease(
+  canonical: string,
+  raw: unknown,
+): CycleResult {
+  if (!exactClaim(raw)) return invalid;
+  return scheduleTx(canonical, (db): CycleResult => {
+    const ctx = liveClaim(db, raw, Date.now());
+    if (!ctx) return denied;
+    suspendSchedule(db, ctx.row.goalId, "authority-changed");
+    return { state: "suspended" };
+  });
 }

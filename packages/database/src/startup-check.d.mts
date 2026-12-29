@@ -545,6 +545,50 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         sessionDigest: Uint8Array,
       ) => Promise<import("./dashboard-layout-types.js").DashboardLayoutResult>;
       /** Internal goal persistence. Definition includes binding revisions; never expose it directly. */
+      readonly configureLibraryQualityGoalSchedule: (
+        actor: unknown,
+        input: unknown,
+        authorization: import("./library-quality-goals-types.js").LibraryQualityGoalAuthorization,
+      ) => Promise<
+        import("./library-quality-goals-types.js").LibraryQualityGoalScheduleResult
+      >;
+      readonly readLibraryQualityGoalSchedule: (
+        actor: unknown,
+        id: unknown,
+        authorization: import("./library-quality-goals-types.js").LibraryQualityGoalReadAuthorization,
+      ) => Promise<
+        import("./library-quality-goals-types.js").LibraryQualityGoalScheduleResult
+      >;
+      readonly claimLibraryQualityGoalSchedule: () => Promise<
+        import("./library-quality-goals-types.js").LibraryQualityGoalScheduleCycleResult
+      >;
+      readonly preflightLibraryQualityGoalSchedule: (
+        claim: unknown,
+      ) => Promise<
+        import("./library-quality-goals-types.js").LibraryQualityGoalScheduleCycleResult
+      >;
+      readonly finishLibraryQualityGoalSchedule: (
+        claim: unknown,
+        result: unknown,
+      ) => Promise<
+        import("./library-quality-goals-types.js").LibraryQualityGoalScheduleCycleResult
+      >;
+      readonly suspendLibraryQualityGoalSchedule: (
+        claim: unknown,
+      ) => Promise<
+        import("./library-quality-goals-types.js").LibraryQualityGoalScheduleCycleResult
+      >;
+      readonly readLibraryQualityGoalScheduleKey: (
+        claim: unknown,
+        source: unknown,
+        url: unknown,
+        address: unknown,
+        digest: unknown,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<Buffer | null>;
       readonly listOwnedLibraryQualityGoalHeaders: (
         actor: unknown,
         input: unknown,

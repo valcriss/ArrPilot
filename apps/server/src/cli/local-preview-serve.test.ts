@@ -411,3 +411,20 @@ test("daily library growth opt-in requires active pinned local sources before op
   );
   expect(service.acquire).not.toHaveBeenCalled();
 });
+
+test("periodic personal goals require explicit active pinned sources before opening lease", async () => {
+  const output = capture();
+  expect(
+    await runLocalPreviewServe(
+      "/tmp/fixture.db",
+      { ARRPILOT_QUALITY_GOAL_SCHEDULER: "1" },
+      output,
+    ),
+  ).toBe(2);
+  expect(output.stderr).toHaveBeenCalledWith(
+    expect.stringContaining(
+      "Personal quality goal evaluation requires explicitly active pinned local sources",
+    ),
+  );
+  expect(service.acquire).not.toHaveBeenCalled();
+});

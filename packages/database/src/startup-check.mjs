@@ -297,6 +297,97 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => ({ state: "unavailable" })),
+      configureLibraryQualityGoalSchedule: (actor, input, authorization) =>
+        scope
+          .run(async () => {
+            const { configureLibraryQualityGoalScheduleUnderLease } =
+              await import("./library-quality-goals.js");
+            return configureLibraryQualityGoalScheduleUnderLease(
+              lease.database,
+              actor,
+              input,
+              authorization,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
+      readLibraryQualityGoalSchedule: (actor, id, authorization) =>
+        scope
+          .run(async () => {
+            const { readLibraryQualityGoalScheduleUnderLease } =
+              await import("./library-quality-goals.js");
+            return readLibraryQualityGoalScheduleUnderLease(
+              lease.database,
+              actor,
+              id,
+              authorization,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
+      claimLibraryQualityGoalSchedule: () =>
+        scope
+          .run(async () => {
+            const { claimLibraryQualityGoalScheduleUnderLease } =
+              await import("./library-quality-goals.js");
+            return claimLibraryQualityGoalScheduleUnderLease(lease.database);
+          })
+          .catch(() => ({ state: "unavailable" })),
+      preflightLibraryQualityGoalSchedule: (claim) =>
+        scope
+          .run(async () => {
+            const { preflightLibraryQualityGoalScheduleUnderLease } =
+              await import("./library-quality-goals.js");
+            return preflightLibraryQualityGoalScheduleUnderLease(
+              lease.database,
+              claim,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
+      finishLibraryQualityGoalSchedule: (claim, result) =>
+        scope
+          .run(async () => {
+            const { finishLibraryQualityGoalScheduleUnderLease } =
+              await import("./library-quality-goals.js");
+            return finishLibraryQualityGoalScheduleUnderLease(
+              lease.database,
+              claim,
+              result,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
+      suspendLibraryQualityGoalSchedule: (claim) =>
+        scope
+          .run(async () => {
+            const { suspendLibraryQualityGoalScheduleUnderLease } =
+              await import("./library-quality-goals.js");
+            return suspendLibraryQualityGoalScheduleUnderLease(
+              lease.database,
+              claim,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
+      readLibraryQualityGoalScheduleKey: (
+        claim,
+        source,
+        url,
+        address,
+        digest,
+        open,
+      ) =>
+        scope
+          .run(async () => {
+            const { readLibraryQualityGoalScheduleKeyUnderLease } =
+              await import("./library-quality-goals.js");
+            return readLibraryQualityGoalScheduleKeyUnderLease(
+              lease.database,
+              claim,
+              source,
+              url,
+              address,
+              digest,
+              open,
+            );
+          })
+          .catch(() => null),
       listOwnedLibraryQualityGoalHeaders: (actor, input, authorization) =>
         scope
           .run(async () => {

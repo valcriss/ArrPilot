@@ -319,6 +319,25 @@ test("real local OIDC authorizes separate preference consent and never widens th
     actionability: "not-established" as const,
   };
   const libraryQualityGoals = {
+    schedule: vi.fn(async () => ({
+      state: "schedule" as const,
+      goalId: qualityGoalId,
+      runnerAvailable: true,
+      schedule: null,
+    })),
+    configureSchedule: vi.fn(async () => ({
+      state: "configured" as const,
+      goalId: qualityGoalId,
+      runnerAvailable: true,
+      schedule: {
+        version: 1,
+        definitionVersion: 1,
+        intervalDays: 1 as const,
+        status: "enabled" as const,
+        reason: "configured" as const,
+        nextDueAtMs: Date.now() + 86400000,
+      },
+    })),
     list: vi.fn(async () => ({
       state: "listed" as const,
       page: 1,
@@ -847,6 +866,32 @@ test("real local OIDC authorizes separate preference consent and never widens th
     expect(await call(extended)).not.toContain("evaluate_quality_goal");
     expect(await call(writer)).toContain("create_quality_goal");
     const goalQuery = { goalId: qualityGoalId, sources: [source] };
+    expect(await call(basic)).not.toContain("get_quality_goal_schedule");
+    expect(await call(extended)).toContain("get_quality_goal_schedule");
+    expect(await call(extended)).not.toContain(
+      "configure_quality_goal_schedule",
+    );
+    expect(await call(writer)).toContain("configure_quality_goal_schedule");
+    expect(
+      await call(extended, "tools/call", {
+        name: "get_quality_goal_schedule",
+        arguments: goalQuery,
+      }),
+    ).toContain('"schedule":null');
+    expect(
+      await call(writer, "tools/call", {
+        name: "configure_quality_goal_schedule",
+        arguments: {
+          ...goalQuery,
+          expectedDefinitionVersion: 1,
+          expectedScheduleVersion: 0,
+          mode: "daily",
+          confirmedByUser: true,
+        },
+      }),
+    ).toContain('"status":"enabled"');
+    expect(libraryQualityGoals.configureSchedule).toHaveBeenCalledOnce();
+
     expect(
       await call(extended, "tools/call", {
         name: "get_quality_goal",

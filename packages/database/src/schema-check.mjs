@@ -1525,6 +1525,13 @@ export function assertDatabaseSchema(databasePath) {
         [["goal_id", "library_quality_goals"]],
       ],
       [
+        "library_quality_goal_schedules",
+        "goal_id,definition_version,version,interval_days,status,reason,next_due_at_ms,claim_id,claimed_at_ms",
+        ["goal_id"],
+        "library_quality_goal_schedules_due_idx",
+        [["goal_id", "library_quality_goals"]],
+      ],
+      [
         "library_watch_status",
         "user_id,kind,canonical_id,season_number,episode_number,status,version,updated_at_ms",
         ["user_id", "kind", "canonical_id", "season_number", "episode_number"],
@@ -1628,6 +1635,38 @@ export function assertDatabaseSchema(databasePath) {
             `SELECT count(*) AS n FROM pragma_foreign_key_list('library_quality_goal_progress') WHERE "from"='goal_id' AND "table"='library_quality_goals' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
           )
           .get()?.n === 1,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    const qualityScheduleClaimIndex = db
+      .prepare(
+        "SELECT sql FROM sqlite_schema WHERE type='index' AND name='library_quality_goal_schedules_single_claim_idx' AND tbl_name='library_quality_goal_schedules'",
+      )
+      .get()?.sql;
+    requireSchema(
+      typeof qualityScheduleClaimIndex === "string" &&
+        qualityScheduleClaimIndex.replace(/\s+/gu, " ") ===
+          "CREATE UNIQUE INDEX library_quality_goal_schedules_single_claim_idx ON library_quality_goal_schedules((1)) WHERE claim_id IS NOT NULL",
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    const qualityScheduleTriggers = [
+      "grant_deleted",
+      "grant_moved",
+      "owner_changed",
+      "connection_deleted",
+      "connection_changed",
+      "instance_changed",
+      "draft_created",
+      "goal_changed",
+    ];
+    requireSchema(
+      qualityScheduleTriggers.every(
+        (name) =>
+          !!db
+            .prepare(
+              "SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name=? AND sql LIKE '%UPDATE library_quality_goal_schedules SET status=''suspended''%'",
+            )
+            .get(`library_quality_schedule_${name}`),
+      ),
       "DATABASE_SCHEMA_LAYOUT",
     );
     requireSchema(

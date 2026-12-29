@@ -103,6 +103,19 @@ function requireNoRestoredAccess(file) {
     if (
       db
         .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='library_quality_goal_schedules' AND type='table'",
+        )
+        .get() &&
+      db
+        .prepare(
+          "SELECT 1 FROM library_quality_goal_schedules WHERE status='enabled' OR claim_id IS NOT NULL LIMIT 1",
+        )
+        .get()
+    )
+      throw recoveryError("RECOVERY_ACCESS_REMAINS");
+    if (
+      db
+        .prepare(
           "SELECT 1 FROM sqlite_schema WHERE name='arr_monitoring_automation_rules' AND type='table'",
         )
         .get() &&

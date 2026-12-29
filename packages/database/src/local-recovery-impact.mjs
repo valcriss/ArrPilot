@@ -106,6 +106,20 @@ function quarantineScheduler(db, now) {
   ).run(t);
 }
 
+function quarantineQualityGoalSchedules(db) {
+  if (
+    !db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE name='library_quality_goal_schedules' AND type='table'",
+      )
+      .get()
+  )
+    return;
+  db.exec(
+    "UPDATE library_quality_goal_schedules SET status='suspended',reason='restored',version=min(2147483647,version+1),next_due_at_ms=NULL,claim_id=NULL,claimed_at_ms=NULL WHERE status IN ('enabled','suspended')",
+  );
+}
+
 function quarantineMonitoringAutomations(db, now) {
   if (
     !db
@@ -414,6 +428,7 @@ export function resetRestoredAccess(file, now = Date.now) {
       db.exec("DELETE FROM arr_season_policy_grants");
     }
     quarantineScheduler(db, now);
+    quarantineQualityGoalSchedules(db);
     quarantineMonitoringAutomations(db, now);
     quarantineHealth(db, now);
     quarantineNotificationDelivery(db, now);

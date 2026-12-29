@@ -24,6 +24,8 @@ type Store = Pick<
   | "listOwnedLibraryQualityGoalHeaders"
   | "recordLibraryQualityGoalProgress"
   | "manageLibraryQualityGoal"
+  | "configureLibraryQualityGoalSchedule"
+  | "readLibraryQualityGoalSchedule"
 >;
 type ReadOptions = Parameters<typeof createPrivateRead>[0];
 type Permission = Parameters<ReturnType<typeof createPrivateRead>>[2];
@@ -85,6 +87,38 @@ export const qualityGoalManageInput = qualityGoalReadInput.extend({
   expectedVersion: version,
   confirmedByUser: z.literal(true),
 });
+export const qualityGoalScheduleInput = qualityGoalReadInput.extend({
+  expectedDefinitionVersion: z.int().min(1).max(2147483647),
+  expectedScheduleVersion: z.int().min(0).max(2147483646),
+  mode: z.enum(["off", "daily", "weekly"]),
+  confirmedByUser: z.literal(true),
+});
+const scheduleView = z
+  .strictObject({
+    version: z.int().min(1).max(2147483647),
+    definitionVersion: z.int().min(1).max(2147483647),
+    intervalDays: z.union([z.literal(1), z.literal(7)]),
+    status: z.enum(["enabled", "disabled", "suspended"]),
+    reason: z.enum([
+      "configured",
+      "disabled",
+      "authority-changed",
+      "goal-changed",
+      "profile-changed",
+      "restored",
+      "interrupted",
+    ]),
+    nextDueAtMs: z.int().min(1).max(Number.MAX_SAFE_INTEGER).nullable(),
+  })
+  .refine((v) => (v.status === "enabled") === (v.nextDueAtMs !== null));
+export const qualityGoalScheduleOutput = z
+  .strictObject({
+    state: z.enum(["schedule", "configured"]),
+    goalId,
+    runnerAvailable: z.boolean(),
+    schedule: scheduleView.nullable(),
+  })
+  .refine((v) => v.state !== "configured" || v.schedule !== null);
 const progress = z
   .strictObject({
     evaluatedAt: z.iso.datetime(),
@@ -201,7 +235,10 @@ let activeGoalObservation = false;
  * confirmed. Both Web and OAuth adapters must derive authorization from the
  * current session and exact scopes, never from supplied goal payload fields. */
 export function createPrivateLibraryQualityGoals(
-  options: ReadOptions & { store: ReadOptions["store"] & Store },
+  options: ReadOptions & {
+    store: ReadOptions["store"] & Store;
+    qualityGoalSchedulerAvailable?: () => boolean;
+  },
 ) {
   const active = createPrivateRead(options);
   type Entry = z.infer<typeof privateQualityGoalSelection>["targets"][number];
@@ -226,6 +263,88 @@ export function createPrivateLibraryQualityGoals(
     signal: AbortSignal.any([p.signal, AbortSignal.timeout(25_000)]),
   });
   return {
+    async schedule(
+      actor: string,
+      input: unknown,
+      p: Permission,
+      authorization: ReadAuth,
+    ) {
+      const q = qualityGoalReadInput.safeParse(input);
+      if (!q.success || !(await live(p))) return unavailable;
+      try {
+        const d = await options.store.loadLibraryQualityGoal(
+          actor,
+          q.data.goalId,
+          authorization,
+        );
+        if (d.state !== "loaded" || !sameSources(d.definition, q.data.sources))
+          return unavailable;
+        const r = await options.store.readLibraryQualityGoalSchedule(
+          actor,
+          q.data.goalId,
+          authorization,
+        );
+        if (r.state !== "schedule" || !(await live(p))) return unavailable;
+        const parsed = qualityGoalScheduleOutput.safeParse({
+          ...r,
+          goalId: q.data.goalId,
+          runnerAvailable: options.qualityGoalSchedulerAvailable?.() === true,
+        });
+        return parsed.success ? parsed.data : unavailable;
+      } catch {
+        return unavailable;
+      }
+    },
+    async configureSchedule(
+      actor: string,
+      input: unknown,
+      p: Permission,
+      authorization: WriteAuth,
+    ) {
+      const q = qualityGoalScheduleInput.safeParse(input);
+      if (
+        !q.success ||
+        !(await live(p)) ||
+        (q.data.mode !== "off" &&
+          options.qualityGoalSchedulerAvailable?.() !== true)
+      )
+        return unavailable;
+      try {
+        const d = await options.store.loadLibraryQualityGoal(
+          actor,
+          q.data.goalId,
+          authorization,
+        );
+        if (
+          d.state !== "loaded" ||
+          !sameSources(d.definition, q.data.sources) ||
+          d.definition.version !== q.data.expectedDefinitionVersion ||
+          !d.definition.canEdit
+        )
+          return unavailable;
+        const mutation = {
+          goalId: q.data.goalId,
+          expectedDefinitionVersion: q.data.expectedDefinitionVersion,
+          expectedScheduleVersion: q.data.expectedScheduleVersion,
+          mode: q.data.mode,
+          confirmedByUser: q.data.confirmedByUser,
+        };
+        const r = await options.store.configureLibraryQualityGoalSchedule(
+          actor,
+          mutation,
+          authorization,
+        );
+        if (r.state !== "configured" || !(await live(p))) return unavailable;
+        const parsed = qualityGoalScheduleOutput.safeParse({
+          ...r,
+          goalId: q.data.goalId,
+          runnerAvailable: options.qualityGoalSchedulerAvailable?.() === true,
+        });
+        return parsed.success ? parsed.data : unavailable;
+      } catch {
+        return unavailable;
+      }
+    },
     async create(
       actor: string,
       input: unknown,

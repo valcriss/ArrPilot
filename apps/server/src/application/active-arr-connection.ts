@@ -6,6 +6,7 @@ import {
   qualityGoalReadInput,
   qualityGoalRefreshInput,
   qualityGoalManageInput,
+  qualityGoalScheduleInput,
 } from "./private-library-quality-goals.js";
 import {
   createPrivateLibrarySearch,
@@ -408,6 +409,14 @@ export const targetedSearchExecuteInput = z
   })
   .refine((v) => v.draftId === v.query.source);
 export const activeArrInput = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("quality-goal-schedule"),
+    query: qualityGoalReadInput,
+  }),
+  z.strictObject({
+    action: z.literal("quality-goal-configure-schedule"),
+    query: qualityGoalScheduleInput,
+  }),
   z.strictObject({
     action: z.literal("quality-goal-headers"),
     query: qualityGoalHeadersInput,
@@ -920,6 +929,7 @@ export function createActiveArrConnections(
     >;
     schedulerAvailable?: () => boolean;
     monitoringAutomationAvailable?: () => boolean;
+    qualityGoalSchedulerAvailable?: () => boolean;
     monitoringQualityCutoffAvailable?: () => boolean;
     systemHealthRuntime?: Parameters<typeof createPrivateSystemHealth>[1];
     notificationDeliveryConfig?: () => Promise<PrivateNotificationDelivery>;
@@ -1795,6 +1805,8 @@ export function createActiveArrConnections(
         : { state: "denied" as const };
     }
     if (
+      input.action === "quality-goal-schedule" ||
+      input.action === "quality-goal-configure-schedule" ||
       input.action === "quality-goal-headers" ||
       input.action === "quality-goal-create" ||
       input.action === "quality-goal-list" ||
@@ -1807,47 +1819,61 @@ export function createActiveArrConnections(
       try {
         const authorization = { sessionDigest: digest };
         const result =
-          input.action === "quality-goal-headers"
-            ? await qualityGoals.headers(
+          input.action === "quality-goal-schedule"
+            ? await qualityGoals.schedule(
                 actor,
                 input.query,
                 permission,
                 authorization,
               )
-            : input.action === "quality-goal-create"
-              ? await qualityGoals.create(
+            : input.action === "quality-goal-configure-schedule"
+              ? await qualityGoals.configureSchedule(
                   actor,
                   input.query,
                   permission,
                   authorization,
                 )
-              : input.action === "quality-goal-list"
-                ? await qualityGoals.list(
+              : input.action === "quality-goal-headers"
+                ? await qualityGoals.headers(
                     actor,
                     input.query,
                     permission,
                     authorization,
                   )
-                : input.action === "quality-goal-read"
-                  ? await qualityGoals.read(
+                : input.action === "quality-goal-create"
+                  ? await qualityGoals.create(
                       actor,
                       input.query,
                       permission,
                       authorization,
                     )
-                  : input.action === "quality-goal-refresh"
-                    ? await qualityGoals.refresh(
+                  : input.action === "quality-goal-list"
+                    ? await qualityGoals.list(
                         actor,
                         input.query,
                         permission,
                         authorization,
                       )
-                    : await qualityGoals.manage(
-                        actor,
-                        input.query,
-                        permission,
-                        authorization,
-                      );
+                    : input.action === "quality-goal-read"
+                      ? await qualityGoals.read(
+                          actor,
+                          input.query,
+                          permission,
+                          authorization,
+                        )
+                      : input.action === "quality-goal-refresh"
+                        ? await qualityGoals.refresh(
+                            actor,
+                            input.query,
+                            permission,
+                            authorization,
+                          )
+                        : await qualityGoals.manage(
+                            actor,
+                            input.query,
+                            permission,
+                            authorization,
+                          );
         return result.state === "unavailable" || result.state === "not-visible"
           ? { state: "denied" as const }
           : { state: "quality-goal" as const, result };

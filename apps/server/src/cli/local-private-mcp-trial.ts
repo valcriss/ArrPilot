@@ -96,6 +96,7 @@ export async function startLocalPrivateMcpTrial(
   releaseGrabFingerprints?: NonNullable<
     Parameters<typeof createActiveReleaseGrabWorkflow>[0]["fingerprints"]
   >,
+  qualityGoalSchedulerAvailable?: () => boolean,
 ) {
   async function isKnownAccount(id: string) {
     if (id !== trial.accountId) return false;
@@ -418,7 +419,12 @@ export async function startLocalPrivateMcpTrial(
                 runtime?.revalidate(token) ?? Promise.resolve(null),
             }),
             libraryQualityGoals: createLocalMcpLibraryQualityGoals(
-              inspection,
+              {
+                ...inspection,
+                ...(qualityGoalSchedulerAvailable
+                  ? { qualityGoalSchedulerAvailable }
+                  : {}),
+              },
               {
                 readConsent: catalogue.consent.read,
                 revalidate: ({ token }) =>

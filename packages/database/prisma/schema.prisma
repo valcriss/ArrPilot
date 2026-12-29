@@ -1459,6 +1459,7 @@ model LibraryQualityGoal {
   creator UserAccount @relation(fields:[creatorId],references:[id],onDelete:Cascade,onUpdate:Restrict)
   targets LibraryQualityGoalTarget[]
   progress LibraryQualityGoalProgress?
+  schedule LibraryQualityGoalSchedule?
   @@index([creatorId,updatedAtMs,id],map:"library_quality_goals_creator_idx")
   @@map("library_quality_goals")
 }
@@ -1493,4 +1494,19 @@ model LibraryQualityGoalProgress {
   profileChanged Int @map("profile_changed")
   goal LibraryQualityGoal @relation(fields:[goalId],references:[id],onDelete:Cascade,onUpdate:Restrict)
   @@map("library_quality_goal_progress")
+}
+
+model LibraryQualityGoalSchedule {
+  goalId String @id @map("goal_id")
+  definitionVersion Int @map("definition_version")
+  version Int
+  intervalDays Int @map("interval_days")
+  status String
+  reason String
+  nextDueAtMs BigInt? @map("next_due_at_ms")
+  claimId String? @map("claim_id")
+  claimedAtMs BigInt? @map("claimed_at_ms")
+  goal LibraryQualityGoal @relation(fields:[goalId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@index([status,nextDueAtMs,goalId],map:"library_quality_goal_schedules_due_idx")
+  @@map("library_quality_goal_schedules")
 }
