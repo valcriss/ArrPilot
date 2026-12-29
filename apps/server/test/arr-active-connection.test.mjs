@@ -57,6 +57,7 @@ test("local Web activation and current grant bind real TLS reads and separate MC
       metadataLookup: kind === "radarr",
       calendarFixture: kind === "sonarr",
       datedMovies: kind === "radarr",
+      futureCalendarFixture: true,
     });
     cleanup.push(fixture.close);
     const draft = await lease.createArrDraft(
@@ -353,6 +354,7 @@ test("local Web activation and current grant bind real TLS reads and separate MC
         },
         readPage: catalogue.readPage,
         readMixedAgenda: catalogue.readPage.readMixedAgenda,
+        readSonarrCalendar: catalogue.readPage.readSonarrCalendar,
         libraryOverview: createLocalMcpLibraryOverview(mcpOptions, oauth),
         libraryLists: createLocalMcpLibraryLists(
           mcpOptions,
@@ -461,6 +463,69 @@ test("local Web activation and current grant bind real TLS reads and separate MC
     await secondRun({ action: "calendar-export", query: calendarQuery }),
     { state: "denied" },
   );
+
+  const today = new Date().toISOString().slice(0, 10);
+  const upcomingMovieQuery = {
+    name: "get_upcoming_movies",
+    arguments: {
+      source: radarrId,
+      window: { from: today, to: today, kind: "physicalOn" },
+    },
+  };
+  const expectedMovie = await ownerSdk.callTool(upcomingMovieQuery);
+  assert.equal(
+    expectedMovie.structuredContent.totalMatches,
+    1,
+    JSON.stringify(expectedMovie),
+  );
+  assert.deepEqual(expectedMovie.structuredContent.rows[0].releaseDates, {
+    physicalOn: today,
+  });
+  assert.equal(expectedMovie.structuredContent.releaseCoverage.considered, 1);
+  assert.equal(
+    (await recipientSdk.callTool(upcomingMovieQuery)).structuredContent
+      .totalMatches,
+    1,
+  );
+  const dates = await ownerSdk.callTool({
+    name: "get_movie_release_dates",
+    arguments: { source: radarrId, tmdbId: 401 },
+  });
+  assert.equal(dates.structuredContent.totalMatches, 1, JSON.stringify(dates));
+  assert.deepEqual(dates.structuredContent.rows[0].releaseDates, {
+    theatricalOn: "2025-02-01",
+    digitalOn: "2025-03-01",
+    physicalOn: today,
+  });
+  const upcomingEpisodeQuery = {
+    name: "get_upcoming_episodes",
+    arguments: { source: sonarrId, window: { from: today, to: today } },
+  };
+  const episodes = await ownerSdk.callTool(upcomingEpisodeQuery);
+  assert.equal(
+    episodes.structuredContent.totalMatches,
+    1,
+    JSON.stringify(episodes),
+  );
+  assert.equal(
+    episodes.structuredContent.rows[0].episodeTitle,
+    "Upcoming synthetic episode",
+  );
+  assert.equal(
+    (await recipientSdk.callTool(upcomingEpisodeQuery)).isError,
+    true,
+  );
+  const recent = await ownerSdk.callTool({
+    name: "get_recent_releases",
+    arguments: { ...calendarQuery, window: { from: today, to: today } },
+  });
+  assert.equal(
+    recent.structuredContent.totalMatches,
+    2,
+    JSON.stringify(recent),
+  );
+  assert.equal(recent.structuredContent.statistics.kinds.episode, 1);
+  assert.equal(recent.structuredContent.statistics.kinds.physicalOn, 1);
 
   const sdkReadList = (client, source, listId) =>
     client.callTool({

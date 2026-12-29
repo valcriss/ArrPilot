@@ -60,6 +60,7 @@ export async function startArrHttpsDraftFixture(
     datedEpisodes = false,
     datedMovies = false,
     calendarFixture = false,
+    futureCalendarFixture = false,
     releaseSearch = false,
     metadataLookup = false,
     knownCollections = false,
@@ -552,6 +553,22 @@ export async function startArrHttpsDraftFixture(
               hasFile: false,
               series: { id: 21, title: "Série fictive", monitored: true },
             },
+            ...(futureCalendarFixture
+              ? [
+                  {
+                    id: 37,
+                    seriesId: 21,
+                    seasonNumber: 2,
+                    episodeNumber: 1,
+                    title: "Upcoming synthetic episode",
+                    airDateUtc:
+                      new Date().toISOString().slice(0, 10) + "T12:00:00Z",
+                    monitored: true,
+                    hasFile: false,
+                    series: { id: 21, title: "Série fictive", monitored: true },
+                  },
+                ]
+              : []),
           ].filter(
             (e) =>
               Date.parse(e.airDateUtc) >= start &&
@@ -736,6 +753,12 @@ export async function startArrHttpsDraftFixture(
               ...row,
               inCinemas: "2025-02-01T00:00:00Z",
               digitalRelease: "2025-03-01T00:00:00Z",
+              ...(futureCalendarFixture
+                ? {
+                    physicalRelease:
+                      new Date().toISOString().slice(0, 10) + "T00:00:00Z",
+                  }
+                : {}),
             }));
           }
           break;

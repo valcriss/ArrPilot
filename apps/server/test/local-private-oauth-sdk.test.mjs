@@ -3411,8 +3411,11 @@ async function verifyWebConsentAndCatalogue(
       (await sdk.listTools()).tools.map(({ name }) => name),
       [
         tool,
+        "get_upcoming_movies",
+        "get_movie_release_dates",
         "list_local_sonarr_episodes",
         "read_local_sonarr_calendar",
+        "get_upcoming_episodes",
         "preview_local_arr_destination",
         "search_local_arr_release_page",
         "get_release_rejections",

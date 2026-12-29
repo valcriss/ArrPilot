@@ -181,9 +181,15 @@ test("MCP SDK reads two approved sources via real local TLS and loses access as 
     const tools = await client.listTools();
     assert.deepEqual(
       tools.tools.map(({ name }) => name),
-      [readTool],
+      [readTool, "get_upcoming_movies", "get_movie_release_dates"],
     );
-    assert.equal(tools.tools[0].annotations.readOnlyHint, true);
+    assert.ok(
+      tools.tools.every(
+        ({ annotations }) =>
+          annotations.readOnlyHint === true &&
+          annotations.destructiveHint === false,
+      ),
+    );
     for (const [source, title] of [
       [sonarr, "Série fictive"],
       [radarr, "Film fictif"],
@@ -401,7 +407,7 @@ test("real PKCE consent issues an MCP token for only the declared loopback HTTPS
       client.callTool({ name: readTool, arguments: { source } });
     assert.deepEqual(
       (await client.listTools()).tools.map(({ name }) => name),
-      [readTool],
+      [readTool, "get_upcoming_movies", "get_movie_release_dates"],
     );
     assert.equal((await read(sonarr)).structuredContent.kind, "sonarr");
     assert.equal((await read(radarr)).structuredContent.kind, "radarr");

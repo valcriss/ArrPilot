@@ -52,6 +52,31 @@ test("the dedicated local resource never registers demo, write, or download tool
       };
     if (badReply === "throw")
       throw new Error("never serialize upstream context");
+    if (
+      "releaseWindow" in query ||
+      ("title" in query && query.title === "tmdb:123")
+    ) {
+      const day = new Date().toISOString().slice(0, 10);
+      return {
+        state: "observed" as const,
+        kind: "radarr" as const,
+        page: 1,
+        totalMatches: 1,
+        nextPage: null,
+        rows: [
+          {
+            title: "Test Film",
+            year: 2027,
+            monitored: true,
+            files: "none" as const,
+            releaseDates: { digitalOn: day },
+          },
+        ],
+        ...("releaseWindow" in query
+          ? { releaseCoverage: { considered: 3, outside: 1, missing: 1 } }
+          : {}),
+      };
+    }
     if ("extendedRadarr" in query && query.extendedRadarr === true)
       return {
         state: "observed" as const,
@@ -429,6 +454,11 @@ test("the dedicated local resource never registers demo, write, or download tool
             name: choice.name,
             annotations: { readOnlyHint: true, destructiveHint: false },
           },
+          { name: "get_upcoming_movies", annotations: { readOnlyHint: true } },
+          {
+            name: "get_movie_release_dates",
+            annotations: { readOnlyHint: true },
+          },
           {
             name: "read_local_sonarr_calendar",
             annotations: {
@@ -436,6 +466,10 @@ test("the dedicated local resource never registers demo, write, or download tool
               destructiveHint: false,
               openWorldHint: false,
             },
+          },
+          {
+            name: "get_upcoming_episodes",
+            annotations: { readOnlyHint: true },
           },
           {
             name: "read_local_arr_agenda",
@@ -446,6 +480,7 @@ test("the dedicated local resource never registers demo, write, or download tool
             name: "get_calendar_statistics",
             annotations: { readOnlyHint: true },
           },
+          { name: "get_recent_releases", annotations: { readOnlyHint: true } },
           {
             name: "get_unmonitored_upcoming_media",
             annotations: { readOnlyHint: true },
@@ -642,6 +677,104 @@ test("the dedicated local resource never registers demo, write, or download tool
       ).toMatchObject({ result: { isError: true } });
     }
     expect(readMixedAgenda).toHaveBeenCalledTimes(callsBeforeConflictingFilter);
+    const upcomingMovies = {
+      name: "get_upcoming_movies",
+      arguments: { source, window: { from: day, to: day, kind: "digitalOn" } },
+    };
+    expect(await result("tools/call", upcomingMovies)).toMatchObject({
+      result: {
+        structuredContent: {
+          kind: "radarr",
+          totalMatches: 1,
+          releaseCoverage: { missing: 1 },
+        },
+      },
+    });
+    expect(readPage.mock.calls.at(-1)?.[1]).toMatchObject({
+      source,
+      monitoring: "monitored",
+      includeReleaseDates: true,
+      includeReleaseCoverage: true,
+      releaseWindow: { from: day, to: day, kind: "digitalOn" },
+    });
+    expect(
+      await result("tools/call", {
+        ...upcomingMovies,
+        arguments: { ...upcomingMovies.arguments, monitoring: "unmonitored" },
+      }),
+    ).toMatchObject({ result: { isError: true } });
+    const dates = {
+      name: "get_movie_release_dates",
+      arguments: { source, tmdbId: 123 },
+    };
+    expect(await result("tools/call", dates)).toMatchObject({
+      result: {
+        structuredContent: {
+          kind: "radarr",
+          rows: [{ releaseDates: { digitalOn: day } }],
+        },
+      },
+    });
+    expect(readPage.mock.calls.at(-1)?.[1]).toMatchObject({
+      source,
+      page: 1,
+      title: "tmdb:123",
+      includeReleaseDates: true,
+    });
+    expect(
+      await result("tools/call", {
+        ...dates,
+        arguments: { source, tmdbId: 999 },
+      }),
+    ).toMatchObject({ result: { isError: true } });
+    const movieCalls = readPage.mock.calls.length;
+    expect(
+      await result("tools/call", {
+        ...upcomingMovies,
+        arguments: { source, window: { from: "2020-01-01", to: "2020-01-02" } },
+      }),
+    ).toMatchObject({ result: { isError: true } });
+    expect(readPage).toHaveBeenCalledTimes(movieCalls);
+
+    const upcomingEpisodes = {
+      name: "get_upcoming_episodes",
+      arguments: { source, window: { from: day, to: day } },
+    };
+    expect(await result("tools/call", upcomingEpisodes)).toMatchObject({
+      result: { structuredContent: { state: "observed", totalMatches: 0 } },
+    });
+    const episodeCalls = readSonarrCalendar.mock.calls.length;
+    expect(
+      await result("tools/call", {
+        ...upcomingEpisodes,
+        arguments: { source, window: { from: "2020-01-01", to: "2020-01-01" } },
+      }),
+    ).toMatchObject({ result: { isError: true } });
+    expect(
+      await result("tools/call", {
+        ...upcomingEpisodes,
+        arguments: { ...upcomingEpisodes.arguments, reuseObservation: true },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(readSonarrCalendar).toHaveBeenCalledTimes(episodeCalls);
+    const recent = {
+      name: "get_recent_releases",
+      arguments: { ...agenda.arguments, window: { from: day, to: day } },
+    };
+    expect(await result("tools/call", recent)).toMatchObject({
+      result: { structuredContent: { state: "partial" } },
+    });
+    const recentCalls = readMixedAgenda.mock.calls.length;
+    expect(
+      await result("tools/call", {
+        ...recent,
+        arguments: {
+          ...recent.arguments,
+          window: { from: "2020-01-01", to: "2020-01-02" },
+        },
+      }),
+    ).toMatchObject({ result: { isError: true } });
+    expect(readMixedAgenda).toHaveBeenCalledTimes(recentCalls);
     const mixedCatalogue = {
       name: "read_local_arr_mixed_catalogue",
       arguments: {
@@ -801,16 +934,22 @@ test("the dedicated local resource never registers demo, write, or download tool
     const malformed = await result("tools/call", works);
     expect(malformed).toMatchObject({ result: { isError: true } });
     expect(JSON.stringify(malformed)).not.toContain("synthetic private detail");
+    const finalCalendarCalls = readSonarrCalendar.mock.calls.length;
+    const finalPageCalls = readPage.mock.calls.length;
+    const finalMixedCalls = readMixedAgenda.mock.calls.length;
     revoked = true;
+    for (const request of [upcomingMovies, upcomingEpisodes, dates, recent])
+      expect((await post("tools/call", request)).status).toBe(401);
+    expect(readMixedAgenda).toHaveBeenCalledTimes(finalMixedCalls);
     expect((await post("tools/call", works)).status).toBe(401);
     expect((await post("tools/call", mixedCatalogue)).status).toBe(401);
     expect(readMixedCatalogue).toHaveBeenCalledTimes(2);
     expect((await post("tools/call", calendar)).status).toBe(401);
-    expect(readSonarrCalendar).toHaveBeenCalledTimes(5); // fresh, three observation contract cases, rejected transport; no revoked call
+    expect(readSonarrCalendar).toHaveBeenCalledTimes(finalCalendarCalls); // no revoked call
     expect((await post("tools/call", preview)).status).toBe(401);
     expect(readDestination).toHaveBeenCalledTimes(2);
     expect((await post("tools/call", choice)).status).toBe(401);
-    expect(readPage).toHaveBeenCalledTimes(5);
+    expect(readPage).toHaveBeenCalledTimes(finalPageCalls);
   } finally {
     await endpoint.close();
   }
