@@ -1,4 +1,5 @@
 import { issueOfflineBootstrapToken } from "@arrpilot/database";
+import { productionInstallationPreflight } from "./production-installation-preflight.js";
 import { reviewDeploymentConfiguration } from "../application/deployment-configuration-review.js";
 import { readDatabaseFile } from "../config.js";
 import { runLocalTotpServe } from "./local-totp-serve.js";
@@ -23,7 +24,7 @@ type Console = Readonly<{
 }>;
 
 const usage =
-  "Usage: node apps/server/dist/local-admin.js <version|doctor|review-deployment|bootstrap-token|bootstrap-terminal|totp-terminal|bootstrap-serve|totp-serve|preview-serve|source-setup-serve|private-service-serve|mcp-trial-serve|notification-seal>\n";
+  "Usage: node apps/server/dist/local-admin.js <version|doctor|review-deployment|preflight-production|bootstrap-token|bootstrap-terminal|totp-terminal|bootstrap-serve|totp-serve|preview-serve|source-setup-serve|private-service-serve|mcp-trial-serve|notification-seal>\n";
 
 export async function runLocalAdmin(
   argv: readonly string[],
@@ -54,6 +55,11 @@ export async function runLocalAdmin(
       undefined,
       config.port,
     );
+  }
+  if (argv.length === 1 && command === "preflight-production") {
+    const result = await productionInstallationPreflight(env);
+    io.stdout(JSON.stringify(result) + "\n");
+    return result.status === "blocked" ? 3 : 0;
   }
   if (argv.length === 1 && command === "review-deployment") {
     const result = reviewDeploymentConfiguration(env);

@@ -96,6 +96,21 @@ class ProductionComposeReviewTests(unittest.TestCase):
                 result = COMPOSE.review(config, DIGEST, PROJECT)
                 self.assertFalse(result["checks"]["httpsAndProxyDeclared"])
 
+    def test_shape_review_agrees_with_strict_runtime_preparation_for_proxy_and_dns(self):
+        for origin in ("https://arrpilot.example.invalid/", "https://ARRPILOT.example.invalid",
+                       "https://arrpilot.example.invalid.", "https://arrpilot.example.invalid:443",
+                       "https://arrpilot.example.invalid:0", "https://arrpilot.example.invalid:65536",
+                       "https://192.0.2.1", "https://-bad.example.invalid", "https://arrpilot"):
+            with self.subTest(origin=origin):
+                self.assertFalse(COMPOSE.https_origin(origin))
+        self.assertTrue(COMPOSE.https_origin("https://arrpilot.example.invalid:8443"))
+        for proxy in ("192.0.2.1/24", "192.0.2.1,192.0.2.1/32", "192.0.2.1,::ffff:c000:201",
+                      "192.0.2.0/024", "::ffff:c000:201/128", "0.0.0.0/1,128.0.0.0/1", "192.0.2.1, "):
+            with self.subTest(proxy=proxy):
+                self.assertFalse(COMPOSE.explicit_proxy(proxy))
+        self.assertTrue(COMPOSE.explicit_proxy("192.0.2.1, 2001:db8:1::/64"))
+        self.assertTrue(COMPOSE.explicit_proxy("::ffff:c000:201"))
+
     def test_cli_uses_only_declared_paths_and_rejects_plaintext_secret(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "rendered.json"

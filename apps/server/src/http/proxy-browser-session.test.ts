@@ -57,6 +57,8 @@ test(
       ),
     };
     const login = createPrivateWebLogin(factors, () => null);
+    const beginBrowser = vi.fn(login.beginBrowser);
+    const completeBrowser = vi.fn(login.completeBrowser);
     const resolveSession = vi.fn(async (token: string) =>
       token === fixtureSession ? { userId: "synthetic-account" } : null,
     );
@@ -106,11 +108,14 @@ test(
           "X-Forwarded-Proto",
           "https",
           "X-Forwarded-For",
-          "192.0.2.31",
+          incoming.socket.remoteAddress ?? "",
         ];
         for (const header of [
           "origin",
           "sec-fetch-site",
+          "sec-fetch-mode",
+          "sec-fetch-dest",
+          "sec-fetch-user",
           "cookie",
           "content-type",
           "content-length",
@@ -144,7 +149,11 @@ test(
       app = buildApp({
         trustedProxyTransport: { origin, proxyAddresses: ["127.0.0.1"] },
         proxyBrowserSession: {
-          login,
+          login: {
+            beginBrowser,
+            completeBrowser,
+            cancelBrowser: login.cancelBrowser,
+          },
           resolveSession,
           readLibrary,
           page: {
@@ -178,12 +187,14 @@ test(
         cookie?: string,
         from = origin,
         pagePath?: string,
+        browserHeaders: Record<string, string | undefined> = {},
       ): Promise<Result> {
         const body = value === undefined ? undefined : JSON.stringify(value);
         const headers = {
           host: hostname + ":" + port,
           origin: from,
           "sec-fetch-site": "same-origin",
+          ...browserHeaders,
           ...(cookie === undefined ? {} : { cookie }),
           ...(body === undefined
             ? {}
@@ -203,7 +214,12 @@ test(
               path:
                 pagePath ??
                 (path === demoLibraryPath ? path : "/api/v1/session" + path),
-              headers,
+              headers: Object.fromEntries(
+                Object.entries(headers).filter(
+                  (entry): entry is [string, string | number] =>
+                    entry[1] !== undefined,
+                ),
+              ),
             },
             (res) => {
               let body = "";
@@ -251,6 +267,50 @@ test(
       expect(loginPage.policy).toContain("script-src 'sha256-");
       expect(loginPage.body).toContain('"/api/v1/session/"');
       expect(loginPage.body).not.toContain("#oauth-consent");
+      const crossNavigation = {
+        origin: undefined,
+        "sec-fetch-site": "cross-site",
+        "sec-fetch-mode": "navigate",
+        "sec-fetch-dest": "document",
+        "sec-fetch-user": "?1",
+      };
+      expect(
+        (
+          await send(
+            "",
+            undefined,
+            undefined,
+            origin,
+            "/login",
+            crossNavigation,
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await send(
+            "",
+            undefined,
+            undefined,
+            origin,
+            "/login?unexpected=1",
+            crossNavigation,
+          )
+        ).status,
+      ).toBe(403);
+      expect(
+        (await send("", undefined, undefined, origin, "/", crossNavigation))
+          .status,
+      ).toBe(403);
+      expect(
+        (
+          await send("", undefined, undefined, origin, "/login", {
+            ...crossNavigation,
+            "sec-fetch-user": undefined,
+          })
+        ).status,
+      ).toBe(403);
+
       expect(await navigate("/assets/fake.js")).toMatchObject({
         status: 200,
         body: "/* fixture asset */",
@@ -268,8 +328,19 @@ test(
         ).status,
       ).toBe(403);
       expect(factors.issueWebLoginPasswordProof).not.toHaveBeenCalled();
-      const begun = await send("/password", credentials);
+      const begun = await send(
+        "/password",
+        credentials,
+        undefined,
+        origin,
+        undefined,
+        { "x-forwarded-for": "203.0.113.88" },
+      );
       expect(begun.status).toBe(204);
+      expect(beginBrowser).toHaveBeenCalledExactlyOnceWith({
+        peerIp: "127.0.0.1",
+        ...credentials,
+      });
       expect(begun.cache).toBe("no-store");
       expect(begun.cookies[0]).toMatch(
         /^__Host-arrpilot-challenge=.*; Path=\/; HttpOnly; SameSite=Lax; Secure; Max-Age=/u,
@@ -286,6 +357,11 @@ test(
       );
       const signedIn = await send("/totp", { code: "123456" }, pending);
       expect(signedIn.status).toBe(204);
+      expect(completeBrowser).toHaveBeenLastCalledWith(
+        "127.0.0.1",
+        expect.any(String),
+        "123456",
+      );
       expect(signedIn.cookies).toHaveLength(2);
       expect(signedIn.cookies[0]).toMatch(
         /^__Host-arrpilot-challenge=; .*; Max-Age=0$/u,
@@ -305,6 +381,31 @@ test(
         200,
       );
       expect(readLibrary).toHaveBeenCalledExactlyOnceWith("synthetic-account");
+      const previousReads = readLibrary.mock.calls.length;
+      expect(
+        (
+          await send(
+            demoLibraryPath,
+            undefined,
+            session,
+            "https://other.example.test",
+          )
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await send(
+            demoLibraryPath,
+            undefined,
+            session,
+            origin,
+            undefined,
+            crossNavigation,
+          )
+        ).status,
+      ).toBe(403);
+      expect(readLibrary.mock.calls).toHaveLength(previousReads);
+
       expect((await send("/totp", { code: "123456" }, pending)).status).toBe(
         401,
       );

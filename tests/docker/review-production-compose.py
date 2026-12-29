@@ -106,36 +106,51 @@ def declared_secrets(top, attached, env, project, project_name):
 
 
 def https_origin(value):
+    # Match the production preparation contract: canonical DNS origin only.
     if (not isinstance(value, str) or len(value) > 512
-            or re.fullmatch(r"https://[^/?#\s\\@]+/?", value) is None):
+            or re.fullmatch(r"https://[a-z0-9.-]+(?::[1-9][0-9]{0,4})?", value) is None):
         return False
-    parsed = urlsplit(value)
     try:
-        if parsed.port == 0:
-            return False
+        parsed = urlsplit(value)
+        port = parsed.port
     except ValueError:
         return False
     host = parsed.hostname
-    if not host or "%" in host or host.rstrip(".").endswith(".localhost"):
+    if not host or "." not in host or host.endswith(".localhost") or port == 443:
         return False
     try:
-        address = ipaddress.ip_address(host)
+        ipaddress.ip_address(host)
+        return False
     except ValueError:
-        return "." in host.rstrip(".") and re.fullmatch(r"[a-z0-9.-]+", host) is not None
-    address = getattr(address, "ipv4_mapped", None) or address
-    return not (address.is_loopback or address.is_unspecified or address.is_multicast)
+        labels = host.split(".")
+        return (all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                    for label in labels)
+                and not re.fullmatch(r"(?:[0-9]+|0x[0-9a-f]+)", labels[-1]))
 
 
 def explicit_proxy(value):
-    if not isinstance(value, str) or len(value) > 512 or "%" in value:
+    if not isinstance(value, str) or len(value) > 512 or value != value.strip() or "%" in value:
         return False
     fields = [part.strip() for part in value.split(",")]
     if not 1 <= len(fields) <= 16:
         return False
+    networks = {4: [], 6: []}
     try:
-        return all(ipaddress.ip_network(part, strict=False).prefixlen > 0
-                   and not ipaddress.ip_address(part.split("/")[0]).is_unspecified
-                   for part in fields)
+        for field in fields:
+            address, separator, prefix = field.partition("/")
+            peer = ipaddress.ip_address(address)
+            mapped = getattr(peer, "ipv4_mapped", None)
+            if peer.is_unspecified or (mapped is not None and (separator or mapped.is_unspecified)):
+                return False
+            if separator and re.fullmatch(r"[1-9][0-9]{0,2}", prefix) is None:
+                return False
+            peer = mapped or peer
+            network = ipaddress.ip_network(field if separator else str(peer), strict=True)
+            if network in networks[network.version]:
+                return False
+            networks[network.version].append(network)
+        return all(not any(network.prefixlen == 0 for network in ipaddress.collapse_addresses(family))
+                   for family in networks.values())
     except ValueError:
         return False
 

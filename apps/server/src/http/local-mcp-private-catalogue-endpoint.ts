@@ -661,6 +661,7 @@ function registerLocalPrivateEpisodePageTool(
 export function createLocalMcpPrivateCatalogueEndpoint(options: {
   resourceOrigin: string;
   issuer: string;
+  originMode?: "loopback-fixture" | "trusted-https-edge";
   verifier: OAuthTokenVerifier;
   readPage: ReadPage;
   readEpisodes?: ReadEpisodes;
@@ -7427,6 +7428,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
     fetch: createLocalMcpOAuthResource({
       resourceOrigin: options.resourceOrigin,
       issuer: options.issuer,
+      ...(options.originMode === undefined
+        ? {}
+        : { originMode: options.originMode }),
       verifier: options.verifier,
       resourceName: "ArrPilot private catalogue",
       enablePreferences: options.readPersonalPreference !== undefined,

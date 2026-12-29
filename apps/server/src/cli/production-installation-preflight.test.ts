@@ -1,0 +1,319 @@
+import {
+  chmod,
+  link,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import process from "node:process";
+import { afterEach, describe, expect, test } from "vitest";
+import { productionInstallationPreflight } from "./production-installation-preflight.js";
+
+const supported =
+  process.platform === "linux" && (process.geteuid?.() ?? 0) > 0;
+const paths: string[] = [];
+afterEach(async () => {
+  await Promise.all(
+    paths.splice(0).map((path) => rm(path, { recursive: true, force: true })),
+  );
+});
+
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), "arrpilot-production-preflight-"));
+  paths.push(root);
+  const data = join(root, "data");
+  const backup = join(root, "backups");
+  await Promise.all([
+    mkdir(data, { mode: 0o700 }),
+    mkdir(backup, { mode: 0o700 }),
+  ]);
+  const key = join(root, "encryption");
+  const session = join(root, "session");
+  await Promise.all([
+    writeFile(key, "ab".repeat(32) + "\n", { mode: 0o600 }),
+    writeFile(session, "cd".repeat(32) + "\r\n", { mode: 0o400 }),
+  ]);
+  return {
+    root,
+    data,
+    backup,
+    key,
+    session,
+    env: {
+      ARRPILOT_PUBLIC_URL: "https://arrpilot.example.invalid:8443",
+      ARRPILOT_TRUST_PROXY: "192.0.2.1, 2001:db8:1::/64",
+      ARRPILOT_BIND_IP: "127.0.0.1",
+      ARRPILOT_PORT: "8443",
+      ARRPILOT_DATA_PATH: data,
+      ARRPILOT_BACKUP_PATH: backup,
+      ARRPILOT_ENCRYPTION_KEY_FILE: key,
+      ARRPILOT_SESSION_SECRET_FILE: session,
+    },
+  };
+}
+
+test("unconfigured deployment cannot become ready", async () => {
+  const result = await productionInstallationPreflight({});
+  expect(result).toMatchObject({
+    status: "blocked",
+    readiness: "not-assessed",
+    checks: {
+      edge: "invalid-or-missing",
+      storageSeparation: "invalid-or-overlapping",
+      encryptionKey: "not-checked",
+    },
+    verified: {
+      runtime: false,
+      database: false,
+      https: false,
+      proxyTraffic: false,
+    },
+  });
+});
+
+describe.skipIf(!supported)(
+  "production filesystem and exact edge preparation",
+  () => {
+    test("validates private file sources and local directory access without mutating storage or leaking values", async () => {
+      const { env, data, backup } = await fixture();
+      const result = await productionInstallationPreflight(env);
+      expect(result).toMatchObject({
+        status: "configuration-and-local-access-checked",
+        readiness: "not-assessed",
+        checks: {
+          identity: "non-root-linux",
+          edge: "validated-explicit-edge",
+          hostBind: "loopback",
+          publishedPort: "valid",
+          dataDirectory: "private-readable-writable",
+          backupDirectory: "private-readable-writable",
+          storageSeparation: "separate-paths",
+          encryptionKey: "file-validated",
+          sessionSecret: "file-validated",
+          secretSeparation: "distinct-material",
+        },
+        verified: {
+          filesAndValues: true,
+          directoryAccess: true,
+          https: false,
+          proxyTraffic: false,
+          database: false,
+          runtime: false,
+        },
+      });
+      const output = JSON.stringify(result);
+      for (const value of Object.values(env))
+        expect(output).not.toContain(value);
+      expect(output).not.toContain("ab".repeat(32));
+      expect(output).not.toContain("cd".repeat(32));
+      expect(await readdir(data)).toEqual([]);
+      expect(await readdir(backup)).toEqual([]);
+    });
+
+    test("compares actual material across environment and file sources", async () => {
+      const { env, session } = await fixture();
+      const direct = {
+        ...env,
+        ARRPILOT_ENCRYPTION_KEY_FILE: "",
+        ARRPILOT_ENCRYPTION_KEY: "ab".repeat(32),
+      };
+      expect(
+        (await productionInstallationPreflight(direct)).checks.encryptionKey,
+      ).toBe("value-validated");
+      await chmod(session, 0o600);
+      await writeFile(session, "ab".repeat(32));
+      expect(await productionInstallationPreflight(direct)).toMatchObject({
+        status: "blocked",
+        checks: { secretSeparation: "same-material" },
+      });
+      expect(await productionInstallationPreflight(env)).toMatchObject({
+        status: "blocked",
+        checks: { secretSeparation: "same-material" },
+      });
+      expect(
+        await productionInstallationPreflight({
+          ...env,
+          ARRPILOT_ENCRYPTION_KEY_FILE: "",
+          ARRPILOT_SESSION_SECRET_FILE: "",
+          ARRPILOT_ENCRYPTION_KEY: "ab".repeat(32),
+          ARRPILOT_SESSION_SECRET: "cd".repeat(32),
+        }),
+      ).toMatchObject({
+        status: "configuration-and-local-access-checked",
+        checks: {
+          secretSeparation: "distinct-material",
+          sessionSecret: "value-validated",
+        },
+      });
+    });
+
+    test("rejects missing, conflicting, malformed and unreadable secrets", async () => {
+      const { env, root, key } = await fixture();
+      for (const [extra, expected] of [
+        [{ ARRPILOT_ENCRYPTION_KEY_FILE: "" }, "missing"],
+        [{ ARRPILOT_ENCRYPTION_KEY: "ab".repeat(32) }, "conflict"],
+        [
+          {
+            ARRPILOT_ENCRYPTION_KEY_FILE: "",
+            ARRPILOT_ENCRYPTION_KEY: "AB".repeat(32),
+          },
+          "invalid-or-inaccessible",
+        ],
+        [
+          { ARRPILOT_ENCRYPTION_KEY_FILE: join(root, "missing") },
+          "invalid-or-inaccessible",
+        ],
+        [
+          { ARRPILOT_ENCRYPTION_KEY_FILE: "relative" },
+          "invalid-or-inaccessible",
+        ],
+      ] as const)
+        expect(
+          await productionInstallationPreflight({ ...env, ...extra }),
+        ).toMatchObject({
+          status: "blocked",
+          checks: { encryptionKey: expected },
+        });
+      await chmod(key, 0o644);
+      expect(
+        (await productionInstallationPreflight(env)).checks.encryptionKey,
+      ).toBe("invalid-or-inaccessible");
+      await chmod(key, 0o600);
+      await writeFile(key, "ab".repeat(33) + "x");
+      expect(
+        (await productionInstallationPreflight(env)).checks.encryptionKey,
+      ).toBe("invalid-or-inaccessible");
+    });
+
+    test("rejects links, secret files within persistent storage and storage overlap", async () => {
+      const { env, root, key, data, backup } = await fixture();
+      const alias = join(root, "key-link");
+      await symlink(key, alias);
+      expect(
+        (
+          await productionInstallationPreflight({
+            ...env,
+            ARRPILOT_ENCRYPTION_KEY_FILE: alias,
+          })
+        ).checks.encryptionKey,
+      ).toBe("invalid-or-inaccessible");
+      await rm(alias);
+      await link(key, alias);
+      expect(
+        (await productionInstallationPreflight(env)).checks.encryptionKey,
+      ).toBe("invalid-or-inaccessible");
+      const inside = join(data, "secret");
+      await writeFile(inside, "ab".repeat(32), { mode: 0o600 });
+      expect(
+        (
+          await productionInstallationPreflight({
+            ...env,
+            ARRPILOT_ENCRYPTION_KEY_FILE: inside,
+          })
+        ).checks.encryptionKey,
+      ).toBe("invalid-or-inaccessible");
+      for (const path of [
+        data,
+        join(data, "nested"),
+        "/",
+        "relative",
+        data + "/",
+        undefined,
+      ])
+        expect(
+          await productionInstallationPreflight({
+            ...env,
+            ARRPILOT_BACKUP_PATH: path,
+          }),
+        ).toMatchObject({
+          status: "blocked",
+          checks: {
+            storageSeparation: "invalid-or-overlapping",
+            encryptionKey: "not-checked",
+          },
+        });
+      const dataAlias = join(root, "data-link");
+      await symlink(data, dataAlias);
+      expect(
+        (
+          await productionInstallationPreflight({
+            ...env,
+            ARRPILOT_DATA_PATH: dataAlias,
+          })
+        ).checks.dataDirectory,
+      ).toBe("invalid-or-inaccessible");
+      await chmod(backup, 0o755);
+      expect(
+        (await productionInstallationPreflight(env)).checks.backupDirectory,
+      ).toBe("invalid-or-inaccessible");
+      await rm(backup, { recursive: true });
+      expect(
+        (await productionInstallationPreflight(env)).checks.backupDirectory,
+      ).toBe("invalid-or-inaccessible");
+    });
+
+    test("rejects unchecked or ambiguous edge, wide host exposure and invalid port", async () => {
+      const { env } = await fixture();
+      for (const origin of [
+        "http://arrpilot.example.invalid",
+        "https://arrpilot.example.invalid/",
+        "https://ARRPILOT.example.invalid",
+        "https://arrpilot.example.invalid.",
+        "https://arrpilot.example.invalid:0",
+        "https://arrpilot.example.invalid:443",
+        "https://[::ffff:7f00:1]",
+        "https://arrpilot",
+        "https://-bad.example.invalid",
+      ]) {
+        expect(
+          (
+            await productionInstallationPreflight({
+              ...env,
+              ARRPILOT_PUBLIC_URL: origin,
+            })
+          ).checks.edge,
+        ).toBe("invalid-or-missing");
+      }
+      for (const proxy of [
+        "false",
+        "true",
+        "192.0.2.1/24",
+        "192.0.2.1, 192.0.2.1",
+        "0.0.0.0/1,128.0.0.0/1",
+        "192.0.2.1/024",
+      ]) {
+        expect(
+          (
+            await productionInstallationPreflight({
+              ...env,
+              ARRPILOT_TRUST_PROXY: proxy,
+            })
+          ).checks.edge,
+        ).toBe("invalid-or-missing");
+      }
+      expect(
+        await productionInstallationPreflight({
+          ...env,
+          ARRPILOT_BIND_IP: "0.0.0.0",
+        }),
+      ).toMatchObject({
+        status: "blocked",
+        checks: { hostBind: "invalid-or-exposed" },
+      });
+      expect(
+        await productionInstallationPreflight({
+          ...env,
+          ARRPILOT_PORT: "65536",
+        }),
+      ).toMatchObject({
+        status: "blocked",
+        checks: { publishedPort: "invalid" },
+      });
+    });
+  },
+);

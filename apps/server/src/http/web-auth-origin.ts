@@ -160,7 +160,11 @@ export function createTrustedProxyWebAuthOriginPolicy(
   const origin = parseOrigin(options.origin, false);
   const trustsPeer = createTrustedProxyPeers(options.proxyAddresses);
   return (request) => {
-    if (!trustsPeer(request.socket.remoteAddress)) return null;
+    if (
+      request.socket.encrypted === true ||
+      !trustsPeer(request.socket.remoteAddress)
+    )
+      return null;
     return readEnvelopeHeaders(origin, request, true)?.clientIp ?? null;
   };
 }

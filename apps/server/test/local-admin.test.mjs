@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { createServer } from "node:net";
 import { get as httpGet } from "node:http";
 import { setTimeout, clearTimeout } from "node:timers";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
@@ -123,6 +123,51 @@ test("deployment settings review works without an interactive terminal and redac
     /arrpilot\.example\.invalid|(?:ab){32}|(?:cd){32}/u,
   );
 });
+
+test("production preflight blocks incomplete settings without a terminal or disclosing inputs", async () => {
+  const c = consoleCapture(false);
+  assert.equal(
+    await runLocalAdmin(
+      ["preflight-production"],
+      { ARRPILOT_PUBLIC_URL: "https://fixture-private.invalid" },
+      c.io,
+    ),
+    3,
+  );
+  assert.equal(JSON.parse(c.out[0]).status, "blocked");
+  assert.equal(JSON.parse(c.out[0]).readiness, "not-assessed");
+  assert.doesNotMatch(c.out[0], /fixture-private/u);
+  assert.deepEqual(c.err, []);
+});
+
+test(
+  "production preflight reports only local preparation, never readiness",
+  { skip: process.platform !== "linux" || (process.geteuid?.() ?? 0) === 0 },
+  async (t) => {
+    const c = consoleCapture(false);
+    const dir = await mkdtemp(join(tmpdir(), "arrpilot-cli-prod-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const data = join(dir, "data"),
+      backup = join(dir, "backup");
+    await mkdir(data, { mode: 0o700 });
+    await mkdir(backup, { mode: 0o700 });
+    const env = {
+      ARRPILOT_PUBLIC_URL: "https://fixture-private.invalid",
+      ARRPILOT_TRUST_PROXY: "192.0.2.1",
+      ARRPILOT_DATA_PATH: data,
+      ARRPILOT_BACKUP_PATH: backup,
+      ARRPILOT_ENCRYPTION_KEY: "ab".repeat(32),
+      ARRPILOT_SESSION_SECRET: "cd".repeat(32),
+    };
+    assert.equal(await runLocalAdmin(["preflight-production"], env, c.io), 0);
+    const result = JSON.parse(c.out[0]);
+    assert.equal(result.status, "configuration-and-local-access-checked");
+    assert.equal(result.readiness, "not-assessed");
+    for (const value of Object.values(env))
+      assert.ok(!c.out[0].includes(value));
+    assert.deepEqual(c.err, []);
+  },
+);
 
 test("preview serve requires an interactive terminal and respects an already-aborted invocation", async () => {
   const env = {

@@ -44,6 +44,11 @@ test("proxy config requires a bounded nonempty set of distinct IPs or CIDRs", ()
 
 test("only the immediate socket peer can establish proxy trust", () => {
   expect(allows(envelope)).toBe("192.0.2.31");
+  // Even an otherwise trusted address is not an admitted plaintext backend
+  // proxy connection when the socket itself is encrypted.
+  expect(
+    allows({ ...envelope, socket: { ...envelope.socket, encrypted: true } }),
+  ).toBeNull();
   for (const peer of ["::ffff:10.0.0.2", "2001:DB8:0:0:0:0:0:1"]) {
     expect(
       allows({

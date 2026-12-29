@@ -29,4 +29,18 @@ Un processus sain ne prouve pas la disponibilité fonctionnelle complète. Arrê
 
 Le [guide du candidat GHCR](https://github.com/valcriss/ArrPilot/blob/main/docker/recette/README.md) décrit les packages distincts, digests exacts et preuves requises. N'utilisez pas un tag non vérifié ni ne présentez un candidat comme une release stable. Le proxy HTTPS et les clients externes nécessitent une recette séparée.
 
+## Préparer une configuration sécurisée de production (hors ligne)
+
+La commande `node apps/server/dist/local-admin.js preflight-production` vérifie, sans ouvrir de port ni de base, les paramètres d'une future installation derrière un seul proxy HTTPS. Elle s'exécute sous l'utilisateur Linux non root destiné au service, avec les chemins **internes** de données et de sauvegarde (`ARRPILOT_DATA_PATH`, `ARRPILOT_BACKUP_PATH`), absolus, séparés, détenus par cet utilisateur et de mode `0700`. Les secrets indépendants sont fournis chacun sous forme de 64 chiffres hexadécimaux minuscules ou dans un fichier privé (`_FILE`), hors des deux répertoires persistants. Ne fournissez pas simultanément la valeur et le fichier. Les fichiers doivent être lisibles uniquement par leur propriétaire, sans lien symbolique ou lien physique supplémentaire. Le contrôle compare leur contenu effectif sans l'afficher.
+
+Indiquez une origine HTTPS canonique (nom DNS, sans chemin ni barre finale), les seules IP/CIDR du proxy effectivement autorisé (`ARRPILOT_TRUST_PROXY`), une publication loopback et le port hôte valide. Pour un réseau de proxy Docker partagé, la suppression réelle du port publié reste à vérifier séparément. N'utilisez jamais `true`, `*`, une famille d'adresses entière ou des en-têtes transférés depuis un client non approuvé.
+
+Le code de sortie `0` et `configuration-and-local-access-checked` ne prouvent **ni le démarrage de production, ni TLS, ni le proxy, ni la base**. Le code `3` signale un contrôle bloqué. Le rapport est masqué et ne contient aucune valeur, clé ou chemin saisi. Le Compose à la racine reste celui de répétition isolée ; ne le redirigez pas vers Internet.
+
+### Qualification du transport avant ouverture publique
+
+Le banc de recette local combine un vrai proxy TLS à certificat vérifié et des routes HTTP internes. L'admission navigateur partage les gardes de transport entre les modes loopback et proxy HTTPS, conserve des cookies distincts et ne laisse une navigation externe qu'atteindre la page de connexion. Les en-têtes de transfert fournis par un client ne servent jamais d'identité ; la connexion et les données nécessitent encore l'authentification et les droits du compte.
+
+Le banc OAuth/MCP utilise un nom DNS HTTPS fictif, une inscription statique de client et un callback exact, un véritable fournisseur OIDC avec PKCE et une approbation synthétique séparée. Le SDK lit le catalogue synthétique uniquement avec le jeton émis ; le retrait d'une source préserve l'autre, et la fin de la session d'approbation invalide le jeton. Les routes de recette ne sont **pas montées au démarrage normal**. Les clés et l'état OAuth sont temporaires, aucune inscription dynamique/production, aucun vrai client, ni données personnelles. Il reste à raccorder le stockage, l'authentification Web et le consentement persistants, à qualifier les proxies et l'installation réelle avant d'exposer le service.
+
 Suite : [administration](/fr/administration).

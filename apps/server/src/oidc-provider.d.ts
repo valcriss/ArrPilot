@@ -3,7 +3,7 @@ declare module "oidc-provider" {
     import("./http/local-private-oauth-runtime.js").LocalPrivateOAuthRuntimeOptions["createProvider"];
   export const Provider: new (
     ...args: Parameters<Factory>
-  ) => ReturnType<Factory>;
+  ) => ReturnType<Factory> & { proxy: boolean };
   type ConsentCheck = Readonly<{
     oidc: Readonly<{
       result?: { login?: unknown; consent?: { grantId?: unknown } };
