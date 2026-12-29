@@ -61,4 +61,14 @@ The second fictional-fixture option, `persistReadConsent: true`, requires `persi
 
 This rehearsal is deliberately restricted to fictional DNS, two synthetic sources, one session and short lifetimes; it does not qualify dynamic registration, actual refresh-token rotation/revocation, real clients or public startup. Do not edit secrets or SQLite data to circumvent failed admission.
 
+### Refresh-token rotation (explicit rehearsal)
+
+The third flag, `exerciseRefreshRotation: true`, requires both fictional persistence capabilities. It enables a static client registration and short rehearsal lifetimes, not production lifetimes or dynamic registration. Code exchange and refresh re-read exact consent, session and source rights. A refresh token is consumed atomically and replaced. Replay fences the affected family; a durable revocation barrier also rejects late issuance after a concurrent replay. The HTTPS rehearsal also submits two refresh requests concurrently with the same token: at most one response can succeed, no token in that family is usable after both responses, and the other family remains independent, including after restart. A revocation conflict returns `invalid_grant`, distinct from a storage outage. Exhausting the bounded barrier puts the provider on hold rather than permitting an unrecorded revocation. Recovery clears this state and does not reactivate an old token. Security-notification UI, CIMD, production lifetimes and real-client trials remain separate.
+
+### Dynamic client registration (explicit rehearsal)
+
+The fourth flag, `exerciseDynamicRegistration: true`, also requires the refresh rehearsal. It makes the OIDC provider's actual DCR available on the fictional HTTPS origin, exclusively through the admitted proxy peer and loopback. The fictional HTTPS callback is configured exactly. Only public authorization-code/refresh clients, PKCE S256, one exact redirect URI and the read scope are admitted; network metadata fields, secrets, caller-selected client IDs and alternate authentication methods are refused before any resolution. The generated identifier is not evidence that the client is Claude or ChatGPT.
+
+JSON bodies are limited to 4 KiB, at most eight registration attempts per minute per process, with a durable limit of 32 immutable clients and a 600-second lifetime. No registration-management API or token. Each registered client has its own persistent consent HMAC domain, session and source checks remain independent. Tokens are bound to one client; replay and logout cannot transfer that permission. This rehearsal does not qualify CIMD, actual client metadata or callbacks, production lifetimes, or public deployment.
+
 Next: [administrator setup](/administration).

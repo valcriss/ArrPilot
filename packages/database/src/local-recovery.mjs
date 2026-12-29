@@ -104,6 +104,7 @@ function requireNoRestoredAccess(file) {
       "oauth_read_consent_sources",
       "oauth_read_consents",
       "oauth_provider_state",
+      "oauth_provider_revocations",
       "oauth_provider_binding",
     ]) {
       if (

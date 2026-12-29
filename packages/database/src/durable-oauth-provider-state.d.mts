@@ -24,6 +24,7 @@ export interface DurableOAuthProviderAdapter {
 export interface DurableOAuthProviderState {
   readonly issuer: string;
   admit(): Promise<true>;
+  revokeRefreshFamily(grantId: string): Promise<void>;
   adapter(model: string): DurableOAuthProviderAdapter;
   close(): void;
 }

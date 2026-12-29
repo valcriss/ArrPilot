@@ -1,3 +1,5 @@
+import { isFixtureRegistrationClientId } from "./durable-oauth-fixture-registration.js";
+import type { LocalPrivateOAuthApprovals } from "../http/local-private-oauth-interaction.js";
 import { createDurableOAuthFixtureReadConsent } from "./durable-oauth-fixture-read-consent.js";
 import { createDurableOAuthFixtureMaterial } from "../infrastructure/durable-oauth-fixture-material.js";
 import { readWebSessionDigest } from "@arrpilot/security";
@@ -23,6 +25,8 @@ type SyntheticCatalogue = Readonly<{
   readPage: ReadPage;
   persistOAuthState?: true;
   persistReadConsent?: true;
+  exerciseRefreshRotation?: true;
+  exerciseDynamicRegistration?: true;
 }>;
 const supported = new Set([
   "ARRPILOT_PUBLIC_URL",
@@ -42,8 +46,8 @@ const supported = new Set([
  * explicit fixture catalogue may exercise the real persisted Web session and
  * current DB grants through a read-only OAuth issuer. Its durable state is
  * explicitly opt-in for the fictional fixture; read consent persistence is a
- * second separate opt-in. No live Arr,
- * production listener, public bootstrap or dynamic registration. */
+ * second separate opt-in. Rotation and dynamic registration are further
+ * explicit synthetic opt-ins. No live Arr, production listener or public bootstrap. */
 export async function startPersistentWebRehearsal(
   env: Env,
   signal?: AbortSignal,
@@ -78,6 +82,12 @@ export async function startPersistentWebRehearsal(
       (syntheticCatalogue.persistReadConsent !== undefined &&
         (syntheticCatalogue.persistReadConsent !== true ||
           syntheticCatalogue.persistOAuthState !== true)) ||
+      (syntheticCatalogue.exerciseRefreshRotation !== undefined &&
+        (syntheticCatalogue.exerciseRefreshRotation !== true ||
+          syntheticCatalogue.persistReadConsent !== true)) ||
+      (syntheticCatalogue.exerciseDynamicRegistration !== undefined &&
+        (syntheticCatalogue.exerciseDynamicRegistration !== true ||
+          syntheticCatalogue.exerciseRefreshRotation !== true)) ||
       !/^[A-Za-z0-9_-]{1,128}$/u.test(syntheticCatalogue.accountId) ||
       !/^[A-Za-z0-9][A-Za-z0-9_-]{2,59}$/u.test(syntheticCatalogue.clientId) ||
       !/\.(?:test|invalid)$/u.test(callback.hostname) ||
@@ -164,7 +174,7 @@ export async function startPersistentWebRehearsal(
         consentKey: admission.oauthReadConsentKey(),
       });
     }
-    const approvals = fixture
+    const staticApprovals = fixture
       ? durableReadConsent
         ? createDurableOAuthFixtureReadConsent({
             store: durableReadConsent,
@@ -181,6 +191,82 @@ export async function startPersistentWebRehearsal(
                 : null,
           })
       : undefined;
+    // Distinct per-client HMAC domains in a single verified database.
+    // The provider independently proves the exact registered client first;
+    // a client ID alone never conveys consent. Do not retain a dynamic grant
+    // or an open store in memory beyond an operation.
+    const approvals: LocalPrivateOAuthApprovals | undefined =
+      fixture?.exerciseDynamicRegistration && staticApprovals
+        ? (() => {
+            if (!fixture || !staticApprovals || !admission)
+              throw new Error("Dynamic registration requires admitted fixture");
+            const activeFixture = fixture;
+            const staticConsent = staticApprovals;
+            const admittedInstallation = admission;
+            let closed = false;
+            async function withClient<T>(
+              clientId: string | undefined,
+              refused: T,
+              run: (approval: LocalPrivateOAuthApprovals) => Promise<T>,
+            ): Promise<T> {
+              if (closed || !clientId) return refused;
+              if (clientId === activeFixture.clientId)
+                return run(staticConsent);
+              if (!isFixtureRegistrationClientId(clientId)) return refused;
+              let dynamic: LocalPrivateOAuthApprovals | undefined;
+              try {
+                const store = await lease.openDurableOAuthReadConsent({
+                  issuer: admittedInstallation.origin,
+                  clientId,
+                  consentKey: admittedInstallation.oauthReadConsentKey(),
+                });
+                dynamic = createDurableOAuthFixtureReadConsent({
+                  store,
+                  issuer: admittedInstallation.origin,
+                  clientId,
+                  accountId: activeFixture.accountId,
+                  sources: activeFixture.sources,
+                  administratorReady,
+                });
+                if (closed) return refused;
+                return await run(dynamic);
+              } catch {
+                return refused;
+              } finally {
+                dynamic?.close();
+              }
+            }
+            return Object.freeze({
+              activate(input) {
+                return withClient(input.clientId, false, (approval) =>
+                  approval.activate(input),
+                );
+              },
+              read(id, clientId) {
+                return withClient<
+                  Awaited<ReturnType<LocalPrivateOAuthApprovals["read"]>>
+                >(clientId, null, (approval) => approval.read(id));
+              },
+              revokeSource(actor, id, source, clientId) {
+                return withClient(clientId, false, async (approval) =>
+                  approval.revokeSource(actor, id, source),
+                );
+              },
+              revokeGrant(actor, id, clientId) {
+                return withClient(
+                  clientId,
+                  false,
+                  async (approval) =>
+                    (await approval.revokeGrant?.(actor, id)) ?? false,
+                );
+              },
+              close() {
+                closed = true;
+                staticConsent.close();
+              },
+            } satisfies LocalPrivateOAuthApprovals);
+          })()
+        : staticApprovals;
     app = buildApp({
       trustedProxyTransport: {
         origin: admission.origin,
@@ -253,6 +339,12 @@ export async function startPersistentWebRehearsal(
           proxyAddresses: admission.proxyAddresses,
           clientId: fixture.clientId,
           redirectUri: fixture.redirectUri,
+          ...(fixture.exerciseRefreshRotation
+            ? { enableRefreshFixture: true as const }
+            : {}),
+          ...(fixture.exerciseDynamicRegistration
+            ? { enableRegistrationFixture: true as const }
+            : {}),
         },
         {
           accountId: fixture.accountId,
@@ -290,17 +382,26 @@ export async function startPersistentWebRehearsal(
             const id = auth.extra?.consentId;
             if (!parsed.success || typeof id !== "string" || signal.aborted)
               return null;
-            const before = await approvals.read(id);
+            const before = await approvals.read(id, auth.clientId);
             if (
               before?.accountId !== fixture.accountId ||
               !before.sources.includes(parsed.data.source)
             )
               return null;
             const result = await fixture.readPage(auth, parsed.data, signal);
-            const after = await approvals.read(id);
+            const after = await approvals.read(id, auth.clientId);
+            // Registration can expire or be rejected during a long read.
+            // Revalidate the actual token authority and exact client before
+            // releasing the result, rather than relying on the grant alone.
+            const current = fixture.exerciseDynamicRegistration
+              ? await issuer.revalidate(auth.token)
+              : auth;
             return !signal.aborted &&
               after?.accountId === fixture.accountId &&
-              after.sources.includes(parsed.data.source)
+              after.sources.includes(parsed.data.source) &&
+              current?.clientId === auth.clientId &&
+              current.extra?.consentId === id &&
+              current.extra?.accountId === fixture.accountId
               ? result
               : null;
           },

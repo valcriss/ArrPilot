@@ -16,6 +16,13 @@ const migration = readFileSync(
   ),
   "utf8",
 );
+const revocationMigration = readFileSync(
+  new URL(
+    "../prisma/migrations/20261229230000_oauth_grant_revocation_fence/migration.sql",
+    import.meta.url,
+  ),
+  "utf8",
+);
 const indexKey = createSecretKey(Buffer.alloc(32, 1));
 const encryptionKey = createSecretKey(Buffer.alloc(32, 2));
 const issuer = "https://service.example.test";
@@ -25,6 +32,7 @@ function fixture(t) {
   let time = 1700000000000;
   let db = new DatabaseSync(file);
   db.exec(migration);
+  db.exec(revocationMigration);
   db.close();
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const config = { indexKey, encryptionKey, issuer, clock: () => time };
@@ -261,10 +269,13 @@ test("canonical migrated schema verifies and restoration clears all OAuth provid
       { redirectUris: ["https://client.test/callback"] },
       60,
     );
+  await a.adapter("Grant").upsert("revoked-grant", { accountId: "owner" }, 60);
+  await a.adapter("Grant").destroy("revoked-grant");
   a.close();
   assertDatabaseSchema(file);
   const preview = previewRestoreImpact(file, "fixture", "sqlite", "verified");
   assert.equal(preview.reset.oauthProviderRecordsInvalidated, 3);
+  assert.equal(preview.reset.oauthProviderRevocationsInvalidated, 1);
   resetRestoredAccess(file);
   assertDatabaseSchema(file);
   const db = new DatabaseSync(file);
@@ -275,6 +286,11 @@ test("canonical migrated schema verifies and restoration clears all OAuth provid
     );
     assert.equal(
       db.prepare("SELECT count(*) AS n FROM oauth_provider_binding").get().n,
+      0,
+    );
+    assert.equal(
+      db.prepare("SELECT count(*) AS n FROM oauth_provider_revocations").get()
+        .n,
       0,
     );
   } finally {
@@ -335,9 +351,9 @@ test("leased provider serializes concurrent operations, refuses busy/closed leas
   assert.equal(await a.admit(), true);
   const x = a.adapter("AuthorizationCode");
   await Promise.all([
-    x.upsert("first", { uid: "first" }, 60),
-    x.upsert("second", { uid: "second" }, 60),
-    x.upsert("third", { uid: "third" }, 60),
+    x.upsert("first", { uid: "first", grantId: "lease-grant" }, 60),
+    x.upsert("second", { uid: "second", grantId: "lease-grant" }, 60),
+    x.upsert("third", { uid: "third", grantId: "lease-grant" }, 60),
   ]);
   assert.equal(entered, 4);
   const [one, two] = await Promise.allSettled([
@@ -376,6 +392,7 @@ test("leased provider serializes concurrent operations, refuses busy/closed leas
   });
   assert.deepEqual(await newStore.adapter("AuthorizationCode").find("second"), {
     uid: "second",
+    grantId: "lease-grant",
   });
 });
 
@@ -420,4 +437,148 @@ test("create-only durable keyset cannot be silently replaced and capacity never 
     ),
     4096,
   );
+});
+
+test("concurrent refresh consumption fences its whole family before a late save can mint another credential", async (t) => {
+  const f = fixture(t);
+  const a = f.create(),
+    b = f.create();
+  const refresh = a.adapter("RefreshToken"),
+    access = a.adapter("AccessToken"),
+    grant = a.adapter("Grant");
+  await grant.upsert("family-a", { accountId: "owner" }, 300);
+  await grant.upsert("family-b", { accountId: "owner" }, 300);
+  await refresh.upsert("first-refresh", { grantId: "family-a" }, 120);
+  await access.upsert("first-access", { grantId: "family-a" }, 90);
+  await access.upsert("other-access", { grantId: "family-b" }, 90);
+  const previous = await refresh.find("first-refresh");
+  assert.equal(previous.consumed, undefined);
+  await refresh.consume("first-refresh");
+  // The competing request already read its token before consumption; a
+  // second atomic consume must commit a fence, then reject.
+  await assert.rejects(b.adapter("RefreshToken").consume("first-refresh"), {
+    code: "ARRPILOT_OAUTH_GRANT_UNAVAILABLE",
+  });
+  assert.equal(await refresh.find("first-refresh"), undefined);
+  assert.equal(await access.find("first-access"), undefined);
+  assert.equal(await grant.find("family-a"), undefined);
+  for (const [model, id, payload] of [
+    ["RefreshToken", "late-refresh", { grantId: "family-a" }],
+    ["AccessToken", "late-access", { grantId: "family-a" }],
+    ["AuthorizationCode", "late-code", { grantId: "family-a" }],
+    ["Grant", "family-a", { accountId: "owner" }],
+  ])
+    await assert.rejects(a.adapter(model).upsert(id, payload, 60), {
+      code: "ARRPILOT_OAUTH_GRANT_UNAVAILABLE",
+    });
+  assert.deepEqual(await access.find("other-access"), { grantId: "family-b" });
+  assert.deepEqual(await grant.find("family-b"), { accountId: "owner" });
+  await access.revokeByGrantId("family-a");
+  const marker = f.sql((db) =>
+    db
+      .prepare("SELECT grant_digest,reason FROM oauth_provider_revocations")
+      .get(),
+  );
+  assert.match(marker.grant_digest, /^[a-f0-9]{64}$/u);
+  assert.equal(marker.reason, "refresh-replay");
+  a.close();
+  b.close();
+  const c = f.create();
+  await assert.rejects(
+    c
+      .adapter("RefreshToken")
+      .upsert("late-after-restart", { grantId: "family-a" }, 120),
+  );
+  assert.deepEqual(await c.adapter("AccessToken").find("other-access"), {
+    grantId: "family-b",
+  });
+});
+
+test("explicit grant revoke and token binding changes cannot be followed by late issuance", async (t) => {
+  const f = fixture(t);
+  const a = f.create();
+  const grant = a.adapter("Grant"),
+    access = a.adapter("AccessToken");
+  await grant.upsert("old", { accountId: "owner" }, 300);
+  await access.upsert("token", { grantId: "old" }, 90);
+  await assert.rejects(
+    access.upsert("token", { grantId: "different" }, 90),
+    (error) => error instanceof Error && error.code === undefined,
+  );
+  assert.deepEqual(await access.find("token"), { grantId: "old" });
+  await grant.destroy("old");
+  assert.equal(await access.find("token"), undefined);
+  await assert.rejects(access.upsert("later", { grantId: "old" }, 90));
+  assert.equal(await grant.find("old"), undefined);
+});
+
+test("revocation capacity exhaustion commits a durable fail-closed provider hold", async (t) => {
+  const f = fixture(t);
+  const a = f.create();
+  const access = a.adapter("AccessToken");
+  await access.upsert("existing", { grantId: "active" }, 60);
+  f.sql((db) => {
+    const insert = db.prepare(
+      "INSERT INTO oauth_provider_revocations VALUES (?,?,?)",
+    );
+    db.exec("BEGIN");
+    for (let i = 0; i < 4096; i++)
+      insert.run(i.toString(16).padStart(64, "0"), 1700000060000, "revoked");
+    db.exec("COMMIT");
+  });
+  await access.revokeByGrantId("active");
+  assert.equal(
+    f.sql(
+      (db) =>
+        db.prepare("SELECT revocation_hold FROM oauth_provider_binding").get()
+          .revocation_hold,
+    ),
+    1,
+  );
+  assert.equal(
+    f.sql(
+      (db) =>
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM oauth_provider_state WHERE model='AccessToken'",
+          )
+          .get().n,
+    ),
+    0,
+  );
+  await assert.rejects(access.find("existing"));
+  await assert.rejects(f.create().admit());
+});
+
+test("dynamic client records have a separately bounded capacity and cannot extend their short lifetime", async (t) => {
+  const f = fixture(t);
+  const a = f.create();
+  const client = a.adapter("Client");
+  const metadata = {
+    redirect_uris: ["https://client.test/callback"],
+    token_endpoint_auth_method: "none",
+  };
+  await assert.rejects(client.upsert("too-long", metadata, 601));
+  for (let i = 0; i < 32; i++)
+    await client.upsert("client-" + i, metadata, 600);
+  await assert.rejects(client.upsert("client-over-cap", metadata, 600));
+  await assert.rejects(
+    client.upsert(
+      "client-0",
+      { ...metadata, token_endpoint_auth_method: "other" },
+      600,
+    ),
+  );
+  assert.deepEqual(await client.find("client-0"), metadata);
+  await a.adapter("Grant").upsert("other", { accountId: "owner" }, 300);
+  a.close();
+  const b = f.create();
+  assert.deepEqual(await b.adapter("Client").find("client-31"), metadata);
+  await assert.rejects(
+    b.adapter("Client").upsert("still-over-cap", metadata, 600),
+  );
+  f.time(1700000600001);
+  assert.equal(await b.adapter("Client").find("client-31"), undefined);
+  await b.adapter("Client").upsert("after-expiry", metadata, 600);
+  assert.deepEqual(await b.adapter("Client").find("after-expiry"), metadata);
 });

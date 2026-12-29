@@ -22,12 +22,19 @@ type Pending = ReturnType<typeof createLocalPrivateWebConsentRequests>;
 type ExistingApprovals = ReturnType<typeof createLocalMcpPrivateConsent>;
 export type LocalPrivateOAuthApprovals = Pick<
   ExistingApprovals,
-  "activate" | "read" | "close"
+  "activate" | "close"
 > & {
+  read(id: string, clientId?: string): ReturnType<ExistingApprovals["read"]>;
   revokeSource(
     accountId: string,
     id: string,
     source: string,
+    clientId?: string,
+  ): boolean | Promise<boolean>;
+  revokeGrant?(
+    accountId: string,
+    id: string,
+    clientId?: string,
   ): boolean | Promise<boolean>;
 };
 type Active = LocalPrivateOAuthApprovals;
@@ -66,7 +73,8 @@ type Provider = {
 export function createLocalPrivateOAuthInteraction({
   provider,
   accountId,
-  clientId,
+  clientId: configuredClientId,
+  admitsClient,
   redirectUri,
   resource,
   sourceIds,
@@ -90,6 +98,7 @@ export function createLocalPrivateOAuthInteraction({
   provider: Provider;
   accountId: string;
   clientId: string;
+  admitsClient?: (clientId: string) => Promise<boolean>;
   redirectUri: string;
   resource: URL;
   sourceIds: readonly string[];
@@ -110,13 +119,17 @@ export function createLocalPrivateOAuthInteraction({
   enableSeasonPolicy?: boolean;
   enableReleaseGrab?: boolean;
 }) {
-  const handles = new Map<string, { handle: string; expiresAt: number }>();
+  const handles = new Map<
+    string,
+    { handle: string; expiresAt: number; clientId: string }
+  >();
   const sources = [...sourceIds];
   const audience = resource.href;
   const replace = { mergeWithLastSubmission: false } as const;
 
   return async (req: IncomingMessage, res: ServerResponse) => {
     const { uid, prompt, params } = await provider.interactionDetails(req, res);
+    const clientId = params.client_id;
     const scope = parsePrivateOAuthScope(
       params.scope,
       enablePreferences,
@@ -136,7 +149,9 @@ export function createLocalPrivateOAuthInteraction({
       req.method !== "GET" ||
       !/^[A-Za-z0-9_-]{1,128}$/u.test(uid) ||
       req.url !== localPrivateInteractionPath + uid ||
-      params.client_id !== clientId ||
+      typeof clientId !== "string" ||
+      (clientId !== configuredClientId &&
+        (!admitsClient || !(await admitsClient(clientId)))) ||
       params.redirect_uri !== redirectUri ||
       scope === null ||
       !(
@@ -155,6 +170,10 @@ export function createLocalPrivateOAuthInteraction({
       if (row.expiresAt <= at) handles.delete(id);
 
     const row = handles.get(uid);
+    if (row && row.clientId !== clientId) {
+      res.writeHead(403, { "Cache-Control": "no-store" }).end();
+      return;
+    }
     const decision = await pending.take(uid);
     if (decision === null) {
       // A retry can redisplay its handle while the operator is on the
@@ -224,7 +243,7 @@ export function createLocalPrivateOAuthInteraction({
         res.writeHead(403, { "Cache-Control": "no-store" }).end();
         return;
       }
-      handles.set(uid, { handle, expiresAt: at + 120_000 });
+      handles.set(uid, { handle, expiresAt: at + 120_000, clientId });
       onPending(handle, res);
       return;
     }
@@ -310,7 +329,7 @@ export function createLocalPrivateOAuthInteraction({
     } catch (error) {
       try {
         for (const source of decision.sources)
-          await approvals.revokeSource(accountId, grantId, source);
+          await approvals.revokeSource(accountId, grantId, source, clientId);
       } finally {
         await grant.destroy();
       }

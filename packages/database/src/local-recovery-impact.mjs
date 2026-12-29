@@ -303,6 +303,7 @@ export function resetRestoredAccess(file, now = Date.now) {
       "oauth_read_consent_sources",
       "oauth_read_consents",
       "oauth_provider_state",
+      "oauth_provider_revocations",
       "oauth_provider_binding",
     ]) {
       if (
@@ -548,6 +549,17 @@ export function previewRestoreImpact(file, archive, format, installationKey) {
           )
           .get() && count("oauth_provider_state") > 0
           ? { oauthProviderRecordsInvalidated: count("oauth_provider_state") }
+          : {}),
+        ...(db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='oauth_provider_revocations' AND type='table'",
+          )
+          .get() && count("oauth_provider_revocations") > 0
+          ? {
+              oauthProviderRevocationsInvalidated: count(
+                "oauth_provider_revocations",
+              ),
+            }
           : {}),
         ...(db
           .prepare(

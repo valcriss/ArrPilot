@@ -141,6 +141,7 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
           "20261229060000_arr_calendar_subscriptions",
           "20261229220000_oauth_provider_state",
           "20261229224500_oauth_read_consents",
+          "20261229230000_oauth_grant_revocation_fence",
         ],
       );
       assert.deepEqual(readSettings(rerun), {

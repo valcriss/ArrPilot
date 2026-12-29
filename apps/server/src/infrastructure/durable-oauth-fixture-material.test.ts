@@ -27,6 +27,7 @@ function fixture() {
   const store: DurableOAuthProviderState = {
     issuer,
     admit: vi.fn(async () => true as const),
+    revokeRefreshFamily: vi.fn(async () => {}),
     adapter: vi.fn(() => adapter),
     close: vi.fn(),
   };
@@ -89,4 +90,56 @@ test("provider config refuses a durable fixture capability from another origin",
       material,
     ),
   ).toThrow("limited to the explicit fixture");
+});
+
+test("refresh adapter normalizes fenced credential conflicts, invalidates the exact consent, and preserves infrastructure errors", async () => {
+  const { store, adapter, corrupt } = fixture();
+  const material = await createDurableOAuthFixtureMaterial(store, issuer);
+  const revokeConsent = vi.fn(async () => true);
+  const state = createLocalPrivateOAuthProviderConfig(
+    {
+      issuer,
+      resource: new URL("/mcp", issuer),
+      clientId: "fixture-client",
+      redirectUri: "https://client.example.test/callback",
+      isKnownAccount: async () => true,
+      invalidResource: () => new Error("invalid target"),
+    },
+    "https:",
+    "trusted-https-edge",
+    material,
+    { readConsent: async () => null, revokeConsent },
+  );
+  const model = state.configuration.adapter("RefreshToken");
+  const conflict = Object.assign(new Error("state unavailable"), {
+    code: "ARRPILOT_OAUTH_GRANT_UNAVAILABLE",
+  });
+  corrupt({
+    kind: "RefreshToken",
+    clientId: "fixture-client",
+    accountId: "owner",
+    grantId: "family",
+  });
+  adapter.consume.mockRejectedValueOnce(conflict);
+  await expect(model.consume("old")).rejects.toMatchObject({
+    error: "invalid_grant",
+    status: 400,
+  });
+  expect(revokeConsent).toHaveBeenCalledExactlyOnceWith(
+    "owner",
+    "family",
+    "fixture-client",
+  );
+  adapter.upsert.mockRejectedValueOnce(conflict);
+  await expect(
+    model.upsert("late", { grantId: "family" }, 60),
+  ).rejects.toMatchObject({ error: "invalid_grant", status: 400 });
+  const unrelated = new Error("storage unavailable");
+  adapter.consume.mockRejectedValueOnce(unrelated);
+  await expect(model.consume("other")).rejects.toBe(unrelated);
+  expect(revokeConsent).toHaveBeenCalledTimes(1);
+  adapter.upsert.mockRejectedValueOnce(unrelated);
+  await expect(model.upsert("other", { grantId: "family" }, 60)).rejects.toBe(
+    unrelated,
+  );
 });

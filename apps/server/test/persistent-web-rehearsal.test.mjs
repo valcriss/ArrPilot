@@ -111,11 +111,22 @@ test(
   },
 );
 
-for (const persistReadConsent of [false, true])
+for (const mode of ["ephemeral", "durable", "refresh", "refresh-race", "dcr"]) {
+  const persistReadConsent = mode !== "ephemeral";
+  const exerciseDynamicRegistration = mode === "dcr";
+  const exerciseRefreshRotation =
+    mode.startsWith("refresh") || exerciseDynamicRegistration;
+  const exerciseConcurrentRefresh = mode === "refresh-race";
   test(
-    persistReadConsent
-      ? "real durable read consent survives restart, retains only approved sources, and is revoked with its exact session"
-      : "real persisted MFA sessions through TLS survive restart with the admitted key and fail after rotation or revocation",
+    exerciseDynamicRegistration
+      ? "real HTTPS dynamic registration creates distinct durable clients and binds consent, refresh and logout"
+      : exerciseConcurrentRefresh
+        ? "real concurrent HTTPS refresh replay denies the family without invalidating another grant"
+        : exerciseRefreshRotation
+          ? "real OAuth refresh rotates, replay revokes only its family after restart, and logout denies renewal"
+          : persistReadConsent
+            ? "real durable read consent survives restart, retains only approved sources, and is revoked with its exact session"
+            : "real persisted MFA sessions through TLS survive restart with the admitted key and fail after rotation or revocation",
     { skip: !supported, timeout: 45000 },
     async (t) => {
       const seed = await localPreviewFixture(t, {
@@ -394,13 +405,17 @@ for (const persistReadConsent of [false, true])
         await start();
         assert.equal((await send(sessionPath, undefined, session)).status, 204);
         await stop();
-        const callback = "https://client.example.test/callback",
-          clientId = "persisted-session-fixture";
+        const callback = "https://client.example.test/callback";
+        let clientId = "persisted-session-fixture";
         const fixtureCatalogue = {
           accountId: seed.adminId,
           clientId,
           persistOAuthState: true,
           ...(persistReadConsent ? { persistReadConsent: true } : {}),
+          ...(exerciseRefreshRotation ? { exerciseRefreshRotation: true } : {}),
+          ...(exerciseDynamicRegistration
+            ? { exerciseDynamicRegistration: true }
+            : {}),
           redirectUri: callback,
           sources: [source, secondSource],
           async readPage(_auth, input) {
@@ -475,6 +490,86 @@ for (const persistReadConsent of [false, true])
             outgoing.end(body ?? undefined);
           });
         };
+        const registrationMetadata = {
+          redirect_uris: [callback],
+          grant_types: ["authorization_code", "refresh_token"],
+          response_types: ["code"],
+          token_endpoint_auth_method: "none",
+          application_type: "web",
+          client_name: "Synthetic MCP client",
+        };
+        async function registerClient(metadata = registrationMetadata) {
+          return fixtureFetch(origin + "/reg", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(metadata),
+          });
+        }
+        let secondClientId = clientId;
+        if (exerciseDynamicRegistration) {
+          const discovery = await fixtureFetch(
+            origin + "/.well-known/oauth-authorization-server",
+          );
+          assert.equal(discovery.status, 200);
+          assert.equal(
+            (await discovery.json()).registration_endpoint,
+            origin + "/reg",
+          );
+          for (const bad of [
+            {
+              ...registrationMetadata,
+              redirect_uris: ["https://other.invalid/callback"],
+            },
+            { ...registrationMetadata, jwks_uri: "https://other.invalid/keys" },
+            {
+              ...registrationMetadata,
+              sector_identifier_uri: "https://other.invalid/sector",
+            },
+            {
+              ...registrationMetadata,
+              token_endpoint_auth_method: "client_secret_basic",
+            },
+          ])
+            assert.equal((await registerClient(bad)).status, 400);
+          const registered = await registerClient();
+          assert.equal(registered.status, 201);
+          const data = await registered.json();
+          assert.match(data.client_id, /^fixture-dcr-[a-f0-9-]{36}$/u);
+          assert.equal(data.client_secret, undefined);
+          assert.equal(data.registration_access_token, undefined);
+          assert.equal(data.registration_client_uri, undefined);
+          assert.deepEqual(data.redirect_uris, [callback]);
+          clientId = data.client_id;
+          const other = await registerClient();
+          assert.equal(other.status, 201);
+          secondClientId = (await other.json()).client_id;
+          assert.notEqual(secondClientId, clientId);
+          assert.equal(
+            (
+              await registerClient({
+                ...registrationMetadata,
+                client_secret: "bad",
+              })
+            ).status,
+            400,
+          );
+          assert.equal(
+            (
+              await registerClient({
+                ...registrationMetadata,
+                scope: "library:read media:add",
+              })
+            ).status,
+            400,
+          );
+          assert.equal((await registerClient()).status, 429);
+          assert.equal(
+            (await fixtureFetch(origin + "/reg/" + clientId)).status,
+            404,
+          );
+        } else {
+          assert.equal((await registerClient()).status, 404);
+        }
         const jwks = await fixtureFetch(origin + "/jwks");
         assert.equal(jwks.status, 200);
         const publicKeys = await jwks.json();
@@ -531,6 +626,7 @@ for (const persistReadConsent of [false, true])
         assert.equal(preview.status, 200);
         const review = await preview.json();
         assert.equal(review.scope, "library:read");
+        if (exerciseDynamicRegistration) assert.equal(review.client, clientId);
         assert.deepEqual(
           new Set(review.sources),
           new Set([source, secondSource]),
@@ -612,7 +708,8 @@ for (const persistReadConsent of [false, true])
         assert.equal(exchanged.status, 200);
         const issued = await exchanged.json();
         assert.ok(issued.access_token);
-        assert.equal(issued.refresh_token, undefined);
+        if (exerciseRefreshRotation) assert.ok(issued.refresh_token);
+        else assert.equal(issued.refresh_token, undefined);
         async function connectToken(token) {
           const c = new Client({
             name: "persisted-web-rehearsal",
@@ -642,7 +739,19 @@ for (const persistReadConsent of [false, true])
           ).isError,
           true,
         );
-        let secondAccessToken;
+        let secondAccessToken, secondRefreshToken;
+        async function refreshCall(refreshToken, extra = {}) {
+          return fixtureFetch(origin + "/token", {
+            method: "POST",
+            body: new URLSearchParams({
+              grant_type: "refresh_token",
+              client_id: clientId,
+              refresh_token: refreshToken,
+              resource: resource.href,
+              ...extra,
+            }),
+          });
+        }
         async function tokenStatus(token) {
           return (
             await fixtureFetch(resource, {
@@ -728,6 +837,7 @@ for (const persistReadConsent of [false, true])
           const verifier2 = "d".repeat(64),
             state2 = "durable-second-consent";
           let next2 = new URL(authorize.href);
+          next2.searchParams.set("client_id", secondClientId);
           next2.searchParams.set("state", state2);
           next2.searchParams.set(
             "code_challenge",
@@ -748,6 +858,8 @@ for (const persistReadConsent of [false, true])
               });
               assert.equal(review2.status, 200);
               const data = await review2.json();
+              if (exerciseDynamicRegistration)
+                assert.equal(data.client, secondClientId);
               assert.deepEqual(
                 new Set(data.sources),
                 new Set([source, secondSource]),
@@ -781,7 +893,7 @@ for (const persistReadConsent of [false, true])
             method: "POST",
             body: new URLSearchParams({
               grant_type: "authorization_code",
-              client_id: clientId,
+              client_id: secondClientId,
               redirect_uri: callback,
               code: code2,
               code_verifier: verifier2,
@@ -789,8 +901,11 @@ for (const persistReadConsent of [false, true])
             }),
           });
           assert.equal(exchanged2.status, 200);
-          secondAccessToken = (await exchanged2.json()).access_token;
+          const second = await exchanged2.json();
+          secondAccessToken = second.access_token;
+          secondRefreshToken = second.refresh_token;
           assert.ok(secondAccessToken);
+          if (exerciseRefreshRotation) assert.ok(secondRefreshToken);
           client = await connectToken(issued.access_token);
           assert.equal(
             (
@@ -814,45 +929,189 @@ for (const persistReadConsent of [false, true])
           );
           await client.close();
           client = undefined;
-          await stop();
-          // Revoke and regrant A before restart. The exact old grants must
-          // remain reduced, even though the account now holds A again.
-          const changed = new DatabaseSync(file, { allowExtension: false });
-          try {
-            changed.exec("PRAGMA foreign_keys=ON; BEGIN IMMEDIATE");
-            changed
-              .prepare(
-                "DELETE FROM arr_instance_grants WHERE user_id=? AND instance_id=?",
-              )
-              .run(seed.adminId, source);
-            changed
-              .prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')")
-              .run(seed.adminId, source);
-            changed.exec("COMMIT");
-          } finally {
-            changed.close();
+          if (exerciseConcurrentRefresh) {
+            const outcomes = await Promise.all([
+              refreshCall(issued.refresh_token),
+              refreshCall(issued.refresh_token),
+            ]);
+            const results = await Promise.all(
+              outcomes.map(async (response) => ({
+                status: response.status,
+                body: await response.json(),
+              })),
+            );
+            assert.ok(results.some((result) => result.status === 400));
+            for (const result of results) {
+              assert.ok([200, 400].includes(result.status));
+              if (result.status === 400) {
+                assert.equal(result.body.error, "invalid_grant");
+                assert.equal(result.body.access_token, undefined);
+                assert.equal(result.body.refresh_token, undefined);
+              }
+            }
+            assert.ok(
+              results.filter((result) => result.status === 200).length <= 1,
+            );
+            assert.equal(await tokenStatus(issued.access_token), 401);
+            for (const result of results.filter(
+              (result) => result.status === 200,
+            )) {
+              assert.ok(result.body.access_token);
+              assert.ok(result.body.refresh_token);
+              assert.equal(await tokenStatus(result.body.access_token), 401);
+              const again = await refreshCall(result.body.refresh_token);
+              assert.equal(again.status, 400);
+              assert.equal((await again.json()).error, "invalid_grant");
+            }
+            await stop();
+            const settled = new DatabaseSync(file, {
+              readOnly: true,
+              allowExtension: false,
+            });
+            try {
+              assert.deepEqual(
+                settled
+                  .prepare(
+                    "SELECT revoked,count(*) AS n FROM oauth_read_consents GROUP BY revoked ORDER BY revoked",
+                  )
+                  .all()
+                  .map((row) => [row.revoked, row.n]),
+                [
+                  [0, 1],
+                  [1, 1],
+                ],
+              );
+              assert.equal(
+                settled
+                  .prepare(
+                    "SELECT count(*) AS n FROM oauth_provider_revocations WHERE reason='refresh-replay'",
+                  )
+                  .get().n,
+                1,
+              );
+            } finally {
+              settled.close();
+            }
+            await start({}, fixtureCatalogue);
+            assert.equal(await tokenStatus(issued.access_token), 401);
+            const again = await refreshCall(issued.refresh_token);
+            assert.equal(again.status, 400);
+            assert.equal((await again.json()).error, "invalid_grant");
+            client = await connectToken(secondAccessToken);
+            assert.equal(
+              (
+                await client.callTool({
+                  name: readTool,
+                  arguments: { source: secondSource },
+                })
+              ).structuredContent.rows[0].title,
+              "Synthetic second",
+            );
+          } else if (exerciseRefreshRotation) {
+            if (exerciseDynamicRegistration) {
+              const wrongClient = await refreshCall(issued.refresh_token, {
+                client_id: secondClientId,
+              });
+              assert.equal(wrongClient.status, 400);
+              assert.equal((await wrongClient.json()).error, "invalid_grant");
+            }
+            const wider = await refreshCall(issued.refresh_token, {
+              scope: "library:read media:add",
+            });
+            assert.equal(wider.status, 400);
+            const wrongAudience = await refreshCall(issued.refresh_token, {
+              resource: "https://other.invalid/mcp",
+            });
+            assert.equal(wrongAudience.status, 400);
+            const refreshed = await refreshCall(issued.refresh_token);
+            assert.equal(refreshed.status, 200);
+            const rotated = await refreshed.json();
+            assert.ok(rotated.access_token);
+            assert.ok(rotated.refresh_token);
+            assert.notEqual(rotated.refresh_token, issued.refresh_token);
+            assert.notEqual(rotated.access_token, issued.access_token);
+            client = await connectToken(rotated.access_token);
+            assert.equal(
+              (await client.callTool({ name: readTool, arguments: { source } }))
+                .structuredContent.rows[0].title,
+              "Synthetic first",
+            );
+            assert.equal(
+              (
+                await client.callTool({
+                  name: readTool,
+                  arguments: { source: secondSource },
+                })
+              ).isError,
+              true,
+            );
+            await client.close();
+            client = undefined;
+            await stop();
+            await start({}, fixtureCatalogue);
+            assert.equal(
+              (await send(sessionPath, undefined, session)).status,
+              204,
+            );
+            const replayed = await refreshCall(issued.refresh_token);
+            assert.equal(replayed.status, 400);
+            assert.equal((await replayed.json()).error, "invalid_grant");
+            assert.equal(await tokenStatus(issued.access_token), 401);
+            assert.equal(await tokenStatus(rotated.access_token), 401);
+            const refused = await refreshCall(rotated.refresh_token);
+            assert.equal(refused.status, 400);
+            assert.equal((await refused.json()).error, "invalid_grant");
+            client = await connectToken(secondAccessToken);
+            assert.equal(
+              (
+                await client.callTool({
+                  name: readTool,
+                  arguments: { source: secondSource },
+                })
+              ).structuredContent.rows[0].title,
+              "Synthetic second",
+            );
+          } else {
+            await stop();
+            // Revoke and regrant A before restart. The exact old grants must
+            // remain reduced, even though the account now holds A again.
+            const changed = new DatabaseSync(file, { allowExtension: false });
+            try {
+              changed.exec("PRAGMA foreign_keys=ON; BEGIN IMMEDIATE");
+              changed
+                .prepare(
+                  "DELETE FROM arr_instance_grants WHERE user_id=? AND instance_id=?",
+                )
+                .run(seed.adminId, source);
+              changed
+                .prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')")
+                .run(seed.adminId, source);
+              changed.exec("COMMIT");
+            } finally {
+              changed.close();
+            }
+            await start({}, fixtureCatalogue);
+            assert.equal(
+              (await send(sessionPath, undefined, session)).status,
+              204,
+            );
+            assert.equal(await tokenStatus(issued.access_token), 401);
+            client = await connectToken(secondAccessToken);
+            assert.equal(
+              (await client.callTool({ name: readTool, arguments: { source } }))
+                .isError,
+              true,
+            );
+            assert.equal(
+              (
+                await client.callTool({
+                  name: readTool,
+                  arguments: { source: secondSource },
+                })
+              ).structuredContent.rows[0].title,
+              "Synthetic second",
+            );
           }
-          await start({}, fixtureCatalogue);
-          assert.equal(
-            (await send(sessionPath, undefined, session)).status,
-            204,
-          );
-          assert.equal(await tokenStatus(issued.access_token), 401);
-          client = await connectToken(secondAccessToken);
-          assert.equal(
-            (await client.callTool({ name: readTool, arguments: { source } }))
-              .isError,
-            true,
-          );
-          assert.equal(
-            (
-              await client.callTool({
-                name: readTool,
-                arguments: { source: secondSource },
-              })
-            ).structuredContent.rows[0].title,
-            "Synthetic second",
-          );
         }
         assert.equal(
           (
@@ -885,6 +1144,13 @@ for (const persistReadConsent of [false, true])
         assert.equal(denied.status, 401);
         if (secondAccessToken)
           assert.equal(await tokenStatus(secondAccessToken), 401);
+        if (exerciseRefreshRotation && secondRefreshToken) {
+          const noRenewal = await refreshCall(secondRefreshToken, {
+            client_id: secondClientId,
+          });
+          assert.equal(noRenewal.status, 400);
+          assert.equal((await noRenewal.json()).error, "invalid_grant");
+        }
         await client.close();
         client = undefined;
         await stop();
@@ -914,9 +1180,23 @@ for (const persistReadConsent of [false, true])
               0,
             );
           }
+          if (exerciseDynamicRegistration)
+            assert.ok(
+              models.some((row) => row.model === "Client" && row.n === 2),
+            );
           assert.ok(models.some((row) => row.model === "Grant"));
           assert.ok(models.some((row) => row.model === "AccessToken"));
           assert.ok(models.some((row) => row.model === "AuthorizationCode"));
+          if (exerciseRefreshRotation) {
+            assert.ok(models.some((row) => row.model === "RefreshToken"));
+            assert.ok(
+              persisted
+                .prepare(
+                  "SELECT 1 FROM oauth_provider_revocations WHERE reason='refresh-replay'",
+                )
+                .get(),
+            );
+          }
           for (const row of persisted
             .prepare("SELECT id_digest, envelope FROM oauth_provider_state")
             .all()) {
@@ -1009,3 +1289,4 @@ for (const persistReadConsent of [false, true])
       }
     },
   );
+}

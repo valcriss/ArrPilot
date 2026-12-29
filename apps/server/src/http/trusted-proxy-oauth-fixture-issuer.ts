@@ -1,3 +1,4 @@
+import { createDurableOAuthFixtureRegistrationPolicy } from "../application/durable-oauth-fixture-registration.js";
 import type { createDurableOAuthFixtureMaterial } from "../infrastructure/durable-oauth-fixture-material.js";
 import type { FastifyInstance } from "fastify";
 import { Provider, errors } from "oidc-provider";
@@ -27,6 +28,8 @@ export function registerTrustedProxyOAuthFixtureIssuer(
     proxyAddresses: readonly string[];
     clientId: string;
     redirectUri: string;
+    enableRefreshFixture?: true;
+    enableRegistrationFixture?: true;
   }>,
   syntheticConsent?: SyntheticConsent,
   material?: Awaited<ReturnType<typeof createDurableOAuthFixtureMaterial>>,
@@ -37,6 +40,21 @@ export function registerTrustedProxyOAuthFixtureIssuer(
     origin: origin.origin,
     proxyAddresses: [...config.proxyAddresses],
   });
+  if (
+    config.enableRefreshFixture &&
+    (!material || !syntheticConsent?.approvals.revokeGrant)
+  )
+    throw new Error("Refresh rotation requires durable consent");
+  const registration = config.enableRegistrationFixture
+    ? createDurableOAuthFixtureRegistrationPolicy({
+        issuer: origin.origin,
+        callback: config.redirectUri,
+      })
+    : undefined;
+  if (registration && (!config.enableRefreshFixture || !material))
+    throw new Error(
+      "Dynamic registration requires the explicit refresh fixture",
+    );
   const state = createLocalPrivateOAuthProviderConfig(
     {
       issuer: origin.origin,
@@ -52,6 +70,13 @@ export function registerTrustedProxyOAuthFixtureIssuer(
     "https:",
     "trusted-https-edge",
     material,
+    config.enableRefreshFixture && syntheticConsent?.approvals.revokeGrant
+      ? {
+          readConsent: syntheticConsent.approvals.read,
+          revokeConsent: syntheticConsent.approvals.revokeGrant,
+        }
+      : undefined,
+    registration,
   );
   try {
     const provider = new Provider(origin.origin, state.configuration);
@@ -66,6 +91,7 @@ export function registerTrustedProxyOAuthFixtureIssuer(
         ...syntheticConsent,
         provider,
         clientId: config.clientId,
+        ...(registration ? { admitsClient: state.admitsClient } : {}),
         redirectUri: config.redirectUri,
         resource,
       });
@@ -74,6 +100,7 @@ export function registerTrustedProxyOAuthFixtureIssuer(
       createLocalPrivateOAuthTokenReader({
         resource,
         clientId: config.clientId,
+        ...(registration ? { admitsClient: state.admitsClient } : {}),
         findToken: (token) => provider.AccessToken.find(token),
         readConsent: syntheticConsent.approvals.read,
       });
@@ -92,6 +119,7 @@ export function registerTrustedProxyOAuthFixtureIssuer(
       ["GET", localPrivateAuthorizationPath + "/:uid"],
       ["GET", localPrivateInteractionPath + ":uid"],
       ["POST", "/token"],
+      ["POST", "/reg"],
     ] as const) {
       app.route({
         method,
@@ -115,10 +143,11 @@ export function registerTrustedProxyOAuthFixtureIssuer(
                 target.startsWith(localPrivateAuthorizationPath + "?") ||
                 (target.startsWith(resume) &&
                   handle.test(target.slice(resume.length))))) ||
-            (method === "POST" && target === "/token");
+            (method === "POST" &&
+              (target === "/token" || (registration && target === "/reg")));
           if (!allowed) {
             // No interaction finishing without the explicit synthetic consent
-            // harness, no password, MFA, DCR or other provider routes.
+            // harness, no password, MFA, registration management or other provider routes.
             return reply
               .code(target.startsWith(localPrivateInteractionPath) ? 403 : 404)
               .header("cache-control", "no-store")
@@ -135,6 +164,21 @@ export function registerTrustedProxyOAuthFixtureIssuer(
             (origins.length === 1 && origins[0] !== origin.origin)
           )
             return reply.code(403).header("cache-control", "no-store").send();
+          if (target === "/reg") {
+            if (!registration || !registration.reserveAttempt())
+              return reply.code(429).header("cache-control", "no-store").send();
+            const length = request.raw.headers["content-length"];
+            const type = request.raw.headers["content-type"];
+            if (
+              request.raw.headers["transfer-encoding"] !== undefined ||
+              typeof length !== "string" ||
+              !/^[1-9][0-9]{0,3}$/u.test(length) ||
+              Number(length) > 4096 ||
+              typeof type !== "string" ||
+              !/^application\/json(?:;\s*charset=utf-8)?$/iu.test(type)
+            )
+              return reply.code(400).header("cache-control", "no-store").send();
+          }
           reply.hijack();
           reply.raw.setHeader("Cache-Control", "no-store");
           reply.raw.setHeader("Referrer-Policy", "no-referrer");
