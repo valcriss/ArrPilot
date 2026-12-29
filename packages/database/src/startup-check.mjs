@@ -258,6 +258,18 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      readInstallationAdmission: () =>
+        scope
+          .run(async () => {
+            const { readInstallationAdmissionUnderLease } =
+              await import("./installation-inspection.mjs");
+            return readInstallationAdmissionUnderLease(lease.database);
+          })
+          .catch(() => ({
+            database: "unavailable",
+            administrator: "unchecked",
+            secondFactor: "unchecked",
+          })),
       readAdministratorInstallation: (actorId) => {
         if (typeof actorId !== "string" || !actorId || actorId.length > 128)
           return Promise.resolve({ state: "forbidden" });
@@ -2513,6 +2525,29 @@ export async function acquireStartupDatabase(databasePath) {
             return readWebSessionUnderStartupLease(lease.database, key);
           })
           .catch(() => null)
+          .finally(() => key.fill(0));
+      },
+      revokeOwnWebSession: (userId, digest) => {
+        if (
+          typeof userId !== "string" ||
+          !userId ||
+          userId.length > 128 ||
+          !(digest instanceof Uint8Array) ||
+          digest.byteLength !== 32
+        )
+          return Promise.resolve(false);
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { revokeOwnWebSessionUnderStartupLease } =
+              await import("./web-session-reader.js");
+            return revokeOwnWebSessionUnderStartupLease(
+              lease.database,
+              userId,
+              key,
+            );
+          })
+          .catch(() => false)
           .finally(() => key.fill(0));
       },
       checkWebPasswordFactor: async (email, password) => {

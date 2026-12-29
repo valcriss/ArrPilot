@@ -65,6 +65,21 @@ function readInstallationFlags(db) {
   };
 }
 
+/** Startup admission only, redacted flags under the verified lease. No
+ * unauthenticated HTTP or account data surface. */
+export function readInstallationAdmissionUnderLease(canonical) {
+  const db = new DatabaseSync(canonical, {
+    readOnly: true,
+    allowExtension: false,
+  });
+  try {
+    db.exec("PRAGMA query_only = ON; BEGIN");
+    return readInstallationFlags(db);
+  } finally {
+    db.close();
+  }
+}
+
 /** Only for the already-held, schema-verified startup lease. Authorization
  * and redacted flags are read in the very same SQLite snapshot. */
 export function readAdministratorInstallationUnderLease(canonical, actorId) {

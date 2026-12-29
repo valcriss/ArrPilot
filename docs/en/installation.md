@@ -43,4 +43,12 @@ The local rehearsal uses a real TLS edge with certificate verification and inter
 
 The OAuth/MCP rehearsal uses a fictional HTTPS DNS name, a static client registration and exact callback, a real OIDC provider with PKCE and separate synthetic approval. The SDK reads the synthetic catalogue with the issued token only; revoking one source preserves the other, and ending the approving session invalidates the token. These rehearsal routes are **not mounted on default startup**. OAuth keys and state are ephemeral, there is no production or dynamic registration, real client or personal data. Persistent storage, Web authentication and consent must still be integrated, and actual proxies and installation qualified before exposing the service.
 
+### Persistent Web session rehearsal
+
+`startPersistentWebRehearsal` now owns a real verified SQLite database under an exclusive lease. It refuses to listen if installation is incomplete, an administrator with confirmed MFA is absent, configuration is unexpected or the hostname is not fictional. It is not mounted by default startup or by a public production configuration.
+
+The admitted encryption material is not re-read; an independent key derived from the session secret binds Secure cookies to this installation. A separately derived HMAC domain protects consent against forged requests. A test account completes password and real TOTP, retains its session after restart, and loses access on session-key rotation or logout. Logout revokes only the authenticated session in the database.
+
+The optional fixture connects this real Web session, explicit CSRF-protected consent and persisted SQLite grants on synthetic sources to the rehearsal OIDC provider. The SDK reads only the selected source, not every source granted to the account. Logout invalidates the token and remains effective after restart. The issuer and catalogue remain local fixtures: no personal Arr source, dynamic registration or production OAuth-state persistence. Native image qualification and actual proxy startup remain necessary.
+
 Next: [administrator setup](/administration).

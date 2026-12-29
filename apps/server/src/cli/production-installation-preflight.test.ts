@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer";
+import { createSecretEnvelope } from "@arrpilot/security";
 import {
   chmod,
   link,
@@ -12,7 +14,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { afterEach, describe, expect, test } from "vitest";
-import { productionInstallationPreflight } from "./production-installation-preflight.js";
+import {
+  admitProductionInstallation,
+  productionInstallationPreflight,
+} from "./production-installation-preflight.js";
 
 const supported =
   process.platform === "linux" && (process.geteuid?.() ?? 0) > 0;
@@ -113,6 +118,37 @@ describe.skipIf(!supported)(
       expect(output).not.toContain("cd".repeat(32));
       expect(await readdir(data)).toEqual([]);
       expect(await readdir(backup)).toEqual([]);
+    });
+
+    test("runtime receives retained admitted material without reopening a changed secret source", async () => {
+      const { env, key, session, data } = await fixture();
+      const admission = await admitProductionInstallation(env);
+      expect(admission?.databaseFile).toBe(join(data, "arrpilot.sqlite"));
+      if (!admission) throw new Error("Missing fixture admission");
+      const first = admission.browserCookieKey();
+      await chmod(session, 0o600);
+      await writeFile(session, "ef".repeat(32));
+      await chmod(key, 0o600);
+      await writeFile(key, "12".repeat(32));
+      const second = await admitProductionInstallation(env);
+      expect(second).not.toBeNull();
+      expect(first.equals(second!.browserCookieKey())).toBe(false);
+      const context = {
+        purpose: "totp",
+        recordId: "synthetic",
+        ownerId: "synthetic",
+      } as const;
+      const envelope = admission
+        .createVault()
+        .seal(Buffer.from("fixture"), context);
+      const original = createSecretEnvelope(
+        "installation-v1",
+        new Map([["installation-v1", Buffer.from("ab".repeat(32), "hex")]]),
+      );
+      expect(original.open(envelope, context)).toEqual(Buffer.from("fixture"));
+      expect(second!.createVault().open(envelope, context)).toBeNull();
+      expect(JSON.stringify(admission)).not.toContain("ab".repeat(32));
+      expect(JSON.stringify(admission)).not.toContain("cd".repeat(32));
     });
 
     test("compares actual material across environment and file sources", async () => {

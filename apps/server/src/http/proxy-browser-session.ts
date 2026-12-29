@@ -1,3 +1,8 @@
+import {
+  registerProxyReadConsent,
+  type ProxyReadConsent,
+} from "./proxy-read-consent.js";
+import type { KeyObject } from "node:crypto";
 import { demoLibraryPath, type DemoLibraryResult } from "@arrpilot/core";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -9,11 +14,15 @@ import { createWebBrowserAdmission } from "./web-browser-admission.js";
 import { createTrustedProxyWebAuthOriginPolicy } from "./web-auth-origin.js";
 
 export type ProxyBrowserSession = Readonly<{
+  /** For the admitted persistent service. Rehearsals omit the binding key. */
+  cookieBindingKey?: KeyObject;
+  readConsent?: ProxyReadConsent;
   login: Pick<
     ReturnType<typeof createPrivateWebLogin>,
     "beginBrowser" | "completeBrowser" | "cancelBrowser"
   >;
   resolveSession: (token: string) => Promise<{ userId: string } | null>;
+  revokeSession?: (token: string, userId: string) => Promise<boolean>;
   /** Private rehearsal only; the reader determines fresh scope for the verified actor. */
   readLibrary?: (actor: string) => Promise<DemoLibraryResult | null>;
   page?: Awaited<ReturnType<typeof loadLocalWebPreviewBundle>>;
@@ -39,7 +48,15 @@ const bundleMarker = "data-packaged-preview";
 export function registerProxyBrowserSession(
   app: FastifyInstance,
   options: Parameters<typeof createTrustedProxyWebAuthOriginPolicy>[0],
-  { login, resolveSession, readLibrary, page }: ProxyBrowserSession,
+  {
+    login,
+    resolveSession,
+    readLibrary,
+    page,
+    cookieBindingKey,
+    readConsent,
+    revokeSession,
+  }: ProxyBrowserSession,
 ) {
   const markers = page?.html.split(bundleMarker).length;
   if (page && (!readLibrary || markers !== 2))
@@ -49,8 +66,15 @@ export function registerProxyBrowserSession(
   const transport = createWebBrowserAdmission({
     kind: "trusted-https-edge",
     ...options,
+    ...(cookieBindingKey === undefined ? {} : { cookieBindingKey }),
   });
   const { cookies } = transport;
+  if (readConsent) {
+    if (!cookieBindingKey)
+      throw new Error("Read consent requires bound browser cookies");
+    registerProxyReadConsent(app, transport, resolveSession, readConsent);
+  }
+
   const read = {
     onRequest(request: FastifyRequest, reply: FastifyReply, done: () => void) {
       if (!transport.admitsRequest(request.raw)) {
@@ -119,6 +143,33 @@ export function registerProxyBrowserSession(
       .code(204)
       .send();
   });
+  if (revokeSession) {
+    if (!cookieBindingKey)
+      throw new Error("Persistent logout requires bound browser cookies");
+    app.post("/api/v1/session/logout", mutation, async (request, reply) => {
+      privateReply(reply);
+      if (
+        request.body !== undefined &&
+        !z.strictObject({}).safeParse(request.body).success
+      )
+        return reply.code(400).send();
+      const token = cookies.read("session", request.raw.rawHeaders);
+      const session = token === null ? null : await resolveSession(token);
+      if (
+        session &&
+        token !== null &&
+        !(await revokeSession(token, session.userId))
+      )
+        return reply.code(503).send();
+      return reply
+        .header("Set-Cookie", [
+          cookies.expire("session"),
+          cookies.expire("challenge"),
+        ])
+        .code(204)
+        .send();
+    });
+  }
   const authenticate = (request: FastifyRequest) => {
     const token = cookies.read("session", request.raw.rawHeaders);
     return token === null ? null : resolveSession(token);

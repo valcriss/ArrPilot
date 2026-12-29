@@ -43,4 +43,12 @@ Le banc de recette local combine un vrai proxy TLS à certificat vérifié et de
 
 Le banc OAuth/MCP utilise un nom DNS HTTPS fictif, une inscription statique de client et un callback exact, un véritable fournisseur OIDC avec PKCE et une approbation synthétique séparée. Le SDK lit le catalogue synthétique uniquement avec le jeton émis ; le retrait d'une source préserve l'autre, et la fin de la session d'approbation invalide le jeton. Les routes de recette ne sont **pas montées au démarrage normal**. Les clés et l'état OAuth sont temporaires, aucune inscription dynamique/production, aucun vrai client, ni données personnelles. Il reste à raccorder le stockage, l'authentification Web et le consentement persistants, à qualifier les proxies et l'installation réelle avant d'exposer le service.
 
+### Recette de la session Web persistée
+
+La composition de répétition `startPersistentWebRehearsal` utilise désormais une vraie base SQLite vérifiée sous bail exclusif. Elle refuse d'écouter si l'installation n'est pas initialisée, si l'administrateur n'est pas configuré avec MFA confirmé, si les paramètres sont inattendus ou si le nom d'hôte n'est pas fictif. Elle n'est montée ni par le serveur normal ni par une configuration de production publique.
+
+La clé de chiffrement contrôlée n'est pas relue après admission ; une clé distincte issue du secret de session lie les cookies Secure à cette installation. Un second domaine HMAC protège le consentement contre les requêtes forgées. L'utilisateur de test passe le mot de passe et le vrai TOTP, peut retrouver sa session après redémarrage, et perd l'accès si la clé de session change ou s'il se déconnecte. La déconnexion révoque uniquement la session authentifiée dans la base.
+
+Le banc optionnel relie cette vraie session Web, le consentement explicite protégé par CSRF et les droits SQLite de sources synthétiques au fournisseur OIDC de recette. Le SDK lit uniquement la source consentie, pas toutes les sources attribuées au compte. La déconnexion révoque le jeton et reste effective après redémarrage. Le fournisseur et les données de catalogue restent des fixtures locales : aucune source Arr personnelle, inscription dynamique ou persistance de l'état OAuth en production. La qualification native des images et le véritable démarrage derrière un proxy restent nécessaires.
+
 Suite : [administration](/fr/administration).

@@ -46,6 +46,7 @@ function readCanonicalHex(bytes: Buffer): Buffer {
 async function readKeyFile(
   path: string,
   privateFile: boolean,
+  requireServiceOwner = false,
 ): Promise<Buffer> {
   const badPath =
     !isAbsolute(path) ||
@@ -72,6 +73,10 @@ async function readKeyFile(
         if (
           !info.isFile() ||
           (privateFile && (info.nlink !== 1 || (info.mode & 0o077) !== 0)) ||
+          (requireServiceOwner &&
+            (process.platform !== "linux" ||
+              info.uid !== process.geteuid?.() ||
+              info.uid === 0)) ||
           info.size < encodedSize ||
           info.size > maxFileSize
         ) {
@@ -125,6 +130,57 @@ export async function loadPrivateRecoveryKeyFile(
   }
 }
 
+/** Production preparation reads from the opened descriptor, including the
+ * service identity check. A path precheck alone is not authoritative. */
+export async function loadPrivateInstallationKeyFile(
+  path: string,
+): Promise<KeyObject> {
+  const key = await readKeyFile(path, true, true);
+  try {
+    return createSecretKey(key);
+  } finally {
+    key.fill(0);
+  }
+}
+
+function envelopeForKey(activeKeyId: string, key: Buffer) {
+  const vault = {
+    ...createSecretEnvelope(activeKeyId, new Map([[activeKeyId, key]])),
+  };
+  Object.defineProperty(vault, "releaseEvidenceFingerprints", {
+    value: createReleaseEvidenceFingerprints(key),
+    enumerable: false,
+    writable: false,
+    configurable: false,
+  });
+  Object.defineProperty(vault, "transferIncidentFingerprints", {
+    value: createTransferIncidentFingerprints(key),
+    enumerable: false,
+    writable: false,
+    configurable: false,
+  });
+  return Object.freeze(vault) as ReturnType<typeof createSecretEnvelope> & {
+    releaseEvidenceFingerprints: ReleaseEvidenceFingerprints;
+    transferIncidentFingerprints: TransferIncidentFingerprints;
+  };
+}
+
+/** Use the already-admitted secret, never reopen/re-read its source. */
+export function externalSecretEnvelopeFromKey(
+  activeKeyId: string,
+  material: KeyObject,
+) {
+  if (material.type !== "secret" || material.symmetricKeySize !== 32)
+    throw new Error("Invalid installation key");
+  const key = material.export();
+  if (!Buffer.isBuffer(key)) throw new Error("Invalid installation key");
+  try {
+    return envelopeForKey(activeKeyId, key);
+  } finally {
+    key.fill(0);
+  }
+}
+
 /** Internal startup building block. Takes only the explicit configuration
  * supplied by its caller and does not add raw key material to server config. */
 export async function loadExternalSecretEnvelope(
@@ -167,25 +223,7 @@ export async function loadExternalSecretEnvelope(
   }
 
   try {
-    const vault = {
-      ...createSecretEnvelope(activeKeyId, new Map([[activeKeyId, key]])),
-    };
-    Object.defineProperty(vault, "releaseEvidenceFingerprints", {
-      value: createReleaseEvidenceFingerprints(key),
-      enumerable: false,
-      writable: false,
-      configurable: false,
-    });
-    Object.defineProperty(vault, "transferIncidentFingerprints", {
-      value: createTransferIncidentFingerprints(key),
-      enumerable: false,
-      writable: false,
-      configurable: false,
-    });
-    return Object.freeze(vault) as ReturnType<typeof createSecretEnvelope> & {
-      releaseEvidenceFingerprints: ReleaseEvidenceFingerprints;
-      transferIncidentFingerprints: TransferIncidentFingerprints;
-    };
+    return envelopeForKey(activeKeyId, key);
   } finally {
     key.fill(0);
   }

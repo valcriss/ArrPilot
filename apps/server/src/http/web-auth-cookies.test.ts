@@ -1,3 +1,4 @@
+import { createSecretKey } from "node:crypto";
 import { expect, test } from "vitest";
 import { createWebAuthCookies } from "./web-auth-cookies.js";
 
@@ -99,4 +100,40 @@ test("promotion clears the challenge and emits only the fresh session", () => {
   expect(() => prod.promote(challenge, 310)).toThrow(
     /^Invalid web authentication cookie$/,
   );
+});
+
+test("admitted service binds challenge and session cookies to a dedicated key", () => {
+  const key = createSecretKey(Buffer.alloc(32, 42));
+  const bound = createWebAuthCookies("production", key);
+  const same = createWebAuthCookies(
+    "production",
+    createSecretKey(Buffer.alloc(32, 42)),
+  );
+  const different = createWebAuthCookies(
+    "production",
+    createSecretKey(Buffer.alloc(32, 43)),
+  );
+  for (const kind of ["session", "challenge"] as const) {
+    const cookie = bound.set(kind, cases[kind], 30).split(";")[0]!;
+    expect(cookie).toMatch(/\.[A-Za-z0-9_-]{43}$/u);
+    expect(bound.read(kind, ["Cookie", cookie])).toBe(cases[kind]);
+    expect(same.read(kind, ["Cookie", cookie])).toBe(cases[kind]);
+    expect(different.read(kind, ["Cookie", cookie])).toBeNull();
+    expect(prod.read(kind, ["Cookie", cookie])).toBeNull();
+    expect(
+      bound.read(kind, ["Cookie", cookie.slice(0, cookie.lastIndexOf("."))]),
+    ).toBeNull();
+    expect(
+      bound.read(kind, [
+        "Cookie",
+        cookie.slice(0, -1) + (cookie.endsWith("A") ? "E" : "A"),
+      ]),
+    ).toBeNull();
+  }
+  expect(() => createWebAuthCookies("loopback-development", key)).toThrow(
+    "Invalid web authentication cookie binding",
+  );
+  expect(() =>
+    createWebAuthCookies("production", createSecretKey(Buffer.alloc(16, 42))),
+  ).toThrow("Invalid web authentication cookie binding");
 });
