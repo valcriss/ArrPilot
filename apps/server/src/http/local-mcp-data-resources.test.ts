@@ -1,3 +1,7 @@
+import {
+  libraryAppUri,
+  loadLibraryOverviewApp,
+} from "./local-mcp-library-app.js";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
 import { expect, test, vi } from "vitest";
 import { createLocalMcpPrivateCatalogueEndpoint } from "./local-mcp-private-catalogue-endpoint.js";
@@ -239,9 +243,14 @@ test("dynamic MCP resources only read exact authorized resource URIs through the
     expect(JSON.stringify(answer)).not.toContain("internal secret never shown");
   }
   try {
-    expect(await result("resources/list")).toMatchObject({
-      result: { resources: [{ uri: "arrpilot://help" }] },
-    });
+    const staticResources = (await result("resources/list")).result.resources
+      .map((e: { uri: string }) => e.uri)
+      .sort();
+    expect(staticResources).toEqual(
+      loadLibraryOverviewApp()
+        ? ["arrpilot://help", libraryAppUri].sort()
+        : ["arrpilot://help"],
+    );
     const templates = await result("resources/templates/list");
     expect(
       templates.result.resourceTemplates

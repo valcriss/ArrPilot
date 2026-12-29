@@ -23,6 +23,7 @@ RUN test "$(node --version)" = "v$(cat .node-version)" \
 # Keep all importers so the exact shared lockfile can be checked.
 COPY apps/server/package.json apps/server/package.json
 COPY apps/web/package.json apps/web/package.json
+COPY apps/mcp-apps/package.json apps/mcp-apps/package.json
 COPY packages/core/package.json packages/core/package.json
 COPY packages/database/package.json packages/database/package.json
 COPY packages/maintenance/package.json packages/maintenance/package.json
@@ -54,11 +55,13 @@ RUN pnpm install --frozen-lockfile --prod=false \
 FROM toolchain AS web-build
 COPY tsconfig.base.json ./
 COPY apps/web/ apps/web/
+COPY apps/mcp-apps/ apps/mcp-apps/
 COPY packages/core/ packages/core/
 COPY packages/ui/ packages/ui/
-RUN pnpm --filter @arrpilot/web... install --frozen-lockfile --prod=false \
+RUN pnpm --filter @arrpilot/web... --filter @arrpilot/mcp-apps... install --frozen-lockfile --prod=false \
     && pnpm --filter @arrpilot/core build \
-    && NODE_ENV=production pnpm --filter @arrpilot/web build
+    && NODE_ENV=production pnpm --filter @arrpilot/web build \
+    && NODE_ENV=production pnpm --filter @arrpilot/mcp-apps build
 
 # Neither final image installs packages. Remove the globally bundled package
 # managers entirely; do not strip package inventories or suppress scan findings.
@@ -103,6 +106,7 @@ COPY --from=dependencies /workspace/packages/database/node_modules ./packages/da
 COPY --from=build /workspace/apps/server/package.json ./apps/server/package.json
 COPY --from=build /workspace/apps/server/dist ./apps/server/dist
 COPY --from=web-build /workspace/apps/web/dist ./apps/web/dist
+COPY --from=web-build /workspace/apps/mcp-apps/dist ./apps/mcp-apps/dist
 COPY --from=build /workspace/packages/core/package.json ./packages/core/package.json
 COPY --from=build /workspace/packages/core/dist ./packages/core/dist
 COPY --from=build /workspace/packages/database/package.json ./packages/database/package.json
