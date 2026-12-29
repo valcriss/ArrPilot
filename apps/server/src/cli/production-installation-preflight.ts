@@ -1,0 +1,203 @@
+import { Buffer } from "node:buffer";
+import { createSecretKey, type KeyObject } from "node:crypto";
+import { constants } from "node:fs";
+import { access, lstat, realpath } from "node:fs/promises";
+import { readProductionOrigin } from "../network/production-origin.js";
+import { posix } from "node:path";
+import process from "node:process";
+import { reviewDeploymentConfiguration } from "../application/deployment-configuration-review.js";
+import { createTrustedProxyTransportPolicy } from "../http/web-auth-origin.js";
+import { loadPrivateRecoveryKeyFile } from "../infrastructure/external-encryption-key.js";
+
+type Env = Readonly<Record<string, string | undefined>>;
+type DirectoryCheck = "private-readable-writable" | "invalid-or-inaccessible";
+type SecretCheck =
+  | "value-validated"
+  | "file-validated"
+  | "missing"
+  | "conflict"
+  | "invalid-or-inaccessible";
+
+function canonicalPath(path: string | undefined): path is string {
+  return (
+    typeof path === "string" &&
+    path.length <= 4096 &&
+    path !== "/" &&
+    path.startsWith("/") &&
+    !path.startsWith("//") &&
+    !path.endsWith("/") &&
+    path === path.trim() &&
+    Array.from(path).every((character) => {
+      const code = character.charCodeAt(0);
+      return code >= 32 && code !== 127;
+    }) &&
+    posix.normalize(path) === path
+  );
+}
+
+function inside(parent: string, child: string) {
+  return child === parent || child.startsWith(parent + "/");
+}
+
+async function directory(path: string | undefined): Promise<DirectoryCheck> {
+  if (!canonicalPath(path)) return "invalid-or-inaccessible";
+  try {
+    const info = await lstat(path);
+    if (
+      !info.isDirectory() ||
+      (info.mode & 0o777) !== 0o700 ||
+      info.uid !== process.geteuid?.() ||
+      (await realpath(path)) !== path
+    ) {
+      return "invalid-or-inaccessible";
+    }
+    await access(path, constants.R_OK | constants.W_OK | constants.X_OK);
+    return "private-readable-writable";
+  } catch {
+    return "invalid-or-inaccessible";
+  }
+}
+
+async function secret(
+  value: string | undefined,
+  file: string | undefined,
+  directories: readonly string[],
+): Promise<{ check: SecretCheck; key?: KeyObject }> {
+  if (value && file) return { check: "conflict" };
+  if (!value && !file) return { check: "missing" };
+  try {
+    if (file) {
+      if (
+        !canonicalPath(file) ||
+        directories.some((parent) => inside(parent, file)) ||
+        (await realpath(file)) !== file
+      )
+        return { check: "invalid-or-inaccessible" };
+      const info = await lstat(file);
+      if (!info.isFile() || info.uid !== process.geteuid?.())
+        return { check: "invalid-or-inaccessible" };
+      // Same bounded, descriptor-based reader as the existing private key path.
+      // In particular: no symlinks, special files, hard links or group/world access.
+      return {
+        check: "file-validated",
+        key: await loadPrivateRecoveryKeyFile(file),
+      };
+    }
+    if (!value || !/^[0-9a-f]{64}$/u.test(value))
+      return { check: "invalid-or-inaccessible" };
+    const bytes = Buffer.from(value, "hex");
+    try {
+      return { check: "value-validated", key: createSecretKey(bytes) };
+    } finally {
+      bytes.fill(0);
+    }
+  } catch {
+    return { check: "invalid-or-inaccessible" };
+  }
+}
+
+function edgePolicy(env: Env) {
+  const review = reviewDeploymentConfiguration(env);
+  if (
+    review.checks.publicOrigin !== "https-origin" ||
+    review.checks.trustedProxy !== "explicit-addresses"
+  )
+    return "invalid-or-missing";
+  try {
+    const origin = readProductionOrigin(env.ARRPILOT_PUBLIC_URL);
+    if (!origin) return "invalid-or-missing";
+    // The existing transport validator additionally rejects duplicate peers,
+    // misaligned CIDRs and combined ranges that admit a whole address family.
+    createTrustedProxyTransportPolicy({
+      origin: origin.origin,
+      proxyAddresses: env
+        .ARRPILOT_TRUST_PROXY!.split(",")
+        .map((entry) => entry.trim()),
+    });
+    return "validated-explicit-edge";
+  } catch {
+    return "invalid-or-missing";
+  }
+}
+
+/** Operator-side production-preparation check. No DB open, network request,
+ * mutation, listener, secret output or production-readiness assertion. The
+ * supplied paths refer to the filesystem of the effective service user. */
+export async function productionInstallationPreflight(env: Env) {
+  const review = reviewDeploymentConfiguration(env);
+  const identity =
+    process.platform === "linux" && (process.geteuid?.() ?? 0) > 0
+      ? "non-root-linux"
+      : "unsupported-or-root";
+  const data = env.ARRPILOT_DATA_PATH;
+  const backup = env.ARRPILOT_BACKUP_PATH;
+  const distinct =
+    canonicalPath(data) &&
+    canonicalPath(backup) &&
+    !inside(data, backup) &&
+    !inside(backup, data);
+  const directories = distinct ? [data, backup] : [];
+  // Invalid platform or directory declarations prevent opening any secret file.
+  const [dataDirectory, backupDirectory] =
+    identity === "non-root-linux" && distinct
+      ? await Promise.all([directory(data), directory(backup)])
+      : (["invalid-or-inaccessible", "invalid-or-inaccessible"] as const);
+  const storageOk =
+    dataDirectory === "private-readable-writable" &&
+    backupDirectory === "private-readable-writable";
+  const [encryption, session] = storageOk
+    ? await Promise.all([
+        secret(
+          env.ARRPILOT_ENCRYPTION_KEY,
+          env.ARRPILOT_ENCRYPTION_KEY_FILE,
+          directories,
+        ),
+        secret(
+          env.ARRPILOT_SESSION_SECRET,
+          env.ARRPILOT_SESSION_SECRET_FILE,
+          directories,
+        ),
+      ])
+    : ([{ check: "not-checked" }, { check: "not-checked" }] as const);
+  const separation =
+    "key" in encryption && encryption.key && "key" in session && session.key
+      ? encryption.key.equals(session.key)
+        ? "same-material"
+        : "distinct-material"
+      : "not-checked";
+  const checks = {
+    identity,
+    edge: edgePolicy(env),
+    hostBind:
+      review.checks.bindAddress === "loopback"
+        ? "loopback"
+        : "invalid-or-exposed",
+    publishedPort: review.checks.publishedPort,
+    storageSeparation: distinct ? "separate-paths" : "invalid-or-overlapping",
+    dataDirectory,
+    backupDirectory,
+    encryptionKey: encryption.check,
+    sessionSecret: session.check,
+    secretSeparation: separation,
+  };
+  const valid =
+    identity === "non-root-linux" &&
+    storageOk &&
+    checks.edge === "validated-explicit-edge" &&
+    checks.hostBind === "loopback" &&
+    checks.publishedPort === "valid" &&
+    separation === "distinct-material";
+  return {
+    status: valid ? "configuration-and-local-access-checked" : "blocked",
+    checks,
+    readiness: "not-assessed",
+    verified: {
+      filesAndValues: separation === "distinct-material",
+      directoryAccess: storageOk,
+      https: false,
+      proxyTraffic: false,
+      database: false,
+      runtime: false,
+    },
+  } as const;
+}

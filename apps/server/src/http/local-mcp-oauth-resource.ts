@@ -1,3 +1,4 @@
+import { readProductionOrigin } from "../network/production-origin.js";
 import {
   getOAuthProtectedResourceMetadataUrl,
   buildOAuthProtectedResourceMetadata,
@@ -35,6 +36,7 @@ export function createLocalMcpOAuthResource({
   issuer,
   verifier,
   resourceName = "ArrPilot local OAuth fixture",
+  originMode = "loopback-fixture",
   enablePreferences = false,
   enablePreferenceWrite = false,
   enableTargetedSearch = false,
@@ -48,6 +50,7 @@ export function createLocalMcpOAuthResource({
   issuer: string;
   verifier: OAuthTokenVerifier;
   resourceName?: string;
+  originMode?: "loopback-fixture" | "trusted-https-edge";
   enablePreferences?: boolean;
   enablePreferenceWrite?: boolean;
   enableTargetedSearch?: boolean;
@@ -57,8 +60,23 @@ export function createLocalMcpOAuthResource({
   enableReleaseGrab?: boolean;
   read: (request: Request, auth: AuthInfo) => Promise<Response>;
 }) {
-  const expectedOrigin = loopbackOrigin(resourceOrigin);
-  const authorizationOrigin = loopbackOrigin(issuer);
+  let expectedOrigin: string;
+  let authorizationOrigin: string;
+  if (originMode === "loopback-fixture") {
+    expectedOrigin = loopbackOrigin(resourceOrigin);
+    authorizationOrigin = loopbackOrigin(issuer);
+  } else {
+    const origin = readProductionOrigin(resourceOrigin);
+    // Initial production contract is one exact HTTPS authority for MCP and
+    // its OAuth issuer. Separate issuer routing is not silently permitted.
+    if (
+      originMode !== "trusted-https-edge" ||
+      !origin ||
+      issuer !== origin.origin
+    )
+      throw new Error("Expected the exact production OAuth authority");
+    expectedOrigin = authorizationOrigin = origin.origin;
+  }
   const resource = new URL("/mcp", expectedOrigin);
   const resourceMetadata = new URL(
     getOAuthProtectedResourceMetadataUrl(resource),
@@ -66,7 +84,9 @@ export function createLocalMcpOAuthResource({
   const document = buildOAuthProtectedResourceMetadata({
     oauthMetadata: {
       issuer: authorizationOrigin,
-      authorization_endpoint: authorizationOrigin + "/authorize",
+      authorization_endpoint:
+        authorizationOrigin +
+        (originMode === "trusted-https-edge" ? "/auth" : "/authorize"),
       token_endpoint: authorizationOrigin + "/token",
       response_types_supported: ["code"],
     } satisfies OAuthMetadata,

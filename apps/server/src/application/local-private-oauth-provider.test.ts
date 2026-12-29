@@ -75,6 +75,77 @@ test("the local issuer allows one exact native redirect and resource, with no de
     ).toThrow();
 });
 
+test("production-shaped issuer remains an explicit read-only HTTPS fixture with an exact external callback", async () => {
+  const externalIssuer = "https://arrpilot.example.test";
+  const externalResource = new URL(externalIssuer + "/mcp");
+  const options = {
+    issuer: externalIssuer,
+    resource: externalResource,
+    redirectUri: "https://client.example.test/callback",
+    clientId,
+    isKnownAccount: async () => false,
+    invalidResource: () => new Error("Unapproved resource"),
+  };
+  const configuration = createLocalPrivateOAuthProviderConfig(
+    options,
+    "https:",
+    "trusted-https-edge",
+  );
+  try {
+    expect(configuration.configuration.clients).toEqual([
+      expect.objectContaining({
+        application_type: "web",
+        token_endpoint_auth_method: "none",
+        redirect_uris: [options.redirectUri],
+      }),
+    ]);
+    expect(configuration.configuration.cookies).toMatchObject({
+      names: {
+        session: "arrpilot_edge_oauth_session",
+        interaction: "arrpilot_edge_oauth_interaction",
+      },
+      long: { secure: true, httpOnly: true },
+      short: { secure: true, httpOnly: true },
+    });
+    expect(configuration.configuration.pkce.required()).toBe(true);
+    expect(
+      await configuration.configuration.features.resourceIndicators.getResourceServerInfo(
+        null,
+        externalResource.href,
+      ),
+    ).toMatchObject({ audience: externalResource.href, scope: "library:read" });
+    await expect(
+      configuration.configuration.features.resourceIndicators.getResourceServerInfo(
+        null,
+        externalIssuer + "/other",
+      ),
+    ).rejects.toThrow("Unapproved resource");
+  } finally {
+    configuration.close();
+  }
+  for (const invalid of [
+    { issuer: "https://localhost" },
+    { resource: new URL("https://other.invalid/mcp") },
+    { redirectUri: externalIssuer + "/callback" },
+    { redirectUri: "http://client.example.test/callback" },
+    { redirectUri: "https://client.example.test/callback?" },
+    { redirectUri: "https://client.example.test/callback#" },
+    { redirectUri: "https://client.example.test/a/../callback" },
+    { redirectUri: "https://client.example.test//callback" },
+    { redirectUri: "https://client.example.test/callback?token=private" },
+    { redirectUri: "invalid URL" },
+    { enableMediaAdd: true },
+    { enablePreferences: true },
+  ])
+    expect(() =>
+      createLocalPrivateOAuthProviderConfig(
+        { ...options, ...invalid },
+        "https:",
+        "trusted-https-edge",
+      ),
+    ).toThrow("Invalid HTTPS OAuth fixture registration");
+});
+
 test("validation only yields identity for a live exact audience, client, scope and grant", async () => {
   const good = {
     isValid: true,

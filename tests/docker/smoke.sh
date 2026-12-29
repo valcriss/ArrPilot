@@ -96,6 +96,9 @@ doctor_status '{"status":"syntax-checked","checks":{"publicOrigin":"https-origin
     --env ARRPILOT_ENCRYPTION_KEY_FILE=/run/secrets/fixture-key \
     --env ARRPILOT_SESSION_SECRET_FILE=/run/secrets/fixture-session \
     "$empty" node "$cli" review-deployment
+# Production preparation exercises actual private files in a disposable tmpfs,
+# without opening a DB, exposing a port, applying settings or claiming readiness.
+docker exec -i "$empty" node --input-type=module - "$cli" < "$here/production-preflight.mjs"
 docker stop "$empty" >/dev/null
 test "$(docker inspect --format '{{.State.ExitCode}}:{{.State.OOMKilled}}' "$empty")" = 0:false
 

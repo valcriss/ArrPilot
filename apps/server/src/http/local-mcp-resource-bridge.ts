@@ -1,3 +1,4 @@
+import { createTrustedProxyTransportPolicy } from "./web-auth-origin.js";
 import { Buffer } from "node:buffer";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { createLocalMcpPrivateCatalogueEndpoint } from "./local-mcp-private-catalogue-endpoint.js";
@@ -9,7 +10,7 @@ type Endpoint = ReturnType<typeof createLocalMcpPrivateCatalogueEndpoint>;
 function requestHeaders(
   request: IncomingMessage,
   authority: string,
-  transport: "direct-loopback" | "admitted-proxy",
+  proxy: boolean,
 ) {
   if (request.rawHeaders.length % 2 !== 0) return null;
   const headers = new Headers();
@@ -17,7 +18,7 @@ function requestHeaders(
     const name = request.rawHeaders[i]!.toLowerCase();
     const value = request.rawHeaders[i + 1]!;
     if (
-      transport === "admitted-proxy" &&
+      proxy &&
       (name === "x-forwarded-proto" ||
         name === "x-forwarded-for" ||
         name === "cookie")
@@ -45,21 +46,40 @@ export async function serveLocalMcpResource(
   response: ServerResponse,
   origin: URL,
   endpoint: Endpoint,
-  transport: "direct-loopback" | "admitted-proxy" = "direct-loopback",
+  transport:
+    | "direct-loopback"
+    | "admitted-proxy"
+    | Readonly<{
+        kind: "trusted-https-edge";
+        proxyAddresses: readonly string[];
+      }> = "direct-loopback",
 ) {
   const reply = (status: number) => {
     response
       .writeHead(status, { "Cache-Control": "no-store", Connection: "close" })
       .end();
   };
-  if (
+  const proxy = transport !== "direct-loopback";
+  if (typeof transport === "object") {
+    // Do not rely solely on a caller's claim that a proxy hook ran. Prove
+    // the immediate peer and the exact edge envelope at this boundary too.
+    if (
+      transport.kind !== "trusted-https-edge" ||
+      !createTrustedProxyTransportPolicy({
+        origin: origin.origin,
+        proxyAddresses: transport.proxyAddresses,
+      })(request)
+    )
+      return reply(403);
+  } else if (
+    ("encrypted" in request.socket && request.socket.encrypted === true) ||
     request.socket.localAddress !== host ||
     request.socket.remoteAddress !== host ||
     (transport === "direct-loopback" &&
       request.socket.localPort !== Number(origin.port))
   )
     return reply(403);
-  const headers = requestHeaders(request, origin.host, transport);
+  const headers = requestHeaders(request, origin.host, proxy);
   if (!headers) return reply(403);
   // Only these two literal request-targets can reach the resource handler.
   // Never reinterpret an absolute target, encoded separator or forwarded URL.

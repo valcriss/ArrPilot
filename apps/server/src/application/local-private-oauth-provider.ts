@@ -1,3 +1,4 @@
+import { readProductionOrigin } from "../network/production-origin.js";
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import { interactionPolicy } from "oidc-provider";
 import {
@@ -137,28 +138,74 @@ export function createLocalPrivateOAuthProviderConfig(
     enableReleaseGrab?: boolean;
   },
   resourceProtocol: "http:" | "https:" = "http:",
+  originMode: "loopback-fixture" | "trusted-https-edge" = "loopback-fixture",
 ) {
-  const issuerUrl = loopback(issuer);
-  const target = loopback(resource.href, resourceProtocol);
-  const redirect = loopback(redirectUri);
-  if (
-    issuer !== issuerUrl.origin ||
-    target.pathname !== "/mcp" ||
-    issuerUrl.port === target.port ||
-    redirect.port === issuerUrl.port ||
-    redirect.port === target.port ||
-    redirect.href !== redirectUri ||
-    !/^\/[A-Za-z0-9_/-]+$/u.test(redirect.pathname) ||
-    [
-      localPrivateAuthorizationPath,
-      localPrivateInteractionPath.slice(0, -1),
-    ].some(
-      (path) =>
-        redirect.pathname === path || redirect.pathname.startsWith(path + "/"),
-    ) ||
-    !/^[A-Za-z0-9][A-Za-z0-9_-]{2,59}$/u.test(clientId)
-  )
-    throw new Error("Invalid local OAuth registration");
+  const external = originMode === "trusted-https-edge";
+  let target: URL;
+  if (external) {
+    const origin = readProductionOrigin(issuer);
+    let redirect: URL;
+    try {
+      redirect = new URL(redirectUri);
+    } catch {
+      throw new Error("Invalid HTTPS OAuth fixture registration");
+    }
+    const callbackOrigin = readProductionOrigin(redirect.origin);
+    if (
+      !origin ||
+      resource.href !== new URL("/mcp", origin).href ||
+      !callbackOrigin ||
+      callbackOrigin.origin === origin.origin ||
+      redirect.href !== redirectUri ||
+      redirectUri !== redirect.origin + redirect.pathname ||
+      redirect.username ||
+      redirect.password ||
+      redirect.search ||
+      redirect.hash ||
+      !/^\/[A-Za-z0-9._~/-]+$/u.test(redirect.pathname) ||
+      redirect.pathname.includes("//") ||
+      !/^[A-Za-z0-9][A-Za-z0-9_-]{2,59}$/u.test(clientId) ||
+      enablePreferences ||
+      enablePreferenceWrite ||
+      enableTargetedSearch ||
+      enableSupervision ||
+      enableMediaSearch ||
+      enableMediaAdd ||
+      enableSeriesAdd ||
+      enableSeriesMonitor ||
+      enableMovieMonitor ||
+      enableSeriesPolicy ||
+      enableSeasonPolicy ||
+      enableReleaseGrab
+    )
+      throw new Error("Invalid HTTPS OAuth fixture registration");
+    target = new URL(resource.href);
+  } else {
+    if (originMode !== "loopback-fixture")
+      throw new Error("Invalid OAuth origin mode");
+    const issuerUrl = loopback(issuer);
+    target = loopback(resource.href, resourceProtocol);
+    const redirect = loopback(redirectUri);
+    if (
+      issuer !== issuerUrl.origin ||
+      target.pathname !== "/mcp" ||
+      issuerUrl.port === target.port ||
+      redirect.port === issuerUrl.port ||
+      redirect.port === target.port ||
+      redirect.href !== redirectUri ||
+      !/^\/[A-Za-z0-9_/-]+$/u.test(redirect.pathname) ||
+      [
+        localPrivateAuthorizationPath,
+        localPrivateInteractionPath.slice(0, -1),
+      ].some(
+        (path) =>
+          redirect.pathname === path ||
+          redirect.pathname.startsWith(path + "/"),
+      ) ||
+      !/^[A-Za-z0-9][A-Za-z0-9_-]{2,59}$/u.test(clientId)
+    )
+      throw new Error("Invalid local OAuth registration");
+  }
   const state = createLocalPrivateOAuthState();
   const keys = generateLocalPrivateOAuthKeys();
   const policy = interactionPolicy.base();
@@ -177,7 +224,7 @@ export function createLocalPrivateOAuthProviderConfig(
     clients: [
       {
         client_id: clientId,
-        application_type: "native",
+        application_type: external ? "web" : "native",
         grant_types: ["authorization_code"],
         response_types: ["code"],
         token_endpoint_auth_method: "none",
@@ -201,15 +248,25 @@ export function createLocalPrivateOAuthProviderConfig(
     cookies: {
       ...keys.cookies,
       names: {
-        session: "arrpilot_local_oauth_session",
-        interaction: "arrpilot_local_oauth_interaction",
-        resume: "arrpilot_local_oauth_resume",
+        session: external
+          ? "arrpilot_edge_oauth_session"
+          : "arrpilot_local_oauth_session",
+        interaction: external
+          ? "arrpilot_edge_oauth_interaction"
+          : "arrpilot_local_oauth_interaction",
+        resume: external
+          ? "arrpilot_edge_oauth_resume"
+          : "arrpilot_local_oauth_resume",
       },
       long: {
         path: localPrivateAuthorizationPath,
         httpOnly: true,
         sameSite: "lax",
+        ...(external ? { secure: true } : {}),
       },
+      ...(external
+        ? { short: { secure: true, httpOnly: true, sameSite: "lax" } }
+        : {}),
     },
     adapter: state.adapter,
     features: {

@@ -374,8 +374,7 @@ import {
   privateArrDraftExportCheckPath,
   privateArrDraftAdditionPath,
 } from "./local-arr-draft-page.js";
-import { createWebAuthCookies } from "./web-auth-cookies.js";
-import { createWebAuthOriginPolicy } from "./web-auth-origin.js";
+import { createWebBrowserAdmission } from "./web-browser-admission.js";
 
 type Login = Pick<
   ReturnType<typeof createPrivateWebLogin>,
@@ -616,7 +615,6 @@ const probeInput = z.union([
     folderId: demoReference,
   }),
 ]);
-const cookies = createWebAuthCookies("loopback-development");
 const maxBody = 4096;
 const security = {
   "Cache-Control": "no-store",
@@ -685,34 +683,6 @@ function publicDemoDefaults(value: ArrDemoDefaults): ArrDemoDefaults {
     profile: { id: value.profile.id, name: value.profile.name },
     folder: { id: value.folder.id, path: value.folder.path },
   };
-}
-
-function originForRead(
-  request: IncomingMessage,
-  authority: string,
-  privateLoginNavigation = false,
-): boolean {
-  if (request.rawHeaders.length % 2 !== 0) return false;
-  let found = false;
-  for (let i = 0; i < request.rawHeaders.length; i += 2) {
-    const name = request.rawHeaders[i]!.toLowerCase();
-    const value = request.rawHeaders[i + 1]!;
-    if (name === "host") {
-      if (found || value !== authority) return false;
-      found = true;
-    } else if (
-      name === "forwarded" ||
-      name === "via" ||
-      name === "x-real-ip" ||
-      name.startsWith("x-forwarded-") ||
-      (name === "sec-fetch-site" &&
-        value !== "same-origin" &&
-        value !== "none" &&
-        !(privateLoginNavigation && value === "cross-site"))
-    )
-      return false;
-  }
-  return found;
 }
 
 function demoLibrarySearch(rawQuery: string, snapshot: DemoLibraryResult) {
@@ -1170,11 +1140,14 @@ export function createLocalWebLoginRoutes(
     readFixtureMovieTags,
     page,
   } = options;
-  if (!Number.isInteger(port) || port < 1 || port > 65535)
-    throw new Error("Invalid demo port");
-  // Cookies are scoped by hostname, not port. The Web session must not
-  // follow the browser to the OAuth authority or native client's callback.
-  const authority = (privateMcpConsent ? "localhost:" : "127.0.0.1:") + port;
+  // Cookie host scope separates the loopback Web login from the local OAuth
+  // authority and callback. No trusted-edge mode is offered by this router.
+  const transport = createWebBrowserAdmission({
+    kind: "loopback",
+    port,
+    privateLoginNavigation: !!privateMcpConsent,
+  });
+  const { origin: webOrigin, cookies } = transport;
   const memberPreviews = new Map<string, FixtureDraftPreview>();
   const memberPublications = new Map<string, FixtureDraftPublication>();
   const memberIds = new Set<string>();
@@ -1230,12 +1203,8 @@ export function createLocalWebLoginRoutes(
       );
     }
   }
-  const allowsMutation = createWebAuthOriginPolicy({
-    origin: "http://" + authority,
-    transport: privateMcpConsent
-      ? "loopback-private-web"
-      : "loopback-development",
-  });
+  const allowsMutation = (request: IncomingMessage) =>
+    transport.mutationClient(request) !== null;
 
   const oauthConsentCsrfKey =
     oauthConsent || privateMcpConsent ? randomBytes(32) : null;
@@ -1265,23 +1234,7 @@ export function createLocalWebLoginRoutes(
       : createHmac("sha256", csrfKey).update(token, "utf8").digest("base64url");
 
   return async (request: IncomingMessage, response: ServerResponse) => {
-    const socket = request.socket;
-    if (
-      socket.localAddress !== "127.0.0.1" ||
-      socket.remoteAddress !== "127.0.0.1" ||
-      socket.localPort !== port ||
-      !originForRead(
-        request,
-        authority,
-        !!privateMcpConsent &&
-          request.method === "GET" &&
-          request.url === "/login" &&
-          request.headers["sec-fetch-mode"] === "navigate" &&
-          request.headers["sec-fetch-dest"] === "document" &&
-          request.headers["sec-fetch-user"] === "?1",
-      )
-    )
-      return reply(response, 403);
+    if (!transport.admitsRequest(request)) return reply(response, 403);
 
     if (request.url === "/health/live" || request.url === "/health/ready") {
       if (request.method !== "GET") return reply(response, 405);
@@ -1662,7 +1615,7 @@ export function createLocalWebLoginRoutes(
         )
           return reply(response, 404);
         const origin = request.headers.origin;
-        if (origin !== undefined && origin !== "http://" + authority)
+        if (origin !== undefined && origin !== webOrigin)
           return reply(response, 403);
         if (privateCalendarReads >= 4) return reply(response, 503);
         privateCalendarReads++;
@@ -1693,7 +1646,7 @@ export function createLocalWebLoginRoutes(
         if (!privateCalendarRehearsal || request.method !== "GET")
           return reply(response, 404);
         const origin = request.headers.origin;
-        if (origin !== undefined && origin !== "http://" + authority)
+        if (origin !== undefined && origin !== webOrigin)
           return reply(response, 403);
         const secret = readCalendarBearer(request.rawHeaders);
         if (secret === null) return reply(response, 404);
@@ -4411,7 +4364,8 @@ export function createLocalWebLoginRoutes(
         (request.url !== start && request.url !== confirm)
       )
         return reply(response, 404);
-      if (!allowsMutation(request)) return reply(response, 403);
+      const admittedClient = transport.mutationClient(request);
+      if (admittedClient === null) return reply(response, 403);
 
       if (request.url === start) {
         const body = await readBoundedLocalJson(
@@ -4425,7 +4379,7 @@ export function createLocalWebLoginRoutes(
         const old = cookies.read("challenge", request.rawHeaders);
         if (old !== null) await login.cancelBrowser(old);
         const challenge = await login.beginBrowser({
-          peerIp: "127.0.0.1",
+          peerIp: admittedClient,
           ...body.value,
         });
         if (challenge === null)
@@ -4450,7 +4404,7 @@ export function createLocalWebLoginRoutes(
       if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
       if (response.destroyed) return;
       const session = await login.completeBrowser(
-        "127.0.0.1",
+        admittedClient,
         token,
         body.value.code,
       );
