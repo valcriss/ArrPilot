@@ -1448,6 +1448,9 @@ async function privateDockerMcp() {
           episodeTool,
           "read_local_sonarr_calendar",
           "read_local_arr_agenda",
+          "get_calendar",
+          "get_calendar_statistics",
+          "get_unmonitored_upcoming_media",
           "read_local_arr_mixed_catalogue",
           "read_local_arr_work_catalogue",
           destinationTool,
@@ -1485,6 +1488,35 @@ async function privateDockerMcp() {
       process.stderr.write(
         "The packaged mixed agenda returned only the OAuth-consented native source and marked the other unavailable.\n",
       );
+      const canonical = await rpc(token, "tools/call", {
+        name: "get_calendar",
+        arguments: {
+          sonarrSource: sonarr,
+          radarrSource: radarr,
+          window: { from: "2024-01-02", to: "2024-01-09" },
+        },
+      });
+      assert.deepEqual(canonical.structuredContent, mixed.structuredContent);
+      const stats = await rpc(token, "tools/call", {
+        name: "get_calendar_statistics",
+        arguments: {
+          sonarrSource: sonarr,
+          radarrSource: radarr,
+          window: { from: "2024-01-02", to: "2024-01-09" },
+        },
+      });
+      assert.equal(stats.structuredContent?.state, "partial");
+      assert.equal(
+        stats.structuredContent?.totalMatches,
+        mixed.structuredContent.totalMatches,
+      );
+      assert.equal(
+        stats.structuredContent?.statistics.sourceEvents[
+          kind === "sonarr" ? "radarr" : "sonarr"
+        ],
+        null,
+      );
+
       const mixedCatalogue = await rpc(token, "tools/call", {
         name: "read_local_arr_mixed_catalogue",
         arguments: { sonarrSource: sonarr, radarrSource: radarr },

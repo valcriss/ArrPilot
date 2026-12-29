@@ -3,6 +3,8 @@ import type { PrivateSonarrCalendarRow } from "./private-sonarr-calendar.js";
 import {
   privateMixedAgendaInput,
   projectPrivateMixedAgenda,
+  matchesPrivateMixedAgendaOutput,
+  privateMixedAgendaOutput,
 } from "./private-mixed-agenda.js";
 
 const window = { from: "2026-12-17", to: "2027-01-16" };
@@ -233,5 +235,159 @@ describe("private mixed agenda projection", () => {
         observed(movie),
       ),
     ).toMatchObject({ state: "partial", totalMatches: 2 });
+  });
+});
+
+describe("agenda statistics and monitoring filters", () => {
+  it("counts the whole filtered period before paging and keeps unknown source coverage separate", () => {
+    const q = privateMixedAgendaInput.parse({
+      window: { ...window, includeUnmonitored: true },
+      includeStatistics: true,
+      page: 2,
+    });
+    const series = observed(
+      ...Array.from({ length: 22 }, (_, episodeNumber) => ({
+        ...episode,
+        episodeNumber,
+        monitored: episodeNumber % 2 === 0 ? false : null,
+      })),
+    );
+    const result = projectPrivateMixedAgenda(q, series, unavailable);
+    expect(result).toMatchObject({
+      state: "partial",
+      totalMatches: 22,
+      rows: [{ episodeNumber: 20 }, { episodeNumber: 21 }],
+      statistics: {
+        basis: "filtered-source-declared-events",
+        coverage: "partial",
+        sourceEvents: { sonarr: 22, radarr: null },
+        kinds: { episode: 22, theatricalOn: 0, digitalOn: 0, physicalOn: 0 },
+        monitoring: { monitored: 0, unmonitored: 11, unknown: 11 },
+        fileState: { reported: 0, none: 0, unknown: 22 },
+        days: [{ day: "2026-12-17", count: 22 }],
+      },
+    });
+    expect(
+      matchesPrivateMixedAgendaOutput(
+        privateMixedAgendaOutput.parse(result),
+        q,
+      ),
+    ).toBe(true);
+    const falseCoverage = {
+      ...result,
+      statistics: {
+        ...result.statistics,
+        sourceEvents: { sonarr: 22, radarr: 0 },
+      },
+    };
+    expect(
+      matchesPrivateMixedAgendaOutput(
+        privateMixedAgendaOutput.parse(falseCoverage),
+        q,
+      ),
+    ).toBe(false);
+    const full = projectPrivateMixedAgenda(
+      { ...q, page: 1 },
+      series,
+      observed(movie),
+    );
+    expect(full.statistics?.sourceEvents).toEqual({ sonarr: 22, radarr: 2 });
+    expect(full.totalMatches).toBe(24);
+  });
+  it("filters explicitly unmonitored versus unknown without inferring either", () => {
+    const q = privateMixedAgendaInput.parse({
+      window: { ...window, includeUnmonitored: true },
+      monitoring: "unmonitored",
+      includeStatistics: true,
+    });
+    const series = observed(
+      { ...episode, monitored: false },
+      { ...episode, episodeNumber: 3, monitored: null },
+    );
+    const result = projectPrivateMixedAgenda(
+      q,
+      series,
+      observed({ ...movie, monitored: false }),
+    );
+    expect(result.totalMatches).toBe(3);
+    expect(result.rows.every((row) => row.monitored === false)).toBe(true);
+    expect(result.statistics?.monitoring).toEqual({
+      monitored: 0,
+      unmonitored: 3,
+      unknown: 0,
+    });
+    expect(
+      matchesPrivateMixedAgendaOutput(
+        privateMixedAgendaOutput.parse(result),
+        q,
+      ),
+    ).toBe(true);
+    const unknown = projectPrivateMixedAgenda(
+      { ...q, monitoring: "unknown" },
+      series,
+      observed(movie),
+    );
+    expect(unknown.totalMatches).toBe(1);
+    expect(unknown.rows[0]?.monitored).toBeNull();
+    expect(
+      privateMixedAgendaInput.safeParse({ window, monitoring: "unmonitored" })
+        .success,
+    ).toBe(false);
+    expect(
+      privateMixedAgendaInput.safeParse({ window, includeStatistics: false })
+        .success,
+    ).toBe(false);
+  });
+  it("refuses false page or filter evidence and treats both unavailable sources as unknown", () => {
+    const q = privateMixedAgendaInput.parse({
+      window,
+      includeStatistics: true,
+      eventKind: "movie-release",
+    });
+    const result = projectPrivateMixedAgenda(q, unavailable, unavailable);
+    expect(result).toMatchObject({
+      state: "unavailable",
+      totalMatches: 0,
+      statistics: {
+        coverage: "unavailable",
+        sourceEvents: { sonarr: null, radarr: null },
+        days: [],
+      },
+    });
+    expect(
+      matchesPrivateMixedAgendaOutput(
+        privateMixedAgendaOutput.parse(result),
+        q,
+      ),
+    ).toBe(true);
+    const observedResult = projectPrivateMixedAgenda(
+      q,
+      observed(episode),
+      observed(movie),
+    );
+    expect(
+      matchesPrivateMixedAgendaOutput(
+        privateMixedAgendaOutput.parse(observedResult),
+        q,
+      ),
+    ).toBe(true);
+    expect(
+      matchesPrivateMixedAgendaOutput(
+        privateMixedAgendaOutput.parse({ ...observedResult, rows: [] }),
+        q,
+      ),
+    ).toBe(false);
+    expect(
+      matchesPrivateMixedAgendaOutput(
+        privateMixedAgendaOutput.parse({
+          ...observedResult,
+          statistics: {
+            ...observedResult.statistics,
+            kinds: { episode: 1, digitalOn: 0, physicalOn: 1, theatricalOn: 0 },
+          },
+        }),
+        q,
+      ),
+    ).toBe(false);
   });
 });

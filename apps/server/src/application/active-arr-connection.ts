@@ -1,4 +1,9 @@
 import {
+  privateMixedAgendaRequest,
+  privateMixedAgendaOutput,
+  matchesPrivateMixedAgendaOutput,
+} from "./private-mixed-agenda.js";
+import {
   createPrivateNotificationOverview,
   notificationOverviewInput,
 } from "./private-notification-overview.js";
@@ -417,6 +422,14 @@ export const targetedSearchExecuteInput = z
   })
   .refine((v) => v.draftId === v.query.source);
 export const activeArrInput = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("calendar-overview"),
+    query: privateMixedAgendaRequest,
+  }),
+  z.strictObject({
+    action: z.literal("calendar-export"),
+    query: privateMixedAgendaRequest,
+  }),
   z.strictObject({
     action: z.literal("notification-overview"),
     query: notificationOverviewInput,
@@ -1835,6 +1848,40 @@ export function createActiveArrConnections(
       );
       return value
         ? { state: "library-growth" as const, result: value }
+        : { state: "denied" as const };
+    }
+    if (
+      input.action === "calendar-overview" ||
+      input.action === "calendar-export"
+    ) {
+      const { sonarrSource, radarrSource, ...query } = input.query;
+      const signal = AbortSignal.any([
+        permission.signal,
+        AbortSignal.timeout(12000),
+      ]);
+      const permit = { ...permission, signal };
+      const sources = {
+        sonarr: { id: sonarrSource, permission: permit },
+        radarr: { id: radarrSource, permission: permit },
+      };
+      if (input.action === "calendar-export") {
+        if (query.page !== 1) return { state: "denied" as const };
+        const ics = await activeReader.exportMixedAgenda(actor, sources, query);
+        return typeof ics === "string" &&
+          Buffer.byteLength(ics, "utf8") <= 2 * 1024 * 1024 &&
+          !signal.aborted &&
+          (await permission.stillSignedIn())
+          ? { state: "calendar-export" as const, ics }
+          : { state: "denied" as const };
+      }
+      const result = privateMixedAgendaOutput.safeParse(
+        await activeReader.inspectMixedAgenda(actor, sources, query),
+      );
+      return result.success &&
+        matchesPrivateMixedAgendaOutput(result.data, query) &&
+        !signal.aborted &&
+        (await permission.stillSignedIn())
+        ? { state: "calendar-overview" as const, result: result.data }
         : { state: "denied" as const };
     }
     if (input.action === "notification-overview") {

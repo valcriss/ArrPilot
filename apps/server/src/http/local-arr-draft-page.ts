@@ -6455,10 +6455,10 @@ function attachPrivateRead(row, item, group) {
   if (radarrPage) row.append(radarrPage.panel);
   row.append(wantedPanel.panel,qualityPanel.panel,queuePanel.panel, historyPanel.panel, evidencePanel.panel,releasePanel.panel);
 }
-function makePrivateMixedAgenda(items) {
+function makePrivateMixedAgenda(items, active=false) {
   const locale = fixtureLocale();
   const copy = locale === "fr" ? {
-    title: "Agenda Sonarr et Radarr", pick: "Choisir une source", start: "Début (UTC)",
+    title: active?"Agenda des sources actives":"Agenda Sonarr et Radarr", pick: "Choisir une source", start: "Début (UTC)",
     end: "Fin (UTC)", include: "Inclure les titres non surveillés",
     shortcuts: "Raccourcis de période (UTC)", today: "Aujourd’hui", tomorrow: "Demain",
     nextWeek: "7 jours, aujourd’hui inclus", nextMonth: "31 jours, aujourd’hui inclus",
@@ -6478,7 +6478,7 @@ function makePrivateMixedAgenda(items) {
       theatricalOn: "Sorties cinéma", digitalOn: "Sorties numériques", physicalOn: "Sorties sur disque" },
     kinds: { theatricalOn: "cinéma", digitalOn: "numérique", physicalOn: "disque" },
   } : {
-    title: "Sonarr and Radarr agenda", pick: "Select a source", start: "Start (UTC)",
+    title: active?"Active source agenda":"Sonarr and Radarr agenda", pick: "Select a source", start: "Start (UTC)",
     end: "End (UTC)", include: "Include unmonitored titles",
     shortcuts: "Date shortcuts (UTC)", today: "Today", tomorrow: "Tomorrow",
     nextWeek: "7 days, including today", nextMonth: "31 days, including today",
@@ -6564,6 +6564,13 @@ function makePrivateMixedAgenda(items) {
   files.add(new Option(copy.allFiles, ""));
   for (const [value, label] of Object.entries(copy.files)) files.add(new Option(label, value));
   field(copy.fileLabel, files);
+  const monitoring=make("select");
+  if(active){
+    for(const [value,name] of [["",locale==="fr"?"Selon la période et le suivi":"According to period and monitoring"],["monitored",locale==="fr"?"Surveillés":"Monitored"],["unmonitored",locale==="fr"?"Non surveillés":"Unmonitored"],["unknown",locale==="fr"?"Suivi inconnu":"Monitoring unknown"]])monitoring.add(new Option(name,value));
+    field(locale==="fr"?"Filtre de surveillance":"Monitoring filter",monitoring);
+    monitoring.addEventListener("change",()=>{if(monitoring.value==="unmonitored"||monitoring.value==="unknown")include.checked=true;clear();});
+    include.addEventListener("change",()=>{if(!include.checked&&monitoring.value!=="monitored")monitoring.value="";clear();});
+  }
   const eventTypes = make("select");
   eventTypes.add(new Option(copy.allEvents, ""));
   for (const [value, label] of Object.entries(copy.events)) eventTypes.add(new Option(label, value));
@@ -6575,12 +6582,13 @@ function makePrivateMixedAgenda(items) {
   status.setAttribute("role", "status");
   const results = make("ul");
   const pages = make("p");
+  const stats=make("p");stats.setAttribute("aria-live","polite");
   const save = make("button", copy.export);
   save.type = "button";
   save.disabled = true;
   const exportStatus = make("p");
   exportStatus.setAttribute("aria-live", "polite");
-  section.append(make("summary", copy.title), make("p", copy.help), form, status, results, pages, save, exportStatus);
+  section.append(make("summary", copy.title), make("p", copy.help), form, status, ...(active?[stats]:[]), results, pages, save, exportStatus);
   let current = null;
   let exportAbort = null;
   let selectedQuery = null;
@@ -6596,6 +6604,7 @@ function makePrivateMixedAgenda(items) {
     clearTimeout(expiration);
     submit.disabled = false;
     status.textContent = "";
+    stats.textContent="";
     results.replaceChildren();
     pages.replaceChildren();
   }
@@ -6609,6 +6618,7 @@ function makePrivateMixedAgenda(items) {
     const query = { sonarrSource: sonarr.value, radarrSource: radarr.value, window, page,
       ...(fileState ? { fileState } : {}),
       ...(eventKind ? { eventKind } : {}),
+      ...(active?{includeStatistics:true,...(monitoring.value?{monitoring:monitoring.value}:{})}:{}),
     };
     const start = Date.parse(window.from), end = Date.parse(window.to);
     if (!sonarr.value || !radarr.value || !Number.isFinite(start) || !Number.isFinite(end) ||
@@ -6623,10 +6633,10 @@ function makePrivateMixedAgenda(items) {
     status.textContent = copy.reading;
     const valid = () => current === stop && section.open && section.isConnected;
     try {
-      const response = await fetch("${privateArrDraftMixedAgendaPath}", {
+      const response = await fetch(active?"${activeArrConnectionsPath}":"${privateArrDraftMixedAgendaPath}", {
         method: "POST", cache: "no-store", signal: stop.signal,
         headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
-        body: JSON.stringify(query),
+        body: JSON.stringify(active?{action:"calendar-overview",query}:query),
       });
       if (!valid()) return;
       if (response.status === 401 || response.status === 403) {
@@ -6634,7 +6644,9 @@ function makePrivateMixedAgenda(items) {
         return;
       }
       if (!response.ok) throw new Error("unavailable");
-      const data = await response.json();
+      const parsed = await response.json();
+      const data=active?(parsed.state==="calendar-overview"?parsed.result:null):parsed;
+      if(!data)throw Error("unavailable");
       if (!valid()) return;
       if (data.state === "unavailable") {
         status.textContent = copy.unavailable;
@@ -6667,6 +6679,12 @@ function makePrivateMixedAgenda(items) {
             (event.kind !== "movie-release" || eventKind !== event.releaseKind)) throw new Error("unavailable");
         li.append(" · " + copy.files[reported]);
         lines.append(li);
+      }
+      if(active){
+        const s=data.statistics,validCount=n=>Number.isSafeInteger(n)&&n>=0,sum=o=>Object.values(o).reduce((a,b)=>a+b,0);
+        if(!s||s.basis!=="filtered-source-declared-events"||s.coverage!==data.state||!validCount(data.totalMatches)||!s.kinds||!s.fileState||!s.monitoring||!s.sourceEvents||![...Object.values(s.kinds),...Object.values(s.fileState),...Object.values(s.monitoring)].every(validCount)||![sum(s.kinds),sum(s.fileState),sum(s.monitoring)].every(n=>n===data.totalMatches)||s.sourceEvents.sonarr!==(data.sources.sonarr==="observed"?s.kinds.episode:null)||s.sourceEvents.radarr!==(data.sources.radarr==="observed"?s.kinds.theatricalOn+s.kinds.digitalOn+s.kinds.physicalOn:null))throw Error("statistics");
+        const unknown=locale==="fr"?"indisponible":"unavailable";
+        stats.textContent=(locale==="fr"?"Événements filtrés observés : ":"Observed filtered events: ")+data.totalMatches+" · Sonarr "+(s.sourceEvents.sonarr??unknown)+" · Radarr "+(s.sourceEvents.radarr??unknown)+" · "+(locale==="fr"?"Épisodes ":"Episodes ")+s.kinds.episode+" · "+copy.kinds.theatricalOn+" "+s.kinds.theatricalOn+" · "+copy.kinds.digitalOn+" "+s.kinds.digitalOn+" · "+copy.kinds.physicalOn+" "+s.kinds.physicalOn+" · "+copy.files.reported+" "+s.fileState.reported+" · "+copy.files.none+" "+s.fileState.none+" · "+copy.files.unknown+" "+s.fileState.unknown+". "+(locale==="fr"?"Déclarations Arr, pas de preuve de diffusion ni de fichier physique.":"Arr declarations, not proof of broadcast or physical file.");
       }
       results.replaceChildren(lines);
       if (data.state === "observed" && data.sources.sonarr === "observed" && data.sources.radarr === "observed") {
@@ -6703,14 +6721,16 @@ function makePrivateMixedAgenda(items) {
     exportStatus.textContent = copy.reading;
     const valid = () => exportAbort === stop && section.open && section.isConnected;
     try {
-      const response = await fetch("${privateArrDraftMixedAgendaExportPath}", {
+      const response = await fetch(active?"${activeArrConnectionsPath}":"${privateArrDraftMixedAgendaExportPath}", {
         method: "POST", cache: "no-store", signal: stop.signal,
         headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
-        body: JSON.stringify(selectedQuery),
+        body: JSON.stringify(active?{action:"calendar-export",query:selectedQuery}:selectedQuery),
       });
       if (!valid()) return;
-      if (!response.ok || !response.headers.get("Content-Type")?.startsWith("text/calendar")) throw new Error();
-      const blob = await response.blob();
+      if (!response.ok)throw Error("unavailable");
+      let blob;
+      if(active){const r=await response.json();if(r.state!=="calendar-export"||typeof r.ics!=="string"||!r.ics.startsWith("BEGIN:VCALENDAR")||!r.ics.trimEnd().endsWith("END:VCALENDAR")||new TextEncoder().encode(r.ics).length>2*1024*1024)throw Error("unavailable");blob=new Blob([r.ics],{type:"text/calendar"});}
+      else{if(!response.headers.get("Content-Type")?.startsWith("text/calendar"))throw Error("unavailable");blob=await response.blob();}
       if (!valid()) return;
       const url = URL.createObjectURL(blob);
       const file = make("a");
@@ -6990,6 +7010,7 @@ function makePrivateReadGroup() {
   };
 }
 let mixedAgenda;
+let activeMixedAgenda;
 let mixedQueue;
 async function activeSourceRequest(action, draftId, proof, after, operationId, journalOptions, targetedAccess) {
   const request = await fetch("${activeArrConnectionsPath}", {
@@ -8293,6 +8314,9 @@ async function renderActiveSources() {
   if(result.items.length>=2)globalNodes["source-diagnostics-group"]=makeActiveSourceDiagnosticsGroup(result.items);
   dashboard.register(dashboard.globalHost,globalNodes);
   if(result.items.length)rows.append(makeNotificationOverviewPanel(result.items));
+  if(result.items.some(i=>i.kind==="sonarr")&&result.items.some(i=>i.kind==="radarr")){
+    activeMixedAgenda=makePrivateMixedAgenda(result.items,true);const host=document.createElement("li");host.append(activeMixedAgenda.section);rows.append(host);
+  }
   if(result.items.some(item=>item.kind==="radarr")){activeMovieBatch=makeActiveMovieBatchPanel();activeMovieMonitoringBatch=makeActiveMovieMonitoringBatchPanel();rows.append(activeMovieBatch.host,activeMovieMonitoringBatch.host);}
   if(result.items.some(item=>item.kind==="sonarr")){activeEpisodeMonitoringBatch=makeActiveEpisodeMonitoringBatchPanel();rows.append(activeEpisodeMonitoringBatch.host);}
   for(const item of result.items) {
@@ -9137,6 +9161,7 @@ async function load() {
   mixedQueue?.clear();
   mixedQueue = undefined;
   mixedAgenda?.clear();
+  activeMixedAgenda?.clear();activeMixedAgenda=undefined;
   mixedAgenda = undefined;
   const accountSection = document.querySelector("#private-mcp-account");
   const accountInput = accountSection.querySelector("input");

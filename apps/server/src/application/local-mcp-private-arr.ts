@@ -1555,8 +1555,16 @@ export function createLocalMcpApprovedCataloguePage(
     if (!query.success || signal.aborted) return null;
     const binding = bindAgenda(auth);
     if (binding === null) return null;
-    const { sonarrSource, radarrSource, window, page, fileState, eventKind } =
-      query.data;
+    const {
+      sonarrSource,
+      radarrSource,
+      window,
+      page,
+      fileState,
+      eventKind,
+      monitoring,
+      includeStatistics,
+    } = query.data;
     const allowed = await binding.readRestriction();
     if (
       signal.aborted ||
@@ -1580,7 +1588,14 @@ export function createLocalMcpApprovedCataloguePage(
           sonarr: { id: sonarrSource, permission: permission(sonarrSource) },
           radarr: { id: radarrSource, permission: permission(radarrSource) },
         },
-        { window, page, fileState, eventKind },
+        {
+          window,
+          page,
+          fileState,
+          eventKind,
+          ...(monitoring ? { monitoring } : {}),
+          ...(includeStatistics ? { includeStatistics } : {}),
+        },
       );
       return signal.aborted ? null : result;
     } finally {

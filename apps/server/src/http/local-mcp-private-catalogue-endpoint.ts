@@ -403,6 +403,7 @@ import {
 import {
   privateMixedAgendaOutput,
   privateMixedAgendaRequest,
+  matchesPrivateMixedAgendaOutput,
 } from "../application/private-mixed-agenda.js";
 import {
   privateSonarrCalendarMcpInput,
@@ -2177,46 +2178,115 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       const readMixedAgenda = options.readMixedAgenda;
-      if (readMixedAgenda)
-        server.registerTool(
-          "read_local_arr_agenda",
-          {
-            description:
-              "Read a fresh page of the local agenda from one explicitly selected Sonarr and one explicitly selected Radarr source over at most 31 inclusive UTC days. Only independently approved sources are queried. Dates without a known time remain calendar days. Optional fileState filters reported, none or unknown file evidence before paging. Optional eventKind selects episodes, all movie releases, or only theatricalOn, digitalOn or physicalOn. Reports partial data separately from an empty agenda. Read-only; no snapshot is retained.",
-            inputSchema: privateMixedAgendaRequest,
-            outputSchema: privateMixedAgendaOutput,
-            annotations: {
-              readOnlyHint: true,
-              destructiveHint: false,
-              openWorldHint: false,
+      if (readMixedAgenda) {
+        const configs = [
+          [
+            "read_local_arr_agenda",
+            "Read a fresh bounded agenda for one explicitly approved Sonarr and one explicitly approved Radarr source over at most 31 UTC days. Date-only releases remain days; partial coverage is not an empty agenda. Filters apply before paging. Optional statistics cover the filtered declared events, not unique works or physical files.",
+          ],
+          [
+            "get_calendar",
+            "Read the same bounded calendar for an explicit Sonarr/Radarr pair with UTC window, file-state, monitoring and event filters; partial results keep unavailable sources separate. No write or physical proof.",
+          ],
+          [
+            "get_calendar_statistics",
+            "Read counts across the full filtered calendar window for an explicit Sonarr/Radarr pair before pagination, with source coverage, event kinds, monitoring and file declarations, and days with reported events. Null source count means unavailable, not zero.",
+          ],
+          [
+            "get_unmonitored_upcoming_media",
+            "Read explicitly unmonitored reported episode and movie release events in an ordered upcoming UTC day window (today may be included), for an explicit approved source pair. Unknown monitoring stays separate; no claim of actual broadcast or commercial availability.",
+          ],
+        ] as const;
+        for (const [name, description] of configs) {
+          server.registerTool(
+            name,
+            {
+              description,
+              inputSchema: privateMixedAgendaRequest,
+              outputSchema: privateMixedAgendaOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
             },
-          },
-          async (input, ctx) => {
-            const signal = AbortSignal.any([
-              AbortSignal.timeout(12000),
-              ctx.mcpReq.signal,
-            ]);
-            let result: Awaited<ReturnType<ReadMixedAgenda>> = null;
-            try {
-              if (authInfo && !signal.aborted)
-                result = await readMixedAgenda(authInfo, input, signal);
-            } catch {
-              // No upstream data or errors are relayed through failures.
-            }
-            const output = privateMixedAgendaOutput.safeParse(result);
-            if (!output.success || signal.aborted)
-              return {
-                isError: true,
-                content: [
-                  { type: "text", text: "Agenda sources not visible." },
-                ],
-              };
-            return {
-              content: [{ type: "text", text: JSON.stringify(output.data) }],
-              structuredContent: output.data,
-            };
-          },
-        );
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(12000),
+                ctx.mcpReq.signal,
+              ]);
+              if (
+                name === "get_unmonitored_upcoming_media" &&
+                input.window.from < new Date().toISOString().slice(0, 10)
+              )
+                return {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: "Choose an upcoming UTC day window.",
+                    },
+                  ],
+                };
+              if (
+                name === "get_unmonitored_upcoming_media" &&
+                input.monitoring !== undefined &&
+                input.monitoring !== "unmonitored"
+              )
+                return {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: "The monitoring filter must be unmonitored.",
+                    },
+                  ],
+                };
+              const query =
+                name === "get_calendar_statistics"
+                  ? { ...input, includeStatistics: true as const }
+                  : name === "get_unmonitored_upcoming_media"
+                    ? {
+                        ...input,
+                        window: { ...input.window, includeUnmonitored: true },
+                        monitoring: "unmonitored" as const,
+                      }
+                    : input;
+              try {
+                const output = privateMixedAgendaOutput.safeParse(
+                  authInfo && !signal.aborted
+                    ? await readMixedAgenda(authInfo, query, signal)
+                    : null,
+                );
+                if (
+                  !output.success ||
+                  signal.aborted ||
+                  !matchesPrivateMixedAgendaOutput(output.data, query)
+                )
+                  return {
+                    isError: true,
+                    content: [
+                      { type: "text", text: "Agenda sources not visible." },
+                    ],
+                  };
+                return {
+                  content: [
+                    { type: "text", text: JSON.stringify(output.data) },
+                  ],
+                  structuredContent: output.data,
+                };
+              } catch {
+                return {
+                  isError: true,
+                  content: [
+                    { type: "text", text: "Agenda sources not visible." },
+                  ],
+                };
+              }
+            },
+          );
+        }
+      }
       const readMixedCatalogue = options.readMixedCatalogue;
       if (readMixedCatalogue)
         server.registerTool(

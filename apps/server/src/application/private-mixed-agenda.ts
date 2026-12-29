@@ -16,28 +16,61 @@ const maxPage = Math.ceil(
   (maxPrivateSonarrCalendarRows + maxPrivateCatalogueRows * 3) / pageSize,
 );
 
-export const privateMixedAgendaInput = z.strictObject({
+const mixedAgendaBase = z.strictObject({
   window: privateSonarrCalendarWindow,
   fileState: z.literal(["reported", "none", "unknown"]).optional(),
   eventKind: z
     .enum(["episode", "movie-release", ...privateMovieReleaseKinds])
     .optional(),
   page: z.int().min(1).max(maxPage).default(1),
+  monitoring: z.enum(["monitored", "unmonitored", "unknown"]).optional(),
+  includeStatistics: z.literal(true).optional(),
 });
+const validMonitoring = (q: z.infer<typeof mixedAgendaBase>) =>
+  q.monitoring === undefined ||
+  q.monitoring === "monitored" ||
+  q.window.includeUnmonitored;
+export const privateMixedAgendaInput = mixedAgendaBase.refine(validMonitoring);
 type Input = z.infer<typeof privateMixedAgendaInput>;
 
 const sourceId = z
   .string()
   .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u);
-export const privateMixedAgendaRequest = privateMixedAgendaInput
+export const privateMixedAgendaRequest = mixedAgendaBase
   .extend({
     sonarrSource: sourceId,
     radarrSource: sourceId,
   })
-  .refine(({ sonarrSource, radarrSource }) => sonarrSource !== radarrSource);
+  .refine((q) => q.sonarrSource !== q.radarrSource && validMonitoring(q));
 
 const day = z.string().regex(/^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$/u);
 const sourceState = z.enum(["observed", "unavailable"]);
+const count = z
+  .int()
+  .min(0)
+  .max(maxPrivateSonarrCalendarRows + maxPrivateCatalogueRows * 3);
+export const privateMixedAgendaStatistics = z.strictObject({
+  basis: z.literal("filtered-source-declared-events"),
+  coverage: z.enum(["observed", "partial", "unavailable"]),
+  sourceEvents: z.strictObject({
+    sonarr: count.nullable(),
+    radarr: count.nullable(),
+  }),
+  kinds: z.strictObject({
+    episode: count,
+    theatricalOn: count,
+    digitalOn: count,
+    physicalOn: count,
+  }),
+  monitoring: z.strictObject({
+    monitored: count,
+    unmonitored: count,
+    unknown: count,
+  }),
+  fileState: z.strictObject({ reported: count, none: count, unknown: count }),
+  days: z.array(z.strictObject({ day, count: count.min(1) })).max(31),
+});
+
 export const privateMixedAgendaOutput = z.strictObject({
   state: z.enum(["observed", "partial", "unavailable"]),
   sources: z.strictObject({ sonarr: sourceState, radarr: sourceState }),
@@ -73,6 +106,7 @@ export const privateMixedAgendaOutput = z.strictObject({
       ]),
     )
     .max(pageSize),
+  statistics: privateMixedAgendaStatistics.optional(),
 });
 
 type Observation<Row> =
@@ -119,6 +153,10 @@ function collectPrivateMixedAgenda(
     input.fileState === undefined ||
     input.fileState ===
       (hasFile === null ? "unknown" : hasFile ? "reported" : "none");
+  const matchesMonitoring = (value: boolean | null) =>
+    input.monitoring === undefined ||
+    input.monitoring ===
+      (value === null ? "unknown" : value ? "monitored" : "unmonitored");
   const sonarrOk =
     sonarr.state === "observed" &&
     sonarr.rows.length <= maxPrivateSonarrCalendarRows;
@@ -137,6 +175,7 @@ function collectPrivateMixedAgenda(
       if (
         !within(day) ||
         !matchesFile(row.hasFile) ||
+        !matchesMonitoring(row.monitored) ||
         (!includeUnmonitored && row.monitored !== true)
       )
         continue;
@@ -167,7 +206,11 @@ function collectPrivateMixedAgenda(
   }
   if (radarrOk && input.eventKind !== "episode") {
     for (const row of radarr.rows) {
-      if (!matchesFile(row.hasFile) || (!includeUnmonitored && !row.monitored))
+      if (
+        !matchesFile(row.hasFile) ||
+        !matchesMonitoring(row.monitored) ||
+        (!includeUnmonitored && !row.monitored)
+      )
         continue;
       for (const releaseKind of privateMovieReleaseKinds) {
         if (
@@ -216,6 +259,53 @@ function collectPrivateMixedAgenda(
   return { sonarrOk, radarrOk, events, identities };
 }
 
+function agendaCoverage(sonarrOk: boolean, radarrOk: boolean) {
+  return sonarrOk && radarrOk
+    ? ("observed" as const)
+    : sonarrOk || radarrOk
+      ? ("partial" as const)
+      : ("unavailable" as const);
+}
+/** Count observed event rows before paging: releases of different kinds are
+ * distinct events for one film. Missing source coverage is null, not zero. */
+function agendaStatistics(
+  events: (EpisodeEvent | MovieEvent)[],
+  sonarrOk: boolean,
+  radarrOk: boolean,
+): z.infer<typeof privateMixedAgendaStatistics> {
+  const kinds = { episode: 0, theatricalOn: 0, digitalOn: 0, physicalOn: 0 },
+    monitoring = { monitored: 0, unmonitored: 0, unknown: 0 },
+    fileState = { reported: 0, none: 0, unknown: 0 },
+    days = new Map<string, number>();
+  for (const event of events) {
+    kinds[event.kind === "episode" ? "episode" : event.releaseKind]++;
+    monitoring[
+      event.monitored === null
+        ? "unknown"
+        : event.monitored
+          ? "monitored"
+          : "unmonitored"
+    ]++;
+    fileState[
+      event.hasFile === null ? "unknown" : event.hasFile ? "reported" : "none"
+    ]++;
+    days.set(event.day, (days.get(event.day) ?? 0) + 1);
+  }
+  return {
+    basis: "filtered-source-declared-events",
+    coverage: agendaCoverage(sonarrOk, radarrOk),
+    sourceEvents: {
+      sonarr: sonarrOk ? kinds.episode : null,
+      radarr: radarrOk
+        ? kinds.theatricalOn + kinds.digitalOn + kinds.physicalOn
+        : null,
+    },
+    kinds,
+    monitoring,
+    fileState,
+    days: [...days].map(([day, count]) => ({ day, count })),
+  };
+}
 export function projectPrivateMixedAgenda(
   input: Input,
   sonarr: Observation<PrivateSonarrCalendarRow>,
@@ -228,12 +318,7 @@ export function projectPrivateMixedAgenda(
   );
   const end = input.page * pageSize;
   return {
-    state:
-      sonarrOk && radarrOk
-        ? ("observed" as const)
-        : sonarrOk || radarrOk
-          ? ("partial" as const)
-          : ("unavailable" as const),
+    state: agendaCoverage(sonarrOk, radarrOk),
     sources: {
       sonarr: sonarrOk ? ("observed" as const) : ("unavailable" as const),
       radarr: radarrOk ? ("observed" as const) : ("unavailable" as const),
@@ -242,9 +327,108 @@ export function projectPrivateMixedAgenda(
     totalMatches: events.length,
     nextPage: end < events.length ? input.page + 1 : null,
     rows: events.slice(end - pageSize, end),
+    ...(input.includeStatistics
+      ? { statistics: agendaStatistics(events, sonarrOk, radarrOk) }
+      : {}),
   };
 }
 
+/** Validate exact paging and selected filters at Web/MCP boundaries; no
+ * fictitious complete response for unavailable sources. */
+export function matchesPrivateMixedAgendaOutput(
+  out: z.infer<typeof privateMixedAgendaOutput>,
+  query: Input,
+) {
+  const sonarr = out.sources.sonarr === "observed",
+    radarr = out.sources.radarr === "observed";
+  if (
+    out.state !== agendaCoverage(sonarr, radarr) ||
+    out.page !== query.page ||
+    out.rows.length !==
+      Math.min(
+        pageSize,
+        Math.max(0, out.totalMatches - (out.page - 1) * pageSize),
+      ) ||
+    out.nextPage !==
+      (out.page * pageSize < out.totalMatches ? out.page + 1 : null) ||
+    (out.state === "unavailable" && out.totalMatches !== 0) ||
+    (query.includeStatistics === true) !== (out.statistics !== undefined)
+  )
+    return false;
+  const { window } = query;
+  if (
+    !out.rows.every(
+      (row) =>
+        row.day >= window.from &&
+        row.day <= window.to &&
+        (row.kind === "episode"
+          ? sonarr && row.airDateUtc.slice(0, 10) === row.day
+          : radarr) &&
+        (window.includeUnmonitored || row.monitored === true) &&
+        (!query.monitoring ||
+          query.monitoring ===
+            (row.monitored === null
+              ? "unknown"
+              : row.monitored
+                ? "monitored"
+                : "unmonitored")) &&
+        (!query.fileState ||
+          query.fileState ===
+            (row.hasFile === null
+              ? "unknown"
+              : row.hasFile
+                ? "reported"
+                : "none")) &&
+        (!query.eventKind ||
+          query.eventKind === row.kind ||
+          (row.kind === "movie-release" &&
+            query.eventKind === row.releaseKind)),
+    )
+  )
+    return false;
+  const stats = out.statistics;
+  if (!stats) return true;
+  const sum = (values: Record<string, number>) =>
+    Object.values(values).reduce((a, b) => a + b, 0);
+  return (
+    stats.coverage === out.state &&
+    stats.sourceEvents.sonarr === (sonarr ? stats.kinds.episode : null) &&
+    stats.sourceEvents.radarr ===
+      (radarr
+        ? stats.kinds.theatricalOn +
+          stats.kinds.digitalOn +
+          stats.kinds.physicalOn
+        : null) &&
+    (sonarr || stats.kinds.episode === 0) &&
+    (radarr ||
+      stats.kinds.theatricalOn +
+        stats.kinds.digitalOn +
+        stats.kinds.physicalOn ===
+        0) &&
+    [
+      sum(stats.kinds),
+      sum(stats.monitoring),
+      sum(stats.fileState),
+      stats.days.reduce((a, b) => a + b.count, 0),
+    ].every((n) => n === out.totalMatches) &&
+    stats.days.every(
+      (d, i) =>
+        d.day >= window.from &&
+        d.day <= window.to &&
+        (i === 0 || stats.days[i - 1]!.day < d.day),
+    ) &&
+    (query.monitoring === undefined ||
+      stats.monitoring[query.monitoring] === out.totalMatches) &&
+    (query.fileState === undefined ||
+      stats.fileState[query.fileState] === out.totalMatches) &&
+    (query.eventKind === undefined ||
+      (query.eventKind === "movie-release"
+        ? stats.kinds.theatricalOn +
+          stats.kinds.digitalOn +
+          stats.kinds.physicalOn
+        : stats.kinds[query.eventKind]) === out.totalMatches)
+  );
+}
 /** A full window with internal source-scoped identities, only when both reads succeeded. */
 export function privateMixedAgendaExportEntries(
   input: Input,

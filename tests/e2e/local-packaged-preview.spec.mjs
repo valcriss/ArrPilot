@@ -11951,3 +11951,195 @@ test("notification centre combines explicit sources and private goals, marks exa
     }
   }
 });
+
+test("active source agenda filters surveillance with full-window statistics and refuses incomplete export", async ({
+  page,
+}) => {
+  const child = spawn(
+    process.execPath,
+    ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next();
+    expect(ready.done).toBe(false);
+    const demo = JSON.parse(ready.value);
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const radarr = "arr-00000000-0000-0000-0000-000000000022",
+      sonarr = "arr-00000000-0000-0000-0000-000000000033";
+    const requests = [];
+    let partial = false;
+    await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+      const response = await route.fetch();
+      return route.fulfill({
+        response,
+        json: {
+          ...(await response.json()),
+          activeConnectionsAvailable: true,
+          items: [],
+        },
+      });
+    });
+    await page.route(
+      "**/api/v1/local/active-arr-connections",
+      async (route) => {
+        const q = route.request().postDataJSON();
+        if (q.action === "list")
+          return route.fulfill({
+            json: {
+              state: "listed",
+              items: [
+                {
+                  id: radarr,
+                  kind: "radarr",
+                  name: "Film fixture",
+                  version: "7.0.3.10918",
+                  state: "active-read-only",
+                },
+                {
+                  id: sonarr,
+                  kind: "sonarr",
+                  name: "Series fixture",
+                  version: "4.0.20.3014",
+                  state: "active-read-only",
+                },
+              ],
+            },
+          });
+        if (q.action === "calendar-overview") {
+          requests.push(q);
+          const coverage = partial ? "partial" : "observed";
+          return route.fulfill({
+            json: {
+              state: "calendar-overview",
+              result: {
+                state: coverage,
+                sources: {
+                  sonarr: "observed",
+                  radarr: partial ? "unavailable" : "observed",
+                },
+                page: 1,
+                totalMatches: 1,
+                nextPage: null,
+                rows: [
+                  {
+                    kind: "episode",
+                    day: "2025-03-02",
+                    seriesTitle: "Series fixture",
+                    seasonNumber: 1,
+                    episodeNumber: 2,
+                    episodeTitle: "Épisode non surveillé",
+                    airDateUtc: "2025-03-02T10:00:00.000Z",
+                    monitored: false,
+                    hasFile: false,
+                  },
+                ],
+                statistics: {
+                  basis: "filtered-source-declared-events",
+                  coverage,
+                  sourceEvents: { sonarr: 1, radarr: partial ? null : 0 },
+                  kinds: {
+                    episode: 1,
+                    theatricalOn: 0,
+                    digitalOn: 0,
+                    physicalOn: 0,
+                  },
+                  monitoring: { monitored: 0, unmonitored: 1, unknown: 0 },
+                  fileState: { reported: 0, none: 1, unknown: 0 },
+                  days: [{ day: "2025-03-02", count: 1 }],
+                },
+              },
+            },
+          });
+        }
+        if (q.action === "calendar-export") {
+          requests.push(q);
+          return route.fulfill({
+            json: {
+              state: "calendar-export",
+              ics: "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nSUMMARY:Observed synthetic event\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+            },
+          });
+        }
+        return route.fulfill({ json: { state: "denied" } });
+      },
+    );
+    await page.getByRole("link", { name: "Configurer une instance" }).click();
+    const panel = page.locator(
+      'details[aria-label="Agenda des sources actives"]',
+    );
+    await panel
+      .getByText("Agenda des sources actives", { exact: true })
+      .click();
+    await panel.getByLabel("Sonarr", { exact: true }).selectOption(sonarr);
+    await panel.getByLabel("Radarr", { exact: true }).selectOption(radarr);
+    await panel.getByLabel("Début (UTC)").fill("2025-02-25");
+    await panel.getByLabel("Fin (UTC)").fill("2025-03-03");
+    await panel
+      .getByLabel("Filtre de surveillance")
+      .selectOption("unmonitored");
+    await expect(
+      panel.getByLabel("Inclure les titres non surveillés"),
+    ).toBeChecked();
+    await panel.getByRole("button", { name: "Lire l’agenda commun" }).click();
+    await expect(
+      panel.getByText(/Événements filtrés observés : 1 · Sonarr 1 · Radarr 0/),
+    ).toBeVisible();
+    await expect(panel.getByText(/Épisode non surveillé/)).toBeVisible();
+    expect(requests[0]).toEqual({
+      action: "calendar-overview",
+      query: {
+        sonarrSource: sonarr,
+        radarrSource: radarr,
+        window: {
+          from: "2025-02-25",
+          to: "2025-03-03",
+          includeUnmonitored: true,
+        },
+        page: 1,
+        includeStatistics: true,
+        monitoring: "unmonitored",
+      },
+    });
+    const save = panel.getByRole("button", {
+      name: "Exporter la période (.ics)",
+    });
+    await expect(save).toBeEnabled();
+    const downloaded = page.waitForEvent("download");
+    await save.click();
+    const file = await downloaded;
+    expect(file.suggestedFilename()).toBe("arrpilot-agenda.ics");
+    const ics = await readFile(await file.path(), "utf8");
+    expect(ics).toContain("Observed synthetic event");
+    expect(requests[1]).toEqual({ ...requests[0], action: "calendar-export" });
+    partial = true;
+    await panel.getByRole("button", { name: "Lire l’agenda commun" }).click();
+    await expect(
+      panel.getByText(/Résultat partiel. Source indisponible : Radarr/),
+    ).toBeVisible();
+    await expect(
+      panel.getByText(/Sonarr 1 · Radarr indisponible/),
+    ).toBeVisible();
+    await expect(save).toBeDisabled();
+    expect(
+      await page.evaluate(
+        () =>
+          globalThis.document.documentElement.scrollWidth <=
+          globalThis.innerWidth,
+      ),
+    ).toBe(true);
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});
