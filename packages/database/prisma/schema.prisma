@@ -1590,6 +1590,7 @@ model OAuthProviderBinding {
   id            Int    @id
   bindingDigest String @map("binding_digest")
   highWaterMs   BigInt @map("high_water_ms")
+  revocationHold Boolean @default(false) @map("revocation_hold")
   @@map("oauth_provider_binding")
 }
 
@@ -1643,4 +1644,12 @@ model OAuthReadConsentSource {
   @@index([userId,sourceId])
   @@index([sourceId])
   @@map("oauth_read_consent_sources")
+}
+
+model OAuthProviderRevocation {
+  grantDigest String @id @map("grant_digest")
+  expiresAtMs BigInt @map("expires_at_ms")
+  reason String
+  @@index([expiresAtMs])
+  @@map("oauth_provider_revocations")
 }

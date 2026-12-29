@@ -23,8 +23,15 @@ const models = new Set([
 const revocable = ["AccessToken", "AuthorizationCode", "RefreshToken"];
 const maxLifetimeSeconds = 90 * 24 * 60 * 60;
 const maxRecords = 4096;
+const maxClientRecords = 32;
+const maxClientLifetimeSeconds = 600;
+const maxRevocations = 4096;
 const maxPayloadBytes = 32 * 1024;
 const invalid = () => new Error("OAuth provider state unavailable");
+// Only definitive credential conflicts carry this code. Storage, lease,
+// encryption and capacity failures remain infrastructure errors.
+const grantUnavailable = () =>
+  Object.assign(invalid(), { code: "ARRPILOT_OAUTH_GRANT_UNAVAILABLE" });
 
 function token(value) {
   return (
@@ -200,14 +207,19 @@ export function createDurableOAuthProviderState(
         throw invalid();
       const meta = db
         .prepare(
-          "SELECT binding_digest, high_water_ms FROM oauth_provider_binding WHERE id=1",
+          "SELECT binding_digest, high_water_ms, revocation_hold FROM oauth_provider_binding WHERE id=1",
         )
         .get();
-      if (meta && !equal(meta.binding_digest, binding)) throw invalid();
+      if (
+        meta &&
+        (!equal(meta.binding_digest, binding) || meta.revocation_hold !== 0)
+      )
+        throw invalid();
       // Never create a new binding over orphaned credential records.
       if (
         !meta &&
-        db.prepare("SELECT 1 FROM oauth_provider_state LIMIT 1").get()
+        (db.prepare("SELECT 1 FROM oauth_provider_state LIMIT 1").get() ||
+          db.prepare("SELECT 1 FROM oauth_provider_revocations LIMIT 1").get())
       )
         throw invalid();
       const now = Math.max(current, meta?.high_water_ms ?? 0);
@@ -218,6 +230,9 @@ export function createDurableOAuthProviderState(
       db.prepare("DELETE FROM oauth_provider_state WHERE expires_at_ms<=?").run(
         now,
       );
+      db.prepare(
+        "DELETE FROM oauth_provider_revocations WHERE expires_at_ms<=?",
+      ).run(now);
       // Advance the persisted clock and sweep even when the requested
       // operation is rejected, but discard all of that operation's writes.
       db.exec("SAVEPOINT oauth_provider_operation");
@@ -246,18 +261,67 @@ export function createDurableOAuthProviderState(
       db?.close();
     }
   }
+  function fenced(db, grant) {
+    return (
+      grant !== null &&
+      !!db
+        .prepare(
+          "SELECT 1 FROM oauth_provider_revocations WHERE grant_digest=?",
+        )
+        .get(grant)
+    );
+  }
+  function revokeFamily(db, now, grantId, reason) {
+    const grant = digest("grant", grantId);
+    // Keep replay tombstones at least as long as any token could live. If
+    // bounded storage is exhausted, commit a fail-closed installation hold
+    // rather than permit an unrecorded revocation.
+    if (
+      !fenced(db, grant) &&
+      db.prepare("SELECT count(*) AS n FROM oauth_provider_revocations").get()
+        .n >= maxRevocations
+    ) {
+      db.exec("UPDATE oauth_provider_binding SET revocation_hold=1 WHERE id=1");
+      db.exec(
+        "DELETE FROM oauth_provider_state WHERE model NOT IN ('ProviderKeySet','Client')",
+      );
+      return;
+    }
+    db.prepare(
+      `INSERT INTO oauth_provider_revocations(grant_digest,expires_at_ms,reason)
+      VALUES (?,?,?) ON CONFLICT(grant_digest) DO UPDATE SET
+      expires_at_ms=max(expires_at_ms,excluded.expires_at_ms),
+      reason=CASE WHEN reason='refresh-replay' OR excluded.reason='refresh-replay' THEN 'refresh-replay' ELSE 'revoked' END`,
+    ).run(grant, now + maxLifetimeSeconds * 1000, reason);
+    db.prepare(
+      "DELETE FROM oauth_provider_state WHERE grant_digest=? AND model IN (?,?,?)",
+    ).run(grant, ...revocable);
+    db.prepare(
+      "DELETE FROM oauth_provider_state WHERE model='Grant' AND id_digest=?",
+    ).run(id("Grant", grantId));
+  }
   function read(db, model, value) {
-    return db
+    if (model === "Grant" && fenced(db, digest("grant", value)))
+      return undefined;
+    const row = db
       .prepare(
         "SELECT * FROM oauth_provider_state WHERE model=? AND id_digest=?",
       )
       .get(model, id(model, value));
+    return row &&
+      (!revocable.includes(model) ||
+        (row.grant_digest !== null && !fenced(db, row.grant_digest)))
+      ? row
+      : undefined;
   }
 
   return Object.freeze({
     issuer,
     async admit() {
       return operate(() => true);
+    },
+    async revokeRefreshFamily(grantId) {
+      operate((db, now) => revokeFamily(db, now, grantId, "refresh-replay"));
     },
     adapter(model) {
       if (!models.has(model)) throw invalid();
@@ -267,14 +331,28 @@ export function createDurableOAuthProviderState(
             !Number.isSafeInteger(expiresIn) ||
             expiresIn < 1 ||
             expiresIn > maxLifetimeSeconds ||
+            (model === "Client" && expiresIn > maxClientLifetimeSeconds) ||
             !payload ||
             Array.isArray(payload) ||
             typeof payload !== "object"
           )
             throw invalid();
-          operate((db, now) => {
+          const saved = operate((db, now) => {
             const old = read(db, model, value);
             if (createOnly && old) throw invalid();
+            // The synthetic dynamic registration path has its own persistent
+            // capacity and bounded lifetime. It cannot consume the full
+            // credential store or extend an existing registration.
+            if (
+              model === "Client" &&
+              (old ||
+                db
+                  .prepare(
+                    "SELECT count(*) AS n FROM oauth_provider_state WHERE model='Client'",
+                  )
+                  .get().n >= maxClientRecords)
+            )
+              throw invalid();
             const previous = open(old);
             if (
               !old &&
@@ -299,6 +377,20 @@ export function createDurableOAuthProviderState(
               grant_digest: optional("grant", snapshot.grantId),
               expires_at_ms: now + expiresIn * 1000,
             };
+            if (
+              (model === "Grant" || revocable.includes(model)) &&
+              fenced(
+                db,
+                model === "Grant" ? digest("grant", value) : row.grant_digest,
+              )
+            )
+              return false;
+            if (
+              revocable.includes(model) &&
+              (row.grant_digest === null ||
+                (old && old.grant_digest !== row.grant_digest))
+            )
+              throw invalid();
             // A consumed code/ticket's deadline is never extended. Rewriting
             // it cannot clear its consumption marker.
             if (previous?.consumed !== undefined)
@@ -321,46 +413,67 @@ export function createDurableOAuthProviderState(
               row.expires_at_ms,
               envelope,
             );
+            return true;
           });
+          if (!saved) throw grantUnavailable();
         },
         async find(value) {
           return operate((db) => open(read(db, model, value)));
         },
         async findByUid(uid) {
-          return operate((db) =>
-            open(
-              db
-                .prepare(
-                  "SELECT * FROM oauth_provider_state WHERE model=? AND uid_digest=?",
-                )
-                .get(model, digest("uid", uid, model)),
-            ),
-          );
+          return operate((db) => {
+            const row = db
+              .prepare(
+                "SELECT * FROM oauth_provider_state WHERE model=? AND uid_digest=?",
+              )
+              .get(model, digest("uid", uid, model));
+            return row &&
+              (!revocable.includes(model) ||
+                (row.grant_digest !== null && !fenced(db, row.grant_digest)))
+              ? open(row)
+              : undefined;
+          });
         },
         async consume(value) {
-          operate((db, now) => {
+          const success = operate((db, now) => {
             const row = read(db, model, value);
             const payload = open(row);
-            if (!payload || payload.consumed !== undefined) throw invalid();
+            if (!payload) {
+              if (model === "RefreshToken") return false;
+              throw invalid();
+            }
+            if (payload.consumed !== undefined) {
+              // Two concurrent refresh requests can both see an unconsumed
+              // record in the provider before either calls consume. The
+              // atomic second consumer MUST fence the whole family, including
+              // future saves from the first request. Commit before rejecting.
+              if (model === "RefreshToken" && token(payload.grantId)) {
+                revokeFamily(db, now, payload.grantId, "refresh-replay");
+                return false;
+              }
+              throw invalid();
+            }
             payload.consumed = Math.floor(now / 1000);
             db.prepare(
               "UPDATE oauth_provider_state SET envelope=? WHERE model=? AND id_digest=?",
             ).run(seal(row, payload), model, row.id_digest);
+            return true;
           });
+          if (!success) throw grantUnavailable();
         },
         async destroy(value) {
-          operate((db) => {
+          operate((db, now) => {
+            if (model === "Grant") {
+              revokeFamily(db, now, value, "revoked");
+              return;
+            }
             db.prepare(
               "DELETE FROM oauth_provider_state WHERE model=? AND id_digest=?",
             ).run(model, id(model, value));
           });
         },
         async revokeByGrantId(grantId) {
-          operate((db) => {
-            db.prepare(
-              "DELETE FROM oauth_provider_state WHERE grant_digest=? AND model IN (?,?,?)",
-            ).run(digest("grant", grantId), ...revocable);
-          });
+          operate((db, now) => revokeFamily(db, now, grantId, "revoked"));
         },
       });
     },
@@ -402,6 +515,8 @@ export function createLeasedDurableOAuthProviderState(
   return Object.freeze({
     issuer: state.issuer,
     admit: () => enqueue(() => state.admit()),
+    revokeRefreshFamily: (grantId) =>
+      enqueue(() => state.revokeRefreshFamily(grantId)),
     adapter(model) {
       const adapter = state.adapter(model);
       return Object.freeze({

@@ -2006,7 +2006,7 @@ export function assertDatabaseSchema(databasePath) {
       "DATABASE_SCHEMA_LAYOUT",
     );
     db.prepare(
-      "SELECT id,binding_digest,high_water_ms FROM oauth_provider_binding LIMIT 0",
+      "SELECT id,binding_digest,high_water_ms,revocation_hold FROM oauth_provider_binding LIMIT 0",
     );
     db.prepare(
       "SELECT model,id_digest,uid_digest,grant_digest,expires_at_ms,envelope FROM oauth_provider_state LIMIT 0",
@@ -2058,6 +2058,36 @@ export function assertDatabaseSchema(databasePath) {
           "SELECT 1 FROM oauth_provider_state WHERE NOT EXISTS (SELECT 1 FROM oauth_provider_binding WHERE id=1) LIMIT 1",
         )
         .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      table.get("oauth_provider_revocations"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT grant_digest,expires_at_ms,reason FROM oauth_provider_revocations LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT 1 FROM pragma_index_list('oauth_provider_revocations') WHERE name='oauth_provider_revocations_expires_at_ms_idx' AND "unique"=0 AND partial=0`,
+        )
+        .get() &&
+        db
+          .prepare(
+            "SELECT name FROM pragma_table_info('oauth_provider_revocations') WHERE pk=1",
+          )
+          .get()?.name === "grant_digest" &&
+        db
+          .prepare(
+            "SELECT name FROM pragma_index_info('oauth_provider_revocations_expires_at_ms_idx')",
+          )
+          .get()?.name === "expires_at_ms" &&
+        !db
+          .prepare(
+            "SELECT 1 FROM oauth_provider_revocations WHERE NOT EXISTS (SELECT 1 FROM oauth_provider_binding WHERE id=1) LIMIT 1",
+          )
+          .get(),
       "DATABASE_SCHEMA_LAYOUT",
     );
     for (const name of [

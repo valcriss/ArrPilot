@@ -90,6 +90,8 @@ export async function createDurableOAuthFixtureMaterial(
         throw new Error("Unsupported OAuth fixture model");
       return store.adapter(model);
     },
+    revokeRefreshFamily: (grantId: string) =>
+      store.revokeRefreshFamily(grantId),
     close: () => store.close(),
   });
 }

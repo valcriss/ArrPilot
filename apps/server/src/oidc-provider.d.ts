@@ -24,5 +24,9 @@ declare module "oidc-provider" {
     };
     Check: typeof Check;
   };
-  export const errors: { InvalidTarget: new (reason: string) => Error };
+  export const errors: {
+    InvalidTarget: new (reason: string) => Error;
+    InvalidGrant: new (reason: string) => Error;
+    InvalidClientMetadata: new (reason: string) => Error;
+  };
 }

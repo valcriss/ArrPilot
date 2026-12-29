@@ -125,6 +125,16 @@ export function createDurableOAuthFixtureReadConsent({
         return false;
       }
     },
+    async revokeGrant(actor, id) {
+      try {
+        if (closed || actor !== accountId) return false;
+        const changed = await store.revokeGrant(actor, id);
+        if (changed) invalidatePrivateCatalogueObservations();
+        return changed;
+      } catch {
+        return false;
+      }
+    },
     close() {
       closed = true;
       store.close();
