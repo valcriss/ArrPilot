@@ -109,6 +109,13 @@ et qu’aucun proxy ou routage existant ne le cible. Ni la valeur de clé ni une
 source ne doivent être ajoutées à l'environnement. Les journaux du
 conteneur sont désactivés ; le healthcheck indique la vie du serveur,
 pas la réussite d'une connexion authentifiée ou d'une lecture Arr.
+Le vérificateur de recette exige deux rendus JSON issus des mêmes fichiers
+Compose : le modèle résolu et le modèle non interpolé, non normalisé et
+sans résolution des chemins. Compose v2 peut omettre le booléen
+`create_host_path: false` dans le modèle résolu, tandis que Compose v5
+peut omettre `true`. Seul le rendu brut doit donc prouver explicitement
+`false` pour chaque fichier privé. Un rendu brut absent ou ambigu est
+refusé.
 
 Depuis la copie de cette recette, avec le profil explicitement accepté :
 
@@ -193,6 +200,12 @@ existing reverse proxy routes to it. Never pass key contents. With the
 explicitly approved manual profile, render the Compose and start only
 `private-web-service` (see the commands above). Container logs are disabled
 and the healthcheck is process liveness, not successful login or Arr IO.
+The candidate verifier requires the resolved JSON and a second rendering
+from the same Compose files without interpolation, normalization or path
+resolution. Compose v2 may omit `create_host_path: false` in the resolved
+JSON, while Compose v5 may omit `true`. The raw rendering must explicitly
+prove `false` for each private file; a missing or ambiguous raw proof is
+refused.
 
 Setup mode does not contact Arr sources. For explicitly approved pinned
 synthetic sources, stop it and add the `private-web-active.compose.yaml`

@@ -56,8 +56,9 @@ def normalized_mounts(items):
             bind = item.get("bind", {})
             if not isinstance(bind, dict) or set(bind) - {"create_host_path"}:
                 return None
-            # Compose config JSON omits an explicit false in this field.
-            # A true value is retained and rejected by the expected mount.
+            # Compose v2 can omit false and v5 can omit true. An omitted
+            # value is only acceptable with the separately checked raw
+            # explicit false. An explicit true is always rejected.
             entry["create_host_path"] = bind.get("create_host_path", False)
         elif entry["type"] == "volume":
             volume = item.get("volume", {})
@@ -69,7 +70,53 @@ def normalized_mounts(items):
     return result
 
 
-def review(config, digest, initializer, port, key, approval=None):
+def raw_bind_flags_valid(raw_config, approval):
+    """The no-interpolate/no-normalize/no-path-resolution JSON must come
+    from the same Compose files. Both v2 and v5 retain explicit booleans
+    here, whereas normal JSON omits opposite values in the two versions.
+    Never accept an absent or true create_host_path in the raw rendering.
+    """
+    if not isinstance(raw_config, dict) or raw_config.get("name") != "arrpilot-recette":
+        return False
+    services = raw_config.get("services")
+    if not isinstance(services, dict):
+        return False
+    web = services.get("private-web-service")
+    if not isinstance(web, dict):
+        return False
+    expected = [
+        {"type": "volume", "source": "installation-data", "target": "/var/lib/arrpilot"},
+        {"type": "bind",
+         "source": "${ARRPILOT_PRIVATE_WEB_KEY_FILE:?Set the absolute private installation key file}",
+         "target": "/run/arrpilot/installation.key", "read_only": True,
+         "bind": {"create_host_path": False}},
+    ]
+    if approval:
+        expected.append({
+            "type": "bind",
+            "source": "${ARRPILOT_PRIVATE_WEB_APPROVAL_FILE:?Set the absolute private source approval file}",
+            "target": "/run/arrpilot/approval.json", "read_only": True,
+            "bind": {"create_host_path": False},
+        })
+    mounts = web.get("volumes")
+    if not isinstance(mounts, list) or len(mounts) != len(expected):
+        return False
+    if any(not isinstance(item, dict) for item in mounts):
+        return False
+    actual = {item.get("target"): item for item in mounts if isinstance(item.get("target"), str)}
+    if len(actual) != len(expected):
+        return False
+    for wanted in expected:
+        item = actual.get(wanted["target"])
+        if item != wanted:
+            return False
+        # Python considers 0 == False; require a genuine JSON boolean.
+        if wanted["type"] == "bind" and (item["bind"]["create_host_path"] is not False or item["read_only"] is not True):
+            return False
+    return True
+
+
+def review(config, digest, initializer, port, key, approval=None, *, raw_config=None):
     if (
         not isinstance(config, dict)
         or not DIGEST.fullmatch(digest)
@@ -81,7 +128,7 @@ def review(config, digest, initializer, port, key, approval=None):
         or (approval is not None and (not absolute_local(approval) or approval == key))
     ):
         return False
-    if config.get("name") != "arrpilot-recette":
+    if config.get("name") != "arrpilot-recette" or not raw_bind_flags_valid(raw_config, approval):
         return False
     services = config.get("services")
     if not isinstance(services, dict) or set(services) != {"first-run", "server", "private-web-service"}:
@@ -142,15 +189,18 @@ def review(config, digest, initializer, port, key, approval=None):
 
 
 def main(args):
-    if len(args) not in (5, 6):
+    if len(args) not in (7, 8) or args[0] != "--raw-config":
         return 2
-    source, digest, initializer, port, key, *approval = args
+    _, raw_source, source, digest, initializer, port, key, *approval = args
     try:
-        if Path(source).stat().st_size > 128 * 1024:
+        if any(Path(p).stat().st_size > 128 * 1024 for p in (source, raw_source)):
             raise ValueError("Oversized Compose configuration")
         with open(source, encoding="utf-8") as handle:
             document = json.load(handle)
-        valid = review(document, digest, initializer, port, key, approval[0] if approval else None)
+        with open(raw_source, encoding="utf-8") as handle:
+            raw = json.load(handle)
+        valid = review(document, digest, initializer, port, key,
+                       approval[0] if approval else None, raw_config=raw)
     except (OSError, ValueError, TypeError):
         valid = False
     print(json.dumps({"status": "private-web-config-verified" if valid else "refused",

@@ -82,9 +82,33 @@ def document(active=False):
     }
 
 
+def raw_document(active=False):
+    cfg = document(active)
+    mounts = cfg["services"]["private-web-service"]["volumes"]
+    mounts[1]["source"] = "${ARRPILOT_PRIVATE_WEB_KEY_FILE:?Set the absolute private installation key file}"
+    if active:
+        mounts[2]["source"] = "${ARRPILOT_PRIVATE_WEB_APPROVAL_FILE:?Set the absolute private source approval file}"
+    return cfg
+
+
 class PrivateCandidateWebComposeTests(unittest.TestCase):
-    def assert_review(self, config, valid, approval=None):
-        self.assertEqual(module.review(config, DIGEST, INITIALIZER, "18080", KEY, approval), valid)
+    def assert_review(self, config, valid, approval=None, raw=None):
+        self.assertEqual(module.review(config, DIGEST, INITIALIZER, "18080", KEY, approval,
+                                       raw_config=raw if raw is not None else raw_document(bool(approval))), valid)
+
+    def test_normalized_omission_is_not_enough_on_compose_v2_or_v5(self):
+        for normalized in ({}, {"create_host_path": False}):
+            cfg = document()
+            cfg["services"]["private-web-service"]["volumes"][1]["bind"] = normalized
+            self.assert_review(cfg, True)
+            for raw_flag in ({}, {"create_host_path": True}, {"create_host_path": 0}):
+                raw = raw_document()
+                raw["services"]["private-web-service"]["volumes"][1]["bind"] = raw_flag
+                self.assert_review(cfg, False, raw=raw)
+            self.assertFalse(module.review(cfg, DIGEST, INITIALIZER, "18080", KEY))
+        raw = raw_document(True)
+        raw["services"]["private-web-service"]["volumes"][2]["bind"] = {}
+        self.assert_review(document(True), False, APPROVAL, raw=raw)
 
     def test_raw_bind_sources_explicitly_forbid_host_path_creation(self):
         for name in ("private-web-service.compose.yaml", "private-web-active.compose.yaml"):
@@ -173,10 +197,10 @@ class PrivateCandidateWebComposeTests(unittest.TestCase):
 
     def test_relative_paths_and_noncanonical_ports_are_rejected(self):
         for key in ("relative.key", "//fixture/key", "/", "/fixture/../secret", "/fixture/key "):
-            self.assertFalse(module.review(document(), DIGEST, INITIALIZER, "18080", key))
+            self.assertFalse(module.review(document(), DIGEST, INITIALIZER, "18080", key, raw_config=raw_document()))
         for port in ("0", "01024", "1023", "65536", "18080.0", "1:8080"):
-            self.assertFalse(module.review(document(), DIGEST, INITIALIZER, port, KEY))
-        self.assertFalse(module.review(document(True), DIGEST, INITIALIZER, "18080", KEY, KEY))
+            self.assertFalse(module.review(document(), DIGEST, INITIALIZER, port, KEY, raw_config=raw_document()))
+        self.assertFalse(module.review(document(True), DIGEST, INITIALIZER, "18080", KEY, KEY, raw_config=raw_document(True)))
 
 
 # Shell lifecycle contract only: no Docker daemon, actual network or sudo call.
@@ -244,10 +268,14 @@ elif command == "docker":
         if "-p" in args:
             state["project"] = args[args.index("-p") + 1]
         if "config" in args:
-            d = runpy.run_path(os.environ["NATIVE_FIXTURE_TEST"])["document"]()
-            web = d["services"]["private-web-service"]
-            web["environment"]["ARRPILOT_PORT"] = os.environ["ARRPILOT_PRIVATE_WEB_PORT"]
-            web["volumes"][1]["source"] = os.environ["ARRPILOT_PRIVATE_WEB_KEY_FILE"]
+            fixtures = runpy.run_path(os.environ["NATIVE_FIXTURE_TEST"])
+            if "--no-interpolate" in args:
+                d = fixtures["raw_document"]()
+            else:
+                d = fixtures["document"]()
+                web = d["services"]["private-web-service"]
+                web["environment"]["ARRPILOT_PORT"] = os.environ["ARRPILOT_PRIVATE_WEB_PORT"]
+                web["volumes"][1]["source"] = os.environ["ARRPILOT_PRIVATE_WEB_KEY_FILE"]
             print(json.dumps(d))
         elif "run" in args:
             if "doctor" in args:

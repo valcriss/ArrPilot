@@ -53,7 +53,8 @@ base=(docker compose --env-file "$scratch/empty.env" --profile private-web-servi
 # The shipping pair and mount contract are verified before substituting the
 # already-tested local image names, in a unique disposable Compose project.
 "${base[@]}" config --format json > "$scratch/config.json"
-python3 "$root/docker/recette/verify-private-web-compose.py" "$scratch/config.json" \
+"${base[@]}" config --no-interpolate --no-normalize --no-path-resolution --format json > "$scratch/config-raw.json"
+python3 "$root/docker/recette/verify-private-web-compose.py" --raw-config "$scratch/config-raw.json" "$scratch/config.json" \
   "$ARRPILOT_RUNTIME_DIGEST" "$ARRPILOT_INIT_DIGEST" "$ARRPILOT_PRIVATE_WEB_PORT" "$ARRPILOT_PRIVATE_WEB_KEY_FILE"
 cat > "$scratch/local.yaml" <<YAML
 services:
