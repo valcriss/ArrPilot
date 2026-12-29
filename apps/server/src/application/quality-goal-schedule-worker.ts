@@ -2,8 +2,10 @@ import {
   observeQualityGoalGroup,
   sameQualityGoalGroupTargets,
   readOwnedGoalList,
+  readOwnedQualityGoalMembership,
   matchesQualityGoalGroupReference,
 } from "./private-quality-goal-group.js";
+import { observeMixedQualityGoalList } from "./private-quality-goal-mixed-list.js";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
@@ -71,8 +73,104 @@ export function createQualityGoalScheduleWorker({
       };
       const sampleGroup = async () => {
         if (!d.group) return "matched" as const;
-        const ref = d.group.reference,
-          pin = approval.find(ref.source);
+        const ref = d.group.reference;
+        if (ref.kind === "mixed-personal-list") {
+          function sourceRevision(source: string) {
+            return d.targets.find((t) => t.source === source)?.sourceRevision;
+          }
+          const result = await observeMixedQualityGoalList(
+            ref,
+            {
+              canContinue,
+              read: async (source, listId) => {
+                const revision = sourceRevision(source);
+                if (
+                  !revision ||
+                  !approval.find(source) ||
+                  !(await canContinue())
+                )
+                  return null;
+                const snapshot = await readOwnedQualityGoalMembership(
+                  async (page) =>
+                    (await canContinue())
+                      ? store.runLibraryPersonalList(claimed.actor, "read", {
+                          source,
+                          revision,
+                          listId,
+                          page,
+                        })
+                      : null,
+                  listId,
+                );
+                return (await canContinue()) ? { snapshot, revision } : null;
+              },
+              preview: async (single, expectedRevision, readList) => {
+                const pin = approval.find(single.source);
+                if (
+                  !pin ||
+                  sourceRevision(single.source) !== expectedRevision ||
+                  !(await canContinue())
+                )
+                  return null;
+                const digest = Buffer.from(pin.keySha256, "hex");
+                try {
+                  const readKey = async (id: string, abort: AbortSignal) =>
+                    id === single.source &&
+                    !abort.aborted &&
+                    (await canContinue())
+                      ? store.readLibraryQualityGoalScheduleKey(
+                          claim,
+                          id,
+                          pin.baseUrl,
+                          pin.address,
+                          digest,
+                          openEnvelope,
+                        )
+                      : null;
+                  return await observeQualityGoalGroup(
+                    { admit: approval.admit, connect, readKey },
+                    {
+                      kind:
+                        single.kind === "sonarr-personal-list"
+                          ? "Sonarr"
+                          : "Radarr",
+                      instanceId: single.source,
+                      storedBaseUrl: pin.baseUrl,
+                      addresses: [pin.address],
+                    },
+                    { signal: timeout, canContinue },
+                    single,
+                    readList,
+                    true,
+                  );
+                } finally {
+                  digest.fill(0);
+                }
+              },
+            },
+            {
+              films: d.targets.flatMap((t) =>
+                t.target.kind === "film" ? [t.target.tmdbId] : [],
+              ),
+              series: ref.series.map((r) => r.tvdbId),
+            },
+          );
+          if (
+            !("revisions" in result) ||
+            !result.revisions ||
+            result.revisions.film !== sourceRevision(ref.filmSource) ||
+            result.revisions.series !== sourceRevision(ref.seriesSource) ||
+            !(await canContinue())
+          )
+            return "unavailable" as const;
+          if (result.state === "changed") return "changed" as const;
+          if (result.state !== "observed") return "unavailable" as const;
+          return matchesQualityGoalGroupReference(ref, result.reference) &&
+            sameQualityGoalGroupTargets(result.targets, d.targets)
+            ? ("matched" as const)
+            : ("changed" as const);
+        }
+        const pin = approval.find(ref.source);
         if (!pin || !(await canContinue())) return "unavailable" as const;
         const digest = Buffer.from(pin.keySha256, "hex");
         try {

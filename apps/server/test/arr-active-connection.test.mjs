@@ -1405,6 +1405,190 @@ test("local Web activation and current grant bind real TLS reads and separate MC
     ).result.state,
     "deleted",
   );
+  const mixedNew = await writeList({
+    action: "create",
+    name: "Synthetic mixed list",
+    kind: "custom",
+  });
+  assert.equal(mixedNew.result.state, "saved");
+  const mixedListId = mixedNew.result.list.id;
+  const mixedMembers = [
+    { kind: "film", canonicalId: 401 },
+    { kind: "series", canonicalId: 401 },
+    { kind: "series", canonicalId: 402 },
+  ];
+  for (const [index, reference] of mixedMembers.entries()) {
+    assert.equal(
+      (
+        await writeList({
+          action: "add-item",
+          listId: mixedListId,
+          expectedVersion: index + 1,
+          reference,
+          title: null,
+        })
+      ).result.state,
+      "saved",
+    );
+  }
+  const mixedRef = {
+    kind: "mixed-personal-list",
+    listId: mixedListId,
+    filmSource: radarrId,
+    seriesSource: sonarrId,
+  };
+  const mixedBeforeDenied = totalReads();
+  assert.equal(
+    (
+      await recipientSdk.callTool({
+        name: "preview_quality_goal_group",
+        arguments: mixedRef,
+      })
+    ).isError,
+    true,
+  );
+  assert.deepEqual(
+    await secondRun({ action: "quality-goal-preview-group", query: mixedRef }),
+    { state: "denied" },
+  );
+  assert.equal(totalReads(), mixedBeforeDenied);
+  const mixedPreview = await run({
+    action: "quality-goal-preview-group",
+    query: mixedRef,
+  });
+  assert.equal(
+    mixedPreview.result?.state,
+    "observed",
+    JSON.stringify(mixedPreview),
+  );
+  assert.deepEqual(
+    mixedPreview.result.reference.series,
+    sonPreview.result.reference.series,
+  );
+  assert.deepEqual(mixedPreview.result.targets, [
+    ...goalTargets,
+    ...sonPreview.result.targets,
+  ]);
+  const mixedViaMcp = await ownerSdk.callTool({
+    name: "preview_quality_goal_group",
+    arguments: mixedRef,
+  });
+  assert.deepEqual(mixedViaMcp.structuredContent, mixedPreview.result);
+  const mixedDraft = {
+    ...goalQuery,
+    criterion: "declared-file",
+    targets: mixedPreview.result.targets,
+    group: mixedPreview.result.reference,
+  };
+  assert.equal(
+    (
+      await send({
+        action: "quality-goal-create",
+        query: { ...mixedDraft, group: mixedRef },
+      })
+    ).status,
+    400,
+  );
+  const mixedCreated = await run({
+    action: "quality-goal-create",
+    query: mixedDraft,
+  });
+  assert.equal(
+    mixedCreated.result?.state,
+    "created",
+    JSON.stringify(mixedCreated),
+  );
+  const mixedRead = {
+    goalId: mixedCreated.result.goalId,
+    sources: [radarrId, sonarrId],
+  };
+  assert.equal(
+    (
+      await ownerSdk.callTool({
+        name: "get_quality_goal",
+        arguments: { ...mixedRead, sources: [radarrId] },
+      })
+    ).isError,
+    true,
+  );
+  assert.equal(
+    (
+      await run({
+        action: "quality-goal-configure-schedule",
+        query: { ...scheduleInput, ...mixedRead },
+      })
+    ).result.schedule.status,
+    "enabled",
+  );
+  const dueMixed = () =>
+    f.withDb((db) =>
+      db
+        .prepare(
+          "UPDATE library_quality_goal_schedules SET next_due_at_ms=? WHERE goal_id=?",
+        )
+        .run(Date.now(), mixedRead.goalId),
+    );
+  dueMixed();
+  assert.equal((await worker()).state, "finished");
+  let mixedBefore = (
+    await ownerSdk.callTool({ name: "get_quality_goal", arguments: mixedRead })
+  ).structuredContent.goal;
+  assert.equal(mixedBefore.group.state, "reviewed");
+  assert.equal(mixedBefore.progress.total, mixedDraft.targets.length);
+  assert.equal(
+    (
+      await writeList({
+        action: "move-item",
+        listId: mixedListId,
+        expectedVersion: 4,
+        reference: { kind: "series", canonicalId: 402 },
+        position: 1,
+      })
+    ).result.state,
+    "saved",
+  );
+  dueMixed();
+  assert.equal((await worker()).state, "finished");
+  mixedBefore = (
+    await ownerSdk.callTool({ name: "get_quality_goal", arguments: mixedRead })
+  ).structuredContent.goal;
+  assert.equal(mixedBefore.group.state, "reviewed");
+
+  assert.equal(
+    (
+      await writeList({
+        action: "remove-item",
+        listId: mixedListId,
+        expectedVersion: 5,
+        reference: { kind: "series", canonicalId: 402 },
+      })
+    ).result.state,
+    "saved",
+  );
+  const beforeMixedChanged = totalReads();
+  dueMixed();
+  assert.equal((await worker()).state, "suspended");
+  const mixedAfter = (
+    await ownerSdk.callTool({ name: "get_quality_goal", arguments: mixedRead })
+  ).structuredContent.goal;
+  assert.equal(mixedAfter.group.state, "review-required");
+  assert.deepEqual(mixedAfter.progress, mixedBefore.progress);
+  assert.deepEqual(mixedAfter.targets, mixedBefore.targets);
+  assert.equal(totalReads(), beforeMixedChanged);
+  assert.equal(
+    (
+      await run({
+        action: "quality-goal-manage",
+        query: {
+          ...mixedRead,
+          action: "delete",
+          expectedVersion: 1,
+          confirmedByUser: true,
+        },
+      })
+    ).result.state,
+    "deleted",
+  );
   son.setReferenceScenario("normal");
   assert.equal(son.countSeriesPosts() + son.countEpisodeMonitoringPuts(), 0);
 

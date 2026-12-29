@@ -95,7 +95,7 @@ function fixture(qualified = true) {
   };
   const owner = { actor: "owner", definition: d };
   const store = {
-    runLibraryPersonalList: vi.fn(async () => ({
+    runLibraryPersonalList: vi.fn(async (): Promise<unknown> => ({
       state: "unavailable" as const,
     })),
     claimLibraryQualityGoalSchedule: vi.fn(async () => ({
@@ -199,4 +199,93 @@ test("worker refuses overlap and respects cancellation", async () => {
   resolve?.({ state: "claimed", claim, actor: "owner", definition: f.d });
   expect(await running).toEqual({ state: "unavailable" });
   expect(f.store.finishLibraryQualityGoalSchedule).not.toHaveBeenCalled();
+});
+
+test("mixed scheduled goal checks both pinned sources and refuses stale list composition before native evidence", async () => {
+  const other = "arr-00000000-0000-0000-0000-000000000002",
+    listId = "22222222-2222-4222-8222-222222222222";
+  const series = [
+    { seriesId: 31, tvdbId: 401 },
+    { seriesId: 32, tvdbId: 402 },
+  ];
+  const setup = () => {
+    const f = fixture();
+    Object.assign(f.d, {
+      group: {
+        reference: {
+          kind: "mixed-personal-list",
+          listId,
+          filmSource: source,
+          seriesSource: other,
+          series,
+        },
+        state: "reviewed",
+        checkedAtMs: Date.now(),
+      },
+      targets: [
+        f.d.targets[0],
+        {
+          source: other,
+          target: {
+            kind: "episode",
+            seriesId: 31,
+            episodeId: 41,
+            seasonNumber: 1,
+            episodeNumber: 1,
+          },
+          activationId: "33333333-3333-4333-8333-333333333333",
+          sourceRevision: "b".repeat(64),
+          profileRevision: null,
+        },
+      ],
+    });
+    f.store.runLibraryPersonalList.mockResolvedValue({
+      state: "visible",
+      list: { id: listId, owned: true, version: 2, itemCount: 2 },
+      page: 1,
+      total: 2,
+      nextPage: null,
+      items: [
+        { kind: "film", canonicalId: 401, position: 1 },
+        { kind: "series", canonicalId: 401, position: 2 },
+      ],
+    });
+    return f;
+  };
+  const f = setup();
+  expect(await f.worker()).toEqual({ state: "finished" });
+  expect(f.store.finishLibraryQualityGoalSchedule).toHaveBeenCalledWith(claim, {
+    progress: null,
+    groupCheck: {
+      state: "changed",
+      definitionVersion: 1,
+      checkedAtMs: expect.any(Number),
+    },
+  });
+  expect(f.store.readLibraryQualityGoalScheduleKey).not.toHaveBeenCalled();
+  expect(f.store.runLibraryPersonalList).toHaveBeenCalledWith(
+    "owner",
+    "read",
+    expect.objectContaining({ source, revision: "a".repeat(64), listId }),
+  );
+  expect(f.store.runLibraryPersonalList).toHaveBeenCalledWith(
+    "owner",
+    "read",
+    expect.objectContaining({
+      source: other,
+      revision: "b".repeat(64),
+      listId,
+    }),
+  );
+  const denied = setup();
+  const pin = denied.find();
+  denied.find.mockImplementation((...args: unknown[]) =>
+    args[0] === other ? (null as unknown as typeof pin) : pin,
+  );
+  expect(await denied.worker()).toEqual({ state: "finished" });
+  expect(denied.store.finishLibraryQualityGoalSchedule).toHaveBeenCalledWith(
+    claim,
+    { progress: null },
+  );
+  expect(denied.store.readLibraryQualityGoalScheduleKey).not.toHaveBeenCalled();
 });

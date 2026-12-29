@@ -4,9 +4,12 @@ import {
   observeQualityGoalGroup,
   sameQualityGoalGroupTargets,
   readOwnedGoalList,
+  readOwnedQualityGoalMembership,
+  groupTargetsMatch,
   confirmedQualityGoalGroupReference,
   matchesQualityGoalGroupReference,
 } from "./private-quality-goal-group.js";
+import { observeMixedQualityGoalList } from "./private-quality-goal-mixed-list.js";
 import { z } from "zod";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import { createPrivateRead } from "./private-arr-draft-inspection.js";
@@ -66,7 +69,7 @@ export const qualityGoalCreateInput = privateQualityGoalSelection
     (v) =>
       !v.group ||
       (confirmedQualityGoalGroupReference(v.group) &&
-        v.targets.every((t) => t.source === v.group?.source)),
+        groupTargetsMatch(v.group, v.targets)),
   );
 export const qualityGoalReadInput = z.strictObject({ goalId, sources });
 export const qualityGoalHeadersInput = z.strictObject({
@@ -258,7 +261,11 @@ export const qualityGoalView = z
     diskEvidence: z.literal("not-checked"),
     actionability: z.literal("not-established"),
   })
-  .refine((v) => v.progress === null || v.progress.total === v.targets.length);
+  .refine(
+    (v) =>
+      (v.progress === null || v.progress.total === v.targets.length) &&
+      (!v.group || groupTargetsMatch(v.group.reference, v.targets)),
+  );
 export const qualityGoalCreatedOutput = z.strictObject({
   state: z.literal("created"),
   goalId,
@@ -377,7 +384,101 @@ export function createPrivateLibraryQualityGoals(
     guard?: (actor: string, source: string, revision: string) => boolean,
     existingGoal = false,
     expectedListIds?: number[],
-  ) {
+    expectedMixed?: { films: number[]; series: number[] },
+  ): Promise<{
+    preview: z.infer<typeof qualityGoalGroupPreviewOutput>;
+    revisions: Record<string, string>;
+  } | null> {
+    if (reference.kind === "mixed-personal-list") {
+      const expectedKind = (sourceId: string) =>
+        sourceId === reference.filmSource
+          ? "Radarr"
+          : sourceId === reference.seriesSource
+            ? "Sonarr"
+            : null;
+      const result = await observeMixedQualityGoalList(
+        reference,
+        {
+          canContinue: () => live(permission),
+          read: async (sourceId, listId) => {
+            const value = await active(
+              actor,
+              sourceId,
+              permission,
+              async (_read, input, permit, revision) => {
+                if (
+                  input.kind !== expectedKind(sourceId) ||
+                  (guard && !guard(actor, sourceId, revision))
+                )
+                  return null;
+                const snapshot = await readOwnedQualityGoalMembership(
+                  async (page) =>
+                    (await permit.canContinue())
+                      ? options.store.runLibraryPersonalList(actor, "read", {
+                          source: sourceId,
+                          revision,
+                          listId,
+                          page,
+                        })
+                      : null,
+                  listId,
+                );
+                return (await permit.canContinue()) &&
+                  (!guard || guard(actor, sourceId, revision))
+                  ? { snapshot, revision }
+                  : null;
+              },
+            );
+            return value.state === "available" ? value.value : null;
+          },
+          preview: async (ref, expectedRevision, readList) => {
+            const value = await active(
+              actor,
+              ref.source,
+              permission,
+              async (read, input, permit, revision) => {
+                if (
+                  revision !== expectedRevision ||
+                  input.kind !== expectedKind(ref.source) ||
+                  (guard && !guard(actor, ref.source, revision))
+                )
+                  return null;
+                const preview = await observeQualityGoalGroup(
+                  read,
+                  input,
+                  permit,
+                  ref,
+                  readList,
+                  existingGoal,
+                );
+                return (await permit.canContinue()) &&
+                  (!guard || guard(actor, ref.source, revision))
+                  ? preview
+                  : null;
+              },
+            );
+            return value.state === "available" ? value.value : null;
+          },
+        },
+        expectedMixed,
+      );
+      if (!("reference" in result)) return null;
+      const { revisions, ...preview } = result as typeof result & {
+        revisions?: { film: string; series: string };
+      };
+      const parsed = qualityGoalGroupPreviewOutput.safeParse(preview);
+      return parsed.success
+        ? {
+            preview: parsed.data,
+            revisions: revisions
+              ? {
+                  [reference.filmSource]: revisions.film,
+                  [reference.seriesSource]: revisions.series,
+                }
+              : {},
+          }
+        : null;
+    }
     const value = await active(
       actor,
       reference.source,
@@ -410,7 +511,7 @@ export function createPrivateLibraryQualityGoals(
           expectedListIds,
         );
         return !guard || guard(actor, reference.source, revision)
-          ? { preview, revision }
+          ? { preview, revisions: { [reference.source]: revision } }
           : null;
       },
     );
@@ -696,9 +797,13 @@ export function createPrivateLibraryQualityGoals(
               last.preview.targets,
               q.data.targets,
             ) ||
-            revisions.some(
-              (r) => r !== last.revision || r !== firstGroup?.revision,
-            )
+            revisions.some((r, i) => {
+              const source = q.data.targets[i]!.source;
+              return (
+                r !== last.revisions[source] ||
+                r !== firstGroup?.revisions[source]
+              );
+            })
           )
             return unavailable;
         }
@@ -848,11 +953,21 @@ export function createPrivateLibraryQualityGoals(
                   t.target.kind === "film" ? t.target.tmdbId : 0,
                 )
               : undefined,
+            d.group.reference.kind === "mixed-personal-list"
+              ? {
+                  films: d.targets.flatMap((t) =>
+                    t.target.kind === "film" ? [t.target.tmdbId] : [],
+                  ),
+                  series: d.group.reference.series.map((r) => r.tvdbId),
+                }
+              : undefined,
           );
           if (
             !sample ||
             sample.preview.state === "unavailable" ||
-            d.targets.some((t) => t.sourceRevision !== sample.revision)
+            d.targets.some(
+              (t) => t.sourceRevision !== sample.revisions[t.source],
+            )
           )
             return "unavailable" as const;
           return sample.preview.state === "observed" &&

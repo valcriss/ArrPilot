@@ -37,6 +37,13 @@ export type LibraryQualityGoalGroupRef =
       listId: string;
       series: { seriesId: number; tvdbId: number }[];
     }
+  | {
+      kind: "mixed-personal-list";
+      filmSource: string;
+      seriesSource: string;
+      listId: string;
+      series: { seriesId: number; tvdbId: number }[];
+    }
   | { kind: "radarr-instance"; source: string }
   | { kind: "radarr-personal-list"; source: string; listId: string };
 export type LibraryQualityGoalGroup = {

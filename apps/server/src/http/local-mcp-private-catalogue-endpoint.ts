@@ -1091,7 +1091,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "preview_quality_goal_group",
           {
             description:
-              "Read an exact bounded group of up to 25 known native identities from an approved Sonarr series, small Sonarr or Radarr instance, locally known Radarr collection, or homogeneous owned personal list on the matching approved source. For Sonarr aggregates confirm the returned series manifest, including series with no known episodes. Unregistered, unidentified, oversized or inaccessible groups are not valid targets. No Arr write or search. Requires preferences:read.",
+              "Read an exact bounded group of up to 25 known native identities from an approved Sonarr series, small Sonarr or Radarr instance, locally known Radarr collection, or owned personal list. A mixed-personal-list requires explicit filmSource (Radarr) and seriesSource (Sonarr), both currently approved, and at least one known target on each; never drops a list member. For Sonarr aggregates and mixed lists confirm the returned series manifest, including series with no known episodes. Unregistered, unidentified, oversized or inaccessible groups are not valid targets. No Arr write or search. Requires preferences:read.",
             inputSchema: qualityGoalGroupReference,
             outputSchema: qualityGoalGroupPreviewOutput,
             annotations: readHints,
@@ -1404,7 +1404,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             "create_quality_goal",
             {
               description:
-                "After explicit confirmation, create a private consultative goal for exact selected film/episode identities or a complete reviewed native group, declared file or configured quality/format cutoff. Reads native declarations to pin the current profile, but never changes Arr or triggers searches or downloads. Requires preferences:write. Do not retry an uncertain create without listing existing goals.",
+                "After explicit confirmation, create a private consultative goal for exact selected film/episode identities or a complete reviewed native group, declared file or configured quality/format cutoff. For a mixed list, include the exact preview reference and all targets across both explicitly approved sources, including the series manifest. Reads native declarations to pin the current profile, but never changes Arr or triggers searches or downloads. Requires preferences:write. Do not retry an uncertain create without listing existing goals.",
               inputSchema: qualityGoalCreateInput,
               outputSchema: qualityGoalCreatedOutput,
               annotations: writeHints,

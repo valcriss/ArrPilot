@@ -21,6 +21,15 @@ const seriesManifest = z
       new Set(rows.map((r) => r.tvdbId)).size === rows.length &&
       rows.every((r, i) => i === 0 || rows[i - 1]!.seriesId < r.seriesId),
   );
+export const mixedQualityGoalReference = z
+  .strictObject({
+    kind: z.literal("mixed-personal-list"),
+    listId: z.uuidv4(),
+    filmSource: source,
+    seriesSource: source,
+    series: seriesManifest.optional(),
+  })
+  .refine((v) => v.filmSource !== v.seriesSource);
 export const qualityGoalGroupReference = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("sonarr-series"),
@@ -45,6 +54,7 @@ export const qualityGoalGroupReference = z.discriminatedUnion("kind", [
     listId: z.uuidv4(),
     series: seriesManifest.optional(),
   }),
+  mixedQualityGoalReference,
   z.strictObject({ kind: z.literal("radarr-instance"), source }),
   z.strictObject({
     kind: z.literal("radarr-personal-list"),
@@ -53,12 +63,25 @@ export const qualityGoalGroupReference = z.discriminatedUnion("kind", [
   }),
 ]);
 type Reference = z.infer<typeof qualityGoalGroupReference>;
+export type SingleQualityGoalGroupReference = Exclude<
+  Reference,
+  { kind: "mixed-personal-list" }
+>;
+export function qualityGoalGroupSources(ref: Reference): string[] {
+  return ref.kind === "mixed-personal-list"
+    ? [ref.filmSource, ref.seriesSource]
+    : [ref.source];
+}
 type AggregateRef = Extract<
   Reference,
-  { kind: "sonarr-instance" | "sonarr-personal-list" }
+  { kind: "sonarr-instance" | "sonarr-personal-list" | "mixed-personal-list" }
 >;
 function isAggregate(ref: Reference): ref is AggregateRef {
-  return ref.kind === "sonarr-instance" || ref.kind === "sonarr-personal-list";
+  return (
+    ref.kind === "sonarr-instance" ||
+    ref.kind === "sonarr-personal-list" ||
+    ref.kind === "mixed-personal-list"
+  );
 }
 export function confirmedQualityGoalGroupReference(
   ref: Reference,
@@ -71,6 +94,21 @@ export function matchesQualityGoalGroupReference(
   request: Reference,
   observed: Reference,
 ) {
+  if (
+    request.kind === "mixed-personal-list" ||
+    observed.kind === "mixed-personal-list"
+  ) {
+    return (
+      request.kind === "mixed-personal-list" &&
+      observed.kind === "mixed-personal-list" &&
+      request.filmSource === observed.filmSource &&
+      request.seriesSource === observed.seriesSource &&
+      request.listId === observed.listId &&
+      confirmedQualityGoalGroupReference(observed) &&
+      (!request.series ||
+        JSON.stringify(request.series) === JSON.stringify(observed.series))
+    );
+  }
   if (request.kind !== observed.kind || request.source !== observed.source)
     return false;
   if (isAggregate(request) && isAggregate(observed)) {
@@ -99,11 +137,7 @@ export const qualityGoalGroupPreviewOutput = z.discriminatedUnion("state", [
       (v) =>
         v.targets.length === v.knownCount &&
         confirmedQualityGoalGroupReference(v.reference) &&
-        v.targets.every(
-          (t) =>
-            t.source === v.reference.source &&
-            groupTargetMatches(v.reference, t),
-        ),
+        groupTargetsMatch(v.reference, v.targets),
     ),
   z.strictObject({
     state: z.enum([
@@ -118,7 +152,26 @@ export const qualityGoalGroupPreviewOutput = z.discriminatedUnion("state", [
   }),
 ]);
 type Preview = z.infer<typeof qualityGoalGroupPreviewOutput>;
+export function groupTargetsMatch(reference: Reference, targets: Entry[]) {
+  return (
+    targets.every((t) => groupTargetMatches(reference, t)) &&
+    qualityGoalGroupSources(reference).every((src) =>
+      targets.some((t) => t.source === src),
+    )
+  );
+}
 function groupTargetMatches(reference: Reference, v: Entry) {
+  if (reference.kind === "mixed-personal-list") {
+    return v.target.kind === "film"
+      ? v.source === reference.filmSource
+      : v.source === reference.seriesSource &&
+          !!reference.series?.some(
+            (r) =>
+              r.seriesId ===
+              (v.target.kind === "episode" ? v.target.seriesId : 0),
+          );
+  }
+  if (v.source !== reference.source) return false;
   return reference.kind === "sonarr-series"
     ? v.target.kind === "episode" && v.target.seriesId === reference.seriesId
     : isAggregate(reference)
@@ -156,7 +209,7 @@ export function sameQualityGoalGroupTargets(a: Entry[], b: Entry[]) {
   );
 }
 export function projectQualityGoalGroup(
-  reference: Reference,
+  reference: SingleQualityGoalGroupReference,
   raw: unknown,
 ): Preview {
   const parsed = z.array(entry).safeParse(raw);
@@ -192,13 +245,15 @@ export function projectQualityGoalGroup(
 type ListSnapshot =
   | { state: "observed"; ids: number[]; version: number }
   | { state: "missing" | "empty" | "limit" | "unavailable" | "mixed-kind" };
-/** Exactly one owned list, two bounded pages at most. Reject mixed media
- * rather than dropping media silently; require the explicitly selected kind. */
-export async function readOwnedGoalList(
+export type OwnedQualityGoalMembership =
+  | { state: "observed"; films: number[]; series: number[]; version: number }
+  | { state: "missing" | "empty" | "limit" | "unavailable" };
+/** Exactly one owned list, up to 25 canonical identities over two complete
+ * pages of the same version. Film and series IDs belong to distinct namespaces. */
+export async function readOwnedQualityGoalMembership(
   read: (page: number) => Promise<unknown>,
   listId: string,
-  expectedKind: "film" | "series" = "film",
-): Promise<ListSnapshot> {
+): Promise<OwnedQualityGoalMembership> {
   const row = z.object({
     kind: z.enum(["film", "series"]),
     canonicalId: id,
@@ -259,14 +314,36 @@ export async function readOwnedGoalList(
   if (
     items.length !== total ||
     items.some((v, i) => v.position !== i + 1) ||
-    new Set(items.map((v) => v.canonicalId)).size !== total
+    new Set(items.map((v) => v.kind + ":" + v.canonicalId)).size !== total
   )
     return { state: "unavailable" };
-  if (items.some((v) => v.kind !== expectedKind))
+  return {
+    state: "observed",
+    films: items
+      .filter((v) => v.kind === "film")
+      .map((v) => v.canonicalId)
+      .sort((a, b) => a - b),
+    series: items
+      .filter((v) => v.kind === "series")
+      .map((v) => v.canonicalId)
+      .sort((a, b) => a - b),
+    version,
+  };
+}
+/** A single-source list must be homogeneous; never drop the other kind. */
+export async function readOwnedGoalList(
+  read: (page: number) => Promise<unknown>,
+  listId: string,
+  expectedKind: "film" | "series" = "film",
+): Promise<ListSnapshot> {
+  const snapshot = await readOwnedQualityGoalMembership(read, listId);
+  if (snapshot.state !== "observed") return snapshot;
+  const { films, series, version } = snapshot;
+  if (expectedKind === "film" ? series.length > 0 : films.length > 0)
     return { state: "mixed-kind" };
   return {
     state: "observed",
-    ids: items.map((v) => v.canonicalId).sort((a, b) => a - b),
+    ids: expectedKind === "film" ? films : series,
     version,
   };
 }
@@ -283,7 +360,7 @@ export async function observeQualityGoalGroup(
   options: Options,
   input: Input,
   permit: Permit,
-  reference: Reference,
+  reference: SingleQualityGoalGroupReference,
   list?: () => Promise<ListSnapshot>,
   existingGoal = false,
   expectedListIds?: number[],
