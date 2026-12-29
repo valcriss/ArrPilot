@@ -339,3 +339,37 @@ test("canonical migrated schema checks consent FKs/indexes/triggers and restorat
     code: "DATABASE_SCHEMA_LAYOUT",
   });
 });
+
+test("fictional canonical CIMD URL has its own exact consent HMAC domain without relaxing account or grant IDs", async (t) => {
+  const f = await fixture(t);
+  const document = "https://client.example.test:8443/metadata.json";
+  const a = f.create({ clientId: document });
+  assert.equal(await f.activate(a, "cimd-grant", [sourceA]), true);
+  assert.deepEqual(await a.read("cimd-grant"), {
+    id: "cimd-grant",
+    accountId: "owner",
+    clientId: document,
+    sources: [sourceA],
+  });
+  for (const other of [
+    f.create(),
+    f.create({ clientId: "https://other.example.test:8443/metadata.json" }),
+    f.create({ clientId: "https://client.example.test:8443/other.json" }),
+  ]) {
+    assert.equal(await other.read("cimd-grant"), null);
+    other.close();
+  }
+  for (const invalid of [
+    "https://actual.example.com:8443/metadata.json",
+    document + "?x=1",
+    document + "#x",
+    "https://client.example.test:8443//metadata.json",
+    "https://client.example.test/metadata.json",
+  ])
+    assert.throws(() => f.create({ clientId: invalid }));
+  assert.equal(await f.activate(a, document, [sourceA]), false);
+  assert.equal(readFileSync(f.file).includes(Buffer.from(document)), false);
+  a.close();
+  const reopened = f.create({ clientId: document });
+  assert.equal((await reopened.read("cimd-grant")).clientId, document);
+});

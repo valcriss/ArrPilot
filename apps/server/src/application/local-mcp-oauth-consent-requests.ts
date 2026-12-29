@@ -72,6 +72,7 @@ type ConsentOptions = {
   ) => Promise<ReadonlySet<string> | null>;
   readReleaseGrabScope?: (owner: string) => Promise<ReadonlySet<string> | null>;
   bindReadSessionDigest?: true;
+  fixtureMetadataClientId?: string;
   now?: () => number;
 };
 
@@ -87,6 +88,7 @@ function createConsentRequests({
   readMovieMonitoringScope,
   readReleaseGrabScope,
   bindReadSessionDigest,
+  fixtureMetadataClientId,
   now = Date.now,
 }: ConsentOptions) {
   const handles = new Map<string, Entry>();
@@ -193,7 +195,14 @@ function createConsentRequests({
         (input.preferencesRead !== true ||
           input.preferencesWrite === true ||
           !readTargetedScope)) ||
-      !/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,59}$/u.test(input.client) ||
+      (!/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,59}$/u.test(input.client) &&
+        !(
+          bindReadSessionDigest === true &&
+          fixtureMetadataClientId === input.client &&
+          /^https:\/\/[a-z0-9.-]+\.(?:test|invalid):[1-9][0-9]{0,4}\/[A-Za-z0-9._~/-]{1,400}$/u.test(
+            input.client,
+          )
+        )) ||
       !input.sources.length ||
       input.sources.length > 32 ||
       new Set(input.sources).size !== input.sources.length ||

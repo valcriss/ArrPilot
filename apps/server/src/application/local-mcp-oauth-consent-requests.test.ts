@@ -933,3 +933,26 @@ test("explicit durable read-only fixture binds the exact session digest without 
   alive = false;
   expect(await c.take("session-lost")).toEqual({ kind: "deny" });
 });
+
+test("only the explicit session-bound CIMD fixture displays the exact admitted metadata URL", async () => {
+  const document = "https://client.example.test:8443/metadata.json";
+  const options = {
+    readScope: async () => new Set(["sonarr-demo"]),
+    fixtureMetadataClientId: document,
+  };
+  const withoutSession = createLocalPrivateWebConsentRequests(options);
+  expect(withoutSession.open({ ...input, client: document })).toBeNull();
+  const coordinator = createLocalPrivateWebConsentRequests({
+    ...options,
+    bindReadSessionDigest: true,
+  });
+  for (const foreign of [
+    document + "?x=1",
+    "https://other.invalid:8443/metadata.json",
+  ]) {
+    expect(coordinator.open({ ...input, client: foreign })).toBeNull();
+  }
+  const handle = coordinator.open({ ...input, client: document });
+  expect(handle).toMatch(/^[a-f0-9]{32}$/u);
+  expect((await coordinator.preview("owner", handle!))?.client).toBe(document);
+});

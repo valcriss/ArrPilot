@@ -17,6 +17,29 @@ const unavailable = () => new Error("OAuth read consent unavailable");
 function identifier(value) {
   return typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/u.test(value);
 }
+function fixtureClientIdentifier(value) {
+  if (identifier(value)) return true;
+  if (typeof value !== "string" || value.length > 512) return false;
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === "https:" &&
+      url.href === value &&
+      value === url.origin + url.pathname &&
+      url.port !== "" &&
+      /\.(?:test|invalid)$/u.test(url.hostname) &&
+      url.hostname
+        .split(".")
+        .every((label) =>
+          /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label),
+        ) &&
+      /^\/[A-Za-z0-9._~/-]+$/u.test(url.pathname) &&
+      !url.pathname.includes("//")
+    );
+  } catch {
+    return false;
+  }
+}
 function sourceId(value) {
   return (
     typeof value === "string" &&
@@ -60,7 +83,7 @@ export function createDurableOAuthReadConsent(
     url.protocol !== "https:" ||
     url.origin !== issuer ||
     !/\.(?:test|invalid)$/u.test(url.hostname) ||
-    !identifier(clientId) ||
+    !fixtureClientIdentifier(clientId) ||
     consentKey?.type !== "secret" ||
     consentKey.symmetricKeySize !== 32 ||
     typeof clock !== "function"
