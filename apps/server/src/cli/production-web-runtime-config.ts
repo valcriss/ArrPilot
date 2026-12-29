@@ -18,6 +18,7 @@ const supported = new Set([
   "ARRPILOT_DEFAULT_LANGUAGE",
   "ARRPILOT_LOG_LEVEL",
   "ARRPILOT_METRICS_ENABLED",
+  "ARRPILOT_SOURCE_APPROVAL_FILE",
 ]);
 const logLevels = new Set(["fatal", "error", "warn", "info", "debug", "trace"]);
 
@@ -40,6 +41,18 @@ export function readProductionWebRuntimeConfig(env: Env) {
   const origin = readProductionOrigin(env.ARRPILOT_PUBLIC_URL);
   const review = reviewDeploymentConfiguration(env);
   const language = env.ARRPILOT_DEFAULT_LANGUAGE ?? "en";
+  const approvalPath = env.ARRPILOT_SOURCE_APPROVAL_FILE;
+  if (
+    approvalPath !== undefined &&
+    (!approvalPath.startsWith("/") ||
+      approvalPath.startsWith("//") ||
+      approvalPath.endsWith("/") ||
+      approvalPath.length > 4096 ||
+      approvalPath !== approvalPath.trim() ||
+      approvalPath.includes("\0") ||
+      approvalPath.split("/").some((part) => part === ".." || part === "."))
+  )
+    return null;
   const logLevel = env.ARRPILOT_LOG_LEVEL ?? "info";
   if (
     !origin ||

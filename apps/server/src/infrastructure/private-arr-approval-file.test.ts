@@ -9,6 +9,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import process from "node:process";
 import { expect, test, vi } from "vitest";
 import {
   parsePrivateArrApproval,
@@ -83,6 +84,16 @@ test("loads only a bounded private regular file and sanitizes all errors", async
     expect((await readPrivateArrApprovalFile(file)).find(draftId)).toEqual(
       entry,
     );
+    if (process.platform === "linux") {
+      expect(
+        (await readPrivateArrApprovalFile(file, true)).find(draftId),
+      ).toEqual(entry);
+      await chmod(file, 0o400);
+      await expect(readPrivateArrApprovalFile(file, true)).rejects.toThrow(
+        "Private source approval could not be read",
+      );
+      await chmod(file, 0o600);
+    }
     await link(file, join(dir, "link"));
     await expect(readPrivateArrApprovalFile(file)).rejects.toThrow(
       "Private source approval could not be read",
