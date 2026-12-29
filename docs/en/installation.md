@@ -51,4 +51,14 @@ The admitted encryption material is not re-read; an independent key derived from
 
 The optional fixture connects this real Web session, explicit CSRF-protected consent and persisted SQLite grants on synthetic sources to the rehearsal OIDC provider. The SDK reads only the selected source, not every source granted to the account. Logout invalidates the token and remains effective after restart. The issuer and catalogue remain local fixtures: no personal Arr source, dynamic registration or production OAuth-state persistence. Native image qualification and actual proxy startup remain necessary.
 
+### Durable OAuth state (explicit rehearsal)
+
+The rehearsal database supports OAuth provider state under the exclusive startup lease. Identifiers are HMAC-indexed for the exact issuer; payloads and signing keys are encrypted and authenticated, with no reusable token stored in clear text. Expiry, atomic code consumption, capacity bounds and grant revocation are checked in SQLite. Recovery clears this state and its key binding; changing the origin or keys refuses to reopen the previous state.
+
+The OIDC provider only receives this capability through the explicit fictional-fixture flag. State storage alone is not consent: without the second explicit option, the in-memory approval policy cannot reauthorize a bearer after restart.
+
+The second fictional-fixture option, `persistReadConsent: true`, requires `persistOAuthState: true`. It persists **read-only** consent for the exact client/issuer, persisted Web session and individually selected sources. Restart preserves the grant only while that session and its current rights remain valid. Another approval does not expand an existing grant; removing and regranting a source cannot revive its previous authorization, while the other approved sources remain available. Role, activation or connection changes and logout of the exact session invalidate the affected access. Recovery clears consent. Reusable OAuth identifiers are not stored in clear text.
+
+This rehearsal is deliberately restricted to fictional DNS, two synthetic sources, one session and short lifetimes; it does not qualify dynamic registration, actual refresh-token rotation/revocation, real clients or public startup. Do not edit secrets or SQLite data to circumvent failed admission.
+
 Next: [administrator setup](/administration).

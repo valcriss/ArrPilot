@@ -51,4 +51,14 @@ La clé de chiffrement contrôlée n'est pas relue après admission ; une clé d
 
 Le banc optionnel relie cette vraie session Web, le consentement explicite protégé par CSRF et les droits SQLite de sources synthétiques au fournisseur OIDC de recette. Le SDK lit uniquement la source consentie, pas toutes les sources attribuées au compte. La déconnexion révoque le jeton et reste effective après redémarrage. Le fournisseur et les données de catalogue restent des fixtures locales : aucune source Arr personnelle, inscription dynamique ou persistance de l'état OAuth en production. La qualification native des images et le véritable démarrage derrière un proxy restent nécessaires.
 
+### État OAuth durable (recette explicite)
+
+La base de recette dispose d'un stockage d'état du fournisseur OAuth sous bail exclusif. Les identifiants sont indexés par HMAC dans le domaine de l'émetteur exact ; les charges utiles et les clés de signature sont chiffrées et authentifiées, sans jeton réutilisable en clair. L'expiration, la consommation atomique d'un code, les limites de capacité et la révocation par grant sont vérifiées dans SQLite. La restauration purge cet état et son lien aux clés ; un changement d'origine ou de clé refuse de rouvrir l'ancien état.
+
+Le fournisseur OIDC ne reçoit cette capacité qu'avec le drapeau explicite du banc fictif. Le stockage de l'état seul ne constitue pas un consentement : sans la deuxième option explicite, la politique d'approbation en mémoire ne réautorise aucun bearer après redémarrage.
+
+La deuxième option fictive `persistReadConsent: true`, utilisable uniquement avec `persistOAuthState: true`, conserve un consentement **lecture seule** associé au client/émetteur, à la session Web persistée et aux seules sources sélectionnées. Un redémarrage préserve le grant tant que sa session et ses droits actuels restent valides. Une autre approbation n'élargit pas un grant existant ; la suppression puis réattribution d'une source ne réactive pas son ancienne autorisation, et les autres sources approuvées restent accessibles. Les changements de rôle, d'activation, de connexion ou la déconnexion exacte invalident les accès concernés. La restauration purge les consentements. Les identifiants OAuth réutilisables ne sont pas stockés en clair.
+
+Cette recette est volontairement limitée à un DNS fictif, deux sources synthétiques, une session et une durée courte ; elle ne qualifie ni l'inscription dynamique, ni la rotation/révocation de refresh tokens effectifs, ni les clients réels ou le démarrage public. Ne modifiez pas les secrets ou les données SQLite pour contourner un refus d'admission.
+
 Suite : [administration](/fr/administration).

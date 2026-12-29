@@ -126,13 +126,37 @@ describe.skipIf(!supported)(
       expect(admission?.databaseFile).toBe(join(data, "arrpilot.sqlite"));
       if (!admission) throw new Error("Missing fixture admission");
       const first = admission.browserCookieKey();
+      const oauth = admission.oauthProviderKeys();
+      expect(oauth.indexKey.equals(oauth.encryptionKey)).toBe(false);
+      expect(oauth.indexKey.equals(first)).toBe(false);
+      expect(oauth.indexKey.equals(admission.consentCsrfKey())).toBe(false);
+
       await chmod(session, 0o600);
       await writeFile(session, "ef".repeat(32));
+      const sessionRotated = await admitProductionInstallation(env);
+      expect(
+        sessionRotated?.oauthProviderKeys().indexKey.equals(oauth.indexKey),
+      ).toBe(false);
+      expect(
+        sessionRotated
+          ?.oauthProviderKeys()
+          .encryptionKey.equals(oauth.encryptionKey),
+      ).toBe(true);
+
       await chmod(key, 0o600);
       await writeFile(key, "12".repeat(32));
       const second = await admitProductionInstallation(env);
       expect(second).not.toBeNull();
       expect(first.equals(second!.browserCookieKey())).toBe(false);
+      expect(
+        second!
+          .oauthProviderKeys()
+          .indexKey.equals(sessionRotated!.oauthProviderKeys().indexKey),
+      ).toBe(true);
+      expect(
+        second!.oauthProviderKeys().encryptionKey.equals(oauth.encryptionKey),
+      ).toBe(false);
+
       const context = {
         purpose: "totp",
         recordId: "synthetic",

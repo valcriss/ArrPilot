@@ -131,3 +131,14 @@ export type {
   CalendarSubscriptionMetadata,
   CalendarSubscriptionResult,
 } from "./arr-calendar-subscriptions-types.js";
+
+export type {
+  DurableOAuthProviderOptions,
+  DurableOAuthProviderState,
+  DurableOAuthProviderAdapter,
+} from "./durable-oauth-provider-state.mjs";
+
+export type {
+  DurableOAuthReadConsent,
+  DurableOAuthReadConsentOptions,
+} from "./durable-oauth-read-consent.mjs";

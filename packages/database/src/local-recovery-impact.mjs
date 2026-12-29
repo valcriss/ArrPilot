@@ -297,6 +297,21 @@ export function resetRestoredAccess(file, now = Date.now) {
         .get()
     )
       db.exec("DELETE FROM arr_calendar_subscriptions");
+    // Restoring a backup is never allowed to resurrect OAuth credentials,
+    // authorization codes, client registrations or the old binding epoch.
+    for (const name of [
+      "oauth_read_consent_sources",
+      "oauth_read_consents",
+      "oauth_provider_state",
+      "oauth_provider_binding",
+    ]) {
+      if (
+        db
+          .prepare("SELECT 1 FROM sqlite_schema WHERE name=? AND type='table'")
+          .get(name)
+      )
+        db.exec("DELETE FROM " + name);
+    }
     quarantineCommands(db, now);
     if (
       db
@@ -527,6 +542,21 @@ export function previewRestoreImpact(file, archive, format, installationKey) {
         ...Object.fromEntries(
           changes.map(([name, table, where]) => [name, count(table, where)]),
         ),
+        ...(db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='oauth_provider_state' AND type='table'",
+          )
+          .get() && count("oauth_provider_state") > 0
+          ? { oauthProviderRecordsInvalidated: count("oauth_provider_state") }
+          : {}),
+        ...(db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='oauth_read_consents' AND type='table'",
+          )
+          .get() && count("oauth_read_consents") > 0
+          ? { oauthReadConsentRecordsInvalidated: count("oauth_read_consents") }
+          : {}),
+
         ...(db
           .prepare(
             "SELECT 1 FROM sqlite_schema WHERE name='arr_monitoring_automation_rules' AND type='table'",

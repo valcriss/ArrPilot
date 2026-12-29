@@ -901,3 +901,35 @@ test("release grab consent is explicit, disabled by default, MFA session-bound, 
   eligible = new Set();
   expect(await mgr.take(next.providerRequest)).toEqual({ kind: "deny" });
 });
+
+test("explicit durable read-only fixture binds the exact session digest without enabling wider scopes", async () => {
+  const c = createLocalPrivateWebConsentRequests({
+    readScope: async () => new Set(["sonarr-demo"]),
+    bindReadSessionDigest: true,
+    enablePreferences: true,
+  });
+  const handle = c.open(input)!;
+  expect(
+    c.open({ ...input, providerRequest: "other-scope", preferencesRead: true }),
+  ).toBeNull();
+  const decision = { kind: "approve" as const, sources: ["sonarr-demo"] };
+  const yes = async () => true;
+  expect(await c.decideBound("owner", handle, decision, yes, yes)).toBe(false);
+  const digest = () => new Uint8Array(32).fill(42);
+  expect(await c.decideBound("owner", handle, decision, yes, yes, digest)).toBe(
+    true,
+  );
+  const accepted = await c.take(input.providerRequest);
+  expect(accepted?.kind).toBe("approve");
+  if (accepted?.kind === "approve")
+    expect(accepted.sessionDigest?.()).toEqual(digest());
+  expect(await c.take(input.providerRequest)).toBeNull();
+  const gone = c.open({ ...input, providerRequest: "session-lost" })!;
+  let alive = true;
+  const guard = async () => alive;
+  expect(
+    await c.decideBound("owner", gone, decision, guard, guard, digest),
+  ).toBe(true);
+  alive = false;
+  expect(await c.take("session-lost")).toEqual({ kind: "deny" });
+});

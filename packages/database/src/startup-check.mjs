@@ -258,6 +258,40 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      openDurableOAuthReadConsent: async (options) => {
+        const { createDurableOAuthReadConsent } =
+          await import("./durable-oauth-read-consent.mjs");
+        const state = createDurableOAuthReadConsent(lease.database, options);
+        // Every operation runs under the actual installation lease. Do not
+        // expose a separate writer that could outlive release or restoration.
+        return Object.freeze({
+          issuer: state.issuer,
+          clientId: state.clientId,
+          activate: (input) => scope.run(() => state.activate(input)),
+          read: (id) => scope.run(() => state.read(id)),
+          revokeSource: (actor, id, source) =>
+            scope.run(() => state.revokeSource(actor, id, source)),
+          revokeGrant: (actor, id) =>
+            scope.run(() => state.revokeGrant(actor, id)),
+          close: () => state.close(),
+        });
+      },
+      openDurableOAuthProviderState: async (options) => {
+        const { createLeasedDurableOAuthProviderState } =
+          await import("./durable-oauth-provider-state.mjs");
+        const state = createLeasedDurableOAuthProviderState(
+          lease.database,
+          options,
+          scope.run,
+        );
+        try {
+          await state.admit();
+          return state;
+        } catch {
+          state.close();
+          throw Error("OAuth provider state unavailable");
+        }
+      },
       readInstallationAdmission: () =>
         scope
           .run(async () => {

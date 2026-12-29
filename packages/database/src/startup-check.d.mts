@@ -1,3 +1,12 @@
+import type {
+  DurableOAuthReadConsent,
+  DurableOAuthReadConsentOptions,
+} from "./durable-oauth-read-consent.mjs";
+import type {
+  DurableOAuthProviderOptions,
+  DurableOAuthProviderState,
+} from "./durable-oauth-provider-state.mjs";
+
 export type MovieMonitoringReceipt = {
   operationId: string;
   source: string | null;
@@ -513,6 +522,12 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         candidate: unknown,
       ) => Promise<"changed" | "stale" | "forbidden" | "invalid" | null>;
       /** Internal startup admission: redacted aggregate flags, no account data. */
+      readonly openDurableOAuthReadConsent: (
+        options: DurableOAuthReadConsentOptions,
+      ) => Promise<DurableOAuthReadConsent>;
+      readonly openDurableOAuthProviderState: (
+        options: DurableOAuthProviderOptions,
+      ) => Promise<DurableOAuthProviderState>;
       readonly readInstallationAdmission: () => Promise<
         Readonly<{
           database: "verified" | "wal-required" | "unavailable";
