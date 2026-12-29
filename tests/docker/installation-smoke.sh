@@ -564,13 +564,17 @@ JS
     [[ "$mcp_episode_path" =~ ^/api/v3/episode[?]seriesId=[1-9][0-9]*$ ]]
     check_native_reads() {
       local repeats=$1 file=$2 endpoint=$3 agenda=${4:-0} first_read=${5:-0} mixed_reads=${6:-0} step
-      # The consented mixed read must be part of the diff input, not stdout.
+      # The legacy agenda, canonical agenda and statistics each perform
+      # a fresh read of exactly the consented source. Keep all three exact
+      # native reads in the trace and do not tolerate any hidden-source call.
       {
-        if [[ "$endpoint" == /api/v3/series ]]; then
-          printf '%s\n' "$mixed_calendar_path"
-        else
-          printf '%s\n' /api/v3/system/status "$endpoint"
-        fi
+        for ((step=0; step<3; step++)); do
+          if [[ "$endpoint" == /api/v3/series ]]; then
+            printf '%s\n' "$mixed_calendar_path"
+          else
+            printf '%s\n' /api/v3/system/status "$endpoint"
+          fi
+        done
         # The mixed catalogue itself reads only the source granted to that
         # token; the immediately following swapped-source request reads neither.
         printf '%s\n' /api/v3/system/status "$endpoint"
