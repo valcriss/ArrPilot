@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:https";
 import { connect } from "node:net";
+import { URL } from "node:url";
 import {
   createVerifiedArrFixtureCatalogue,
   createVerifiedArrFixtureReferences,
@@ -58,6 +59,7 @@ export async function startArrHttpsDraftFixture(
   {
     datedEpisodes = false,
     datedMovies = false,
+    calendarFixture = false,
     releaseSearch = false,
     metadataLookup = false,
     knownCollections = false,
@@ -494,7 +496,70 @@ export async function startArrHttpsDraftFixture(
       }
       if (req.method !== "GET") return res.writeHead(405, headers).end();
       let payload;
-      switch (req.url) {
+      const calendarPath = basePath + "/api/v3/calendar";
+      switch (
+        calendarFixture && req.url.startsWith(calendarPath + "?")
+          ? calendarPath
+          : req.url
+      ) {
+        case calendarPath: {
+          if (!calendarFixture || kind !== "sonarr")
+            return res.writeHead(404, headers).end();
+          const query = new URL(req.url, "https://fixture.invalid")
+            .searchParams;
+          const start = Date.parse(query.get("start")),
+            end = Date.parse(query.get("end")),
+            unmonitored = query.get("unmonitored");
+          if (
+            !Number.isFinite(start) ||
+            !Number.isFinite(end) ||
+            start > end ||
+            end - start >= 31 * 86400000 ||
+            query.get("includeSeries") !== "true" ||
+            !["true", "false"].includes(unmonitored)
+          )
+            return res.writeHead(400, headers).end();
+          payload = [
+            {
+              id: 34,
+              seriesId: 21,
+              seasonNumber: 1,
+              episodeNumber: 1,
+              title: "Calendar fixture premiere",
+              airDateUtc: "2025-03-01T10:00:00Z",
+              monitored: true,
+              hasFile: false,
+              series: { id: 21, title: "Série fictive", monitored: true },
+            },
+            {
+              id: 35,
+              seriesId: 21,
+              seasonNumber: 1,
+              episodeNumber: 2,
+              title: "Calendar fixture unmonitored",
+              airDateUtc: "2025-03-02T10:00:00Z",
+              monitored: false,
+              hasFile: false,
+              series: { id: 21, title: "Série fictive", monitored: true },
+            },
+            {
+              id: 36,
+              seriesId: 21,
+              seasonNumber: 1,
+              episodeNumber: 3,
+              title: "Calendar fixture unknown",
+              airDateUtc: "2025-03-03T10:00:00Z",
+              hasFile: false,
+              series: { id: 21, title: "Série fictive", monitored: true },
+            },
+          ].filter(
+            (e) =>
+              Date.parse(e.airDateUtc) >= start &&
+              Date.parse(e.airDateUtc) <= end &&
+              (unmonitored === "true" || e.monitored === true),
+          );
+          break;
+        }
         case basePath + "/api/v3/system/status":
           payload = {
             appName: product,

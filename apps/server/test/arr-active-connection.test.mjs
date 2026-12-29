@@ -55,6 +55,8 @@ test("local Web activation and current grant bind real TLS reads and separate MC
     const fixture = await startArrHttpsDraftFixture(kind, {
       detailedLibrary: true,
       metadataLookup: kind === "radarr",
+      calendarFixture: kind === "sonarr",
+      datedMovies: kind === "radarr",
     });
     cleanup.push(fixture.close);
     const draft = await lease.createArrDraft(
@@ -205,7 +207,7 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   const catalogue = createLocalMcpAdminConsentCatalogue(
     { ...options, store: activeArrBindingStore(options) },
     ids,
-    async () => null,
+    async ({ token }) => tokens.get(token) ?? null,
     true,
   );
   cleanup.push(() => catalogue.consent.close());
@@ -350,6 +352,7 @@ test("local Web activation and current grant bind real TLS reads and separate MC
           },
         },
         readPage: catalogue.readPage,
+        readMixedAgenda: catalogue.readPage.readMixedAgenda,
         libraryOverview: createLocalMcpLibraryOverview(mcpOptions, oauth),
         libraryLists: createLocalMcpLibraryLists(
           mcpOptions,
@@ -395,6 +398,70 @@ test("local Web activation and current grant bind real TLS reads and separate MC
     );
   }
   const [ownerSdk, recipientSdk] = clients;
+  const calendarQuery = {
+    sonarrSource: sonarrId,
+    radarrSource: radarrId,
+    window: { from: "2025-02-25", to: "2025-03-03", includeUnmonitored: true },
+    page: 1,
+    includeStatistics: true,
+  };
+  const webCalendar = await run({
+    action: "calendar-overview",
+    query: calendarQuery,
+  });
+  assert.equal(
+    webCalendar.state,
+    "calendar-overview",
+    JSON.stringify(webCalendar),
+  );
+  assert.equal(webCalendar.result.state, "observed");
+  assert.equal(webCalendar.result.statistics.kinds.episode, 3);
+  assert.equal(webCalendar.result.statistics.kinds.digitalOn, 1);
+  const sdkCalendar = await ownerSdk.callTool({
+    name: "get_calendar_statistics",
+    arguments: calendarQuery,
+  });
+  assert.deepEqual(sdkCalendar.structuredContent, webCalendar.result);
+  const recipientCalendar = await recipientSdk.callTool({
+    name: "get_calendar",
+    arguments: calendarQuery,
+  });
+  assert.equal(recipientCalendar.structuredContent.state, "partial");
+  assert.equal(
+    recipientCalendar.structuredContent.statistics.sourceEvents.sonarr,
+    null,
+  );
+  assert.equal(
+    recipientCalendar.structuredContent.statistics.sourceEvents.radarr,
+    1,
+  );
+  assert.ok(
+    recipientCalendar.structuredContent.rows.every(
+      (row) => row.kind === "movie-release",
+    ),
+  );
+  const notMonitored = await run({
+    action: "calendar-overview",
+    query: { ...calendarQuery, monitoring: "unmonitored" },
+  });
+  assert.equal(notMonitored.result.totalMatches, 1);
+  assert.equal(notMonitored.result.rows[0].episodeNumber, 2);
+  const exported = await run({
+    action: "calendar-export",
+    query: { ...calendarQuery, monitoring: "unmonitored" },
+  });
+  assert.equal(exported.state, "calendar-export");
+  assert.match(exported.ics, /BEGIN:VCALENDAR/);
+  assert.match(exported.ics, /Calendar fixture unmonitored/);
+  assert.doesNotMatch(
+    exported.ics,
+    /Calendar fixture premiere|Calendar fixture unknown/,
+  );
+  assert.deepEqual(
+    await secondRun({ action: "calendar-export", query: calendarQuery }),
+    { state: "denied" },
+  );
+
   const sdkReadList = (client, source, listId) =>
     client.callTool({
       name: "read_personal_lists",

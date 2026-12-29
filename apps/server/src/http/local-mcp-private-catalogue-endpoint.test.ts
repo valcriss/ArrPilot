@@ -140,14 +140,35 @@ test("the dedicated local resource never registers demo, write, or download tool
     nextPage: null,
     rows: [],
   }));
-  const readMixedAgenda = vi.fn(async () => ({
-    state: "partial" as const,
-    sources: { sonarr: "observed" as const, radarr: "unavailable" as const },
-    page: 1,
-    totalMatches: 0,
-    nextPage: null,
-    rows: [],
-  }));
+  const readMixedAgenda = vi.fn(async (_auth: unknown, input: unknown) => {
+    const q = input as { includeStatistics?: true; page: number };
+    return {
+      state: "partial" as const,
+      sources: { sonarr: "observed" as const, radarr: "unavailable" as const },
+      page: q.page,
+      totalMatches: 0,
+      nextPage: null,
+      rows: [],
+      ...(q.includeStatistics
+        ? {
+            statistics: {
+              basis: "filtered-source-declared-events" as const,
+              coverage: "partial" as const,
+              sourceEvents: { sonarr: 0, radarr: null },
+              kinds: {
+                episode: 0,
+                theatricalOn: 0,
+                digitalOn: 0,
+                physicalOn: 0,
+              },
+              monitoring: { monitored: 0, unmonitored: 0, unknown: 0 },
+              fileState: { reported: 0, none: 0, unknown: 0 },
+              days: [],
+            },
+          }
+        : {}),
+    };
+  });
   const readMixedCatalogue = vi.fn(async () => ({
     state: "partial" as const,
     series: {
@@ -420,6 +441,15 @@ test("the dedicated local resource never registers demo, write, or download tool
             name: "read_local_arr_agenda",
             annotations: { readOnlyHint: true },
           },
+          { name: "get_calendar", annotations: { readOnlyHint: true } },
+          {
+            name: "get_calendar_statistics",
+            annotations: { readOnlyHint: true },
+          },
+          {
+            name: "get_unmonitored_upcoming_media",
+            annotations: { readOnlyHint: true },
+          },
           {
             name: "read_local_arr_mixed_catalogue",
             annotations: { readOnlyHint: true },
@@ -565,6 +595,53 @@ test("the dedicated local resource never registers demo, write, or download tool
         },
       },
     });
+    expect(
+      await result("tools/call", { ...agenda, name: "get_calendar" }),
+    ).toMatchObject({
+      result: { structuredContent: { state: "partial", totalMatches: 0 } },
+    });
+    expect(
+      await result("tools/call", {
+        ...agenda,
+        name: "get_calendar_statistics",
+      }),
+    ).toMatchObject({
+      result: {
+        structuredContent: {
+          statistics: {
+            coverage: "partial",
+            sourceEvents: { sonarr: 0, radarr: null },
+          },
+        },
+      },
+    });
+    const day = new Date().toISOString().slice(0, 10);
+    expect(
+      await result("tools/call", {
+        ...agenda,
+        name: "get_unmonitored_upcoming_media",
+        arguments: { ...agenda.arguments, window: { from: day, to: day } },
+      }),
+    ).toMatchObject({ result: { structuredContent: { state: "partial" } } });
+    expect(readMixedAgenda.mock.calls.at(-1)?.[1]).toMatchObject({
+      monitoring: "unmonitored",
+      window: { includeUnmonitored: true },
+    });
+    const callsBeforeConflictingFilter = readMixedAgenda.mock.calls.length;
+    for (const monitoring of ["monitored", "unknown"] as const) {
+      expect(
+        await result("tools/call", {
+          ...agenda,
+          name: "get_unmonitored_upcoming_media",
+          arguments: {
+            ...agenda.arguments,
+            window: { from: day, to: day, includeUnmonitored: true },
+            monitoring,
+          },
+        }),
+      ).toMatchObject({ result: { isError: true } });
+    }
+    expect(readMixedAgenda).toHaveBeenCalledTimes(callsBeforeConflictingFilter);
     const mixedCatalogue = {
       name: "read_local_arr_mixed_catalogue",
       arguments: {

@@ -3047,12 +3047,21 @@ export function createLocalWebLoginRoutes(
             page,
             fileState,
             eventKind,
+            monitoring,
+            includeStatistics,
           } = input.value;
           const sources = {
             sonarr: { id: sonarrSource, permission: { signal, stillSignedIn } },
             radarr: { id: radarrSource, permission: { signal, stillSignedIn } },
           };
-          const query = { window, page, fileState, eventKind };
+          const query = {
+            window,
+            page,
+            fileState,
+            eventKind,
+            ...(monitoring ? { monitoring } : {}),
+            ...(includeStatistics ? { includeStatistics } : {}),
+          };
           if (exporting && page !== 1) return reply(response, 400);
           const result = exporting
             ? await inspectPrivateDraft.exportMixedAgenda(
