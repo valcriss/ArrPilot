@@ -238,6 +238,7 @@ import {
   createHmac,
   randomBytes,
   timingSafeEqual,
+  type KeyObject,
 } from "node:crypto";
 import type {
   ArrDemoDefaults,
@@ -340,6 +341,7 @@ import { readBoundedLocalJson } from "./local-bootstrap-json.js";
 import {
   localWebLoginPage,
   localWebLoginPagePolicy,
+  productionWebLoginPage,
 } from "./local-web-login-page.js";
 import {
   localArrDraftApiPath,
@@ -785,6 +787,14 @@ export function createLocalWebLoginRoutes(
       read: () => Promise<string | null>;
     }>;
     port: number;
+    /** Explicit production-shaped transport. The caller must own the
+     * verified installation and session lifecycle. */
+    trustedEdge?: Readonly<{
+      origin: string;
+      proxyAddresses: readonly string[];
+      cookieBindingKey: KeyObject;
+    }>;
+    revokeSession?: (token: string, userId: string) => Promise<boolean>;
     login: Login;
     resolveSession: (token: string) => Promise<{ userId: string } | null>;
     // This guard is required for OAuth write consent: local browser admission
@@ -870,6 +880,11 @@ export function createLocalWebLoginRoutes(
       create: (
         userId: string,
         input: z.infer<typeof draftInput>,
+      ) => Promise<ArrDraft | null>;
+      createBound?: (
+        userId: string,
+        input: z.infer<typeof draftInput>,
+        digest: Uint8Array,
       ) => Promise<ArrDraft | null>;
     }>;
     readSeriesEpisodes?: (
@@ -1140,13 +1155,53 @@ export function createLocalWebLoginRoutes(
     readFixtureMovieTags,
     page,
   } = options;
-  // Cookie host scope separates the loopback Web login from the local OAuth
-  // authority and callback. No trusted-edge mode is offered by this router.
-  const transport = createWebBrowserAdmission({
-    kind: "loopback",
-    port,
-    privateLoginNavigation: !!privateMcpConsent,
-  });
+  // Trusted-edge mode is an explicit capability, not a way to expose
+  // historical demonstration/fixture callbacks. The allowlist grows only
+  // with independently qualified production services.
+  const trustedEdge = options.trustedEdge;
+  if (trustedEdge) {
+    const allowed = new Set([
+      "port",
+      "trustedEdge",
+      "revokeSession",
+      "login",
+      "resolveSession",
+      "isSessionIssued",
+      "privateReadiness",
+      "readAccountSecurityNotifications",
+      "privateSourceSetup",
+      "activeConnections",
+      "privateDraftAddition",
+      "previewPrivateDestination",
+      "inspectPrivateDraft",
+      "drafts",
+      "page",
+      "readInstallationDiagnostics",
+    ]);
+    if (
+      !options.revokeSession ||
+      !trustedEdge.cookieBindingKey ||
+      Object.keys(options).some(
+        (key) =>
+          !allowed.has(key) &&
+          options[key as keyof typeof options] !== undefined,
+      )
+    )
+      throw new Error("Unqualified Web capability in trusted edge mode");
+  }
+  const transport = createWebBrowserAdmission(
+    trustedEdge
+      ? { kind: "trusted-https-edge", ...trustedEdge }
+      : { kind: "loopback", port, privateLoginNavigation: !!privateMcpConsent },
+  );
+  // Health probes from the container itself have exactly two non-sensitive
+  // GET endpoints; no session, catalogue, setup or mutation bypasses the edge.
+  const localHealth = trustedEdge
+    ? createWebBrowserAdmission({ kind: "loopback", port })
+    : undefined;
+  const loginPage = trustedEdge
+    ? productionWebLoginPage
+    : { html: localWebLoginPage, policy: localWebLoginPagePolicy };
   const { origin: webOrigin, cookies } = transport;
   const memberPreviews = new Map<string, FixtureDraftPreview>();
   const memberPublications = new Map<string, FixtureDraftPublication>();
@@ -1234,7 +1289,31 @@ export function createLocalWebLoginRoutes(
       : createHmac("sha256", csrfKey).update(token, "utf8").digest("base64url");
 
   return async (request: IncomingMessage, response: ServerResponse) => {
-    if (!transport.admitsRequest(request)) return reply(response, 403);
+    const probe =
+      request.method === "GET" &&
+      (request.url === "/health/live" || request.url === "/health/ready");
+    if (
+      !transport.admitsRequest(request) &&
+      !(probe && localHealth?.admitsRequest(request))
+    )
+      return reply(response, 403);
+
+    // Only session establishment, logout and a separately bound inactive
+    // draft creation are writable. Activation, other source mutations and
+    // OAuth consent require independent production admission.
+    if (
+      trustedEdge &&
+      request.method !== "GET" &&
+      !(
+        request.method === "POST" &&
+        ([start, confirm, "/api/v1/session/logout"].includes(
+          request.url ?? "",
+        ) ||
+          (request.url === localArrDraftApiPath &&
+            drafts?.createBound !== undefined))
+      )
+    )
+      return reply(response, 404);
 
     if (request.url === "/health/live" || request.url === "/health/ready") {
       if (request.method !== "GET") return reply(response, 405);
@@ -1278,12 +1357,40 @@ export function createLocalWebLoginRoutes(
           ...security,
           Connection: "close",
           "Content-Type": "text/html; charset=utf-8",
-          "Content-Security-Policy": localWebLoginPagePolicy,
+          "Content-Security-Policy": loginPage.policy,
         })
-        .end(localWebLoginPage);
+        .end(loginPage.html);
     }
 
     try {
+      if (trustedEdge && request.url === "/api/v1/session/logout") {
+        if (!allowsMutation(request) || request.method !== "POST")
+          return reply(response, 403);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          maxBody,
+          z.strictObject({}),
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        const token = cookies.read("session", request.rawHeaders);
+        const session = token === null ? null : await resolveSession(token);
+        if (
+          session &&
+          token !== null &&
+          !(await options.revokeSession!(token, session.userId))
+        )
+          return reply(response, 503);
+        return reply(response, 204, [
+          cookies.expire("session"),
+          cookies.expire("challenge"),
+        ]);
+      }
+      if (
+        trustedEdge &&
+        (request.url ?? "").startsWith("/api/v1/local/calendar-feed/")
+      )
+        return reply(response, 404);
       if (request.url === "/api/v1/private/account-security") {
         if (
           request.method !== "GET" ||
@@ -1292,9 +1399,10 @@ export function createLocalWebLoginRoutes(
         )
           return reply(response, 404);
         const token = cookies.read("session", request.rawHeaders);
-        if (!token || !isSessionIssued(token)) return reply(response, 401);
+        if (!token || (!trustedEdge && !isSessionIssued(token)))
+          return reply(response, 401);
         const session = await resolveSession(token);
-        if (!session) return reply(response, 401);
+        if (!session || !isSessionIssued(token)) return reply(response, 401);
         const digest = readWebSessionDigest(token);
         if (!digest) return reply(response, 401);
         let result: unknown;
@@ -3911,7 +4019,21 @@ export function createLocalWebLoginRoutes(
         if ((await drafts.list(session.userId)) === null)
           return reply(response, 403);
         if (response.destroyed) return;
-        const entry = await drafts.create(session.userId, body.value);
+        let entry: ArrDraft | null;
+        if (trustedEdge) {
+          if (!drafts.createBound) return reply(response, 404);
+          const digest = readWebSessionDigest(token);
+          if (!digest) return reply(response, 401);
+          try {
+            entry = await drafts.createBound(
+              session.userId,
+              body.value,
+              digest,
+            );
+          } finally {
+            digest.fill(0);
+          }
+        } else entry = await drafts.create(session.userId, body.value);
         return entry === null
           ? reply(response, 400)
           : reply(response, 201, undefined, publicDraft(entry));

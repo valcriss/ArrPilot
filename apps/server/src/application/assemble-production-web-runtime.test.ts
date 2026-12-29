@@ -1,0 +1,267 @@
+import { createSecretKey } from "node:crypto";
+import { beforeEach, expect, test, vi } from "vitest";
+import type { createLocalWebLoginRoutes } from "../http/local-web-login-routes.js";
+import { assembleProductionWebRuntime } from "./assemble-production-web-runtime.js";
+
+const mock = vi.hoisted(() => ({
+  acquire: vi.fn(),
+  preflight: vi.fn(),
+  page: vi.fn(),
+  login: vi.fn(),
+  resolve: vi.fn(),
+  routes: vi.fn(),
+}));
+vi.mock("@arrpilot/database", () => ({ acquireStartupDatabase: mock.acquire }));
+vi.mock("../cli/production-installation-preflight.js", () => ({
+  admitProductionInstallation: mock.preflight,
+}));
+vi.mock("../infrastructure/local-web-preview-bundle.js", () => ({
+  loadLocalWebPreviewBundle: mock.page,
+}));
+vi.mock("./private-web-login.js", () => ({
+  createPrivateWebLogin: mock.login,
+}));
+vi.mock("./resolve-web-session.js", () => ({
+  resolveWebSession: mock.resolve,
+}));
+vi.mock("../http/local-web-login-routes.js", () => ({
+  createLocalWebLoginRoutes: mock.routes,
+}));
+
+const origin = "https://arrpilot.example.com";
+const env = {
+  ARRPILOT_RUNTIME_MODE: "production",
+  ARRPILOT_PUBLIC_URL: origin,
+  ARRPILOT_BIND_IP: "127.0.0.1",
+  ARRPILOT_PORT: "8080",
+  ARRPILOT_TRUST_PROXY: "127.0.0.1",
+};
+const ready = {
+  database: "verified",
+  administrator: "configured",
+  secondFactor: "confirmed",
+};
+const token = "ws1_" + Buffer.alloc(32, 9).toString("base64url");
+const key = createSecretKey(Buffer.alloc(32, 11));
+const vault = { open: vi.fn(), seal: vi.fn() };
+const lease = {
+  status: "verified",
+  release: vi.fn(async () => {}),
+  readInstallationAdmission: vi.fn(async () => ready),
+  readLocalReadiness: vi.fn(async () => true),
+  readWebSession: vi.fn(),
+  readAccountSecurityNotifications: vi.fn(),
+  revokeOwnWebSession: vi.fn(async () => true),
+  listArrDrafts: vi.fn(),
+  createAuthenticatedArrDraft: vi.fn(),
+};
+const login = {
+  beginBrowser: vi.fn(),
+  cancelBrowser: vi.fn(),
+  completeBrowser: vi.fn(),
+  close: vi.fn(async () => {}),
+};
+beforeEach(() => {
+  vi.resetAllMocks();
+  mock.acquire.mockResolvedValue(lease);
+  mock.preflight.mockResolvedValue({
+    origin,
+    databaseFile: "/fixture/database",
+    createVault: () => vault,
+    browserCookieKey: () => key,
+  });
+  mock.page.mockResolvedValue({
+    html: "<body data-packaged-preview>",
+    assets: new Map(),
+  });
+  mock.login.mockReturnValue(login);
+  mock.routes.mockReturnValue(vi.fn());
+  mock.resolve.mockResolvedValue({ userId: "admin" });
+  lease.readInstallationAdmission.mockResolvedValue(ready);
+  lease.readLocalReadiness.mockResolvedValue(true);
+  lease.revokeOwnWebSession.mockResolvedValue(true);
+});
+test("declaration, admission, verified lease and readiness are strict independent gates", async () => {
+  const abort = new AbortController();
+  abort.abort();
+  await expect(assembleProductionWebRuntime(env, abort.signal)).rejects.toThrow(
+    "declaration blocked",
+  );
+  await expect(
+    assembleProductionWebRuntime({ ...env, ARRPILOT_RUNTIME_MODE: "other" }),
+  ).rejects.toThrow("declaration blocked");
+  mock.preflight
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ origin: "https://other.invalid" });
+  await expect(assembleProductionWebRuntime(env)).rejects.toThrow(
+    "installation admission blocked",
+  );
+  await expect(assembleProductionWebRuntime(env)).rejects.toThrow(
+    "installation admission blocked",
+  );
+  mock.acquire.mockResolvedValueOnce({ status: "blocked" });
+  await expect(assembleProductionWebRuntime(env)).rejects.toThrow(
+    "database unavailable",
+  );
+  for (const flags of [
+    { ...ready, database: "blocked" },
+    { ...ready, administrator: "missing" },
+    { ...ready, secondFactor: "pending" },
+  ]) {
+    lease.readInstallationAdmission.mockResolvedValueOnce(flags);
+    await expect(assembleProductionWebRuntime(env)).rejects.toThrow(
+      "administrator and MFA",
+    );
+  }
+  lease.readLocalReadiness.mockResolvedValueOnce(false);
+  await expect(assembleProductionWebRuntime(env)).rejects.toThrow(
+    "administrator and MFA",
+  );
+  mock.page.mockResolvedValueOnce({ html: "<body>" });
+  await expect(assembleProductionWebRuntime(env)).rejects.toThrow(
+    "bundle admission blocked",
+  );
+  expect(lease.release).toHaveBeenCalledTimes(5);
+  expect(mock.routes).not.toHaveBeenCalled();
+});
+test("qualified assembly uses current session authorization, redacted draft projection and drained shutdown", async () => {
+  const abort = new AbortController();
+  const result = await assembleProductionWebRuntime(env, abort.signal);
+  const options = mock.routes.mock.calls[0]![0] as Parameters<
+    typeof createLocalWebLoginRoutes
+  >[0];
+  expect(result.releaseReady).toBe(false);
+  expect(await options.privateReadiness!()).toBe(false);
+  expect(options.page?.html).toContain("data-private-account-security");
+  expect(options.isSessionIssued!(token)).toBe(false);
+  expect(await options.resolveSession(token)).toEqual({ userId: "admin" });
+  expect(options.isSessionIssued!(token)).toBe(true);
+  expect(options.isSessionIssued!("invalid")).toBe(false);
+  mock.resolve.mockResolvedValueOnce(null);
+  expect(await options.resolveSession(token)).toBeNull();
+  expect(options.isSessionIssued!(token)).toBe(false);
+  login.completeBrowser
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ token: "invalid" })
+    .mockResolvedValueOnce({ token });
+  expect(
+    await options.login.completeBrowser("peer", "challenge", "123456"),
+  ).toBeNull();
+  expect(
+    await options.login.completeBrowser("peer", "challenge", "123456"),
+  ).toBeNull();
+  expect(
+    await options.login.completeBrowser("peer", "challenge", "123456"),
+  ).toEqual({ token });
+  const input = {
+    peerIp: "203.0.113.1",
+    email: "fixture@example.invalid",
+    password: "fixture",
+  };
+  login.beginBrowser.mockResolvedValueOnce({ token: "wc1_fixture" });
+  expect(await options.login.beginBrowser(input)).toEqual({
+    token: "wc1_fixture",
+  });
+  await options.login.cancelBrowser("challenge");
+  expect(login.cancelBrowser).toHaveBeenCalledWith("challenge");
+  lease.readLocalReadiness.mockResolvedValueOnce(false);
+  expect(await options.login.beginBrowser(input)).toBeNull();
+  lease.listArrDrafts.mockResolvedValueOnce(null).mockResolvedValueOnce({
+    truncated: false,
+    items: [
+      {
+        id: "arr-fixture",
+        kind: "radarr",
+        name: "Fixture",
+        state: "draft",
+        baseUrl: null,
+        hasApiKey: false,
+        secret: "must not return",
+      },
+    ],
+  });
+  expect(await options.drafts!.list("admin")).toBeNull();
+  expect(await options.drafts!.list("admin")).toEqual({
+    truncated: false,
+    items: [
+      {
+        id: "arr-fixture",
+        kind: "radarr",
+        name: "Fixture",
+        state: "draft",
+        baseUrl: null,
+        hasApiKey: false,
+      },
+    ],
+  });
+  const draft = { kind: "radarr" as const, name: "Fixture" };
+  const digest = Buffer.alloc(32, 2);
+  lease.createAuthenticatedArrDraft.mockResolvedValueOnce({
+    id: "arr-fixture",
+  });
+  expect(await options.drafts!.createBound!("admin", draft, digest)).toEqual({
+    id: "arr-fixture",
+  });
+  expect(lease.createAuthenticatedArrDraft).toHaveBeenCalledWith(
+    "admin",
+    draft,
+    vault,
+    digest,
+  );
+  expect(await options.drafts!.create("admin", draft)).toBeNull();
+  expect(await options.revokeSession!("invalid", "admin")).toBe(false);
+  lease.revokeOwnWebSession.mockResolvedValueOnce(false);
+  expect(await options.revokeSession!(token, "admin")).toBe(false);
+  expect(await options.revokeSession!(token, "admin")).toBe(true);
+  expect(options.isSessionIssued!(token)).toBe(false);
+  abort.abort();
+  await result.close();
+  await result.close();
+  expect(login.close).toHaveBeenCalledOnce();
+  expect(lease.release).toHaveBeenCalledOnce();
+  expect(await options.resolveSession(token)).toBeNull();
+});
+
+test("bounded session memory never trusts an evicted token and checks administrator readiness on every operation", async () => {
+  const runtime = await assembleProductionWebRuntime(env);
+  try {
+    const options = mock.routes.mock.calls[0]![0] as Parameters<
+      typeof createLocalWebLoginRoutes
+    >[0];
+    const tokens = Array.from(
+      { length: 65 },
+      (_, i) => "ws1_" + Buffer.alloc(32, i + 1).toString("base64url"),
+    );
+    for (const token of tokens)
+      expect(await options.resolveSession(token)).toEqual({ userId: "admin" });
+    expect(options.isSessionIssued!(tokens[0]!)).toBe(false);
+    expect(options.isSessionIssued!(tokens[64]!)).toBe(true);
+    lease.readLocalReadiness.mockResolvedValueOnce(false);
+    expect(await options.resolveSession(tokens[64]!)).toBeNull();
+    lease.readLocalReadiness.mockResolvedValueOnce(false);
+    expect(
+      await options.login.completeBrowser("peer", "challenge", "123456"),
+    ).toBeNull();
+    lease.readLocalReadiness.mockResolvedValueOnce(false);
+    expect(
+      await options.drafts!.createBound!(
+        "admin",
+        { kind: "radarr", name: "Fixture" },
+        Buffer.alloc(32, 2),
+      ),
+    ).toBeNull();
+    lease.readAccountSecurityNotifications.mockResolvedValueOnce({
+      count: 0,
+      truncated: false,
+      items: [],
+    });
+    expect(
+      await options.readAccountSecurityNotifications!(
+        "admin",
+        Buffer.alloc(32, 3),
+      ),
+    ).toEqual({ count: 0, truncated: false, items: [] });
+  } finally {
+    await runtime.close();
+  }
+});

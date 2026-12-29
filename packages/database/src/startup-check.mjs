@@ -209,6 +209,22 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      createAuthenticatedArrDraft: (actorId, candidate, envelope, digest) =>
+        scope
+          .run(async () => {
+            if (!(digest instanceof Uint8Array) || digest.length !== 32)
+              return null;
+            const { createAuthenticatedArrDraftUnderStartupLease } =
+              await import("./arr-instance-draft.js");
+            return createAuthenticatedArrDraftUnderStartupLease(
+              lease.database,
+              actorId,
+              candidate,
+              envelope,
+              digest,
+            );
+          })
+          .catch(() => null),
       addArrDraftKey: (actorId, candidate, envelope) =>
         scope
           .run(async () => {

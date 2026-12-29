@@ -1,0 +1,377 @@
+import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+} from "node:fs/promises";
+import {
+  createServer as createBackend,
+  request as httpRequest,
+} from "node:http";
+import {
+  createServer as createEdge,
+  request as httpsRequest,
+} from "node:https";
+import { join } from "node:path";
+import { URL } from "node:url";
+import { tmpdir } from "node:os";
+import { test } from "node:test";
+import process from "node:process";
+import { DatabaseSync } from "node:sqlite";
+import { acquireStartupDatabase } from "@arrpilot/database";
+import { assembleProductionWebRuntime } from "../dist/application/assemble-production-web-runtime.js";
+import {
+  localPreviewFixture,
+  localPreviewFixtureCode,
+} from "./local-preview-fixture.mjs";
+
+const supported =
+  process.platform === "linux" && (process.geteuid?.() ?? 0) > 0;
+test(
+  "real production Web assembly uses persisted MFA and real SQLite drafts behind an admitted HTTPS edge, with exact session-bound draft creation but no activation or release",
+  { skip: !supported, timeout: 45000 },
+  async (t) => {
+    const seed = await localPreviewFixture(t);
+    const root = await mkdtemp(join(tmpdir(), "arrpilot-production-web-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const data = join(root, "data"),
+      backups = join(root, "backups"),
+      file = join(data, "arrpilot.sqlite");
+    await mkdir(data, { mode: 0o700 });
+    await mkdir(backups, { mode: 0o700 });
+    seed.withDb((db) => db.exec("PRAGMA wal_checkpoint(TRUNCATE)"));
+    await copyFile(seed.file, file);
+    await chmod(file, 0o600);
+    const keyFile = join(root, "key.pem"),
+      certFile = join(root, "cert.pem");
+    const hostname = "arrpilot.example.com";
+    execFileSync(
+      "openssl",
+      [
+        "req",
+        "-new",
+        "-x509",
+        "-nodes",
+        "-newkey",
+        "ec",
+        "-pkeyopt",
+        "ec_paramgen_curve:prime256v1",
+        "-days",
+        "1",
+        "-subj",
+        "/CN=" + hostname,
+        "-addext",
+        "subjectAltName=DNS:" + hostname,
+        "-keyout",
+        keyFile,
+        "-out",
+        certFile,
+      ],
+      { stdio: "ignore", timeout: 5000 },
+    );
+    const key = await readFile(keyFile),
+      cert = await readFile(certFile);
+    let admitted, backend;
+    const edge = createEdge({ key, cert }, (req, res) => {
+      if (!backend) {
+        res.writeHead(503).end();
+        return;
+      }
+      const outgoing = httpRequest(
+        {
+          host: "127.0.0.1",
+          port: backend.address().port,
+          path: req.url,
+          method: req.method,
+          headers: {
+            ...Object.fromEntries(
+              Object.entries(req.headers).filter(
+                ([name]) =>
+                  name !== "forwarded" &&
+                  !name.startsWith("x-forwarded-") &&
+                  name !== "x-real-ip" &&
+                  name !== "via",
+              ),
+            ),
+            "x-forwarded-proto": "https",
+            "x-forwarded-for": "203.0.113.11",
+          },
+        },
+        (reply) => {
+          res.writeHead(reply.statusCode, reply.headers);
+          reply.pipe(res);
+        },
+      );
+      outgoing.on("error", () => {
+        if (!res.headersSent) res.writeHead(503).end();
+      });
+      req.pipe(outgoing);
+    }).listen(0, "127.0.0.1");
+    await once(edge, "listening");
+    const edgePort = edge.address().port,
+      origin = "https://" + hostname + ":" + edgePort;
+    const env = {
+      ARRPILOT_RUNTIME_MODE: "production",
+      ARRPILOT_PUBLIC_URL: origin,
+      ARRPILOT_BIND_IP: "127.0.0.1",
+      ARRPILOT_PORT: "8080",
+      ARRPILOT_TRUST_PROXY: "127.0.0.1",
+      ARRPILOT_DATA_PATH: data,
+      ARRPILOT_BACKUP_PATH: backups,
+      ARRPILOT_ENCRYPTION_KEY_FILE: seed.env.ARRPILOT_ENCRYPTION_KEY_FILE,
+      ARRPILOT_SESSION_SECRET: "cd".repeat(32),
+    };
+    async function send(path, body, cookie, overrides = {}) {
+      const payload = body === undefined ? undefined : JSON.stringify(body);
+      return new Promise((resolve, reject) => {
+        const req = httpsRequest(
+          {
+            host: "127.0.0.1",
+            port: edgePort,
+            servername: hostname,
+            ca: cert,
+            path,
+            method: payload === undefined ? "GET" : "POST",
+            headers: {
+              Host: new URL(origin).host,
+              Origin: origin,
+              "Sec-Fetch-Site": "same-origin",
+              ...(cookie ? { Cookie: cookie } : {}),
+              ...(payload
+                ? {
+                    "Content-Type": "application/json",
+                    "Content-Length": Buffer.byteLength(payload),
+                  }
+                : {}),
+              ...overrides,
+            },
+          },
+          (res) => {
+            const chunks = [];
+            res.on("data", (chunk) => chunks.push(chunk));
+            res.on("end", () =>
+              resolve({
+                status: res.statusCode,
+                body: Buffer.concat(chunks).toString(),
+                cookies: res.headers["set-cookie"] ?? [],
+              }),
+            );
+          },
+        );
+        req.setTimeout(5000, () => req.destroy(new Error("Fixture deadline")));
+        req.on("error", reject);
+        req.end(payload);
+      });
+    }
+    async function start() {
+      admitted = await assembleProductionWebRuntime(env);
+      assert.equal(admitted.releaseReady, false);
+      backend = createBackend(
+        (req, res) => void admitted.handler(req, res),
+      ).listen(0, "127.0.0.1");
+      await once(backend, "listening");
+    }
+    async function stop() {
+      if (backend) {
+        const pending = backend;
+        backend = undefined;
+        await new Promise((resolve) => pending.close(resolve));
+      }
+      await admitted?.close();
+      admitted = undefined;
+    }
+    try {
+      await assert.rejects(
+        assembleProductionWebRuntime({
+          ...env,
+          ARRPILOT_ACTIVE_LOCAL_SOURCES: "1",
+        }),
+        /declaration blocked/,
+      );
+      await assert.rejects(
+        assembleProductionWebRuntime(env),
+        /requires offline administrator and MFA setup/,
+      );
+      const db = new DatabaseSync(file);
+      const source = "arr-f565db0e-21a1-448b-94bb-506d7ed92a30";
+      try {
+        db.prepare(
+          "INSERT INTO installation_settings VALUES(1,'fr','UTC')",
+        ).run();
+        db.prepare("INSERT INTO arr_instances VALUES(?,?,?,0)").run(
+          source,
+          "sonarr",
+          "Production fixture draft",
+        );
+        db.prepare("INSERT INTO arr_instance_drafts VALUES(?,NULL,NULL)").run(
+          source,
+        );
+        db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,?)").run(
+          seed.adminId,
+          source,
+          "write",
+        );
+      } finally {
+        db.close();
+      }
+      await start();
+      assert.equal((await send("/health/ready")).status, 503);
+      assert.equal((await send("/api/v1/demo/session")).status, 401);
+      assert.equal(
+        (
+          await globalThis.fetch(
+            "http://127.0.0.1:" +
+              backend.address().port +
+              "/api/v1/demo/session",
+          )
+        ).status,
+        403,
+      );
+      const login = await send("/login");
+      assert.equal(login.status, 200);
+      assert.ok(login.body.includes("Connexion sécurisée"));
+      const begun = await send("/api/v1/demo/login/password", {
+        email: seed.email,
+        password: seed.password,
+      });
+      assert.equal(begun.status, 204);
+      assert.match(begun.cookies[0], /^__Host-arrpilot-challenge=.*; Secure;/u);
+      const confirmed = await send(
+        "/api/v1/demo/login/totp",
+        { code: localPreviewFixtureCode() },
+        begun.cookies[0].split(";")[0],
+      );
+      assert.equal(confirmed.status, 204);
+      const cookie = confirmed.cookies
+        .find((value) => value.startsWith("__Host-arrpilot-session="))
+        .split(";")[0];
+      assert.equal(
+        (await send("/api/v1/demo/session", undefined, cookie)).status,
+        204,
+      );
+      const drafts = await send(
+        "/api/v1/demo/instance-drafts",
+        undefined,
+        cookie,
+      );
+      assert.equal(drafts.status, 200);
+      assert.deepEqual(
+        JSON.parse(drafts.body).items.map((row) => ({
+          id: row.id,
+          name: row.name,
+          hasApiKey: row.hasApiKey,
+        })),
+        [{ id: source, name: "Production fixture draft", hasApiKey: false }],
+      );
+      const csrf = JSON.parse(drafts.body).csrf;
+      const candidate = {
+        kind: "radarr",
+        name: "Second inactive fixture",
+        baseUrl: "http://192.0.2.1:7878/",
+        apiKey: "fixture-only-key",
+      };
+      assert.equal(
+        (await send("/api/v1/demo/instance-drafts", candidate, cookie)).status,
+        403,
+      );
+      assert.equal(
+        (
+          await send("/api/v1/demo/instance-drafts", candidate, cookie, {
+            "X-ArrPilot-Csrf": csrf,
+            Origin: "https://other.invalid",
+          })
+        ).status,
+        403,
+      );
+      const created = await send(
+        "/api/v1/demo/instance-drafts",
+        candidate,
+        cookie,
+        { "X-ArrPilot-Csrf": csrf },
+      );
+      assert.equal(created.status, 201);
+      const createdDraft = JSON.parse(created.body);
+      assert.equal(createdDraft.hasApiKey, true);
+      assert.equal(createdDraft.state, "draft");
+      assert.ok(!created.body.includes(candidate.apiKey));
+      assert.equal(
+        (
+          await send(
+            "/api/v1/demo/instance-drafts/address",
+            { draftId: createdDraft.id, baseUrl: "http://192.0.2.2:7878/" },
+            cookie,
+            { "X-ArrPilot-Csrf": csrf },
+          )
+        ).status,
+        404,
+      );
+      const checkDb = new DatabaseSync(file, { readOnly: true });
+      try {
+        const row = checkDb
+          .prepare(
+            "SELECT i.is_enabled AS enabled,d.api_key_envelope AS envelope FROM arr_instances i JOIN arr_instance_drafts d ON i.id=d.instance_id WHERE i.id=?",
+          )
+          .get(createdDraft.id);
+        assert.equal(row.enabled, 0);
+        assert.equal(typeof row.envelope, "string");
+        assert.ok(!row.envelope.includes(candidate.apiKey));
+      } finally {
+        checkDb.close();
+      }
+      assert.equal((await send("/mcp", undefined, cookie)).status, 404);
+      await stop();
+      await start();
+      const security = await send(
+        "/api/v1/private/account-security",
+        undefined,
+        cookie,
+      );
+      assert.equal(security.status, 200);
+      assert.equal(
+        (await send("/api/v1/demo/session", undefined, cookie)).status,
+        204,
+      );
+      const restored = await send(
+        "/api/v1/demo/instance-drafts",
+        undefined,
+        cookie,
+      );
+      assert.equal(restored.status, 200);
+      assert.ok(
+        JSON.parse(restored.body).items.some(
+          (item) => item.id === createdDraft.id,
+        ),
+      );
+      const refreshedCsrf = JSON.parse(restored.body).csrf;
+      assert.equal(
+        (await send("/api/v1/session/logout", {}, cookie)).status,
+        204,
+      );
+      assert.equal(
+        (await send("/api/v1/demo/session", undefined, cookie)).status,
+        401,
+      );
+      assert.equal(
+        (
+          await send("/api/v1/demo/instance-drafts", candidate, cookie, {
+            "X-ArrPilot-Csrf": refreshedCsrf,
+          })
+        ).status,
+        401,
+      );
+      await stop();
+      const verified = await acquireStartupDatabase(file);
+      assert.equal(verified.status, "verified");
+      if (verified.status === "verified") await verified.release();
+    } finally {
+      await stop();
+      await new Promise((resolve) => edge.close(resolve));
+    }
+  },
+);

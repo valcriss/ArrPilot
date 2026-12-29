@@ -1,0 +1,81 @@
+import { readProductionOrigin } from "../network/production-origin.js";
+import { reviewDeploymentConfiguration } from "../application/deployment-configuration-review.js";
+import { createTrustedProxyTransportPolicy } from "../http/web-auth-origin.js";
+
+type Env = Readonly<Record<string, string | undefined>>;
+const supported = new Set([
+  "ARRPILOT_RUNTIME_MODE",
+  "ARRPILOT_PUBLIC_URL",
+  "ARRPILOT_BIND_IP",
+  "ARRPILOT_PORT",
+  "ARRPILOT_TRUST_PROXY",
+  "ARRPILOT_DATA_PATH",
+  "ARRPILOT_BACKUP_PATH",
+  "ARRPILOT_ENCRYPTION_KEY",
+  "ARRPILOT_ENCRYPTION_KEY_FILE",
+  "ARRPILOT_SESSION_SECRET",
+  "ARRPILOT_SESSION_SECRET_FILE",
+  "ARRPILOT_DEFAULT_LANGUAGE",
+  "ARRPILOT_LOG_LEVEL",
+  "ARRPILOT_METRICS_ENABLED",
+]);
+const logLevels = new Set(["fatal", "error", "warn", "info", "debug", "trace"]);
+
+/** Production container runtime selection. This is a pure declaration check,
+ * not startup admission, a listener, a TLS proof or a release readiness claim.
+ * The host-bind declaration is not the container's internal listener address. */
+export function readProductionWebRuntimeConfig(env: Env) {
+  if (
+    env.ARRPILOT_RUNTIME_MODE !== "production" ||
+    Object.keys(env).some(
+      (key) =>
+        key.startsWith("ARRPILOT_") &&
+        env[key] !== undefined &&
+        !supported.has(key),
+    ) ||
+    env.ARRPILOT_PORT !== "8080" ||
+    env.ARRPILOT_BIND_IP !== "127.0.0.1"
+  )
+    return null;
+  const origin = readProductionOrigin(env.ARRPILOT_PUBLIC_URL);
+  const review = reviewDeploymentConfiguration(env);
+  const language = env.ARRPILOT_DEFAULT_LANGUAGE ?? "en";
+  const logLevel = env.ARRPILOT_LOG_LEVEL ?? "info";
+  if (
+    !origin ||
+    /\.(?:test|invalid)$/u.test(origin.hostname) ||
+    review.checks.publicOrigin !== "https-origin" ||
+    review.checks.trustedProxy !== "explicit-addresses" ||
+    review.checks.bindAddress !== "loopback" ||
+    review.checks.publishedPort !== "valid" ||
+    (language !== "en" && language !== "fr") ||
+    !logLevels.has(logLevel) ||
+    (env.ARRPILOT_METRICS_ENABLED !== undefined &&
+      env.ARRPILOT_METRICS_ENABLED !== "false")
+  )
+    return null;
+  const proxies = env
+    .ARRPILOT_TRUST_PROXY!.split(",")
+    .map((value) => value.trim());
+  try {
+    createTrustedProxyTransportPolicy({
+      origin: origin.origin,
+      proxyAddresses: proxies,
+    });
+  } catch {
+    return null;
+  }
+  return Object.freeze({
+    mode: "production" as const,
+    origin: origin.origin,
+    // Compose publishes on host loopback, or removes the publication for
+    // a trusted container proxy. The in-container port is constant.
+    listener: Object.freeze({ host: "0.0.0.0" as const, port: 8080 as const }),
+    hostBindDeclaration: "127.0.0.1" as const,
+    proxyAddresses: Object.freeze(proxies),
+    language,
+    logLevel,
+    metricsEnabled: false as const,
+    releaseReady: false as const,
+  });
+}

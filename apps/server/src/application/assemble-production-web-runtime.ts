@@ -1,0 +1,212 @@
+import { createBoundedSerialOperationQueue } from "./bounded-serial-operation-queue.js";
+import { Buffer } from "node:buffer";
+import { acquireStartupDatabase } from "@arrpilot/database";
+import { readWebSessionDigest } from "@arrpilot/security";
+import { readProductionWebRuntimeConfig } from "../cli/production-web-runtime-config.js";
+import { admitProductionInstallation } from "../cli/production-installation-preflight.js";
+import { createLocalWebLoginRoutes } from "../http/local-web-login-routes.js";
+import { loadLocalWebPreviewBundle } from "../infrastructure/local-web-preview-bundle.js";
+import { createPrivateWebLogin } from "./private-web-login.js";
+import { resolveWebSession } from "./resolve-web-session.js";
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+/** Assemble the real persisted production Web session and draft management
+ * read capabilities under one verified installation lease. No listener is opened
+ * here. Arr activation, remote MCP, source transport and release readiness
+ * are separate prerequisites and are deliberately not supplied as fixtures. */
+export async function assembleProductionWebRuntime(
+  env: Env,
+  signal?: AbortSignal,
+) {
+  const config = readProductionWebRuntimeConfig(env);
+  if (!config || signal?.aborted)
+    throw new Error("Production Web declaration blocked");
+  const admission = await admitProductionInstallation(env);
+  if (!admission || signal?.aborted || admission.origin !== config.origin)
+    throw new Error("Production Web installation admission blocked");
+  const vault = admission.createVault();
+  const acquired = await acquireStartupDatabase(admission.databaseFile);
+  if (acquired.status !== "verified")
+    throw new Error("Production Web database unavailable");
+  const lease = acquired;
+  let login: ReturnType<typeof createPrivateWebLogin> | undefined;
+  let closing: Promise<void> | undefined;
+  const verifiedSessions = new Map<string, true>();
+  const operations = createBoundedSerialOperationQueue();
+  const sessionKey = (token: string) => {
+    const digest = readWebSessionDigest(token);
+    if (!digest) return null;
+    try {
+      return Buffer.from(digest).toString("hex");
+    } finally {
+      digest.fill(0);
+    }
+  };
+  function close() {
+    return (closing ??= (async () => {
+      signal?.removeEventListener("abort", stop);
+      verifiedSessions.clear();
+      try {
+        await operations.close();
+        await login?.close();
+      } finally {
+        await lease.release();
+      }
+    })());
+  }
+  function stop() {
+    void close().catch(() => undefined);
+  }
+  async function administratorReady() {
+    if (closing || signal?.aborted) return false;
+    const flags = await lease.readInstallationAdmission();
+    return (
+      flags.database === "verified" &&
+      flags.administrator === "configured" &&
+      flags.secondFactor === "confirmed" &&
+      (await lease.readLocalReadiness())
+    );
+  }
+  function remember(token: string) {
+    const key = sessionKey(token);
+    if (!key || closing || signal?.aborted) return false;
+    verifiedSessions.delete(key);
+    if (verifiedSessions.size >= 64) {
+      const oldest = verifiedSessions.keys().next().value;
+      if (oldest !== undefined) verifiedSessions.delete(oldest);
+    }
+    verifiedSessions.set(key, true);
+    return true;
+  }
+  try {
+    if (!(await administratorReady()))
+      throw new Error(
+        "Production Web requires offline administrator and MFA setup",
+      );
+    const page = await loadLocalWebPreviewBundle();
+    if (page.html.split("data-packaged-preview>").length !== 2)
+      throw new Error("Production Web bundle admission blocked");
+    login = createPrivateWebLogin(lease, vault.open);
+    const credentials = login;
+    const handler = createLocalWebLoginRoutes({
+      port: config.listener.port,
+      trustedEdge: {
+        origin: config.origin,
+        proxyAddresses: config.proxyAddresses,
+        cookieBindingKey: admission.browserCookieKey(),
+      },
+      // A working authenticated draft UI is not a ready production MCP service.
+      privateReadiness: async () => false,
+      readAccountSecurityNotifications: (actor, digest) =>
+        operations.run(null, () =>
+          lease.readAccountSecurityNotifications(actor, digest),
+        ),
+      login: {
+        beginBrowser: (input) =>
+          operations.run(null, async () =>
+            (await administratorReady())
+              ? credentials.beginBrowser(input)
+              : null,
+          ),
+        cancelBrowser: (challenge) =>
+          operations.run<void>(undefined, async () => {
+            await credentials.cancelBrowser(challenge);
+          }),
+        completeBrowser: (peer, challenge, code) =>
+          operations.run(null, async () => {
+            if (!(await administratorReady())) return null;
+            const session = await credentials.completeBrowser(
+              peer,
+              challenge,
+              code,
+            );
+            return session && remember(session.token) ? session : null;
+          }),
+      },
+      isSessionIssued(token) {
+        const key = sessionKey(token);
+        return !closing && key !== null && verifiedSessions.has(key);
+      },
+      resolveSession(token) {
+        return operations.run(null, async () => {
+          if (!(await administratorReady())) return null;
+          const session = await resolveWebSession(token, lease.readWebSession);
+          if (!session) {
+            const key = sessionKey(token);
+            if (key) verifiedSessions.delete(key);
+            return null;
+          }
+          return remember(token) ? session : null;
+        });
+      },
+      revokeSession(token, actor) {
+        return operations.run(false, async () => {
+          const digest = readWebSessionDigest(token);
+          if (!digest) return false;
+          try {
+            const revoked = await lease.revokeOwnWebSession(actor, digest);
+            if (revoked) {
+              const key = sessionKey(token);
+              if (key) verifiedSessions.delete(key);
+            }
+            return revoked;
+          } finally {
+            digest.fill(0);
+          }
+        });
+      },
+      page: {
+        ...page,
+        html: page.html.replace(
+          "data-packaged-preview>",
+          "data-packaged-preview data-private-account-security data-private-source-setup>",
+        ),
+      },
+      privateSourceSetup: true,
+      drafts: {
+        list(actor) {
+          return operations.run(null, async () => {
+            const result = await lease.listArrDrafts(actor);
+            return result === null
+              ? null
+              : {
+                  truncated: result.truncated,
+                  items: result.items.map(
+                    ({ id, kind, name, state, baseUrl, hasApiKey }) => ({
+                      id,
+                      kind,
+                      name,
+                      state,
+                      baseUrl,
+                      hasApiKey,
+                    }),
+                  ),
+                };
+          });
+        },
+        // The unbound legacy path is never used in trusted-edge mode.
+        create: async () => null,
+        createBound(actor, input, digest) {
+          return operations.run(null, async () =>
+            (await administratorReady())
+              ? lease.createAuthenticatedArrDraft(actor, input, vault, digest)
+              : null,
+          );
+        },
+      },
+    });
+    signal?.addEventListener("abort", stop, { once: true });
+    if (signal?.aborted || closing)
+      throw new Error("Production Web admission cancelled");
+    return Object.freeze({
+      config,
+      handler,
+      close,
+      releaseReady: false as const,
+    });
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}

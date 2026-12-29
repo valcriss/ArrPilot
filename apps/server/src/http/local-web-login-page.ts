@@ -105,3 +105,10 @@ export const proxyWebLoginPage = loginPage(
   loginScript("/api/v1/session/", false),
   "Recette privée HTTPS, catalogue fictif en lecture seule.",
 );
+
+/** Production UI uses the existing authenticated Web route paths, while
+ * explicitly not describing the user's data as a fixture. */
+export const productionWebLoginPage = loginPage(
+  loginScript("/api/v1/demo/login/", true),
+  "Connexion sécurisée à votre espace ArrPilot.",
+);
