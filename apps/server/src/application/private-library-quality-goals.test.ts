@@ -11,6 +11,9 @@ const mocks = vi.hoisted(() => ({
   withActive: vi.fn(),
   status: vi.fn(),
   assessment: vi.fn(),
+  filmRegistration: vi.fn(),
+  seriesRegistration: vi.fn(),
+  seriesSample: vi.fn(),
 }));
 vi.mock("./private-arr-draft-inspection.js", () => ({
   createPrivateRead: () => mocks.withActive,
@@ -18,6 +21,11 @@ vi.mock("./private-arr-draft-inspection.js", () => ({
 vi.mock("./verified-arr-status.js", () => ({
   createVerifiedArrStatus: () => mocks.status,
   createVerifiedPrivateQualityAssessmentReader: () => mocks.assessment,
+  createVerifiedRadarrMovieRegistrationObservation: () =>
+    mocks.filmRegistration,
+  createVerifiedSonarrSeriesRegistrationObservation: () =>
+    mocks.seriesRegistration,
+  createVerifiedPrivateSonarrMonitoringSampleReader: () => mocks.seriesSample,
 }));
 const source = "arr-00000000-0000-0000-0000-000000000001",
   other = "arr-00000000-0000-0000-0000-000000000002",
@@ -154,7 +162,7 @@ function fixture(schedulerEnabled = false) {
     },
   }));
   const store = {
-    runLibraryPersonalList: vi.fn(async () => ({
+    runLibraryPersonalList: vi.fn(async (): Promise<unknown> => ({
       state: "unavailable" as const,
     })),
     createLibraryQualityGoal: created,
@@ -196,6 +204,7 @@ function fixture(schedulerEnabled = false) {
     schedule,
     configureSchedule,
     permission,
+    personalList: store.runLibraryPersonalList,
   };
 }
 const proposal = {
@@ -477,4 +486,98 @@ test("recommendation distinguishes missing, uncertain, unmet and changed evidenc
       },
     }),
   ).toBe("review-membership");
+});
+
+test("mixed group preview reauthorizes both exact sources and never samples if one scope is missing", async () => {
+  const f = fixture(),
+    listId = "22222222-2222-4222-8222-222222222222";
+  const ref = {
+    kind: "mixed-personal-list",
+    listId,
+    filmSource: source,
+    seriesSource: other,
+  };
+  const episode = {
+    kind: "episode",
+    seriesId: 31,
+    episodeId: 41,
+    seasonNumber: 1,
+    episodeNumber: 1,
+  };
+  const series = [
+    { seriesId: 31, tvdbId: 401 },
+    { seriesId: 32, tvdbId: 402 },
+  ];
+  mocks.filmRegistration
+    .mockReset()
+    .mockResolvedValue({ nativeMovieId: 21, tmdbId: 401 });
+  mocks.seriesRegistration
+    .mockReset()
+    .mockImplementation(async (_input, _permit, id) => ({
+      nativeSeriesId: id - 370,
+      tvdbId: id,
+    }));
+  mocks.seriesSample
+    .mockReset()
+    .mockImplementation(async (_input, _permit, seriesId) => ({
+      episodes: seriesId === 31 ? [episode] : [],
+    }));
+  const scopeGuard = vi.fn((_actor: string, id: string, rev: string) =>
+    id === source ? rev === revision : rev === "c".repeat(64),
+  );
+  mocks.withActive.mockImplementation(async (_a, id, _p, fn) => ({
+    state: "available",
+    value: await fn(
+      {},
+      { kind: id === source ? "Radarr" : "Sonarr", instanceId: id },
+      { signal: f.permission.signal, canContinue: async () => true },
+      id === source ? revision : "c".repeat(64),
+    ),
+  }));
+  f.personalList.mockResolvedValue({
+    state: "visible",
+    list: { id: listId, owned: true, version: 1, itemCount: 3 },
+    page: 1,
+    total: 3,
+    nextPage: null,
+    items: [
+      { kind: "film", canonicalId: 401, position: 1 },
+      { kind: "series", canonicalId: 401, position: 2 },
+      { kind: "series", canonicalId: 402, position: 3 },
+    ],
+  });
+  expect(
+    await f.service.previewGroup(
+      "owner",
+      ref,
+      f.permission,
+      (_actor, id) => id === source,
+    ),
+  ).toMatchObject({ state: "unavailable" });
+  expect(mocks.filmRegistration).not.toHaveBeenCalled();
+  expect(mocks.seriesRegistration).not.toHaveBeenCalled();
+  const result = await f.service.previewGroup(
+    "owner",
+    ref,
+    f.permission,
+    scopeGuard,
+  );
+  expect(result).toEqual({
+    state: "observed",
+    reference: { ...ref, series },
+    targets: [selected, { source: other, target: episode }],
+    knownCount: 2,
+  });
+  expect(scopeGuard).toHaveBeenCalledWith("owner", source, revision);
+  expect(scopeGuard).toHaveBeenCalledWith("owner", other, "c".repeat(64));
+  expect(f.created).not.toHaveBeenCalled();
+  expect(f.personalList).toHaveBeenCalledWith(
+    "owner",
+    "read",
+    expect.objectContaining({
+      source: other,
+      revision: "c".repeat(64),
+      listId,
+    }),
+  );
 });

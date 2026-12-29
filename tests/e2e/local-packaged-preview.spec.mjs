@@ -11334,11 +11334,14 @@ test("incident filters constrain an authorized fresh JSON export and deny mismat
   }
 });
 
-for (const kind of ["radarr", "sonarr"]) {
+for (const mode of ["radarr", "sonarr", "mixed"]) {
+  const kind = mode === "mixed" ? "radarr" : mode;
   test(
-    kind === "radarr"
-      ? "owner film-list goal previews exact members and requires confirmation"
-      : "owner Sonarr list and instance goals confirm canonical series manifest",
+    mode === "mixed"
+      ? "owner mixed list goal requires explicit paired source and exact confirmation"
+      : kind === "radarr"
+        ? "owner film-list goal previews exact members and requires confirmation"
+        : "owner Sonarr list and instance goals confirm canonical series manifest",
     async ({ page }) => {
       const child = spawn(
         process.execPath,
@@ -11359,18 +11362,28 @@ for (const kind of ["radarr", "sonarr"]) {
         const id = "arr-00000000-0000-0000-0000-000000000022",
           listId = "22222222-2222-4222-8222-222222222222",
           goalId = "44444444-4444-4444-8444-444444444444";
-        const isSonarr = kind === "sonarr";
+        const isSonarr = kind === "sonarr",
+          isMixed = mode === "mixed",
+          secondSource = "arr-00000000-0000-0000-0000-000000000033";
         const series = [
           { seriesId: 21, tvdbId: 401 },
           { seriesId: 22, tvdbId: 402 },
         ];
-        const listReference = {
-          kind: isSonarr ? "sonarr-personal-list" : "radarr-personal-list",
-          source: id,
-          listId,
-        };
+        const listReference = isMixed
+          ? {
+              kind: "mixed-personal-list",
+              listId,
+              filmSource: id,
+              seriesSource: secondSource,
+            }
+          : {
+              kind: isSonarr ? "sonarr-personal-list" : "radarr-personal-list",
+              source: id,
+              listId,
+            };
         let requested = listReference,
-          reference = isSonarr ? { ...requested, series } : requested;
+          reference =
+            isSonarr || isMixed ? { ...requested, series } : requested;
         const targets = [
           {
             source: id,
@@ -11384,6 +11397,20 @@ for (const kind of ["radarr", "sonarr"]) {
                 }
               : { kind: "film", movieId: 21, tmdbId: 401 },
           },
+          ...(isMixed
+            ? [
+                {
+                  source: secondSource,
+                  target: {
+                    kind: "episode",
+                    seriesId: 21,
+                    episodeId: 33,
+                    seasonNumber: 1,
+                    episodeNumber: 1,
+                  },
+                },
+              ]
+            : []),
         ];
         let created = null,
           previews = 0,
@@ -11415,6 +11442,17 @@ for (const kind of ["radarr", "sonarr"]) {
                       version: isSonarr ? "4.0.20.3014" : "7.0.3.10918",
                       state: "active-read-only",
                     },
+                    ...(isMixed
+                      ? [
+                          {
+                            id: secondSource,
+                            kind: "sonarr",
+                            name: "Sonarr paired fixture",
+                            version: "4.0.20.3014",
+                            state: "active-read-only",
+                          },
+                        ]
+                      : []),
                   ],
                 },
               });
@@ -11450,7 +11488,7 @@ for (const kind of ["radarr", "sonarr"]) {
                         updatedAtMs: 1798506000000,
                         owned: true,
                         canEdit: true,
-                        itemCount: isSonarr ? 2 : 1,
+                        itemCount: isMixed ? 3 : isSonarr ? 2 : 1,
                         shared: false,
                       },
                     ],
@@ -11480,7 +11518,7 @@ for (const kind of ["radarr", "sonarr"]) {
                     state: "observed",
                     reference,
                     targets,
-                    knownCount: 1,
+                    knownCount: targets.length,
                   },
                 },
               });
@@ -11525,6 +11563,7 @@ for (const kind of ["radarr", "sonarr"]) {
                 goalId,
                 action: "delete",
                 confirmedByUser: true,
+                ...(isMixed ? { sources: [id, secondSource] } : {}),
               });
               created = null;
               return route.fulfill({
@@ -11542,15 +11581,22 @@ for (const kind of ["radarr", "sonarr"]) {
           .click();
         await page
           .getByRole("button", { name: "Lire le catalogue actif" })
+          .first()
           .click();
-        const goals = page.getByRole("region", {
-          name: "Objectifs personnels de qualité",
-        });
-        const lists = page.getByRole("region", { name: "Listes personnelles" });
+        const goals = page
+          .getByRole("region", {
+            name: "Objectifs personnels de qualité",
+          })
+          .first();
+        const lists = page
+          .getByRole("region", { name: "Listes personnelles" })
+          .first();
         await lists.getByRole("button", { name: "Lire mes listes" }).click();
         await lists
           .getByRole("button", {
-            name: "Préparer un objectif pour cette liste",
+            name: isMixed
+              ? "Préparer un objectif mixte pour cette liste"
+              : "Préparer un objectif pour cette liste",
           })
           .click();
         await expect(
@@ -11558,19 +11604,35 @@ for (const kind of ["radarr", "sonarr"]) {
         ).toHaveValue(listReference.kind);
         await expect(
           goals.getByLabel(
-            isSonarr
-              ? "Identifiant de ma liste de séries"
-              : "Identifiant de ma liste de films",
+            isMixed
+              ? "Identifiant de ma liste mixte"
+              : isSonarr
+                ? "Identifiant de ma liste de séries"
+                : "Identifiant de ma liste de films",
           ),
         ).toHaveValue(listId);
+        if (isMixed) {
+          const paired = goals.getByLabel(
+            "Source Sonarr associée (choix explicite)",
+          );
+          await expect(paired).toHaveValue("");
+          await expect(
+            goals.getByRole("button", { name: "Prévisualiser le groupe" }),
+          ).toBeDisabled();
+          await paired.selectOption(secondSource);
+          await expect(goals.getByRole("status")).toContainText(
+            "sources sélectionnées",
+          );
+          expect(previews).toBe(0);
+        }
         await goals
           .getByRole("button", { name: "Prévisualiser le groupe" })
           .click();
         await expect(goals.getByRole("status")).toContainText(
-          "1 cibles connues",
+          targets.length + " cibles connues",
         );
         expect(previews).toBe(1);
-        if (isSonarr)
+        if (isSonarr || isMixed)
           await expect(
             goals.getByText(/#21 \/ TVDB 401; #22 \/ TVDB 402/),
           ).toBeVisible();
@@ -11578,7 +11640,12 @@ for (const kind of ["radarr", "sonarr"]) {
           goals.getByRole("button", { name: "Retirer de la sélection" }),
         ).toHaveCount(0);
         page.once("dialog", async (d) => {
-          if (isSonarr) expect(d.message()).toContain("#22 / TVDB 402");
+          if (isSonarr || isMixed)
+            expect(d.message()).toContain("#22 / TVDB 402");
+          if (isMixed) {
+            expect(d.message()).toContain(id);
+            expect(d.message()).toContain(secondSource);
+          }
           await d.dismiss();
         });
         await goals
@@ -11591,15 +11658,29 @@ for (const kind of ["radarr", "sonarr"]) {
           .click();
         await expect(
           goals.getByText(
-            isSonarr
-              ? /Ma liste de séries · Composition vérifiée/
-              : /Ma liste de films · Composition vérifiée/,
+            isMixed
+              ? /Ma liste mixte \(films et séries\) · Composition vérifiée/
+              : isSonarr
+                ? /Ma liste de séries · Composition vérifiée/
+                : /Ma liste de films · Composition vérifiée/,
           ),
         ).toBeVisible();
         await expect(
           goals.getByText(/Conseil : Évaluer cet objectif/),
         ).toBeVisible();
         expect(creates).toBe(1);
+        if (isMixed) {
+          await expect(
+            goals.getByText(/Sonarr paired fixture · Série #21/),
+          ).toBeVisible();
+          page.once("dialog", (d) => d.accept());
+          await goals
+            .getByRole("button", { name: "Supprimer l’objectif" })
+            .click();
+          await expect(goals.getByRole("status")).toHaveText(
+            "0 objectif(s) dans les sources sélectionnées",
+          );
+        }
         if (isSonarr) {
           page.once("dialog", (d) => d.accept());
           await goals

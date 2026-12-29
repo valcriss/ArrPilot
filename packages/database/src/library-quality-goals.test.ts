@@ -36,21 +36,24 @@ const migrations = [
   "20261229014500_library_quality_goal_groups",
   "20261229021500_library_quality_goal_personal_lists",
   "20261229024500_library_quality_goal_sonarr_aggregates",
+  "20261229031500_library_quality_goal_mixed_lists",
 ];
 const sources = [
   "arr-00000000-0000-0000-0000-000000000001",
   "arr-00000000-0000-0000-0000-000000000002",
 ];
-function fixture(includeGroup = true, includeList = true) {
+function fixture(includeGroup = true, includeList = true, includeMixed = true) {
   const dir = mkdtempSync(join(tmpdir(), "arrpilot-qgoal-")),
     file = join(dir, "fixture.db"),
     db = new DatabaseSync(file, { allowExtension: false });
   db.exec("PRAGMA foreign_keys=ON;PRAGMA journal_mode=WAL");
   for (const name of includeGroup
     ? includeList
-      ? migrations
-      : migrations.slice(0, -2)
-    : migrations.slice(0, -3))
+      ? includeMixed
+        ? migrations
+        : migrations.slice(0, -1)
+      : migrations.slice(0, -3)
+    : migrations.slice(0, -4))
     db.exec(
       readFileSync(
         new URL(
@@ -1424,6 +1427,15 @@ test("group migration retains previous private notice identities and read timest
     f.db.exec(
       readFileSync(
         new URL(
+          "../prisma/migrations/" + migrations.at(-4) + "/migration.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    f.db.exec(
+      readFileSync(
+        new URL(
           "../prisma/migrations/" + migrations.at(-3) + "/migration.sql",
           import.meta.url,
         ),
@@ -1667,6 +1679,15 @@ test("personal-list migration preserves reviewed and historical native group rec
     f.db.exec(
       readFileSync(
         new URL(
+          "../prisma/migrations/" + migrations.at(-3) + "/migration.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    f.db.exec(
+      readFileSync(
+        new URL(
           "../prisma/migrations/" + migrations.at(-2) + "/migration.sql",
           import.meta.url,
         ),
@@ -1844,6 +1865,202 @@ test("owner series list atomically includes series with zero sampled episodes", 
       },
     });
     expect(create(f.file, "owner", draft, auth).state).toBe("not-visible");
+  } finally {
+    f.close();
+  }
+});
+
+test("mixed owner list binds both grants and exact canonical namespaces, including empty series", () => {
+  const f = fixture();
+  try {
+    const auth = { sessionDigest: f.sessions.get("owner")! },
+      listId = randomUUID(),
+      now = Date.now();
+    const film = f.draft.targets[0]!,
+      episode = f.draft.targets[1]!;
+    if (film.target.kind !== "film" || episode.target.kind !== "episode")
+      throw Error("fixture");
+    const series = [
+      { seriesId: episode.target.seriesId, tvdbId: film.target.tmdbId },
+      { seriesId: episode.target.seriesId + 1, tvdbId: film.target.tmdbId + 1 },
+    ];
+    f.db
+      .prepare(
+        "INSERT INTO library_personal_lists VALUES(?,?,'Fixture','custom',1,?,?)",
+      )
+      .run(listId, "owner", now, now);
+    const add = f.db.prepare(
+      "INSERT INTO library_personal_list_items VALUES(?,?,?,NULL,?,?)",
+    );
+    add.run(listId, "film", film.target.tmdbId, 1, now);
+    series.forEach((v, i) => add.run(listId, "series", v.tvdbId, i + 2, now));
+    const group = {
+      kind: "mixed-personal-list" as const,
+      listId,
+      filmSource: film.source,
+      seriesSource: episode.source,
+      series,
+    };
+    const draft = { ...f.draft, group };
+    expect(
+      create(f.file, "owner", { ...draft, targets: [film] }, auth).state,
+    ).toBe("invalid");
+    expect(
+      create(
+        f.file,
+        "owner",
+        { ...draft, group: { ...group, seriesSource: film.source } },
+        auth,
+      ).state,
+    ).toBe("invalid");
+    expect(
+      create(f.file, "other", draft, {
+        sessionDigest: f.sessions.get("other")!,
+      }).state,
+    ).toBe("not-visible");
+    const c = create(f.file, "owner", draft, auth);
+    expect(c.state).toBe("created");
+    if (c.state !== "created") throw Error("create");
+    expect(load(f.file, "owner", c.goalId, auth)).toMatchObject({
+      state: "loaded",
+      definition: { group: { reference: group, state: "reviewed" } },
+    });
+    expect(
+      list(f.file, "owner", { page: 1, sources: [film.source] }, auth),
+    ).toMatchObject({ total: 0 });
+    expect(
+      list(
+        f.file,
+        "owner",
+        { page: 1, sources: [film.source, episode.source] },
+        auth,
+      ),
+    ).toMatchObject({ total: 1 });
+    const p = {
+      definitionVersion: 1,
+      evaluatedAtMs: Date.now(),
+      total: 2,
+      met: 2,
+      notMet: 0,
+      unknown: 0,
+      profileChanged: 0,
+    };
+    expect(
+      record(
+        f.file,
+        "owner",
+        c.goalId,
+        {
+          progress: p,
+          groupCheck: {
+            state: "matched",
+            definitionVersion: 1,
+            checkedAtMs: Date.now(),
+          },
+        },
+        auth,
+      ).state,
+    ).toBe("recorded");
+    f.db
+      .prepare(
+        "DELETE FROM library_personal_list_items WHERE list_id=? AND kind='series' AND canonical_id=?",
+      )
+      .run(listId, series[1]!.tvdbId);
+    expect(
+      record(
+        f.file,
+        "owner",
+        c.goalId,
+        {
+          progress: { ...p, evaluatedAtMs: Date.now() },
+          groupCheck: {
+            state: "matched",
+            definitionVersion: 1,
+            checkedAtMs: Date.now(),
+          },
+        },
+        auth,
+      ).state,
+    ).toBe("review-required");
+    expect(load(f.file, "owner", c.goalId, auth)).toMatchObject({
+      state: "loaded",
+      definition: {
+        group: { reference: group, state: "review-required" },
+        progress: p,
+      },
+    });
+    expect(create(f.file, "owner", draft, auth).state).toBe("not-visible");
+    f.db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id='owner' AND instance_id=?",
+      )
+      .run(episode.source);
+    expect(load(f.file, "owner", c.goalId, auth).state).not.toBe("loaded");
+    expect(
+      list(
+        f.file,
+        "owner",
+        { page: 1, sources: [film.source, episode.source] },
+        auth,
+      ),
+    ).toMatchObject({ total: 0 });
+  } finally {
+    f.close();
+  }
+});
+
+test("migration to mixed lists preserves a prior Sonarr list reference and canonical manifest", () => {
+  const f = fixture(true, true, false);
+  try {
+    const auth = { sessionDigest: f.sessions.get("owner")! },
+      oldList = randomUUID();
+    const target = f.draft.targets[1]!;
+    if (target.target.kind !== "episode") throw Error("episode expected");
+    const series = [
+      { seriesId: target.target.seriesId, tvdbId: 401 },
+      { seriesId: target.target.seriesId + 1, tvdbId: 402 },
+    ];
+    const c = create(f.file, "owner", { ...f.draft, targets: [target] }, auth);
+    expect(c.state).toBe("created");
+    if (c.state !== "created") throw Error("create");
+    const checkedAtMs = Date.now();
+    f.db
+      .prepare(
+        "INSERT INTO library_quality_goal_groups VALUES(?,?,?,NULL,NULL,'review-required',?,?,?)",
+      )
+      .run(
+        c.goalId,
+        "sonarr-personal-list",
+        target.source,
+        checkedAtMs,
+        oldList,
+        JSON.stringify(series),
+      );
+    f.db.exec(
+      readFileSync(
+        new URL(
+          "../prisma/migrations/" + migrations.at(-1) + "/migration.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    expect(load(f.file, "owner", c.goalId, auth)).toMatchObject({
+      state: "loaded",
+      definition: {
+        group: {
+          reference: {
+            kind: "sonarr-personal-list",
+            source: target.source,
+            listId: oldList,
+            series,
+          },
+          state: "review-required",
+          checkedAtMs,
+        },
+      },
+    });
+    expect(f.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   } finally {
     f.close();
   }
