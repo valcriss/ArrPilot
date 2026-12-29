@@ -1,3 +1,4 @@
+import { qualityGoalGroupReference } from "./private-quality-goal-group.js";
 import {
   createPrivateLibraryQualityGoals,
   qualityGoalHeadersInput,
@@ -439,6 +440,10 @@ export const activeArrInput = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("quality-goal-headers"),
     query: qualityGoalHeadersInput,
+  }),
+  z.strictObject({
+    action: z.literal("quality-goal-preview-group"),
+    query: qualityGoalGroupReference,
   }),
   z.strictObject({
     action: z.literal("quality-goal-create"),
@@ -1831,6 +1836,7 @@ export function createActiveArrConnections(
       input.action === "quality-goal-schedule" ||
       input.action === "quality-goal-configure-schedule" ||
       input.action === "quality-goal-headers" ||
+      input.action === "quality-goal-preview-group" ||
       input.action === "quality-goal-create" ||
       input.action === "quality-goal-list" ||
       input.action === "quality-goal-read" ||
@@ -1891,40 +1897,46 @@ export function createActiveArrConnections(
                             permission,
                             authorization,
                           )
-                        : input.action === "quality-goal-create"
-                          ? await qualityGoals.create(
+                        : input.action === "quality-goal-preview-group"
+                          ? await qualityGoals.previewGroup(
                               actor,
                               input.query,
                               permission,
-                              authorization,
                             )
-                          : input.action === "quality-goal-list"
-                            ? await qualityGoals.list(
+                          : input.action === "quality-goal-create"
+                            ? await qualityGoals.create(
                                 actor,
                                 input.query,
                                 permission,
                                 authorization,
                               )
-                            : input.action === "quality-goal-read"
-                              ? await qualityGoals.read(
+                            : input.action === "quality-goal-list"
+                              ? await qualityGoals.list(
                                   actor,
                                   input.query,
                                   permission,
                                   authorization,
                                 )
-                              : input.action === "quality-goal-refresh"
-                                ? await qualityGoals.refresh(
+                              : input.action === "quality-goal-read"
+                                ? await qualityGoals.read(
                                     actor,
                                     input.query,
                                     permission,
                                     authorization,
                                   )
-                                : await qualityGoals.manage(
-                                    actor,
-                                    input.query,
-                                    permission,
-                                    authorization,
-                                  );
+                                : input.action === "quality-goal-refresh"
+                                  ? await qualityGoals.refresh(
+                                      actor,
+                                      input.query,
+                                      permission,
+                                      authorization,
+                                    )
+                                  : await qualityGoals.manage(
+                                      actor,
+                                      input.query,
+                                      permission,
+                                      authorization,
+                                    );
         return result.state === "unavailable" || result.state === "not-visible"
           ? { state: "denied" as const }
           : { state: "quality-goal" as const, result };

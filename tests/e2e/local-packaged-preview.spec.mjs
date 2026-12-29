@@ -6148,12 +6148,41 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
               },
             });
           }
+          if (input.action === "quality-goal-preview-group") {
+            expect(q).toEqual({
+              kind: "sonarr-series",
+              source: id,
+              seriesId: 2,
+              tvdbId: 401,
+            });
+            return route.fulfill({
+              json: {
+                state: "quality-goal",
+                result: {
+                  state: "observed",
+                  reference: q,
+                  targets: [{ source: id, target: selectedTarget }],
+                  knownCount: 1,
+                },
+              },
+            });
+          }
           if (input.action === "quality-goal-create") {
             expect(q).toEqual({
               criterion: "configured-quality-cutoff",
               dueOn: null,
               targets: [{ source: id, target: selectedTarget }],
               confirmedByUser: true,
+              ...(q.group
+                ? {
+                    group: {
+                      kind: "sonarr-series",
+                      source: id,
+                      seriesId: 2,
+                      tvdbId: 401,
+                    },
+                  }
+                : {}),
             });
             goal = {
               id: goalId,
@@ -6166,6 +6195,15 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
               dueOn: null,
               targets: q.targets,
               progress: null,
+              ...(q.group
+                ? {
+                    group: {
+                      reference: q.group,
+                      state: "reviewed",
+                      checkedAtMs: 1798435200000,
+                    },
+                  }
+                : {}),
               basis: "exact-selected-targets-native-declarations",
               diskEvidence: "not-checked",
               actionability: "not-established",
@@ -6186,6 +6224,15 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
             });
             goal = {
               ...goal,
+              ...(goal.group
+                ? {
+                    group: {
+                      ...goal.group,
+                      state: "review-required",
+                      checkedAtMs: 1798435200001,
+                    },
+                  }
+                : {}),
               progress: {
                 evaluatedAt: "2026-12-28T10:01:00Z",
                 total: 1,
@@ -8232,6 +8279,40 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "quality-goal-headers",
     ]);
 
+    await goals.getByRole("button", { name: "Lire mes objectifs" }).click();
+    await goals
+      .getByLabel("Type de sélection de l’objectif")
+      .selectOption("sonarr-series");
+    await goals.getByLabel("Identifiant natif du groupe").fill("2");
+    await goals.getByLabel("Identifiant fournisseur du groupe").fill("401");
+    await goals
+      .getByRole("button", { name: "Prévisualiser le groupe" })
+      .click();
+    await expect(goals.getByRole("status")).toContainText("1 cibles connues");
+    await expect(
+      goals.getByRole("button", { name: "Retirer de la sélection" }),
+    ).toHaveCount(0);
+    page.once("dialog", (d) => d.accept());
+    await goals
+      .getByRole("button", { name: "Créer l’objectif personnel" })
+      .click();
+    await expect(
+      goals.getByText(/Série entière · Composition vérifiée/),
+    ).toBeVisible();
+    page.once("dialog", (d) => d.accept());
+    await goals.getByRole("button", { name: "Évaluer cet objectif" }).click();
+    await expect(
+      goals.getByText(/Composition modifiée : progression historique/),
+    ).toBeVisible();
+    await expect(
+      goals.getByRole("button", { name: "Évaluer cet objectif" }),
+    ).toHaveCount(0);
+    page.once("dialog", (d) => d.accept());
+    await goals.getByRole("button", { name: "Supprimer l’objectif" }).click();
+    await expect(goals.getByRole("status")).toHaveText(
+      "0 objectif(s) dans cette source",
+    );
+
     const growth = page.getByRole("region", {
       name: "Historique de la bibliothèque",
     });
@@ -8682,6 +8763,7 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
             "watch-series",
             "quality-goal-list",
             "quality-goal-create",
+            "quality-goal-preview-group",
             "quality-goal-refresh",
             "quality-goal-manage",
             "quality-goal-headers",

@@ -18,11 +18,26 @@ export type LibraryQualityGoalBinding = {
   target: LibraryQualityGoalTarget;
   profileRevision: string | null;
 };
+export type LibraryQualityGoalGroupRef =
+  | { kind: "sonarr-series"; source: string; seriesId: number; tvdbId: number }
+  | {
+      kind: "radarr-collection";
+      source: string;
+      collectionId: number;
+      tmdbId: number;
+    }
+  | { kind: "radarr-instance"; source: string };
+export type LibraryQualityGoalGroup = {
+  reference: LibraryQualityGoalGroupRef;
+  state: "reviewed" | "review-required";
+  checkedAtMs: number;
+};
 export type LibraryQualityGoalDraft = {
   criterion: LibraryQualityGoalCriterion;
   dueOn: string | null;
   preparedAtMs: number;
   targets: LibraryQualityGoalBinding[];
+  group?: LibraryQualityGoalGroupRef;
 };
 export type LibraryQualityGoalAuthorization =
   | { sessionDigest: Uint8Array }
@@ -63,6 +78,7 @@ export type LibraryQualityGoalDefinition = {
   dueOn: string | null;
   targets: LibraryQualityGoalBinding[];
   progress: LibraryQualityGoalProgress | null;
+  group?: LibraryQualityGoalGroup;
 };
 type Failed = { state: "not-visible" | "invalid" | "unavailable" | "conflict" };
 export type LibraryQualityGoalCreatedResult =
@@ -79,7 +95,9 @@ export type LibraryQualityGoalListedResult =
       definitions: LibraryQualityGoalDefinition[];
     };
 export type LibraryQualityGoalRecordedResult =
-  Failed | { state: "recorded"; progress: LibraryQualityGoalProgress };
+  | Failed
+  | { state: "recorded"; progress: LibraryQualityGoalProgress }
+  | { state: "review-required" };
 export type LibraryQualityGoalManagedResult =
   Failed | { state: "deleted" | "updated"; id: string; version: number };
 export type LibraryQualityGoalHeader = {
@@ -156,7 +174,7 @@ export type LibraryQualityGoalNotice = {
   id: string;
   goalId: string;
   definitionVersion: number;
-  code: "goal-met" | "profile-changed";
+  code: "goal-met" | "profile-changed" | "group-changed";
   observedAtMs: number;
   readAtMs: number | null;
 };

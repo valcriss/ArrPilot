@@ -1677,6 +1677,21 @@ export function assertDatabaseSchema(databasePath) {
       "DATABASE_SCHEMA_LAYOUT",
     );
     requireSchema(
+      table.get("library_quality_goal_groups"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT goal_id,kind,source_id,native_id,provider_id,state,checked_at_ms FROM library_quality_goal_groups LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT count(*) AS n FROM pragma_foreign_key_list('library_quality_goal_groups') WHERE "from"='goal_id' AND "table"='library_quality_goals' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+        )
+        .get()?.n === 1,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
       table.get("library_quality_goal_notice_preferences"),
       "DATABASE_SCHEMA_LAYOUT",
     );

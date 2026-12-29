@@ -319,6 +319,13 @@ test("real local OIDC authorizes separate preference consent and never widens th
     actionability: "not-established" as const,
   };
   const libraryQualityGoals = {
+    previewGroup: vi.fn(async () => ({
+      state: "observed" as const,
+      reference: { kind: "radarr-instance" as const, source },
+      targets: qualityGoal.targets,
+      knownCount: 1,
+    })),
+
     noticePreference: vi.fn(async () => ({
       state: "preference" as const,
       goalId: qualityGoalId,
@@ -893,6 +900,16 @@ test("real local OIDC authorizes separate preference consent and never widens th
     expect(libraryLists.presence).toHaveBeenCalledOnce();
     expect(await call(basic)).not.toContain("get_quality_goals");
     expect(await call(extended)).toContain("get_quality_goals");
+    expect(await call(basic)).not.toContain("preview_quality_goal_group");
+    expect(await call(extended)).toContain("preview_quality_goal_group");
+    expect(
+      await call(extended, "tools/call", {
+        name: "preview_quality_goal_group",
+        arguments: { kind: "radarr-instance", source },
+      }),
+    ).toContain('"knownCount":1');
+    expect(libraryQualityGoals.previewGroup).toHaveBeenCalledOnce();
+
     expect(await call(extended)).not.toContain("create_quality_goal");
     expect(await call(extended)).not.toContain("evaluate_quality_goal");
     expect(await call(writer)).toContain("create_quality_goal");

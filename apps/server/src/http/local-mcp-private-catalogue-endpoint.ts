@@ -1,4 +1,8 @@
 import {
+  qualityGoalGroupReference,
+  qualityGoalGroupPreviewOutput,
+} from "../application/private-quality-goal-group.js";
+import {
   qualityGoalCreateInput,
   qualityGoalListInput,
   qualityGoalReadInput,
@@ -1083,6 +1087,36 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           idempotentHint: false,
         };
         server.registerTool(
+          "preview_quality_goal_group",
+          {
+            description:
+              "Read an exact bounded group of up to 25 known native identities from an approved Sonarr series, locally known Radarr collection, or small Radarr instance. Unregistered, unidentified, oversized or inaccessible groups are not valid targets. No Arr write or search. Requires preferences:read.",
+            inputSchema: qualityGoalGroupReference,
+            outputSchema: qualityGoalGroupPreviewOutput,
+            annotations: readHints,
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(30000),
+              ctx.mcpReq.signal,
+            ]);
+            try {
+              const out = qualityGoalGroupPreviewOutput.safeParse(
+                await qualityGoals.previewGroup(authInfo, input, signal),
+              );
+              if (
+                !out.success ||
+                signal.aborted ||
+                JSON.stringify(out.data.reference) !== JSON.stringify(input)
+              )
+                return denied();
+              return answer(out.data);
+            } catch {
+              return denied();
+            }
+          },
+        );
+        server.registerTool(
           "get_quality_goals",
           {
             description:
@@ -1366,7 +1400,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             "create_quality_goal",
             {
               description:
-                "After explicit confirmation, create a private consultative goal for exact selected film/episode identities, declared file or configured quality/format cutoff. Reads native declarations to pin the current profile, but never changes Arr or triggers searches or downloads. Requires preferences:write. Do not retry an uncertain create without listing existing goals.",
+                "After explicit confirmation, create a private consultative goal for exact selected film/episode identities or a complete reviewed native group, declared file or configured quality/format cutoff. Reads native declarations to pin the current profile, but never changes Arr or triggers searches or downloads. Requires preferences:write. Do not retry an uncertain create without listing existing goals.",
               inputSchema: qualityGoalCreateInput,
               outputSchema: qualityGoalCreatedOutput,
               annotations: writeHints,
@@ -1391,7 +1425,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             "evaluate_quality_goal",
             {
               description:
-                "Explicitly evaluate and record fresh declared progress for your exact goal version. No Arr write, search, download or physical evidence. If a profile changed, review is required. Requires preferences:write.",
+                "Explicitly evaluate and record fresh declared progress for your exact goal version. No Arr write, search, download or physical evidence. If a profile or group membership changed, review is required. Requires preferences:write.",
               inputSchema: qualityGoalRefreshInput,
               outputSchema: qualityGoalVisibleOutput,
               annotations: writeHints,

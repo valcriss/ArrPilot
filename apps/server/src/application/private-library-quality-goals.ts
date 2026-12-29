@@ -1,3 +1,9 @@
+import {
+  qualityGoalGroupReference,
+  qualityGoalGroupPreviewOutput,
+  observeQualityGoalGroup,
+  sameQualityGoalGroupTargets,
+} from "./private-quality-goal-group.js";
 import { z } from "zod";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import { createPrivateRead } from "./private-arr-draft-inspection.js";
@@ -47,9 +53,14 @@ const sources = z
   .refine((v) => new Set(v).size === v.length);
 const goalId = z.uuid();
 const version = z.int().min(1).max(2_147_483_646);
-export const qualityGoalCreateInput = privateQualityGoalSelection.extend({
-  confirmedByUser: z.literal(true),
-});
+export const qualityGoalCreateInput = privateQualityGoalSelection
+  .extend({
+    confirmedByUser: z.literal(true),
+    group: qualityGoalGroupReference.optional(),
+  })
+  .refine(
+    (v) => !v.group || v.targets.every((t) => t.source === v.group?.source),
+  );
 export const qualityGoalReadInput = z.strictObject({ goalId, sources });
 export const qualityGoalHeadersInput = z.strictObject({
   page: z.int().min(1).max(100),
@@ -157,7 +168,7 @@ const noticeView = z
     id: z.uuid(),
     goalId,
     definitionVersion: z.int().min(1).max(2147483647),
-    code: z.enum(["goal-met", "profile-changed"]),
+    code: z.enum(["goal-met", "profile-changed", "group-changed"]),
     observedAtMs: z.int().positive(),
     readAtMs: z.int().positive().nullable(),
   })
@@ -206,6 +217,13 @@ export const qualityGoalView = z
       .min(1)
       .max(25),
     progress: progress.nullable(),
+    group: z
+      .strictObject({
+        reference: qualityGoalGroupReference,
+        state: z.enum(["reviewed", "review-required"]),
+        checkedAtMs: z.int().positive(),
+      })
+      .optional(),
     basis: z.literal("exact-selected-targets-native-declarations"),
     diskEvidence: z.literal("not-checked"),
     actionability: z.literal("not-established"),
@@ -260,6 +278,7 @@ function redact(value: Definition) {
     updatedAt: new Date(value.updatedAtMs).toISOString(),
     criterion: value.criterion,
     dueOn: value.dueOn,
+    ...(value.group ? { group: value.group } : {}),
     targets: value.targets.map(({ source, target }) => ({ source, target })),
     progress:
       p === null
@@ -320,11 +339,56 @@ export function createPrivateLibraryQualityGoals(
     );
     return value.state === "available" ? value.value : null;
   }
+  async function sampleGroup(
+    actor: string,
+    reference: z.infer<typeof qualityGoalGroupReference>,
+    permission: Permission,
+    guard?: (actor: string, source: string, revision: string) => boolean,
+  ) {
+    const value = await active(
+      actor,
+      reference.source,
+      permission,
+      async (read, input, permit, revision) => {
+        if (guard && !guard(actor, reference.source, revision)) return null;
+        const preview = await observeQualityGoalGroup(
+          read,
+          input,
+          permit,
+          reference,
+        );
+        return !guard || guard(actor, reference.source, revision)
+          ? { preview, revision }
+          : null;
+      },
+    );
+    return value.state === "available" ? value.value : null;
+  }
   const budget = (p: Permission) => ({
     ...p,
     signal: AbortSignal.any([p.signal, AbortSignal.timeout(25_000)]),
   });
   return {
+    async previewGroup(
+      actor: string,
+      raw: unknown,
+      p: Permission,
+      guard?: (actor: string, source: string, revision: string) => boolean,
+    ) {
+      const q = qualityGoalGroupReference.safeParse(raw);
+      if (!q.success || activeGoalObservation || !(await live(p)))
+        return unavailable;
+      activeGoalObservation = true;
+      try {
+        const sample = await sampleGroup(actor, q.data, budget(p), guard);
+        const result = qualityGoalGroupPreviewOutput.safeParse(sample?.preview);
+        return result.success && (await live(p)) ? result.data : unavailable;
+      } catch {
+        return unavailable;
+      } finally {
+        activeGoalObservation = false;
+      }
+    },
     async noticePreference(
       actor: string,
       input: unknown,
@@ -542,6 +606,19 @@ export function createPrivateLibraryQualityGoals(
         const permission = budget(p),
           evidence = [],
           revisions: string[] = [];
+        const firstGroup = q.data.group
+          ? await sampleGroup(actor, q.data.group, permission)
+          : null;
+        if (
+          q.data.group &&
+          (!firstGroup ||
+            firstGroup.preview.state !== "observed" ||
+            !sameQualityGoalGroupTargets(
+              firstGroup.preview.targets,
+              q.data.targets,
+            ))
+        )
+          return unavailable;
         for (const entry of q.data.targets) {
           if (!(await live(permission))) return unavailable;
           const sample = await observe(actor, entry, permission);
@@ -550,7 +627,22 @@ export function createPrivateLibraryQualityGoals(
           revisions.push(sample.revision);
         }
         if (!(await live(permission))) return unavailable;
-        const { confirmedByUser: _, ...selection } = q.data;
+        if (q.data.group) {
+          const last = await sampleGroup(actor, q.data.group, permission);
+          if (
+            !last ||
+            last.preview.state !== "observed" ||
+            !sameQualityGoalGroupTargets(
+              last.preview.targets,
+              q.data.targets,
+            ) ||
+            revisions.some(
+              (r) => r !== last.revision || r !== firstGroup?.revision,
+            )
+          )
+            return unavailable;
+        }
+        const { confirmedByUser: _, group, ...selection } = q.data;
         void _;
         const now = Date.now(),
           definition = preparePrivateQualityGoal(selection, evidence, now);
@@ -561,6 +653,7 @@ export function createPrivateLibraryQualityGoals(
             criterion: definition.selection.criterion,
             dueOn: definition.selection.dueOn,
             preparedAtMs: now,
+            ...(group ? { group } : {}),
             targets: definition.targets.map((entry, i) => ({
               ...entry,
               activationId: null,
@@ -679,6 +772,52 @@ export function createPrivateLibraryQualityGoals(
         const d = value.definition,
           permission = budget(p),
           evidence = [];
+        if (d.group?.state === "review-required") return unavailable;
+        const checkedGroup = async () => {
+          if (!d.group) return "matched" as const;
+          const sample = await sampleGroup(
+            actor,
+            d.group.reference,
+            permission,
+          );
+          if (
+            !sample ||
+            sample.preview.state === "unavailable" ||
+            d.targets.some((t) => t.sourceRevision !== sample.revision)
+          )
+            return "unavailable" as const;
+          return sample.preview.state === "observed" &&
+            sameQualityGoalGroupTargets(sample.preview.targets, d.targets)
+            ? ("matched" as const)
+            : ("changed" as const);
+        };
+        const markChanged = async () => {
+          const checkedAtMs = Date.now();
+          if (!(await live(permission))) return unavailable;
+          const saved = await options.store.recordLibraryQualityGoalProgress(
+            actor,
+            d.id,
+            {
+              progress: null,
+              groupCheck: {
+                state: "changed",
+                definitionVersion: d.version,
+                checkedAtMs,
+              },
+            },
+            authorization,
+          );
+          if (saved.state !== "review-required" || !(await live(permission)))
+            return unavailable;
+          const view = redact({
+            ...d,
+            group: { ...d.group!, state: "review-required", checkedAtMs },
+          });
+          return view ? { state: "visible" as const, goal: view } : unavailable;
+        };
+        const firstGroup = await checkedGroup();
+        if (firstGroup === "unavailable") return unavailable;
+        if (firstGroup === "changed") return await markChanged();
         for (const entry of d.targets) {
           if (!(await live(permission))) return unavailable;
           const sample = await observe(
@@ -707,23 +846,37 @@ export function createPrivateLibraryQualityGoals(
             now,
           );
         if (!result) return unavailable;
+        const aggregate = {
+          definitionVersion: d.version,
+          evaluatedAtMs: now,
+          total: result.total,
+          met: result.met,
+          notMet: result.notMet,
+          unknown: result.unknown,
+          profileChanged: result.profileChanged,
+        };
         const saved = await options.store.recordLibraryQualityGoalProgress(
           actor,
           d.id,
-          {
-            definitionVersion: d.version,
-            evaluatedAtMs: now,
-            total: result.total,
-            met: result.met,
-            notMet: result.notMet,
-            unknown: result.unknown,
-            profileChanged: result.profileChanged,
-          },
+          d.group
+            ? {
+                progress: aggregate,
+                groupCheck: {
+                  state: "matched",
+                  definitionVersion: d.version,
+                  checkedAtMs: now,
+                },
+              }
+            : aggregate,
           authorization,
         );
         if (saved.state !== "recorded") return unavailable;
         if (!(await live(p))) return unavailable;
-        const view = redact({ ...d, progress: saved.progress });
+        const view = redact({
+          ...d,
+          progress: saved.progress,
+          ...(d.group ? { group: { ...d.group, checkedAtMs: now } } : {}),
+        });
         return view ? { state: "visible" as const, goal: view } : unavailable;
       } catch {
         return unavailable;

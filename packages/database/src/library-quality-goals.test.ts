@@ -32,17 +32,18 @@ const migrations = [
   "20261229000500_library_quality_goals",
   "20261229005000_library_quality_goal_schedules",
   "20261229011000_library_quality_goal_notices",
+  "20261229014500_library_quality_goal_groups",
 ];
 const sources = [
   "arr-00000000-0000-0000-0000-000000000001",
   "arr-00000000-0000-0000-0000-000000000002",
 ];
-function fixture() {
+function fixture(includeGroup = true) {
   const dir = mkdtempSync(join(tmpdir(), "arrpilot-qgoal-")),
     file = join(dir, "fixture.db"),
     db = new DatabaseSync(file, { allowExtension: false });
   db.exec("PRAGMA foreign_keys=ON;PRAGMA journal_mode=WAL");
-  for (const name of migrations)
+  for (const name of includeGroup ? migrations : migrations.slice(0, -1))
     db.exec(
       readFileSync(
         new URL(
@@ -1224,6 +1225,302 @@ test("profile change notice records the actual scheduled observation and OAuth c
         { authorizeRead: () => false },
       ),
     ).toMatchObject({ total: 0, unread: 0 });
+  } finally {
+    f.close();
+  }
+});
+
+test("bounded group preserves original members and forces explicit review after change", () => {
+  const f = fixture();
+  try {
+    const auth = { sessionDigest: f.sessions.get("owner")! };
+    const draft = {
+      ...f.draft,
+      targets: [f.draft.targets[0]!],
+      group: { kind: "radarr-instance" as const, source: sources[0]! },
+    };
+    expect(
+      create(f.file, "owner", { ...draft, targets: f.draft.targets }, auth)
+        .state,
+    ).toBe("invalid");
+    const c = create(f.file, "owner", draft, auth);
+    expect(c.state).toBe("created");
+    if (c.state !== "created") throw Error("create");
+    const id = c.goalId;
+    expect(load(f.file, "owner", id, auth)).toMatchObject({
+      state: "loaded",
+      definition: {
+        group: { reference: draft.group, state: "reviewed" },
+        targets: [{ source: sources[0] }],
+      },
+    });
+    const p = {
+      definitionVersion: 1,
+      evaluatedAtMs: Date.now(),
+      total: 1,
+      met: 1,
+      notMet: 0,
+      unknown: 0,
+      profileChanged: 0,
+    };
+    expect(record(f.file, "owner", id, p, auth).state).toBe("invalid");
+    expect(
+      record(
+        f.file,
+        "owner",
+        id,
+        {
+          progress: p,
+          groupCheck: {
+            state: "matched",
+            definitionVersion: 1,
+            checkedAtMs: Date.now(),
+          },
+        },
+        auth,
+      ).state,
+    ).toBe("recorded");
+    expect(
+      setNoticePref(
+        f.file,
+        "owner",
+        {
+          goalId: id,
+          expectedVersion: 0,
+          mode: "internal",
+          confirmedByUser: true,
+        },
+        auth,
+      ).state,
+    ).toBe("preference");
+    expect(
+      configure(
+        f.file,
+        "owner",
+        {
+          goalId: id,
+          expectedDefinitionVersion: 1,
+          expectedScheduleVersion: 0,
+          mode: "daily",
+          confirmedByUser: true,
+        },
+        auth,
+      ).state,
+    ).toBe("configured");
+    f.db
+      .prepare(
+        "UPDATE library_quality_goal_schedules SET next_due_at_ms=? WHERE goal_id=?",
+      )
+      .run(Date.now() - 1, id);
+    const worker = claim(f.file);
+    expect(worker.state).toBe("claimed");
+    if (worker.state !== "claimed") throw Error("claim");
+    expect(
+      finish(f.file, worker.claim, {
+        progress: { ...p, evaluatedAtMs: Date.now() },
+      }).state,
+    ).toBe("invalid");
+    expect(
+      finish(f.file, worker.claim, {
+        progress: null,
+        groupCheck: {
+          state: "changed",
+          definitionVersion: 1,
+          checkedAtMs: Date.now(),
+        },
+      }).state,
+    ).toBe("suspended");
+    expect(load(f.file, "owner", id, auth)).toMatchObject({
+      state: "loaded",
+      definition: {
+        group: { state: "review-required" },
+        progress: p,
+        targets: [{ source: sources[0] }],
+      },
+    });
+    expect(readSchedule(f.file, "owner", id, auth)).toMatchObject({
+      schedule: { status: "suspended", reason: "goal-changed", version: 2 },
+    });
+    expect(
+      configure(
+        f.file,
+        "owner",
+        {
+          goalId: id,
+          expectedDefinitionVersion: 1,
+          expectedScheduleVersion: 2,
+          mode: "daily",
+          confirmedByUser: true,
+        },
+        auth,
+      ).state,
+    ).toBe("conflict");
+    expect(
+      record(
+        f.file,
+        "owner",
+        id,
+        {
+          progress: { ...p, evaluatedAtMs: Date.now() },
+          groupCheck: {
+            state: "matched",
+            definitionVersion: 1,
+            checkedAtMs: Date.now(),
+          },
+        },
+        auth,
+      ).state,
+    ).toBe("invalid");
+    expect(
+      listNotices(
+        f.file,
+        "owner",
+        { page: 1, sources: null, unreadOnly: false },
+        auth,
+      ),
+    ).toMatchObject({
+      total: 1,
+      notices: [{ code: "group-changed", goalId: id }],
+    });
+    expect(
+      listNotices(
+        f.file,
+        "other",
+        { page: 1, sources: null, unreadOnly: false },
+        { sessionDigest: f.sessions.get("other")! },
+      ),
+    ).toMatchObject({ total: 0 });
+  } finally {
+    f.close();
+  }
+});
+
+test("group migration retains previous private notice identities and read timestamps", () => {
+  const f = fixture(false);
+  try {
+    const auth = { sessionDigest: f.sessions.get("owner")! };
+    const c = create(f.file, "owner", f.draft, auth);
+    expect(c.state).toBe("created");
+    if (c.state !== "created") throw Error("create");
+    const id = randomUUID(),
+      now = Date.now();
+    f.db
+      .prepare(
+        "INSERT INTO library_quality_goal_notice_preferences VALUES(?,'internal',1)",
+      )
+      .run(c.goalId);
+    f.db
+      .prepare(
+        "INSERT INTO library_quality_goal_notices VALUES(?,?,1,'goal-met',?,?)",
+      )
+      .run(id, c.goalId, now, now);
+    f.db.exec(
+      readFileSync(
+        new URL(
+          "../prisma/migrations/" + migrations.at(-1) + "/migration.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    expect(
+      listNotices(
+        f.file,
+        "owner",
+        { page: 1, sources: null, unreadOnly: false },
+        auth,
+      ),
+    ).toMatchObject({
+      total: 1,
+      unread: 0,
+      notices: [
+        {
+          id,
+          goalId: c.goalId,
+          code: "goal-met",
+          observedAtMs: now,
+          readAtMs: now,
+        },
+      ],
+    });
+    expect(f.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  } finally {
+    f.close();
+  }
+});
+
+test("manual group review is owner-only and a stale proof cannot restore a reviewed denominator", () => {
+  const f = fixture();
+  try {
+    const auth = { sessionDigest: f.sessions.get("owner")! };
+    const c = create(
+      f.file,
+      "owner",
+      {
+        ...f.draft,
+        targets: [f.draft.targets[0]!],
+        group: { kind: "radarr-instance", source: sources[0] },
+      },
+      auth,
+    );
+    expect(c.state).toBe("created");
+    if (c.state !== "created") throw Error("create");
+    const id = c.goalId,
+      checked = Date.now();
+    const proof = {
+      progress: null,
+      groupCheck: {
+        state: "changed",
+        definitionVersion: 1,
+        checkedAtMs: checked,
+      },
+    };
+    expect(
+      record(f.file, "other", id, proof, {
+        sessionDigest: f.sessions.get("other")!,
+      }).state,
+    ).toBe("not-visible");
+    expect(
+      record(
+        f.file,
+        "owner",
+        id,
+        {
+          ...proof,
+          groupCheck: { ...proof.groupCheck, checkedAtMs: checked - 60_000 },
+        },
+        auth,
+      ).state,
+    ).toBe("invalid");
+    expect(record(f.file, "owner", id, proof, auth).state).toBe(
+      "review-required",
+    );
+    expect(load(f.file, "owner", id, auth)).toMatchObject({
+      state: "loaded",
+      definition: { group: { state: "review-required" }, progress: null },
+    });
+    expect(record(f.file, "owner", id, proof, auth).state).toBe("invalid");
+    expect(
+      manage(f.file, "owner", { id, action: "pause", expectedVersion: 1 }, auth)
+        .state,
+    ).toBe("updated");
+    expect(
+      manage(
+        f.file,
+        "owner",
+        { id, action: "resume", expectedVersion: 2 },
+        auth,
+      ).state,
+    ).toBe("conflict");
+
+    expect(
+      listNotices(
+        f.file,
+        "owner",
+        { page: 1, sources: null, unreadOnly: false },
+        auth,
+      ),
+    ).toMatchObject({ total: 0 });
   } finally {
     f.close();
   }
