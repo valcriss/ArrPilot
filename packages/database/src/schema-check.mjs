@@ -1681,7 +1681,7 @@ export function assertDatabaseSchema(databasePath) {
       "DATABASE_SCHEMA_LAYOUT",
     );
     db.prepare(
-      "SELECT goal_id,kind,source_id,native_id,provider_id,state,checked_at_ms FROM library_quality_goal_groups LIMIT 0",
+      "SELECT goal_id,kind,source_id,native_id,provider_id,state,checked_at_ms,list_id FROM library_quality_goal_groups LIMIT 0",
     );
     requireSchema(
       db

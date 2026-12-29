@@ -29,21 +29,27 @@ const migrations = [
   "20261209021500_arr_read_grants",
   "20261209024500_arr_instance_drafts",
   "20261222125000_arr_active_connections",
+  "20261228134000_library_personal_lists",
   "20261229000500_library_quality_goals",
   "20261229005000_library_quality_goal_schedules",
   "20261229011000_library_quality_goal_notices",
   "20261229014500_library_quality_goal_groups",
+  "20261229021500_library_quality_goal_personal_lists",
 ];
 const sources = [
   "arr-00000000-0000-0000-0000-000000000001",
   "arr-00000000-0000-0000-0000-000000000002",
 ];
-function fixture(includeGroup = true) {
+function fixture(includeGroup = true, includeList = true) {
   const dir = mkdtempSync(join(tmpdir(), "arrpilot-qgoal-")),
     file = join(dir, "fixture.db"),
     db = new DatabaseSync(file, { allowExtension: false });
   db.exec("PRAGMA foreign_keys=ON;PRAGMA journal_mode=WAL");
-  for (const name of includeGroup ? migrations : migrations.slice(0, -1))
+  for (const name of includeGroup
+    ? includeList
+      ? migrations
+      : migrations.slice(0, -1)
+    : migrations.slice(0, -2))
     db.exec(
       readFileSync(
         new URL(
@@ -1417,6 +1423,15 @@ test("group migration retains previous private notice identities and read timest
     f.db.exec(
       readFileSync(
         new URL(
+          "../prisma/migrations/" + migrations.at(-2) + "/migration.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    f.db.exec(
+      readFileSync(
+        new URL(
           "../prisma/migrations/" + migrations.at(-1) + "/migration.sql",
           import.meta.url,
         ),
@@ -1521,6 +1536,144 @@ test("manual group review is owner-only and a stale proof cannot restore a revie
         auth,
       ),
     ).toMatchObject({ total: 0 });
+  } finally {
+    f.close();
+  }
+});
+
+test("owner film list is rechecked atomically at goal creation and progress commit", () => {
+  const f = fixture();
+  try {
+    const auth = { sessionDigest: f.sessions.get("owner")! },
+      listId = randomUUID(),
+      now = Date.now();
+    f.db
+      .prepare(
+        "INSERT INTO library_personal_lists VALUES(?,?,'Fixture','custom',1,?,?)",
+      )
+      .run(listId, "owner", now, now);
+    f.db
+      .prepare(
+        "INSERT INTO library_personal_list_items VALUES(?,'film',401,NULL,1,?)",
+      )
+      .run(listId, now);
+    const draft = {
+      ...f.draft,
+      targets: [f.draft.targets[0]!],
+      group: { kind: "radarr-personal-list", source: sources[0], listId },
+    };
+    expect(
+      create(f.file, "other", draft, {
+        sessionDigest: f.sessions.get("other")!,
+      }).state,
+    ).toBe("not-visible");
+    const c = create(f.file, "owner", draft, auth);
+    expect(c.state).toBe("created");
+    if (c.state !== "created") throw Error("create");
+    const id = c.goalId,
+      p = {
+        definitionVersion: 1,
+        evaluatedAtMs: Date.now(),
+        total: 1,
+        met: 1,
+        notMet: 0,
+        unknown: 0,
+        profileChanged: 0,
+      };
+    f.db
+      .prepare("UPDATE library_personal_lists SET name='Renamed' WHERE id=?")
+      .run(listId);
+    expect(
+      record(
+        f.file,
+        "owner",
+        id,
+        {
+          progress: p,
+          groupCheck: {
+            state: "matched",
+            definitionVersion: 1,
+            checkedAtMs: Date.now(),
+          },
+        },
+        auth,
+      ).state,
+    ).toBe("recorded");
+    f.db
+      .prepare(
+        "INSERT INTO library_personal_list_items VALUES(?,'film',402,NULL,2,?)",
+      )
+      .run(listId, now);
+    expect(create(f.file, "owner", draft, auth).state).toBe("not-visible");
+    expect(
+      record(
+        f.file,
+        "owner",
+        id,
+        {
+          progress: { ...p, evaluatedAtMs: Date.now() },
+          groupCheck: {
+            state: "matched",
+            definitionVersion: 1,
+            checkedAtMs: Date.now(),
+          },
+        },
+        auth,
+      ).state,
+    ).toBe("review-required");
+    expect(load(f.file, "owner", id, auth)).toMatchObject({
+      state: "loaded",
+      definition: {
+        group: { reference: draft.group, state: "review-required" },
+        progress: p,
+      },
+    });
+    f.db.prepare("DELETE FROM library_personal_lists WHERE id=?").run(listId);
+    expect(load(f.file, "owner", id, auth)).toMatchObject({
+      state: "loaded",
+      definition: {
+        group: { reference: draft.group, state: "review-required" },
+      },
+    });
+  } finally {
+    f.close();
+  }
+});
+
+test("personal-list migration preserves reviewed and historical native group records", () => {
+  const f = fixture(true, false);
+  try {
+    const auth = { sessionDigest: f.sessions.get("owner")! },
+      draft = { ...f.draft, targets: [f.draft.targets[0]!] };
+    const c = create(f.file, "owner", draft, auth);
+    expect(c.state).toBe("created");
+    if (c.state !== "created") throw Error("create");
+    const now = Date.now();
+    f.db
+      .prepare(
+        "INSERT INTO library_quality_goal_groups VALUES(?,?,?,NULL,NULL,'review-required',?)",
+      )
+      .run(c.goalId, "radarr-instance", sources[0]!, now);
+    f.db.exec(
+      readFileSync(
+        new URL(
+          "../prisma/migrations/" + migrations.at(-1) + "/migration.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    expect(load(f.file, "owner", c.goalId, auth)).toMatchObject({
+      state: "loaded",
+      definition: {
+        group: {
+          reference: { kind: "radarr-instance", source: sources[0] },
+          state: "review-required",
+          checkedAtMs: now,
+        },
+      },
+    });
+    expect(f.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   } finally {
     f.close();
   }

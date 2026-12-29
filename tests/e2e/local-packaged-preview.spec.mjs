@@ -6204,6 +6204,7 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                     },
                   }
                 : {}),
+              recommendation: "evaluate",
               basis: "exact-selected-targets-native-declarations",
               diskEvidence: "not-checked",
               actionability: "not-established",
@@ -6224,6 +6225,9 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
             });
             goal = {
               ...goal,
+              recommendation: goal.group
+                ? "review-membership"
+                : "inspect-unmet",
               ...(goal.group
                 ? {
                     group: {
@@ -11320,6 +11324,207 @@ test("incident filters constrain an authorized fresh JSON export and deny mismat
     await expect(
       page.getByText("Incidents indisponibles.", { exact: true }),
     ).toBeVisible();
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});
+
+test("owner film-list goal previews exact members and requires confirmation", async ({
+  page,
+}) => {
+  const child = spawn(
+    process.execPath,
+    ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next();
+    expect(ready.done).toBe(false);
+    const demo = JSON.parse(ready.value);
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const id = "arr-00000000-0000-0000-0000-000000000022",
+      listId = "22222222-2222-4222-8222-222222222222",
+      goalId = "44444444-4444-4444-8444-444444444444";
+    const reference = { kind: "radarr-personal-list", source: id, listId },
+      targets = [
+        { source: id, target: { kind: "film", movieId: 21, tmdbId: 401 } },
+      ];
+    let created = null,
+      previews = 0,
+      creates = 0;
+    await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+      const response = await route.fetch();
+      return route.fulfill({
+        response,
+        json: {
+          ...(await response.json()),
+          activeConnectionsAvailable: true,
+          items: [],
+        },
+      });
+    });
+    await page.route(
+      "**/api/v1/local/active-arr-connections",
+      async (route) => {
+        const v = route.request().postDataJSON();
+        if (v.action === "list")
+          return route.fulfill({
+            json: {
+              state: "listed",
+              items: [
+                {
+                  id,
+                  kind: "radarr",
+                  name: "Radarr goal fixture",
+                  version: "7.0.3.10918",
+                  state: "active-read-only",
+                },
+              ],
+            },
+          });
+        if (v.action === "read")
+          return route.fulfill({
+            json: {
+              state: "available",
+              kind: "radarr",
+              library: { movies: [{ title: "Film fictif" }] },
+            },
+          });
+        if (v.action === "lists-read")
+          return route.fulfill({
+            json: {
+              state: "lists-read",
+              result: {
+                state: "listed",
+                page: 1,
+                total: 1,
+                nextPage: null,
+                canCreate: true,
+                lists: [
+                  {
+                    id: listId,
+                    name: "Films de recette",
+                    kind: "custom",
+                    version: 1,
+                    createdAtMs: 1798506000000,
+                    updatedAtMs: 1798506000000,
+                    owned: true,
+                    canEdit: true,
+                    itemCount: 1,
+                    shared: false,
+                  },
+                ],
+              },
+            },
+          });
+        if (v.action === "quality-goal-list")
+          return route.fulfill({
+            json: {
+              state: "quality-goal",
+              result: {
+                state: "listed",
+                page: 1,
+                total: created ? 1 : 0,
+                canEdit: true,
+                goals: created ? [created] : [],
+              },
+            },
+          });
+        if (v.action === "quality-goal-preview-group") {
+          previews++;
+          expect(v.query).toEqual(reference);
+          return route.fulfill({
+            json: {
+              state: "quality-goal",
+              result: { state: "observed", reference, targets, knownCount: 1 },
+            },
+          });
+        }
+        if (v.action === "quality-goal-create") {
+          creates++;
+          expect(v.query).toMatchObject({
+            group: reference,
+            targets,
+            confirmedByUser: true,
+          });
+          created = {
+            id: goalId,
+            status: "active",
+            canEdit: true,
+            version: 1,
+            criterion: v.query.criterion,
+            dueOn: null,
+            createdAt: "2026-12-29T01:00:00Z",
+            updatedAt: "2026-12-29T01:00:00Z",
+            group: { reference, state: "reviewed", checkedAtMs: 1798506000000 },
+            targets,
+            progress: null,
+            recommendation: "evaluate",
+            basis: "exact-selected-targets-native-declarations",
+            diskEvidence: "not-checked",
+            actionability: "not-established",
+          };
+          return route.fulfill({
+            json: {
+              state: "quality-goal",
+              result: { state: "created", goalId, version: 1 },
+            },
+          });
+        }
+        return route.fulfill({ json: { state: "denied" } });
+      },
+    );
+    await page.getByRole("link", { name: "Configurer une instance" }).click();
+    await page.getByRole("button", { name: "Lire le catalogue actif" }).click();
+    const goals = page.getByRole("region", {
+      name: "Objectifs personnels de qualité",
+    });
+    const lists = page.getByRole("region", { name: "Listes personnelles" });
+    await lists.getByRole("button", { name: "Lire mes listes" }).click();
+    await lists
+      .getByRole("button", { name: "Préparer un objectif pour cette liste" })
+      .click();
+    await expect(
+      goals.getByLabel("Type de sélection de l’objectif"),
+    ).toHaveValue("radarr-personal-list");
+    await expect(
+      goals.getByLabel("Identifiant de ma liste de films"),
+    ).toHaveValue(listId);
+    await goals
+      .getByRole("button", { name: "Prévisualiser le groupe" })
+      .click();
+    await expect(goals.getByRole("status")).toContainText("1 cibles connues");
+    expect(previews).toBe(1);
+    await expect(
+      goals.getByRole("button", { name: "Retirer de la sélection" }),
+    ).toHaveCount(0);
+    page.once("dialog", (d) => d.dismiss());
+    await goals
+      .getByRole("button", { name: "Créer l’objectif personnel" })
+      .click();
+    expect(creates).toBe(0);
+    page.once("dialog", (d) => d.accept());
+    await goals
+      .getByRole("button", { name: "Créer l’objectif personnel" })
+      .click();
+    await expect(
+      goals.getByText(/Ma liste de films · Composition vérifiée/),
+    ).toBeVisible();
+    await expect(
+      goals.getByText(/Conseil : Évaluer cet objectif/),
+    ).toBeVisible();
+    expect(creates).toBe(1);
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {

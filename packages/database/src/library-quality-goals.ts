@@ -107,6 +107,13 @@ function parseGroupReference(
   )
     return null;
   if (
+    exact(raw, ["kind", "source", "listId"]) &&
+    raw.kind === "radarr-personal-list" &&
+    text(raw.listId, uuid) &&
+    targets.every((t) => t.target.kind === "film")
+  )
+    return { kind: raw.kind, source: raw.source as string, listId: raw.listId };
+  if (
     exact(raw, ["kind", "source"]) &&
     raw.kind === "radarr-instance" &&
     targets.every((t) => t.target.kind === "film")
@@ -151,7 +158,7 @@ function readGroup(
 ): LibraryQualityGoalGroup | null {
   const r = db
     .prepare(
-      "SELECT kind,source_id AS source,native_id AS native,provider_id AS provider,state,checked_at_ms AS checkedAtMs FROM library_quality_goal_groups WHERE goal_id=?",
+      "SELECT kind,source_id AS source,native_id AS native,provider_id AS provider,state,checked_at_ms AS checkedAtMs,list_id AS listId FROM library_quality_goal_groups WHERE goal_id=?",
     )
     .get(id);
   if (!r) return null;
@@ -170,7 +177,9 @@ function readGroup(
             collectionId: r.native,
             tmdbId: r.provider,
           }
-        : { kind: r.kind, source: r.source };
+        : r.kind === "radarr-personal-list"
+          ? { kind: r.kind, source: r.source, listId: r.listId }
+          : { kind: r.kind, source: r.source };
   const reference = parseGroupReference(ref, targets);
   if (
     !reference ||
@@ -179,6 +188,38 @@ function readGroup(
   )
     throw Error("INVALID_GROUP");
   return { reference, state: r.state, checkedAtMs: r.checkedAtMs };
+}
+/** Under the goal transaction: list ownership and exact canonical contents
+ * must still match. No list name/title/share/recipient is read or persisted. */
+function listGroupStillMatches(
+  db: DatabaseSync,
+  actor: string,
+  reference: LibraryQualityGoalGroupRef | null | undefined,
+  targets: Bound[],
+) {
+  if (reference?.kind !== "radarr-personal-list") return true;
+  if (
+    !db
+      .prepare("SELECT 1 FROM library_personal_lists WHERE id=? AND owner_id=?")
+      .get(reference.listId, actor)
+  )
+    return false;
+  const rows = db
+    .prepare(
+      "SELECT kind,canonical_id AS canonicalId FROM library_personal_list_items WHERE list_id=? LIMIT 26",
+    )
+    .all(reference.listId);
+  const expected = targets.map((t) =>
+    t.target.kind === "film" ? t.target.tmdbId : null,
+  );
+  return (
+    rows.length === expected.length &&
+    expected.every((id) => id !== null) &&
+    new Set(expected).size === expected.length &&
+    rows.every(
+      (r) => r.kind === "film" && expected.includes(r.canonicalId as number),
+    )
+  );
 }
 function parseDraft(raw: unknown, now: number): LibraryQualityGoalDraft | null {
   if (
@@ -417,10 +458,12 @@ export function createLibraryQualityGoalUnderLease(
         row.profileRevision,
       );
     }
+    if (!listGroupStillMatches(db, actor, draft.group, draft.targets))
+      return denied;
     if (draft.group) {
       const g = draft.group;
       db.prepare(
-        "INSERT INTO library_quality_goal_groups VALUES(?,?,?,?,?,'reviewed',?)",
+        "INSERT INTO library_quality_goal_groups VALUES(?,?,?,?,?,'reviewed',?,?)",
       ).run(
         id,
         g.kind,
@@ -436,6 +479,7 @@ export function createLibraryQualityGoalUnderLease(
             ? g.tmdbId
             : null,
         now,
+        g.kind === "radarr-personal-list" ? g.listId : null,
       );
     }
     const last = authorizeAll(db, actor, draft.targets, auth, true, first);
@@ -735,15 +779,19 @@ export function recordLibraryQualityGoalProgressUnderLease(
     const check =
       grouped && wrapped ? groupCheck(raw.groupCheck, value, now) : null;
     if ((grouped && !check) || (!grouped && wrapped)) return invalid;
-    if (check?.state === "changed") {
-      if (!wrapped || raw.progress !== null) return invalid;
+    const listChanged =
+      !!check &&
+      !listGroupStillMatches(db, actor, value.group?.reference, value.targets);
+    if (check && (check.state === "changed" || listChanged)) {
+      if (!wrapped || (check.state === "changed" && raw.progress !== null))
+        return invalid;
       const last = authorizeAll(db, actor, value.targets, auth, true, first);
       try {
         if (!last || !timingSafeEqual(first, last)) return denied;
       } finally {
         last?.fill(0);
       }
-      applyGroupCheck(db, value, check);
+      applyGroupCheck(db, value, { ...check, state: "changed" });
       db.exec("COMMIT");
       return { state: "review-required" };
     }
@@ -1495,9 +1543,12 @@ export function finishLibraryQualityGoalScheduleUnderLease(
       (check && check.checkedAtMs < (row.claimedAtMs ?? now))
     )
       return invalid;
-    if (check?.state === "changed") {
-      if (result.progress !== null) return invalid;
-      applyGroupCheck(db, d, check);
+    const listChanged =
+      !!check &&
+      !listGroupStillMatches(db, ctx.actor, d.group?.reference, d.targets);
+    if (check && (check.state === "changed" || listChanged)) {
+      if (check.state === "changed" && result.progress !== null) return invalid;
+      applyGroupCheck(db, d, { ...check, state: "changed" });
       return { state: "suspended" };
     }
     const progress =

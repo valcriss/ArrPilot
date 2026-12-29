@@ -1,5 +1,8 @@
 import { expect, test, vi } from "vitest";
-import { createPrivateLibraryQualityGoals } from "./private-library-quality-goals.js";
+import {
+  createPrivateLibraryQualityGoals,
+  recommendQualityGoal,
+} from "./private-library-quality-goals.js";
 import {
   attachPrivateQualityAssessment,
   projectPrivateQualityProfiles,
@@ -151,6 +154,9 @@ function fixture(schedulerEnabled = false) {
     },
   }));
   const store = {
+    runLibraryPersonalList: vi.fn(async () => ({
+      state: "unavailable" as const,
+    })),
     createLibraryQualityGoal: created,
     loadLibraryQualityGoal: load,
     listLibraryQualityGoals: list,
@@ -427,4 +433,48 @@ test("periodic goal opt-in is separate from creation, guarded by exact source an
     auth,
   );
   expect(mocks.assessment).not.toHaveBeenCalled();
+});
+
+test("recommendation distinguishes missing, uncertain, unmet and changed evidence without actionability", () => {
+  const base = { status: "active" as const, progress: null };
+  const progress = {
+    definitionVersion: 1,
+    evaluatedAtMs: Date.now(),
+    total: 2,
+    met: 2,
+    notMet: 0,
+    unknown: 0,
+    profileChanged: 0,
+  };
+  expect(recommendQualityGoal(base)).toBe("evaluate");
+  expect(recommendQualityGoal({ ...base, status: "paused" })).toBe("paused");
+  expect(recommendQualityGoal({ ...base, progress })).toBe("observed-met");
+  expect(
+    recommendQualityGoal({
+      ...base,
+      progress: { ...progress, met: 1, notMet: 1 },
+    }),
+  ).toBe("inspect-unmet");
+  expect(
+    recommendQualityGoal({
+      ...base,
+      progress: { ...progress, met: 1, unknown: 1 },
+    }),
+  ).toBe("verify-unknown");
+  expect(
+    recommendQualityGoal({
+      ...base,
+      progress: { ...progress, met: 1, profileChanged: 1 },
+    }),
+  ).toBe("review-profile");
+  expect(
+    recommendQualityGoal({
+      ...base,
+      group: {
+        reference: { kind: "radarr-instance", source },
+        state: "review-required",
+        checkedAtMs: Date.now(),
+      },
+    }),
+  ).toBe("review-membership");
 });

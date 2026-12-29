@@ -95,6 +95,9 @@ function fixture(qualified = true) {
   };
   const owner = { actor: "owner", definition: d };
   const store = {
+    runLibraryPersonalList: vi.fn(async () => ({
+      state: "unavailable" as const,
+    })),
     claimLibraryQualityGoalSchedule: vi.fn(async () => ({
       state: "claimed" as const,
       claim,
