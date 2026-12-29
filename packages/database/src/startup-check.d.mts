@@ -505,6 +505,13 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         candidate: unknown,
         envelope: Pick<ReturnType<typeof createSecretEnvelope>, "seal">,
       ) => Promise<ArrDraft | null>;
+      /** Production Web write: live administrator/MFA session verified inside the same transaction. */
+      readonly createAuthenticatedArrDraft: (
+        actorId: unknown,
+        candidate: unknown,
+        envelope: Pick<ReturnType<typeof createSecretEnvelope>, "seal">,
+        digest: Uint8Array,
+      ) => Promise<ArrDraft | null>;
       /** Bind a fresh encrypted key to an inactive draft's current address. */
       readonly addArrDraftKey: (
         actorId: unknown,

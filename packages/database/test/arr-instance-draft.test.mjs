@@ -426,3 +426,183 @@ test("creates disabled drafts under the verified lease without exposing API keys
     await reopened.release();
   }
 });
+
+test("production draft creation revalidates exact live administrator MFA session in its write transaction", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "arrpilot-bound-draft-"));
+  const file = join(dir, "drafts.db");
+  applyMigrations(file);
+  await enableDatabaseWal(file);
+  const db = new DatabaseSync(file);
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  t.after(async () => {
+    db.close();
+    try {
+      await lease.release();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+  const now = Date.now();
+  const envelope = createSecretEnvelope(
+    "fixture",
+    new Map([["fixture", Buffer.alloc(32, 15)]]),
+  );
+  const addUser = db.prepare(
+    "INSERT INTO user_accounts VALUES (?,?,1,?,CURRENT_TIMESTAMP)",
+  );
+  addUser.run("admin", "admin@fixture.invalid", "administrator");
+  addUser.run("other", "other@fixture.invalid", "administrator");
+  const addPassword = db.prepare(
+    "INSERT INTO account_password_credentials VALUES (?,?,?)",
+  );
+  const addFactor = db.prepare("INSERT INTO totp_factors VALUES (?,?,?,?,?,0)");
+  for (const actor of ["admin", "other"]) {
+    addPassword.run(
+      actor,
+      "$argon2id$v=19$m=65536,t=3,p=1$" + "a".repeat(22) + "$" + "b".repeat(43),
+      now,
+    );
+    const id = "factor-" + actor;
+    addFactor.run(
+      id,
+      actor,
+      envelope.seal(Buffer.alloc(20, 42), {
+        purpose: "totp",
+        recordId: id,
+        ownerId: actor,
+      }),
+      now - 3000,
+      now - 2000,
+    );
+  }
+  const addSession = db.prepare(
+    "INSERT INTO web_sessions VALUES (?,?,?,?,?,?,?)",
+  );
+  const good = Buffer.alloc(32, 1),
+    foreign = Buffer.alloc(32, 2),
+    revoked = Buffer.alloc(32, 3),
+    expired = Buffer.alloc(32, 4),
+    idle = Buffer.alloc(32, 5);
+  const day = 86_400_000;
+  addSession.run(
+    "good",
+    "admin",
+    good,
+    now - 5000,
+    now - 1000,
+    now + 60_000,
+    null,
+  );
+  addSession.run(
+    "foreign",
+    "other",
+    foreign,
+    now - 5000,
+    now - 1000,
+    now + 60_000,
+    null,
+  );
+  addSession.run(
+    "revoked",
+    "admin",
+    revoked,
+    now - 5000,
+    now - 1000,
+    now + 60_000,
+    now - 500,
+  );
+  addSession.run(
+    "expired",
+    "admin",
+    expired,
+    now - 5000,
+    now - 3000,
+    now - 1000,
+    null,
+  );
+  addSession.run(
+    "idle",
+    "admin",
+    idle,
+    now - day - 5000,
+    now - day - 1000,
+    now + 60_000,
+    null,
+  );
+  const candidate = {
+    kind: "radarr",
+    name: "Bound fixture",
+    apiKey: "fixture-only",
+  };
+  for (const digest of [
+    undefined,
+    Buffer.alloc(31),
+    Buffer.alloc(32),
+    foreign,
+    revoked,
+    expired,
+    idle,
+  ])
+    assert.equal(
+      await lease.createAuthenticatedArrDraft(
+        "admin",
+        candidate,
+        envelope,
+        digest,
+      ),
+      null,
+    );
+  assert.equal(
+    await lease.createAuthenticatedArrDraft("other", candidate, envelope, good),
+    null,
+  );
+  db.prepare(
+    "UPDATE user_accounts SET role_key='observer' WHERE id='admin'",
+  ).run();
+  assert.equal(
+    await lease.createAuthenticatedArrDraft("admin", candidate, envelope, good),
+    null,
+  );
+  db.prepare(
+    "UPDATE user_accounts SET role_key='administrator' WHERE id='admin'",
+  ).run();
+  db.prepare(
+    "UPDATE totp_factors SET confirmed_at_ms=NULL,last_accepted_step=NULL WHERE user_id='admin'",
+  ).run();
+  assert.equal(
+    await lease.createAuthenticatedArrDraft("admin", candidate, envelope, good),
+    null,
+  );
+  db.prepare(
+    "UPDATE totp_factors SET confirmed_at_ms=?,last_accepted_step=0 WHERE user_id='admin'",
+  ).run(now);
+  assert.equal(
+    db.prepare("SELECT count(*) AS n FROM arr_instances").get().n,
+    0,
+  );
+  const created = await lease.createAuthenticatedArrDraft(
+    "admin",
+    candidate,
+    envelope,
+    good,
+  );
+  assert.equal(created?.state, "draft");
+  assert.equal(
+    db
+      .prepare("SELECT is_enabled AS active FROM arr_instances WHERE id=?")
+      .get(created.id).active,
+    0,
+  );
+  db.prepare("UPDATE web_sessions SET revoked_at_ms=? WHERE id='good'").run(
+    Date.now(),
+  );
+  assert.equal(
+    await lease.createAuthenticatedArrDraft("admin", candidate, envelope, good),
+    null,
+  );
+  assert.equal(
+    db.prepare("SELECT count(*) AS n FROM arr_instances").get().n,
+    1,
+  );
+});

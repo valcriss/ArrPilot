@@ -43,8 +43,16 @@ test("close refuses both queued and in-flight results and invalid capacities", a
   await Promise.resolve();
   const notCalled = vi.fn(() => true);
   const waiting = queue.run(false, notCalled);
-  queue.close();
+  const closed = queue.close();
+  let drained = false;
+  void closed.then(() => {
+    drained = true;
+  });
+  await Promise.resolve();
+  expect(drained).toBe(false);
   release();
+  await closed;
+  expect(drained).toBe(true);
   expect(await running).toBe(false);
   expect(await waiting).toBe(false);
   expect(await queue.run(false, notCalled)).toBe(false);

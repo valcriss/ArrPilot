@@ -1,0 +1,62 @@
+import { expect, test } from "vitest";
+import { readProductionWebRuntimeConfig } from "./production-web-runtime-config.js";
+
+const env = {
+  ARRPILOT_RUNTIME_MODE: "production",
+  ARRPILOT_PUBLIC_URL: "https://arrpilot.example.com",
+  ARRPILOT_BIND_IP: "127.0.0.1",
+  ARRPILOT_PORT: "8080",
+  ARRPILOT_TRUST_PROXY: "10.200.5.2",
+  ARRPILOT_DATA_PATH: "/app/data",
+  ARRPILOT_BACKUP_PATH: "/app/backups",
+  ARRPILOT_ENCRYPTION_KEY: "a".repeat(64),
+  ARRPILOT_SESSION_SECRET: "b".repeat(64),
+  ARRPILOT_DEFAULT_LANGUAGE: "fr",
+};
+test("production runtime declaration separates the internal listener from host publication and never returns secrets", () => {
+  const result = readProductionWebRuntimeConfig(env);
+  expect(result).toEqual({
+    mode: "production",
+    origin: "https://arrpilot.example.com",
+    listener: { host: "0.0.0.0", port: 8080 },
+    hostBindDeclaration: "127.0.0.1",
+    proxyAddresses: ["10.200.5.2"],
+    language: "fr",
+    logLevel: "info",
+    metricsEnabled: false,
+    releaseReady: false,
+  });
+  expect(JSON.stringify(result)).not.toContain(env.ARRPILOT_ENCRYPTION_KEY);
+  expect(JSON.stringify(result)).not.toContain(env.ARRPILOT_SESSION_SECRET);
+  expect(
+    readProductionWebRuntimeConfig({
+      ...env,
+      ARRPILOT_DEFAULT_LANGUAGE: undefined,
+      ARRPILOT_TRUST_PROXY: "10.200.5.2, 10.200.6.2",
+      ARRPILOT_LOG_LEVEL: "warn",
+      ARRPILOT_METRICS_ENABLED: "false",
+    }),
+  ).toMatchObject({
+    language: "en",
+    proxyAddresses: ["10.200.5.2", "10.200.6.2"],
+    logLevel: "warn",
+  });
+});
+test("production declaration rejects inherited fixture flags, wildcard host publication, arbitrary port, invalid origins and proxy trust", () => {
+  for (const invalid of [
+    { ...env, ARRPILOT_RUNTIME_MODE: undefined },
+    { ...env, ARRPILOT_PRIVATE_SERVICE_MODE: "active" },
+    { ...env, ARRPILOT_ACTIVE_LOCAL_SOURCES: "1" },
+    { ...env, ARRPILOT_BIND_IP: "0.0.0.0" },
+    { ...env, ARRPILOT_PORT: "80" },
+    { ...env, ARRPILOT_PUBLIC_URL: "https://arrpilot.example.test:8443" },
+    { ...env, ARRPILOT_PUBLIC_URL: "http://arrpilot.example.com" },
+    { ...env, ARRPILOT_TRUST_PROXY: "true" },
+    { ...env, ARRPILOT_TRUST_PROXY: "0.0.0.0/0" },
+    { ...env, ARRPILOT_TRUST_PROXY: "10.200.5.2,10.200.5.2" },
+    { ...env, ARRPILOT_DEFAULT_LANGUAGE: "xx" },
+    { ...env, ARRPILOT_LOG_LEVEL: "verbose" },
+    { ...env, ARRPILOT_METRICS_ENABLED: "true" },
+  ])
+    expect(readProductionWebRuntimeConfig(invalid)).toBeNull();
+});

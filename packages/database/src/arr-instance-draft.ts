@@ -1,4 +1,7 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
+import { isSupportedWalEngine } from "./wal-maintenance.mjs";
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
 import { PrismaClient } from "./generated/prisma/client.js";
 import type {
@@ -105,6 +108,123 @@ export async function createArrDraftUnderStartupLease(
       return Object.freeze({ id, kind, name, state: "draft", hasApiKey });
     },
   );
+}
+
+/** Exact production browser authorization and draft creation are one native
+ * SQLite IMMEDIATE transaction under the verified startup lease. No external
+ * network, activation or credentials output. Not the unbound legacy helper. */
+export function createAuthenticatedArrDraftUnderStartupLease(
+  canonical: string,
+  actorId: unknown,
+  candidate: unknown,
+  envelope: Envelope,
+  digest: Uint8Array,
+): ArrDraft | null {
+  if (
+    typeof actorId !== "string" ||
+    !actorId ||
+    actorId.length > 128 ||
+    !candidate ||
+    typeof candidate !== "object" ||
+    Array.isArray(candidate) ||
+    !(digest instanceof Uint8Array) ||
+    digest.length !== 32
+  )
+    return null;
+  const {
+    kind,
+    name: raw,
+    baseUrl: inputUrl,
+    apiKey,
+  } = candidate as Record<string, unknown>;
+  if ((kind !== "sonarr" && kind !== "radarr") || typeof raw !== "string")
+    return null;
+  const name = raw.trim();
+  const baseUrl = normalizeBaseUrl(inputUrl);
+  const hasApiKey = apiKey !== undefined && apiKey !== null && apiKey !== "";
+  if (
+    !name ||
+    name.length > 120 ||
+    [...name].some((char) => {
+      const code = char.charCodeAt(0);
+      return code < 32 || code === 127;
+    }) ||
+    baseUrl === undefined ||
+    (hasApiKey &&
+      (typeof apiKey !== "string" || !/^[!-~]{1,256}$/u.test(apiKey)))
+  )
+    return null;
+  const uri = pathToFileURL(canonical);
+  uri.searchParams.set("mode", "rw");
+  const db = new DatabaseSync(uri.href, {
+    allowExtension: false,
+    timeout: 500,
+  });
+  try {
+    db.exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON");
+    if (
+      !isSupportedWalEngine(
+        db.prepare("SELECT sqlite_version() AS version").get()?.version,
+      ) ||
+      db.prepare("PRAGMA journal_mode").get()?.journal_mode !== "wal"
+    )
+      return null;
+    db.exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE");
+    const now = Date.now(),
+      day = 86_400_000;
+    const row = db
+      .prepare(
+        `SELECT s.created_at_ms AS created,s.last_activity_at_ms AS last,s.absolute_expires_at_ms AS expiry
+       FROM web_sessions s JOIN user_accounts u ON u.id=s.user_id JOIN roles r ON r.key=u.role_key
+       JOIN account_password_credentials p ON p.user_id=u.id
+       JOIN totp_factors f ON f.user_id=u.id AND f.confirmed_at_ms IS NOT NULL
+       WHERE s.token_digest=? AND s.user_id=? AND s.revoked_at_ms IS NULL AND u.is_active=1
+       AND r.key='administrator' AND r.is_builtin=1 LIMIT 1`,
+      )
+      .get(digest, actorId);
+    if (
+      !row ||
+      typeof row.created !== "number" ||
+      typeof row.last !== "number" ||
+      typeof row.expiry !== "number" ||
+      !Number.isSafeInteger(row.created) ||
+      !Number.isSafeInteger(row.last) ||
+      !Number.isSafeInteger(row.expiry) ||
+      row.created <= 0 ||
+      row.last < row.created ||
+      row.last > now ||
+      now - row.last >= day ||
+      row.expiry <= now ||
+      row.expiry - row.created > 30 * day
+    )
+      return null;
+    const id = "arr-" + randomUUID();
+    let apiKeyEnvelope: string | null = null;
+    if (hasApiKey && typeof apiKey === "string") {
+      const bytes = Buffer.from(apiKey, "ascii");
+      try {
+        apiKeyEnvelope = envelope.seal(bytes, {
+          purpose: "arr-api-key",
+          ownerId: "arrpilot-instance",
+          recordId: id,
+        });
+      } finally {
+        bytes.fill(0);
+      }
+      if (apiKeyEnvelope === null) return null;
+    }
+    db.prepare(
+      "INSERT INTO arr_instances(id,kind,name,is_enabled) VALUES (?,?,?,0)",
+    ).run(id, kind, name);
+    db.prepare(
+      "INSERT INTO arr_instance_drafts(instance_id,base_url,api_key_envelope) VALUES (?,?,?)",
+    ).run(id, baseUrl, apiKeyEnvelope);
+    db.exec("COMMIT");
+    return Object.freeze({ id, kind, name, state: "draft", hasApiKey });
+  } finally {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    db.close();
+  }
 }
 
 /** Changes the display name only; no credentials, address or grants are read. */
