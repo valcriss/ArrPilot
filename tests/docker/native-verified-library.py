@@ -235,8 +235,22 @@ def rehearsal(native_root):
 
         with stage("verified-full"):
             run("full")
+        # The authorized SDK downloads/queue resource performs one additional
+        # version/status check and one unfiltered first-page read. The two
+        # denied reads (before consent and after revocation) must perform none.
+        full_status_reads, full_queue_reads = 10, 2
         episode_counts = [value for path, value in counts.items() if path.startswith("/api/v3/episode?")]
-        if episode_counts != [1] * 100 or counts.get("/api/v3/series") != 1 or counts.get("/api/v3/movie") != 5 or counts.get("/api/v3/system/status") != 9 or counts.get("/api/v3/queue?page=1&pageSize=25") != 1 or sum(v for k,v in counts.items() if k.startswith("/api/v3/history?")) != 3:
+        if (episode_counts != [1] * 100 or counts.get("/api/v3/series") != 1
+                or counts.get("/api/v3/movie") != 5
+                or counts.get("/api/v3/system/status") != full_status_reads
+                or counts.get("/api/v3/queue?page=1&pageSize=25") != full_queue_reads
+                or sum(v for k,v in counts.items() if k.startswith("/api/v3/history?")) != 3):
+            # Report only fixed aggregate counts, never request paths or identities.
+            print(json.dumps({"nativeFullCounts": {"episodeRequests": sum(episode_counts),
+                            "series": counts.get("/api/v3/series", 0), "movies": counts.get("/api/v3/movie", 0),
+                            "status": counts.get("/api/v3/system/status", 0),
+                            "queue": counts.get("/api/v3/queue?page=1&pageSize=25", 0),
+                            "history": sum(v for k,v in counts.items() if k.startswith("/api/v3/history?"))}}), flush=True)
             raise ValueError("Unexpected verified native request counts")
         web_radarr_reads = web_sonarr_reads = web_radarr_paused = web_queue_reads = web_history_reads = web_release_reads = 0
         if os.environ.get("ARRPILOT_NATIVE_WEB_REHEARSAL") == "1":
@@ -248,8 +262,8 @@ def rehearsal(native_root):
                 raise ValueError("Unexpected disposable Radarr outage count")
             if (counts.get("/api/v3/movie") != 5 + web_radarr_reads
                     or counts.get("/api/v3/series") != 1 + web_sonarr_reads
-                    or counts.get("/api/v3/system/status") != 9 + web_radarr_reads + web_sonarr_reads + web_radarr_paused + web_queue_reads + web_history_reads + web_release_reads
-                    or counts.get("/api/v3/queue?page=1&pageSize=25") != 1 + web_queue_reads
+                    or counts.get("/api/v3/system/status") != full_status_reads + web_radarr_reads + web_sonarr_reads + web_radarr_paused + web_queue_reads + web_history_reads + web_release_reads
+                    or counts.get("/api/v3/queue?page=1&pageSize=25") != full_queue_reads + web_queue_reads
                     or sum(v for k,v in counts.items() if k.startswith("/api/v3/history?")) != 3 + web_history_reads):
                 raise ValueError("Unexpected verified native Web request counts")
         for fixture in fixtures:
@@ -276,8 +290,8 @@ def rehearsal(native_root):
             run("radarr-offline")
         if (counts.get("/api/v3/series") != 2 + web_sonarr_reads
                 or counts.get("/api/v3/movie") != 6 + web_radarr_reads
-                or counts.get("/api/v3/system/status") != 9 + web_radarr_reads + web_sonarr_reads + web_radarr_paused + web_queue_reads + web_history_reads + web_release_reads
-                    or counts.get("/api/v3/queue?page=1&pageSize=25") != 1 + web_queue_reads
+                or counts.get("/api/v3/system/status") != full_status_reads + web_radarr_reads + web_sonarr_reads + web_radarr_paused + web_queue_reads + web_history_reads + web_release_reads
+                    or counts.get("/api/v3/queue?page=1&pageSize=25") != full_queue_reads + web_queue_reads
                     or sum(v for k,v in counts.items() if k.startswith("/api/v3/history?")) != 3 + web_history_reads):
             raise ValueError("Unexpected partial native request counts")
 
