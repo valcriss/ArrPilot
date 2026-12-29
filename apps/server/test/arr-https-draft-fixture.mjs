@@ -509,7 +509,7 @@ export async function startArrHttpsDraftFixture(
                       title: "Future fictional film",
                       year: 2035,
                       status: "announced",
-                      isExisting: false,
+                      isExisting: referenceScenario === "group-member-added",
                       isExcluded: false,
                     },
                   ],
@@ -530,9 +530,20 @@ export async function startArrHttpsDraftFixture(
           }
           if (kind !== "radarr" || !metadataLookup)
             return res.writeHead(404, headers).end();
-          payload = [...rows, ...(addedMovie ? [addedMovie] : [])].filter(
-            (row) => row.tmdbId === Number(req.url.split("=")[1]),
-          );
+          payload = [
+            ...rows,
+            ...(addedMovie ? [addedMovie] : []),
+            ...(referenceScenario === "group-member-added"
+              ? [
+                  {
+                    ...rows[0],
+                    id: 22,
+                    tmdbId: 402,
+                    title: "Future fictional film",
+                  },
+                ]
+              : []),
+          ].filter((row) => row.tmdbId === Number(req.url.split("=")[1]));
           if (
             addedMovie &&
             payload.some((row) => row.id === addedMovie.id) &&
@@ -603,15 +614,25 @@ export async function startArrHttpsDraftFixture(
           if (referenceScenario === "registration-refused")
             return res.writeHead(503, headers).end();
           payload =
-            referenceScenario === "registration-conflict"
-              ? [...rows, { ...rows[0], id: 22 }]
-              : referenceScenario === "registration-incomplete"
-                ? rows.map((row) => ({
-                    ...row,
-                    tvdbId: undefined,
-                    tmdbId: undefined,
-                  }))
-                : rows;
+            referenceScenario === "group-member-added" && kind === "radarr"
+              ? [
+                  ...rows,
+                  {
+                    ...rows[0],
+                    id: 22,
+                    tmdbId: 402,
+                    title: "Second synthetic group member",
+                  },
+                ]
+              : referenceScenario === "registration-conflict"
+                ? [...rows, { ...rows[0], id: 22 }]
+                : referenceScenario === "registration-incomplete"
+                  ? rows.map((row) => ({
+                      ...row,
+                      tvdbId: undefined,
+                      tmdbId: undefined,
+                    }))
+                  : rows;
           if (kind === "radarr" && datedMovies) {
             payload = payload.map((row) => ({
               ...row,
@@ -1135,6 +1156,7 @@ export async function startArrHttpsDraftFixture(
           "roots-refused",
           "roots-empty",
           "profile-renamed",
+          "group-member-added",
           "registration-conflict",
           "registration-incomplete",
           "registration-refused",

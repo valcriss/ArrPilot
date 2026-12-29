@@ -1,3 +1,4 @@
+import { qualityGoalGroupReference } from "./private-quality-goal-group.js";
 import {
   createPrivateLibraryQualityGoals,
   qualityGoalCreateInput,
@@ -519,6 +520,16 @@ export function createLocalMcpLibraryQualityGoals(
       : null;
   }
   return {
+    previewGroup(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = qualityGoalGroupReference.safeParse(input);
+      if (!q.success) return Promise.resolve(null);
+      const guard = readGuard(auth, [q.data.source], signal);
+      return guard
+        ? authorize(auth, [q.data.source], signal, (actor, p) =>
+            goals.previewGroup(actor, q.data, p, guard.authorizeRead),
+          )
+        : Promise.resolve(null);
+    },
     noticePreference(auth: AuthInfo, input: unknown, signal: AbortSignal) {
       const q = qualityGoalReadInput.safeParse(input);
       if (!q.success) return Promise.resolve(null);

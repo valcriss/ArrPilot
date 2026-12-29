@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { randomBytes } from "node:crypto";
+import { Buffer } from "node:buffer";
 import { readWebSessionDigest } from "@arrpilot/security";
 import { createServer } from "node:http";
 import { URL } from "node:url";
@@ -10,6 +11,7 @@ import { acquireStartupDatabase } from "@arrpilot/database";
 import { localPreviewFixture } from "./local-preview-fixture.mjs";
 import { startArrHttpsDraftFixture } from "./arr-https-draft-fixture.mjs";
 import { loadExternalSecretEnvelope } from "../dist/infrastructure/external-encryption-key.js";
+import { observeQualityGoalGroup } from "../dist/application/private-quality-goal-group.js";
 import { createQualityGoalScheduleWorker } from "../dist/application/quality-goal-schedule-worker.js";
 import { createLocalVerifiedArrChannel } from "../dist/network/local-verified-arr-channel.js";
 import {
@@ -715,6 +717,124 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   assert.equal(changed.result.goal.progress.profileChanged, 1);
   assert.equal(changed.result.goal.progress.met, 0);
   radix.setReferenceScenario("normal");
+  const groupRef = { kind: "radarr-instance", source: radarrId };
+  const preview = await run({
+    action: "quality-goal-preview-group",
+    query: groupRef,
+  });
+  assert.equal(preview.result.state, "observed");
+  assert.deepEqual(preview.result.targets, goalTargets);
+  const sdkPreview = await ownerSdk.callTool({
+    name: "preview_quality_goal_group",
+    arguments: groupRef,
+  });
+  assert.deepEqual(sdkPreview.structuredContent, preview.result);
+  const foreignGroupBefore = totalReads();
+  assert.equal(
+    (
+      await recipientSdk.callTool({
+        name: "preview_quality_goal_group",
+        arguments: {
+          kind: "sonarr-series",
+          source: sonarrId,
+          seriesId: 21,
+          tvdbId: 401,
+        },
+      })
+    ).isError,
+    true,
+  );
+  assert.equal(totalReads(), foreignGroupBefore);
+  const groupCreated = await run({
+    action: "quality-goal-create",
+    query: { ...goalQuery, criterion: "declared-file", group: groupRef },
+  });
+  assert.equal(groupCreated.result.state, "created");
+  const groupedId = groupCreated.result.goalId,
+    groupedRead = { goalId: groupedId, sources: [radarrId] };
+  assert.equal(
+    (
+      await ownerSdk.callTool({
+        name: "set_quality_goal_notification_preference",
+        arguments: { ...noticePrefQuery, ...groupedRead },
+      })
+    ).structuredContent.preference.mode,
+    "internal",
+  );
+  assert.equal(
+    (
+      await run({
+        action: "quality-goal-configure-schedule",
+        query: { ...scheduleInput, ...groupedRead },
+      })
+    ).result.schedule.status,
+    "enabled",
+  );
+  const dueGroup = () =>
+    f.withDb((db) =>
+      db
+        .prepare(
+          "UPDATE library_quality_goal_schedules SET next_due_at_ms=? WHERE goal_id=?",
+        )
+        .run(Date.now(), groupedId),
+    );
+  dueGroup();
+  assert.equal((await worker()).state, "finished");
+  const reviewed = (
+    await ownerSdk.callTool({
+      name: "get_quality_goal",
+      arguments: groupedRead,
+    })
+  ).structuredContent.goal;
+  assert.equal(reviewed.group.state, "reviewed");
+  assert.equal(reviewed.progress.total, 1);
+  radix.setReferenceScenario("group-member-added");
+  dueGroup();
+  assert.equal((await worker()).state, "suspended");
+  const reviewedChanged = (
+    await ownerSdk.callTool({
+      name: "get_quality_goal",
+      arguments: groupedRead,
+    })
+  ).structuredContent.goal;
+  assert.equal(reviewedChanged.group.state, "review-required");
+  assert.deepEqual(reviewedChanged.targets, reviewed.targets);
+  assert.deepEqual(reviewedChanged.progress, reviewed.progress);
+  assert.equal(
+    (
+      await ownerSdk.callTool({
+        name: "get_quality_goal_schedule",
+        arguments: groupedRead,
+      })
+    ).structuredContent.schedule.reason,
+    "goal-changed",
+  );
+  assert.equal(
+    (
+      await ownerSdk.callTool({
+        name: "get_quality_goal_notifications",
+        arguments: noticeQuery,
+      })
+    ).structuredContent.notices.some(
+      (n) => n.code === "group-changed" && n.goalId === groupedId,
+    ),
+    true,
+  );
+  radix.setReferenceScenario("normal");
+  assert.equal(
+    (
+      await run({
+        action: "quality-goal-manage",
+        query: {
+          ...groupedRead,
+          action: "delete",
+          expectedVersion: 1,
+          confirmedByUser: true,
+        },
+      })
+    ).result.state,
+    "deleted",
+  );
   const ownSecond = await recipientSdk.callTool({
     name: "create_quality_goal",
     arguments: { ...goalQuery, criterion: "declared-file" },
@@ -1016,4 +1136,83 @@ test("local Web activation and current grant bind real TLS reads and separate MC
     assert.equal(fixture.countReads().received, before);
   }
   assert.deepEqual(await catalogue.readScope(f.adminId), new Set());
+});
+
+test("group previews use real bounded native series and local collections, never partial or mutation", async (t) => {
+  const sonarr = await startArrHttpsDraftFixture("sonarr", {
+    episodeMonitoring: true,
+  });
+  const radarr = await startArrHttpsDraftFixture("radarr", {
+    knownCollections: true,
+    metadataLookup: true,
+  });
+  t.after(async () => {
+    await sonarr.close();
+    await radarr.close();
+  });
+  const source = "arr-00000000-0000-0000-0000-000000000022";
+  const permit = {
+    signal: globalThis.AbortSignal.timeout(15000),
+    canContinue: async () => true,
+  };
+  const query = (f, kind, ref) =>
+    observeQualityGoalGroup(
+      {
+        ...f.bind(source).fixtureTransport,
+        readKey: async (id) =>
+          id === source ? Buffer.from(f.apiKey, "ascii") : null,
+      },
+      {
+        kind,
+        instanceId: source,
+        storedBaseUrl: f.baseUrl,
+        addresses: ["127.0.0.1"],
+      },
+      permit,
+      ref,
+    );
+  const series = { kind: "sonarr-series", source, seriesId: 21, tvdbId: 401 };
+  const episodes = await query(sonarr, "Sonarr", series);
+  assert.equal(episodes.state, "observed");
+  assert.ok(episodes.targets.length > 0);
+  assert.ok(
+    episodes.targets.every(
+      (e) => e.target.seriesId === 21 && e.target.kind === "episode",
+    ),
+  );
+  assert.equal(
+    (await query(sonarr, "Sonarr", { ...series, tvdbId: 402 })).state,
+    "unavailable",
+  );
+  const collection = {
+    kind: "radarr-collection",
+    source,
+    collectionId: 8,
+    tmdbId: 777,
+  };
+  assert.equal(
+    (await query(radarr, "Radarr", collection)).state,
+    "unregistered",
+  );
+  radarr.setReferenceScenario("group-member-added");
+  const all = await query(radarr, "Radarr", collection);
+  assert.equal(all.state, "observed");
+  assert.deepEqual(
+    all.targets.map((e) => e.target),
+    [
+      { kind: "film", movieId: 21, tmdbId: 401 },
+      { kind: "film", movieId: 22, tmdbId: 402 },
+    ],
+  );
+  assert.equal(
+    (await query(radarr, "Radarr", { ...collection, collectionId: 9 })).state,
+    "unavailable",
+  );
+  assert.equal(
+    radarr.countMoviePosts() +
+      radarr.countMovieMonitoringPuts() +
+      sonarr.countSeriesPosts() +
+      sonarr.countEpisodeMonitoringPuts(),
+    0,
+  );
 });

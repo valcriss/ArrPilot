@@ -6,6 +6,8 @@ import { pathToFileURL } from "node:url";
 import { isSupportedWalEngine } from "./wal-maintenance.mjs";
 import type {
   LibraryQualityGoalCriterion,
+  LibraryQualityGoalGroupRef,
+  LibraryQualityGoalGroup,
   LibraryQualityGoalTarget,
   LibraryQualityGoalBinding,
   LibraryQualityGoalDraft,
@@ -92,9 +94,102 @@ function validDate(v: unknown): v is string | null {
   const ms = Date.parse(v + "T00:00:00Z");
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === v;
 }
+function parseGroupReference(
+  value: unknown,
+  targets: Bound[],
+): LibraryQualityGoalGroupRef | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return null;
+  const raw = value as Record<string, unknown>;
+  if (
+    !text(raw.source, sourcePattern) ||
+    !targets.every((t) => t.source === raw.source)
+  )
+    return null;
+  if (
+    exact(raw, ["kind", "source"]) &&
+    raw.kind === "radarr-instance" &&
+    targets.every((t) => t.target.kind === "film")
+  )
+    return { kind: raw.kind, source: raw.source as string };
+  if (
+    exact(raw, ["kind", "source", "seriesId", "tvdbId"]) &&
+    raw.kind === "sonarr-series" &&
+    int(raw.seriesId, 1, 2147483647) &&
+    int(raw.tvdbId, 1, 2147483647) &&
+    targets.every(
+      (t) => t.target.kind === "episode" && t.target.seriesId === raw.seriesId,
+    )
+  )
+    return {
+      kind: raw.kind,
+      source: raw.source as string,
+      seriesId: raw.seriesId,
+      tvdbId: raw.tvdbId,
+    };
+  if (
+    exact(raw, ["kind", "source", "collectionId", "tmdbId"]) &&
+    raw.kind === "radarr-collection" &&
+    int(raw.collectionId, 1, 2147483647) &&
+    int(raw.tmdbId, 1, 2147483647) &&
+    targets.every((t) => t.target.kind === "film")
+  )
+    return {
+      kind: raw.kind,
+      source: raw.source as string,
+      collectionId: raw.collectionId,
+      tmdbId: raw.tmdbId,
+    };
+  return null;
+}
+function readGroup(
+  db: DatabaseSync,
+  id: string,
+  targets: Bound[],
+  created: number,
+  now: number,
+): LibraryQualityGoalGroup | null {
+  const r = db
+    .prepare(
+      "SELECT kind,source_id AS source,native_id AS native,provider_id AS provider,state,checked_at_ms AS checkedAtMs FROM library_quality_goal_groups WHERE goal_id=?",
+    )
+    .get(id);
+  if (!r) return null;
+  const ref =
+    r.kind === "sonarr-series"
+      ? {
+          kind: r.kind,
+          source: r.source,
+          seriesId: r.native,
+          tvdbId: r.provider,
+        }
+      : r.kind === "radarr-collection"
+        ? {
+            kind: r.kind,
+            source: r.source,
+            collectionId: r.native,
+            tmdbId: r.provider,
+          }
+        : { kind: r.kind, source: r.source };
+  const reference = parseGroupReference(ref, targets);
+  if (
+    !reference ||
+    !int(r.checkedAtMs, created, now) ||
+    (r.state !== "reviewed" && r.state !== "review-required")
+  )
+    throw Error("INVALID_GROUP");
+  return { reference, state: r.state, checkedAtMs: r.checkedAtMs };
+}
 function parseDraft(raw: unknown, now: number): LibraryQualityGoalDraft | null {
   if (
-    !exact(raw, ["criterion", "dueOn", "preparedAtMs", "targets"]) ||
+    (!exact(raw, ["criterion", "dueOn", "preparedAtMs", "targets"]) &&
+      !exact(raw, [
+        "criterion",
+        "dueOn",
+        "preparedAtMs",
+        "targets",
+        "group",
+      ])) ||
     !criteria.includes(raw.criterion as Criterion) ||
     !validDate(raw.dueOn) ||
     !int(raw.preparedAtMs, now - 30_000, now) ||
@@ -139,7 +234,11 @@ function parseDraft(raw: unknown, now: number): LibraryQualityGoalDraft | null {
       profileRevision: row.profileRevision as string | null,
     });
   }
+  const group =
+    "group" in raw ? parseGroupReference(raw.group, targets) : undefined;
+  if (group === null) return null;
   return {
+    ...(group ? { group } : {}),
     criterion: raw.criterion as Criterion,
     dueOn: raw.dueOn,
     preparedAtMs: raw.preparedAtMs,
@@ -318,6 +417,27 @@ export function createLibraryQualityGoalUnderLease(
         row.profileRevision,
       );
     }
+    if (draft.group) {
+      const g = draft.group;
+      db.prepare(
+        "INSERT INTO library_quality_goal_groups VALUES(?,?,?,?,?,'reviewed',?)",
+      ).run(
+        id,
+        g.kind,
+        g.source,
+        g.kind === "sonarr-series"
+          ? g.seriesId
+          : g.kind === "radarr-collection"
+            ? g.collectionId
+            : null,
+        g.kind === "sonarr-series"
+          ? g.tvdbId
+          : g.kind === "radarr-collection"
+            ? g.tmdbId
+            : null,
+        now,
+      );
+    }
     const last = authorizeAll(db, actor, draft.targets, auth, true, first);
     try {
       if (
@@ -461,7 +581,9 @@ function readOwnedDefinition(
         now,
       )
     : null;
+  const group = readGroup(db, id, checked.targets, row.createdAtMs, now);
   return {
+    ...(group ? { group } : {}),
     id,
     status: row.status,
     canEdit: row.role === "administrator" || row.role === "user",
@@ -530,6 +652,51 @@ export function loadLibraryQualityGoalUnderLease(
     db?.close();
   }
 }
+/** Internal proof from the bounded native evaluator, never accepted from a transport. */
+function groupCheck(
+  raw: unknown,
+  d: LibraryQualityGoalDefinition,
+  now: number,
+) {
+  if (
+    !d.group ||
+    d.group.state !== "reviewed" ||
+    !exact(raw, ["state", "definitionVersion", "checkedAtMs"]) ||
+    raw.definitionVersion !== d.version ||
+    (raw.state !== "matched" && raw.state !== "changed") ||
+    !int(raw.checkedAtMs, Math.max(d.group.checkedAtMs, now - 30_000), now)
+  )
+    return null;
+  return { state: raw.state, checkedAtMs: raw.checkedAtMs };
+}
+function applyGroupCheck(
+  db: DatabaseSync,
+  d: LibraryQualityGoalDefinition,
+  check: NonNullable<ReturnType<typeof groupCheck>>,
+) {
+  const changed = check.state === "changed";
+  const updated = db
+    .prepare(
+      "UPDATE library_quality_goal_groups SET state=?,checked_at_ms=? WHERE goal_id=? AND state='reviewed' AND checked_at_ms<=?",
+    )
+    .run(
+      changed ? "review-required" : "reviewed",
+      check.checkedAtMs,
+      d.id,
+      check.checkedAtMs,
+    );
+  if (updated.changes !== 1) throw Error("GROUP_CONFLICT");
+  if (changed) {
+    suspendSchedule(db, d.id, "goal-changed");
+    recordQualityGoalNotice(
+      db,
+      d,
+      "group-changed",
+      check.checkedAtMs,
+      Date.now(),
+    );
+  }
+}
 /** INTERNAL persistence of a fresh result computed by the exact read-only
  * goal evaluator. The transport must never accept client-supplied progress.
  * CAS and monotonic sample time prevent an outdated concurrent observation
@@ -563,8 +730,25 @@ export function recordLibraryQualityGoalProgressUnderLease(
     if (!value || value.status !== "active") return denied;
     first = authorizeAll(db, actor, value.targets, auth, true);
     if (!first) return denied;
+    const grouped = !!value.group;
+    const wrapped = exact(raw, ["progress", "groupCheck"]);
+    const check =
+      grouped && wrapped ? groupCheck(raw.groupCheck, value, now) : null;
+    if ((grouped && !check) || (!grouped && wrapped)) return invalid;
+    if (check?.state === "changed") {
+      if (!wrapped || raw.progress !== null) return invalid;
+      const last = authorizeAll(db, actor, value.targets, auth, true, first);
+      try {
+        if (!last || !timingSafeEqual(first, last)) return denied;
+      } finally {
+        last?.fill(0);
+      }
+      applyGroupCheck(db, value, check);
+      db.exec("COMMIT");
+      return { state: "review-required" };
+    }
     const progress = progressValue(
-      raw,
+      wrapped ? raw.progress : raw,
       value.targets.length,
       value.version,
       value.createdAtMs,
@@ -599,6 +783,7 @@ export function recordLibraryQualityGoalProgressUnderLease(
     } finally {
       last?.fill(0);
     }
+    if (check) applyGroupCheck(db, value, check);
     db.exec("COMMIT");
     return { state: "recorded" as const, progress };
   } catch {
@@ -767,7 +952,8 @@ export function manageLibraryQualityGoalUnderLease(
       return { state: "conflict" as const };
     if (
       (action === "pause" && value.status !== "active") ||
-      (action === "resume" && value.status !== "paused")
+      (action === "resume" &&
+        (value.status !== "paused" || value.group?.state === "review-required"))
     )
       return { state: "conflict" as const };
     if (action === "delete")
@@ -1027,6 +1213,7 @@ function scheduleOwner(db: DatabaseSync, row: ScheduleRow, now: number) {
     !d ||
     !d.canEdit ||
     d.status !== "active" ||
+    d.group?.state === "review-required" ||
     d.version !== row.definitionVersion ||
     !d.targets.every((t) => !!binding(db, owner, t, true))
   )
@@ -1109,7 +1296,8 @@ export function configureLibraryQualityGoalScheduleUnderLease(
         return denied;
       if (
         d.version !== expectedDefinitionVersion ||
-        (mode !== "off" && d.status !== "active")
+        (mode !== "off" &&
+          (d.status !== "active" || d.group?.state === "review-required"))
       )
         return { state: "conflict" };
       const existing = scheduleFor(db, goalId);
@@ -1289,12 +1477,29 @@ export function finishLibraryQualityGoalScheduleUnderLease(
   raw: unknown,
   result: unknown,
 ): CycleResult {
-  if (!exactClaim(raw) || !exact(result, ["progress"])) return invalid;
+  if (
+    !exactClaim(raw) ||
+    (!exact(result, ["progress"]) && !exact(result, ["progress", "groupCheck"]))
+  )
+    return invalid;
   return scheduleTx(canonical, (db): CycleResult => {
     const now = Date.now(),
       ctx = liveClaim(db, raw, now);
     if (!ctx) return denied;
     const { row, definition: d } = ctx;
+    const wrapped = "groupCheck" in result;
+    const check = wrapped ? groupCheck(result.groupCheck, d, now) : null;
+    if (
+      (wrapped && !check) ||
+      (d.group && result.progress !== null && !check) ||
+      (check && check.checkedAtMs < (row.claimedAtMs ?? now))
+    )
+      return invalid;
+    if (check?.state === "changed") {
+      if (result.progress !== null) return invalid;
+      applyGroupCheck(db, d, check);
+      return { state: "suspended" };
+    }
     const progress =
       result.progress === null
         ? null
@@ -1332,6 +1537,7 @@ export function finishLibraryQualityGoalScheduleUnderLease(
       );
     }
     if (!liveClaim(db, raw, Date.now())) throw Error("GOAL_SCHEDULE_REVOKED");
+    if (check) applyGroupCheck(db, d, check);
     if (progress && !superseded)
       recordQualityGoalMilestone(db, d, progress, now);
     if (progress && !superseded && progress.profileChanged > 0) {
@@ -1476,6 +1682,16 @@ function recordQualityGoalMilestone(
         ? "goal-met"
         : null;
   if (!code) return;
+  recordQualityGoalNotice(db, d, code, progress.evaluatedAtMs, now);
+}
+function recordQualityGoalNotice(
+  db: DatabaseSync,
+  d: LibraryQualityGoalDefinition,
+  code: "goal-met" | "profile-changed" | "group-changed",
+  observedAtMs: number,
+  now: number,
+) {
+  if (noticePreference(db, d.id)?.mode !== "internal") return;
   const actor = db
     .prepare("SELECT creator_id AS actor FROM library_quality_goals WHERE id=?")
     .get(d.id)?.actor;
@@ -1485,7 +1701,7 @@ function recordQualityGoalMilestone(
   ).run(now - noticeRetentionMs, actor);
   db.prepare(
     "INSERT INTO library_quality_goal_notices VALUES(?,?,?,?,?,NULL) ON CONFLICT(goal_id,definition_version,code) DO NOTHING",
-  ).run(randomUUID(), d.id, d.version, code, progress.evaluatedAtMs);
+  ).run(randomUUID(), d.id, d.version, code, observedAtMs);
   // Retain a bounded private inbox, with no cross-owner eviction.
   db.prepare(
     "DELETE FROM library_quality_goal_notices WHERE id IN (SELECT n.id FROM library_quality_goal_notices n JOIN library_quality_goals g ON g.id=n.goal_id WHERE g.creator_id=? ORDER BY n.observed_at_ms DESC,n.id DESC LIMIT -1 OFFSET ?)",
@@ -1623,7 +1839,9 @@ function parseGoalNotice(
     !text(row.id, uuid) ||
     !text(row.goalId, uuid) ||
     !int(row.definitionVersion, 1, 2147483647) ||
-    (row.code !== "goal-met" && row.code !== "profile-changed") ||
+    (row.code !== "goal-met" &&
+      row.code !== "profile-changed" &&
+      row.code !== "group-changed") ||
     !int(row.observedAtMs, 1, now) ||
     (row.readAtMs !== null && !int(row.readAtMs, row.observedAtMs, now))
   )

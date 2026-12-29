@@ -1,3 +1,7 @@
+import {
+  observeQualityGoalGroup,
+  sameQualityGoalGroupTargets,
+} from "./private-quality-goal-group.js";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
@@ -62,6 +66,60 @@ export function createQualityGoalScheduleWorker({
           !timeout.aborted
         );
       };
+      const sampleGroup = async () => {
+        if (!d.group) return "matched" as const;
+        const ref = d.group.reference,
+          pin = approval.find(ref.source);
+        if (!pin || !(await canContinue())) return "unavailable" as const;
+        const digest = Buffer.from(pin.keySha256, "hex");
+        try {
+          const readKey = async (id: string, abort: AbortSignal) =>
+            id === ref.source && !abort.aborted && (await canContinue())
+              ? store.readLibraryQualityGoalScheduleKey(
+                  claim,
+                  id,
+                  pin.baseUrl,
+                  pin.address,
+                  digest,
+                  openEnvelope,
+                )
+              : null;
+          const preview = await observeQualityGoalGroup(
+            { admit: approval.admit, connect, readKey },
+            {
+              kind: ref.kind === "sonarr-series" ? "Sonarr" : "Radarr",
+              instanceId: ref.source,
+              storedBaseUrl: pin.baseUrl,
+              addresses: [pin.address],
+            },
+            { signal: timeout, canContinue },
+            ref,
+          );
+          if (preview.state === "unavailable" || !(await canContinue()))
+            return "unavailable" as const;
+          return preview.state === "observed" &&
+            sameQualityGoalGroupTargets(preview.targets, d.targets)
+            ? ("matched" as const)
+            : ("changed" as const);
+        } finally {
+          digest.fill(0);
+        }
+      };
+      const markGroupChange = () =>
+        store.finishLibraryQualityGoalSchedule(claim, {
+          progress: null,
+          groupCheck: {
+            state: "changed",
+            definitionVersion: d.version,
+            checkedAtMs: Date.now(),
+          },
+        });
+      const before = await sampleGroup();
+      if (before === "changed") return await markGroupChange();
+      if (before === "unavailable")
+        return await store.finishLibraryQualityGoalSchedule(claim, {
+          progress: null,
+        });
       const evidence: unknown[] = [];
       for (const entry of d.targets) {
         if (!(await canContinue())) return unavailable;
@@ -107,6 +165,12 @@ export function createQualityGoalScheduleWorker({
         }
       }
       if (!(await canContinue())) return unavailable;
+      const after = await sampleGroup();
+      if (after === "changed") return await markGroupChange();
+      if (after === "unavailable")
+        return await store.finishLibraryQualityGoalSchedule(claim, {
+          progress: null,
+        });
       const now = Date.now();
       const result = projectPrivateQualityGoalProgress(
         {
@@ -126,6 +190,15 @@ export function createQualityGoalScheduleWorker({
           progress: null,
         });
       return store.finishLibraryQualityGoalSchedule(claim, {
+        ...(d.group
+          ? {
+              groupCheck: {
+                state: "matched",
+                definitionVersion: d.version,
+                checkedAtMs: now,
+              },
+            }
+          : {}),
         progress: {
           definitionVersion: d.version,
           evaluatedAtMs: now,
