@@ -1,6 +1,7 @@
 # Review boundaries for sensitive areas, including as the packages are introduced.
 /.github/CODEOWNERS @valcriss
-/.github/workflows/release*.yml @valcriss
+/.github/workflows/ @valcriss
+/.github/scripts/ @valcriss
 /apps/server/src/oauth/ @valcriss
 /packages/security/ @valcriss
 /packages/database/prisma/migrations/ @valcriss
