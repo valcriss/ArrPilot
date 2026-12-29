@@ -1,3 +1,4 @@
+import { seriesAdditionBatchChildId } from "../dist/application/sonarr-series-addition-batch-contract.js";
 import { parseReviewedMonitoringRule } from "../dist/application/monitoring-rule-contract.js";
 import { episodeMonitoringBatchChildId } from "../dist/application/sonarr-episode-monitoring-batch-contract.js";
 import { movieMonitoringBatchChildId } from "../dist/application/radarr-movie-monitoring-batch-contract.js";
@@ -62,6 +63,8 @@ async function verifyWebConsentAndCatalogue(
   episodeMonitoringMode = false,
   monitoringAutomation = false,
 ) {
+  const seriesBatch = seriesAddition === "batch";
+  if (seriesBatch) seriesAddition = true;
   const f = await localPreviewFixture(t);
   const s = await startArrHttpsDraftFixture("sonarr", {
     datedEpisodes: true,
@@ -1303,6 +1306,16 @@ async function verifyWebConsentAndCatalogue(
                 catalogue.readPage.executeMovieAdditionBatch,
               readMovieAdditionBatchReceipts:
                 catalogue.readPage.readMovieAdditionBatchReceipts,
+            }
+          : {}),
+        ...(seriesBatch
+          ? {
+              prepareSeriesAdditionBatch:
+                catalogue.readPage.prepareSeriesAdditionBatch,
+              executeSeriesAdditionBatch:
+                catalogue.readPage.executeSeriesAdditionBatch,
+              readSeriesAdditionBatchReceipts:
+                catalogue.readPage.readSeriesAdditionBatchReceipts,
             }
           : {}),
         ...(seriesAddition
@@ -2943,6 +2956,102 @@ async function verifyWebConsentAndCatalogue(
       assert.equal(prepared.structuredContent.state, "prepared");
       assert.equal(prepared.structuredContent.authorization, "not-granted");
       assert.equal(s.countSeriesPosts(), 0);
+      if (seriesBatch) {
+        for (const name of [
+          "review_series_addition_batch",
+          "add_multiple_series",
+          "get_series_addition_batch_receipts",
+        ])
+          assert.ok(names.includes(name), name);
+        const plan = { items: [{ ...request, tvdbId: 401 }, request] };
+        const grouped = (
+          await sdk.callTool({
+            name: "review_series_addition_batch",
+            arguments: plan,
+          })
+        ).structuredContent;
+        assert.equal(grouped.state, "batch-review");
+        assert.deepEqual(
+          grouped.entries.map((e) => e.outcome),
+          ["already-registered", "ready"],
+        );
+        assert.equal(grouped.entries[0].nativeSeriesId, 21);
+        assert.equal(grouped.entries[1].settings.mode, "unmonitored");
+        assert.equal(grouped.entries[1].settings.futureSeasons, false);
+        assert.equal(grouped.entries[1].settings.searchRequested, false);
+        assert.ok(grouped.entries.every((e) => !("proof" in e)));
+        assert.equal(s.countSeriesPosts(), 0);
+        const child = seriesAdditionBatchChildId(grouped.batchRef, plan, 1);
+        assert.ok(child);
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: addTool,
+              arguments: { source: sonarr, proof: child },
+            })
+          ).structuredContent.state,
+          "not-submitted",
+        );
+        assert.equal(s.countSeriesPosts(), 0);
+        const confirmation = {
+          batchRef: grouped.batchRef,
+          planDigest: grouped.planDigest,
+          confirmedByUser: true,
+        };
+        const combined = (
+          await sdk.callTool({
+            name: "add_multiple_series",
+            arguments: confirmation,
+          })
+        ).structuredContent;
+        assert.equal(combined.state, "batch-result");
+        assert.deepEqual(
+          combined.entries.map((v) => v.outcome),
+          ["already-registered", "accepted"],
+        );
+        assert.equal(combined.entries[1].operationId, child);
+        assert.equal(combined.entries[1].nativeSeriesId, 81);
+        assert.equal(s.countSeriesPosts(), 1);
+        const receiptQuery = { batchRef: grouped.batchRef, plan };
+        const beforeReads = s.countReads().received;
+        const recovered = (
+          await sdk.callTool({
+            name: "get_series_addition_batch_receipts",
+            arguments: receiptQuery,
+          })
+        ).structuredContent;
+        assert.equal(recovered.state, "batch-receipts");
+        assert.deepEqual(
+          recovered.entries.map((e) => e.state),
+          ["not-visible", "visible"],
+        );
+        assert.equal(recovered.entries[1].receipt.nativeSeriesId, 81);
+        assert.equal(recovered.entries[1].receipt.searchRequested, false);
+        assert.equal(recovered.entries[1].receipt.episodes, "not-verified");
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: "add_multiple_series",
+              arguments: confirmation,
+            })
+          ).structuredContent.state,
+          "not-submitted",
+        );
+        assert.equal(s.countSeriesPosts(), 1);
+        assert.equal(s.countReads().received, beforeReads);
+        assert.equal(r.countReads().received, 0);
+        granted = false;
+        await assert.rejects(
+          sdk.callTool({
+            name: "get_series_addition_batch_receipts",
+            arguments: receiptQuery,
+          }),
+          /401|unauthorized|invalid token/iu,
+        );
+        assert.equal(s.countSeriesPosts(), 1);
+        await sdk.close();
+        return;
+      }
       const reviewed = await sdk.callTool({
         name: reviewTool,
         arguments: request,
@@ -4127,6 +4236,8 @@ test("actual SDK Sonarr metadata lookup is explicitly approved per source and us
 
 test("actual SDK Sonarr addition uses its own explicit OAuth consent and one pinned POST", (t) =>
   verifyWebConsentAndCatalogue(t, false, true, false, false, false, true));
+test("actual SDK Sonarr group addition rechecks an existing series, confirms one fresh child and reads durable receipts", (t) =>
+  verifyWebConsentAndCatalogue(t, false, true, false, false, false, "batch"));
 test("actual SDK Sonarr lost addition response reconciles by exact GET and cannot replay", (t) =>
   verifyWebConsentAndCatalogue(
     t,

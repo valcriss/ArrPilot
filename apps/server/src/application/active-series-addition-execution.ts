@@ -98,7 +98,7 @@ export const seriesAdditionReviewOutput = z.discriminatedUnion("state", [
     authorization: z.literal("confirmation-required"),
   }),
 ]);
-const receipt = z
+export const seriesAdditionReceipt = z
   .strictObject({
     operationId: z.uuidv4(),
     source: source.nullable(),
@@ -147,7 +147,10 @@ export const seriesAdditionExecutionOutput = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("journal-result"),
     result: z.union([
-      z.strictObject({ state: z.enum(["recorded", "replayed"]), receipt }),
+      z.strictObject({
+        state: z.enum(["recorded", "replayed"]),
+        receipt: seriesAdditionReceipt,
+      }),
       z.strictObject({
         state: z.enum(["conflict", "invalid", "denied", "unavailable"]),
       }),
@@ -156,7 +159,10 @@ export const seriesAdditionExecutionOutput = z.discriminatedUnion("state", [
 ]);
 export const seriesAdditionReceiptOutput = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("not-submitted") }),
-  z.strictObject({ state: z.literal("series-addition-receipt"), receipt }),
+  z.strictObject({
+    state: z.literal("series-addition-receipt"),
+    receipt: seriesAdditionReceipt,
+  }),
 ]);
 type Store = Pick<
   Extract<
@@ -176,7 +182,7 @@ type Permission = Readonly<{
 type Connect = NonNullable<
   Parameters<typeof createVerifiedSonarrSeriesAdditionTransport>[0]["connect"]
 >;
-type Capability = Readonly<{
+export type SeriesAdditionCapability = Readonly<{
   actor: string;
   scope: string;
   channel: "web" | "mcp";
@@ -210,24 +216,25 @@ export function createActiveSeriesAdditionExecution(
   },
   clock = () => performance.now(),
 ) {
-  const prepared = new Map<
-    string,
-    {
-      actor: string;
-      scope: string;
-      channel: "web" | "mcp";
-      sessionStamp: string;
-      revision: string;
-      intent: SeriesAdditionIntent;
-      expires: number;
-    }
-  >();
+  type Prepared = {
+    actor: string;
+    scope: string;
+    channel: "web" | "mcp";
+    sessionStamp: string;
+    revision: string;
+    intent: SeriesAdditionIntent;
+    expires: number;
+  };
+  const prepared = new Map<string, Prepared>();
+  // Group child proofs are intentionally inaccessible to singleton confirmation.
+  const batchPrepared = new Map<string, Prepared>();
   function sweep() {
     const now = clock();
-    for (const [key, p] of prepared) if (now >= p.expires) prepared.delete(key);
+    for (const map of [prepared, batchPrepared])
+      for (const [key, p] of map) if (now >= p.expires) map.delete(key);
   }
   async function withLive<T>(
-    cap: Capability,
+    cap: SeriesAdditionCapability,
     sourceId: string,
     work: (ctx: {
       binding: NonNullable<
@@ -238,6 +245,11 @@ export function createActiveSeriesAdditionExecution(
         intent: SeriesAdditionIntent,
       ) => ReturnType<
         ReturnType<typeof createVerifiedSonarrSeriesAdditionEvidenceReader>
+      >;
+      observeRegistration: (
+        tvdbId: number,
+      ) => ReturnType<
+        ReturnType<typeof createVerifiedSonarrSeriesRegistrationObservation>
       >;
       send: (
         intent: SeriesAdditionIntent,
@@ -346,7 +358,31 @@ export function createActiveSeriesAdditionExecution(
         readKey,
         ...(seriesConnect ? { connect: seriesConnect } : {}),
       })(native, { signal: cap.permission.signal, canContinue });
-      return await work({ binding, canContinue, readEvidence, send, token });
+      const observe = createVerifiedSonarrSeriesRegistrationObservation({
+        admit: approval.admit,
+        connect,
+        readKey,
+      });
+      const observeRegistration = (tvdbId: number) =>
+        observe(
+          native,
+          {
+            signal: AbortSignal.any([
+              cap.permission.signal,
+              AbortSignal.timeout(10000),
+            ]),
+            canContinue,
+          },
+          tvdbId,
+        );
+      return await work({
+        binding,
+        canContinue,
+        readEvidence,
+        observeRegistration,
+        send,
+        token,
+      });
     } catch {
       return denied;
     } finally {
@@ -354,16 +390,25 @@ export function createActiveSeriesAdditionExecution(
       token.fill(0);
     }
   }
-  async function prepare(cap: Capability, raw: unknown) {
+  async function prepareInternal(
+    cap: SeriesAdditionCapability,
+    raw: unknown,
+    childId?: string,
+  ) {
     const request = seriesAdditionPrepareQuery.safeParse(raw);
-    if (!request.success) return denied;
+    if (
+      !request.success ||
+      (childId !== undefined && !z.uuidv4().safeParse(childId).success)
+    )
+      return denied;
     sweep();
+    if (childId !== undefined && batchPrepared.has(childId)) return denied;
     const { source, tvdbId, selection } = request.data;
     return withLive(
       cap,
       source,
-      async ({ binding, canContinue, readEvidence }) => {
-        const operationId = randomUUID();
+      async ({ binding, canContinue, readEvidence, observeRegistration }) => {
+        const operationId = childId ?? randomUUID();
         const draft: SeriesAdditionIntent = {
           operationId,
           source,
@@ -377,8 +422,20 @@ export function createActiveSeriesAdditionExecution(
         };
         const evidence = await readEvidence(draft),
           bound = evidence && bindSeriesAdditionEvidence(draft, evidence);
+        if (!bound) {
+          if (childId !== undefined && (await canContinue())) {
+            const existing = await observeRegistration(tvdbId);
+            if (existing?.tvdbId === tvdbId && (await canContinue()))
+              return {
+                state: "series-addition-existing" as const,
+                source,
+                tvdbId,
+                nativeSeriesId: existing.nativeSeriesId,
+              };
+          }
+          return denied;
+        }
         if (
-          !bound ||
           bound.qualification !== "unmonitored-only" ||
           !(await canContinue())
         )
@@ -388,9 +445,12 @@ export function createActiveSeriesAdditionExecution(
           evidenceDigest: bound.hash,
         });
         // This opaque proof authorizes no write until the separate confirmation.
-        if (prepared.size >= maxProofs)
-          prepared.delete(prepared.keys().next().value!);
-        prepared.set(operationId, {
+        const map = childId === undefined ? prepared : batchPrepared;
+        if (map.size >= maxProofs) {
+          if (childId !== undefined) return denied;
+          map.delete(map.keys().next().value!);
+        }
+        map.set(operationId, {
           actor: cap.actor,
           scope: cap.scope,
           channel: cap.channel,
@@ -434,11 +494,27 @@ export function createActiveSeriesAdditionExecution(
       },
     );
   }
-  async function execute(cap: Capability, raw: unknown) {
+  async function prepare(cap: SeriesAdditionCapability, raw: unknown) {
+    const result = await prepareInternal(cap, raw);
+    return result.state === "series-addition-review" ? result : denied;
+  }
+  async function prepareBatchChild(
+    cap: SeriesAdditionCapability,
+    raw: unknown,
+    childId: string,
+  ) {
+    return prepareInternal(cap, raw, childId);
+  }
+  async function executeInternal(
+    cap: SeriesAdditionCapability,
+    raw: unknown,
+    batch = false,
+  ) {
     const q = seriesAdditionConfirmQuery.safeParse(raw);
     if (!q.success) return denied;
     sweep();
-    const proof = prepared.get(q.data.proof);
+    const map = batch ? batchPrepared : prepared;
+    const proof = map.get(q.data.proof);
     if (
       !proof ||
       proof.actor !== cap.actor ||
@@ -449,7 +525,7 @@ export function createActiveSeriesAdditionExecution(
       proof.sessionStamp !== stamp(cap.sessionDigest)
     )
       return denied;
-    prepared.delete(q.data.proof);
+    map.delete(q.data.proof);
     return withLive(
       cap,
       q.data.source,
@@ -478,7 +554,32 @@ export function createActiveSeriesAdditionExecution(
       },
     );
   }
-  async function readReceipt(cap: Capability, raw: unknown) {
+  async function observeBatchExisting(
+    cap: SeriesAdditionCapability,
+    raw: unknown,
+  ) {
+    const query = seriesAdditionPrepareQuery.safeParse(raw);
+    if (!query.success) return null;
+    const result = await withLive(
+      cap,
+      query.data.source,
+      async ({ observeRegistration, canContinue }) => {
+        const observed = await observeRegistration(query.data.tvdbId);
+        return observed?.tvdbId === query.data.tvdbId && (await canContinue())
+          ? observed.nativeSeriesId
+          : null;
+      },
+    );
+    return typeof result === "number" ? result : null;
+  }
+  const execute = (cap: SeriesAdditionCapability, raw: unknown) =>
+    executeInternal(cap, raw);
+  const executeBatchChild = (cap: SeriesAdditionCapability, raw: unknown) =>
+    executeInternal(cap, raw, true);
+  function discardBatchChildren(ids: readonly string[]) {
+    for (const id of ids) batchPrepared.delete(id);
+  }
+  async function readReceipt(cap: SeriesAdditionCapability, raw: unknown) {
     const q = seriesAdditionReceiptQuery.safeParse(raw);
     if (
       !q.success ||
@@ -512,7 +613,7 @@ export function createActiveSeriesAdditionExecution(
   /** Explicit positive-only reconciliation under the original active source.
    * This path cannot obtain a write key or dispatch a native command. A
    * revoked addition grant does not itself revoke an administrator's read. */
-  async function reconcileReceipt(cap: Capability, raw: unknown) {
+  async function reconcileReceipt(cap: SeriesAdditionCapability, raw: unknown) {
     const q = seriesAdditionReceiptQuery.safeParse(raw);
     if (
       !q.success ||
@@ -633,11 +734,16 @@ export function createActiveSeriesAdditionExecution(
   return {
     prepare,
     execute,
+    prepareBatchChild,
+    executeBatchChild,
+    discardBatchChildren,
+    observeBatchExisting,
     readReceipt,
     reconcileReceipt,
     clearSource(sourceId: string) {
-      for (const [id, p] of prepared)
-        if (p.intent.source === sourceId) prepared.delete(id);
+      for (const map of [prepared, batchPrepared])
+        for (const [id, p] of map)
+          if (p.intent.source === sourceId) map.delete(id);
     },
   };
 }

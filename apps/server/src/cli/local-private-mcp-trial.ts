@@ -298,6 +298,12 @@ export async function startLocalPrivateMcpTrial(
             reconcileMovieAdditionReceipt:
               catalogue.readPage.reconcileMovieAdditionReceipt,
             prepareSeriesAddition: catalogue.readPage.prepareSeriesAddition,
+            prepareSeriesAdditionBatch:
+              catalogue.readPage.prepareSeriesAdditionBatch,
+            executeSeriesAdditionBatch:
+              catalogue.readPage.executeSeriesAdditionBatch,
+            readSeriesAdditionBatchReceipts:
+              catalogue.readPage.readSeriesAdditionBatchReceipts,
             executeSeriesAddition: catalogue.readPage.executeSeriesAddition,
             readSeriesAdditionReceipt:
               catalogue.readPage.readSeriesAdditionReceipt,

@@ -215,7 +215,13 @@ export async function serveLocalMcpResource(
                 "get_movie_addition_batch_receipts",
               ].includes(name)) ||
             (seriesAdd &&
-              ["review_series_addition", "add_series"].includes(name))
+              [
+                "review_series_addition",
+                "add_series",
+                "review_series_addition_batch",
+                "add_multiple_series",
+                "get_series_addition_batch_receipts",
+              ].includes(name))
           )
             response.setTimeout(75000);
           else if (

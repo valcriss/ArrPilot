@@ -1,3 +1,4 @@
+import { qualifyNativeSonarrBatch } from "./native-sonarr-batch-proof.mjs";
 import {
   seedNativeMonitoringCutoff,
   verifyNativeMonitoringCutoff,
@@ -266,10 +267,24 @@ async function main() {
     assert.ok(fixture.requestKinds().includes("new-season"));
     if (process.env.ARRPILOT_NATIVE_EPISODE_MONITORING_PROOF === "1") {
       const batchDb = join(work, "episode-batch.db");
+      const additionBatchDb = join(work, "addition-batch.db");
       const policyDb = join(work, "series-policy.db");
       const seasonDb = join(work, "season-policy.db");
       const modeDb = join(work, "episode-mode.db");
       await copyFile(databaseFile, batchDb);
+      await copyFile(databaseFile, additionBatchDb);
+      await qualifyNativeSonarrBatch({
+        api,
+        apiKey,
+        databaseFile: additionBatchDb,
+        profileId,
+        folderId: folder.id,
+        root,
+        existing: fictionalTvdbId,
+        key: await readFile(keyFile),
+        cert: await readFile(certFile),
+        ca: await readFile(caFile, "utf8"),
+      });
       await copyFile(databaseFile, policyDb);
       await copyFile(databaseFile, seasonDb);
       await copyFile(databaseFile, modeDb);
