@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { isIP } from "node:net";
 import type { SecretEnvelopeContext } from "@arrpilot/security";
 import { pathToFileURL } from "node:url";
+import { readSourceNotifications } from "./local-notifications.js";
 import { isSupportedWalEngine } from "./wal-maintenance.mjs";
 import type {
   LibraryQualityGoalCriterion,
@@ -425,31 +426,19 @@ function validSession(
     now - row.last < dayMs
   );
 }
-function binding(
-  db: DatabaseSync,
-  actor: string,
-  row: Bound,
-  editing: boolean,
-) {
+function currentGoalSource(db: DatabaseSync, actor: string, source: string) {
   const current = db
     .prepare(
       `SELECT i.kind,c.base_url AS baseUrl,c.api_key_envelope AS envelope,c.address,c.activated_at_ms AS activated,c.version,c.activation_id AS activationId,r.key AS role
     FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id JOIN arr_instance_grants g ON g.instance_id=i.id JOIN user_accounts u ON u.id=g.user_id JOIN roles r ON r.key=u.role_key
     WHERE i.id=? AND i.is_enabled=1 AND u.id=? AND u.is_active=1 AND r.is_builtin=1 AND r.key IN ('administrator','user','observer') AND g.level IN ('read','write') AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id) LIMIT 1`,
     )
-    .get(row.source, actor);
-  if (
-    !current ||
-    current.kind !== (row.target.kind === "film" ? "radarr" : "sonarr") ||
-    !text(current.activationId, uuid) ||
-    (row.activationId !== null && current.activationId !== row.activationId) ||
-    (editing && current.role === "observer")
-  )
-    return null;
+    .get(source, actor);
+  if (!current || !text(current.activationId, uuid)) return null;
   const revision = createHash("sha256")
     .update(
       JSON.stringify([
-        row.source,
+        source,
         current.kind,
         current.baseUrl,
         current.envelope,
@@ -460,7 +449,28 @@ function binding(
       ]),
     )
     .digest("hex");
-  return revision === row.sourceRevision ? current.activationId : null;
+  return {
+    kind: current.kind,
+    role: current.role,
+    activationId: current.activationId,
+    revision,
+  };
+}
+function binding(
+  db: DatabaseSync,
+  actor: string,
+  row: Bound,
+  editing: boolean,
+) {
+  const current = currentGoalSource(db, actor, row.source);
+  if (
+    !current ||
+    current.kind !== (row.target.kind === "film" ? "radarr" : "sonarr") ||
+    (row.activationId !== null && current.activationId !== row.activationId) ||
+    (editing && current.role === "observer")
+  )
+    return null;
+  return current.revision === row.sourceRevision ? current.activationId : null;
 }
 function validAuthorization(a: unknown): a is LibraryQualityGoalAuthorization {
   return (
@@ -2049,48 +2059,124 @@ export function listLibraryQualityGoalNoticesUnderLease(
   const { page, sources, unreadOnly } = raw;
   return (
     scheduleRead(canonical, (db): NoticeResult => {
-      const now = Date.now();
-      if (
-        sources === null &&
-        (!(validAuthorization(auth) && "sessionDigest" in auth) ||
-          !validSession(db, actor, auth.sessionDigest, now))
-      )
-        return denied;
-      const rows = db
-        .prepare(
-          "SELECT n.id,n.goal_id AS goalId,n.definition_version AS definitionVersion,n.code,n.observed_at_ms AS observedAtMs,n.read_at_ms AS readAtMs FROM library_quality_goal_notices n JOIN library_quality_goals g ON g.id=n.goal_id WHERE g.creator_id=? AND n.observed_at_ms BETWEEN ? AND ? ORDER BY n.observed_at_ms DESC,n.id DESC LIMIT 501",
-        )
-        .all(actor, now - noticeRetentionMs, now);
-      if (rows.length > maxOwnerNotices) return unavailable;
-      const notices: GoalNotice[] = [];
-      for (const row of rows) {
-        const n = parseGoalNotice(row, now);
-        if (!n) return unavailable;
-        if (visibleNoticeGoal(db, actor, n.goalId, auth, sources))
-          notices.push(n);
-      }
-      if (
-        sources === null &&
-        (!(validAuthorization(auth) && "sessionDigest" in auth) ||
-          !validSession(db, actor, auth.sessionDigest, Date.now()))
-      )
-        return denied;
-      if (
-        notices.some(
-          (n) => !visibleNoticeGoal(db, actor, n.goalId, auth, sources),
-        )
-      )
-        return denied;
-      const filtered = unreadOnly
-        ? notices.filter((n) => n.readAtMs === null)
-        : notices;
-      return {
-        state: "notices",
-        page,
-        total: filtered.length,
-        unread: notices.filter((n) => n.readAtMs === null).length,
-        notices: filtered.slice((page - 1) * 20, page * 20),
+      return readGoalNotices(db, actor, page, sources, unreadOnly, auth);
+    }) ?? unavailable
+  );
+}
+function readGoalNotices(
+  db: DatabaseSync,
+  actor: string,
+  page: number,
+  sources: string[] | null,
+  unreadOnly: boolean,
+  auth: LibraryQualityGoalReadAuthorization,
+  now = Date.now(),
+): NoticeResult {
+  if (
+    sources === null &&
+    (!(validAuthorization(auth) && "sessionDigest" in auth) ||
+      !validSession(db, actor, auth.sessionDigest, now))
+  )
+    return denied;
+  const rows = db
+    .prepare(
+      "SELECT n.id,n.goal_id AS goalId,n.definition_version AS definitionVersion,n.code,n.observed_at_ms AS observedAtMs,n.read_at_ms AS readAtMs FROM library_quality_goal_notices n JOIN library_quality_goals g ON g.id=n.goal_id WHERE g.creator_id=? AND n.observed_at_ms BETWEEN ? AND ? ORDER BY n.observed_at_ms DESC,n.id DESC LIMIT 501",
+    )
+    .all(actor, now - noticeRetentionMs, now);
+  if (rows.length > maxOwnerNotices) return unavailable;
+  const notices: GoalNotice[] = [];
+  for (const row of rows) {
+    const n = parseGoalNotice(row, now);
+    if (!n) return unavailable;
+    if (visibleNoticeGoal(db, actor, n.goalId, auth, sources)) notices.push(n);
+  }
+  if (
+    sources === null &&
+    (!(validAuthorization(auth) && "sessionDigest" in auth) ||
+      !validSession(db, actor, auth.sessionDigest, Date.now()))
+  )
+    return denied;
+  if (
+    notices.some((n) => !visibleNoticeGoal(db, actor, n.goalId, auth, sources))
+  )
+    return denied;
+  const filtered = unreadOnly
+    ? notices.filter((n) => n.readAtMs === null)
+    : notices;
+  return {
+    state: "notices",
+    page,
+    total: filtered.length,
+    unread: notices.filter((n) => n.readAtMs === null).length,
+    notices: filtered.slice((page - 1) * 20, page * 20),
+  };
+}
+
+type OverviewResult =
+  import("./library-quality-goals-types.js").NotificationOverviewReadResult;
+/** Use one bounded, read-only snapshot for all explicitly selected source
+ * inboxes and the owner's eligible goal notices. Never include administration
+ * or account security events; no partial result on an inaccessible source. */
+export function readNotificationOverviewUnderLease(
+  canonical: string,
+  actor: unknown,
+  raw: unknown,
+  auth: unknown,
+): OverviewResult {
+  if (
+    !validActor(actor) ||
+    (!validAuthorization(auth) && !isReadAuthorization(auth)) ||
+    !exact(raw, ["sources", "days"]) ||
+    !noticeScope(raw.sources, auth) ||
+    raw.sources === null ||
+    raw.sources.length > 16 ||
+    (raw.days !== 1 && raw.days !== 7 && raw.days !== 30 && raw.days !== 365)
+  )
+    return invalid;
+  const { sources, days } = raw;
+  return (
+    scheduleRead(canonical, (db): OverviewResult => {
+      const authorize = (source: string) => {
+        const current = currentGoalSource(db, actor, source);
+        if (!current) return false;
+        if (isReadAuthorization(auth))
+          return auth.authorizeRead(actor, source, current.revision) === true;
+        return (
+          "sessionDigest" in auth &&
+          validSession(db, actor, auth.sessionDigest, Date.now())
+        );
       };
+      if (!sources.every(authorize)) return denied;
+      const observedAtMs = Date.now();
+      const inboxes = [];
+      for (const source of sources) {
+        const inbox = readSourceNotifications(
+          db,
+          actor,
+          {
+            source,
+            days,
+            page: 1,
+            unreadOnly: false,
+          },
+          observedAtMs,
+        );
+        if (!inbox) return denied;
+        inboxes.push(inbox);
+      }
+      const goals = readGoalNotices(
+        db,
+        actor,
+        1,
+        sources,
+        false,
+        auth,
+        observedAtMs,
+      );
+      if (goals.state !== "notices")
+        return goals.state === "not-visible" ? denied : unavailable;
+      if (!sources.every(authorize)) return denied;
+      return { state: "overview", observedAtMs, inboxes, goals };
     }) ?? unavailable
   );
 }

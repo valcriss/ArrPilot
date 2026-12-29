@@ -1,7 +1,7 @@
 /** Real loopback TLS, verified SQLite and the local HTTP entry point. */
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { readWebSessionDigest } from "@arrpilot/security";
 import { createServer } from "node:http";
@@ -688,6 +688,114 @@ test("local Web activation and current grant bind real TLS reads and separate MC
     arguments: noticeQuery,
   });
   assert.equal(recipientInbox.structuredContent.total, 0);
+  const overviewQuery = { sources: [radarrId, sonarrId], days: 7 };
+  const sourceNoticeIds = [randomUUID(), randomUUID()];
+  f.withDb((db) => {
+    const seed = db.prepare(
+      "INSERT INTO arr_notification_events VALUES(?,?,?,?,?,?,?,?,?,?)",
+    );
+    for (const [index, source] of overviewQuery.sources.entries()) {
+      const binding = db
+        .prepare(
+          "SELECT activation_id FROM arr_instance_connections WHERE instance_id=?",
+        )
+        .get(source);
+      db.prepare(
+        "INSERT OR REPLACE INTO arr_notification_preferences VALUES(?,?,'health','individual')",
+      ).run(f.adminId, source);
+      seed.run(
+        sourceNoticeIds[index],
+        "notification-overview-fixture-" + index,
+        source,
+        binding.activation_id,
+        "health",
+        "native-health-warning",
+        "opened",
+        "warning",
+        Date.now() - 50 - index,
+        null,
+      );
+    }
+  });
+  const overviewReads = totalReads();
+  const webOverview = await run({
+    action: "notification-overview",
+    query: overviewQuery,
+  });
+  assert.equal(
+    webOverview.state,
+    "notification-overview",
+    JSON.stringify(webOverview),
+  );
+  assert.deepEqual(
+    webOverview.result.sources.map((s) => s.source),
+    overviewQuery.sources,
+  );
+  assert.equal(webOverview.result.goals.unread, 1);
+  assert.equal(webOverview.result.goals.retentionDays, 366);
+  for (const id of sourceNoticeIds)
+    assert.ok(
+      webOverview.result.items.some(
+        (i) =>
+          i.kind === "source" && i.event.id === id && i.event.readAtMs === null,
+      ),
+    );
+  assert.ok(
+    webOverview.result.items.some(
+      (i) =>
+        i.kind === "goal" &&
+        i.notice.id === inbox.structuredContent.notices[0].id,
+    ),
+  );
+  const mcpOverview = await ownerSdk.callTool({
+    name: "get_notification_overview",
+    arguments: overviewQuery,
+  });
+  assert.equal(
+    mcpOverview.structuredContent.state,
+    "overview",
+    JSON.stringify(mcpOverview),
+  );
+  assert.deepEqual(
+    mcpOverview.structuredContent.items,
+    webOverview.result.items,
+  );
+  assert.equal(
+    (
+      await recipientSdk.callTool({
+        name: "get_notification_overview",
+        arguments: overviewQuery,
+      })
+    ).isError,
+    true,
+  );
+  assert.deepEqual(
+    await secondRun({ action: "notification-overview", query: overviewQuery }),
+    { state: "denied" },
+  );
+  const recipientOverview = await recipientSdk.callTool({
+    name: "get_notification_overview",
+    arguments: { sources: [radarrId], days: 7 },
+  });
+  assert.equal(recipientOverview.structuredContent.goals.total, 0);
+  assert.equal(
+    await run({
+      action: "notification-mark",
+      draftId: radarrId,
+      eventId: sourceNoticeIds[0],
+    }).then((r) => r.state),
+    "notification-saved",
+  );
+  const reread = await ownerSdk.callTool({
+    name: "get_notification_overview",
+    arguments: overviewQuery,
+  });
+  assert.ok(
+    reread.structuredContent.items.find(
+      (i) => i.kind === "source" && i.event.id === sourceNoticeIds[0],
+    ).event.readAtMs,
+  );
+  assert.equal(totalReads(), overviewReads);
   const marked = await run({
     action: "quality-goal-mark-notice",
     query: { id: inbox.structuredContent.notices[0].id, sources: null },

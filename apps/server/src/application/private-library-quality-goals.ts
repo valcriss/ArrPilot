@@ -41,6 +41,7 @@ type Store = Pick<
   | "readLibraryQualityGoalSchedule"
   | "setLibraryQualityGoalNoticePreference"
   | "readLibraryQualityGoalNoticePreference"
+  | "readNotificationOverview"
   | "listLibraryQualityGoalNotices"
   | "markLibraryQualityGoalNotice"
 >;

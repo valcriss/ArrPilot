@@ -208,3 +208,12 @@ export type LibraryQualityGoalNoticeResult =
       notices: LibraryQualityGoalNotice[];
     }
   | { state: "marked"; id: string; readAtMs: number };
+
+export type NotificationOverviewReadResult =
+  | Failed
+  | {
+      state: "overview";
+      observedAtMs: number;
+      inboxes: import("./local-notification-types.js").NotificationInbox[];
+      goals: Extract<LibraryQualityGoalNoticeResult, { state: "notices" }>;
+    };

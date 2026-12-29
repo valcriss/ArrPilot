@@ -329,6 +329,19 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => ({ state: "unavailable" })),
+      readNotificationOverview: (actor, input, authorization) =>
+        scope
+          .run(async () => {
+            const { readNotificationOverviewUnderLease } =
+              await import("./library-quality-goals.js");
+            return readNotificationOverviewUnderLease(
+              lease.database,
+              actor,
+              input,
+              authorization,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
       listLibraryQualityGoalNotices: (actor, input, authorization) =>
         scope
           .run(async () => {

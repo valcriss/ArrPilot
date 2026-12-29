@@ -1,4 +1,8 @@
 import {
+  createPrivateNotificationOverview,
+  notificationOverviewInput,
+} from "./private-notification-overview.js";
+import {
   qualityGoalGroupReference,
   qualityGoalGroupSources,
 } from "./private-quality-goal-group.js";
@@ -493,7 +497,8 @@ export function createLocalMcpLibraryQualityGoals(
   approvals: ReturnType<typeof createLocalMcpPrivateConsent>,
 ) {
   const authorize = withPrivateGroupConsent(oauth),
-    goals = createPrivateLibraryQualityGoals(options);
+    goals = createPrivateLibraryQualityGoals(options),
+    overview = createPrivateNotificationOverview(options.store);
   function readGuard(auth: AuthInfo, sources: string[], signal: AbortSignal) {
     const guards = new Map(
       sources.map((source) => [
@@ -523,6 +528,17 @@ export function createLocalMcpLibraryQualityGoals(
       : null;
   }
   return {
+    notificationOverview(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = notificationOverviewInput.safeParse(input);
+      if (!q.success || !auth.scopes.includes("preferences:read"))
+        return Promise.resolve(null);
+      const guard = readGuard(auth, q.data.sources, signal);
+      return guard
+        ? authorize(auth, q.data.sources, signal, (actor, p) =>
+            overview(actor, q.data, p, guard),
+          )
+        : Promise.resolve(null);
+    },
     previewGroup(auth: AuthInfo, input: unknown, signal: AbortSignal) {
       const q = qualityGoalGroupReference.safeParse(input);
       if (!q.success) return Promise.resolve(null);

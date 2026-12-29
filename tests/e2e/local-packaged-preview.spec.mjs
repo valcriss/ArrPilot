@@ -11718,3 +11718,236 @@ for (const mode of ["radarr", "sonarr", "mixed"]) {
     },
   );
 }
+
+test("notification centre combines explicit sources and private goals, marks exact events and clears withdrawn access", async ({
+  page,
+}) => {
+  const child = spawn(
+    process.execPath,
+    ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next();
+    expect(ready.done).toBe(false);
+    const demo = JSON.parse(ready.value);
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const radarr = "arr-00000000-0000-0000-0000-000000000022",
+      sonarr = "arr-00000000-0000-0000-0000-000000000033";
+    const sourceNotice = "22222222-2222-4222-8222-222222222222",
+      goalNotice = "33333333-3333-4333-8333-333333333333",
+      goalId = "44444444-4444-4444-8444-444444444444";
+    const calls = [];
+    let sourceRead = false,
+      goalRead = false,
+      deny = false;
+    const now = Date.now();
+    await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+      const response = await route.fetch();
+      return route.fulfill({
+        response,
+        json: {
+          ...(await response.json()),
+          activeConnectionsAvailable: true,
+          items: [],
+        },
+      });
+    });
+    await page.route(
+      "**/api/v1/local/active-arr-connections",
+      async (route) => {
+        const q = route.request().postDataJSON();
+        if (q.action === "list")
+          return route.fulfill({
+            json: {
+              state: "listed",
+              items: [
+                {
+                  id: radarr,
+                  kind: "radarr",
+                  name: "Film fixture",
+                  version: "7.0.3.10918",
+                  state: "active-read-only",
+                },
+                {
+                  id: sonarr,
+                  kind: "sonarr",
+                  name: "Series fixture",
+                  version: "4.0.20.3014",
+                  state: "active-read-only",
+                },
+              ],
+            },
+          });
+        if (q.action === "notification-overview") {
+          calls.push(q);
+          if (deny) return route.fulfill({ json: { state: "denied" } });
+          const hasFilm = q.query.sources.includes(radarr),
+            hasSeries = q.query.sources.includes(sonarr),
+            items = [];
+          if (hasFilm)
+            items.push({
+              kind: "source",
+              event: {
+                id: sourceNotice,
+                source: radarr,
+                category: "health",
+                code: "native-health-warning",
+                transition: "opened",
+                severity: "warning",
+                observedAtMs: now - 10,
+                candidateVersion: null,
+                readAtMs: sourceRead ? now : null,
+              },
+            });
+          if (hasFilm && hasSeries)
+            items.push({
+              kind: "goal",
+              notice: {
+                id: goalNotice,
+                goalId,
+                definitionVersion: 1,
+                code: "goal-met",
+                observedAtMs: now - 20,
+                readAtMs: goalRead ? now : null,
+              },
+            });
+          return route.fulfill({
+            json: {
+              state: "notification-overview",
+              result: {
+                state: "overview",
+                observedAtMs: now,
+                sourceDays: q.query.days,
+                sources: q.query.sources.map((source) => ({
+                  source,
+                  observedAtMs: now,
+                  unread: source === radarr && !sourceRead ? 1 : 0,
+                  more: false,
+                })),
+                goals: {
+                  retentionDays: 366,
+                  total: hasFilm && hasSeries ? 1 : 0,
+                  unread: hasFilm && hasSeries && !goalRead ? 1 : 0,
+                },
+                items,
+                truncated: false,
+              },
+            },
+          });
+        }
+        if (q.action === "notification-mark") {
+          calls.push(q);
+          sourceRead = true;
+          return route.fulfill({ json: { state: "notification-saved" } });
+        }
+        if (q.action === "quality-goal-mark-notice") {
+          calls.push(q);
+          goalRead = true;
+          return route.fulfill({
+            json: {
+              state: "quality-goal",
+              result: { state: "marked", id: goalNotice, readAtMs: now },
+            },
+          });
+        }
+        return route.fulfill({ json: { state: "denied" } });
+      },
+    );
+    await page.getByRole("link", { name: "Configurer une instance" }).click();
+    const panel = page.getByRole("region", {
+      name: "Centre de notifications",
+      exact: true,
+    });
+    await expect(panel).toBeVisible();
+    const read = panel.getByRole("button", {
+      name: "Lire le centre de notifications",
+    });
+    await expect(read).toBeDisabled();
+    await panel.getByLabel("Film fixture · radarr").check();
+    await panel.getByLabel("Series fixture · sonarr").check();
+    await panel.getByLabel("Période des sources :").selectOption("7");
+    await read.click();
+    await expect(
+      panel.getByText("Film fixture · 1 non lue(s) · 7 jour(s) glissant(s)", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      panel.getByText(
+        "Objectifs personnels · 1 non lue(s) sur 1 · rétention 366 jours",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    const rows = panel.getByRole("list", { name: "Notifications récentes" });
+    await expect(rows.getByRole("listitem")).toHaveCount(2);
+    await rows
+      .getByRole("listitem")
+      .filter({ hasText: "Avertissement natif" })
+      .getByRole("button", { name: "Marquer lu" })
+      .click();
+    await expect(
+      panel.getByText("Film fixture · 0 non lue(s) · 7 jour(s) glissant(s)", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await rows
+      .getByRole("listitem")
+      .filter({ hasText: "Objectif atteint selon Arr" })
+      .getByRole("button", { name: "Marquer lu" })
+      .click();
+    await expect(
+      panel.getByText(
+        "Objectifs personnels · 0 non lue(s) sur 1 · rétention 366 jours",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    expect(
+      calls.filter(
+        (q) =>
+          q.action === "notification-mark" ||
+          q.action === "quality-goal-mark-notice",
+      ),
+    ).toEqual([
+      { action: "notification-mark", draftId: radarr, eventId: sourceNotice },
+      {
+        action: "quality-goal-mark-notice",
+        query: { sources: [radarr, sonarr], id: goalNotice },
+      },
+    ]);
+    await panel.getByLabel("Series fixture · sonarr").uncheck();
+    await expect(rows.getByRole("listitem")).toHaveCount(0);
+    deny = true;
+    await read.click();
+    await expect(
+      panel.getByText("Notifications indisponibles ou autorisation retirée.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(rows.getByRole("listitem")).toHaveCount(0);
+    expect(calls.at(-1)).toEqual({
+      action: "notification-overview",
+      query: { sources: [radarr], days: 7 },
+    });
+    expect(
+      await page.evaluate(
+        () =>
+          globalThis.document.documentElement.scrollWidth <=
+          globalThis.innerWidth,
+      ),
+    ).toBe(true);
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});

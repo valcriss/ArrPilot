@@ -1637,6 +1637,26 @@ administrateur MFA globale peut lire les événements système via
 identifiant de compte ni événement d'une source non autorisée n'est
 diffusé.
 
+Dans **Centre de notifications**, sélectionnez explicitement 1 à 16 sources
+actives et une période glissante de 1, 7, 30 ou 365 jours. La lecture prend
+un instantané SQLite unique des notifications internes visibles par source
+et des avis de vos propres objectifs dont toutes les sources sont incluses
+et encore autorisées. Les compteurs non lus par source respectent la
+période choisie ; les avis d’objectif ont leur propre rétention de 366 jours
+et leurs compteurs distincts. La liste chronologique est limitée aux 20
+événements les plus récents, avec indication de troncature ; les détails
+et pages plus anciennes restent dans les vues par source et des objectifs.
+Une source inaccessible refuse l’ensemble de la lecture plutôt que de
+faire passer un résultat partiel pour une liste vide. Le marquage d’un avis
+utilise exclusivement l’action existante de sa catégorie. Aucun événement
+système ou de sécurité, aucune livraison externe ni mutation Arr.
+
+Le même aperçu est disponible via `get_notification_overview` (scopes
+`library:read` et `preferences:read` ; consentement actuel pour chaque source),
+avec `{sources:[...], days:7}`, et retourne des compteurs distincts ainsi que
+les éléments discriminés `source` et `goal`. Cet outil est en lecture seule.
+Les autres vues et leurs propres mécanismes de marquage restent disponibles.
+
 ### Première alerte du centre sécurité
 
 Le garde des tentatives de connexion signale uniquement le franchissement

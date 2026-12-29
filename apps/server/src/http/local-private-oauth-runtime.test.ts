@@ -320,6 +320,19 @@ test("real local OIDC authorizes separate preference consent and never widens th
     actionability: "not-established" as const,
   };
   const libraryQualityGoals = {
+    notificationOverview: vi.fn(async () => {
+      const now = Date.now();
+      return {
+        state: "overview" as const,
+        observedAtMs: now,
+        sourceDays: 7 as const,
+        sources: [{ source, observedAtMs: now, unread: 0, more: false }],
+        goals: { retentionDays: 366 as const, total: 0, unread: 0 },
+        items: [],
+        truncated: false,
+      };
+    }),
+
     previewGroup: vi.fn(async () => ({
       state: "observed" as const,
       reference: { kind: "radarr-instance" as const, source },
@@ -915,6 +928,21 @@ test("real local OIDC authorizes separate preference consent and never widens th
     expect(await call(extended)).not.toContain("evaluate_quality_goal");
     expect(await call(writer)).toContain("create_quality_goal");
     const goalQuery = { goalId: qualityGoalId, sources: [source] };
+    expect(await call(basic)).not.toContain("get_notification_overview");
+    expect(await call(extended)).toContain("get_notification_overview");
+    expect(
+      await call(extended, "tools/call", {
+        name: "get_notification_overview",
+        arguments: { sources: [source], days: 7 },
+      }),
+    ).toContain('"retentionDays":366');
+    expect(libraryQualityGoals.notificationOverview).toHaveBeenCalledOnce();
+    expect(
+      await call(extended, "tools/call", {
+        name: "get_notification_overview",
+        arguments: { sources: [source], days: 30 },
+      }),
+    ).not.toContain('"retentionDays":366');
     expect(await call(basic)).not.toContain("get_quality_goal_notifications");
     expect(await call(extended)).toContain("get_quality_goal_notifications");
     expect(await call(extended)).not.toContain(
