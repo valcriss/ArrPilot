@@ -95,6 +95,66 @@ approbation distincte. Ne pas désactiver TLS. Ce lot ne prétend pas avoir
 validé l'installation sur un serveur utilisateur, le login distant ou
 les sources personnelles.
 
+### Web privé à port fixe (profil candidat manuel)
+
+Après bootstrap et TOTP, sur un **hôte Linux de recette**, l'overlay
+`private-web-service.compose.yaml` fournit un parcours Web privé sans
+terminal interactif, sur une adresse **127.0.0.1 uniquement**. Arrêter
+d'abord le service ordinaire qui détient le verrou de la même base.
+Le profil utilise le digest runtime candidat déjà chargé, le même
+volume et le fichier de clé privée en lecture seule. Fixer un port libre
+non privilégié dans `ARRPILOT_PRIVATE_WEB_PORT` et le chemin absolu de la
+clé dans `ARRPILOT_PRIVATE_WEB_KEY_FILE`. Vérifier que le port est libre
+et qu’aucun proxy ou routage existant ne le cible. Ni la valeur de clé ni une URL de
+source ne doivent être ajoutées à l'environnement. Les journaux du
+conteneur sont désactivés ; le healthcheck indique la vie du serveur,
+pas la réussite d'une connexion authentifiée ou d'une lecture Arr.
+Le vérificateur de recette exige deux rendus JSON issus des mêmes fichiers
+Compose : le modèle résolu et le modèle non interpolé, non normalisé et
+sans résolution des chemins. Compose v2 peut omettre le booléen
+`create_host_path: false` dans le modèle résolu, tandis que Compose v5
+peut omettre `true`. Seul le rendu brut doit donc prouver explicitement
+`false` pour chaque fichier privé. Un rendu brut absent ou ambigu est
+refusé.
+
+Depuis la copie de cette recette, avec le profil explicitement accepté :
+
+```sh
+docker compose -p arrpilot-recette --env-file .env -f compose.yaml stop server
+docker compose -p arrpilot-recette --env-file .env -f compose.yaml \
+  -f private-web-service.compose.yaml --profile private-web-service config
+docker compose -p arrpilot-recette --env-file .env -f compose.yaml \
+  -f private-web-service.compose.yaml --profile private-web-service up -d private-web-service
+```
+
+Ouvrir `http://127.0.0.1:<port choisi>` sur l'hôte de recette ; depuis
+un autre poste, seul un tunnel SSH local séparément autorisé convient.
+Le mode **setup** ne lit pas d'instance Arr et conserve le parcours
+de configuration locale. Pour les sources **fictives** déjà préparées,
+autorisées et épinglées, un opérateur peut arrêter ce service puis relancer
+le même profil avec `-f private-web-active.compose.yaml` et
+`ARRPILOT_PRIVATE_WEB_APPROVAL_FILE` pointant sur le fichier privé
+d'approbation exact, monté en lecture seule. Le mode **active** réutilise
+les mêmes contrôles de droits et de TLS ; aucune activation de source ou
+autorisation n'est inventée. Les planificateurs, observateurs périodiques,
+notifications externes et essai OAuth MCP ne sont pas activés par ce
+service. Le choix de la cible et la confirmation explicite restent
+obligatoires pour les écritures sur les fixtures.
+
+Le service est manuel, sans redémarrage automatique ni ports publiés.
+Il utilise le réseau hôte Linux pour l'écoute loopback, pas un proxy
+public. Ne pas intégrer cet overlay à la recette Infra par défaut sans
+accord distinct, ne pas l'utiliser comme Compose de production et ne pas
+le pointer sur des sources personnelles. La CI native AMD64/ARM64 et la
+vérification après pull anonyme du candidat incluent un essai du service
+sur un volume jetable, avec clé synthétique, écoute loopback exacte,
+refus de l'en-tête Host forgé et des accès non authentifiés, arrêt et
+libération du volume. Cet essai ne tourne que sur les runners Linux
+GitHub hébergés, pas sur un hôte utilisateur. Pour arrêter, utiliser
+`stop private-web-service` avec les mêmes fichiers/projet ; ne jamais
+supprimer le volume existant. Ce lot ne valide ni Docker Desktop, ni
+l'exposition HTTPS, ni les vrais clients Claude/ChatGPT.
+
 ## EN
 
 Manually dispatch **Publish isolated candidate** on protected main with
@@ -126,3 +186,41 @@ stop the ordinary server, follow the linked terminal/TOTP guide and keep
 the installation key in a private read-only file. The private Web UI
 remains on host loopback; a remote browser needs an explicit SSH tunnel,
 not a public proxy. Never attach personal Arr sources without approval.
+
+### Fixed-port private Web service (manual candidate profile)
+
+After terminal bootstrap and TOTP, the optional Linux-only
+`private-web-service.compose.yaml` overlay runs the candidate Web
+service without an interactive terminal on **127.0.0.1 only**. Stop the
+ordinary server first; the existing installation volume, verified runtime
+digest and private read-only key file are shared. Set a free non-privileged
+`ARRPILOT_PRIVATE_WEB_PORT` and absolute
+`ARRPILOT_PRIVATE_WEB_KEY_FILE`. Verify that the port is free and no
+existing reverse proxy routes to it. Never pass key contents. With the
+explicitly approved manual profile, render the Compose and start only
+`private-web-service` (see the commands above). Container logs are disabled
+and the healthcheck is process liveness, not successful login or Arr IO.
+The candidate verifier requires the resolved JSON and a second rendering
+from the same Compose files without interpolation, normalization or path
+resolution. Compose v2 may omit `create_host_path: false` in the resolved
+JSON, while Compose v5 may omit `true`. The raw rendering must explicitly
+prove `false` for each private file; a missing or ambiguous raw proof is
+refused.
+
+Setup mode does not contact Arr sources. For explicitly approved pinned
+synthetic sources, stop it and add the `private-web-active.compose.yaml`
+override with an absolute private `ARRPILOT_PRIVATE_WEB_APPROVAL_FILE`.
+Existing permission and TLS admission still apply. No scheduler, periodic
+collector, external notification or OAuth trial is enabled; explicit
+selection and confirmation still apply to fixture writes. The profile uses
+Linux host networking with a fixed loopback listener, no published ports,
+no automatic restart and no production ingress. A separate workstation
+requires a separately authorized local SSH tunnel. Do not include this
+overlay in the default Infra deployment or use personal sources. Native
+AMD64/ARM64 CI and the anonymous candidate pull verification include a
+real service smoke on a disposable volume, with a synthetic key, the
+exact loopback listener, rejection of a forged Host and unauthenticated
+access, shutdown and volume release. It runs only on GitHub-hosted Linux
+runners, not on user hosts. This does not qualify production Compose, Docker Desktop, public HTTPS or
+real Claude/ChatGPT connections. Stop the service without removing the
+installation volume.

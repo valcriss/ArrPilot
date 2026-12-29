@@ -77,7 +77,9 @@ jobs:
           python3 -m unittest discover -s tests/docker -p 'test_private_*.py'
           python3 -m unittest discover -s tests/docker -p 'test_runtime_resource_snapshot.py'
       - name: Render and review a fictional production Compose candidate offline
-        run: bash tests/docker/production-compose-review-smoke.sh
+        run: |
+          bash tests/docker/production-compose-review-smoke.sh
+          bash tests/docker/private-web-service-compose-smoke.sh
       - name: Verify the manual candidate publication contracts
         run: |
           python3 -m unittest discover -s tests/docker -p 'test_candidate_*.py'

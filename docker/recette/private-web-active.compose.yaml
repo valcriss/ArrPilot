@@ -1,0 +1,14 @@
+# Optional override, only after an operator approves synthetic fixture sources.
+# Keep the same loopback listener and existing active-source admission.
+services:
+  private-web-service:
+    environment:
+      ARRPILOT_PRIVATE_SERVICE_MODE: active
+      ARRPILOT_PRIVATE_ARR_APPROVAL_FILE: /run/arrpilot/approval.json
+    volumes:
+      - type: bind
+        source: "${ARRPILOT_PRIVATE_WEB_APPROVAL_FILE:?Set the absolute private source approval file}"
+        target: /run/arrpilot/approval.json
+        read_only: true
+        bind:
+          create_host_path: false

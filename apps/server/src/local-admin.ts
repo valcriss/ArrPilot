@@ -16,7 +16,8 @@ const terminalOperation =
 const interactiveOperation =
   terminalOperation ||
   (args.length === 1 &&
-    (args[0] === "bootstrap-serve" ||
+    (args[0] === "private-service-serve" ||
+      args[0] === "bootstrap-serve" ||
       args[0] === "totp-serve" ||
       args[0] === "preview-serve" ||
       args[0] === "source-setup-serve" ||

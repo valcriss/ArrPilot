@@ -1,4 +1,7 @@
 import { createHash } from "node:crypto";
+import { createServer } from "node:net";
+import { get as httpGet } from "node:http";
+import { once } from "node:events";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -169,6 +172,132 @@ test("accepts only sessions issued by its own authenticated preview and releases
   expect(service.release).toHaveBeenCalledOnce();
   expect(service.retention).toHaveBeenCalledOnce();
   expect(io.stderr).not.toHaveBeenCalled();
+});
+
+test("fixed service loopback port keeps login and health admission and shuts down without losing the lease", async () => {
+  const reserve = createServer();
+  const reserved = once(reserve, "listening");
+  reserve.listen(0, "127.0.0.1");
+  await reserved;
+  const address = reserve.address();
+  if (!address || typeof address === "string")
+    throw new Error("Missing fixture address");
+  const port = address.port;
+  const closed = once(reserve, "close");
+  reserve.close();
+  await closed;
+
+  const control = new AbortController();
+  const io = capture();
+  const task = runLocalPreviewServe(
+    "/tmp/fixture.db",
+    {},
+    io,
+    control.signal,
+    "source-setup",
+    undefined,
+    undefined,
+    port,
+  );
+  try {
+    const origin = await Promise.race([
+      io.started,
+      task.then(() => {
+        throw new Error("Expected fixed fixture listener");
+      }),
+    ]);
+    expect(origin).toBe(`http://127.0.0.1:${port}`);
+    const health = await fetch(origin + "/health/live");
+    expect(health.status).toBe(200);
+    expect(await health.json()).toEqual({ status: "ok" });
+    const forged = await new Promise<number | undefined>((resolve, reject) => {
+      const request = httpGet(
+        origin + "/health/live",
+        {
+          headers: { Host: "private-fixture.invalid" },
+        },
+        (response) => {
+          response.resume();
+          resolve(response.statusCode);
+        },
+      );
+      request.once("error", reject);
+      request.setTimeout(4000, () =>
+        request.destroy(new Error("Fixture timeout")),
+      );
+    });
+    expect(forged).toBe(403);
+    const login = await fetch(origin + "/", { redirect: "manual" });
+    expect(login.status).toBe(303);
+    await login.body?.cancel();
+    const unauthenticated = await fetch(
+      origin + "/api/v1/demo/instance-drafts",
+    );
+    expect(unauthenticated.status).toBe(401);
+    await unauthenticated.body?.cancel();
+    expect(service.resolve).not.toHaveBeenCalled();
+  } finally {
+    control.abort();
+    expect(await task).toBe(0);
+  }
+  expect(service.release).toHaveBeenCalledOnce();
+  expect(service.close).toHaveBeenCalledOnce();
+  await expect(fetch(`http://127.0.0.1:${port}/health/live`)).rejects.toThrow();
+});
+
+test("occupied or invalid fixed Web service ports fail closed without taking over another listener", async () => {
+  const existing = createServer();
+  const started = once(existing, "listening");
+  existing.listen(0, "127.0.0.1");
+  await started;
+  const address = existing.address();
+  if (!address || typeof address === "string")
+    throw new Error("Missing fixture address");
+  try {
+    const io = capture();
+    expect(
+      await runLocalPreviewServe(
+        "/tmp/fixture.db",
+        {},
+        io,
+        undefined,
+        "source-setup",
+        undefined,
+        undefined,
+        address.port,
+      ),
+    ).toBe(1);
+    expect(existing.listening).toBe(true);
+    expect(io.stdout).not.toHaveBeenCalled();
+    expect(service.release).toHaveBeenCalledOnce();
+    expect(service.close).toHaveBeenCalledOnce();
+    service.acquire.mockClear();
+    for (const [mode, port] of [
+      ["preview", address.port],
+      ["source-setup", 0],
+      ["source-setup", 1023],
+      ["source-setup", 65536],
+    ] as const) {
+      expect(
+        await runLocalPreviewServe(
+          "/tmp/fixture.db",
+          {},
+          io,
+          undefined,
+          mode,
+          undefined,
+          undefined,
+          port,
+        ),
+      ).toBe(2);
+    }
+    expect(service.acquire).not.toHaveBeenCalled();
+    expect(io.stderr.mock.calls.flat().join(" ")).not.toContain("EADDRINUSE");
+  } finally {
+    const closed = once(existing, "close");
+    existing.close();
+    await closed;
+  }
 });
 
 test("does not start for a missing asset, busy installation or abandoned trigger", async () => {
