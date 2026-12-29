@@ -74,6 +74,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readMixedCatalogue?: NonNullable<Endpoint["readMixedCatalogue"]>;
   readWorkCatalogue?: NonNullable<Endpoint["readWorkCatalogue"]>;
   readSonarrCalendar?: NonNullable<Endpoint["readSonarrCalendar"]>;
+  readSeasonCalendar?: NonNullable<Endpoint["readSeasonCalendar"]>;
   readDestination?: NonNullable<Endpoint["readDestination"]>;
   readQueue?: NonNullable<Endpoint["readQueue"]>;
   readHistory?: NonNullable<Endpoint["readHistory"]>;
@@ -684,6 +685,9 @@ export async function startLocalPrivateOAuthRuntime(
         ? { readMonitoringSummary: options.readMonitoringSummary }
         : {}),
       ...(options.readEpisodes ? { readEpisodes: options.readEpisodes } : {}),
+      ...(options.readSeasonCalendar
+        ? { readSeasonCalendar: options.readSeasonCalendar }
+        : {}),
       ...(options.readMixedCatalogue
         ? { readMixedCatalogue: options.readMixedCatalogue }
         : {}),

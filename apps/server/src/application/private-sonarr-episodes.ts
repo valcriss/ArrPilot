@@ -58,7 +58,13 @@ const episode = z.object({
   episodeFile: fileMetadata,
   airDateUtc: z.iso.datetime({ offset: true }).nullable().catch(null),
   airDate: z.iso.date().nullable().catch(null),
+  finaleType: z.enum(["season", "series", "midseason"]).nullable().catch(null),
 });
+const episodeFinales = new WeakMap<object, "season" | "series" | "midseason">();
+/** Source-declared metadata only; never infer a finale from row position. */
+export function privateSonarrDeclaredFinale(row: object) {
+  return episodeFinales.get(row) ?? null;
+}
 
 export function isPrivateSonarrSeriesId(value: unknown): value is number {
   return id.safeParse(value).success;
@@ -144,17 +150,21 @@ export function projectPrivateSonarrEpisodes(
       (a, b) =>
         a.seasonNumber - b.seasonNumber || a.episodeNumber - b.episodeNumber,
     )
-    .map((row) => ({
-      seasonNumber: row.seasonNumber,
-      episodeNumber: row.episodeNumber,
-      title: row.title,
-      monitored: row.monitored,
-      hasFile: row.hasFile,
-      airDateUtc: row.airDateUtc,
-      airDate: row.airDate,
-      ...(includeNativeIdentity ? { episodeId: row.id } : {}),
-      ...exactEpisodeFileDetails(seriesId, row, includeFileDetails),
-    }));
+    .map((row) => {
+      const result = {
+        seasonNumber: row.seasonNumber,
+        episodeNumber: row.episodeNumber,
+        title: row.title,
+        monitored: row.monitored,
+        hasFile: row.hasFile,
+        airDateUtc: row.airDateUtc,
+        airDate: row.airDate,
+        ...(includeNativeIdentity ? { episodeId: row.id } : {}),
+        ...exactEpisodeFileDetails(seriesId, row, includeFileDetails),
+      };
+      if (row.finaleType !== null) episodeFinales.set(result, row.finaleType);
+      return result;
+    });
   // Normalized unknown track fields can expand compact native objects. Refuse
   // the whole observation rather than silently truncating a season or page.
   return Buffer.byteLength(JSON.stringify(projected)) <=

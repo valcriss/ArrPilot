@@ -58,6 +58,7 @@ test("local Web activation and current grant bind real TLS reads and separate MC
       calendarFixture: kind === "sonarr",
       datedMovies: kind === "radarr",
       futureCalendarFixture: true,
+      seasonCalendarFixture: kind === "sonarr",
     });
     cleanup.push(fixture.close);
     const draft = await lease.createArrDraft(
@@ -355,6 +356,7 @@ test("local Web activation and current grant bind real TLS reads and separate MC
         readPage: catalogue.readPage,
         readMixedAgenda: catalogue.readPage.readMixedAgenda,
         readSonarrCalendar: catalogue.readPage.readSonarrCalendar,
+        readSeasonCalendar: catalogue.readPage.readSeasonCalendar,
         libraryOverview: createLocalMcpLibraryOverview(mcpOptions, oauth),
         libraryLists: createLocalMcpLibraryLists(
           mcpOptions,
@@ -526,6 +528,78 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   );
   assert.equal(recent.structuredContent.statistics.kinds.episode, 1);
   assert.equal(recent.structuredContent.statistics.kinds.physicalOn, 1);
+
+  const seasonCatalogue = await ownerSdk.callTool({
+    name: "read_local_arr_catalogue_page",
+    arguments: { source: sonarrId, includeEpisodeRefs: true },
+  });
+  const seasonRef = seasonCatalogue.structuredContent.rows[0].episodeRef;
+  assert.match(seasonRef, /^eps_[A-Za-z0-9_-]{43}$/);
+  const scopeSeason = { source: sonarrId, episodeRef: seasonRef };
+  const seasonSchedule = await ownerSdk.callTool({
+    name: "get_season_schedule",
+    arguments: { ...scopeSeason, season: 3 },
+  });
+  assert.equal(
+    seasonSchedule.structuredContent.totalMatches,
+    2,
+    JSON.stringify(seasonSchedule),
+  );
+  assert.deepEqual(
+    seasonSchedule.structuredContent.rows.map((row) => row.declaredFinale),
+    ["midseason", "season"],
+  );
+  assert.equal(seasonSchedule.structuredContent.rows[0].airDateUtc, null);
+  const premiere = await ownerSdk.callTool({
+    name: "get_upcoming_seasons",
+    arguments: {
+      ...scopeSeason,
+      window: { from: today, to: today, includeUnmonitored: true },
+    },
+  });
+  assert.equal(
+    premiere.structuredContent.totalMatches,
+    1,
+    JSON.stringify(premiere),
+  );
+  assert.equal(premiere.structuredContent.rows[0].seasonNumber, 2);
+  assert.equal(premiere.structuredContent.rows[0].episodeMonitored, false);
+  assert.equal(premiere.structuredContent.rows[0].timing, "today-declared-day");
+  const finales = await ownerSdk.callTool({
+    name: "get_season_finales",
+    arguments: scopeSeason,
+  });
+  assert.equal(finales.structuredContent.totalMatches, 2);
+  assert.ok(finales.structuredContent.counts.unknown > 0);
+  const complete = await ownerSdk.callTool({
+    name: "get_completed_seasons",
+    arguments: scopeSeason,
+  });
+  assert.equal(
+    complete.structuredContent.totalMatches,
+    1,
+    JSON.stringify(complete),
+  );
+  assert.equal(complete.structuredContent.rows[0].seasonNumber, 3);
+  assert.equal(complete.structuredContent.rows[0].declaredEpisodes, 2);
+  assert.equal(complete.structuredContent.counts.unknown, 1);
+  const beforeDeniedSeason = fixtures
+    .get(sonarrId)
+    .fixture.countReads().received;
+  for (const [client, args] of [
+    [recipientSdk, scopeSeason],
+    [ownerSdk, { ...scopeSeason, episodeRef: "eps_" + "x".repeat(43) }],
+  ]) {
+    const denied = await client.callTool({
+      name: "get_season_finales",
+      arguments: args,
+    });
+    assert.equal(denied.isError, true);
+  }
+  assert.equal(
+    fixtures.get(sonarrId).fixture.countReads().received,
+    beforeDeniedSeason,
+  );
 
   const sdkReadList = (client, source, listId) =>
     client.callTool({
