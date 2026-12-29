@@ -1,3 +1,4 @@
+import type { createDurableOAuthFixtureMaterial } from "../infrastructure/durable-oauth-fixture-material.js";
 import type { FastifyInstance } from "fastify";
 import { Provider, errors } from "oidc-provider";
 import {
@@ -16,8 +17,9 @@ type SyntheticConsent = Pick<
 >;
 
 /** Production-shaped issuer rehearsal, not production authentication. Keys and
- * provider state remain ephemeral. Without an explicit synthetic consent
- * capability no interaction can finish. Never expose this on a live endpoint. */
+ * provider state are ephemeral unless the caller supplies the bounded
+ * durable fixture capability. Without explicit synthetic consent no
+ * interaction can finish. Never expose this on a live endpoint. */
 export function registerTrustedProxyOAuthFixtureIssuer(
   app: FastifyInstance,
   config: Readonly<{
@@ -27,6 +29,7 @@ export function registerTrustedProxyOAuthFixtureIssuer(
     redirectUri: string;
   }>,
   syntheticConsent?: SyntheticConsent,
+  material?: Awaited<ReturnType<typeof createDurableOAuthFixtureMaterial>>,
 ) {
   const origin = readProductionOrigin(config.origin);
   if (!origin) throw new Error("Invalid HTTPS OAuth fixture origin");
@@ -48,6 +51,7 @@ export function registerTrustedProxyOAuthFixtureIssuer(
     },
     "https:",
     "trusted-https-edge",
+    material,
   );
   try {
     const provider = new Provider(origin.origin, state.configuration);

@@ -105,6 +105,9 @@ model WebSession {
   revokedAtMs         BigInt?     @map("revoked_at_ms")
   user                UserAccount @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
+  oauthReadConsents OAuthReadConsent[]
+
+  @@unique([id, userId])
   @@index([userId, revokedAtMs])
   @@index([absoluteExpiresAtMs])
   @@map("web_sessions")
@@ -186,6 +189,7 @@ model ArrInstanceGrant {
   seasonPolicyGrant ArrSeasonPolicyGrant?
   sonarrCalendarSubscriptions ArrCalendarSubscription[] @relation("CalendarSonarrGrant")
   radarrCalendarSubscriptions ArrCalendarSubscription[] @relation("CalendarRadarrGrant")
+  oauthReadConsentSources OAuthReadConsentSource[]
 
   @@id([userId, instanceId])
   @@index([instanceId])
@@ -1578,4 +1582,65 @@ model ArrCalendarSubscription {
   @@index([sonarrSourceId],map:"arr_calendar_subscriptions_sonarr_idx")
   @@index([radarrSourceId],map:"arr_calendar_subscriptions_radarr_idx")
   @@map("arr_calendar_subscriptions")
+}
+
+// Opaque provider records; only keyed indexes and authenticated ciphertext are
+// persisted. This is not a user authorization or the live Arr grant itself.
+model OAuthProviderBinding {
+  id            Int    @id
+  bindingDigest String @map("binding_digest")
+  highWaterMs   BigInt @map("high_water_ms")
+  @@map("oauth_provider_binding")
+}
+
+model OAuthProviderState {
+  model       String
+  idDigest    String @map("id_digest")
+  uidDigest   String? @map("uid_digest")
+  grantDigest String? @map("grant_digest")
+  expiresAtMs BigInt @map("expires_at_ms")
+  envelope    String
+  @@id([model, idDigest])
+  @@unique([model, uidDigest])
+  @@index([grantDigest])
+  @@index([expiresAtMs])
+  @@map("oauth_provider_state")
+}
+
+model OAuthReadConsentClock {
+  singleton Int    @id
+  highWaterMs BigInt @map("high_water_ms")
+  @@map("oauth_read_consent_clock")
+}
+
+model OAuthReadConsent {
+  grantDigest String @id @map("grant_digest")
+  issuerDigest String @map("issuer_digest")
+  clientDigest String @map("client_digest")
+  sessionId String @map("session_id")
+  userId String @map("user_id")
+  createdAtMs BigInt @map("created_at_ms")
+  expiresAtMs BigInt @map("expires_at_ms")
+  revoked Boolean @default(false)
+  session WebSession @relation(fields: [sessionId,userId], references: [id,userId], onDelete: Cascade, onUpdate: Restrict)
+  sources OAuthReadConsentSource[]
+
+  @@unique([grantDigest,userId])
+  @@index([userId])
+  @@index([sessionId])
+  @@index([expiresAtMs])
+  @@map("oauth_read_consents")
+}
+
+model OAuthReadConsentSource {
+  grantDigest String @map("grant_digest")
+  userId String @map("user_id")
+  sourceId String @map("source_id")
+  consent OAuthReadConsent @relation(fields: [grantDigest,userId], references: [grantDigest,userId], onDelete: Cascade, onUpdate: Restrict)
+  grant ArrInstanceGrant @relation(fields: [userId,sourceId], references: [userId,instanceId], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([grantDigest,sourceId])
+  @@index([userId,sourceId])
+  @@index([sourceId])
+  @@map("oauth_read_consent_sources")
 }

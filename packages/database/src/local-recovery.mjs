@@ -100,6 +100,21 @@ function requireNoRestoredAccess(file) {
       )
       .get();
     if (present !== 0) throw recoveryError("RECOVERY_ACCESS_REMAINS");
+    for (const name of [
+      "oauth_read_consent_sources",
+      "oauth_read_consents",
+      "oauth_provider_state",
+      "oauth_provider_binding",
+    ]) {
+      if (
+        db
+          .prepare("SELECT 1 FROM sqlite_schema WHERE name=? AND type='table'")
+          .get(name) &&
+        db.prepare("SELECT 1 FROM " + name + " LIMIT 1").get()
+      )
+        throw recoveryError("RECOVERY_ACCESS_REMAINS");
+    }
+
     if (
       db
         .prepare(

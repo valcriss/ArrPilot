@@ -1,3 +1,5 @@
+import { createDurableOAuthFixtureReadConsent } from "./durable-oauth-fixture-read-consent.js";
+import { createDurableOAuthFixtureMaterial } from "../infrastructure/durable-oauth-fixture-material.js";
 import { readWebSessionDigest } from "@arrpilot/security";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
 import type { ReadPage } from "../http/local-mcp-private-catalogue-endpoint.js";
@@ -19,6 +21,8 @@ type SyntheticCatalogue = Readonly<{
   redirectUri: string;
   sources: readonly string[];
   readPage: ReadPage;
+  persistOAuthState?: true;
+  persistReadConsent?: true;
 }>;
 const supported = new Set([
   "ARRPILOT_PUBLIC_URL",
@@ -36,7 +40,9 @@ const supported = new Set([
  * a real verified SQLite lease and password/MFA/session services. Only a
  * fictional HTTPS origin and a loopback proxy/listener are permitted. An
  * explicit fixture catalogue may exercise the real persisted Web session and
- * current DB grants through an ephemeral read-only OAuth issuer. No live Arr,
+ * current DB grants through a read-only OAuth issuer. Its durable state is
+ * explicitly opt-in for the fictional fixture; read consent persistence is a
+ * second separate opt-in. No live Arr,
  * production listener, public bootstrap or dynamic registration. */
 export async function startPersistentWebRehearsal(
   env: Env,
@@ -67,6 +73,11 @@ export async function startPersistentWebRehearsal(
       throw new Error("Invalid persistent Web synthetic catalogue");
     }
     if (
+      (syntheticCatalogue.persistOAuthState !== undefined &&
+        syntheticCatalogue.persistOAuthState !== true) ||
+      (syntheticCatalogue.persistReadConsent !== undefined &&
+        (syntheticCatalogue.persistReadConsent !== true ||
+          syntheticCatalogue.persistOAuthState !== true)) ||
       !/^[A-Za-z0-9_-]{1,128}$/u.test(syntheticCatalogue.accountId) ||
       !/^[A-Za-z0-9][A-Za-z0-9_-]{2,59}$/u.test(syntheticCatalogue.clientId) ||
       !/\.(?:test|invalid)$/u.test(callback.hostname) ||
@@ -92,6 +103,10 @@ export async function startPersistentWebRehearsal(
   let app: ReturnType<typeof buildApp> | undefined;
   let login: ReturnType<typeof createPrivateWebLogin> | undefined;
   let closing: Promise<void> | undefined;
+  let durableState:
+    Awaited<ReturnType<typeof lease.openDurableOAuthProviderState>> | undefined;
+  let durableReadConsent:
+    Awaited<ReturnType<typeof lease.openDurableOAuthReadConsent>> | undefined;
   function close() {
     return (closing ??= (async () => {
       signal?.removeEventListener("abort", stop);
@@ -101,6 +116,8 @@ export async function startPersistentWebRehearsal(
         try {
           await login?.close();
         } finally {
+          durableReadConsent?.close();
+          durableState?.close();
           await lease.release();
         }
       }
@@ -133,15 +150,36 @@ export async function startPersistentWebRehearsal(
       return new Set((current ?? []).filter((id) => allowedSources.has(id)));
     };
     const pending = fixture
-      ? createLocalPrivateWebConsentRequests({ readScope })
-      : undefined;
-    const approvals = fixture
-      ? createLocalMcpPrivateConsent({
-          readBinding: async (actor, id) =>
-            (await readScope(actor)).has(id)
-              ? { id, revision: "synthetic-persisted-grant" }
-              : null,
+      ? createLocalPrivateWebConsentRequests({
+          readScope,
+          ...(fixture.persistReadConsent
+            ? { bindReadSessionDigest: true as const }
+            : {}),
         })
+      : undefined;
+    if (fixture?.persistReadConsent) {
+      durableReadConsent = await lease.openDurableOAuthReadConsent({
+        issuer: admission.origin,
+        clientId: fixture.clientId,
+        consentKey: admission.oauthReadConsentKey(),
+      });
+    }
+    const approvals = fixture
+      ? durableReadConsent
+        ? createDurableOAuthFixtureReadConsent({
+            store: durableReadConsent,
+            issuer: admission.origin,
+            accountId: fixture.accountId,
+            clientId: fixture.clientId,
+            sources: fixture.sources,
+            administratorReady,
+          })
+        : createLocalMcpPrivateConsent({
+            readBinding: async (actor, id) =>
+              (await readScope(actor)).has(id)
+                ? { id, revision: "synthetic-persisted-grant" }
+                : null,
+          })
       : undefined;
     app = buildApp({
       trustedProxyTransport: {
@@ -151,7 +189,15 @@ export async function startPersistentWebRehearsal(
       proxyBrowserSession: {
         cookieBindingKey: admission.browserCookieKey(),
         ...(pending
-          ? { readConsent: { pending, csrfKey: admission.consentCsrfKey() } }
+          ? {
+              readConsent: {
+                pending,
+                csrfKey: admission.consentCsrfKey(),
+                ...(fixture?.persistReadConsent
+                  ? { bindSessionDigest: true as const }
+                  : {}),
+              },
+            }
           : {}),
         revokeSession: async (token, userId) => {
           const digest = readWebSessionDigest(token);
@@ -181,10 +227,25 @@ export async function startPersistentWebRehearsal(
     });
     if (fixture && pending && approvals) {
       const expected = await readScope(fixture.accountId);
-      if (fixture.sources.some((id) => !expected.has(id)))
+      if (
+        !fixture.persistReadConsent &&
+        fixture.sources.some((id) => !expected.has(id))
+      )
         throw new Error(
           "Persistent Web rehearsal requires exact synthetic source grants",
         );
+      const material = fixture.persistOAuthState
+        ? await (async () => {
+            durableState = await lease.openDurableOAuthProviderState({
+              issuer: admission.origin,
+              ...admission.oauthProviderKeys(),
+            });
+            return createDurableOAuthFixtureMaterial(
+              durableState,
+              admission.origin,
+            );
+          })()
+        : undefined;
       const issuer = registerTrustedProxyOAuthFixtureIssuer(
         app,
         {
@@ -207,6 +268,7 @@ export async function startPersistentWebRehearsal(
               .end(JSON.stringify({ handle }));
           },
         },
+        material,
       );
       registerTrustedProxyMcpResource(
         app,

@@ -1,6 +1,7 @@
 import { readProductionOrigin } from "../network/production-origin.js";
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import { interactionPolicy } from "oidc-provider";
+import type { createDurableOAuthFixtureMaterial } from "../infrastructure/durable-oauth-fixture-material.js";
 import {
   createLocalPrivateOAuthState,
   generateLocalPrivateOAuthKeys,
@@ -139,8 +140,17 @@ export function createLocalPrivateOAuthProviderConfig(
   },
   resourceProtocol: "http:" | "https:" = "http:",
   originMode: "loopback-fixture" | "trusted-https-edge" = "loopback-fixture",
+  material?: Awaited<ReturnType<typeof createDurableOAuthFixtureMaterial>>,
 ) {
   const external = originMode === "trusted-https-edge";
+  if (
+    material &&
+    (!external ||
+      material.issuer !== issuer ||
+      !/\.(?:test|invalid)$/u.test(new URL(issuer).hostname))
+  )
+    throw new Error("Durable OAuth state is limited to the explicit fixture");
+
   let target: URL;
   if (external) {
     const origin = readProductionOrigin(issuer);
@@ -206,8 +216,8 @@ export function createLocalPrivateOAuthProviderConfig(
     )
       throw new Error("Invalid local OAuth registration");
   }
-  const state = createLocalPrivateOAuthState();
-  const keys = generateLocalPrivateOAuthKeys();
+  const state = material ?? createLocalPrivateOAuthState();
+  const keys = material?.keys ?? generateLocalPrivateOAuthKeys();
   const policy = interactionPolicy.base();
   const login = policy.get("login");
   if (!login) throw new Error("Missing local interaction policy");

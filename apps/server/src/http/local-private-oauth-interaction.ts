@@ -19,7 +19,18 @@ import {
 } from "../application/local-private-oauth-provider.js";
 
 type Pending = ReturnType<typeof createLocalPrivateWebConsentRequests>;
-type Active = ReturnType<typeof createLocalMcpPrivateConsent>;
+type ExistingApprovals = ReturnType<typeof createLocalMcpPrivateConsent>;
+export type LocalPrivateOAuthApprovals = Pick<
+  ExistingApprovals,
+  "activate" | "read" | "close"
+> & {
+  revokeSource(
+    accountId: string,
+    id: string,
+    source: string,
+  ): boolean | Promise<boolean>;
+};
+type Active = LocalPrivateOAuthApprovals;
 type Grant = {
   addResourceScope: (resource: string, scope: string) => void;
   save: () => Promise<string>;
@@ -297,9 +308,12 @@ export function createLocalPrivateOAuthInteraction({
         replace,
       );
     } catch (error) {
-      for (const source of decision.sources)
-        approvals.revokeSource(accountId, grantId, source);
-      await grant.destroy();
+      try {
+        for (const source of decision.sources)
+          await approvals.revokeSource(accountId, grantId, source);
+      } finally {
+        await grant.destroy();
+      }
       throw error;
     }
   };

@@ -71,6 +71,7 @@ type ConsentOptions = {
     owner: string,
   ) => Promise<ReadonlySet<string> | null>;
   readReleaseGrabScope?: (owner: string) => Promise<ReadonlySet<string> | null>;
+  bindReadSessionDigest?: true;
   now?: () => number;
 };
 
@@ -85,6 +86,7 @@ function createConsentRequests({
   readSeasonMonitoringPolicyScope,
   readMovieMonitoringScope,
   readReleaseGrabScope,
+  bindReadSessionDigest,
   now = Date.now,
 }: ConsentOptions) {
   const handles = new Map<string, Entry>();
@@ -295,8 +297,9 @@ function createConsentRequests({
     if (renew && entry.renewalAvailable !== true) return false;
     if (
       request.kind === "approve" &&
-      ((request.preferencesRead === true) !==
-        (entry.preferencesRead === true) ||
+      ((bindReadSessionDigest === true && (!sessionGuard || !sessionDigest)) ||
+        (request.preferencesRead === true) !==
+          (entry.preferencesRead === true) ||
         (request.preferencesWrite === true) !==
           (entry.preferencesWrite === true) ||
         (request.targetedSearch === true) !== (entry.targetedSearch === true) ||
@@ -403,7 +406,8 @@ function createConsentRequests({
       if (selected !== null && sessionGuard) entry.sessionGuard = sessionGuard;
       if (
         selected !== null &&
-        (entry.preferencesWrite === true ||
+        (bindReadSessionDigest === true ||
+          entry.preferencesWrite === true ||
           entry.targetedSearch === true ||
           entry.supervisionRead === true ||
           entry.mediaSearch === true ||
@@ -520,6 +524,21 @@ export function createLocalPrivateWebConsentRequests(
     open: (input: Omit<OpenRequest, "renewalAvailable">) =>
       input.sources.length < 1 ||
       input.sources.length > 2 ||
+      (options.bindReadSessionDigest === true &&
+        [
+          input.preferencesRead,
+          input.preferencesWrite,
+          input.targetedSearch,
+          input.supervisionRead,
+          input.mediaSearch,
+          input.mediaAdd,
+          input.seriesAdd,
+          input.seriesMonitor,
+          input.seriesPolicy,
+          input.seasonPolicy,
+          input.movieMonitor,
+          input.releaseGrab,
+        ].some((flag) => flag === true)) ||
       (input.preferencesRead === true && !options.enablePreferences) ||
       (input.preferencesWrite === true && !options.enablePreferenceWrite) ||
       (input.targetedSearch === true && !options.enableTargetedSearch) ||
@@ -554,11 +573,18 @@ export function createLocalPrivateWebConsentRequests(
     async take(providerRequest: string) {
       const result = await take(providerRequest);
       if (result === null) return null;
-      if (result.decision.kind === "deny" || !result.sessionGuard)
+      if (
+        result.decision.kind === "deny" ||
+        !result.sessionGuard ||
+        (options.bindReadSessionDigest === true && !result.sessionDigest)
+      )
         return { kind: "deny" as const };
       return {
         kind: "approve" as const,
         sources: result.decision.sources,
+        ...(options.bindReadSessionDigest === true && result.sessionDigest
+          ? { sessionDigest: result.sessionDigest }
+          : {}),
         ...(result.decision.preferencesRead === true
           ? { preferencesRead: true as const }
           : {}),

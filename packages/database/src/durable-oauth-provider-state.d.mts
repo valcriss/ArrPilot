@@ -1,0 +1,40 @@
+import type { KeyObject } from "node:crypto";
+
+export type DurableOAuthProviderOptions = Readonly<{
+  issuer: string;
+  indexKey: KeyObject;
+  encryptionKey: KeyObject;
+  clock?: () => number;
+}>;
+
+export interface DurableOAuthProviderAdapter {
+  upsert(
+    id: string,
+    payload: Record<string, unknown>,
+    expiresIn: number,
+    createOnly?: true,
+  ): Promise<void>;
+  find(id: string): Promise<Record<string, unknown> | undefined>;
+  findByUid(uid: string): Promise<Record<string, unknown> | undefined>;
+  consume(id: string): Promise<void>;
+  destroy(id: string): Promise<void>;
+  revokeByGrantId(grantId: string): Promise<void>;
+}
+
+export interface DurableOAuthProviderState {
+  readonly issuer: string;
+  admit(): Promise<true>;
+  adapter(model: string): DurableOAuthProviderAdapter;
+  close(): void;
+}
+
+export function createDurableOAuthProviderState(
+  databasePath: string,
+  options: DurableOAuthProviderOptions,
+): DurableOAuthProviderState;
+
+export function createLeasedDurableOAuthProviderState(
+  databasePath: string,
+  options: DurableOAuthProviderOptions,
+  runUnderLease: <T>(operation: () => Promise<T>) => Promise<T>,
+): DurableOAuthProviderState;

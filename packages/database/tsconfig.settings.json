@@ -10,6 +10,8 @@
     "src/settings-repository.ts",
     "src/settings-transaction.ts",
     "src/startup-check.mjs",
+    "src/durable-oauth-provider-state.mjs",
+    "src/durable-oauth-read-consent.mjs",
     "src/first-admin.ts",
     "src/index.mjs",
     "src/issue-bootstrap-token.ts",

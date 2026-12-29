@@ -2001,6 +2001,213 @@ export function assertDatabaseSchema(databasePath) {
           .get(name),
         "DATABASE_SCHEMA_LAYOUT",
       );
+    requireSchema(
+      table.get("oauth_provider_binding") && table.get("oauth_provider_state"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT id,binding_digest,high_water_ms FROM oauth_provider_binding LIMIT 0",
+    );
+    db.prepare(
+      "SELECT model,id_digest,uid_digest,grant_digest,expires_at_ms,envelope FROM oauth_provider_state LIMIT 0",
+    );
+    const providerKey = db
+      .prepare(
+        "SELECT name FROM pragma_table_info('oauth_provider_state') WHERE pk>0 ORDER BY pk",
+      )
+      .all()
+      .map((row) => row.name);
+    const bindingKey = db
+      .prepare(
+        "SELECT name FROM pragma_table_info('oauth_provider_binding') WHERE pk>0 ORDER BY pk",
+      )
+      .all()
+      .map((row) => row.name);
+    requireSchema(
+      providerKey.join(",") === "model,id_digest" &&
+        bindingKey.join(",") === "id" &&
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM oauth_provider_binding WHERE id<>1 OR length(binding_digest)<>64 OR high_water_ms<0",
+          )
+          .get()?.n === 0,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const [name, columns, unique] of [
+      ["oauth_provider_state_model_uid_digest_key", "model,uid_digest", 1],
+      ["oauth_provider_state_grant_digest_idx", "grant_digest", 0],
+      ["oauth_provider_state_expires_at_ms_idx", "expires_at_ms", 0],
+    ]) {
+      requireSchema(
+        db
+          .prepare(
+            `SELECT 1 FROM pragma_index_list('oauth_provider_state') WHERE name=? AND "unique"=? AND partial=0`,
+          )
+          .get(name, unique) &&
+          db
+            .prepare("SELECT name FROM pragma_index_info(?) ORDER BY seqno")
+            .all(name)
+            .map((row) => row.name)
+            .join(",") === columns,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      !db
+        .prepare(
+          "SELECT 1 FROM oauth_provider_state WHERE NOT EXISTS (SELECT 1 FROM oauth_provider_binding WHERE id=1) LIMIT 1",
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const name of [
+      "oauth_read_consent_clock",
+      "oauth_read_consents",
+      "oauth_read_consent_sources",
+    ])
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+    db.prepare(
+      "SELECT grant_digest,issuer_digest,client_digest,session_id,user_id,created_at_ms,expires_at_ms,revoked FROM oauth_read_consents LIMIT 0",
+    );
+    db.prepare(
+      "SELECT grant_digest,user_id,source_id FROM oauth_read_consent_sources LIMIT 0",
+    );
+    const consentClock = db
+      .prepare(
+        "SELECT count(*) AS n,min(singleton) AS id,min(high_water_ms) AS t FROM oauth_read_consent_clock",
+      )
+      .get();
+    requireSchema(
+      consentClock?.n === 1 &&
+        consentClock.id === 1 &&
+        Number.isSafeInteger(consentClock.t) &&
+        consentClock.t >= 0,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const [name, columns] of [
+      ["oauth_read_consents", "grant_digest"],
+      ["oauth_read_consent_sources", "grant_digest,source_id"],
+      ["oauth_read_consent_clock", "singleton"],
+    ]) {
+      requireSchema(
+        db
+          .prepare(
+            "SELECT name FROM pragma_table_info(?) WHERE pk>0 ORDER BY pk",
+          )
+          .all(name)
+          .map((row) => row.name)
+          .join(",") === columns,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    for (const [tableName, indexName, columns, unique] of [
+      ["web_sessions", "web_sessions_id_user_id_key", "id,user_id", 1],
+      [
+        "oauth_read_consents",
+        "oauth_read_consents_grant_digest_user_id_key",
+        "grant_digest,user_id",
+        1,
+      ],
+      ["oauth_read_consents", "oauth_read_consents_user_id_idx", "user_id", 0],
+      [
+        "oauth_read_consents",
+        "oauth_read_consents_session_id_idx",
+        "session_id",
+        0,
+      ],
+      [
+        "oauth_read_consents",
+        "oauth_read_consents_expires_at_ms_idx",
+        "expires_at_ms",
+        0,
+      ],
+      [
+        "oauth_read_consent_sources",
+        "oauth_read_consent_sources_user_id_source_id_idx",
+        "user_id,source_id",
+        0,
+      ],
+      [
+        "oauth_read_consent_sources",
+        "oauth_read_consent_sources_source_id_idx",
+        "source_id",
+        0,
+      ],
+    ]) {
+      requireSchema(
+        db
+          .prepare(
+            'SELECT 1 FROM pragma_index_list(?) WHERE name=? AND "unique"=? AND partial=0',
+          )
+          .get(tableName, indexName, unique) &&
+          db
+            .prepare("SELECT name FROM pragma_index_info(?) ORDER BY seqno")
+            .all(indexName)
+            .map((row) => row.name)
+            .join(",") === columns,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    for (const [tableName, target, from, to] of [
+      [
+        "oauth_read_consents",
+        "web_sessions",
+        "session_id,user_id",
+        "id,user_id",
+      ],
+      [
+        "oauth_read_consent_sources",
+        "oauth_read_consents",
+        "grant_digest,user_id",
+        "grant_digest,user_id",
+      ],
+      [
+        "oauth_read_consent_sources",
+        "arr_instance_grants",
+        "user_id,source_id",
+        "user_id,instance_id",
+      ],
+    ]) {
+      const keys = db
+        .prepare(
+          'SELECT id,seq,"from","to","table",on_delete,on_update FROM pragma_foreign_key_list(?) ORDER BY id,seq',
+        )
+        .all(tableName);
+      const matching = keys.filter(
+        (row) =>
+          row.table === target &&
+          row.on_delete === "CASCADE" &&
+          row.on_update === "RESTRICT",
+      );
+      requireSchema(
+        matching.length === 2 &&
+          matching[0]?.id === matching[1]?.id &&
+          matching.map((row) => row.from).join(",") === from &&
+          matching.map((row) => row.to).join(",") === to,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    for (const trigger of [
+      "session_changed",
+      "session_deleted",
+      "owner_changed",
+      "grant_changed",
+      "grant_deleted",
+      "connection_created",
+      "connection_deleted",
+      "connection_changed",
+      "instance_changed",
+      "draft_created",
+    ]) {
+      requireSchema(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='trigger' AND sql LIKE '%DELETE FROM oauth_read_consent_sources%'",
+          )
+          .get("oauth_read_consent_" + trigger),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
     db.prepare(
       "SELECT id, token_digest, expires_at_ms, completed_at_ms FROM bootstrap_state LIMIT 0",

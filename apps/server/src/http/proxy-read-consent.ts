@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import { createHmac, timingSafeEqual, type KeyObject } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { readWebSessionDigest } from "@arrpilot/security";
 import { z } from "zod";
 import type { createLocalPrivateWebConsentRequests } from "../application/local-mcp-oauth-consent-requests.js";
 import type { createWebBrowserAdmission } from "./web-browser-admission.js";
@@ -24,6 +25,7 @@ export type ProxyReadConsent = Readonly<{
     "preview" | "decideBound"
   >;
   csrfKey: KeyObject;
+  bindSessionDigest?: true;
 }>;
 
 type Transport = ReturnType<typeof createWebBrowserAdmission>;
@@ -65,7 +67,7 @@ export function registerProxyReadConsent(
   app: FastifyInstance,
   transport: Transport,
   resolveSession: ResolveSession,
-  { pending, csrfKey }: ProxyReadConsent,
+  { pending, csrfKey, bindSessionDigest }: ProxyReadConsent,
 ) {
   if (
     csrfKey.type !== "secret" ||
@@ -124,13 +126,10 @@ export function registerProxyReadConsent(
     const parsed = decision.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send();
     if (!(await stillOwner())) return reply.code(401).send();
-    const accepted = await pending.decideBound(
-      userId,
-      id,
-      parsed.data,
-      stillOwner,
-      stillSignedIn,
-    );
+    const args = [userId, id, parsed.data, stillOwner, stillSignedIn] as const;
+    const accepted = await (bindSessionDigest === true
+      ? pending.decideBound(...args, () => readWebSessionDigest(token))
+      : pending.decideBound(...args));
     return reply.code(accepted ? 204 : 404).send();
   }
   app.get(path + "/:handle", readGuard, handle);

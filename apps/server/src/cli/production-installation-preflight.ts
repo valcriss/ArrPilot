@@ -218,10 +218,8 @@ async function inspectProductionInstallation(env: Env) {
   // settings. Browser cookies use a dedicated derived key, never the vault key.
   const encryptionMaterial = encryption.key,
     sessionMaterial = session.key;
-  function derive(label: string) {
-    const bytes = createHmac("sha256", sessionMaterial)
-      .update(label, "utf8")
-      .digest();
+  function derive(label: string, material = sessionMaterial) {
+    const bytes = createHmac("sha256", material).update(label, "utf8").digest();
     try {
       return createSecretKey(bytes);
     } finally {
@@ -230,6 +228,12 @@ async function inspectProductionInstallation(env: Env) {
   }
   const cookieKey = derive("arrpilot/browser-cookie/v1\0");
   const csrfKey = derive("arrpilot/browser-consent-csrf/v1\0");
+  const oauthIndexKey = derive("arrpilot/oauth-provider-index/v1\0");
+  const oauthReadConsentKey = derive("arrpilot/oauth-read-consent-index/v1\0");
+  const oauthEncryptionKey = derive(
+    "arrpilot/oauth-provider-payload/v1\0",
+    encryptionMaterial,
+  );
   const admission = Object.freeze({
     origin: origin.origin,
     proxyAddresses: Object.freeze(
@@ -240,6 +244,12 @@ async function inspectProductionInstallation(env: Env) {
       externalSecretEnvelopeFromKey("installation-v1", encryptionMaterial),
     browserCookieKey: () => cookieKey,
     consentCsrfKey: () => csrfKey,
+    oauthReadConsentKey: () => oauthReadConsentKey,
+    oauthProviderKeys: () =>
+      Object.freeze({
+        indexKey: oauthIndexKey,
+        encryptionKey: oauthEncryptionKey,
+      }),
   });
   return { report, admission };
 }
