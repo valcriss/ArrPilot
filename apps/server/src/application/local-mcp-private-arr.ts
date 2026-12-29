@@ -1,3 +1,4 @@
+import { privateGroupedCalendarMcpInput } from "./private-grouped-calendar.js";
 import { createActivePersonalCalendar } from "./active-personal-calendar.js";
 import { privatePersonalCalendarInput } from "./private-personal-calendar.js";
 import {
@@ -438,6 +439,41 @@ export function createLocalMcpLibraryTaste(
     },
   };
 }
+export function createLocalMcpGroupedCalendar(
+  options: Parameters<typeof createPrivateArrDraftInspection>[0],
+  oauth: FixtureReadOptions["oauth"],
+) {
+  const authorize = withPrivateGroupConsent(oauth);
+  const inspect = createPrivateArrDraftInspection(options, "private-web", {
+    streamRadarr: true,
+  });
+  let busy = 0;
+  return async (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+    const q = privateGroupedCalendarMcpInput.safeParse(input);
+    if (!q.success || signal.aborted || busy >= 2) return null;
+    busy++;
+    try {
+      return await authorize(
+        auth,
+        q.data.sources.map((s) => s.source),
+        signal,
+        (actor, p) =>
+          inspect.inspectGroupedAgenda(
+            actor,
+            q.data.sources.map((s) => ({
+              id: s.source,
+              kind: s.kind,
+              permission: p,
+            })),
+            q.data,
+          ),
+      );
+    } finally {
+      busy--;
+    }
+  };
+}
+
 export function createLocalMcpPersonalCalendar(
   options: Parameters<typeof createActivePersonalCalendar>[0],
   oauth: FixtureReadOptions["oauth"],
