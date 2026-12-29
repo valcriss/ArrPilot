@@ -1,3 +1,5 @@
+import { createBoundedFixtureConsentQueue } from "./durable-oauth-fixture-consent-queue.js";
+import { createFixtureClientMetadataReader } from "./durable-oauth-fixture-client-metadata.js";
 import { isFixtureRegistrationClientId } from "./durable-oauth-fixture-registration.js";
 import type { LocalPrivateOAuthApprovals } from "../http/local-private-oauth-interaction.js";
 import { createDurableOAuthFixtureReadConsent } from "./durable-oauth-fixture-read-consent.js";
@@ -27,6 +29,7 @@ type SyntheticCatalogue = Readonly<{
   persistReadConsent?: true;
   exerciseRefreshRotation?: true;
   exerciseDynamicRegistration?: true;
+  clientMetadataFixture?: Readonly<{ document: string; ca: Buffer }>;
 }>;
 const supported = new Set([
   "ARRPILOT_PUBLIC_URL",
@@ -88,6 +91,8 @@ export async function startPersistentWebRehearsal(
       (syntheticCatalogue.exerciseDynamicRegistration !== undefined &&
         (syntheticCatalogue.exerciseDynamicRegistration !== true ||
           syntheticCatalogue.exerciseRefreshRotation !== true)) ||
+      (syntheticCatalogue.clientMetadataFixture !== undefined &&
+        syntheticCatalogue.exerciseDynamicRegistration !== true) ||
       !/^[A-Za-z0-9_-]{1,128}$/u.test(syntheticCatalogue.accountId) ||
       !/^[A-Za-z0-9][A-Za-z0-9_-]{2,59}$/u.test(syntheticCatalogue.clientId) ||
       !/\.(?:test|invalid)$/u.test(callback.hostname) ||
@@ -153,6 +158,14 @@ export async function startPersistentWebRehearsal(
     login = createPrivateWebLogin(lease, vault.open);
     const credentials = login;
     const fixture = syntheticCatalogue;
+    const metadataFixture = fixture?.clientMetadataFixture
+      ? createFixtureClientMetadataReader({
+          issuer: admission.origin,
+          callback: fixture.redirectUri,
+          document: fixture.clientMetadataFixture.document,
+          ca: fixture.clientMetadataFixture.ca,
+        })
+      : undefined;
     const allowedSources = new Set(fixture?.sources ?? []);
     const readScope = async (actor: string) => {
       if (!fixture || actor !== fixture.accountId) return new Set<string>();
@@ -162,6 +175,9 @@ export async function startPersistentWebRehearsal(
     const pending = fixture
       ? createLocalPrivateWebConsentRequests({
           readScope,
+          ...(metadataFixture
+            ? { fixtureMetadataClientId: metadataFixture.document }
+            : {}),
           ...(fixture.persistReadConsent
             ? { bindReadSessionDigest: true as const }
             : {}),
@@ -204,37 +220,44 @@ export async function startPersistentWebRehearsal(
             const staticConsent = staticApprovals;
             const admittedInstallation = admission;
             let closed = false;
+            const consentQueue = createBoundedFixtureConsentQueue();
             async function withClient<T>(
               clientId: string | undefined,
               refused: T,
               run: (approval: LocalPrivateOAuthApprovals) => Promise<T>,
             ): Promise<T> {
-              if (closed || !clientId) return refused;
-              if (clientId === activeFixture.clientId)
-                return run(staticConsent);
-              if (!isFixtureRegistrationClientId(clientId)) return refused;
-              let dynamic: LocalPrivateOAuthApprovals | undefined;
-              try {
-                const store = await lease.openDurableOAuthReadConsent({
-                  issuer: admittedInstallation.origin,
-                  clientId,
-                  consentKey: admittedInstallation.oauthReadConsentKey(),
-                });
-                dynamic = createDurableOAuthFixtureReadConsent({
-                  store,
-                  issuer: admittedInstallation.origin,
-                  clientId,
-                  accountId: activeFixture.accountId,
-                  sources: activeFixture.sources,
-                  administratorReady,
-                });
-                if (closed) return refused;
-                return await run(dynamic);
-              } catch {
-                return refused;
-              } finally {
-                dynamic?.close();
-              }
+              return consentQueue.run(refused, async () => {
+                if (closed || !clientId) return refused;
+                if (clientId === activeFixture.clientId)
+                  return run(staticConsent);
+                if (
+                  !isFixtureRegistrationClientId(clientId) &&
+                  clientId !== metadataFixture?.document
+                )
+                  return refused;
+                let dynamic: LocalPrivateOAuthApprovals | undefined;
+                try {
+                  const store = await lease.openDurableOAuthReadConsent({
+                    issuer: admittedInstallation.origin,
+                    clientId,
+                    consentKey: admittedInstallation.oauthReadConsentKey(),
+                  });
+                  dynamic = createDurableOAuthFixtureReadConsent({
+                    store,
+                    issuer: admittedInstallation.origin,
+                    clientId,
+                    accountId: activeFixture.accountId,
+                    sources: activeFixture.sources,
+                    administratorReady,
+                  });
+                  if (closed) return refused;
+                  return await run(dynamic);
+                } catch {
+                  return refused;
+                } finally {
+                  dynamic?.close();
+                }
+              });
             }
             return Object.freeze({
               activate(input) {
@@ -262,6 +285,7 @@ export async function startPersistentWebRehearsal(
               },
               close() {
                 closed = true;
+                consentQueue.close();
                 staticConsent.close();
               },
             } satisfies LocalPrivateOAuthApprovals);
@@ -345,6 +369,7 @@ export async function startPersistentWebRehearsal(
           ...(fixture.exerciseDynamicRegistration
             ? { enableRegistrationFixture: true as const }
             : {}),
+          ...(metadataFixture ? { metadataFixture } : {}),
         },
         {
           accountId: fixture.accountId,

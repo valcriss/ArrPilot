@@ -1,3 +1,4 @@
+import type { createFixtureClientMetadataReader } from "../application/durable-oauth-fixture-client-metadata.js";
 import { createDurableOAuthFixtureRegistrationPolicy } from "../application/durable-oauth-fixture-registration.js";
 import type { createDurableOAuthFixtureMaterial } from "../infrastructure/durable-oauth-fixture-material.js";
 import type { FastifyInstance } from "fastify";
@@ -30,6 +31,7 @@ export function registerTrustedProxyOAuthFixtureIssuer(
     redirectUri: string;
     enableRefreshFixture?: true;
     enableRegistrationFixture?: true;
+    metadataFixture?: ReturnType<typeof createFixtureClientMetadataReader>;
   }>,
   syntheticConsent?: SyntheticConsent,
   material?: Awaited<ReturnType<typeof createDurableOAuthFixtureMaterial>>,
@@ -77,6 +79,7 @@ export function registerTrustedProxyOAuthFixtureIssuer(
         }
       : undefined,
     registration,
+    config.metadataFixture,
   );
   try {
     const provider = new Provider(origin.origin, state.configuration);

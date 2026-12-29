@@ -143,3 +143,108 @@ test("refresh adapter normalizes fenced credential conflicts, invalidates the ex
     unrelated,
   );
 });
+
+test("CIMD fixture uses only its explicit metadata authority, and revalidates the live client", async () => {
+  const { store } = fixture();
+  const material = await createDurableOAuthFixtureMaterial(store, issuer);
+  const callback = "https://client.example.test:8444/callback";
+  const document = "https://client.example.test:8444/metadata.json";
+  const { createDurableOAuthFixtureRegistrationPolicy } =
+    await import("../application/durable-oauth-fixture-registration.js");
+  const registration = createDurableOAuthFixtureRegistrationPolicy({
+    issuer,
+    callback,
+  });
+  const fetchDocument = vi.fn(async (input: unknown, init?: RequestInit) => {
+    expect(input).toBe(document);
+    expect(init?.method).toBe("GET");
+    return new Response("{}");
+  });
+  const metadataFixture = {
+    document,
+    callback,
+    fetchDocument,
+    validates: (value: unknown): value is Record<string, unknown> =>
+      !!value && typeof value === "object" && !Array.isArray(value),
+  };
+  const config = {
+    issuer,
+    resource: new URL("/mcp", issuer),
+    clientId: "fixture-client",
+    redirectUri: callback,
+    isKnownAccount: async () => true,
+    invalidResource: () => new Error("invalid target"),
+  };
+  const refresh = {
+    readConsent: async () => null,
+    revokeConsent: async () => true,
+  };
+  expect(() =>
+    createLocalPrivateOAuthProviderConfig(
+      config,
+      "https:",
+      "trusted-https-edge",
+      material,
+      refresh,
+      undefined,
+      metadataFixture,
+    ),
+  ).toThrow("requires the explicit");
+  expect(() =>
+    createLocalPrivateOAuthProviderConfig(
+      config,
+      "https:",
+      "trusted-https-edge",
+      material,
+      refresh,
+      registration,
+      { ...metadataFixture, callback: callback + "/other" },
+    ),
+  ).toThrow();
+  const state = createLocalPrivateOAuthProviderConfig(
+    config,
+    "https:",
+    "trusted-https-edge",
+    material,
+    refresh,
+    registration,
+    metadataFixture,
+  );
+  expect(state.configuration.fetch).toBe(fetchDocument);
+  const feature = state.configuration.features.clientIdMetadataDocument!;
+  expect(await feature.allowFetch({}, document)).toBe(true);
+  expect(await feature.allowFetch({}, document + "?x=1")).toBe(false);
+  const client = {
+    clientId: document,
+    redirectUris: [callback],
+    grantTypes: ["authorization_code", "refresh_token"],
+    responseTypes: ["code"],
+    clientAuthMethod: "none",
+  };
+  expect(await feature.allowClient({}, client)).toBe(true);
+  for (const bad of [
+    null,
+    { ...client, clientId: document + "/other" },
+    { ...client, redirectUris: null },
+    { ...client, redirectUris: [] },
+    { ...client, redirectUris: [callback + "/wrong"] },
+    { ...client, grantTypes: null },
+    { ...client, grantTypes: ["authorization_code"] },
+    { ...client, grantTypes: ["refresh_token", "implicit"] },
+    { ...client, grantTypes: ["authorization_code", "implicit"] },
+    { ...client, responseTypes: null },
+    { ...client, responseTypes: [] },
+    { ...client, responseTypes: ["token"] },
+    { ...client, clientAuthMethod: "client_secret_basic" },
+  ])
+    expect(await feature.allowClient({}, bad)).toBe(false);
+  expect(await state.admitsClient("fixture-client")).toBe(true);
+  expect(await state.admitsClient("https://other.invalid/metadata")).toBe(
+    false,
+  );
+  expect(fetchDocument).not.toHaveBeenCalled();
+  expect(await state.admitsClient(document)).toBe(true);
+  expect(fetchDocument).toHaveBeenCalledWith(document, { method: "GET" });
+  fetchDocument.mockRejectedValueOnce(new Error("changed metadata"));
+  expect(await state.admitsClient(document)).toBe(false);
+});

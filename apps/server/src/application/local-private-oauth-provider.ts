@@ -1,3 +1,4 @@
+import type { createFixtureClientMetadataReader } from "./durable-oauth-fixture-client-metadata.js";
 import {
   fixtureRegistrationClientLifetime,
   isFixtureRegistrationClientId,
@@ -167,8 +168,16 @@ export function createLocalPrivateOAuthProviderConfig(
   registrationFixture?: ReturnType<
     typeof createDurableOAuthFixtureRegistrationPolicy
   >,
+  metadataFixture?: ReturnType<typeof createFixtureClientMetadataReader>,
 ) {
   const external = originMode === "trusted-https-edge";
+  if (
+    metadataFixture &&
+    (!registrationFixture || metadataFixture.callback !== redirectUri)
+  )
+    throw new Error(
+      "Client metadata requires the explicit dynamic registration fixture",
+    );
   if (
     registrationFixture &&
     (!refreshFixture ||
@@ -258,6 +267,14 @@ export function createLocalPrivateOAuthProviderConfig(
   }
   async function admitsClient(value: unknown): Promise<boolean> {
     if (value === clientId) return true;
+    if (metadataFixture && value === metadataFixture.document) {
+      try {
+        await metadataFixture.fetchDocument(value, { method: "GET" });
+        return true;
+      } catch {
+        return false;
+      }
+    }
     if (
       !registrationFixture ||
       !material ||
@@ -460,8 +477,44 @@ export function createLocalPrivateOAuthProviderConfig(
         : {}),
     },
     adapter,
+    ...(metadataFixture ? { fetch: metadataFixture.fetchDocument } : {}),
     features: {
       devInteractions: { enabled: false },
+      ...(metadataFixture
+        ? {
+            clientIdMetadataDocument: {
+              enabled: true,
+              ack: "draft-03",
+              cacheDuration: { min: 30, max: 30 },
+              async allowFetch(_context: unknown, document: unknown) {
+                return document === metadataFixture.document;
+              },
+              async allowClient(_context: unknown, client: unknown) {
+                const value = client as {
+                  clientId?: unknown;
+                  redirectUris?: unknown;
+                  grantTypes?: unknown;
+                  responseTypes?: unknown;
+                  clientAuthMethod?: unknown;
+                };
+                return (
+                  value?.clientId === metadataFixture.document &&
+                  Array.isArray(value.redirectUris) &&
+                  value.redirectUris.length === 1 &&
+                  value.redirectUris[0] === redirectUri &&
+                  Array.isArray(value.grantTypes) &&
+                  value.grantTypes.length === 2 &&
+                  value.grantTypes.includes("authorization_code") &&
+                  value.grantTypes.includes("refresh_token") &&
+                  Array.isArray(value.responseTypes) &&
+                  value.responseTypes.length === 1 &&
+                  value.responseTypes[0] === "code" &&
+                  value.clientAuthMethod === "none"
+                );
+              },
+            },
+          }
+        : {}),
       ...(registrationFixture
         ? {
             registration: {

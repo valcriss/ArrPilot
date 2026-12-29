@@ -111,22 +111,32 @@ test(
   },
 );
 
-for (const mode of ["ephemeral", "durable", "refresh", "refresh-race", "dcr"]) {
+for (const mode of [
+  "ephemeral",
+  "durable",
+  "refresh",
+  "refresh-race",
+  "dcr",
+  "cimd",
+]) {
   const persistReadConsent = mode !== "ephemeral";
-  const exerciseDynamicRegistration = mode === "dcr";
+  const exerciseClientMetadata = mode === "cimd";
+  const exerciseDynamicRegistration = mode === "dcr" || exerciseClientMetadata;
   const exerciseRefreshRotation =
     mode.startsWith("refresh") || exerciseDynamicRegistration;
   const exerciseConcurrentRefresh = mode === "refresh-race";
   test(
-    exerciseDynamicRegistration
-      ? "real HTTPS dynamic registration creates distinct durable clients and binds consent, refresh and logout"
-      : exerciseConcurrentRefresh
-        ? "real concurrent HTTPS refresh replay denies the family without invalidating another grant"
-        : exerciseRefreshRotation
-          ? "real OAuth refresh rotates, replay revokes only its family after restart, and logout denies renewal"
-          : persistReadConsent
-            ? "real durable read consent survives restart, retains only approved sources, and is revoked with its exact session"
-            : "real persisted MFA sessions through TLS survive restart with the admitted key and fail after rotation or revocation",
+    exerciseClientMetadata
+      ? "real HTTPS CIMD admits an exact pinned metadata document and rejects foreign client URLs"
+      : exerciseDynamicRegistration
+        ? "real HTTPS dynamic registration creates distinct durable clients and binds consent, refresh and logout"
+        : exerciseConcurrentRefresh
+          ? "real concurrent HTTPS refresh replay denies the family without invalidating another grant"
+          : exerciseRefreshRotation
+            ? "real OAuth refresh rotates, replay revokes only its family after restart, and logout denies renewal"
+            : persistReadConsent
+              ? "real durable read consent survives restart, retains only approved sources, and is revoked with its exact session"
+              : "real persisted MFA sessions through TLS survive restart with the admitted key and fail after rotation or revocation",
     { skip: !supported, timeout: 45000 },
     async (t) => {
       const seed = await localPreviewFixture(t, {
@@ -207,6 +217,11 @@ for (const mode of ["ephemeral", "durable", "refresh", "refresh-race", "dcr"]) {
       let backend;
       let runtime;
       let client;
+      let metadataServer;
+      let metadataRequests = 0;
+      let metadataDocument;
+      let metadataCA;
+      let metadataBody;
       const edge = createServer({ key, cert }, (request, response) => {
         if (!backend) return void response.writeHead(503).end();
         const headers = [
@@ -405,7 +420,65 @@ for (const mode of ["ephemeral", "durable", "refresh", "refresh-race", "dcr"]) {
         await start();
         assert.equal((await send(sessionPath, undefined, session)).status, 204);
         await stop();
-        const callback = "https://client.example.test/callback";
+        let callback = "https://client.example.test/callback";
+        if (exerciseClientMetadata) {
+          const keyPath = join(root, "metadata-key.pem"),
+            certPath = join(root, "metadata-cert.pem");
+          execFileSync(
+            "openssl",
+            [
+              "req",
+              "-new",
+              "-x509",
+              "-nodes",
+              "-newkey",
+              "ec",
+              "-pkeyopt",
+              "ec_paramgen_curve:prime256v1",
+              "-days",
+              "1",
+              "-subj",
+              "/CN=client.example.test",
+              "-addext",
+              "subjectAltName=DNS:client.example.test",
+              "-keyout",
+              keyPath,
+              "-out",
+              certPath,
+            ],
+            { stdio: "ignore", timeout: 5000 },
+          );
+          metadataCA = await readFile(certPath);
+          metadataServer = createServer(
+            { key: await readFile(keyPath), cert: metadataCA },
+            (request, response) => {
+              metadataRequests++;
+              if (
+                request.method !== "GET" ||
+                request.url !== "/metadata.json"
+              ) {
+                response.writeHead(404).end();
+                return;
+              }
+              response.setHeader("Content-Type", "application/json");
+              response.end(JSON.stringify(metadataBody));
+            },
+          ).listen(0, "127.0.0.1");
+          await once(metadataServer, "listening");
+          const metadataOrigin =
+            "https://client.example.test:" + metadataServer.address().port;
+          callback = metadataOrigin + "/callback";
+          metadataDocument = metadataOrigin + "/metadata.json";
+          metadataBody = {
+            client_id: metadataDocument,
+            redirect_uris: [callback],
+            grant_types: ["authorization_code", "refresh_token"],
+            response_types: ["code"],
+            token_endpoint_auth_method: "none",
+            application_type: "web",
+            client_name: "Synthetic metadata client",
+          };
+        }
         let clientId = "persisted-session-fixture";
         const fixtureCatalogue = {
           accountId: seed.adminId,
@@ -415,6 +488,14 @@ for (const mode of ["ephemeral", "durable", "refresh", "refresh-race", "dcr"]) {
           ...(exerciseRefreshRotation ? { exerciseRefreshRotation: true } : {}),
           ...(exerciseDynamicRegistration
             ? { exerciseDynamicRegistration: true }
+            : {}),
+          ...(exerciseClientMetadata
+            ? {
+                clientMetadataFixture: {
+                  document: metadataDocument,
+                  ca: metadataCA,
+                },
+              }
             : {}),
           redirectUri: callback,
           sources: [source, secondSource],
@@ -511,10 +592,13 @@ for (const mode of ["ephemeral", "durable", "refresh", "refresh-race", "dcr"]) {
             origin + "/.well-known/oauth-authorization-server",
           );
           assert.equal(discovery.status, 200);
-          assert.equal(
-            (await discovery.json()).registration_endpoint,
-            origin + "/reg",
-          );
+          const discoveryBody = await discovery.json();
+          assert.equal(discoveryBody.registration_endpoint, origin + "/reg");
+          if (exerciseClientMetadata)
+            assert.equal(
+              discoveryBody.client_id_metadata_document_supported,
+              true,
+            );
           for (const bad of [
             {
               ...registrationMetadata,
@@ -570,6 +654,7 @@ for (const mode of ["ephemeral", "durable", "refresh", "refresh-race", "dcr"]) {
         } else {
           assert.equal((await registerClient()).status, 404);
         }
+        if (exerciseClientMetadata) clientId = metadataDocument;
         const jwks = await fixtureFetch(origin + "/jwks");
         assert.equal(jwks.status, 200);
         const publicKeys = await jwks.json();
@@ -590,6 +675,17 @@ for (const mode of ["ephemeral", "durable", "refresh", "refresh-race", "dcr"]) {
             .update(verifier)
             .digest("base64url"),
         }).toString();
+        if (exerciseClientMetadata) {
+          const foreign = new URL(authorize.href);
+          foreign.searchParams.set(
+            "client_id",
+            "https://foreign.invalid/metadata.json",
+          );
+          const before = metadataRequests;
+          const denied = await fixtureFetch(foreign, { redirect: "manual" });
+          assert.equal(denied.status, 400);
+          assert.equal(metadataRequests, before);
+        }
         const jar = new Map([
           [
             session.slice(0, session.indexOf("=")),
@@ -706,6 +802,7 @@ for (const mode of ["ephemeral", "durable", "refresh", "refresh-race", "dcr"]) {
           }),
         });
         assert.equal(exchanged.status, 200);
+        if (exerciseClientMetadata) assert.ok(metadataRequests > 0);
         const issued = await exchanged.json();
         assert.ok(issued.access_token);
         if (exerciseRefreshRotation) assert.ok(issued.refresh_token);
@@ -769,6 +866,18 @@ for (const mode of ["ephemeral", "durable", "refresh", "refresh-race", "dcr"]) {
               }),
             })
           ).status;
+        }
+        if (exerciseClientMetadata) {
+          const trusted = metadataBody;
+          metadataBody = {
+            ...trusted,
+            jwks_uri: "https://foreign.invalid/keys",
+          };
+          assert.equal(await tokenStatus(issued.access_token), 401);
+          metadataBody = trusted;
+          // Transient invalid metadata is not a permanent revocation; the
+          // precise admitted document must again pass the live check.
+          assert.equal(await tokenStatus(issued.access_token), 200);
         }
         if (persistReadConsent) {
           await client.close();
@@ -1283,6 +1392,9 @@ for (const mode of ["ephemeral", "durable", "refresh", "refresh-race", "dcr"]) {
       } finally {
         await client?.close();
         await runtime?.close();
+        if (metadataServer) {
+          await new Promise((resolve) => metadataServer.close(resolve));
+        }
         await new Promise((resolve, reject) =>
           edge.close((error) => (error ? reject(error) : resolve())),
         );
