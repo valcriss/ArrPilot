@@ -364,6 +364,32 @@ test("SDK library scale: 10,000 films and 50,000 episodes with partial, unknown 
     assert.ok(result.structuredContent);
     return result.structuredContent;
   };
+  const beforeResourceListing = { ...hits };
+  const resourceTemplates = await owner.listResourceTemplates();
+  assert.ok(
+    resourceTemplates.resourceTemplates.some(
+      (e) => e.uriTemplate === "arrpilot://library/summary/{source}",
+    ),
+  );
+  assert.ok(
+    resourceTemplates.resourceTemplates.some(
+      (e) => e.uriTemplate === "arrpilot://quality/summary/{source}",
+    ),
+  );
+  assert.deepEqual(hits, beforeResourceListing);
+  const summaryUri = "arrpilot://library/summary/" + radarr;
+  const dynamicSummary = await owner.readResource({ uri: summaryUri });
+  assert.equal(dynamicSummary.contents[0].uri, summaryUri);
+  const summary = JSON.parse(dynamicSummary.contents[0].text);
+  assert.equal(summary.sources[0].source, radarr);
+  assert.equal(summary.sources[0].copies, 10000);
+  assert.ok(!JSON.stringify(dynamicSummary).includes(key));
+  const beforeDeniedResource = { ...hits };
+  await assert.rejects(
+    limited.readResource({ uri: "arrpilot://quality/summary/" + sonarr }),
+  );
+  await assert.rejects(owner.readResource({ uri: summaryUri + "?page=2" }));
+  assert.deepEqual(hits, beforeDeniedResource);
   const metrics = await successful(owner, "get_library_statistics", {
     sources: [radarr, sonarr],
   });
@@ -819,6 +845,10 @@ test("SDK library scale: 10,000 films and 50,000 episodes with partial, unknown 
     true,
   );
   assert.equal((await call(owner, "search_library", query)).isError, true);
+  await assert.rejects(
+    owner.readResource({ uri: "arrpilot://library/summary/" + sonarr }),
+  );
+  assert.deepEqual(hits, beforeRevoke);
   assert.deepEqual(hits, beforeRevoke);
   const remaining = await successful(owner, "search_library", {
     sources: [radarr],

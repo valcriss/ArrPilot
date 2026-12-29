@@ -122,6 +122,8 @@ export async function rehearseNativeCatalogueSdk(
       );
     };
     await checkDenied();
+    const queueResourceUri = "arrpilot://downloads/queue/" + source;
+    await assert.rejects(client.readResource({ uri: queueResourceUri }));
     assert.equal(
       await catalogue.consent.activate({
         id: consentId,
@@ -195,6 +197,17 @@ export async function rehearseNativeCatalogueSdk(
     assert.equal(queue.state, "observed");
     assert.equal(queue.totalRecords, 0);
     assert.deepEqual(queue.rows, []);
+    const observedResource = await client.readResource({
+      uri: queueResourceUri,
+    });
+    assert.equal(observedResource.contents[0].uri, queueResourceUri);
+    const resourceQueue = JSON.parse(observedResource.contents[0].text);
+    assert.equal(resourceQueue.kind, "radarr");
+    assert.equal(resourceQueue.state, "observed");
+    assert.equal(resourceQueue.totalRecords, 0);
+    assert.deepEqual(resourceQueue.rows, []);
+    assert.equal(resourceQueue.comparison, undefined);
+    assert.ok(!JSON.stringify(observedResource).includes(fixture.key));
     assert.equal(
       queue.pageSummary.scope,
       "current-page-entries-not-deduplicated",
@@ -352,6 +365,7 @@ export async function rehearseNativeCatalogueSdk(
     await checkDenied();
     assert.equal((await diagnosisCall()).isError, true);
     assert.equal((await queueCall()).isError, true);
+    await assert.rejects(client.readResource({ uri: queueResourceUri }));
     assert.equal((await pairCall()).isError, true);
     assert.equal((await historyCall()).isError, true);
     assert.equal((await evidenceCall()).isError, true);

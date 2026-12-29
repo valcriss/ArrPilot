@@ -8,6 +8,21 @@ Commencez par le [parcours OAuth HTTPS privé et les tests SDK isolés](https://
 
 Pour qualifier les vrais clients, utilisez un endpoint HTTPS de test approuvé séparément et deux droits de sources disjoints. Vérifiez découverte, autorisation, lecture du catalogue, refus d'une source non accordée, révocation et absence d'écriture sans confirmation. Notez client/version, build exact, résultat attendu et réel, sans jeton. Voir [issue #28](https://github.com/valcriss/ArrPilot/issues/28).
 
+## Ressources et prompts en lecture seule
+
+Après authentification bearer, `arrpilot://help` fournit les instructions statiques bilingues versionnées. Les ressources de données réutilisent exactement le lecteur vérifié et les portées de l'outil correspondant ; les modèles d'URI n'énumèrent pas les identifiants de sources et ne devinent jamais la source souhaitée. Remplacer les paramètres uniquement par des identifiants de sources sélectionnées et autorisées. Les lectures sont privées et fraîches, bornées à six secondes et 128 Kio de texte ; utiliser l'outil correspondant pour les autres pages ou des filtres plus précis. Une ressource indisponible ne signifie pas un catalogue vide. Aucune mise en cache des données, référence de comparaison, permission supplémentaire ou écriture automatique.
+
+| Ressource                                        | Portée supplémentaire à `library:read` | Observation retournée                                                                    |
+| ------------------------------------------------ | -------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `arrpilot://library/summary/{source}`            | Aucune                                 | Première page et couverture agrégée déclarée                                             |
+| `arrpilot://quality/summary/{source}`            | Aucune                                 | Statistiques/qualité déclarée, couverture inconnue                                       |
+| `arrpilot://downloads/queue/{source}`            | Aucune                                 | Première page native sans filtre ni comparaison                                          |
+| `arrpilot://calendar/upcoming/{sonarr}/{radarr}` | Aucune                                 | Sept jours UTC dont aujourd'hui, première page et totaux, événements surveillés déclarés |
+| `arrpilot://preferences/me/{source}`             | `preferences:read`                     | Préférences média propres au compte, via une source autorisée                            |
+| `arrpilot://system/health`                       | Consentement exact `supervision:read`  | Santé agrégée globale, sans identités de source ni secrets                               |
+
+Dix prompts statiques facultatifs en lecture seule (`weekly_media_summary`, `find_something_to_watch`, `diagnose_missing_episode`, `library_quality_review`, `check_system_health`, `complete_my_collections`, `upcoming_releases`, `review_download_queue`, `storage_review`, `discover_new_series`) n'acceptent aucun argument et n'appellent aucun outil lors de leur lecture. L'assistant doit toujours découvrir les outils effectivement disponibles et obtenir les sources et portées requises ; un prompt ne vaut pas autorisation. L'affichage réel Claude/ChatGPT et les ressources d'interface MCP Apps restent à qualifier.
+
 ## Procès-verbal de qualification des deux clients
 
 À exécuter séparément pour Claude et ChatGPT, sur la même révision candidate et un environnement de recette contenant exclusivement des données et sources fictives. L'ouverture d'un point HTTPS de test, son périmètre réseau et tout essai d'écriture doivent être autorisés séparément. N'utilisez pas les comptes, clés ou instances Arr d'une installation personnelle. Avant la session, vérifiez les capacités actuelles du client et de son abonnement (connecteur personnalisé, OAuth, outils et interface MCP Apps), sans présumer leur disponibilité.

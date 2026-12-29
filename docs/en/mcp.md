@@ -8,6 +8,21 @@ Start with the [private HTTPS OAuth walkthrough and isolated SDK tests](https://
 
 For actual client qualification, use an independently approved HTTPS test endpoint and two disjoint test source grants. Verify metadata/discovery, authorization, read-only catalogue, denial for an ungranted source, revocation and no write without explicit confirmation. Record the client name/version, exact build, expected result and actual result, without tokens. See [issue #28](https://github.com/valcriss/ArrPilot/issues/28).
 
+## Read-only resources and prompts
+
+After bearer authentication, `arrpilot://help` provides static versioned bilingual instructions. Optional data resources reuse exactly the tool's verified reader and scopes; templates never list available source IDs or guess which source the user meant. Replace the placeholders only with explicitly selected approved source IDs. All reads are private and fresh, have a six-second budget and a 128 KiB text limit; use the corresponding scoped tool for additional pages or a more detailed query. An unavailable resource is not an empty catalogue. There is no cache of data, comparison reference, permission addition or automatic write.
+
+| Resource                                         | Scope in addition to `library:read` | Returned observation                                                             |
+| ------------------------------------------------ | ----------------------------------- | -------------------------------------------------------------------------------- |
+| `arrpilot://library/summary/{source}`            | None                                | First library page and declared aggregate coverage                               |
+| `arrpilot://quality/summary/{source}`            | None                                | Aggregate declared quality/statistics, unknown coverage                          |
+| `arrpilot://downloads/queue/{source}`            | None                                | First unfiltered native queue page, no comparison                                |
+| `arrpilot://calendar/upcoming/{sonarr}/{radarr}` | None                                | Seven UTC days including today, first page and totals, declared monitored events |
+| `arrpilot://preferences/me/{source}`             | `preferences:read`                  | Own explicit media taste preferences via an approved source anchor               |
+| `arrpilot://system/health`                       | Exact `supervision:read` consent    | Global aggregate health, no source identities or secrets                         |
+
+Ten optional static read-only prompts (`weekly_media_summary`, `find_something_to_watch`, `diagnose_missing_episode`, `library_quality_review`, `check_system_health`, `complete_my_collections`, `upcoming_releases`, `review_download_queue`, `storage_review`, `discover_new_series`) take no arguments and never invoke a tool when retrieved. The assistant must still discover the actual tools and obtain the required source and scope; prompts are not authorization. Real Claude/ChatGPT rendering and MCP App UI resources remain unqualified.
+
 ## Acceptance record for the two real clients
 
 Run separately for Claude and ChatGPT, using the same candidate revision and a test environment containing only synthetic data and sources. Opening a test HTTPS endpoint, its network scope and any write rehearsal require separate authorization. Do not use personal Arr accounts, keys or instances. Before the session, verify the host and account's current capabilities (custom connector, OAuth, tools and MCP Apps), without assuming availability.

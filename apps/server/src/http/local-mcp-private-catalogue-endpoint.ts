@@ -1,3 +1,8 @@
+import { registerPrivateMcpDataResources } from "./local-mcp-data-resources.js";
+import {
+  privateMcpInstructions,
+  registerPrivateMcpGuidance,
+} from "./local-mcp-guidance.js";
 import {
   privateWatchCalendarMcpInput,
   privateWatchCalendarOutput,
@@ -763,10 +768,14 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
 }) {
   const transport = createMcpHandler(
     ({ authInfo }) => {
-      const server = new McpServer({
-        name: "arrpilot-private-catalogue",
-        version: "0.0.0",
-      });
+      const server = new McpServer(
+        { name: "arrpilot-private-catalogue", version: "0.0.0" },
+        { instructions: privateMcpInstructions },
+      );
+      if (authInfo?.scopes.includes("library:read")) {
+        registerPrivateMcpGuidance(server);
+        registerPrivateMcpDataResources(server, authInfo, options);
+      }
       if (options.recordToolObservation && authInfo)
         instrumentMcpToolCallbacks(
           server,
