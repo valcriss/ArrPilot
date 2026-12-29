@@ -781,7 +781,7 @@ export function createPrivateArrDraftInspection(
     };
   }
 
-  async function inspectGroupedAgenda(
+  async function readGroupedAgendaObservations(
     actor: string,
     sources: readonly (AgendaSource & { kind: "sonarr" | "radarr" })[],
     request: unknown,
@@ -815,12 +815,15 @@ export function createPrivateArrDraftInspection(
       }
     }
     const observed: SelectedGroupedCalendarObservation[] = [];
+    const revisions = new Map<string, string>();
     for (const r of readings) {
       const current =
         r.value?.state === "available" &&
         !r.source.permission.signal.aborted &&
         (await agendaBindingCurrent(actor, r.source, r.value.value.revision));
       const unavailable = { state: "unavailable" as const };
+      if (current && r.value?.state === "available")
+        revisions.set(r.source.id, r.value.value.revision);
       if (r.kind === "sonarr") {
         observed.push({
           source: r.source.id,
@@ -848,14 +851,26 @@ export function createPrivateArrDraftInspection(
       if (
         observed[i]!.observation.state === "observed" &&
         (s.permission.signal.aborted || !(await s.permission.stillSignedIn()))
-      )
+      ) {
+        revisions.delete(s.id);
         observed[i] = {
           source: s.id,
           kind: s.kind,
           observation: { state: "unavailable" },
         };
+      }
     }
-    return projectPrivateGroupedCalendar(q, observed);
+    return { query: q, observed, revisions };
+  }
+  async function inspectGroupedAgenda(
+    actor: string,
+    sources: readonly (AgendaSource & { kind: "sonarr" | "radarr" })[],
+    request: unknown,
+  ) {
+    const value = await readGroupedAgendaObservations(actor, sources, request);
+    return value
+      ? projectPrivateGroupedCalendar(value.query, value.observed)
+      : null;
   }
 
   async function inspectPersonalMixedAgenda(
@@ -2198,6 +2213,7 @@ export function createPrivateArrDraftInspection(
     inspectMixedAgenda,
     inspectPersonalMixedAgenda,
     inspectGroupedAgenda,
+    readGroupedAgendaObservations,
     exportMixedAgenda,
     collectMixedAgendaSubscription,
     checkMixedAgendaSubscriptionAccess,

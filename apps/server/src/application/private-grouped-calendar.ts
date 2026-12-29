@@ -117,6 +117,7 @@ function makeGroup(identity: Group["identity"], copies: Copy[]): Group {
 export function projectPrivateGroupedCalendar(
   q: GroupedCalendarQuery,
   sources: readonly SelectedGroupedCalendarObservation[],
+  matchedKeys?: ReadonlyMap<string, ReadonlySet<string>>,
 ) {
   if (
     sources.length !== q.sources.length ||
@@ -147,13 +148,21 @@ export function projectPrivateGroupedCalendar(
       });
       continue;
     }
+    const selected =
+      matchedKeys === undefined
+        ? value.candidates
+        : value.candidates.filter(
+            (e) =>
+              e.canonical !== undefined &&
+              matchedKeys.get(s.source)?.has(e.canonical) === true,
+          );
     summary.push({
       source: s.source,
       kind: s.kind,
       state: "observed",
-      events: value.candidates.length,
+      events: selected.length,
     });
-    for (const entry of value.candidates) {
+    for (const entry of selected) {
       candidates.push({
         copy: { source: s.source, event: entry.event },
         key: entry.canonical,

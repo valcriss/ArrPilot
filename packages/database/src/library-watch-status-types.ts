@@ -22,7 +22,7 @@ export type LibraryWatchEntry = {
   version: number;
   updatedAtMs: number | null;
 };
-export type LibraryWatchAction = "read" | "save" | "read-series";
+export type LibraryWatchAction = "read" | "save" | "read-series" | "read-batch";
 export type LibraryWatchResult =
   | { state: "visible" | "saved"; entry: LibraryWatchEntry; canEdit: boolean }
   | {
@@ -31,4 +31,5 @@ export type LibraryWatchResult =
       entries: LibraryWatchEntry[];
       canEdit: boolean;
     }
+  | { state: "batch"; entries: LibraryWatchEntry[] }
   | { state: "not-visible" | "invalid" | "unavailable" | "conflict" };

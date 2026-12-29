@@ -23,6 +23,7 @@ import {
   createLocalMcpLibraryLists,
   createLocalMcpPersonalCalendar,
   createLocalMcpGroupedCalendar,
+  createLocalMcpWatchCalendar,
   createLocalMcpLibraryOverview,
   createLocalMcpLibraryWatch,
   createLocalMcpLibraryQualityGoals,
@@ -382,6 +383,7 @@ test("local Web activation and current grant bind real TLS reads and separate MC
         libraryOverview: createLocalMcpLibraryOverview(mcpOptions, oauth),
         readPersonalCalendar: createLocalMcpPersonalCalendar(mcpOptions, oauth),
         readGroupedCalendar: createLocalMcpGroupedCalendar(mcpOptions, oauth),
+        readWatchCalendar: createLocalMcpWatchCalendar(mcpOptions, oauth),
         libraryLists: createLocalMcpLibraryLists(
           mcpOptions,
           oauth,
@@ -517,6 +519,50 @@ test("local Web activation and current grant bind real TLS reads and separate MC
     arguments: sdkGroupedQuery,
   });
   assert.deepEqual(groupedSdk.structuredContent, sdkGroupedWeb.result);
+  const unknownWatchQuery = {
+    ...sdkGroupedQuery,
+    watchScope: "exact-item",
+    watchStatus: "unknown",
+  };
+  const unknownWatchWeb = await run({
+    action: "watch-calendar",
+    query: unknownWatchQuery,
+  });
+  const unknownWatchSdk = await ownerSdk.callTool({
+    name: "get_watch_calendar",
+    arguments: unknownWatchQuery,
+  });
+  assert.equal(
+    unknownWatchWeb.state,
+    "watch-calendar",
+    JSON.stringify(unknownWatchWeb),
+  );
+  assert.deepEqual(unknownWatchSdk.structuredContent, unknownWatchWeb.result);
+  assert.equal(unknownWatchSdk.structuredContent.totalCopies, 4);
+  assert.equal(
+    unknownWatchSdk.structuredContent.watch.sources.reduce(
+      (n, s) => n + s.unknownWatch,
+      0,
+    ),
+    4,
+  );
+  const unknownWatchBefore = fixtures
+    .get(sonarrId)
+    .fixture.countReads().received;
+  assert.equal(
+    (
+      await recipientSdk.callTool({
+        name: "get_watch_calendar",
+        arguments: unknownWatchQuery,
+      })
+    ).isError,
+    true,
+  );
+  assert.equal(
+    fixtures.get(sonarrId).fixture.countReads().received,
+    unknownWatchBefore,
+  );
+
   const scopeOverflowBefore = fixtures
     .get(sonarrCopyId)
     .fixture.countReads().received;
@@ -1769,6 +1815,50 @@ test("local Web activation and current grant bind real TLS reads and separate MC
     "watched",
   );
   assert.equal(totalReads(), beforeList);
+  const watchedQuery = {
+    ...sdkGroupedQuery,
+    watchStatus: "watched",
+    watchScope: "exact-item",
+  };
+  const watched = await ownerSdk.callTool({
+    name: "get_watch_calendar",
+    arguments: watchedQuery,
+  });
+  assert.equal(watched.structuredContent.totalMatches, 1);
+  assert.equal(watched.structuredContent.groups[0].copies[0].source, radarrId);
+  const abandoned = await recipientSdk.callTool({
+    name: "get_watch_calendar",
+    arguments: {
+      ...watchedQuery,
+      watchStatus: "abandoned",
+      sources: [{ source: radarrId, kind: "radarr" }],
+    },
+  });
+  assert.equal(abandoned.structuredContent.totalMatches, 1);
+  assert.equal(
+    (
+      await recipientSdk.callTool({
+        name: "get_watch_calendar",
+        arguments: {
+          ...watchedQuery,
+          sources: [{ source: radarrId, kind: "radarr" }],
+        },
+      })
+    ).structuredContent.totalMatches,
+    0,
+  );
+  assert.equal(
+    (
+      await run({
+        action: "watch-calendar",
+        query: {
+          ...watchedQuery,
+          sources: [{ source: radarrId, kind: "radarr" }],
+        },
+      })
+    ).result.totalMatches,
+    1,
+  );
   const presence = await secondRun({
     action: "lists-presence",
     draftId: radarrId,
@@ -2363,6 +2453,46 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   );
   son.setReferenceScenario("normal");
   assert.equal(son.countSeriesPosts() + son.countEpisodeMonitoringPuts(), 0);
+
+  // Series-level status is a distinct declaration; it never becomes episode status.
+  const seriesWatch = await ownerSdk.callTool({
+    name: "set_watch_status",
+    arguments: {
+      source: sonarrId,
+      target: { kind: "series", canonicalId: 401 },
+      status: "in-progress",
+      expectedVersion: 0,
+      confirmedByUser: true,
+    },
+  });
+  assert.equal(seriesWatch.structuredContent.entry.status, "in-progress");
+  const seriesMode = {
+    ...sdkGroupedQuery,
+    watchStatus: "in-progress",
+    watchScope: "series-or-film",
+  };
+  const seriesCalendar = await ownerSdk.callTool({
+    name: "get_watch_calendar",
+    arguments: seriesMode,
+  });
+  assert.equal(seriesCalendar.structuredContent.totalMatches, 3);
+  assert.ok(
+    seriesCalendar.structuredContent.groups.every((g) => g.kind === "episode"),
+  );
+  const notInherited = await ownerSdk.callTool({
+    name: "get_watch_calendar",
+    arguments: { ...seriesMode, watchScope: "exact-item" },
+  });
+  assert.equal(notInherited.structuredContent.totalMatches, 0);
+  assert.equal(
+    (
+      await run({
+        action: "watch-calendar",
+        query: { ...seriesMode, sources: groupedQuery.sources },
+      })
+    ).result.totalCopies,
+    6,
+  );
 
   for (const [id, { fixture }] of fixtures) {
     assert.equal(

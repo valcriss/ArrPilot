@@ -12084,7 +12084,7 @@ test("active source agenda filters surveillance with full-window statistics and 
             },
           });
         }
-        if (q.action === "grouped-calendar") {
+        if (q.action === "grouped-calendar" || q.action === "watch-calendar") {
           requests.push(q);
           const episode = {
             kind: "episode",
@@ -12099,8 +12099,26 @@ test("active source agenda filters surveillance with full-window statistics and 
           };
           return route.fulfill({
             json: {
-              state: "grouped-calendar",
+              state: q.action,
               result: {
+                ...(q.action === "watch-calendar"
+                  ? {
+                      watch: {
+                        basis: "account-declared-watch-status",
+                        scope: q.query.watchScope,
+                        status: q.query.watchStatus,
+                        sources: q.query.sources.map((s) => ({
+                          source: s.source,
+                          state:
+                            s.source === radarr ? "unavailable" : "observed",
+                          candidates: s.source === radarr ? null : 1,
+                          unknownIdentity: s.source === radarr ? null : 0,
+                          unknownWatch: s.source === radarr ? null : 0,
+                          matched: s.source === radarr ? null : 1,
+                        })),
+                      },
+                    }
+                  : {}),
                 basis: "canonical-source-declared-events-only",
                 state: q.query.sources.some((s) => s.source === radarr)
                   ? "partial"
@@ -12481,6 +12499,22 @@ test("active source agenda filters surveillance with full-window statistics and 
       },
     });
     expect(requests.at(-1).query.sonarrSource).toBeUndefined();
+    await panel.getByLabel("Filtre de visionnage").selectOption("in-progress");
+    await panel
+      .getByLabel("Niveau de déclaration")
+      .selectOption("series-or-film");
+    await panel.getByRole("button", { name: "Lire l’agenda commun" }).click();
+    await expect(
+      panel.getByText(
+        /Visionnage déclaré : En cours · série\/film · 2\/2 copies filtrées/,
+      ),
+    ).toBeVisible();
+    await expect(panel.getByText(/Dates déclarées différentes/)).toBeVisible();
+    expect(requests.at(-1)).toMatchObject({
+      action: "watch-calendar",
+      query: { watchScope: "series-or-film", watchStatus: "in-progress" },
+    });
+    await expect(save).toBeDisabled();
     await panel.getByLabel("Regrouper plusieurs sources").uncheck();
     await panel.getByRole("button", { name: "Lire l’agenda commun" }).click();
     await expect(save).toBeEnabled();

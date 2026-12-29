@@ -6548,6 +6548,19 @@ function makePrivateMixedAgenda(items, active=false) {
     });
   }
   if(active)form.append(groupFields);
+  const watchFilter=make("select"),watchScope=make("select");
+  const watchLabels=locale==="fr"?{unknown:"Visionnage inconnu","to-watch":"À regarder","in-progress":"En cours",watched:"Regardé",abandoned:"Abandonné",rewatch:"À revoir"}:{unknown:"Unknown watch status","to-watch":"To watch","in-progress":"In progress",watched:"Watched",abandoned:"Abandoned",rewatch:"Rewatch"};
+  watchFilter.add(new Option(locale==="fr"?"Tous les états":"All statuses",""));
+  for(const [value,name] of Object.entries(watchLabels))watchFilter.add(new Option(name,value));
+  watchScope.add(new Option(locale==="fr"?"Épisode ou film exact":"Exact episode or film","exact-item"));
+  watchScope.add(new Option(locale==="fr"?"Série ou film (déclaration globale)":"Series or film (overall declaration)","series-or-film"));
+  if(active){
+    field(locale==="fr"?"Filtre de visionnage":"Watch filter",watchFilter);
+    field(locale==="fr"?"Niveau de déclaration":"Declaration level",watchScope);
+    watchFilter.parentElement.parentElement.hidden=true;watchScope.parentElement.parentElement.hidden=true;
+    watchScope.disabled=true;
+    watchFilter.addEventListener("change",()=>{watchScope.disabled=!watchFilter.value;});
+  }
   const personalList = make("select");
   const personalLabel = locale==="fr"?"Liste personnelle":"Personal list";
   const personalAll = locale==="fr"?"Agenda complet (sans liste)":"Full calendar (no list)";
@@ -6603,6 +6616,10 @@ function makePrivateMixedAgenda(items, active=false) {
     sonarr.required=!grouped;radarr.required=!grouped;
     for(const element of [sonarr.parentElement.parentElement,radarr.parentElement.parentElement,...(active?[personalList.parentElement.parentElement,personalLoad,personalStatus,personalPages]:[])])element.hidden=grouped;
     groupFields.hidden=!grouped;
+    if(active){
+      watchFilter.parentElement.parentElement.hidden=!grouped;watchScope.parentElement.parentElement.hidden=!grouped;
+      if(!grouped){watchFilter.value="";watchScope.value="exact-item";watchScope.disabled=true;}
+    }
     resetPersonalLists();clear();
   }
   const date = (label) => {
@@ -6810,6 +6827,22 @@ function makePrivateMixedAgenda(items, active=false) {
     for(const [id,n] of pageCounts)if(n>states.get(id).events)throw Error("grouped counts");
     results.replaceChildren(lines);
     stats.textContent=tr("Événements regroupés : ","Grouped events: ")+data.totalMatches+" · "+tr("Copies observées : ","Observed copies: ")+data.totalCopies+" · "+tr("Identités non recoupées : ","Unmatched identities: ")+data.sourceOnlyGroups+". "+tr("Déclarations Arr uniquement. Export et création d’abonnement disponibles pour l’agenda de deux sources.","Arr declarations only. Export and new subscriptions are available for the two-source agenda.");
+    if(query.watchStatus){
+      const w=data.watch;
+      if(!w||w.basis!=="account-declared-watch-status"||w.status!==query.watchStatus||w.scope!==query.watchScope||!Array.isArray(w.sources)||w.sources.length!==data.sources.length)throw Error("watch coverage");
+      let knownCandidates=0,unknownIdentity=0,unknownWatch=0,matched=0;
+      for(const [i,s] of w.sources.entries()){
+        const base=data.sources[i];
+        if(s.source!==base.source||s.state!==base.state)throw Error("watch source");
+        if(s.state==="unavailable"){
+          if([s.candidates,s.unknownIdentity,s.unknownWatch,s.matched].some(v=>v!==null))throw Error("watch unavailable");continue;
+        }
+        if(![s.candidates,s.unknownIdentity,s.unknownWatch,s.matched].every(validCount)||s.unknownIdentity>s.candidates||s.unknownWatch>s.candidates-s.unknownIdentity||s.matched>s.candidates-s.unknownIdentity||s.matched!==base.events||
+          query.watchStatus==="unknown"&&s.matched!==s.unknownWatch)throw Error("watch counts");
+        knownCandidates+=s.candidates;unknownIdentity+=s.unknownIdentity;unknownWatch+=s.unknownWatch;matched+=s.matched;
+      }
+      stats.textContent+=" "+tr("Visionnage déclaré : ","Declared watch status: ")+watchLabels[w.status]+" · "+(w.scope==="series-or-film"?tr("série/film","series/film"):tr("épisode/film exact","exact episode/film"))+" · "+matched+"/"+knownCandidates+" "+tr("copies filtrées","matching copies")+". "+tr("Identité inconnue exclue : ","Unknown identity excluded: ")+unknownIdentity+" · "+tr("Visionnage inconnu : ","Watch status unknown: ")+unknownWatch+". "+tr("Aucun statut d’épisode déduit d’un fichier ou du statut de sa série.","No episode status inferred from a file or its series declaration.");
+    }else if(data.watch!==undefined)throw Error("unexpected watch");
     status.textContent=(unavailable.length?copy.partial+unavailable.join(", ")+". ":"")+(data.totalMatches?copy.count+data.totalMatches:copy.empty);
     const button=(name,target)=>{const b=make("button",name);b.type="button";b.addEventListener("click",()=>void read(target));return b;};
     if(query.page>1)pages.append(button(copy.previous,query.page-1)," ");
@@ -6823,11 +6856,12 @@ function makePrivateMixedAgenda(items, active=false) {
     const fileState = files.value;
     const eventKind = eventTypes.value;
     const grouped=active&&groupMode.checked;
+    const watchStatus=grouped?watchFilter.value:"";
     const selected=groupChoices.filter(x=>x.box.checked).map(x=>({source:x.source,kind:x.kind}));
     const listId=active&&!grouped?personalList.value:"";
     if(listId&&listSource!==sonarr.value){resetPersonalLists();status.textContent=copy.denied;return;}
     const filters={window,page,...(fileState?{fileState}:{}),...(eventKind?{eventKind}:{}),...(active&&monitoring.value?{monitoring:monitoring.value}:{})};
-    const query=grouped?{sources:selected,...filters}:{sonarrSource:sonarr.value,radarrSource:radarr.value,...filters,...(active?{includeStatistics:true,...(listId?{listId}:{})}:{})};
+    const query=grouped?{sources:selected,...filters,...(watchStatus?{watchStatus,watchScope:watchScope.value}:{})}:{sonarrSource:sonarr.value,radarrSource:radarr.value,...filters,...(active?{includeStatistics:true,...(listId?{listId}:{})}:{})};
     const start = Date.parse(window.from), end = Date.parse(window.to);
     if ((grouped?selected.length<1||selected.length>4:!sonarr.value||!radarr.value) || !Number.isFinite(start) || !Number.isFinite(end) ||
         end < start || end - start >= ${maxPrivateSonarrCalendarDays} * 86_400_000 ||
@@ -6844,7 +6878,7 @@ function makePrivateMixedAgenda(items, active=false) {
       const response = await fetch(active?"${activeArrConnectionsPath}":"${privateArrDraftMixedAgendaPath}", {
         method: "POST", cache: "no-store", signal: stop.signal,
         headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
-        body: JSON.stringify(active?{action:grouped?"grouped-calendar":listId?"personal-calendar":"calendar-overview",query}:query),
+        body: JSON.stringify(active?{action:grouped?(watchStatus?"watch-calendar":"grouped-calendar"):listId?"personal-calendar":"calendar-overview",query}:query),
       });
       if (!valid()) return;
       if (response.status === 401 || response.status === 403) {
@@ -6853,7 +6887,7 @@ function makePrivateMixedAgenda(items, active=false) {
       }
       if (!response.ok) throw new Error("unavailable");
       const parsed = await response.json();
-      if(grouped){if(parsed.state!=="grouped-calendar"||!valid())throw Error("unavailable");renderGrouped(parsed.result,query);return;}
+      if(grouped){if(parsed.state!==(watchStatus?"watch-calendar":"grouped-calendar")||!valid())throw Error("unavailable");renderGrouped(parsed.result,query);return;}
       const personal=active&&listId&&parsed.state==="personal-calendar"?parsed.result:null;
       if(listId&&(!personal||personal.basis!=="selected-visible-list-canonical-identity-only"||personal.list?.id!==listId||!Number.isSafeInteger(personal.list.version)||!Number.isSafeInteger(personal.list.items)||personal.list.items<0||personal.list.items>100||!["favorites","watch-later","custom"].includes(personal.list.kind)||!personal.unidentifiedSourceRows))throw Error("unavailable");
       const data=active?(listId?personal.agenda:parsed.state==="calendar-overview"?parsed.result:null):parsed;

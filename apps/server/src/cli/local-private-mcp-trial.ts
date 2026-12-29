@@ -27,6 +27,7 @@ import {
   createLocalMcpLibraryLists,
   createLocalMcpPersonalCalendar,
   createLocalMcpGroupedCalendar,
+  createLocalMcpWatchCalendar,
   createLocalMcpLibraryWatch,
   createLocalMcpLibraryQualityGoals,
   createLocalMcpLibraryOverview,
@@ -431,6 +432,11 @@ export async function startLocalPrivateMcpTrial(
               },
               catalogue.consent,
             ),
+            readWatchCalendar: createLocalMcpWatchCalendar(inspection, {
+              readConsent: catalogue.consent.read,
+              revalidate: ({ token }) =>
+                runtime?.revalidate(token) ?? Promise.resolve(null),
+            }),
             readGroupedCalendar: createLocalMcpGroupedCalendar(inspection, {
               readConsent: catalogue.consent.read,
               revalidate: ({ token }) =>
