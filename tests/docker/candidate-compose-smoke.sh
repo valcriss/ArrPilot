@@ -48,3 +48,9 @@ docker exec "$server" node /app/docker/local-healthcheck.mjs
 report=$("${command[@]}" run --rm --no-deps --pull never --entrypoint node server /app/apps/server/dist/local-admin.js doctor)
 jq -e '.database == "verified" and .administrator == "missing" and .secondFactor == "unchecked"' <<<"$report"
 echo "Isolated candidate Compose initialized the private volume, passed liveness and restart, and correctly remains not ready for user login."
+
+# On disposable GitHub-hosted Linux runners only, exercise the actual private
+# service on the exact same already-loaded pair (also after anonymous GHCR pull).
+if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+  bash "$root/tests/docker/private-web-service-native-smoke.sh" "$runtime" "$initializer"
+fi

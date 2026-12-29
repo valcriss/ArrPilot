@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { createServer } from "node:net";
+import { get as httpGet } from "node:http";
+import { setTimeout, clearTimeout } from "node:timers";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -16,6 +19,10 @@ import {
 import { enableDatabaseWal } from "../../../packages/database/src/wal-maintenance.mjs";
 import { applyMigrations } from "../../../packages/database/test/prisma-fixture.mjs";
 import { runLocalAdmin } from "../dist/cli/local-admin.js";
+import {
+  localPreviewFixture,
+  localPreviewFixtureCode,
+} from "./local-preview-fixture.mjs";
 
 function consoleCapture(isTerminal = true) {
   const out = [];
@@ -137,6 +144,282 @@ test("preview serve requires an interactive terminal and respects an already-abo
   );
   assert.deepEqual(active.out, []);
   assert.deepEqual(active.err, []);
+});
+
+test("private service starts on an explicit loopback port without a terminal, preserves bootstrap proof and shuts down on SIGTERM", async (t) => {
+  const { env, file, digest } = await fixture(t);
+  const dir = await mkdtemp(join(tmpdir(), "arrpilot-private-service-key-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const keyFile = join(dir, "fixture.key");
+  await writeFile(keyFile, "ab".repeat(32), { mode: 0o600 });
+  const reservation = createServer();
+  await new Promise((resolve) => reservation.listen(0, "127.0.0.1", resolve));
+  const port = reservation.address().port;
+  await new Promise((resolve) => reservation.close(resolve));
+  const serviceEnv = {
+    ...env,
+    ARRPILOT_ENCRYPTION_KEY_FILE: keyFile,
+    ARRPILOT_PORT: String(port),
+    ARRPILOT_PRIVATE_SERVICE_MODE: "setup",
+  };
+  const redirected = consoleCapture(false);
+  assert.equal(
+    await runLocalAdmin(
+      ["private-service-serve"],
+      { ...serviceEnv, ARRPILOT_BIND_ADDRESS: "0.0.0.0" },
+      redirected.io,
+    ),
+    2,
+  );
+  assert.equal(redirected.out.length, 0);
+  assert.doesNotMatch(redirected.err.join(""), /0\.0\.0\.0|fixture\.key/);
+  const entry = fileURLToPath(
+    new URL("../dist/local-admin.js", import.meta.url),
+  );
+  const cleanEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("ARRPILOT_")),
+  );
+  const before = digest();
+  const child = spawn(process.execPath, [entry, "private-service-serve"], {
+    env: { ...cleanEnv, ...serviceEnv },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const exited = once(child, "exit");
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null)
+      child.kill("SIGKILL");
+    await exited;
+  });
+  let stdout = "",
+    stderr = "";
+  child.stderr.setEncoding("utf8").on("data", (chunk) => {
+    stderr += chunk;
+  });
+  child.stdout.setEncoding("utf8");
+  await new Promise((resolve, reject) => {
+    const timeout = setTimeout(
+      () => reject(new Error("Service did not announce fixed local origin")),
+      10_000,
+    );
+    child.once("exit", () => {
+      clearTimeout(timeout);
+      reject(new Error("Service exited before local startup"));
+    });
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+      if (stdout.includes("\n")) {
+        clearTimeout(timeout);
+        resolve();
+      }
+    });
+  });
+  const origin = `http://127.0.0.1:${port}`;
+  assert.equal(stdout.trim(), origin);
+  assert.deepEqual(
+    await (await globalThis.fetch(origin + "/health/live")).json(),
+    {
+      status: "ok",
+    },
+  );
+  assert.equal(
+    (await globalThis.fetch(origin + "/", { redirect: "manual" })).status,
+    303,
+  );
+  assert.equal(
+    (await globalThis.fetch(origin + "/api/v1/demo/instance-drafts")).status,
+    401,
+  );
+  const forged = await new Promise((resolve, reject) => {
+    const request = httpGet(
+      origin + "/health/live",
+      {
+        headers: { Host: "fixture.invalid" },
+      },
+      (response) => {
+        response.resume();
+        resolve(response.statusCode);
+      },
+    );
+    request.once("error", reject);
+    request.setTimeout(4000, () =>
+      request.destroy(new Error("Fixture timeout")),
+    );
+  });
+  assert.equal(forged, 403);
+  child.kill("SIGTERM");
+  assert.deepEqual(await exited, [0, null]);
+  assert.equal(stderr, "");
+  assert.equal(digest(), before);
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  await lease.release();
+  await assert.rejects(globalThis.fetch(origin + "/health/live"));
+});
+
+test("active private-service admission accepts a pinned synthetic file, rejects old sessions and preserves MFA", async (t) => {
+  const f = await localPreviewFixture(t);
+  const approval = join(dirname(f.file), "pinned-fixture-approval.json");
+  // This is an invented, non-resolving source identity, not an actual Arr
+  // instance. No draft or activation exists and no native call is possible.
+  await writeFile(
+    approval,
+    JSON.stringify({
+      version: 1,
+      sources: [
+        {
+          draftId: "arr-00000000-0000-4000-8000-000000000001",
+          baseUrl: "https://sonarr-private-fixture.invalid/",
+          address: "192.168.249.17",
+          keySha256: "ab".repeat(32),
+        },
+      ],
+    }),
+    { mode: 0o600 },
+  );
+  const reservation = createServer();
+  await new Promise((resolve) => reservation.listen(0, "127.0.0.1", resolve));
+  const port = reservation.address().port;
+  await new Promise((resolve) => reservation.close(resolve));
+  const env = {
+    ...f.env,
+    ARRPILOT_PORT: String(port),
+    ARRPILOT_PRIVATE_SERVICE_MODE: "active",
+    ARRPILOT_PRIVATE_ARR_APPROVAL_FILE: approval,
+  };
+  const failed = consoleCapture(false);
+  assert.equal(
+    await runLocalAdmin(
+      ["private-service-serve"],
+      {
+        ...env,
+        ARRPILOT_PRIVATE_ARR_APPROVAL_FILE: join(
+          dirname(f.file),
+          "missing-fixture.json",
+        ),
+      },
+      failed.io,
+    ),
+    1,
+  );
+  assert.equal(failed.out.length, 0);
+  assert.doesNotMatch(
+    failed.err.join(""),
+    /missing-fixture|private-fixture\.invalid/,
+  );
+
+  const publicPin = join(dirname(f.file), "public-fixture-approval.json");
+  await writeFile(
+    publicPin,
+    JSON.stringify({
+      version: 1,
+      sources: [
+        {
+          draftId: "arr-00000000-0000-4000-8000-000000000001",
+          baseUrl: "https://sonarr-private-fixture.invalid/",
+          address: "203.0.113.7",
+          keySha256: "ab".repeat(32),
+        },
+      ],
+    }),
+    { mode: 0o600 },
+  );
+  const refused = consoleCapture(false);
+  assert.equal(
+    await runLocalAdmin(
+      ["private-service-serve"],
+      {
+        ...env,
+        ARRPILOT_PRIVATE_ARR_APPROVAL_FILE: publicPin,
+      },
+      refused.io,
+    ),
+    1,
+  );
+  assert.equal(refused.out.length, 0);
+  assert.doesNotMatch(refused.err.join(""), /203\.0\.113\.7|public-fixture/);
+
+  const control = new globalThis.AbortController();
+  const c = consoleCapture(false);
+  let announce;
+  const ready = new Promise((resolve) => {
+    announce = resolve;
+  });
+  const task = runLocalAdmin(
+    ["private-service-serve"],
+    env,
+    {
+      ...c.io,
+      stdout: (line) => {
+        c.out.push(line);
+        announce(line.trim());
+      },
+    },
+    control.signal,
+  );
+  try {
+    const origin = await Promise.race([
+      ready,
+      task.then((code) => {
+        throw new Error("Private service stopped before admission: " + code);
+      }),
+    ]);
+    assert.equal(origin, `http://127.0.0.1:${port}`);
+    const old = await globalThis.fetch(origin + "/", {
+      headers: { Cookie: "arrpilot-dev-session=" + f.previous },
+      redirect: "manual",
+    });
+    assert.equal(old.status, 303);
+    await old.body?.cancel();
+    const login = await globalThis.fetch(
+      origin + "/api/v1/demo/login/password",
+      {
+        method: "POST",
+        headers: { Origin: origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ email: f.email, password: f.password }),
+      },
+    );
+    assert.equal(login.status, 204);
+    const challenge = login.headers
+      .getSetCookie()
+      .find((entry) => entry.startsWith("arrpilot-dev-challenge="))
+      ?.split(";")[0];
+    assert.ok(challenge);
+    const signed = await globalThis.fetch(origin + "/api/v1/demo/login/totp", {
+      method: "POST",
+      headers: {
+        Origin: origin,
+        "Content-Type": "application/json",
+        Cookie: challenge,
+      },
+      body: JSON.stringify({ code: localPreviewFixtureCode() }),
+    });
+    assert.equal(signed.status, 204);
+    const session = signed.headers
+      .getSetCookie()
+      .find((entry) => entry.startsWith("arrpilot-dev-session="))
+      ?.split(";")[0];
+    assert.ok(session);
+    const page = await globalThis.fetch(origin + "/", {
+      headers: { Cookie: session },
+    });
+    assert.equal(page.status, 200);
+    await page.body?.cancel();
+    const drafts = await globalThis.fetch(
+      origin + "/api/v1/demo/instance-drafts",
+      { headers: { Cookie: session } },
+    );
+    assert.equal(drafts.status, 200);
+    const result = await drafts.json();
+    assert.deepEqual(result.items, []);
+    assert.deepEqual(c.err, []);
+    assert.equal(c.out.length, 1);
+  } finally {
+    control.abort();
+    assert.equal(await task, 0);
+  }
+  const lease = await acquireStartupDatabase(f.file);
+  assert.equal(lease.status, "verified");
+  await lease.release();
 });
 
 test("compiled CLI refuses piped stdout without changing the pending proof", async (t) => {

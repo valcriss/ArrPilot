@@ -1,0 +1,41 @@
+# Opt-in Linux candidate Web service, only on host loopback.
+# Stop the ordinary server first. No public ingress or Arr source I/O in setup mode.
+services:
+  private-web-service:
+    image: "ghcr.io/valcriss/arrpilot-candidate@${ARRPILOT_RUNTIME_DIGEST:?Set the verified runtime index digest}"
+    profiles: [private-web-service]
+    network_mode: host
+    pull_policy: never
+    restart: "no"
+    user: "10001:10001"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
+    stop_grace_period: 60s
+    logging:
+      driver: "none"
+    entrypoint: [node, /app/apps/server/dist/local-admin.js]
+    command: [private-service-serve]
+    environment:
+      ARRPILOT_DATABASE_FILE: /var/lib/arrpilot/data/arrpilot.sqlite
+      ARRPILOT_ENCRYPTION_KEY_FILE: /run/arrpilot/installation.key
+      ARRPILOT_PORT: "${ARRPILOT_PRIVATE_WEB_PORT:?Choose a private non-privileged loopback port}"
+      ARRPILOT_PRIVATE_SERVICE_MODE: setup
+    volumes:
+      - type: volume
+        source: installation-data
+        target: /var/lib/arrpilot
+      - type: bind
+        source: "${ARRPILOT_PRIVATE_WEB_KEY_FILE:?Set the absolute private installation key file}"
+        target: /run/arrpilot/installation.key
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: [CMD, node, /app/docker/local-healthcheck.mjs]
+      interval: 10s
+      timeout: 3s
+      start_period: 15s
+      retries: 3

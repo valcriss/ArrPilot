@@ -3,6 +3,7 @@ import { reviewDeploymentConfiguration } from "../application/deployment-configu
 import { readDatabaseFile } from "../config.js";
 import { runLocalTotpServe } from "./local-totp-serve.js";
 import { runLocalPreviewServe } from "./local-preview-serve.js";
+import { readPrivateWebServiceConfig } from "./private-web-service-config.js";
 import {
   installationDoctor,
   localServerVersion,
@@ -22,7 +23,7 @@ type Console = Readonly<{
 }>;
 
 const usage =
-  "Usage: node apps/server/dist/local-admin.js <version|doctor|review-deployment|bootstrap-token|bootstrap-terminal|totp-terminal|bootstrap-serve|totp-serve|preview-serve|source-setup-serve|mcp-trial-serve|notification-seal>\n";
+  "Usage: node apps/server/dist/local-admin.js <version|doctor|review-deployment|bootstrap-token|bootstrap-terminal|totp-terminal|bootstrap-serve|totp-serve|preview-serve|source-setup-serve|private-service-serve|mcp-trial-serve|notification-seal>\n";
 
 export async function runLocalAdmin(
   argv: readonly string[],
@@ -35,6 +36,25 @@ export async function runLocalAdmin(
     return 0;
   }
   const command = argv[0];
+  if (argv.length === 1 && command === "private-service-serve") {
+    const config = readPrivateWebServiceConfig(env);
+    if (!config) {
+      io.stderr(
+        "Invalid private candidate service configuration. Specify a fixed loopback port, private key file, database and explicit setup or active mode.\n",
+      );
+      return 2;
+    }
+    return runLocalPreviewServe(
+      config.databaseFile,
+      config.previewEnv,
+      io,
+      signal,
+      "source-setup",
+      undefined,
+      undefined,
+      config.port,
+    );
+  }
   if (argv.length === 1 && command === "review-deployment") {
     const result = reviewDeploymentConfiguration(env);
     io.stdout(JSON.stringify(result) + "\n");

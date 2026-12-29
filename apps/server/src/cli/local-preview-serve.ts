@@ -79,8 +79,21 @@ export async function runLocalPreviewServe(
     typeof createLocalWebLoginRoutes
   >[0]["privateMcpConsent"],
   releaseGrabQualification?: LocalReleaseGrabQualification,
+  fixedLoopbackPort?: number,
 ) {
   if (signal?.aborted) return 0;
+  if (
+    fixedLoopbackPort !== undefined &&
+    (mode !== "source-setup" ||
+      !Number.isSafeInteger(fixedLoopbackPort) ||
+      fixedLoopbackPort < 1024 ||
+      fixedLoopbackPort > 65535 ||
+      privateMcpConsent !== undefined ||
+      releaseGrabQualification !== undefined)
+  ) {
+    io.stderr("Invalid fixed private Web service listener.\n");
+    return 2;
+  }
   try {
     const bundle = await loadLocalWebPreviewBundle();
     const sourceSetup = mode !== "preview";
@@ -346,7 +359,7 @@ export async function runLocalPreviewServe(
       };
       try {
         const listening = once(server, "listening");
-        server.listen(0, "127.0.0.1");
+        server.listen(fixedLoopbackPort ?? 0, "127.0.0.1");
         await listening;
         const closed = once(server, "close");
         signal?.addEventListener("abort", stop, { once: true });
