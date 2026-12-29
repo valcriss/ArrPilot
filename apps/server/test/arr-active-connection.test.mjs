@@ -891,6 +891,55 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   assert.equal(complete.structuredContent.rows[0].seasonNumber, 3);
   assert.equal(complete.structuredContent.rows[0].declaredEpisodes, 2);
   assert.equal(complete.structuredContent.counts.unknown, 1);
+  const webCatalogue = await run({ action: "read", draftId: sonarrId });
+  const webProof = webCatalogue.episodeSelections["21"];
+  assert.match(webProof, /^[0-9]{13}[.][a-f0-9]{64}$/);
+  const webSeason = (query) => ({
+    action: "season-calendar",
+    draftId: sonarrId,
+    seriesId: 21,
+    selection: webProof,
+    query: { source: sonarrId, ...query },
+  });
+  for (const [query, mcp] of [
+    [{ mode: "schedule", season: 3 }, seasonSchedule],
+    [
+      {
+        mode: "upcoming",
+        window: { from: today, to: today, includeUnmonitored: true },
+      },
+      premiere,
+    ],
+    [{ mode: "finales", includeSpecials: false }, finales],
+    [{ mode: "completed" }, complete],
+  ]) {
+    const web = await run(webSeason(query));
+    assert.equal(web.state, "season-calendar", JSON.stringify(web));
+    assert.deepEqual(web.result.rows, mcp.structuredContent.rows);
+    assert.deepEqual(web.result.counts, mcp.structuredContent.counts);
+  }
+  const webBeforeDenied = fixtures.get(sonarrId).fixture.countReads().received;
+  assert.equal(
+    (await secondRun(webSeason({ mode: "completed" }))).state,
+    "denied",
+  );
+  assert.equal(
+    (
+      await run({
+        ...webSeason({ mode: "completed" }),
+        selection: "1790000000000." + "a".repeat(64),
+      })
+    ).state,
+    "denied",
+  );
+  assert.equal(
+    (await run({ ...webSeason({ mode: "completed" }), seriesId: 22 })).state,
+    "denied",
+  );
+  assert.equal(
+    fixtures.get(sonarrId).fixture.countReads().received,
+    webBeforeDenied,
+  );
   const beforeDeniedSeason = fixtures
     .get(sonarrId)
     .fixture.countReads().received;

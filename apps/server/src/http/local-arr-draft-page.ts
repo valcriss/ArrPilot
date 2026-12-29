@@ -8523,6 +8523,117 @@ function makeNotificationOverviewPanel(activeSources){
   async function execute(fn){if(busy)return;busy=true;controls();try{await fn();}catch{clear();status.textContent=tr("Notifications indisponibles ou autorisation retirée.","Notices unavailable or authorization withdrawn.");}finally{busy=false;controls();}}
   run.addEventListener("click",()=>void execute(load));panel.append(title,help,field,periodLabel,run,status,counts,events);host.append(panel);controls();return host;
 }
+function makeActiveSeasonCalendarPanel(item){
+  const locale=fixtureLocale(),t=(fr,en)=>locale==="fr"?fr:en,make=(tag,text)=>{const n=document.createElement(tag);if(text)n.textContent=text;return n;};
+  const panel=make("details"),title=t("Calendrier des saisons","Season calendar");
+  panel.setAttribute("aria-label",title+" · "+item.name);
+  panel.append(make("summary",title));
+  panel.append(make("p",t("Choisis une série relue sur cette source active. Les dates, finales et fichiers sont déclarés par Sonarr, pas des preuves de diffusion ni de présence physique.","Choose a series read from this active source. Dates, finales and files are Sonarr declarations, not proof of broadcast or physical availability.")));
+  const load=make("button",t("Charger les séries","Load series"));load.type="button";
+  const form=make("form"),series=make("select"),mode=make("select"),season=make("input"),from=make("input"),to=make("input");
+  series.add(new Option(t("Choisir une série","Choose a series"),""));series.disabled=true;
+  const labels={schedule:t("Calendrier d’une saison","Season schedule"),upcoming:t("Nouvelles saisons à venir","Upcoming seasons"),finales:t("Finales déclarées","Declared finales"),completed:t("Saisons complètes (preuve source)","Completed seasons (source evidence)")};
+  for(const [value,name] of Object.entries(labels))mode.add(new Option(name,value));
+  season.type="number";season.min="0";season.max="2147483647";season.step="1";season.value="1";
+  from.type=to.type="date";const now=new Date();from.value=now.toISOString().slice(0,10);to.value=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()+30)).toISOString().slice(0,10);
+  const specials=make("input"),period=make("input"),unmonitored=make("input");specials.type=period.type=unmonitored.type="checkbox";unmonitored.checked=true;
+  const field=(label,node)=>{const p=make("p"),l=make("label",label+" ");l.append(node);p.append(l);form.append(p);return p;};
+  field(t("Série","Series"),series);field(t("Vue de saison","Season view"),mode);
+  const seasonField=field(t("Numéro de saison (0 pour les spéciaux)","Season number (0 for specials)"),season);
+  const specialField=field(t("Inclure les spéciaux","Include specials"),specials);
+  const periodField=field(t("Limiter les finales à une période","Limit finales to a period"),period);
+  const fromField=field(t("Début de période saison (UTC)","Season period start (UTC)"),from),toField=field(t("Fin de période saison (UTC)","Season period end (UTC)"),to),unmonitoredField=field(t("Inclure les épisodes non surveillés","Include unmonitored episodes"),unmonitored);
+  const submit=make("button",t("Lire le calendrier de saison","Read season calendar"));submit.type="submit";submit.disabled=true;
+  const status=make("p"),results=make("ul"),pages=make("p");status.setAttribute("role","status");form.append(submit);panel.append(load,form,status,results,pages);
+  let entries=new Map(),request=null,deadline=0,expiry;
+  function clearResults(){request?.abort();request=null;results.replaceChildren();pages.replaceChildren();status.textContent="";submit.disabled=!series.value||!entries.has(series.value)||performance.now()>=deadline;load.disabled=false;}
+  function reset(){clearTimeout(expiry);entries.clear();deadline=0;series.replaceChildren(new Option(t("Choisir une série","Choose a series"),""));series.disabled=true;clearResults();}
+  function sync(){
+    const window=mode.value==="upcoming"||(mode.value==="finales"&&period.checked);
+    seasonField.hidden=mode.value!=="schedule"&&mode.value!=="finales";
+    specialField.hidden=periodField.hidden=mode.value!=="finales";
+    fromField.hidden=toField.hidden=unmonitoredField.hidden=!window;
+    if(mode.value==="finales")season.placeholder=t("Toutes si vide","All if empty");else season.placeholder="";
+  }
+  sync();
+  async function send(input,stop){
+    const r=await fetch("${activeArrConnectionsPath}",{method:"POST",cache:"no-store",signal:stop.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify(input)});
+    if(!r.ok)throw Error("unavailable");return r.json();
+  }
+  load.addEventListener("click",async()=>{
+    if(!panel.open||!panel.isConnected||!csrf)return;reset();
+    const stop=new AbortController();request=stop;load.disabled=true;status.textContent=t("Lecture des séries…","Reading series…");
+    const current=()=>request===stop&&panel.open&&panel.isConnected;
+    try{
+      const data=await send({action:"read",draftId:item.id},stop);
+      if(!current())return;
+      if(data.state!=="available"||data.kind!=="sonarr"||!Array.isArray(data.library?.series)||data.library.series.length>512||!data.episodeSelections)throw Error("unavailable");
+      for(const row of data.library.series){
+        const id=String(row.id),proof=data.episodeSelections[id];
+        if(!Number.isSafeInteger(row.id)||row.id<1||row.id>2147483647||typeof row.title!=="string"||row.title.length<1||row.title.length>160||entries.has(id)||typeof proof!=="string"||!/^[0-9]{13}[.][a-f0-9]{64}$/.test(proof))throw Error("invalid series");
+        entries.set(id,proof);series.add(new Option(row.title,id));
+      }
+      deadline=performance.now()+5*60000;series.disabled=entries.size===0;
+      status.textContent=entries.size+" "+t("séries disponibles. Sélectionne une série.","series available. Select a series.");
+      expiry=setTimeout(()=>{reset();status.textContent=t("Sélection expirée. Recharge les séries.","Selection expired. Reload series.");},5*60000);
+    }catch{if(current()){reset();status.textContent=t("Séries indisponibles.","Series unavailable.");}}
+    finally{if(request===stop){request=null;load.disabled=false;}}
+  });
+  const timeFormatter=new Intl.DateTimeFormat(locale,{dateStyle:"medium",timeStyle:"short",timeZone:"UTC"});
+  const monitoring=v=>v===true?t("Suivi","Monitored"):v===false?t("Non suivi","Unmonitored"):t("Suivi inconnu","Unknown monitoring");
+  const file=v=>v===true?t("Fichier signalé","File reported"):v===false?t("Aucun fichier signalé","No file reported"):t("État fichier inconnu","Unknown file state");
+  const date=(utc,day)=>utc!==null?timeFormatter.format(new Date(utc))+" UTC":day!==null?day+" · "+t("Heure inconnue","Unknown time"):t("Date inconnue","Unknown date");
+  async function read(page=1){
+    if(!panel.open||!panel.isConnected||!csrf||!series.value||!entries.has(series.value)||performance.now()>=deadline)return;
+    clearResults();
+    const q={source:item.id,mode:mode.value,page};
+    if(q.mode==="schedule"||q.mode==="finales"&&season.value!==""){
+      const n=Number(season.value);
+      if(!Number.isSafeInteger(n)||n<0||n>2147483647||(q.mode==="schedule"&&season.value==="")){status.textContent=t("Saison invalide.","Invalid season.");return;}
+      q.season=n;
+    }
+    if(q.mode==="finales"){q.includeSpecials=specials.checked;if(q.season===0&&!q.includeSpecials){status.textContent=t("Active les spéciaux pour la saison 0.","Include specials for season 0.");return;}}
+    if(q.mode==="upcoming"||q.mode==="finales"&&period.checked){
+      const start=Date.parse(from.value),end=Date.parse(to.value);
+      if(!Number.isFinite(start)||!Number.isFinite(end)||end<start||end-start>=31*86400000){status.textContent=t("Période de 1 à 31 jours.","Choose 1 to 31 days.");return;}
+      q.window={from:from.value,to:to.value,includeUnmonitored:unmonitored.checked};
+    }
+    const stop=new AbortController();request=stop;submit.disabled=true;load.disabled=true;status.textContent=t("Lecture du calendrier…","Reading calendar…");
+    const current=()=>request===stop&&panel.open&&panel.isConnected&&performance.now()<deadline;
+    try{
+      const data=await send({action:"season-calendar",draftId:item.id,seriesId:Number(series.value),selection:entries.get(series.value),query:q},stop);
+      if(!current())return;
+      if(data.state==="denied"){reset();status.textContent=t("Sélection ou autorisation expirée. Recharge les séries.","Selection or grant expired. Reload series.");return;}
+      const r=data.result,n=v=>Number.isSafeInteger(v)&&v>=0&&v<=1500;
+      if(data.state!=="season-calendar"||!r||r.state!=="observed"||r.mode!==q.mode||r.source!==item.id||r.basis!=="one-source-series-episode-declarations"||
+        r.page!==page||!r.counts||![r.totalMatches,r.counts.candidates,r.counts.excluded,r.counts.unknown].every(n)||r.counts.candidates!==r.totalMatches+r.counts.excluded+r.counts.unknown||
+        !Array.isArray(r.rows)||r.rows.length!==Math.min(20,Math.max(0,r.totalMatches-(page-1)*20))||r.nextPage!==(page*20<r.totalMatches?page+1:null))throw Error("calendar");
+      const lines=document.createDocumentFragment(),seen=new Set();
+      for(const e of r.rows){
+        if(!e||!Number.isSafeInteger(e.seasonNumber)||e.seasonNumber<0)throw Error("season");
+        let text,id;
+        if(e.kind==="season"&&q.mode==="completed"){
+          if(e.seasonNumber===0||!n(e.declaredEpisodes)||e.declaredEpisodes<1||e.declaredEpisodes!==e.finaleEpisodeNumber||!["season","series"].includes(e.declaredFinale)||e.evidence!=="all-contiguous-declared-episodes-report-file-with-declared-finale")throw Error("completion");
+          id="s:"+e.seasonNumber;text=t("Saison ","Season ")+e.seasonNumber+" · "+e.declaredEpisodes+" "+t("épisodes contigus déclarent un fichier","contiguous episodes report a file")+" · "+t("finale déclarée : ","declared finale: ")+(e.declaredFinale==="series"?t("série","series"):t("saison","season"))+" · "+date(e.finaleAirDateUtc,e.finaleAirDate);
+        }else if(e.kind==="episode"&&q.mode!=="completed"){
+          if(!Number.isSafeInteger(e.episodeNumber)||e.episodeNumber<0||![true,false,null].includes(e.episodeMonitored)||![true,false,null].includes(e.fileReported)||!["season","series","midseason",null].includes(e.declaredFinale)||!["series-episode-one","season-episode-one",null].includes(e.premiere)||q.mode==="schedule"&&e.seasonNumber!==q.season)throw Error("episode");
+          id="e:"+e.seasonNumber+":"+e.episodeNumber;text="S"+e.seasonNumber+" E"+e.episodeNumber+" · "+(e.title??t("Titre inconnu","Unknown title"))+" · "+date(e.airDateUtc,e.airDate)+" · "+monitoring(e.episodeMonitored)+" · "+file(e.fileReported)+(e.premiere?" · "+(e.premiere==="series-episode-one"?t("Première série","Series premiere"):t("Première saison","Season premiere")):"")+(e.declaredFinale?" · "+t("Finale déclarée : ","Declared finale: ")+({series:t("série","series"),season:t("saison","season"),midseason:t("mi-saison","midseason")}[e.declaredFinale]):"");
+        }else throw Error("mode");
+        if(seen.has(id))throw Error("duplicate");seen.add(id);lines.append(make("li",text));
+      }
+      results.replaceChildren(lines);status.textContent=t("Résultats : ","Matches: ")+r.totalMatches+" · "+t("Exclus : ","Excluded: ")+r.counts.excluded+" · "+t("Inconnus : ","Unknown: ")+r.counts.unknown+". "+t("Déclarations source uniquement.","Source declarations only.");
+      const button=(name,target)=>{const b=make("button",name);b.type="button";b.addEventListener("click",()=>void read(target));return b;};
+      if(page>1)pages.append(button(t("Page précédente","Previous page"),page-1)," ");
+      if(r.nextPage!==null)pages.append(button(t("Page suivante","Next page"),r.nextPage));
+    }catch{if(current())status.textContent=t("Calendrier de saison indisponible.","Season calendar unavailable.");}
+    finally{if(request===stop){request=null;submit.disabled=false;load.disabled=false;}}
+  }
+  mode.addEventListener("change",()=>{if(mode.value==="finales")season.value="";else if(mode.value==="schedule"&&season.value==="")season.value="1";});
+  for(const input of [series,mode,season,specials,period,from,to,unmonitored])input.addEventListener("change",()=>{clearResults();sync();});
+  form.addEventListener("submit",e=>{e.preventDefault();void read(1);});
+  panel.addEventListener("toggle",()=>{if(!panel.open)reset();});
+  return panel;
+}
 async function renderActiveSources() {
   const result=await activeSourceRequest("list");
   if(result.state!=="listed") throw new Error("unavailable");
@@ -9369,6 +9480,7 @@ async function renderActiveSources() {
     const sourceWidgets=document.createElement("div");sourceWidgets.setAttribute("role","group");sourceWidgets.setAttribute("aria-label",healthLabel("Widgets de cette source","Widgets for this source"));
     dashboard.register(sourceWidgets,{"source-health":healthPanel,downloads:downloadPanel,"library-statistics":libraryStatsPanel,"library-growth":growthPanel,taste:tastePanel,lists:personalListsPanel,watch:watchPanel,diagnostics:diagnosticsPanel,reports:reportPanel,incidents:incidentPanel});
     row.append(label,button,disable,output,accessPanel,sourceWidgets,operationLabel,daysLabel,journal,journalStatus,journalStats,journalRows,journalNext);
+    if(item.kind==="sonarr")row.append(makeActiveSeasonCalendarPanel(item));
     if(item.kind==="radarr"||item.kind==="sonarr")attachMediaAdditionAccess(row,item);
     if(item.kind==="sonarr"||item.kind==="radarr")attachMediaAdditionAccess(row,item,true);
     if(item.kind==="sonarr"){attachSeriesPolicyAccess(row,item);attachSeasonPolicyAccess(row,item);}
