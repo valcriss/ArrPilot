@@ -165,6 +165,25 @@ test("the dedicated local resource never registers demo, write, or download tool
     nextPage: null,
     rows: [],
   }));
+  const readSeasonCalendar = vi.fn(async (_auth: unknown, input: unknown) => {
+    const q = input as {
+      mode: "schedule" | "upcoming" | "finales" | "completed";
+      source: string;
+      page: number;
+    };
+    return {
+      state: "observed" as const,
+      mode: q.mode,
+      source: q.source,
+      observedAt: "2027-01-03T10:00:00Z",
+      basis: "one-source-series-episode-declarations" as const,
+      page: q.page,
+      totalMatches: 0,
+      nextPage: null,
+      counts: { candidates: 0, excluded: 0, unknown: 0 },
+      rows: [],
+    };
+  });
   const readMixedAgenda = vi.fn(async (_auth: unknown, input: unknown) => {
     const q = input as { includeStatistics?: true; page: number };
     return {
@@ -256,6 +275,7 @@ test("the dedicated local resource never registers demo, write, or download tool
     readPage,
     readDestination,
     readSonarrCalendar,
+    readSeasonCalendar,
     readMixedAgenda,
     readMixedCatalogue,
     readWorkCatalogue,
@@ -457,6 +477,13 @@ test("the dedicated local resource never registers demo, write, or download tool
           { name: "get_upcoming_movies", annotations: { readOnlyHint: true } },
           {
             name: "get_movie_release_dates",
+            annotations: { readOnlyHint: true },
+          },
+          { name: "get_season_schedule", annotations: { readOnlyHint: true } },
+          { name: "get_upcoming_seasons", annotations: { readOnlyHint: true } },
+          { name: "get_season_finales", annotations: { readOnlyHint: true } },
+          {
+            name: "get_completed_seasons",
             annotations: { readOnlyHint: true },
           },
           {
@@ -775,6 +802,62 @@ test("the dedicated local resource never registers demo, write, or download tool
       }),
     ).toMatchObject({ result: { isError: true } });
     expect(readMixedAgenda).toHaveBeenCalledTimes(recentCalls);
+    const selected = { source, episodeRef: "eps_" + "a".repeat(43) };
+    for (const [name, mode, args] of [
+      ["get_season_schedule", "schedule", { season: 1 }],
+      ["get_upcoming_seasons", "upcoming", { window: { from: day, to: day } }],
+      ["get_season_finales", "finales", {}],
+      ["get_completed_seasons", "completed", {}],
+    ] as const) {
+      expect(
+        await result("tools/call", {
+          name,
+          arguments: { ...selected, ...args },
+        }),
+      ).toMatchObject({
+        result: { structuredContent: { mode, totalMatches: 0, source } },
+      });
+      expect(readSeasonCalendar.mock.calls.at(-1)?.[1]).toMatchObject({
+        mode,
+        source,
+        episodeRef: selected.episodeRef,
+      });
+    }
+    const beforeSeasonCalls = readSeasonCalendar.mock.calls.length;
+    expect(
+      await result("tools/call", {
+        name: "get_upcoming_seasons",
+        arguments: {
+          ...selected,
+          window: { from: "2020-01-01", to: "2020-01-02" },
+        },
+      }),
+    ).toMatchObject({ result: { isError: true } });
+    expect(
+      await result("tools/call", {
+        name: "get_season_schedule",
+        arguments: { ...selected, season: 1, mode: "completed" },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(readSeasonCalendar).toHaveBeenCalledTimes(beforeSeasonCalls);
+    readSeasonCalendar.mockResolvedValueOnce({
+      state: "observed",
+      mode: "completed",
+      source: "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2",
+      observedAt: "2027-01-03T10:00:00Z",
+      basis: "one-source-series-episode-declarations",
+      page: 1,
+      totalMatches: 0,
+      nextPage: null,
+      counts: { candidates: 0, excluded: 0, unknown: 0 },
+      rows: [],
+    });
+    expect(
+      await result("tools/call", {
+        name: "get_completed_seasons",
+        arguments: selected,
+      }),
+    ).toMatchObject({ result: { isError: true } });
     const mixedCatalogue = {
       name: "read_local_arr_mixed_catalogue",
       arguments: {

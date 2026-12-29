@@ -61,6 +61,7 @@ export async function startArrHttpsDraftFixture(
     datedMovies = false,
     calendarFixture = false,
     futureCalendarFixture = false,
+    seasonCalendarFixture = false,
     releaseSearch = false,
     metadataLookup = false,
     knownCollections = false,
@@ -837,6 +838,50 @@ export async function startArrHttpsDraftFixture(
               airDate: "2024-01-02",
             },
           ];
+          if (seasonCalendarFixture)
+            payload.push(
+              {
+                id: 37,
+                seriesId: 21,
+                seasonNumber: 2,
+                episodeNumber: 1,
+                title: "Season two date-only",
+                monitored: false,
+                hasFile: false,
+                airDate: new Date().toISOString().slice(0, 10),
+              },
+              {
+                id: 38,
+                seriesId: 21,
+                seasonNumber: 3,
+                episodeNumber: 1,
+                title: "Season three premiere",
+                monitored: true,
+                hasFile: true,
+                airDate: "2025-03-01",
+                finaleType: "midseason",
+              },
+              {
+                id: 39,
+                seriesId: 21,
+                seasonNumber: 3,
+                episodeNumber: 2,
+                title: "Season three declared finale",
+                monitored: true,
+                hasFile: true,
+                airDate: "2025-03-02",
+                finaleType: "season",
+              },
+              {
+                id: 40,
+                seriesId: 21,
+                seasonNumber: 4,
+                episodeNumber: 1,
+                title: "Unknown end despite reported file",
+                monitored: true,
+                hasFile: true,
+              },
+            );
           if (datedEpisodes)
             payload.push(
               {

@@ -1,4 +1,13 @@
 import {
+  privateSeasonCalendarQuery,
+  privateSeasonScheduleInput,
+  privateUpcomingSeasonsInput,
+  privateSeasonFinalesInput,
+  privateCompletedSeasonsInput,
+  privateSeasonCalendarOutput,
+  matchesPrivateSeasonCalendar,
+} from "../application/private-season-calendar.js";
+import {
   privateUpcomingMoviesInput,
   privateMovieDatesInput,
   upcomingMoviesQuery,
@@ -428,6 +437,7 @@ import {
   McpServer,
   type AuthInfo,
   type OAuthTokenVerifier,
+  type ServerContext,
 } from "@modelcontextprotocol/server";
 import {
   privateSingleCataloguePageInput,
@@ -456,6 +466,7 @@ export type ReadPage = (
   ...args: Parameters<PrivateCatalogue>
 ) => ReturnType<PrivateCatalogue>;
 type ReadEpisodes = PrivateCatalogue["readEpisodes"];
+type ReadSeasonCalendar = PrivateCatalogue["readSeasonCalendar"];
 type ReadMonitoringSummary = PrivateCatalogue["readMonitoringSummary"];
 type ReadSonarrCalendar = PrivateCatalogue["readSonarrCalendar"];
 type ReadMixedAgenda = PrivateCatalogue["readMixedAgenda"];
@@ -604,6 +615,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   verifier: OAuthTokenVerifier;
   readPage: ReadPage;
   readEpisodes?: ReadEpisodes;
+  readSeasonCalendar?: ReadSeasonCalendar;
   readMonitoringSummary?: ReadMonitoringSummary;
   readSonarrCalendar?: ReadSonarrCalendar;
   readMixedAgenda?: ReadMixedAgenda;
@@ -2236,6 +2248,98 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+      const readSeasonCalendar = options.readSeasonCalendar;
+      if (readSeasonCalendar) {
+        const configurations = [
+          {
+            name: "get_season_schedule",
+            mode: "schedule",
+            schema: privateSeasonScheduleInput,
+            description:
+              "Read a fresh page of one exact selected Sonarr series season using an unexpired episodeRef from the same source and token. Dates may be exact UTC, source date-only or unknown. Episode monitoring is not effective parent monitoring.",
+          },
+          {
+            name: "get_upcoming_seasons",
+            mode: "upcoming",
+            schema: privateUpcomingSeasonsInput,
+            description:
+              "Read source-declared episode-one premieres for regular seasons of one exact selected Sonarr series within 1–31 upcoming UTC days. Include unmonitored episodes explicitly with window.includeUnmonitored. Unknown dates are counted separately; no claim of actual broadcasting.",
+          },
+          {
+            name: "get_season_finales",
+            mode: "finales",
+            schema: privateSeasonFinalesInput,
+            description:
+              "Read source-declared season, series and midseason finale metadata of one exact selected Sonarr series. Optional season and date window; missing declarations are counted as unknown. Do not infer a finale from the last known row.",
+          },
+          {
+            name: "get_completed_seasons",
+            mode: "completed",
+            schema: privateCompletedSeasonsInput,
+            description:
+              "List regular seasons of one exact selected Sonarr series whose contiguous declared episodes 1..n all report files and whose final episode explicitly declares season or series finale, with no contradictory earlier finale. Source report only, not disk or actual broadcast proof. Missing or inconsistent evidence remains unknown.",
+          },
+        ] as const;
+        for (const config of configurations) {
+          server.registerTool(
+            config.name,
+            {
+              description: config.description,
+              inputSchema: config.schema,
+              outputSchema: privateSeasonCalendarOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (
+              input: z.infer<(typeof configurations)[number]["schema"]>,
+              ctx: ServerContext,
+            ) => {
+              const query = privateSeasonCalendarQuery.safeParse({
+                ...input,
+                mode: config.mode,
+              });
+              if (
+                !query.success ||
+                (query.data.mode === "upcoming" &&
+                  query.data.window.from <
+                    new Date().toISOString().slice(0, 10))
+              )
+                return calendarReadError();
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              try {
+                const output = privateSeasonCalendarOutput.safeParse(
+                  authInfo && !signal.aborted
+                    ? await readSeasonCalendar(authInfo, query.data, signal)
+                    : null,
+                );
+                if (
+                  !output.success ||
+                  signal.aborted ||
+                  !matchesPrivateSeasonCalendar(output.data, query.data)
+                )
+                  return calendarReadError();
+                return {
+                  content: [
+                    {
+                      type: "text" as const,
+                      text: JSON.stringify(output.data),
+                    },
+                  ],
+                  structuredContent: output.data,
+                };
+              } catch {
+                return calendarReadError();
+              }
+            },
+          );
+        }
+      }
       const readSonarrCalendar = options.readSonarrCalendar;
       if (readSonarrCalendar)
         server.registerTool(

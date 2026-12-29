@@ -275,6 +275,12 @@ import {
   projectPrivateEpisodePage,
 } from "./local-mcp-private-episode-page.js";
 import {
+  privateSeasonCalendarQuery,
+  projectPrivateSeasonCalendar,
+  matchesPrivateSeasonCalendar,
+  privateSeasonCalendarOutput,
+} from "./private-season-calendar.js";
+import {
   privateCataloguePageInput,
   privateSingleCataloguePageInput,
   projectPrivateCataloguePage,
@@ -1443,6 +1449,66 @@ export function createLocalMcpApprovedCataloguePage(
         }
       },
     );
+  }
+  async function readSeasonCalendar(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    if (!options.enableEpisodePages) return null;
+    const query = privateSeasonCalendarQuery.safeParse(input);
+    if (!query.success || signal.aborted) return null;
+    const scope = scopeFor(auth);
+    const ref = refs.get(query.data.episodeRef);
+    if (
+      !ref ||
+      ref.scope !== scope ||
+      ref.source !== query.data.source ||
+      ref.expiresAt <= clock()
+    )
+      return null;
+    const result = await authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (
+          activeScopes.size >= 2 ||
+          activeScopes.has(actor) ||
+          ref.expiresAt <= clock()
+        )
+          return null;
+        activeScopes.add(actor);
+        try {
+          const observed = await inspect.inspectSonarrEpisodes(
+            actor,
+            ref.source,
+            ref.seriesId,
+            ref.selection,
+            { ...permission, selectionScope: scope },
+          );
+          if (ref.expiresAt <= clock()) return null;
+          if (observed.state === "available")
+            return projectPrivateSeasonCalendar(
+              observed.episodes,
+              query.data,
+              observed.observedAt,
+            );
+          return observed.state === "unavailable"
+            ? { state: "unavailable" as const }
+            : null;
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+    const output = privateSeasonCalendarOutput.safeParse(result);
+    return output.success &&
+      !signal.aborted &&
+      ref.expiresAt > clock() &&
+      matchesPrivateSeasonCalendar(output.data, query.data)
+      ? output.data
+      : null;
   }
   async function readMonitoringSummary(
     auth: AuthInfo,
@@ -3567,6 +3633,7 @@ export function createLocalMcpApprovedCataloguePage(
   }
   return Object.assign(readPage, {
     readEpisodes,
+    readSeasonCalendar,
     readMonitoringSummary,
     readSonarrCalendar,
     readMixedAgenda,
