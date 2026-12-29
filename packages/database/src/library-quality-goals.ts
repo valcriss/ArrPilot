@@ -10,6 +10,7 @@ import type {
   LibraryQualityGoalBinding,
   LibraryQualityGoalDraft,
   LibraryQualityGoalAuthorization,
+  LibraryQualityGoalReadAuthorization,
   LibraryQualityGoalProgress,
   LibraryQualityGoalDefinition,
   LibraryQualityGoalCreatedResult,
@@ -1331,6 +1332,8 @@ export function finishLibraryQualityGoalScheduleUnderLease(
       );
     }
     if (!liveClaim(db, raw, Date.now())) throw Error("GOAL_SCHEDULE_REVOKED");
+    if (progress && !superseded)
+      recordQualityGoalMilestone(db, d, progress, now);
     if (progress && !superseded && progress.profileChanged > 0) {
       suspendSchedule(db, d.id, "profile-changed");
       return { state: "suspended" };
@@ -1428,5 +1431,313 @@ export function suspendLibraryQualityGoalScheduleUnderLease(
     if (!ctx) return denied;
     suspendSchedule(db, ctx.row.goalId, "authority-changed");
     return { state: "suspended" };
+  });
+}
+
+type NoticePreference =
+  import("./library-quality-goals-types.js").LibraryQualityGoalNoticePreference;
+type GoalNotice =
+  import("./library-quality-goals-types.js").LibraryQualityGoalNotice;
+type NoticeResult =
+  import("./library-quality-goals-types.js").LibraryQualityGoalNoticeResult;
+const noticeRetentionMs = 366 * dayMs;
+const maxOwnerNotices = 500;
+function noticePreference(
+  db: DatabaseSync,
+  goalId: string,
+): NoticePreference | null {
+  const row = db
+    .prepare(
+      "SELECT mode,version FROM library_quality_goal_notice_preferences WHERE goal_id=?",
+    )
+    .get(goalId);
+  return !row
+    ? { mode: "none", version: 0 }
+    : (row.mode === "none" || row.mode === "internal") &&
+        int(row.version, 1, 2147483647)
+      ? { mode: row.mode, version: row.version }
+      : null;
+}
+/** Local internal notice only, in the same transaction as the independently
+ * observed scheduled aggregate. A goal never inserts a shared source event,
+ * and no SMTP, webhook, token or device identity is involved. No backfill. */
+function recordQualityGoalMilestone(
+  db: DatabaseSync,
+  d: LibraryQualityGoalDefinition,
+  progress: LibraryQualityGoalProgress,
+  now: number,
+) {
+  if (noticePreference(db, d.id)?.mode !== "internal") return;
+  const code =
+    progress.profileChanged > 0
+      ? "profile-changed"
+      : progress.met === progress.total &&
+          (!d.progress || d.progress.met !== d.progress.total)
+        ? "goal-met"
+        : null;
+  if (!code) return;
+  const actor = db
+    .prepare("SELECT creator_id AS actor FROM library_quality_goals WHERE id=?")
+    .get(d.id)?.actor;
+  if (!validActor(actor)) return;
+  db.prepare(
+    "DELETE FROM library_quality_goal_notices WHERE observed_at_ms<? AND goal_id IN (SELECT id FROM library_quality_goals WHERE creator_id=?)",
+  ).run(now - noticeRetentionMs, actor);
+  db.prepare(
+    "INSERT INTO library_quality_goal_notices VALUES(?,?,?,?,?,NULL) ON CONFLICT(goal_id,definition_version,code) DO NOTHING",
+  ).run(randomUUID(), d.id, d.version, code, progress.evaluatedAtMs);
+  // Retain a bounded private inbox, with no cross-owner eviction.
+  db.prepare(
+    "DELETE FROM library_quality_goal_notices WHERE id IN (SELECT n.id FROM library_quality_goal_notices n JOIN library_quality_goals g ON g.id=n.goal_id WHERE g.creator_id=? ORDER BY n.observed_at_ms DESC,n.id DESC LIMIT -1 OFFSET ?)",
+  ).run(actor, maxOwnerNotices);
+}
+function visibleNoticeGoal(
+  db: DatabaseSync,
+  actor: string,
+  id: string,
+  auth: LibraryQualityGoalReadAuthorization,
+  scope: string[] | null,
+) {
+  const d = readOwnedDefinition(db, actor, id, Date.now());
+  if (
+    !d ||
+    !d.targets.every(
+      (t) =>
+        !!binding(db, actor, t, false) && (!scope || scope.includes(t.source)),
+    )
+  )
+    return null;
+  if (isReadAuthorization(auth))
+    return d.targets.every(
+      (t) => auth.authorizeRead(actor, t.source, t.sourceRevision) === true,
+    )
+      ? d
+      : null;
+  const first = authorizeAll(db, actor, d.targets, auth, false);
+  if (!first) return null;
+  first.fill(0);
+  return d;
+}
+/** Explicit notification preference, independent of automatic scheduling. */
+export function setLibraryQualityGoalNoticePreferenceUnderLease(
+  canonical: string,
+  actor: unknown,
+  raw: unknown,
+  auth: unknown,
+): NoticeResult {
+  if (
+    !validActor(actor) ||
+    !validAuthorization(auth) ||
+    !exact(raw, ["goalId", "expectedVersion", "mode", "confirmedByUser"]) ||
+    !text(raw.goalId, uuid) ||
+    !int(raw.expectedVersion, 0, 2147483646) ||
+    (raw.mode !== "none" && raw.mode !== "internal") ||
+    raw.confirmedByUser !== true
+  )
+    return invalid;
+  const { goalId, expectedVersion, mode } = raw;
+  return scheduleTx(canonical, (db): NoticeResult => {
+    const d = readOwnedDefinition(db, actor, goalId, Date.now());
+    if (!d?.canEdit) return denied;
+    const bindRequired = mode !== "none" || !("sessionDigest" in auth);
+    const first = bindRequired
+      ? authorizeAll(db, actor, d.targets, auth, true)
+      : null;
+    try {
+      if (
+        bindRequired
+          ? !first
+          : !("sessionDigest" in auth) ||
+            !validSession(db, actor, auth.sessionDigest, Date.now())
+      )
+        return denied;
+      const p = noticePreference(db, goalId);
+      if (!p || p.version !== expectedVersion) return { state: "conflict" };
+      const next = expectedVersion + 1;
+      db.prepare(
+        "INSERT INTO library_quality_goal_notice_preferences VALUES(?,?,?) ON CONFLICT(goal_id) DO UPDATE SET mode=excluded.mode,version=excluded.version",
+      ).run(goalId, mode, next);
+      const last = bindRequired
+        ? authorizeAll(db, actor, d.targets, auth, true, first ?? undefined)
+        : null;
+      try {
+        if (
+          bindRequired
+            ? !first || !last || !timingSafeEqual(first, last)
+            : !("sessionDigest" in auth) ||
+              !validSession(db, actor, auth.sessionDigest, Date.now())
+        )
+          throw Error("GOAL_NOTICE_REVOKED");
+      } finally {
+        last?.fill(0);
+      }
+      return { state: "preference", preference: { mode, version: next } };
+    } finally {
+      first?.fill(0);
+    }
+  });
+}
+export function readLibraryQualityGoalNoticePreferenceUnderLease(
+  canonical: string,
+  actor: unknown,
+  goalId: unknown,
+  auth: unknown,
+  scope: unknown,
+): NoticeResult {
+  if (
+    !validActor(actor) ||
+    !text(goalId, uuid) ||
+    (!validAuthorization(auth) && !isReadAuthorization(auth)) ||
+    !noticeScope(scope, auth)
+  )
+    return invalid;
+  return (
+    scheduleRead(canonical, (db): NoticeResult => {
+      if (!visibleNoticeGoal(db, actor, goalId, auth, scope)) return denied;
+      const preference = noticePreference(db, goalId);
+      return preference && visibleNoticeGoal(db, actor, goalId, auth, scope)
+        ? { state: "preference", preference }
+        : denied;
+    }) ?? unavailable
+  );
+}
+function noticeScope(
+  raw: unknown,
+  auth: LibraryQualityGoalReadAuthorization,
+): raw is string[] | null {
+  // Only a live Web session may ask for its own global inbox. OAuth always
+  // supplies the exact currently approved source set; never infer wildcards.
+  return raw === null
+    ? validAuthorization(auth) && "sessionDigest" in auth
+    : Array.isArray(raw) &&
+        raw.length > 0 &&
+        raw.length <= 25 &&
+        raw.every((s) => text(s, sourcePattern)) &&
+        new Set(raw).size === raw.length;
+}
+function parseGoalNotice(
+  row: Record<string, unknown>,
+  now: number,
+): GoalNotice | null {
+  if (
+    !text(row.id, uuid) ||
+    !text(row.goalId, uuid) ||
+    !int(row.definitionVersion, 1, 2147483647) ||
+    (row.code !== "goal-met" && row.code !== "profile-changed") ||
+    !int(row.observedAtMs, 1, now) ||
+    (row.readAtMs !== null && !int(row.readAtMs, row.observedAtMs, now))
+  )
+    return null;
+  return row as GoalNotice;
+}
+/** Filter for the verified owner and every current source grant BEFORE
+ * counting/paging. A global Web inbox is never an administrator bypass. */
+export function listLibraryQualityGoalNoticesUnderLease(
+  canonical: string,
+  actor: unknown,
+  raw: unknown,
+  auth: unknown,
+): NoticeResult {
+  if (
+    !validActor(actor) ||
+    (!validAuthorization(auth) && !isReadAuthorization(auth)) ||
+    !exact(raw, ["page", "sources", "unreadOnly"]) ||
+    !int(raw.page, 1, 25) ||
+    typeof raw.unreadOnly !== "boolean" ||
+    !noticeScope(raw.sources, auth)
+  )
+    return invalid;
+  const { page, sources, unreadOnly } = raw;
+  return (
+    scheduleRead(canonical, (db): NoticeResult => {
+      const now = Date.now();
+      if (
+        sources === null &&
+        (!(validAuthorization(auth) && "sessionDigest" in auth) ||
+          !validSession(db, actor, auth.sessionDigest, now))
+      )
+        return denied;
+      const rows = db
+        .prepare(
+          "SELECT n.id,n.goal_id AS goalId,n.definition_version AS definitionVersion,n.code,n.observed_at_ms AS observedAtMs,n.read_at_ms AS readAtMs FROM library_quality_goal_notices n JOIN library_quality_goals g ON g.id=n.goal_id WHERE g.creator_id=? AND n.observed_at_ms BETWEEN ? AND ? ORDER BY n.observed_at_ms DESC,n.id DESC LIMIT 501",
+        )
+        .all(actor, now - noticeRetentionMs, now);
+      if (rows.length > maxOwnerNotices) return unavailable;
+      const notices: GoalNotice[] = [];
+      for (const row of rows) {
+        const n = parseGoalNotice(row, now);
+        if (!n) return unavailable;
+        if (visibleNoticeGoal(db, actor, n.goalId, auth, sources))
+          notices.push(n);
+      }
+      if (
+        sources === null &&
+        (!(validAuthorization(auth) && "sessionDigest" in auth) ||
+          !validSession(db, actor, auth.sessionDigest, Date.now()))
+      )
+        return denied;
+      if (
+        notices.some(
+          (n) => !visibleNoticeGoal(db, actor, n.goalId, auth, sources),
+        )
+      )
+        return denied;
+      const filtered = unreadOnly
+        ? notices.filter((n) => n.readAtMs === null)
+        : notices;
+      return {
+        state: "notices",
+        page,
+        total: filtered.length,
+        unread: notices.filter((n) => n.readAtMs === null).length,
+        notices: filtered.slice((page - 1) * 20, page * 20),
+      };
+    }) ?? unavailable
+  );
+}
+export function markLibraryQualityGoalNoticeUnderLease(
+  canonical: string,
+  actor: unknown,
+  raw: unknown,
+  auth: unknown,
+): NoticeResult {
+  if (
+    !validActor(actor) ||
+    !validAuthorization(auth) ||
+    !exact(raw, ["id", "sources"]) ||
+    !text(raw.id, uuid) ||
+    !noticeScope(raw.sources, auth)
+  )
+    return invalid;
+  const { id, sources } = raw;
+  return scheduleTx(canonical, (db): NoticeResult => {
+    const now = Date.now(),
+      row = db
+        .prepare(
+          "SELECT n.id,n.goal_id AS goalId,n.definition_version AS definitionVersion,n.code,n.observed_at_ms AS observedAtMs,n.read_at_ms AS readAtMs FROM library_quality_goal_notices n JOIN library_quality_goals g ON g.id=n.goal_id WHERE g.creator_id=? AND n.id=? AND n.observed_at_ms BETWEEN ? AND ?",
+        )
+        .get(actor, id, now - noticeRetentionMs, now);
+    const n = row ? parseGoalNotice(row, now) : null;
+    if (!n) return denied;
+    const d = visibleNoticeGoal(db, actor, n.goalId, auth, sources);
+    if (!d) return denied;
+    const first = authorizeAll(db, actor, d.targets, auth, false);
+    if (!first) return denied;
+    try {
+      if (n.readAtMs === null)
+        db.prepare(
+          "UPDATE library_quality_goal_notices SET read_at_ms=? WHERE id=? AND read_at_ms IS NULL",
+        ).run(now, id);
+      const last = authorizeAll(db, actor, d.targets, auth, false, first);
+      try {
+        if (!last || !timingSafeEqual(first, last))
+          throw Error("GOAL_NOTICE_REVOKED");
+      } finally {
+        last?.fill(0);
+      }
+      return { state: "marked", id, readAtMs: n.readAtMs ?? now };
+    } finally {
+      first.fill(0);
+    }
   });
 }

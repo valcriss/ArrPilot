@@ -26,6 +26,10 @@ type Store = Pick<
   | "manageLibraryQualityGoal"
   | "configureLibraryQualityGoalSchedule"
   | "readLibraryQualityGoalSchedule"
+  | "setLibraryQualityGoalNoticePreference"
+  | "readLibraryQualityGoalNoticePreference"
+  | "listLibraryQualityGoalNotices"
+  | "markLibraryQualityGoalNotice"
 >;
 type ReadOptions = Parameters<typeof createPrivateRead>[0];
 type Permission = Parameters<ReturnType<typeof createPrivateRead>>[2];
@@ -119,6 +123,64 @@ export const qualityGoalScheduleOutput = z
     schedule: scheduleView.nullable(),
   })
   .refine((v) => v.state !== "configured" || v.schedule !== null);
+const noticePreferenceView = z.strictObject({
+  mode: z.enum(["none", "internal"]),
+  version: z.int().min(0).max(2147483647),
+});
+export const qualityGoalNoticePreferenceInput = qualityGoalReadInput.extend({
+  expectedVersion: z.int().min(0).max(2147483646),
+  mode: z.enum(["none", "internal"]),
+  confirmedByUser: z.literal(true),
+});
+export const qualityGoalNoticePreferenceOutput = z.strictObject({
+  state: z.literal("preference"),
+  goalId,
+  preference: noticePreferenceView,
+});
+export const qualityGoalNoticeListInput = z.strictObject({
+  sources: sources.nullable(),
+  page: z.int().min(1).max(25),
+  unreadOnly: z.boolean(),
+});
+export const qualityGoalNoticeMarkInput = z.strictObject({
+  id: z.uuid(),
+  sources: sources.nullable(),
+});
+export const qualityGoalMcpNoticeListInput = qualityGoalNoticeListInput.extend({
+  sources,
+});
+export const qualityGoalMcpNoticeMarkInput = qualityGoalNoticeMarkInput.extend({
+  sources,
+});
+const noticeView = z
+  .strictObject({
+    id: z.uuid(),
+    goalId,
+    definitionVersion: z.int().min(1).max(2147483647),
+    code: z.enum(["goal-met", "profile-changed"]),
+    observedAtMs: z.int().positive(),
+    readAtMs: z.int().positive().nullable(),
+  })
+  .refine((v) => v.readAtMs === null || v.readAtMs >= v.observedAtMs);
+export const qualityGoalNoticeListOutput = z
+  .strictObject({
+    state: z.literal("notices"),
+    page: z.int().min(1).max(25),
+    total: z.int().min(0).max(500),
+    unread: z.int().min(0).max(500),
+    notices: z.array(noticeView).max(20),
+  })
+  .refine(
+    (v) =>
+      v.notices.length ===
+        Math.min(20, Math.max(0, v.total - (v.page - 1) * 20)) &&
+      new Set(v.notices.map((n) => n.id)).size === v.notices.length,
+  );
+export const qualityGoalNoticeMarkOutput = z.strictObject({
+  state: z.literal("marked"),
+  id: z.uuid(),
+  readAtMs: z.int().positive(),
+});
 const progress = z
   .strictObject({
     evaluatedAt: z.iso.datetime(),
@@ -263,6 +325,127 @@ export function createPrivateLibraryQualityGoals(
     signal: AbortSignal.any([p.signal, AbortSignal.timeout(25_000)]),
   });
   return {
+    async noticePreference(
+      actor: string,
+      input: unknown,
+      p: Permission,
+      authorization: ReadAuth,
+    ) {
+      const q = qualityGoalReadInput.safeParse(input);
+      if (!q.success || !(await live(p))) return unavailable;
+      try {
+        const d = await options.store.loadLibraryQualityGoal(
+          actor,
+          q.data.goalId,
+          authorization,
+        );
+        if (d.state !== "loaded" || !sameSources(d.definition, q.data.sources))
+          return unavailable;
+        const r = await options.store.readLibraryQualityGoalNoticePreference(
+          actor,
+          q.data.goalId,
+          authorization,
+          q.data.sources,
+        );
+        if (r.state !== "preference" || !(await live(p))) return unavailable;
+        const parsed = qualityGoalNoticePreferenceOutput.safeParse({
+          ...r,
+          goalId: q.data.goalId,
+        });
+        return parsed.success ? parsed.data : unavailable;
+      } catch {
+        return unavailable;
+      }
+    },
+    async setNoticePreference(
+      actor: string,
+      input: unknown,
+      p: Permission,
+      authorization: WriteAuth,
+    ) {
+      const q = qualityGoalNoticePreferenceInput.safeParse(input);
+      if (!q.success || !(await live(p))) return unavailable;
+      try {
+        const d = await options.store.loadLibraryQualityGoal(
+          actor,
+          q.data.goalId,
+          authorization,
+        );
+        if (
+          d.state !== "loaded" ||
+          !sameSources(d.definition, q.data.sources) ||
+          !d.definition.canEdit
+        )
+          return unavailable;
+        const r = await options.store.setLibraryQualityGoalNoticePreference(
+          actor,
+          {
+            goalId: q.data.goalId,
+            expectedVersion: q.data.expectedVersion,
+            mode: q.data.mode,
+            confirmedByUser: q.data.confirmedByUser,
+          },
+          authorization,
+        );
+        if (r.state !== "preference" || !(await live(p))) return unavailable;
+        const parsed = qualityGoalNoticePreferenceOutput.safeParse({
+          ...r,
+          goalId: q.data.goalId,
+        });
+        return parsed.success ? parsed.data : unavailable;
+      } catch {
+        return unavailable;
+      }
+    },
+    async notices(
+      actor: string,
+      input: unknown,
+      p: Permission,
+      authorization: ReadAuth,
+    ) {
+      const q = qualityGoalNoticeListInput.safeParse(input);
+      if (!q.success || !(await live(p))) return unavailable;
+      try {
+        const r = await options.store.listLibraryQualityGoalNotices(
+          actor,
+          q.data,
+          authorization,
+        );
+        if (!(await live(p))) return unavailable;
+        const parsed = qualityGoalNoticeListOutput.safeParse(r);
+        return parsed.success &&
+          parsed.data.page === q.data.page &&
+          (!q.data.unreadOnly ||
+            parsed.data.notices.every((n) => n.readAtMs === null))
+          ? parsed.data
+          : unavailable;
+      } catch {
+        return unavailable;
+      }
+    },
+    async markNotice(
+      actor: string,
+      input: unknown,
+      p: Permission,
+      authorization: WriteAuth,
+    ) {
+      const q = qualityGoalNoticeMarkInput.safeParse(input);
+      if (!q.success || !(await live(p))) return unavailable;
+      try {
+        const r = await options.store.markLibraryQualityGoalNotice(
+          actor,
+          q.data,
+          authorization,
+        );
+        if (!(await live(p))) return unavailable;
+        const parsed = qualityGoalNoticeMarkOutput.safeParse(r);
+        return parsed.success && parsed.data.id === q.data.id
+          ? parsed.data
+          : unavailable;
+      } catch {
+        return unavailable;
+      }
+    },
     async schedule(
       actor: string,
       input: unknown,

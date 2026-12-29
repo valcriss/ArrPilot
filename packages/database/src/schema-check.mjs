@@ -1532,6 +1532,13 @@ export function assertDatabaseSchema(databasePath) {
         [["goal_id", "library_quality_goals"]],
       ],
       [
+        "library_quality_goal_notices",
+        "id,goal_id,definition_version,code,observed_at_ms,read_at_ms",
+        ["id"],
+        "library_quality_goal_notices_recent_idx",
+        [["goal_id", "library_quality_goals"]],
+      ],
+      [
         "library_watch_status",
         "user_id,kind,canonical_id,season_number,episode_number,status,version,updated_at_ms",
         ["user_id", "kind", "canonical_id", "season_number", "episode_number"],
@@ -1667,6 +1674,42 @@ export function assertDatabaseSchema(databasePath) {
             )
             .get(`library_quality_schedule_${name}`),
       ),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      table.get("library_quality_goal_notice_preferences"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT goal_id,mode,version FROM library_quality_goal_notice_preferences LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM pragma_table_info('library_quality_goal_notice_preferences') WHERE name='goal_id' AND pk=1",
+        )
+        .get()?.n === 1 &&
+        db
+          .prepare(
+            `SELECT count(*) AS n FROM pragma_foreign_key_list('library_quality_goal_notice_preferences') WHERE "from"='goal_id' AND "table"='library_quality_goals' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+          )
+          .get()?.n === 1,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT count(*) AS n FROM pragma_index_list('library_quality_goal_notices') WHERE name='library_quality_goal_notices_dedup_idx' AND "unique"=1`,
+        )
+        .get()?.n === 1 &&
+        JSON.stringify(
+          db
+            .prepare(
+              "SELECT name FROM pragma_index_info('library_quality_goal_notices_dedup_idx') ORDER BY seqno",
+            )
+            .all()
+            .map((row) => row.name),
+        ) === JSON.stringify(["goal_id", "definition_version", "code"]),
       "DATABASE_SCHEMA_LAYOUT",
     );
     requireSchema(

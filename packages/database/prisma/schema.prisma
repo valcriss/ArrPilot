@@ -1460,6 +1460,8 @@ model LibraryQualityGoal {
   targets LibraryQualityGoalTarget[]
   progress LibraryQualityGoalProgress?
   schedule LibraryQualityGoalSchedule?
+  noticePreference LibraryQualityGoalNoticePreference?
+  notices LibraryQualityGoalNotice[]
   @@index([creatorId,updatedAtMs,id],map:"library_quality_goals_creator_idx")
   @@map("library_quality_goals")
 }
@@ -1509,4 +1511,24 @@ model LibraryQualityGoalSchedule {
   goal LibraryQualityGoal @relation(fields:[goalId],references:[id],onDelete:Cascade,onUpdate:Restrict)
   @@index([status,nextDueAtMs,goalId],map:"library_quality_goal_schedules_due_idx")
   @@map("library_quality_goal_schedules")
+}
+
+model LibraryQualityGoalNoticePreference {
+  goalId String @id @map("goal_id")
+  mode String
+  version Int
+  goal LibraryQualityGoal @relation(fields:[goalId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@map("library_quality_goal_notice_preferences")
+}
+model LibraryQualityGoalNotice {
+  id String @id
+  goalId String @map("goal_id")
+  definitionVersion Int @map("definition_version")
+  code String
+  observedAtMs BigInt @map("observed_at_ms")
+  readAtMs BigInt? @map("read_at_ms")
+  goal LibraryQualityGoal @relation(fields:[goalId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@unique([goalId,definitionVersion,code],map:"library_quality_goal_notices_dedup_idx")
+  @@index([goalId,observedAtMs,id],map:"library_quality_goal_notices_recent_idx")
+  @@map("library_quality_goal_notices")
 }

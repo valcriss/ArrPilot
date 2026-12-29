@@ -6,6 +6,12 @@ import {
   qualityGoalManageInput,
   qualityGoalScheduleInput,
   qualityGoalScheduleOutput,
+  qualityGoalNoticePreferenceInput,
+  qualityGoalNoticePreferenceOutput,
+  qualityGoalMcpNoticeListInput,
+  qualityGoalNoticeListOutput,
+  qualityGoalMcpNoticeMarkInput,
+  qualityGoalNoticeMarkOutput,
   qualityGoalCreatedOutput,
   qualityGoalListedOutput,
   qualityGoalVisibleOutput,
@@ -1189,7 +1195,133 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             }
           },
         );
+        server.registerTool(
+          "get_quality_goal_notification_preference",
+          {
+            description:
+              "Read the private internal milestone notification preference for your exact goal and approved sources. Requires preferences:read.",
+            inputSchema: qualityGoalReadInput,
+            outputSchema: qualityGoalNoticePreferenceOutput,
+            annotations: readHints,
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            try {
+              const out = qualityGoalNoticePreferenceOutput.safeParse(
+                await qualityGoals.noticePreference(authInfo, input, signal),
+              );
+              if (
+                !out.success ||
+                signal.aborted ||
+                out.data.goalId !== input.goalId
+              )
+                return denied();
+              return answer(out.data);
+            } catch {
+              return denied();
+            }
+          },
+        );
+        server.registerTool(
+          "get_quality_goal_notifications",
+          {
+            description:
+              "Read your private goal milestone notifications for exact approved sources only. All source grants must remain current. No external delivery. Requires preferences:read.",
+            inputSchema: qualityGoalMcpNoticeListInput,
+            outputSchema: qualityGoalNoticeListOutput,
+            annotations: readHints,
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            try {
+              const out = qualityGoalNoticeListOutput.safeParse(
+                await qualityGoals.notices(authInfo, input, signal),
+              );
+              if (
+                !out.success ||
+                signal.aborted ||
+                out.data.page !== input.page ||
+                (input.unreadOnly
+                  ? out.data.unread !== out.data.total ||
+                    out.data.notices.some((n) => n.readAtMs !== null)
+                  : out.data.unread > out.data.total)
+              )
+                return denied();
+              return answer(out.data);
+            } catch {
+              return denied();
+            }
+          },
+        );
         if (authInfo.scopes.includes("preferences:write")) {
+          server.registerTool(
+            "set_quality_goal_notification_preference",
+            {
+              description:
+                "With explicit confirmation, enable internal-only milestone notifications or turn them off for your exact goal. No external delivery, retrospective notices or native Arr change. Read current preference version first. Requires preferences:write.",
+              inputSchema: qualityGoalNoticePreferenceInput,
+              outputSchema: qualityGoalNoticePreferenceOutput,
+              annotations: writeHints,
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              try {
+                const out = qualityGoalNoticePreferenceOutput.safeParse(
+                  await qualityGoals.setNoticePreference(
+                    authInfo,
+                    input,
+                    signal,
+                  ),
+                );
+                if (
+                  !out.success ||
+                  signal.aborted ||
+                  out.data.goalId !== input.goalId ||
+                  out.data.preference.mode !== input.mode ||
+                  out.data.preference.version !== input.expectedVersion + 1
+                )
+                  return denied();
+                return answer(out.data);
+              } catch {
+                return denied();
+              }
+            },
+          );
+          server.registerTool(
+            "mark_quality_goal_notification_read",
+            {
+              description:
+                "Mark your one internal goal milestone notification as read, with all current approved source grants. Requires preferences:write. No external side effects.",
+              inputSchema: qualityGoalMcpNoticeMarkInput,
+              outputSchema: qualityGoalNoticeMarkOutput,
+              annotations: { ...writeHints, idempotentHint: true },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(6000),
+                ctx.mcpReq.signal,
+              ]);
+              try {
+                const out = qualityGoalNoticeMarkOutput.safeParse(
+                  await qualityGoals.markNotice(authInfo, input, signal),
+                );
+                if (!out.success || signal.aborted || out.data.id !== input.id)
+                  return denied();
+                return answer(out.data);
+              } catch {
+                return denied();
+              }
+            },
+          );
           server.registerTool(
             "configure_quality_goal_schedule",
             {

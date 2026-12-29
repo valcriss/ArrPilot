@@ -147,3 +147,27 @@ export type LibraryQualityGoalScheduleCycleResult =
       actor: string;
       definition: LibraryQualityGoalDefinition;
     };
+
+export type LibraryQualityGoalNoticePreference = {
+  mode: "none" | "internal";
+  version: number;
+};
+export type LibraryQualityGoalNotice = {
+  id: string;
+  goalId: string;
+  definitionVersion: number;
+  code: "goal-met" | "profile-changed";
+  observedAtMs: number;
+  readAtMs: number | null;
+};
+export type LibraryQualityGoalNoticeResult =
+  | Failed
+  | { state: "preference"; preference: LibraryQualityGoalNoticePreference }
+  | {
+      state: "notices";
+      page: number;
+      total: number;
+      unread: number;
+      notices: LibraryQualityGoalNotice[];
+    }
+  | { state: "marked"; id: string; readAtMs: number };

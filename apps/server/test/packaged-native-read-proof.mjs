@@ -1046,7 +1046,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       assert.equal(comparison.comparison.difference.sizeBytes, -260000000);
       assert.equal(source.hits.length, cacheBefore);
       assert.equal(feed.stats().searches, cachedFeed);
-      const token = await obtainToken([source.saved.id]);
+      let token = await obtainToken([source.saved.id]);
       const client = new Client({ name: clientId, version: "1.0.0" });
       try {
         await client.connect(
@@ -1153,6 +1153,10 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           source.hits.length,
           beforeAssessment + 2 * (3 + 2 * mediaReads.length),
         );
+        // Each independent synthetic read journey gets a fresh scoped consent.
+        // Production access tokens intentionally expire after 90 seconds; do not
+        // extend TTL, retry an assertion, or renew after a revocation.
+        token = await obtainToken([source.saved.id]);
         // Pinned native wanted endpoint with populated fictional catalogue and no files.
         for (const [mode, monitored, expectedCount] of [
           ["missing", true, 1],
@@ -1440,6 +1444,8 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             kind +
             " through Web and MCP; no aggregate actionability or search.\n",
         );
+        // A separate release/receipt journey, not a continuation of wanted consent timing.
+        token = await obtainToken([source.saved.id]);
         const otherBefore = other.hits.length;
         assert.equal(
           (
@@ -1868,6 +1874,9 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             " through Web and OAuth MCP: no-file then declared metadata, signed difference, exact repeated pointer, no new release search or disk read.\n",
         );
         if (kind === "sonarr") {
+          // The episode catalogue/file-filter journey is independent of the
+          // completed release comparison; obtain fresh same-source consent before it.
+          token = await obtainToken([source.saved.id]);
           const seriesId = source.target.seriesId;
           const report = await read("sonarr");
           const selection = report.episodeSelections[seriesId];
