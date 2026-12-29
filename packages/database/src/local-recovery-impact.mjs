@@ -286,6 +286,17 @@ export function resetRestoredAccess(file, now = Date.now) {
                   SELECT id, ?, 'restored' FROM monitoring_rule_intents WHERE status = 'scheduled'`,
       ).run(observedAt);
     }
+    // A restored backup must never resurrect an old calendar bearer token.
+    // Grant deletion also cascades, but clear capabilities explicitly before
+    // reconstructing drafts so restored access fails even on older SQLite paths.
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_calendar_subscriptions' AND type='table'",
+        )
+        .get()
+    )
+      db.exec("DELETE FROM arr_calendar_subscriptions");
     quarantineCommands(db, now);
     if (
       db

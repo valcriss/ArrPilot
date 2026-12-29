@@ -184,6 +184,8 @@ model ArrInstanceGrant {
   movieMonitoringGrant ArrMovieMonitoringGrant?
   seriesPolicyGrant ArrSeriesPolicyGrant?
   seasonPolicyGrant ArrSeasonPolicyGrant?
+  sonarrCalendarSubscriptions ArrCalendarSubscription[] @relation("CalendarSonarrGrant")
+  radarrCalendarSubscriptions ArrCalendarSubscription[] @relation("CalendarRadarrGrant")
 
   @@id([userId, instanceId])
   @@index([instanceId])
@@ -1548,4 +1550,32 @@ model LibraryQualityGoalGroup {
   seriesSourceId String? @map("series_source_id")
   goal LibraryQualityGoal @relation(fields:[goalId],references:[id],onDelete:Cascade,onUpdate:Restrict)
   @@map("library_quality_goal_groups")
+}
+
+model ArrCalendarSubscriptionClock {
+  singleton Int @id
+  highWaterMs BigInt @map("high_water_ms")
+  @@map("arr_calendar_subscription_clock")
+}
+
+model ArrCalendarSubscription {
+  id String @id
+  ownerId String @map("owner_id")
+  sonarrSourceId String @map("sonarr_source_id")
+  radarrSourceId String @map("radarr_source_id")
+  sonarrRevision String @map("sonarr_revision")
+  radarrRevision String @map("radarr_revision")
+  digest String @unique
+  horizonDays Int @map("horizon_days")
+  includeUnmonitored Boolean @map("include_unmonitored")
+  fileState String? @map("file_state")
+  eventKind String? @map("event_kind")
+  monitoring String?
+  expiresAtMs BigInt @map("expires_at_ms")
+  sonarrGrant ArrInstanceGrant @relation("CalendarSonarrGrant",fields:[ownerId,sonarrSourceId],references:[userId,instanceId],onDelete:Cascade,onUpdate:Restrict)
+  radarrGrant ArrInstanceGrant @relation("CalendarRadarrGrant",fields:[ownerId,radarrSourceId],references:[userId,instanceId],onDelete:Cascade,onUpdate:Restrict)
+  @@index([ownerId,expiresAtMs],map:"arr_calendar_subscriptions_owner_idx")
+  @@index([sonarrSourceId],map:"arr_calendar_subscriptions_sonarr_idx")
+  @@index([radarrSourceId],map:"arr_calendar_subscriptions_radarr_idx")
+  @@map("arr_calendar_subscriptions")
 }

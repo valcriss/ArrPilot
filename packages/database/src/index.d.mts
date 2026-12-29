@@ -123,3 +123,11 @@ export {
   defaultDashboardWidgets,
   normalizeDashboardWidgets,
 } from "./dashboard-layout-types.js";
+
+export type {
+  CalendarSubscriptionAuthorization,
+  CalendarSubscriptionFilters,
+  CalendarSubscriptionBinding,
+  CalendarSubscriptionMetadata,
+  CalendarSubscriptionResult,
+} from "./arr-calendar-subscriptions-types.js";

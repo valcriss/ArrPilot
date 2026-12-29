@@ -1,3 +1,4 @@
+import { createLocalMcpCalendarSubscriptions } from "../application/local-mcp-calendar-subscriptions.js";
 import { createPrivateLibraryGrowth } from "../application/private-library-growth.js";
 import { createPrivateDiagnosticReport } from "../application/private-diagnostic-report.js";
 import { createPrivateSourceDiagnosticsGroup } from "../application/private-source-diagnostics-group.js";
@@ -419,6 +420,15 @@ export async function startLocalPrivateMcpTrial(
               revalidate: ({ token }) =>
                 runtime?.revalidate(token) ?? Promise.resolve(null),
             }),
+            calendarSubscriptions: createLocalMcpCalendarSubscriptions(
+              inspection,
+              {
+                readConsent: catalogue.consent.read,
+                revalidate: ({ token }) =>
+                  runtime?.revalidate(token) ?? Promise.resolve(null),
+              },
+              catalogue.consent,
+            ),
             libraryQualityGoals: createLocalMcpLibraryQualityGoals(
               {
                 ...inspection,

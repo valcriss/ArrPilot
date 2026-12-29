@@ -1647,6 +1647,48 @@ export function createLocalWebLoginRoutes(
           ? reply(response, 403)
           : reply(response, 200, undefined, { ...data, csrf });
       }
+      // Private capability URL for calendar clients on the loopback installation.
+      // No redirect, query parameter, source data or plaintext bearer is logged.
+      const privateFeedMatch =
+        /^\/api\/v1\/local\/calendar-feed\/([A-Za-z0-9_-]{43})\.ics$/u.exec(
+          request.url ?? "",
+        );
+      if ((request.url ?? "").startsWith("/api/v1/local/calendar-feed/")) {
+        if (
+          !privateSourceSetup ||
+          !activeConnections?.renderCalendarFeed ||
+          request.method !== "GET" ||
+          !privateFeedMatch
+        )
+          return reply(response, 404);
+        const origin = request.headers.origin;
+        if (origin !== undefined && origin !== "http://" + authority)
+          return reply(response, 403);
+        if (privateCalendarReads >= 4) return reply(response, 503);
+        privateCalendarReads++;
+        const stop = new AbortController(),
+          abort = () => stop.abort();
+        response.once("close", abort);
+        try {
+          const calendar = await activeConnections.renderCalendarFeed(
+            privateFeedMatch[1]!,
+            stop.signal,
+          );
+          if (response.destroyed || response.headersSent) return;
+          if (calendar === null) return reply(response, 404);
+          return response
+            .writeHead(200, {
+              ...security,
+              Connection: "close",
+              "Content-Type": "text/calendar; charset=utf-8",
+              "Content-Length": Buffer.byteLength(calendar, "utf8"),
+            })
+            .end(calendar);
+        } finally {
+          response.off("close", abort);
+          privateCalendarReads--;
+        }
+      }
       if (request.url === localPrivateCalendarRehearsalPath) {
         if (!privateCalendarRehearsal || request.method !== "GET")
           return reply(response, 404);

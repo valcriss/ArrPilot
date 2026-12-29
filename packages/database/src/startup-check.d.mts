@@ -705,6 +705,14 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           revision: string,
         ) => Uint8Array | null,
       ) => Promise<import("./library-taste-types.js").LibraryTasteResult>;
+      readonly runCalendarSubscription: (
+        actor: unknown,
+        action: "create" | "list" | "rotate" | "revoke" | "resolve",
+        input: unknown,
+        authorization?: import("./arr-calendar-subscriptions-types.js").CalendarSubscriptionAuthorization,
+      ) => Promise<
+        import("./arr-calendar-subscriptions-types.js").CalendarSubscriptionResult
+      >;
       readonly runPersonalMediaPreference: (
         actor: unknown,
         action: "read" | "save" | "page",

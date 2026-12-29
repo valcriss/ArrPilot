@@ -11974,6 +11974,11 @@ test("active source agenda filters surveillance with full-window statistics and 
     const radarr = "arr-00000000-0000-0000-0000-000000000022",
       sonarr = "arr-00000000-0000-0000-0000-000000000033";
     const requests = [];
+    const subscriptionRequests = [];
+    let subscription = null;
+    const subscriptionId = "a".repeat(32),
+      firstSecret = "x".repeat(43),
+      secondSecret = "y".repeat(43);
     let partial = false;
     await page.route("**/api/v1/demo/instance-drafts", async (route) => {
       const response = await route.fetch();
@@ -12067,6 +12072,60 @@ test("active source agenda filters surveillance with full-window statistics and 
             },
           });
         }
+        if (q.action.startsWith("calendar-subscription")) {
+          subscriptionRequests.push(q);
+          if (q.action === "calendar-subscriptions-list")
+            return route.fulfill({
+              json: {
+                state: "calendar-subscriptions",
+                result: subscription ? [subscription] : [],
+              },
+            });
+          if (
+            q.action === "calendar-subscription-issue" &&
+            q.confirmedByUser === true
+          ) {
+            subscription = {
+              id: subscriptionId,
+              sonarr: q.query.sonarr,
+              radarr: q.query.radarr,
+              horizon: q.query.horizon,
+              includeUnmonitored: q.query.includeUnmonitored,
+              filters: q.query.filters,
+              expiresAtMs: Date.now() + 864000000,
+            };
+            return route.fulfill({
+              json: {
+                state: "calendar-subscription-issued",
+                subscription,
+                feedPath: "/api/v1/local/calendar-feed/" + firstSecret + ".ics",
+              },
+            });
+          }
+          if (
+            q.action === "calendar-subscription-rotate" &&
+            q.id === subscription?.id &&
+            q.confirmedByUser === true
+          )
+            return route.fulfill({
+              json: {
+                state: "calendar-subscription-issued",
+                subscription,
+                feedPath:
+                  "/api/v1/local/calendar-feed/" + secondSecret + ".ics",
+              },
+            });
+          if (
+            q.action === "calendar-subscription-revoke" &&
+            q.id === subscription?.id &&
+            q.confirmedByUser === true
+          ) {
+            subscription = null;
+            return route.fulfill({
+              json: { state: "calendar-subscription-revoked" },
+            });
+          }
+        }
         return route.fulfill({ json: { state: "denied" } });
       },
     );
@@ -12127,6 +12186,74 @@ test("active source agenda filters surveillance with full-window statistics and 
       panel.getByText(/Sonarr 1 · Radarr indisponible/),
     ).toBeVisible();
     await expect(save).toBeDisabled();
+    const subPanel = panel
+      .locator("details")
+      .filter({ hasText: "Abonnements calendrier privés" });
+    await panel
+      .getByText("Abonnements calendrier privés", { exact: true })
+      .click();
+    await expect(subPanel.getByLabel("URL privée à copier")).toBeHidden();
+    await subPanel.getByLabel("Horizon (jours)").selectOption("180");
+    await subPanel.getByLabel("Validité (jours)").fill("45");
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await subPanel
+      .getByRole("button", { name: "Créer un abonnement privé" })
+      .click();
+    expect(subscriptionRequests).toHaveLength(0);
+    page.once("dialog", (dialog) => dialog.accept());
+    await subPanel
+      .getByRole("button", { name: "Créer un abonnement privé" })
+      .click();
+    const privateUrl = subPanel.getByLabel("URL privée à copier");
+    await expect(privateUrl).toBeVisible();
+    await expect(privateUrl).toHaveValue(
+      new RegExp("/api/v1/local/calendar-feed/" + firstSecret + "[.]ics$"),
+    );
+    expect(subscriptionRequests[0]).toEqual({
+      action: "calendar-subscription-issue",
+      query: {
+        sonarr,
+        radarr,
+        horizon: 180,
+        lifetimeDays: 45,
+        includeUnmonitored: true,
+        filters: { monitoring: "unmonitored" },
+      },
+      confirmedByUser: true,
+    });
+    await subPanel
+      .getByRole("button", { name: "Lister mes abonnements" })
+      .click();
+    await expect(privateUrl).toBeHidden();
+    await expect(privateUrl).toHaveValue("");
+    await expect(
+      subPanel.getByText(/Series fixture \+ Film fixture/),
+    ).toBeVisible();
+    page.once("dialog", (dialog) => dialog.accept());
+    await subPanel.getByRole("button", { name: "Régénérer l’URL" }).click();
+    await expect(privateUrl).toHaveValue(
+      new RegExp("/api/v1/local/calendar-feed/" + secondSecret + "[.]ics$"),
+    );
+    await panel
+      .getByText("Abonnements calendrier privés", { exact: true })
+      .click();
+    await expect(privateUrl).toHaveValue("");
+    await panel
+      .getByText("Abonnements calendrier privés", { exact: true })
+      .click();
+    await subPanel
+      .getByRole("button", { name: "Lister mes abonnements" })
+      .click();
+    page.once("dialog", (dialog) => dialog.accept());
+    await subPanel.getByRole("button", { name: "Révoquer" }).click();
+    await expect(subPanel.getByText("Aucun abonnement visible.")).toBeVisible();
+    expect(
+      subscriptionRequests.some(
+        (q) =>
+          q.action === "calendar-subscription-revoke" &&
+          q.confirmedByUser === true,
+      ),
+    ).toBe(true);
     expect(
       await page.evaluate(
         () =>
