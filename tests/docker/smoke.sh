@@ -76,6 +76,8 @@ offline_doctor() {
 docker run -d --name "$empty" "${runtime[@]}" "${mount[@]}" "${env[@]}" \
   --env ARRPILOT_SMOKE_EMPTY=1 "$image" >/dev/null
 ui_entry=$(docker exec -i "$empty" node --input-type=module - /app/apps/web/dist < "$here/web-assets.mjs")
+# Build-only MCP App: a self-contained sandbox resource, not a separate listener.
+docker exec "$empty" node --input-type=module -e 'import assert from "node:assert/strict"; import { loadLibraryOverviewApp, loadGroupedCalendarApp, loadSourceDiagnosticsApp } from "/app/apps/server/dist/http/local-mcp-library-app.js"; assert.ok(loadLibraryOverviewApp(), "Missing or invalid self-contained MCP App asset"); assert.ok(loadGroupedCalendarApp(), "Missing or invalid grouped calendar MCP App asset"); assert.ok(loadSourceDiagnosticsApp(), "Missing or invalid source diagnostics MCP App asset");' >/dev/null
 [[ "$ui_entry" =~ ^/assets/[a-zA-Z0-9_-]+\.js$ ]]
 docker exec -i --env "ARRPILOT_SMOKE_WEB_ASSET=$ui_entry" --workdir /app/apps/server \
   "$empty" node --input-type=module < "$here/probe.mjs"

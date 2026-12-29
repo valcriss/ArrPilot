@@ -1,0 +1,175 @@
+import { createHash } from "node:crypto";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import { expect, test } from "vitest";
+import {
+  calendarAppUri,
+  diagnosticsAppUri,
+  loadSourceDiagnosticsApp,
+  registerSourceDiagnosticsApp,
+  loadGroupedCalendarApp,
+  registerGroupedCalendarApp,
+  libraryAppMime,
+  libraryAppUri,
+  loadLibraryOverviewApp,
+  registerLibraryOverviewApp,
+} from "./local-mcp-library-app.js";
+
+const script = "console.log('fixture');",
+  style = "body{color:inherit}";
+const hash = (v: string) =>
+  "'sha256-" + createHash("sha256").update(v).digest("base64") + "'";
+const policy = `default-src 'none'; script-src ${hash(script)}; style-src ${hash(style)}; connect-src 'none'; img-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'`;
+const html = `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${policy}"><style>${style}</style></head><body><script type="module">${script}</script>Fixture static app only</body></html>`;
+
+test("library App asset loader fails closed when absent, oversized, malformed or symlinked", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "arrpilot-library-app-"));
+  const path = join(dir, "view.html");
+  try {
+    const url = pathToFileURL(path);
+    expect(loadLibraryOverviewApp(url)).toBeNull();
+    await writeFile(path, "<html>no CSP</html>");
+    expect(loadLibraryOverviewApp(url)).toBeNull();
+    await writeFile(path, Buffer.alloc(512 * 1024));
+    expect(loadLibraryOverviewApp(url)).toBeNull();
+    await writeFile(path, Buffer.from([0xff, 0xff]));
+    expect(loadLibraryOverviewApp(url)).toBeNull();
+    await writeFile(path, html.replace(script, "console.log('tampered');"));
+    expect(loadLibraryOverviewApp(url)).toBeNull();
+    await writeFile(
+      path,
+      html.replace(
+        "</body>",
+        "<script src='https://invalid.example/a.js'></script></body>",
+      ),
+    );
+    expect(loadLibraryOverviewApp(url)).toBeNull();
+    await writeFile(path, html);
+    expect(loadLibraryOverviewApp(url)).toBe(html);
+    expect(loadGroupedCalendarApp(url)).toBe(html);
+    expect(loadSourceDiagnosticsApp(url)).toBe(html);
+    const alias = join(dir, "alias.html");
+    await symlink(path, alias);
+    expect(loadLibraryOverviewApp(pathToFileURL(alias))).toBeNull();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+test("MCP App resource metadata is normalized, private and static; no data tool is called", async () => {
+  const handler = createMcpHandler(() => {
+    const server = new McpServer({ name: "fixture", version: "1.0.0" });
+    const meta = registerLibraryOverviewApp(server, html);
+    expect(meta).toEqual({
+      ui: { resourceUri: libraryAppUri, visibility: ["model", "app"] },
+      "ui/resourceUri": libraryAppUri,
+    });
+    const calendar = registerGroupedCalendarApp(server, html);
+    expect(calendar).toEqual({
+      ui: { resourceUri: calendarAppUri, visibility: ["model", "app"] },
+      "ui/resourceUri": calendarAppUri,
+    });
+    const diagnostics = registerSourceDiagnosticsApp(server, html);
+    expect(diagnostics).toEqual({
+      ui: { resourceUri: diagnosticsAppUri, visibility: ["model", "app"] },
+      "ui/resourceUri": diagnosticsAppUri,
+    });
+    return server;
+  });
+  async function rpc(method: string, params?: unknown) {
+    const response = await handler.fetch(
+      new Request("http://127.0.0.1:30801/mcp", {
+        method: "POST",
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    if (response.headers.get("content-type")?.startsWith("text/event-stream")) {
+      const line = (await response.text())
+        .split("\n")
+        .find((x) => x.startsWith("data: "));
+      if (!line) throw Error("No MCP event");
+      return JSON.parse(line.slice(6));
+    }
+    return response.json();
+  }
+  const metadata = {
+    ui: {
+      csp: {
+        connectDomains: [],
+        resourceDomains: [],
+        frameDomains: [],
+        baseUriDomains: [],
+      },
+      permissions: {},
+      prefersBorder: true,
+    },
+  };
+  try {
+    expect(await rpc("resources/list")).toMatchObject({
+      result: {
+        resources: [
+          { uri: libraryAppUri, mimeType: libraryAppMime, _meta: metadata },
+          { uri: calendarAppUri, mimeType: libraryAppMime, _meta: metadata },
+          { uri: diagnosticsAppUri, mimeType: libraryAppMime, _meta: metadata },
+        ],
+      },
+    });
+    expect(await rpc("resources/read", { uri: libraryAppUri })).toMatchObject({
+      result: {
+        contents: [
+          {
+            uri: libraryAppUri,
+            mimeType: libraryAppMime,
+            text: html,
+            _meta: metadata,
+          },
+        ],
+      },
+    });
+    expect(await rpc("resources/read", { uri: calendarAppUri })).toMatchObject({
+      result: {
+        contents: [
+          {
+            uri: calendarAppUri,
+            mimeType: libraryAppMime,
+            text: html,
+            _meta: metadata,
+          },
+        ],
+      },
+    });
+    expect(
+      await rpc("resources/read", { uri: diagnosticsAppUri }),
+    ).toMatchObject({
+      result: {
+        contents: [
+          {
+            uri: diagnosticsAppUri,
+            mimeType: libraryAppMime,
+            text: html,
+            _meta: metadata,
+          },
+        ],
+      },
+    });
+    expect(
+      await rpc("resources/read", { uri: diagnosticsAppUri + "?source=other" }),
+    ).toHaveProperty("error");
+    expect(
+      await rpc("resources/read", { uri: calendarAppUri + "?source=other" }),
+    ).toHaveProperty("error");
+    expect(
+      await rpc("resources/read", { uri: libraryAppUri + "?source=other" }),
+    ).toHaveProperty("error");
+  } finally {
+    await handler.close();
+  }
+});

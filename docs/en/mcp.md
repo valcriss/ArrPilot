@@ -23,6 +23,16 @@ After bearer authentication, `arrpilot://help` provides static versioned bilingu
 
 Ten optional static read-only prompts (`weekly_media_summary`, `find_something_to_watch`, `diagnose_missing_episode`, `library_quality_review`, `check_system_health`, `complete_my_collections`, `upcoming_releases`, `review_download_queue`, `storage_review`, `discover_new_series`) take no arguments and never invoke a tool when retrieved. The assistant must still discover the actual tools and obtain the required source and scope; prompts are not authorization. Real Claude/ChatGPT rendering and MCP App UI resources remain unqualified.
 
+## MCP Apps: read-only library, calendar and source diagnostics views
+
+`get_library_summary` keeps its normal structured/text result. When the self-contained build asset is present, the tool additionally advertises `ui://arrpilot/library-overview.html` (MCP App HTML). The view displays the exact selected sources and declared work/copy coverage, including partial coverage and unknown identities. The user can filter or navigate pages only through host-proxied calls to the existing read-only tool with unchanged source IDs. Every call retains the usual OAuth and source authorization checks; a denied or mismatched response clears the old view.
+
+The [MCP Apps SDK](https://github.com/modelcontextprotocol/ext-apps) is pinned for the bundled React view. No direct Arr connection, external media, credentials, UI write or additional server port is needed. CSP script/style hashes are verified before the resource is advertised, and all external resource/connect/frame origin lists are empty. If the asset is absent, or the host does not implement Apps, the conversational tool remains available. The [local sandbox-and-host rehearsal](https://github.com/valcriss/ArrPilot/blob/main/apps/mcp-apps/README.md) covers desktop/mobile, a host without a tool bridge, and an authenticated HTTP/SDK round trip with a synthetic revocable grant. The rehearsal also checks keyboard navigation/focus through reads and axe WCAG A/AA inside the sandbox (light/dark). Real Claude/ChatGPT rendering and the other MCP App domains remain to be qualified.
+
+`get_grouped_calendar` likewise advertises `ui://arrpilot/grouped-calendar.html` if its independent asset is available. The read-only view keeps the exact one or two selected sources and UTC window, preserves conflicting dates and individual declared copies (including date-only film releases), distinguishes partial/unavailable coverage, and offers event type filtering, paging and refresh through the same host tool. No scheduling, writes, or inference that a declared release is actually available. The same sandbox and live SDK-fixture approach checks its scope, filters, keyboard focus and axe. The other MCP App domains and actual Claude/ChatGPT remain unqualified.
+
+`diagnose_instances` advertises `ui://arrpilot/source-diagnostics.html` when its bundle exists. The read-only App shows findings from a stored snapshot for exactly two selected sources, independently distinguishing reported, derived, possible and unknown evidence, severity, and partial or unavailable observations. Refresh is routed through the same authorized host tool. No direct Arr query, credential input, commands or global/transfer health conclusion. The local SDK sandbox rehearsal uses synthetic stored evidence and changing grants. The remaining App domains and actual Claude/ChatGPT remain unqualified.
+
 ## Acceptance record for the two real clients
 
 Run separately for Claude and ChatGPT, using the same candidate revision and a test environment containing only synthetic data and sources. Opening a test HTTPS endpoint, its network scope and any write rehearsal require separate authorization. Do not use personal Arr accounts, keys or instances. Before the session, verify the host and account's current capabilities (custom connector, OAuth, tools and MCP Apps), without assuming availability.
@@ -39,6 +49,10 @@ Run separately for Claude and ChatGPT, using the same candidate revision and a t
 | C8 — End rehearsal              | Revoke test tokens and remove the test connection; verify no personal data or real media download was used.                                                                                                                                                                                                                                       |
 
 For each client record host name and version, test revision/digest, UTC date and a separate result per scenario: **passed**, **blocked**, **not executed**. Keep only redacted observations: synthetic account A/B, source kind, authorization decision, call count and observed effect. Never copy private URLs, secrets, tokens or catalogue data. A green SDK test is not a real-client result; any limitation removing a V1 feature requires explicit maintainer acceptance before stable release.
+
+## Offline acceptance receipt
+
+The [secret-free C1–C8 receipt](https://github.com/valcriss/ArrPilot/blob/main/docs/real-client-acceptance-receipt.md) provides a client/version matrix, empty template, closed observation fields and offline validation against the exact Git revision and OCI runtime index digest. Even all declared passes neither independently establish native effects nor authorize a connection or publication. Unsupported Apps or progress remain distinct from an observed success.
 
 ## Conversation examples for the test catalogue
 

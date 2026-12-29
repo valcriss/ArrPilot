@@ -16,6 +16,11 @@ import {
   createLocalMcpLibraryOverview,
 } from "../dist/application/local-mcp-private-arr.js";
 import { createLocalMcpPrivateCatalogueEndpoint } from "../dist/http/local-mcp-private-catalogue-endpoint.js";
+import {
+  libraryAppUri,
+  libraryAppMime,
+  loadLibraryOverviewApp,
+} from "../dist/http/local-mcp-library-app.js";
 import { startLocalMcpPrivateCatalogueListener } from "../dist/http/local-mcp-private-catalogue-listener.js";
 import { createArrPrivateTargetPolicy } from "../dist/network/arr-private-target.js";
 
@@ -364,6 +369,40 @@ test("SDK library scale: 10,000 films and 50,000 episodes with partial, unknown 
     assert.ok(result.structuredContent);
     return result.structuredContent;
   };
+  const appAsset = loadLibraryOverviewApp();
+  const tools = (await owner.listTools()).tools;
+  const summaryTool = tools.find((t) => t.name === "get_library_summary");
+  const duplicatesTool = tools.find((t) => t.name === "get_library_duplicates");
+  assert.ok(summaryTool && duplicatesTool);
+  assert.equal(duplicatesTool._meta?.ui?.resourceUri, undefined);
+  const beforeAppRead = { ...hits };
+  if (appAsset) {
+    assert.equal(summaryTool._meta?.ui?.resourceUri, libraryAppUri);
+    assert.equal(summaryTool._meta?.["ui/resourceUri"], libraryAppUri);
+    assert.equal(summaryTool.annotations?.readOnlyHint, true);
+    const listed = (await owner.listResources()).resources.find(
+      (r) => r.uri === libraryAppUri,
+    );
+    assert.equal(listed.mimeType, libraryAppMime);
+    const appResult = await owner.readResource({ uri: libraryAppUri });
+    assert.equal(appResult.contents[0].mimeType, libraryAppMime);
+    assert.equal(appResult.contents[0].text, appAsset);
+    assert.deepEqual(appResult.contents[0]._meta.ui.csp, {
+      connectDomains: [],
+      resourceDomains: [],
+      frameDomains: [],
+      baseUriDomains: [],
+    });
+    assert.ok(!JSON.stringify(appResult).includes(key));
+  } else {
+    assert.equal(summaryTool._meta?.ui?.resourceUri, undefined);
+    assert.ok(
+      !(await owner.listResources()).resources.some(
+        (r) => r.uri === libraryAppUri,
+      ),
+    );
+  }
+  assert.deepEqual(hits, beforeAppRead);
   const beforeResourceListing = { ...hits };
   const resourceTemplates = await owner.listResourceTemplates();
   assert.ok(

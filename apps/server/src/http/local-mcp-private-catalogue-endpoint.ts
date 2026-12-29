@@ -1,3 +1,11 @@
+import {
+  loadLibraryOverviewApp,
+  loadGroupedCalendarApp,
+  loadSourceDiagnosticsApp,
+  registerSourceDiagnosticsApp,
+  registerGroupedCalendarApp,
+  registerLibraryOverviewApp,
+} from "./local-mcp-library-app.js";
 import { registerPrivateMcpDataResources } from "./local-mcp-data-resources.js";
 import {
   privateMcpInstructions,
@@ -779,6 +787,15 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
     typeof createLocalMcpPersonalPreferenceWriter
   >;
 }) {
+  const libraryAppHtml = options.libraryOverview
+    ? loadLibraryOverviewApp()
+    : null;
+  const calendarAppHtml = options.readGroupedCalendar
+    ? loadGroupedCalendarApp()
+    : null;
+  const diagnosticsAppHtml = options.readSourceDiagnosticsGroup
+    ? loadSourceDiagnosticsApp()
+    : null;
   const transport = createMcpHandler(
     ({ authInfo }) => {
       const server = new McpServer(
@@ -1125,6 +1142,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         );
       const overview = options.libraryOverview;
       if (overview && authInfo?.scopes.includes("library:read")) {
+        const appMeta = libraryAppHtml
+          ? registerLibraryOverviewApp(server, libraryAppHtml)
+          : null;
         for (const name of [
           "get_library_summary",
           "get_library_duplicates",
@@ -1138,6 +1158,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 duplicatesOnly: true,
               }),
               outputSchema: privateLibraryOverviewOutput,
+              ...(name === "get_library_summary" && appMeta
+                ? { _meta: appMeta }
+                : {}),
               annotations: {
                 readOnlyHint: true,
                 destructiveHint: false,
@@ -2524,6 +2547,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       }
       const groupedCalendar = options.readGroupedCalendar;
       if (groupedCalendar && authInfo?.scopes.includes("library:read")) {
+        const calendarMeta = calendarAppHtml
+          ? registerGroupedCalendarApp(server, calendarAppHtml)
+          : null;
         server.registerTool(
           "get_grouped_calendar",
           {
@@ -2531,6 +2557,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               "Read one or two sources explicitly authorized by the current local OAuth enrollment for a bounded UTC period; the Web agenda supports up to four. Group exact TVDB series+season+episode or TMDB film+release kind; unknown or ambiguous identities remain source-only, and conflicting declared dates retain all source copies. Filters before grouping and paging, source counts distinguish incomplete coverage. No native writes, file or broadcast claims.",
             inputSchema: privateGroupedCalendarMcpInput,
             outputSchema: privateGroupedCalendarOutput,
+            ...(calendarMeta ? { _meta: calendarMeta } : {}),
             annotations: {
               readOnlyHint: true,
               destructiveHint: false,
@@ -3189,7 +3216,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       const sourceDiagnosticsGroup = options.readSourceDiagnosticsGroup;
-      if (sourceDiagnosticsGroup)
+      if (sourceDiagnosticsGroup) {
+        const diagnosticsMeta =
+          diagnosticsAppHtml && authInfo?.scopes.includes("library:read")
+            ? registerSourceDiagnosticsApp(server, diagnosticsAppHtml)
+            : null;
         server.registerTool(
           "diagnose_instances",
           {
@@ -3197,6 +3228,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               "Read quick diagnostic findings for exactly two selected Arr sources from the same stored SQLite snapshot under independent current source grants. An inaccessible or revoked source is unavailable, not healthy. Per-source evidence and severity only, no global status, unique transfer count, native query, search, download or write.",
             inputSchema: privateSourceDiagnosticsGroupInput,
             outputSchema: privateSourceDiagnosticsGroupOutput,
+            ...(diagnosticsMeta ? { _meta: diagnosticsMeta } : {}),
             annotations: {
               readOnlyHint: true,
               destructiveHint: false,
@@ -3236,6 +3268,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+      }
       const sourceDiagnostics = options.readSourceDiagnostics;
       if (sourceDiagnostics)
         server.registerTool(
