@@ -1,6 +1,7 @@
 import {
   qualityGoalGroupReference,
   qualityGoalGroupPreviewOutput,
+  matchesQualityGoalGroupReference,
 } from "../application/private-quality-goal-group.js";
 import {
   qualityGoalCreateInput,
@@ -1090,7 +1091,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "preview_quality_goal_group",
           {
             description:
-              "Read an exact bounded group of up to 25 known native identities from an approved Sonarr series, locally known Radarr collection, small Radarr instance, or owned personal movie list in an approved Radarr source. Unregistered, unidentified, oversized or inaccessible groups are not valid targets. No Arr write or search. Requires preferences:read.",
+              "Read an exact bounded group of up to 25 known native identities from an approved Sonarr series, small Sonarr or Radarr instance, locally known Radarr collection, or homogeneous owned personal list on the matching approved source. For Sonarr aggregates confirm the returned series manifest, including series with no known episodes. Unregistered, unidentified, oversized or inaccessible groups are not valid targets. No Arr write or search. Requires preferences:read.",
             inputSchema: qualityGoalGroupReference,
             outputSchema: qualityGoalGroupPreviewOutput,
             annotations: readHints,
@@ -1107,7 +1108,10 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               if (
                 !out.success ||
                 signal.aborted ||
-                JSON.stringify(out.data.reference) !== JSON.stringify(input)
+                (out.data.state === "observed"
+                  ? !matchesQualityGoalGroupReference(input, out.data.reference)
+                  : JSON.stringify(out.data.reference) !==
+                    JSON.stringify(input))
               )
                 return denied();
               return answer(out.data);

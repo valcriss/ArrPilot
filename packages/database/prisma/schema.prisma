@@ -1544,6 +1544,7 @@ model LibraryQualityGoalGroup {
   state String
   checkedAtMs BigInt @map("checked_at_ms")
   listId String? @map("list_id")
+  seriesJson String? @map("series_json")
   goal LibraryQualityGoal @relation(fields:[goalId],references:[id],onDelete:Cascade,onUpdate:Restrict)
   @@map("library_quality_goal_groups")
 }

@@ -76,6 +76,7 @@ export async function startArrHttpsDraftFixture(
     movieMonitoringBatch = false,
     movieMonitoringCutoff = false,
     detailedLibrary = false,
+    sonarrAggregate = false,
   } = {},
 ) {
   const vendor = vendors.get(kind);
@@ -141,6 +142,26 @@ export async function startArrHttpsDraftFixture(
   let trust = true;
   let revision = 0;
   let referenceScenario = "normal";
+  const aggregateMode = () =>
+    sonarrAggregate ||
+    ["sonarr-aggregate-enabled", "sonarr-canonical-changed"].includes(
+      referenceScenario,
+    );
+  const aggregateRows = () =>
+    [
+      {
+        ...rows[0],
+        tvdbId: referenceScenario === "sonarr-canonical-changed" ? 420 : 401,
+      },
+      { ...rows[0], id: 22, tvdbId: 402, title: "Second synthetic series" },
+    ].map((row) => ({
+      ...row,
+      qualityProfileId: 11,
+      seasons: [
+        { seasonNumber: 0, monitored: false },
+        { seasonNumber: 1, monitored: true },
+      ],
+    }));
   let currentFileDeclared = false;
   let addedMovie = null;
   let moviePosts = 0;
@@ -552,12 +573,14 @@ export async function startArrHttpsDraftFixture(
             payload = [...payload, { ...addedMovie, id: 82 }];
           break;
         case basePath + "/api/v3/series?tvdbId=401":
+        case basePath + "/api/v3/series?tvdbId=402":
         case basePath + "/api/v3/series?tvdbId=420":
-          if (kind !== "sonarr" || !metadataLookup)
+          if (kind !== "sonarr" || (!metadataLookup && !aggregateMode()))
             return res.writeHead(404, headers).end();
-          payload = [...rows, ...(addedSeries ? [addedSeries] : [])].filter(
-            (row) => row.tvdbId === Number(req.url.split("=")[1]),
-          );
+          payload = [
+            ...(aggregateMode() ? aggregateRows() : rows),
+            ...(addedSeries ? [addedSeries] : []),
+          ].filter((row) => row.tvdbId === Number(req.url.split("=")[1]));
           if (
             addedSeries &&
             payload.some((row) => row.id === addedSeries.id) &&
@@ -633,6 +656,16 @@ export async function startArrHttpsDraftFixture(
                       tmdbId: undefined,
                     }))
                   : rows;
+          if (
+            kind === "sonarr" &&
+            aggregateMode() &&
+            [
+              "normal",
+              "sonarr-aggregate-enabled",
+              "sonarr-canonical-changed",
+            ].includes(referenceScenario)
+          )
+            payload = aggregateRows();
           if (kind === "radarr" && datedMovies) {
             payload = payload.map((row) => ({
               ...row,
@@ -647,15 +680,22 @@ export async function startArrHttpsDraftFixture(
         case basePath + "/api/v3/series/24": {
           const seriesId = Number(req.url.split("/").at(-1));
           if (
-            !episodeMonitoring ||
+            (!episodeMonitoring && !aggregateMode()) ||
             kind !== "sonarr" ||
-            (seriesId !== 21 && !episodeMonitoringBatch)
+            (seriesId !== 21 &&
+              !episodeMonitoringBatch &&
+              !(aggregateMode() && seriesId === 22))
           )
             return res.writeHead(404, headers).end();
           payload = {
             ...rows[0],
             id: seriesId,
-            tvdbId: seriesId + 380,
+            tvdbId:
+              aggregateMode() &&
+              seriesId === 21 &&
+              referenceScenario === "sonarr-canonical-changed"
+                ? 420
+                : seriesId + 380,
             qualityProfileId: 11,
             path:
               seriesId === 21
@@ -677,9 +717,13 @@ export async function startArrHttpsDraftFixture(
         case basePath + "/api/v3/episode?seriesId=24":
         case basePath + "/api/v3/episode?seriesId=21":
           if (kind !== "sonarr") return res.writeHead(404, headers).end();
-          if (episodeMonitoring) {
+          if (episodeMonitoring || aggregateMode()) {
             const seriesId = Number(req.url.split("=").at(-1));
-            if (seriesId !== 21 && !episodeMonitoringBatch)
+            if (
+              seriesId !== 21 &&
+              !episodeMonitoringBatch &&
+              !(aggregateMode() && seriesId === 22)
+            )
               return res.writeHead(404, headers).end();
             payload = monitoringRows.filter((e) => e.seriesId === seriesId);
             break;
@@ -936,7 +980,7 @@ export async function startArrHttpsDraftFixture(
           break;
         }
         case basePath + "/api/v3/qualityprofile":
-          if (detailedLibrary && kind === "radarr") {
+          if (detailedLibrary && (kind === "radarr" || aggregateMode())) {
             payload = [
               {
                 id: 11,
@@ -1157,6 +1201,8 @@ export async function startArrHttpsDraftFixture(
           "roots-empty",
           "profile-renamed",
           "group-member-added",
+          "sonarr-canonical-changed",
+          "sonarr-aggregate-enabled",
           "registration-conflict",
           "registration-incomplete",
           "registration-refused",

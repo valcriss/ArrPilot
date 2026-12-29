@@ -3,7 +3,9 @@ import {
   qualityGoalGroupPreviewOutput,
   observeQualityGoalGroup,
   sameQualityGoalGroupTargets,
-  readOwnedFilmGoalList,
+  readOwnedGoalList,
+  confirmedQualityGoalGroupReference,
+  matchesQualityGoalGroupReference,
 } from "./private-quality-goal-group.js";
 import { z } from "zod";
 import type { acquireStartupDatabase } from "@arrpilot/database";
@@ -61,7 +63,10 @@ export const qualityGoalCreateInput = privateQualityGoalSelection
     group: qualityGoalGroupReference.optional(),
   })
   .refine(
-    (v) => !v.group || v.targets.every((t) => t.source === v.group?.source),
+    (v) =>
+      !v.group ||
+      (confirmedQualityGoalGroupReference(v.group) &&
+        v.targets.every((t) => t.source === v.group?.source)),
   );
 export const qualityGoalReadInput = z.strictObject({ goalId, sources });
 export const qualityGoalHeadersInput = z.strictObject({
@@ -242,7 +247,9 @@ export const qualityGoalView = z
     recommendation: qualityGoalRecommendation,
     group: z
       .strictObject({
-        reference: qualityGoalGroupReference,
+        reference: qualityGoalGroupReference.refine(
+          confirmedQualityGoalGroupReference,
+        ),
         state: z.enum(["reviewed", "review-required"]),
         checkedAtMs: z.int().positive(),
       })
@@ -382,9 +389,10 @@ export function createPrivateLibraryQualityGoals(
           input,
           permit,
           reference,
-          reference.kind === "radarr-personal-list"
+          reference.kind === "radarr-personal-list" ||
+            reference.kind === "sonarr-personal-list"
             ? () =>
-                readOwnedFilmGoalList(
+                readOwnedGoalList(
                   async (page) =>
                     (await permit.canContinue())
                       ? options.store.runLibraryPersonalList(actor, "read", {
@@ -395,6 +403,7 @@ export function createPrivateLibraryQualityGoals(
                         })
                       : null,
                   reference.listId,
+                  reference.kind === "sonarr-personal-list" ? "series" : "film",
                 )
             : undefined,
           existingGoal,
@@ -656,6 +665,10 @@ export function createPrivateLibraryQualityGoals(
           q.data.group &&
           (!firstGroup ||
             firstGroup.preview.state !== "observed" ||
+            !matchesQualityGoalGroupReference(
+              q.data.group,
+              firstGroup.preview.reference,
+            ) ||
             !sameQualityGoalGroupTargets(
               firstGroup.preview.targets,
               q.data.targets,
@@ -675,6 +688,10 @@ export function createPrivateLibraryQualityGoals(
           if (
             !last ||
             last.preview.state !== "observed" ||
+            !matchesQualityGoalGroupReference(
+              q.data.group,
+              last.preview.reference,
+            ) ||
             !sameQualityGoalGroupTargets(
               last.preview.targets,
               q.data.targets,
@@ -687,6 +704,8 @@ export function createPrivateLibraryQualityGoals(
         }
         const { confirmedByUser: _, group, ...selection } = q.data;
         void _;
+        if (group && !confirmedQualityGoalGroupReference(group))
+          return unavailable;
         const now = Date.now(),
           definition = preparePrivateQualityGoal(selection, evidence, now);
         if (!definition) return unavailable;
@@ -837,6 +856,10 @@ export function createPrivateLibraryQualityGoals(
           )
             return "unavailable" as const;
           return sample.preview.state === "observed" &&
+            matchesQualityGoalGroupReference(
+              d.group.reference,
+              sample.preview.reference,
+            ) &&
             sameQualityGoalGroupTargets(sample.preview.targets, d.targets)
             ? ("matched" as const)
             : ("changed" as const);

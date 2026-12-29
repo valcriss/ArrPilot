@@ -106,6 +106,54 @@ function parseGroupReference(
     !targets.every((t) => t.source === raw.source)
   )
     return null;
+  if (raw.kind === "sonarr-instance" || raw.kind === "sonarr-personal-list") {
+    if (
+      !exact(
+        raw,
+        raw.kind === "sonarr-instance"
+          ? ["kind", "source", "series"]
+          : ["kind", "source", "listId", "series"],
+      ) ||
+      !Array.isArray(raw.series) ||
+      raw.series.length < 1 ||
+      raw.series.length > 25 ||
+      (raw.kind === "sonarr-personal-list" && !text(raw.listId, uuid))
+    )
+      return null;
+    const series: { seriesId: number; tvdbId: number }[] = [];
+    for (const entry of raw.series) {
+      if (
+        !exact(entry, ["seriesId", "tvdbId"]) ||
+        !int(entry.seriesId, 1, 2147483647) ||
+        !int(entry.tvdbId, 1, 2147483647) ||
+        (series.length > 0 &&
+          series[series.length - 1]!.seriesId >= entry.seriesId) ||
+        series.some((r) => r.tvdbId === entry.tvdbId)
+      )
+        return null;
+      series.push({ seriesId: entry.seriesId, tvdbId: entry.tvdbId });
+    }
+    if (
+      !targets.every(
+        (t) =>
+          t.target.kind === "episode" &&
+          series.some(
+            (r) =>
+              r.seriesId ===
+              (t.target.kind === "episode" ? t.target.seriesId : 0),
+          ),
+      )
+    )
+      return null;
+    return raw.kind === "sonarr-instance"
+      ? { kind: raw.kind, source: raw.source as string, series }
+      : {
+          kind: raw.kind,
+          source: raw.source as string,
+          listId: raw.listId as string,
+          series,
+        };
+  }
   if (
     exact(raw, ["kind", "source", "listId"]) &&
     raw.kind === "radarr-personal-list" &&
@@ -158,28 +206,35 @@ function readGroup(
 ): LibraryQualityGoalGroup | null {
   const r = db
     .prepare(
-      "SELECT kind,source_id AS source,native_id AS native,provider_id AS provider,state,checked_at_ms AS checkedAtMs,list_id AS listId FROM library_quality_goal_groups WHERE goal_id=?",
+      "SELECT kind,source_id AS source,native_id AS native,provider_id AS provider,state,checked_at_ms AS checkedAtMs,list_id AS listId,series_json AS seriesJson FROM library_quality_goal_groups WHERE goal_id=?",
     )
     .get(id);
   if (!r) return null;
   const ref =
-    r.kind === "sonarr-series"
+    r.kind === "sonarr-instance" || r.kind === "sonarr-personal-list"
       ? {
           kind: r.kind,
           source: r.source,
-          seriesId: r.native,
-          tvdbId: r.provider,
+          ...(r.kind === "sonarr-personal-list" ? { listId: r.listId } : {}),
+          series: JSON.parse(String(r.seriesJson)),
         }
-      : r.kind === "radarr-collection"
+      : r.kind === "sonarr-series"
         ? {
             kind: r.kind,
             source: r.source,
-            collectionId: r.native,
-            tmdbId: r.provider,
+            seriesId: r.native,
+            tvdbId: r.provider,
           }
-        : r.kind === "radarr-personal-list"
-          ? { kind: r.kind, source: r.source, listId: r.listId }
-          : { kind: r.kind, source: r.source };
+        : r.kind === "radarr-collection"
+          ? {
+              kind: r.kind,
+              source: r.source,
+              collectionId: r.native,
+              tmdbId: r.provider,
+            }
+          : r.kind === "radarr-personal-list"
+            ? { kind: r.kind, source: r.source, listId: r.listId }
+            : { kind: r.kind, source: r.source };
   const reference = parseGroupReference(ref, targets);
   if (
     !reference ||
@@ -197,7 +252,11 @@ function listGroupStillMatches(
   reference: LibraryQualityGoalGroupRef | null | undefined,
   targets: Bound[],
 ) {
-  if (reference?.kind !== "radarr-personal-list") return true;
+  if (
+    reference?.kind !== "radarr-personal-list" &&
+    reference?.kind !== "sonarr-personal-list"
+  )
+    return true;
   if (
     !db
       .prepare("SELECT 1 FROM library_personal_lists WHERE id=? AND owner_id=?")
@@ -209,15 +268,19 @@ function listGroupStillMatches(
       "SELECT kind,canonical_id AS canonicalId FROM library_personal_list_items WHERE list_id=? LIMIT 26",
     )
     .all(reference.listId);
-  const expected = targets.map((t) =>
-    t.target.kind === "film" ? t.target.tmdbId : null,
-  );
+  const expected =
+    reference.kind === "sonarr-personal-list"
+      ? reference.series.map((r) => r.tvdbId)
+      : targets.map((t) => (t.target.kind === "film" ? t.target.tmdbId : null));
   return (
     rows.length === expected.length &&
     expected.every((id) => id !== null) &&
     new Set(expected).size === expected.length &&
     rows.every(
-      (r) => r.kind === "film" && expected.includes(r.canonicalId as number),
+      (r) =>
+        r.kind ===
+          (reference.kind === "sonarr-personal-list" ? "series" : "film") &&
+        expected.includes(r.canonicalId as number),
     )
   );
 }
@@ -463,7 +526,7 @@ export function createLibraryQualityGoalUnderLease(
     if (draft.group) {
       const g = draft.group;
       db.prepare(
-        "INSERT INTO library_quality_goal_groups VALUES(?,?,?,?,?,'reviewed',?,?)",
+        "INSERT INTO library_quality_goal_groups VALUES(?,?,?,?,?,'reviewed',?,?,?)",
       ).run(
         id,
         g.kind,
@@ -479,7 +542,12 @@ export function createLibraryQualityGoalUnderLease(
             ? g.tmdbId
             : null,
         now,
-        g.kind === "radarr-personal-list" ? g.listId : null,
+        g.kind === "radarr-personal-list" || g.kind === "sonarr-personal-list"
+          ? g.listId
+          : null,
+        g.kind === "sonarr-personal-list" || g.kind === "sonarr-instance"
+          ? JSON.stringify(g.series)
+          : null,
       );
     }
     const last = authorizeAll(db, actor, draft.targets, auth, true, first);
