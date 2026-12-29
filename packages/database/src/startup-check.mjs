@@ -297,6 +297,64 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => ({ state: "unavailable" })),
+      setLibraryQualityGoalNoticePreference: (actor, input, authorization) =>
+        scope
+          .run(async () => {
+            const { setLibraryQualityGoalNoticePreferenceUnderLease } =
+              await import("./library-quality-goals.js");
+            return setLibraryQualityGoalNoticePreferenceUnderLease(
+              lease.database,
+              actor,
+              input,
+              authorization,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
+      readLibraryQualityGoalNoticePreference: (
+        actor,
+        id,
+        authorization,
+        sources,
+      ) =>
+        scope
+          .run(async () => {
+            const { readLibraryQualityGoalNoticePreferenceUnderLease } =
+              await import("./library-quality-goals.js");
+            return readLibraryQualityGoalNoticePreferenceUnderLease(
+              lease.database,
+              actor,
+              id,
+              authorization,
+              sources,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
+      listLibraryQualityGoalNotices: (actor, input, authorization) =>
+        scope
+          .run(async () => {
+            const { listLibraryQualityGoalNoticesUnderLease } =
+              await import("./library-quality-goals.js");
+            return listLibraryQualityGoalNoticesUnderLease(
+              lease.database,
+              actor,
+              input,
+              authorization,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
+      markLibraryQualityGoalNotice: (actor, input, authorization) =>
+        scope
+          .run(async () => {
+            const { markLibraryQualityGoalNoticeUnderLease } =
+              await import("./library-quality-goals.js");
+            return markLibraryQualityGoalNoticeUnderLease(
+              lease.database,
+              actor,
+              input,
+              authorization,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
       configureLibraryQualityGoalSchedule: (actor, input, authorization) =>
         scope
           .run(async () => {

@@ -595,6 +595,26 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   assert.deepEqual(ownerWebView.result.goal, evaluation.structuredContent.goal);
   // Explicit Web opt-in, read-only SDK metadata, then real claim evaluation
   // over the same isolated TLS Arr. No OAuth session is used by the worker.
+  const noticePrefQuery = {
+    ...goalRead,
+    expectedVersion: 0,
+    mode: "internal",
+    confirmedByUser: true,
+  };
+  const noticePref = await ownerSdk.callTool({
+    name: "set_quality_goal_notification_preference",
+    arguments: noticePrefQuery,
+  });
+  assert.equal(noticePref.structuredContent.preference.mode, "internal");
+  assert.equal(
+    (
+      await recipientSdk.callTool({
+        name: "get_quality_goal_notification_preference",
+        arguments: goalRead,
+      })
+    ).isError,
+    true,
+  );
   const scheduleInput = {
     ...goalRead,
     expectedDefinitionVersion: 1,
@@ -653,6 +673,33 @@ test("local Web activation and current grant bind real TLS reads and separate MC
     "profile-changed",
   );
   assert.equal((await worker()).state, "idle");
+  const noticeQuery = { sources: [radarrId], page: 1, unreadOnly: false };
+  const inbox = await ownerSdk.callTool({
+    name: "get_quality_goal_notifications",
+    arguments: noticeQuery,
+  });
+  assert.equal(inbox.structuredContent.unread, 1);
+  assert.equal(inbox.structuredContent.notices[0].code, "profile-changed");
+  const recipientInbox = await recipientSdk.callTool({
+    name: "get_quality_goal_notifications",
+    arguments: noticeQuery,
+  });
+  assert.equal(recipientInbox.structuredContent.total, 0);
+  const marked = await run({
+    action: "quality-goal-mark-notice",
+    query: { id: inbox.structuredContent.notices[0].id, sources: null },
+  });
+  assert.equal(marked.result.state, "marked");
+  assert.equal(
+    (
+      await ownerSdk.callTool({
+        name: "get_quality_goal_notifications",
+        arguments: noticeQuery,
+      })
+    ).structuredContent.unread,
+    0,
+  );
+
   radix.setReferenceScenario("normal");
   const disabled = await ownerSdk.callTool({
     name: "configure_quality_goal_schedule",

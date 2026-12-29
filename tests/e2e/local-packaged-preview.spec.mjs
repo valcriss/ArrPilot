@@ -5817,6 +5817,9 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     const goalActions = [];
     let goal = null;
     let goalSchedule = null;
+    let goalNoticePref = { mode: "none", version: 0 },
+      goalNoticeRead = null;
+    const goalNoticeId = "55555555-5555-4555-8555-555555555555";
     const goalId = "44444444-4444-4444-8444-444444444444";
     const actions = [];
     await page.route("**/api/v1/demo/instance-drafts", async (route) => {
@@ -6027,6 +6030,77 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                   total: goal ? 1 : 0,
                   canEdit: true,
                   goals: goal ? [goal] : [],
+                },
+              },
+            });
+          }
+          if (input.action === "quality-goal-notice-preference") {
+            expect(q).toEqual({ goalId, sources: [id] });
+            return route.fulfill({
+              json: {
+                state: "quality-goal",
+                result: {
+                  state: "preference",
+                  goalId,
+                  preference: goalNoticePref,
+                },
+              },
+            });
+          }
+          if (input.action === "quality-goal-set-notice-preference") {
+            expect(q).toEqual({
+              goalId,
+              sources: [id],
+              expectedVersion: 0,
+              mode: "internal",
+              confirmedByUser: true,
+            });
+            goalNoticePref = { mode: "internal", version: 1 };
+            return route.fulfill({
+              json: {
+                state: "quality-goal",
+                result: {
+                  state: "preference",
+                  goalId,
+                  preference: goalNoticePref,
+                },
+              },
+            });
+          }
+          if (input.action === "quality-goal-notices") {
+            expect(q).toEqual({ sources: null, page: 1, unreadOnly: false });
+            return route.fulfill({
+              json: {
+                state: "quality-goal",
+                result: {
+                  state: "notices",
+                  page: 1,
+                  total: 1,
+                  unread: goalNoticeRead === null ? 1 : 0,
+                  notices: [
+                    {
+                      id: goalNoticeId,
+                      goalId,
+                      definitionVersion: 1,
+                      code: "profile-changed",
+                      observedAtMs: Date.now() - 1000,
+                      readAtMs: goalNoticeRead,
+                    },
+                  ],
+                },
+              },
+            });
+          }
+          if (input.action === "quality-goal-mark-notice") {
+            expect(q).toEqual({ id: goalNoticeId, sources: null });
+            goalNoticeRead = Date.now();
+            return route.fulfill({
+              json: {
+                state: "quality-goal",
+                result: {
+                  state: "marked",
+                  id: goalNoticeId,
+                  readAtMs: goalNoticeRead,
                 },
               },
             });
@@ -8085,6 +8159,41 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await expect(
       goals.getByText("Évaluation périodique désactivée", { exact: true }),
     ).toBeVisible();
+    await goals
+      .getByRole("button", {
+        name: "Préférences de notification de cet objectif",
+      })
+      .click();
+    await expect(
+      goals.getByText("Notifications de résultats désactivées", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    page.once("dialog", (d) => d.accept());
+    await goals
+      .getByRole("button", {
+        name: "Activer les notifications internes",
+        exact: true,
+      })
+      .click();
+    await expect(
+      goals.getByText("Notifications de résultats activées (interne)", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    const myNotices = page.getByRole("region", {
+      name: "Notifications de mes objectifs",
+    });
+    await myNotices
+      .getByRole("button", { name: "Lire mes notifications d’objectif" })
+      .click();
+    await expect(myNotices.getByRole("status")).toHaveText(
+      "1 notification(s) · 1 non lue(s)",
+    );
+    await myNotices.getByRole("button", { name: "Marquer comme lu" }).click();
+    await expect(myNotices.getByRole("status")).toHaveText(
+      "1 notification(s) · 0 non lue(s)",
+    );
     page.once("dialog", (d) => d.dismiss());
     await goals.getByRole("button", { name: "Supprimer l’objectif" }).click();
     await expect(
@@ -8112,6 +8221,12 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "quality-goal-schedule",
       "quality-goal-configure-schedule",
       "quality-goal-schedule",
+      "quality-goal-notice-preference",
+      "quality-goal-set-notice-preference",
+      "quality-goal-notice-preference",
+      "quality-goal-notices",
+      "quality-goal-mark-notice",
+      "quality-goal-notices",
       "quality-goal-manage",
       "quality-goal-list",
       "quality-goal-headers",
@@ -8572,6 +8687,10 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
             "quality-goal-headers",
             "quality-goal-schedule",
             "quality-goal-configure-schedule",
+            "quality-goal-notice-preference",
+            "quality-goal-set-notice-preference",
+            "quality-goal-notices",
+            "quality-goal-mark-notice",
           ].includes(a),
       ),
     ).toEqual([

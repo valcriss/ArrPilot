@@ -319,6 +319,37 @@ test("real local OIDC authorizes separate preference consent and never widens th
     actionability: "not-established" as const,
   };
   const libraryQualityGoals = {
+    noticePreference: vi.fn(async () => ({
+      state: "preference" as const,
+      goalId: qualityGoalId,
+      preference: { mode: "none" as const, version: 0 },
+    })),
+    setNoticePreference: vi.fn(async () => ({
+      state: "preference" as const,
+      goalId: qualityGoalId,
+      preference: { mode: "internal" as const, version: 1 },
+    })),
+    notices: vi.fn(async () => ({
+      state: "notices" as const,
+      page: 1,
+      total: 1,
+      unread: 1,
+      notices: [
+        {
+          id: "55555555-5555-4555-8555-555555555555",
+          goalId: qualityGoalId,
+          definitionVersion: 1,
+          code: "goal-met" as const,
+          observedAtMs: Date.now(),
+          readAtMs: null,
+        },
+      ],
+    })),
+    markNotice: vi.fn(async () => ({
+      state: "marked" as const,
+      id: "55555555-5555-4555-8555-555555555555",
+      readAtMs: Date.now(),
+    })),
     schedule: vi.fn(async () => ({
       state: "schedule" as const,
       goalId: qualityGoalId,
@@ -866,6 +897,32 @@ test("real local OIDC authorizes separate preference consent and never widens th
     expect(await call(extended)).not.toContain("evaluate_quality_goal");
     expect(await call(writer)).toContain("create_quality_goal");
     const goalQuery = { goalId: qualityGoalId, sources: [source] };
+    expect(await call(basic)).not.toContain("get_quality_goal_notifications");
+    expect(await call(extended)).toContain("get_quality_goal_notifications");
+    expect(await call(extended)).not.toContain(
+      "set_quality_goal_notification_preference",
+    );
+    expect(await call(writer)).toContain(
+      "set_quality_goal_notification_preference",
+    );
+    expect(
+      await call(extended, "tools/call", {
+        name: "get_quality_goal_notifications",
+        arguments: { sources: [source], page: 1, unreadOnly: false },
+      }),
+    ).toContain('"goal-met"');
+    expect(
+      await call(writer, "tools/call", {
+        name: "set_quality_goal_notification_preference",
+        arguments: {
+          ...goalQuery,
+          expectedVersion: 0,
+          mode: "internal",
+          confirmedByUser: true,
+        },
+      }),
+    ).toContain('"mode":"internal"');
+    expect(libraryQualityGoals.setNoticePreference).toHaveBeenCalledOnce();
     expect(await call(basic)).not.toContain("get_quality_goal_schedule");
     expect(await call(extended)).toContain("get_quality_goal_schedule");
     expect(await call(extended)).not.toContain(

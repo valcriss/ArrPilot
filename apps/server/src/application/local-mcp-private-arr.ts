@@ -6,6 +6,9 @@ import {
   qualityGoalRefreshInput,
   qualityGoalManageInput,
   qualityGoalScheduleInput,
+  qualityGoalNoticePreferenceInput,
+  qualityGoalMcpNoticeListInput,
+  qualityGoalMcpNoticeMarkInput,
 } from "./private-library-quality-goals.js";
 import {
   createPrivateLibrarySearch,
@@ -516,6 +519,46 @@ export function createLocalMcpLibraryQualityGoals(
       : null;
   }
   return {
+    noticePreference(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = qualityGoalReadInput.safeParse(input);
+      if (!q.success) return Promise.resolve(null);
+      const guard = readGuard(auth, q.data.sources, signal);
+      return guard
+        ? authorize(auth, q.data.sources, signal, (actor, p) =>
+            goals.noticePreference(actor, q.data, p, guard),
+          )
+        : Promise.resolve(null);
+    },
+    setNoticePreference(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = qualityGoalNoticePreferenceInput.safeParse(input);
+      if (!q.success) return Promise.resolve(null);
+      const guard = writeGuard(auth, q.data.sources, signal);
+      return guard
+        ? authorize(auth, q.data.sources, signal, (actor, p) =>
+            goals.setNoticePreference(actor, q.data, p, guard),
+          )
+        : Promise.resolve(null);
+    },
+    notices(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = qualityGoalMcpNoticeListInput.safeParse(input);
+      if (!q.success) return Promise.resolve(null);
+      const guard = readGuard(auth, q.data.sources, signal);
+      return guard
+        ? authorize(auth, q.data.sources, signal, (actor, p) =>
+            goals.notices(actor, q.data, p, guard),
+          )
+        : Promise.resolve(null);
+    },
+    markNotice(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const q = qualityGoalMcpNoticeMarkInput.safeParse(input);
+      if (!q.success) return Promise.resolve(null);
+      const guard = writeGuard(auth, q.data.sources, signal);
+      return guard
+        ? authorize(auth, q.data.sources, signal, (actor, p) =>
+            goals.markNotice(actor, q.data, p, guard),
+          )
+        : Promise.resolve(null);
+    },
     schedule(auth: AuthInfo, input: unknown, signal: AbortSignal) {
       const q = qualityGoalReadInput.safeParse(input);
       if (!q.success) return Promise.resolve(null);

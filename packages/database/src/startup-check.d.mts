@@ -545,6 +545,35 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         sessionDigest: Uint8Array,
       ) => Promise<import("./dashboard-layout-types.js").DashboardLayoutResult>;
       /** Internal goal persistence. Definition includes binding revisions; never expose it directly. */
+      readonly setLibraryQualityGoalNoticePreference: (
+        actor: unknown,
+        input: unknown,
+        authorization: import("./library-quality-goals-types.js").LibraryQualityGoalAuthorization,
+      ) => Promise<
+        import("./library-quality-goals-types.js").LibraryQualityGoalNoticeResult
+      >;
+      readonly readLibraryQualityGoalNoticePreference: (
+        actor: unknown,
+        id: unknown,
+        authorization: import("./library-quality-goals-types.js").LibraryQualityGoalReadAuthorization,
+        sources: unknown,
+      ) => Promise<
+        import("./library-quality-goals-types.js").LibraryQualityGoalNoticeResult
+      >;
+      readonly listLibraryQualityGoalNotices: (
+        actor: unknown,
+        input: unknown,
+        authorization: import("./library-quality-goals-types.js").LibraryQualityGoalReadAuthorization,
+      ) => Promise<
+        import("./library-quality-goals-types.js").LibraryQualityGoalNoticeResult
+      >;
+      readonly markLibraryQualityGoalNotice: (
+        actor: unknown,
+        input: unknown,
+        authorization: import("./library-quality-goals-types.js").LibraryQualityGoalAuthorization,
+      ) => Promise<
+        import("./library-quality-goals-types.js").LibraryQualityGoalNoticeResult
+      >;
       readonly configureLibraryQualityGoalSchedule: (
         actor: unknown,
         input: unknown,

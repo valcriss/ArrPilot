@@ -141,6 +141,21 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
       "DATABASE_SCHEMA_LAYOUT",
     ],
     [
+      "missing goal notice preference table",
+      "DROP TABLE library_quality_goal_notice_preferences",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing goal notice table",
+      "DROP TABLE library_quality_goal_notices",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing goal notice dedup index",
+      "DROP INDEX library_quality_goal_notices_dedup_idx",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
       "missing dashboard layout table",
       "DROP TABLE dashboard_layout_preferences",
       "DATABASE_SCHEMA_LAYOUT",

@@ -17,6 +17,10 @@ import {
   preflightLibraryQualityGoalScheduleUnderLease as preflight,
   finishLibraryQualityGoalScheduleUnderLease as finish,
   readLibraryQualityGoalScheduleKeyUnderLease as readClaimKey,
+  setLibraryQualityGoalNoticePreferenceUnderLease as setNoticePref,
+  readLibraryQualityGoalNoticePreferenceUnderLease as getNoticePref,
+  listLibraryQualityGoalNoticesUnderLease as listNotices,
+  markLibraryQualityGoalNoticeUnderLease as markNotice,
   type LibraryQualityGoalDraft,
 } from "./library-quality-goals.js";
 const migrations = [
@@ -27,6 +31,7 @@ const migrations = [
   "20261222125000_arr_active_connections",
   "20261229000500_library_quality_goals",
   "20261229005000_library_quality_goal_schedules",
+  "20261229011000_library_quality_goal_notices",
 ];
 const sources = [
   "arr-00000000-0000-0000-0000-000000000001",
@@ -1006,6 +1011,219 @@ test("brief source revision change and account role downgrade permanently suspen
       },
     });
     expect(claim(f.file)).toEqual({ state: "idle" });
+  } finally {
+    f.close();
+  }
+});
+
+test("owner notices are opt-in, emitted once for newly observed scheduled milestones, and never shared by source", () => {
+  const f = fixture();
+  try {
+    const { auth, id, input } = scheduledGoal(f);
+    expect(getNoticePref(f.file, "owner", id, auth, null)).toEqual({
+      state: "preference",
+      preference: { mode: "none", version: 0 },
+    });
+    expect(configure(f.file, "owner", input, auth).state).toBe("configured");
+    due(f, id);
+    let c = claim(f.file);
+    if (c.state !== "claimed") throw Error("not claimed");
+    const p = {
+      definitionVersion: 1,
+      evaluatedAtMs: Date.now(),
+      total: 2,
+      met: 2,
+      notMet: 0,
+      unknown: 0,
+      profileChanged: 0,
+    };
+    expect(finish(f.file, c.claim, { progress: p }).state).toBe("finished");
+    expect(
+      listNotices(
+        f.file,
+        "owner",
+        { sources: null, page: 1, unreadOnly: false },
+        auth,
+      ),
+    ).toEqual({ state: "notices", page: 1, total: 0, unread: 0, notices: [] });
+    const pref = {
+      goalId: id,
+      expectedVersion: 0,
+      mode: "internal",
+      confirmedByUser: true,
+    };
+    expect(
+      setNoticePref(f.file, "other", pref, {
+        sessionDigest: f.sessions.get("other"),
+      }),
+    ).toEqual({ state: "not-visible" });
+    expect(
+      setNoticePref(f.file, "owner", { ...pref, confirmedByUser: false }, auth),
+    ).toEqual({ state: "invalid" });
+    expect(setNoticePref(f.file, "owner", pref, auth)).toEqual({
+      state: "preference",
+      preference: { mode: "internal", version: 1 },
+    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 1000);
+    due(f, id);
+    c = claim(f.file);
+    if (c.state !== "claimed") throw Error("not claimed");
+    expect(
+      finish(f.file, c.claim, { progress: { ...p, evaluatedAtMs: Date.now() } })
+        .state,
+    ).toBe("finished");
+    expect(
+      listNotices(
+        f.file,
+        "owner",
+        { sources: null, page: 1, unreadOnly: false },
+        auth,
+      ),
+    ).toMatchObject({ total: 0 }); // no historical backfill
+    for (const met of [0, 2, 2, 0, 2]) {
+      vi.setSystemTime(Date.now() + 1000);
+      due(f, id);
+      c = claim(f.file);
+      if (c.state !== "claimed") throw Error("not claimed");
+      expect(
+        finish(f.file, c.claim, {
+          progress: { ...p, evaluatedAtMs: Date.now(), met, notMet: 2 - met },
+        }).state,
+      ).toBe("finished");
+    }
+    const inbox = listNotices(
+      f.file,
+      "owner",
+      { sources: null, page: 1, unreadOnly: false },
+      auth,
+    );
+    if (inbox.state !== "notices") throw Error("notices unavailable");
+    expect(inbox).toMatchObject({
+      total: 1,
+      unread: 1,
+      notices: [{ goalId: id, code: "goal-met", readAtMs: null }],
+    });
+    const n = inbox.notices[0]!;
+    expect(
+      listNotices(
+        f.file,
+        "other",
+        { sources: null, page: 1, unreadOnly: false },
+        { sessionDigest: f.sessions.get("other") },
+      ),
+    ).toMatchObject({ total: 0, unread: 0 });
+    expect(
+      listNotices(
+        f.file,
+        "owner",
+        { sources: [sources[0]], page: 1, unreadOnly: false },
+        auth,
+      ),
+    ).toMatchObject({ total: 0, unread: 0 });
+    expect(
+      markNotice(
+        f.file,
+        "other",
+        { id: n.id, sources: null },
+        { sessionDigest: f.sessions.get("other") },
+      ),
+    ).toEqual({ state: "not-visible" });
+    expect(
+      markNotice(f.file, "owner", { id: n.id, sources: null }, auth),
+    ).toMatchObject({ state: "marked", id: n.id });
+    expect(
+      listNotices(
+        f.file,
+        "owner",
+        { sources: null, page: 1, unreadOnly: true },
+        auth,
+      ),
+    ).toMatchObject({ total: 0, unread: 0 });
+    f.db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id='owner' AND instance_id=?",
+      )
+      .run(sources[1]!);
+    expect(
+      listNotices(
+        f.file,
+        "owner",
+        { sources: null, page: 1, unreadOnly: false },
+        auth,
+      ),
+    ).toMatchObject({ total: 0, unread: 0 });
+    expect(
+      markNotice(f.file, "owner", { id: n.id, sources: null }, auth),
+    ).toEqual({ state: "not-visible" });
+  } finally {
+    vi.useRealTimers();
+    f.close();
+  }
+});
+test("profile change notice records the actual scheduled observation and OAuth cannot ask global inbox", () => {
+  const f = fixture();
+  try {
+    const { auth, id, input } = scheduledGoal(f);
+    expect(
+      setNoticePref(
+        f.file,
+        "owner",
+        {
+          goalId: id,
+          expectedVersion: 0,
+          mode: "internal",
+          confirmedByUser: true,
+        },
+        auth,
+      ).state,
+    ).toBe("preference");
+    expect(configure(f.file, "owner", input, auth).state).toBe("configured");
+    due(f, id);
+    const c = claim(f.file);
+    if (c.state !== "claimed") throw Error("not claimed");
+    expect(
+      finish(f.file, c.claim, {
+        progress: {
+          definitionVersion: 1,
+          evaluatedAtMs: Date.now(),
+          total: 2,
+          met: 0,
+          notMet: 0,
+          unknown: 1,
+          profileChanged: 1,
+        },
+      }).state,
+    ).toBe("suspended");
+    const guard = { authorizeRead: () => true };
+    expect(
+      listNotices(
+        f.file,
+        "owner",
+        { sources: null, page: 1, unreadOnly: false },
+        guard,
+      ),
+    ).toEqual({ state: "invalid" });
+    expect(
+      listNotices(
+        f.file,
+        "owner",
+        { sources, page: 1, unreadOnly: false },
+        guard,
+      ),
+    ).toMatchObject({
+      total: 1,
+      unread: 1,
+      notices: [{ code: "profile-changed", goalId: id }],
+    });
+    expect(
+      listNotices(
+        f.file,
+        "owner",
+        { sources, page: 1, unreadOnly: false },
+        { authorizeRead: () => false },
+      ),
+    ).toMatchObject({ total: 0, unread: 0 });
   } finally {
     f.close();
   }
