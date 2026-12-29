@@ -3406,6 +3406,36 @@ async function verifyWebConsentAndCatalogue(
       await sdk.close();
       return;
     }
+    const guidanceBefore = [s.countReads(), r.countReads()];
+    assert.match(sdk.getInstructions(), /ArrPilot assistant guidance v1/u);
+    assert.deepEqual(
+      (await sdk.listResources()).resources.map(({ uri }) => uri),
+      ["arrpilot://help"],
+    );
+    const help = await sdk.readResource({ uri: "arrpilot://help" });
+    assert.match(
+      help.contents[0].text,
+      /Une référence ne vaut pas autorisation/u,
+    );
+    assert.ok(!JSON.stringify(help).includes(tokens.access_token));
+    assert.deepEqual(
+      (await sdk.listPrompts()).prompts.map(({ name }) => name).sort(),
+      [
+        "check_system_health",
+        "complete_my_collections",
+        "diagnose_missing_episode",
+        "discover_new_series",
+        "find_something_to_watch",
+        "library_quality_review",
+        "review_download_queue",
+        "storage_review",
+        "upcoming_releases",
+        "weekly_media_summary",
+      ],
+    );
+    const prompt = await sdk.getPrompt({ name: "review_download_queue" });
+    assert.match(prompt.messages[0].content.text, /do not write/u);
+    assert.deepEqual([s.countReads(), r.countReads()], guidanceBefore);
     const tool = "read_local_arr_catalogue_page";
     assert.deepEqual(
       (await sdk.listTools()).tools.map(({ name }) => name),
