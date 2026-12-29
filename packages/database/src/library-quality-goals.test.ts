@@ -35,6 +35,7 @@ const migrations = [
   "20261229011000_library_quality_goal_notices",
   "20261229014500_library_quality_goal_groups",
   "20261229021500_library_quality_goal_personal_lists",
+  "20261229024500_library_quality_goal_sonarr_aggregates",
 ];
 const sources = [
   "arr-00000000-0000-0000-0000-000000000001",
@@ -48,8 +49,8 @@ function fixture(includeGroup = true, includeList = true) {
   for (const name of includeGroup
     ? includeList
       ? migrations
-      : migrations.slice(0, -1)
-    : migrations.slice(0, -2))
+      : migrations.slice(0, -2)
+    : migrations.slice(0, -3))
     db.exec(
       readFileSync(
         new URL(
@@ -1423,6 +1424,15 @@ test("group migration retains previous private notice identities and read timest
     f.db.exec(
       readFileSync(
         new URL(
+          "../prisma/migrations/" + migrations.at(-3) + "/migration.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    f.db.exec(
+      readFileSync(
+        new URL(
           "../prisma/migrations/" + migrations.at(-2) + "/migration.sql",
           import.meta.url,
         ),
@@ -1657,6 +1667,15 @@ test("personal-list migration preserves reviewed and historical native group rec
     f.db.exec(
       readFileSync(
         new URL(
+          "../prisma/migrations/" + migrations.at(-2) + "/migration.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    f.db.exec(
+      readFileSync(
+        new URL(
           "../prisma/migrations/" + migrations.at(-1) + "/migration.sql",
           import.meta.url,
         ),
@@ -1674,6 +1693,157 @@ test("personal-list migration preserves reviewed and historical native group rec
       },
     });
     expect(f.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  } finally {
+    f.close();
+  }
+});
+
+test("Sonarr aggregate persists exact canonical series manifest and refuses malformed identities", () => {
+  const f = fixture();
+  try {
+    const auth = { sessionDigest: f.sessions.get("owner")! };
+    const target = f.draft.targets[1]!;
+    if (target.target.kind !== "episode") throw Error("episode expected");
+    const series = [
+      { seriesId: target.target.seriesId, tvdbId: 401 },
+      { seriesId: target.target.seriesId + 1, tvdbId: 402 },
+    ];
+    const draft = {
+      ...f.draft,
+      targets: [target],
+      group: {
+        kind: "sonarr-instance" as const,
+        source: target.source,
+        series,
+      },
+    };
+    expect(
+      create(
+        f.file,
+        "owner",
+        { ...draft, group: { ...draft.group, series: [series[1]!] } },
+        auth,
+      ).state,
+    ).toBe("invalid");
+    expect(
+      create(
+        f.file,
+        "owner",
+        {
+          ...draft,
+          group: { ...draft.group, series: [series[0]!, series[0]!] },
+        },
+        auth,
+      ).state,
+    ).toBe("invalid");
+    const c = create(f.file, "owner", draft, auth);
+    expect(c.state).toBe("created");
+    if (c.state !== "created") throw Error("create");
+    expect(load(f.file, "owner", c.goalId, auth)).toMatchObject({
+      state: "loaded",
+      definition: { group: { reference: draft.group, state: "reviewed" } },
+    });
+    f.db
+      .prepare(
+        "UPDATE library_quality_goal_groups SET series_json=? WHERE goal_id=?",
+      )
+      .run(JSON.stringify([series[1]]), c.goalId);
+    expect(load(f.file, "owner", c.goalId, auth).state).not.toBe("loaded");
+  } finally {
+    f.close();
+  }
+});
+
+test("owner series list atomically includes series with zero sampled episodes", () => {
+  const f = fixture();
+  try {
+    const auth = { sessionDigest: f.sessions.get("owner")! },
+      listId = randomUUID(),
+      now = Date.now();
+    const target = f.draft.targets[1]!;
+    if (target.target.kind !== "episode") throw Error("episode expected");
+    const series = [
+      { seriesId: target.target.seriesId, tvdbId: 401 },
+      { seriesId: target.target.seriesId + 1, tvdbId: 402 },
+    ];
+    f.db
+      .prepare(
+        "INSERT INTO library_personal_lists VALUES(?,?,'Fixture','custom',1,?,?)",
+      )
+      .run(listId, "owner", now, now);
+    for (const [i, row] of series.entries())
+      f.db
+        .prepare(
+          "INSERT INTO library_personal_list_items VALUES(?,'series',?,NULL,?,?)",
+        )
+        .run(listId, row.tvdbId, i + 1, now);
+    const draft = {
+      ...f.draft,
+      targets: [target],
+      group: {
+        kind: "sonarr-personal-list" as const,
+        source: target.source,
+        listId,
+        series,
+      },
+    };
+    const c = create(f.file, "owner", draft, auth);
+    expect(c.state).toBe("created");
+    if (c.state !== "created") throw Error("create");
+    const p = {
+      definitionVersion: 1,
+      evaluatedAtMs: Date.now(),
+      total: 1,
+      met: 1,
+      notMet: 0,
+      unknown: 0,
+      profileChanged: 0,
+    };
+    expect(
+      record(
+        f.file,
+        "owner",
+        c.goalId,
+        {
+          progress: p,
+          groupCheck: {
+            state: "matched",
+            definitionVersion: 1,
+            checkedAtMs: Date.now(),
+          },
+        },
+        auth,
+      ).state,
+    ).toBe("recorded");
+    f.db
+      .prepare(
+        "DELETE FROM library_personal_list_items WHERE list_id=? AND canonical_id=402",
+      )
+      .run(listId);
+    expect(
+      record(
+        f.file,
+        "owner",
+        c.goalId,
+        {
+          progress: { ...p, evaluatedAtMs: Date.now() },
+          groupCheck: {
+            state: "matched",
+            definitionVersion: 1,
+            checkedAtMs: Date.now(),
+          },
+        },
+        auth,
+      ).state,
+    ).toBe("review-required");
+    expect(load(f.file, "owner", c.goalId, auth)).toMatchObject({
+      state: "loaded",
+      definition: {
+        group: { reference: draft.group, state: "review-required" },
+        progress: p,
+      },
+    });
+    expect(create(f.file, "owner", draft, auth).state).toBe("not-visible");
   } finally {
     f.close();
   }

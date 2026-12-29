@@ -1205,6 +1205,209 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   assert.equal(ownerAfterRemoval.state, "available");
   assert.deepEqual(ownerAfterRemoval.library, baselineLibraries.get(radarrId));
 
+  const son = fixtures.get(sonarrId).fixture;
+  son.setReferenceScenario("sonarr-aggregate-enabled");
+  const sonRef = { kind: "sonarr-instance", source: sonarrId };
+  const sonPreview = await run({
+    action: "quality-goal-preview-group",
+    query: sonRef,
+  });
+  assert.equal(sonPreview.result.state, "observed");
+  assert.deepEqual(sonPreview.result.reference.series, [
+    { seriesId: 21, tvdbId: 401 },
+    { seriesId: 22, tvdbId: 402 },
+  ]);
+  const sonSdk = await ownerSdk.callTool({
+    name: "preview_quality_goal_group",
+    arguments: sonRef,
+  });
+  assert.deepEqual(sonSdk.structuredContent, sonPreview.result);
+  const sonDraft = {
+    ...goalQuery,
+    criterion: "declared-file",
+    targets: sonPreview.result.targets,
+    group: sonPreview.result.reference,
+  };
+  assert.equal(
+    (
+      await send({
+        action: "quality-goal-create",
+        query: { ...sonDraft, group: sonRef },
+      })
+    ).status,
+    400,
+  );
+  const sonCreated = await run({
+    action: "quality-goal-create",
+    query: sonDraft,
+  });
+  assert.equal(sonCreated.result?.state, "created", JSON.stringify(sonCreated));
+  const sonRead = { goalId: sonCreated.result.goalId, sources: [sonarrId] };
+  assert.equal(
+    (
+      await run({
+        action: "quality-goal-configure-schedule",
+        query: { ...scheduleInput, ...sonRead },
+      })
+    ).result.schedule.status,
+    "enabled",
+  );
+  const dueSon = () =>
+    f.withDb((db) =>
+      db
+        .prepare(
+          "UPDATE library_quality_goal_schedules SET next_due_at_ms=? WHERE goal_id=?",
+        )
+        .run(Date.now(), sonRead.goalId),
+    );
+  dueSon();
+  assert.equal((await worker()).state, "finished");
+  const sonBefore = (
+    await ownerSdk.callTool({ name: "get_quality_goal", arguments: sonRead })
+  ).structuredContent.goal;
+  assert.equal(sonBefore.group.state, "reviewed");
+  son.setReferenceScenario("sonarr-canonical-changed");
+  dueSon();
+  assert.equal((await worker()).state, "suspended");
+  const sonAfter = (
+    await ownerSdk.callTool({ name: "get_quality_goal", arguments: sonRead })
+  ).structuredContent.goal;
+  assert.equal(sonAfter.group.state, "review-required");
+  assert.deepEqual(sonAfter.progress, sonBefore.progress);
+  assert.deepEqual(sonAfter.targets, sonBefore.targets);
+  assert.equal(
+    (
+      await run({
+        action: "quality-goal-manage",
+        query: {
+          ...sonRead,
+          action: "delete",
+          expectedVersion: 1,
+          confirmedByUser: true,
+        },
+      })
+    ).result.state,
+    "deleted",
+  );
+  son.setReferenceScenario("sonarr-aggregate-enabled");
+  const sonWriteList = (operation) =>
+    run({
+      action: "lists-save",
+      draftId: sonarrId,
+      confirmedByUser: true,
+      operation,
+    });
+  const newList = await sonWriteList({
+    action: "create",
+    name: "Synthetic series list",
+    kind: "custom",
+  });
+  assert.equal(newList.result.state, "saved");
+  const sonListId = newList.result.list.id;
+  for (const [index, canonicalId] of [401, 402].entries()) {
+    assert.equal(
+      (
+        await sonWriteList({
+          action: "add-item",
+          listId: sonListId,
+          expectedVersion: index + 1,
+          reference: { kind: "series", canonicalId },
+          title: null,
+        })
+      ).result.state,
+      "saved",
+    );
+  }
+  const sonListRef = {
+    kind: "sonarr-personal-list",
+    source: sonarrId,
+    listId: sonListId,
+  };
+  const sonListPreview = await ownerSdk.callTool({
+    name: "preview_quality_goal_group",
+    arguments: sonListRef,
+  });
+  assert.equal(sonListPreview.structuredContent.state, "observed");
+  assert.deepEqual(
+    sonListPreview.structuredContent.reference.series,
+    sonPreview.result.reference.series,
+  );
+  const sonListCreated = await run({
+    action: "quality-goal-create",
+    query: { ...sonDraft, group: sonListPreview.structuredContent.reference },
+  });
+  assert.equal(
+    sonListCreated.result?.state,
+    "created",
+    JSON.stringify(sonListCreated),
+  );
+  const sonListRead = {
+    goalId: sonListCreated.result.goalId,
+    sources: [sonarrId],
+  };
+  assert.equal(
+    (
+      await run({
+        action: "quality-goal-configure-schedule",
+        query: { ...scheduleInput, ...sonListRead },
+      })
+    ).result.schedule.status,
+    "enabled",
+  );
+  const dueSonList = () =>
+    f.withDb((db) =>
+      db
+        .prepare(
+          "UPDATE library_quality_goal_schedules SET next_due_at_ms=? WHERE goal_id=?",
+        )
+        .run(Date.now(), sonListRead.goalId),
+    );
+  dueSonList();
+  assert.equal((await worker()).state, "finished");
+  const sonListBefore = (
+    await ownerSdk.callTool({
+      name: "get_quality_goal",
+      arguments: sonListRead,
+    })
+  ).structuredContent.goal;
+  assert.equal(
+    (
+      await sonWriteList({
+        action: "remove-item",
+        listId: sonListId,
+        expectedVersion: 3,
+        reference: { kind: "series", canonicalId: 402 },
+      })
+    ).result.state,
+    "saved",
+  );
+  dueSonList();
+  assert.equal((await worker()).state, "suspended");
+  const sonListAfter = (
+    await ownerSdk.callTool({
+      name: "get_quality_goal",
+      arguments: sonListRead,
+    })
+  ).structuredContent.goal;
+  assert.equal(sonListAfter.group.state, "review-required");
+  assert.deepEqual(sonListAfter.progress, sonListBefore.progress);
+  assert.equal(
+    (
+      await run({
+        action: "quality-goal-manage",
+        query: {
+          ...sonListRead,
+          action: "delete",
+          expectedVersion: 1,
+          confirmedByUser: true,
+        },
+      })
+    ).result.state,
+    "deleted",
+  );
+  son.setReferenceScenario("normal");
+  assert.equal(son.countSeriesPosts() + son.countEpisodeMonitoringPuts(), 0);
+
   for (const [id, { fixture }] of fixtures) {
     assert.equal(
       (await run({ action: "disable", draftId: id })).state,
@@ -1223,6 +1426,8 @@ test("local Web activation and current grant bind real TLS reads and separate MC
 test("group previews use real bounded native series and local collections, never partial or mutation", async (t) => {
   const sonarr = await startArrHttpsDraftFixture("sonarr", {
     episodeMonitoring: true,
+    metadataLookup: true,
+    sonarrAggregate: true,
   });
   const radarr = await startArrHttpsDraftFixture("radarr", {
     knownCollections: true,
@@ -1237,7 +1442,7 @@ test("group previews use real bounded native series and local collections, never
     signal: globalThis.AbortSignal.timeout(15000),
     canContinue: async () => true,
   };
-  const query = (f, kind, ref) =>
+  const query = (f, kind, ref, list) =>
     observeQualityGoalGroup(
       {
         ...f.bind(source).fixtureTransport,
@@ -1252,6 +1457,7 @@ test("group previews use real bounded native series and local collections, never
       },
       permit,
       ref,
+      list,
     );
   const series = { kind: "sonarr-series", source, seriesId: 21, tvdbId: 401 };
   const episodes = await query(sonarr, "Sonarr", series);
@@ -1266,6 +1472,33 @@ test("group previews use real bounded native series and local collections, never
     (await query(sonarr, "Sonarr", { ...series, tvdbId: 402 })).state,
     "unavailable",
   );
+  const aggregate = { kind: "sonarr-instance", source };
+  const allSeries = await query(sonarr, "Sonarr", aggregate);
+  assert.equal(allSeries.state, "observed");
+  assert.deepEqual(allSeries.reference.series, [
+    { seriesId: 21, tvdbId: 401 },
+    { seriesId: 22, tvdbId: 402 },
+  ]);
+  assert.deepEqual(allSeries.targets, episodes.targets);
+  const listRef = {
+    kind: "sonarr-personal-list",
+    source,
+    listId: "22222222-2222-4222-8222-222222222222",
+  };
+  const fromList = await query(sonarr, "Sonarr", listRef, async () => ({
+    state: "observed",
+    ids: [401, 402],
+    version: 1,
+  }));
+  assert.equal(fromList.state, "observed");
+  assert.deepEqual(fromList.targets, episodes.targets);
+  assert.deepEqual(fromList.reference.series, allSeries.reference.series);
+  sonarr.setReferenceScenario("sonarr-canonical-changed");
+  assert.equal(
+    (await query(sonarr, "Sonarr", allSeries.reference)).state,
+    "changed",
+  );
+  sonarr.setReferenceScenario("normal");
   const collection = {
     kind: "radarr-collection",
     source,

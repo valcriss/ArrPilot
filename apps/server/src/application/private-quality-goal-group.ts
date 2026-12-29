@@ -6,10 +6,21 @@ import {
   createVerifiedPrivateRadarrCollectionsReader,
   createVerifiedPrivateSonarrMonitoringSampleReader,
   createVerifiedRadarrMovieRegistrationObservation,
+  createVerifiedSonarrSeriesRegistrationObservation,
 } from "./verified-arr-status.js";
 
 const source = privateQualityProfileInput.shape.source;
 const id = z.int().positive().max(2147483647);
+const seriesIdentity = z.strictObject({ seriesId: id, tvdbId: id });
+const seriesManifest = z
+  .array(seriesIdentity)
+  .min(1)
+  .max(25)
+  .refine(
+    (rows) =>
+      new Set(rows.map((r) => r.tvdbId)).size === rows.length &&
+      rows.every((r, i) => i === 0 || rows[i - 1]!.seriesId < r.seriesId),
+  );
 export const qualityGoalGroupReference = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("sonarr-series"),
@@ -23,6 +34,17 @@ export const qualityGoalGroupReference = z.discriminatedUnion("kind", [
     collectionId: id,
     tmdbId: id,
   }),
+  z.strictObject({
+    kind: z.literal("sonarr-instance"),
+    source,
+    series: seriesManifest.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("sonarr-personal-list"),
+    source,
+    listId: z.uuidv4(),
+    series: seriesManifest.optional(),
+  }),
   z.strictObject({ kind: z.literal("radarr-instance"), source }),
   z.strictObject({
     kind: z.literal("radarr-personal-list"),
@@ -31,6 +53,38 @@ export const qualityGoalGroupReference = z.discriminatedUnion("kind", [
   }),
 ]);
 type Reference = z.infer<typeof qualityGoalGroupReference>;
+type AggregateRef = Extract<
+  Reference,
+  { kind: "sonarr-instance" | "sonarr-personal-list" }
+>;
+function isAggregate(ref: Reference): ref is AggregateRef {
+  return ref.kind === "sonarr-instance" || ref.kind === "sonarr-personal-list";
+}
+export function confirmedQualityGoalGroupReference(
+  ref: Reference,
+): ref is
+  | Exclude<Reference, AggregateRef>
+  | (AggregateRef & { series: z.infer<typeof seriesManifest> }) {
+  return !isAggregate(ref) || ref.series !== undefined;
+}
+export function matchesQualityGoalGroupReference(
+  request: Reference,
+  observed: Reference,
+) {
+  if (request.kind !== observed.kind || request.source !== observed.source)
+    return false;
+  if (isAggregate(request) && isAggregate(observed)) {
+    return (
+      confirmedQualityGoalGroupReference(observed) &&
+      (request.kind !== "sonarr-personal-list" ||
+        (observed.kind === "sonarr-personal-list" &&
+          request.listId === observed.listId)) &&
+      (!request.series ||
+        JSON.stringify(request.series) === JSON.stringify(observed.series))
+    );
+  }
+  return JSON.stringify(request) === JSON.stringify(observed);
+}
 const entry = z.strictObject({ source, target: isolatedReleaseTarget });
 type Entry = z.infer<typeof entry>;
 export const qualityGoalGroupPreviewOutput = z.discriminatedUnion("state", [
@@ -44,7 +98,12 @@ export const qualityGoalGroupPreviewOutput = z.discriminatedUnion("state", [
     .refine(
       (v) =>
         v.targets.length === v.knownCount &&
-        v.targets.every((t) => t.source === v.reference.source),
+        confirmedQualityGoalGroupReference(v.reference) &&
+        v.targets.every(
+          (t) =>
+            t.source === v.reference.source &&
+            groupTargetMatches(v.reference, t),
+        ),
     ),
   z.strictObject({
     state: z.enum([
@@ -59,6 +118,18 @@ export const qualityGoalGroupPreviewOutput = z.discriminatedUnion("state", [
   }),
 ]);
 type Preview = z.infer<typeof qualityGoalGroupPreviewOutput>;
+function groupTargetMatches(reference: Reference, v: Entry) {
+  return reference.kind === "sonarr-series"
+    ? v.target.kind === "episode" && v.target.seriesId === reference.seriesId
+    : isAggregate(reference)
+      ? v.target.kind === "episode" &&
+        !!reference.series?.some(
+          (row) =>
+            row.seriesId ===
+            (v.target.kind === "episode" ? v.target.seriesId : 0),
+        )
+      : v.target.kind === "film";
+}
 function key(e: Entry) {
   const t = e.target;
   return JSON.stringify(
@@ -92,12 +163,7 @@ export function projectQualityGoalGroup(
   if (
     !parsed.success ||
     parsed.data.some(
-      (v) =>
-        v.source !== reference.source ||
-        (reference.kind === "sonarr-series"
-          ? v.target.kind !== "episode" ||
-            v.target.seriesId !== reference.seriesId
-          : v.target.kind !== "film"),
+      (v) => v.source !== reference.source || !groupTargetMatches(reference, v),
     )
   )
     return { state: "unavailable", reference };
@@ -127,10 +193,11 @@ type ListSnapshot =
   | { state: "observed"; ids: number[]; version: number }
   | { state: "missing" | "empty" | "limit" | "unavailable" | "mixed-kind" };
 /** Exactly one owned list, two bounded pages at most. Reject mixed media
- * rather than dropping series silently; only film references are used. */
-export async function readOwnedFilmGoalList(
+ * rather than dropping media silently; require the explicitly selected kind. */
+export async function readOwnedGoalList(
   read: (page: number) => Promise<unknown>,
   listId: string,
+  expectedKind: "film" | "series" = "film",
 ): Promise<ListSnapshot> {
   const row = z.object({
     kind: z.enum(["film", "series"]),
@@ -195,7 +262,8 @@ export async function readOwnedFilmGoalList(
     new Set(items.map((v) => v.canonicalId)).size !== total
   )
     return { state: "unavailable" };
-  if (items.some((v) => v.kind !== "film")) return { state: "mixed-kind" };
+  if (items.some((v) => v.kind !== expectedKind))
+    return { state: "mixed-kind" };
   return {
     state: "observed",
     ids: items.map((v) => v.canonicalId).sort((a, b) => a - b),
@@ -247,6 +315,107 @@ export async function observeQualityGoalGroup(
         },
       })),
     );
+  }
+  if (isAggregate(reference)) {
+    if (input.kind !== "Sonarr") return unavailable;
+    const readManifest = async () => {
+      if (reference.kind === "sonarr-personal-list") {
+        if (!list) return { state: "unavailable" } as const;
+        const snapshot = await list();
+        if (snapshot.state !== "observed")
+          return { state: snapshot.state } as const;
+        if (
+          reference.series &&
+          JSON.stringify(
+            reference.series.map((r) => r.tvdbId).sort((a, b) => a - b),
+          ) !== JSON.stringify(snapshot.ids)
+        )
+          return { state: "changed" } as const;
+        const series = [];
+        for (const tvdbId of snapshot.ids) {
+          if (!(await permit.canContinue()))
+            return { state: "unavailable" } as const;
+          const registration =
+            await createVerifiedSonarrSeriesRegistrationObservation(options)(
+              input,
+              permit,
+              tvdbId,
+            );
+          if (!registration) return { state: "unavailable" } as const;
+          series.push({ seriesId: registration.nativeSeriesId, tvdbId });
+        }
+        const sorted = series.sort((a, b) => a.seriesId - b.seriesId);
+        return seriesManifest.safeParse(sorted).success
+          ? ({
+              state: "observed",
+              series: sorted,
+              version: snapshot.version,
+            } as const)
+          : ({ state: "unavailable" } as const);
+      }
+      const rows = await createVerifiedPrivateCatalogueRows(options)(
+        input,
+        permit,
+      );
+      if (!rows) return { state: "unavailable" } as const;
+      if (rows.length === 0) return { state: "empty" } as const;
+      if (rows.length > 25) return { state: "limit" } as const;
+      const series = rows
+        .map((r) => ({ seriesId: r.nativeId, tvdbId: r.canonicalId }))
+        .sort((a, b) => a.seriesId - b.seriesId);
+      const parsed = seriesManifest.safeParse(series);
+      return parsed.success
+        ? ({ state: "observed", series: parsed.data, version: null } as const)
+        : ({ state: "unavailable" } as const);
+    };
+    const first = await readManifest();
+    if (first.state !== "observed") {
+      if (first.state === "missing")
+        return existingGoal ? { state: "empty", reference } : unavailable;
+      if (
+        first.state === "empty" ||
+        first.state === "limit" ||
+        first.state === "mixed-kind" ||
+        first.state === "changed"
+      )
+        return { state: first.state, reference };
+      return unavailable;
+    }
+    const observed = { ...reference, series: first.series };
+    if (!matchesQualityGoalGroupReference(reference, observed))
+      return { state: "changed", reference };
+    const targets: Entry[] = [];
+    for (const row of first.series) {
+      if (!(await permit.canContinue())) return unavailable;
+      const sample = await createVerifiedPrivateSonarrMonitoringSampleReader(
+        options,
+      )(input, permit, row.seriesId, row.tvdbId);
+      if (!sample) return unavailable;
+      for (const ep of sample.episodes) {
+        const target = entry.safeParse({
+          source: reference.source,
+          target: {
+            kind: "episode",
+            seriesId: row.seriesId,
+            episodeId: ep.episodeId,
+            seasonNumber: ep.seasonNumber,
+            episodeNumber: ep.episodeNumber,
+          },
+        });
+        if (!target.success) return unavailable;
+        targets.push(target.data);
+        if (targets.length > 25) return { state: "limit", reference };
+      }
+    }
+    const last = await readManifest();
+    if (
+      last.state !== "observed" ||
+      last.version !== first.version ||
+      JSON.stringify(last.series) !== JSON.stringify(first.series) ||
+      !(await permit.canContinue())
+    )
+      return unavailable;
+    return projectQualityGoalGroup(observed, targets);
   }
   if (input.kind !== "Radarr") return unavailable;
   if (reference.kind === "radarr-instance") {

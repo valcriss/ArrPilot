@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import {
   projectQualityGoalGroup,
-  readOwnedFilmGoalList,
+  qualityGoalGroupReference,
+  matchesQualityGoalGroupReference,
+  confirmedQualityGoalGroupReference,
+  readOwnedGoalList,
   sameQualityGoalGroupTargets,
 } from "./private-quality-goal-group.js";
 const source = "arr-00000000-0000-0000-0000-000000000001";
@@ -86,32 +89,92 @@ describe("bounded owned personal list", () => {
   });
   it("uses two pages of the same owned list without titles, rejects sharing changes and partial sets", async () => {
     expect(
-      await readOwnedFilmGoalList(async (p) => page(p, 25), listId),
+      await readOwnedGoalList(async (p) => page(p, 25), listId),
     ).toMatchObject({
       state: "observed",
       ids: Array.from({ length: 25 }, (_, i) => i + 1),
       version: 1,
     });
     expect(
-      await readOwnedFilmGoalList(async (p) => page(p, 26), listId),
-    ).toEqual({ state: "limit" });
+      await readOwnedGoalList(
+        async (p) => page(p, 25, 1, true, "series"),
+        listId,
+        "series",
+      ),
+    ).toMatchObject({
+      state: "observed",
+      ids: Array.from({ length: 25 }, (_, i) => i + 1),
+      version: 1,
+    });
     expect(
-      await readOwnedFilmGoalList(async (p) => page(p, 1, 1, false), listId),
+      await readOwnedGoalList(async (p) => page(p, 1), listId, "series"),
+    ).toEqual({ state: "mixed-kind" });
+    expect(await readOwnedGoalList(async (p) => page(p, 26), listId)).toEqual({
+      state: "limit",
+    });
+    expect(
+      await readOwnedGoalList(async (p) => page(p, 1, 1, false), listId),
     ).toEqual({ state: "missing" });
     expect(
-      await readOwnedFilmGoalList(
+      await readOwnedGoalList(
         async (p) => page(p, 1, 1, true, "series"),
         listId,
       ),
     ).toEqual({ state: "mixed-kind" });
     expect(
-      await readOwnedFilmGoalList(async (p) => page(p, 25, p), listId),
+      await readOwnedGoalList(async (p) => page(p, 25, p), listId),
     ).toEqual({ state: "unavailable" });
     expect(
-      await readOwnedFilmGoalList(
-        async () => ({ state: "not-visible" }),
-        listId,
-      ),
+      await readOwnedGoalList(async () => ({ state: "not-visible" }), listId),
     ).toEqual({ state: "missing" });
   });
+});
+
+test("Sonarr aggregate preview and confirmed reference bind all series, including empty series", () => {
+  const ref = { kind: "sonarr-instance" as const, source };
+  const series = [
+    { seriesId: 1, tvdbId: 101 },
+    { seriesId: 2, tvdbId: 102 },
+  ];
+  const observed = { ...ref, series };
+  const episode = {
+    source,
+    target: {
+      kind: "episode",
+      seriesId: 1,
+      episodeId: 3,
+      seasonNumber: 1,
+      episodeNumber: 1,
+    },
+  };
+  expect(confirmedQualityGoalGroupReference(ref)).toBe(false);
+  expect(matchesQualityGoalGroupReference(ref, observed)).toBe(true);
+  expect(
+    matchesQualityGoalGroupReference(observed, {
+      ...observed,
+      series: [{ seriesId: 1, tvdbId: 201 }, series[1]!],
+    }),
+  ).toBe(false);
+  expect(projectQualityGoalGroup(observed, [episode])).toMatchObject({
+    state: "observed",
+    reference: observed,
+  });
+  expect(projectQualityGoalGroup(ref, [episode]).state).toBe("unavailable");
+  expect(
+    projectQualityGoalGroup(observed, [
+      { ...episode, target: { ...episode.target, seriesId: 3 } },
+    ]).state,
+  ).toBe("unavailable");
+  expect(
+    qualityGoalGroupReference.safeParse({
+      ...ref,
+      series: [series[1], series[0]],
+    }).success,
+  ).toBe(false);
+  expect(
+    qualityGoalGroupReference.safeParse({
+      ...ref,
+      series: [series[0], { seriesId: 2, tvdbId: 101 }],
+    }).success,
+  ).toBe(false);
 });

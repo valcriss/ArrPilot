@@ -26,6 +26,17 @@ export type LibraryQualityGoalGroupRef =
       collectionId: number;
       tmdbId: number;
     }
+  | {
+      kind: "sonarr-instance";
+      source: string;
+      series: { seriesId: number; tvdbId: number }[];
+    }
+  | {
+      kind: "sonarr-personal-list";
+      source: string;
+      listId: string;
+      series: { seriesId: number; tvdbId: number }[];
+    }
   | { kind: "radarr-instance"; source: string }
   | { kind: "radarr-personal-list"; source: string; listId: string };
 export type LibraryQualityGoalGroup = {

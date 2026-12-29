@@ -1,7 +1,8 @@
 import {
   observeQualityGoalGroup,
   sameQualityGoalGroupTargets,
-  readOwnedFilmGoalList,
+  readOwnedGoalList,
+  matchesQualityGoalGroupReference,
 } from "./private-quality-goal-group.js";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { createSecretEnvelope } from "@arrpilot/security";
@@ -89,16 +90,17 @@ export function createQualityGoalScheduleWorker({
           const preview = await observeQualityGoalGroup(
             { admit: approval.admit, connect, readKey },
             {
-              kind: ref.kind === "sonarr-series" ? "Sonarr" : "Radarr",
+              kind: ref.kind.startsWith("sonarr-") ? "Sonarr" : "Radarr",
               instanceId: ref.source,
               storedBaseUrl: pin.baseUrl,
               addresses: [pin.address],
             },
             { signal: timeout, canContinue },
             ref,
-            ref.kind === "radarr-personal-list"
+            ref.kind === "radarr-personal-list" ||
+              ref.kind === "sonarr-personal-list"
               ? () =>
-                  readOwnedFilmGoalList(
+                  readOwnedGoalList(
                     async (page) =>
                       (await canContinue())
                         ? store.runLibraryPersonalList(claimed.actor, "read", {
@@ -109,6 +111,7 @@ export function createQualityGoalScheduleWorker({
                           })
                         : null,
                     ref.listId,
+                    ref.kind === "sonarr-personal-list" ? "series" : "film",
                   )
               : undefined,
             true,
@@ -121,6 +124,7 @@ export function createQualityGoalScheduleWorker({
           if (preview.state === "unavailable" || !(await canContinue()))
             return "unavailable" as const;
           return preview.state === "observed" &&
+            matchesQualityGoalGroupReference(ref, preview.reference) &&
             sameQualityGoalGroupTargets(preview.targets, d.targets)
             ? ("matched" as const)
             : ("changed" as const);
