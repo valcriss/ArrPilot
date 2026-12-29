@@ -93,9 +93,19 @@ test("the private listener is loopback-only, bounded and separate from Web", asy
         authProvider: { token: async () => "mock-token" },
       }),
     );
-    expect((await client.listTools()).tools.map(({ name }) => name)).toEqual([
+    const tools = (await client.listTools()).tools;
+    expect(tools.map(({ name }) => name)).toEqual([
       "read_local_arr_catalogue_page",
+      "get_upcoming_movies",
+      "get_movie_release_dates",
     ]);
+    expect(
+      tools.every(
+        ({ annotations }) =>
+          annotations?.readOnlyHint === true &&
+          annotations.destructiveHint === false,
+      ),
+    ).toBe(true);
   } finally {
     await client.close();
     await Promise.all([served.close(), served.close()]);

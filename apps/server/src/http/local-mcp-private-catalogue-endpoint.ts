@@ -1,4 +1,13 @@
 import {
+  privateUpcomingMoviesInput,
+  privateMovieDatesInput,
+  upcomingMoviesQuery,
+  movieDatesQuery,
+  matchesUpcomingMovies,
+  matchesMovieDates,
+  matchesUpcomingEpisodes,
+} from "../application/private-calendar-tools.js";
+import {
   notificationOverviewInput,
   notificationOverviewOutput,
   matchesNotificationOverview,
@@ -406,6 +415,7 @@ import {
   matchesPrivateMixedAgendaOutput,
 } from "../application/private-mixed-agenda.js";
 import {
+  privateSonarrCalendarInput,
   privateSonarrCalendarMcpInput,
   privateSonarrCalendarOutput,
 } from "../application/local-mcp-private-sonarr-calendar.js";
@@ -720,6 +730,101 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           options.recordToolObservation,
         );
       registerLocalPrivateCataloguePageTool(server, authInfo, options.readPage);
+      const calendarReadError = () => ({
+        isError: true as const,
+        content: [
+          {
+            type: "text" as const,
+            text: "Calendar source not visible or query invalid.",
+          },
+        ],
+      });
+      const readMovieCalendar = async (
+        query:
+          | ReturnType<typeof upcomingMoviesQuery>
+          | ReturnType<typeof movieDatesQuery>,
+        signal: AbortSignal,
+      ) => {
+        try {
+          return privateCataloguePageOutput.safeParse(
+            authInfo && !signal.aborted
+              ? await options.readPage(authInfo, query, signal)
+              : null,
+          );
+        } catch {
+          return privateCataloguePageOutput.safeParse(null);
+        }
+      };
+      server.registerTool(
+        "get_upcoming_movies",
+        {
+          description:
+            "Read a fresh page of declared cinema/digital/physical release days for one approved Radarr source over an upcoming inclusive UTC date window (up to 366 days). Default monitored; missing applicable dates are counted separately from outside-window films. No commercial availability or file proof.",
+          inputSchema: privateUpcomingMoviesInput,
+          outputSchema: privateCataloguePageOutput,
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (input, ctx) => {
+          if (input.window.from < new Date().toISOString().slice(0, 10))
+            return calendarReadError();
+          const signal = AbortSignal.any([
+            AbortSignal.timeout(6000),
+            ctx.mcpReq.signal,
+          ]);
+          const output = await readMovieCalendar(
+            upcomingMoviesQuery(input),
+            signal,
+          );
+          if (
+            !output.success ||
+            signal.aborted ||
+            !matchesUpcomingMovies(output.data, input)
+          )
+            return calendarReadError();
+          return {
+            content: [{ type: "text", text: JSON.stringify(output.data) }],
+            structuredContent: output.data,
+          };
+        },
+      );
+      server.registerTool(
+        "get_movie_release_dates",
+        {
+          description:
+            "Read declared cinema/digital/physical dates of one exact TMDB identity already registered on an approved Radarr source. Zero matches means not observed in that local catalogue, missing fields mean unknown; no external lookup, no physical evidence.",
+          inputSchema: privateMovieDatesInput,
+          outputSchema: privateCataloguePageOutput,
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (input, ctx) => {
+          const signal = AbortSignal.any([
+            AbortSignal.timeout(6000),
+            ctx.mcpReq.signal,
+          ]);
+          const output = await readMovieCalendar(
+            movieDatesQuery(input),
+            signal,
+          );
+          if (
+            !output.success ||
+            signal.aborted ||
+            !matchesMovieDates(output.data)
+          )
+            return calendarReadError();
+          return {
+            content: [{ type: "text", text: JSON.stringify(output.data) }],
+            structuredContent: output.data,
+          };
+        },
+      );
       if (
         options.monitoringRule &&
         authInfo?.scopes.length === 2 &&
@@ -2177,6 +2282,48 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+      if (readSonarrCalendar)
+        server.registerTool(
+          "get_upcoming_episodes",
+          {
+            description:
+              "Read a fresh page of declared upcoming episodes for one approved Sonarr source over 1–31 UTC days. Default monitored, optional unmonitored and unknown; dates do not prove broadcast, files or availability.",
+            inputSchema: privateSonarrCalendarInput,
+            outputSchema: privateSonarrCalendarOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            if (input.window.from < new Date().toISOString().slice(0, 10))
+              return calendarReadError();
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            try {
+              const output = privateSonarrCalendarOutput.safeParse(
+                authInfo && !signal.aborted
+                  ? await readSonarrCalendar(authInfo, input, signal)
+                  : null,
+              );
+              if (
+                !output.success ||
+                signal.aborted ||
+                !matchesUpcomingEpisodes(output.data, input)
+              )
+                return calendarReadError();
+              return {
+                content: [{ type: "text", text: JSON.stringify(output.data) }],
+                structuredContent: output.data,
+              };
+            } catch {
+              return calendarReadError();
+            }
+          },
+        );
       const readMixedAgenda = options.readMixedAgenda;
       if (readMixedAgenda) {
         const configs = [
@@ -2191,6 +2338,10 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           [
             "get_calendar_statistics",
             "Read counts across the full filtered calendar window for an explicit Sonarr/Radarr pair before pagination, with source coverage, event kinds, monitoring and file declarations, and days with reported events. Null source count means unavailable, not zero.",
+          ],
+          [
+            "get_recent_releases",
+            "Read historical declared episode and movie release events within the past 31 UTC days (today may be included), for an explicit approved source pair. This reports source dates, not proof of actual releases, broadcasts, import or commercial availability.",
           ],
           [
             "get_unmonitored_upcoming_media",
@@ -2215,9 +2366,17 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 AbortSignal.timeout(12000),
                 ctx.mcpReq.signal,
               ]);
+              const today = new Date().toISOString().slice(0, 10);
+              if (
+                name === "get_recent_releases" &&
+                (input.window.to > today ||
+                  Date.parse(input.window.from) <
+                    Date.parse(today) - 30 * 86400000)
+              )
+                return calendarReadError();
               if (
                 name === "get_unmonitored_upcoming_media" &&
-                input.window.from < new Date().toISOString().slice(0, 10)
+                input.window.from < today
               )
                 return {
                   isError: true,
