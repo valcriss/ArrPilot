@@ -460,3 +460,71 @@ test("expired proof, source reactivation, grant loss, duplicate and qualificatio
     expect(f.dispatch).not.toHaveBeenCalled();
   }
 });
+
+test("group child proof is deterministic, sealed from singleton confirmation, and cannot be replayed", async () => {
+  const f = fixture();
+  f.qualify(true);
+  f.enable(true);
+  const proof = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const review = await f.execute.prepareBatchChild(f.cap, request, proof);
+  expect(review).toMatchObject({
+    state: "series-addition-review",
+    proof,
+    tvdbId: 420,
+    settings: {
+      monitored: false,
+      futureSeasons: false,
+      searchRequested: false,
+    },
+  });
+  const confirm = { source, proof };
+  expect(await f.execute.prepareBatchChild(f.cap, request, proof)).toEqual({
+    state: "not-submitted",
+  });
+  expect(await f.execute.execute(f.cap, confirm)).toEqual({
+    state: "not-submitted",
+  });
+  expect(f.dispatch).not.toHaveBeenCalled();
+  expect(
+    await f.execute.executeBatchChild({ ...f.cap, scope: "foreign" }, confirm),
+  ).toEqual({ state: "not-submitted" });
+  expect(await f.execute.executeBatchChild(f.cap, confirm)).toMatchObject({
+    state: "journal-result",
+    result: { state: "recorded", receipt: { operationId: proof, tvdbId: 420 } },
+  });
+  expect(f.dispatch).toHaveBeenCalledOnce();
+  expect(await f.execute.executeBatchChild(f.cap, confirm)).toEqual({
+    state: "not-submitted",
+  });
+  expect(await f.execute.observeBatchExisting(f.cap, request)).toBe(81);
+  const second = "aaaaaaaa-bbbb-4ccc-8ddd-ffffffffffff";
+  expect(await f.execute.prepareBatchChild(f.cap, request, second)).toEqual({
+    state: "series-addition-existing",
+    source,
+    tvdbId: 420,
+    nativeSeriesId: 81,
+  });
+  expect(
+    await f.execute.executeBatchChild(f.cap, { source, proof: second }),
+  ).toEqual({ state: "not-submitted" });
+  expect(f.dispatch).toHaveBeenCalledOnce();
+});
+
+test("clearing or discarding group child proofs prevents later confirmation", async () => {
+  for (const kind of ["discard", "clear", "expiry"] as const) {
+    const f = fixture();
+    f.qualify(true);
+    f.enable(true);
+    const proof = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    expect(
+      (await f.execute.prepareBatchChild(f.cap, request, proof)).state,
+    ).toBe("series-addition-review");
+    if (kind === "discard") f.execute.discardBatchChildren([proof]);
+    if (kind === "clear") f.execute.clearSource(source);
+    if (kind === "expiry") f.advance();
+    expect(await f.execute.executeBatchChild(f.cap, { source, proof })).toEqual(
+      { state: "not-submitted" },
+    );
+    expect(f.dispatch).not.toHaveBeenCalled();
+  }
+});

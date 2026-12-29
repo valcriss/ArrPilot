@@ -9,6 +9,7 @@ import { test } from "node:test";
 import {
   fictionalTvdbId,
   batchFictionalTvdbIds,
+  additionBatchFictionalTvdbIds,
   fictionalSeriesTitle,
   makeSyntheticSonarrMetadata,
   metadataHost,
@@ -141,6 +142,20 @@ for (const includeBatchSeries of [false, true])
               }
             : { status: 404, body: {} },
         );
+        const addition = await read(
+          "/v1/tvdb/shows/en/" + additionBatchFictionalTvdbIds[0],
+        );
+        assert.deepEqual(
+          addition,
+          includeBatchSeries
+            ? {
+                status: 200,
+                body: makeSyntheticSonarrMetadata({
+                  tvdbId: additionBatchFictionalTvdbIds[0],
+                }),
+              }
+            : { status: 404, body: {} },
+        );
         assert.deepEqual(f.requestKinds(), [
           "initial",
           "refused",
@@ -148,6 +163,7 @@ for (const includeBatchSeries of [false, true])
           "refused",
           "refused",
           "new-season",
+          includeBatchSeries ? "batch-series" : "refused",
           includeBatchSeries ? "batch-series" : "refused",
         ]);
       } finally {

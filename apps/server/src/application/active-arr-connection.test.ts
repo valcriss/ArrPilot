@@ -1,3 +1,4 @@
+import { seriesAdditionBatchChildId } from "./sonarr-series-addition-batch-contract.js";
 import { createReleaseEvidenceFingerprints } from "./private-release-evidence-fingerprint.js";
 import { movieAdditionBatchChildId } from "./radarr-movie-addition-batch-contract.js";
 import {
@@ -3579,6 +3580,109 @@ test("active Web batch review is source-bound and its deterministic child proof 
     }),
   ).toEqual({ state: "not-submitted" });
   expect(f.store.runArrMovieAdditionLedger).not.toHaveBeenCalled();
+});
+
+test("active Web series batch review is source-bound and its deterministic child proof cannot confirm a singleton", async () => {
+  const f = fixture();
+  const binding = {
+    id: draftId,
+    kind: "sonarr" as const,
+    baseUrl,
+    revision: "a".repeat(64),
+    activationId: "11111111-2222-4333-8444-555555555555",
+    writeEpoch: "66666666-7777-4888-8999-aaaaaaaaaaaa",
+  };
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  f.store.readActiveSeriesAdditionBinding.mockResolvedValue(binding);
+  f.store.readActiveSeriesAdditionKey.mockImplementation(async () =>
+    Buffer.from(key),
+  );
+  f.reviewBodies.set("/api/v3/system/status", {
+    appName: "Sonarr",
+    version: "4.0.20.3014",
+  });
+  f.reviewBodies.set("/api/v3/series?tvdbId=420", []);
+  f.reviewBodies.set("/api/v3/series?tvdbId=401", [
+    {
+      id: 21,
+      tvdbId: 401,
+      title: "Existing",
+      year: 2025,
+      monitored: false,
+      hasFile: false,
+    },
+  ]);
+  f.reviewBodies.set("/api/v3/series/lookup?term=tvdb%3A420", [
+    {
+      id: 0,
+      tvdbId: 420,
+      title: "Future series",
+      year: 2031,
+      seriesType: "standard",
+      seasons: [{ seasonNumber: 0 }, { seasonNumber: 1 }],
+    },
+  ]);
+  f.reviewBodies.set("/api/v3/qualityprofile", [{ id: 2, name: "HD" }]);
+  f.reviewBodies.set("/api/v3/rootfolder", [
+    { id: 3, path: "/fixture/series" },
+  ]);
+  f.reviewBodies.set("/api/v3/tag", [{ id: 4, label: "family" }]);
+  const selection = {
+    profileId: 2,
+    folderId: 3,
+    tagIds: [4],
+    seriesType: "standard",
+    seasonFolder: true,
+    mode: "unmonitored",
+    seasonSelection: { kind: "none" },
+    includeSpecials: false,
+    futureSeasons: false,
+  } as const;
+  const plan = {
+    items: [
+      { source: draftId, tvdbId: 401, selection },
+      { source: draftId, tvdbId: 420, selection },
+    ],
+  };
+  const r = await f.run({
+    action: "series-addition-batch-prepare",
+    query: plan,
+  });
+  if (r.state !== "batch-review") throw Error(JSON.stringify(r));
+  expect(r.entries.map((e) => e.outcome)).toEqual([
+    "already-registered",
+    "ready",
+  ]);
+  const child = seriesAdditionBatchChildId(r.batchRef, plan, 1);
+  expect(child).toBeTruthy();
+  expect(
+    await f.run({
+      action: "series-addition-confirm",
+      draftId,
+      query: { source: draftId, proof: child },
+    }),
+  ).toEqual({ state: "not-submitted" });
+  expect(f.store.runArrSeriesAdditionLedger).not.toHaveBeenCalled();
+  const confirmation = { batchRef: r.batchRef, planDigest: r.planDigest };
+  expect(
+    await f.run(
+      { action: "series-addition-batch-confirm", query: confirmation },
+      "wrong-scope",
+    ),
+  ).toEqual({ state: "not-submitted" });
+  expect(
+    await f.run({
+      action: "series-addition-batch-cancel",
+      query: confirmation,
+    }),
+  ).toEqual({ state: "batch-cancelled", batchRef: r.batchRef });
+  expect(
+    await f.run({
+      action: "series-addition-batch-confirm",
+      query: confirmation,
+    }),
+  ).toEqual({ state: "not-submitted" });
+  expect(f.store.runArrSeriesAdditionLedger).not.toHaveBeenCalled();
 });
 
 test("release grab Web handler remains disabled by default; explicit fixture opt-in only uses source-grant review and denies an unprepared execution", async () => {

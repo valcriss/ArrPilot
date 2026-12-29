@@ -1,3 +1,7 @@
+import {
+  seriesAdditionBatchChildId,
+  seriesAdditionBatchDigest,
+} from "../application/sonarr-series-addition-batch-contract.js";
 import { projectPrivateLibraryStatistics } from "../application/private-library-statistics.js";
 import { privateSourceIncidentsInput } from "../application/private-source-incidents.js";
 import {
@@ -4089,6 +4093,231 @@ test("group movie tools require exact media:add scope and independent confirmati
     );
     expect(prepare).not.toHaveBeenCalled();
     scopes = ["library:read", "media:search", "media:add"];
+    expect(await post("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining(
+          names.map((name) => expect.objectContaining({ name })),
+        ),
+      },
+    });
+    expect(await call(names[0]!, plan)).toMatchObject({
+      result: { structuredContent: reviewed },
+    });
+    expect(execute).not.toHaveBeenCalled();
+    expect(await call(names[1]!, { batchRef, planDigest })).not.toHaveProperty(
+      "result.structuredContent",
+    );
+    expect(execute).not.toHaveBeenCalled();
+    expect(
+      await call(names[1]!, { batchRef, planDigest, confirmedByUser: true }),
+    ).toMatchObject({ result: { structuredContent: result } });
+    expect(execute.mock.calls[0]?.[1]).toEqual({ batchRef, planDigest });
+    expect(await call(names[2]!, { batchRef, plan })).toMatchObject({
+      result: { structuredContent: snapshot },
+    });
+    prepare.mockResolvedValueOnce({ ...reviewed, planDigest: "0".repeat(64) });
+    expect(await call(names[0]!, plan)).toMatchObject({
+      result: { isError: true },
+    });
+    execute.mockResolvedValueOnce({
+      ...result,
+      batchRef: "66666666-7777-4888-8999-aaaaaaaaaaaa",
+    });
+    expect(
+      await call(names[1]!, { batchRef, planDigest, confirmedByUser: true }),
+    ).toMatchObject({ result: { isError: true } });
+    receipts.mockResolvedValueOnce({
+      ...snapshot,
+      entries: [...snapshot.entries].reverse(),
+    });
+    expect(await call(names[2]!, { batchRef, plan })).toMatchObject({
+      result: { isError: true },
+    });
+    prepare.mockRejectedValueOnce(Error("/private/metadata"));
+    expect(JSON.stringify(await call(names[0]!, plan))).not.toContain(
+      "/private/metadata",
+    );
+    execute.mockRejectedValueOnce(Error("/private/transport"));
+    expect(
+      JSON.stringify(
+        await call(names[1]!, { batchRef, planDigest, confirmedByUser: true }),
+      ),
+    ).not.toContain("/private/transport");
+    receipts.mockRejectedValueOnce(Error("/private/journal"));
+    expect(
+      JSON.stringify(await call(names[2]!, { batchRef, plan })),
+    ).not.toContain("/private/journal");
+  } finally {
+    await endpoint.close();
+  }
+});
+
+test("group series tools require exact series:add scope and independent confirmation, and redact invalid outcomes", async () => {
+  let scopes = ["library:read", "media:search"];
+  type Endpoint = Parameters<typeof createLocalMcpPrivateCatalogueEndpoint>[0];
+  const prepare = vi.fn<NonNullable<Endpoint["prepareSeriesAdditionBatch"]>>();
+  const execute = vi.fn<NonNullable<Endpoint["executeSeriesAdditionBatch"]>>();
+  const receipts =
+    vi.fn<NonNullable<Endpoint["readSeriesAdditionBatchReceipts"]>>();
+  const batchRef = "11111111-2222-4333-8444-555555555555";
+  const selection = {
+    profileId: 2,
+    folderId: 3,
+    tagIds: [],
+    seriesType: "standard",
+    seasonFolder: true,
+    mode: "unmonitored",
+    seasonSelection: { kind: "none" },
+    includeSpecials: false,
+    futureSeasons: false,
+  } as const;
+  const plan = {
+    items: [
+      { source, tvdbId: 420, selection },
+      { source, tvdbId: 421, selection },
+    ],
+  };
+  const planDigest = seriesAdditionBatchDigest(plan)!;
+  const reviewed = {
+    state: "batch-review" as const,
+    batchRef,
+    planDigest,
+    expiresInMs: 120000,
+    confirmable: true,
+    authorization: "confirmation-required" as const,
+    entries: plan.items.map((e) => ({
+      source: e.source,
+      tvdbId: e.tvdbId,
+      outcome: "ready" as const,
+      series: { title: "Fixture", year: 2025 },
+      settings: {
+        profile: { id: 2, label: "HD" },
+        folder: { id: 3, label: "films" },
+        tags: [],
+        seriesType: "standard" as const,
+        seasonFolder: true,
+        mode: "unmonitored" as const,
+        monitored: false as const,
+        seasons: [{ seasonNumber: 1, monitored: false as const }],
+        futureSeasons: false as const,
+        searchRequested: false as const,
+      },
+    })),
+  };
+  const result = {
+    state: "batch-result" as const,
+    batchRef,
+    planDigest,
+    fileEvidence: "not-checked" as const,
+    transfer: "not-verified" as const,
+    entries: plan.items.map((e, i) => ({
+      source: e.source,
+      tvdbId: e.tvdbId,
+      operationId: seriesAdditionBatchChildId(batchRef, plan, i)!,
+      outcome: "not-attempted" as const,
+      nativeSeriesId: null,
+      searchRequested: false as const,
+      download: "not-verified" as const,
+    })),
+  };
+  const snapshot = {
+    state: "batch-receipts" as const,
+    batchRef,
+    planDigest,
+    absence: "not-established" as const,
+    entries: plan.items.map((e, i) => ({
+      source: e.source,
+      tvdbId: e.tvdbId,
+      operationId: seriesAdditionBatchChildId(batchRef, plan, i)!,
+      state: "not-visible" as const,
+    })),
+  };
+  prepare.mockResolvedValue(reviewed);
+  execute.mockResolvedValue(result);
+  receipts.mockResolvedValue(snapshot);
+  const endpoint = createLocalMcpPrivateCatalogueEndpoint({
+    resourceOrigin: origin,
+    issuer,
+    verifier: {
+      verifyAccessToken: async (token) => ({
+        token,
+        clientId: "sdk",
+        resource,
+        scopes,
+        extra: { accountId: "owner", consentId: "grant" },
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+      }),
+    },
+    readPage: async () => null,
+    readSonarrLookup: async () => null,
+    prepareSeriesAddition: async () => null,
+    executeSeriesAddition: async () => null,
+    readSeriesAdditionReceipt: async () => null,
+    reconcileSeriesAdditionReceipt: async () => null,
+    prepareSeriesAdditionBatch: prepare,
+    executeSeriesAdditionBatch: execute,
+    readSeriesAdditionBatchReceipts: receipts,
+  });
+  async function post(method: string, params?: unknown) {
+    const res = await endpoint.fetch(
+      new Request(resource, {
+        method: "POST",
+        body: testMessage(method, params),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+          Authorization: "Bearer fixture-token",
+        },
+      }),
+    );
+    if (res.status !== 200) return { status: res.status };
+    if (res.headers.get("content-type")?.startsWith("text/event-stream")) {
+      const line = (await res.text())
+        .split("\n")
+        .find((x) => x.startsWith("data: "));
+      if (!line) throw Error("missing event");
+      return JSON.parse(line.slice(6)) as unknown;
+    }
+    return res.json() as Promise<unknown>;
+  }
+  const call = (name: string, args: unknown) =>
+    post("tools/call", { name, arguments: args });
+  const names = [
+    "review_series_addition_batch",
+    "add_multiple_series",
+    "get_series_addition_batch_receipts",
+  ];
+  try {
+    expect(await post("tools/list")).not.toMatchObject({
+      result: {
+        tools: expect.arrayContaining([
+          expect.objectContaining({ name: names[0] }),
+        ]),
+      },
+    });
+    expect(await call(names[0]!, plan)).not.toHaveProperty(
+      "result.structuredContent",
+    );
+    expect(prepare).not.toHaveBeenCalled();
+    scopes = ["library:read", "media:search", "media:add"];
+    expect(await call(names[0]!, plan)).not.toHaveProperty(
+      "result.structuredContent",
+    );
+    expect(prepare).not.toHaveBeenCalled();
+    scopes = ["library:read", "media:search", "series:add"];
+    expect(
+      await call(names[0]!, {
+        items: [
+          plan.items[0],
+          {
+            ...plan.items[1],
+            selection: { ...selection, futureSeasons: true },
+          },
+        ],
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(prepare).not.toHaveBeenCalled();
     expect(await post("tools/list")).toMatchObject({
       result: {
         tools: expect.arrayContaining(

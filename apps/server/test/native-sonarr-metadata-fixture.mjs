@@ -8,6 +8,9 @@ export const fictionalTvdbId = 2000000911;
 export const batchFictionalTvdbIds = Object.freeze([
   2000001011, 2000001111, 2000001211,
 ]);
+export const additionBatchFictionalTvdbIds = Object.freeze([
+  2000001311, 2000001411, 2000001511,
+]);
 export const fictionalSeriesTitle = "The Paper Observatory";
 export const metadataHost = "skyhook.sonarr.tv";
 export const metadataPath = "/v1/tvdb/shows/en/" + fictionalTvdbId;
@@ -16,7 +19,11 @@ export function makeSyntheticSonarrMetadata({
   newSeason = false,
   tvdbId = fictionalTvdbId,
 } = {}) {
-  if (tvdbId !== fictionalTvdbId && !batchFictionalTvdbIds.includes(tvdbId))
+  if (
+    tvdbId !== fictionalTvdbId &&
+    !batchFictionalTvdbIds.includes(tvdbId) &&
+    !additionBatchFictionalTvdbIds.includes(tvdbId)
+  )
     throw Error("Unknown fictional series");
   if (tvdbId !== fictionalTvdbId) newSeason = false;
   const numbers = newSeason ? [0, 1, 2, 3] : [0, 1, 2];
@@ -77,7 +84,7 @@ export async function startSyntheticSonarrMetadata({
         req.url === metadataPath
           ? fictionalTvdbId
           : includeBatchSeries
-            ? batchFictionalTvdbIds.find(
+            ? [...batchFictionalTvdbIds, ...additionBatchFictionalTvdbIds].find(
                 (id) => req.url === "/v1/tvdb/shows/en/" + id,
               )
             : undefined;

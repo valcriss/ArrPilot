@@ -36,6 +36,10 @@ Le banc isolé lit les versions prévues dans cette matrice, vérifie les versio
 par la CI avant de lancer les processus, puis les compare à celles renvoyées par
 les binaires. Une vérification OpenAPI complète reste à faire.
 
+### Qualification native de l'ajout groupé Sonarr (en attente de résultat CI)
+
+Le [nouveau scénario isolé](../apps/server/test/native-sonarr-batch-proof.mjs) réutilise le binaire Sonarr épinglé, le réseau limité à la boucle locale et les métadonnées fictives, sans source ou indexeur réel. Il prépare un lot ordonné de quatre identités exactes : un doublon observé, un nouvel ajout accepté, un ajout dont la réponse native 201 est volontairement perdue par le banc, et un dernier élément qui doit rester intact. Le test exige deux POST au total, vérifie les séries et épisodes non surveillés et sans fichier, relit les reçus après réouverture SQLite et confirme l'inscription incertaine par une lecture positive (sans réémettre de POST). La file, l'historique et les commandes de recherche doivent rester vides. L'adaptateur TLS n'autorise que les identités fictives et paramètres d'ajout non surveillé exacts. Le test local de l'adaptateur et les scénarios Web/MCP synthétiques ne sont pas une preuve d'exécution de ce scénario natif ; seul le résultat vert du même job CI sur la révision exacte permettra de le qualifier.
+
 ## Contrôle OpenAPI ciblé
 
 Le [relevé versionné](../apps/server/test/arr-openapi-read-lock.json) indique les fichiers

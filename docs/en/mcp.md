@@ -54,6 +54,10 @@ If an interactive release query is available, make the search consultative; a se
 
 [Acceptance and limits](/acceptance).
 
+## Grouped Sonarr series additions
+
+The Web **Series batch** panel and the MCP tools `review_series_addition_batch`, `add_multiple_series` and `get_series_addition_batch_receipts` support a bounded group of 2–20 distinct exact source/TVDB pairs. Prepare each selection with an explicit destination folder, quality profile, tags, series type and season-folder preference. This first slice supports **unmonitored series only**, with no seasons selected, no specials, no future-season monitoring and no search requested. The same TVDB identity in two explicitly selected sources is two different operations. Review all items, then confirm the exact unchanged ordered plan (`confirmedByUser: true`); a parent confirmation cannot be reused for a single child or a changed group. Current `library:read`, `media:search` and `series:add` scopes and source grants are required; `media:add` is not a substitute. Positive, revalidated existing registrations are reported separately. An unknown effect stops later children; use receipt recovery for the exact group, never automatic retry. Receipts attest to observed registration, not episode availability, physical files or downloads. Web/MCP synthetic coverage does not yet qualify a real multi-child Sonarr write or monitored modes.
+
 ## Personal quality goals
 
 `get_quality_goals` and `get_quality_goal` require `library:read` and `preferences:read`. Supply the selected sources and local goal ID for detail; every goal source must still be approved. `create_quality_goal`, `evaluate_quality_goal` and `manage_quality_goal` also require `preferences:write`, explicit confirmation, and the current version for existing-goal changes. Evaluation is read-only towards Arr and records bounded local counts. No profile writes or download effects. Internal source and profile revisions are never returned. If a response is ambiguous, read before repeating the request.

@@ -232,6 +232,16 @@ import {
 } from "../application/active-movie-addition-batch.js";
 import { movieAdditionBatchInput } from "../application/radarr-movie-addition-batch-contract.js";
 import {
+  seriesAdditionBatchConfirmInput,
+  seriesAdditionBatchReceiptInput,
+  seriesAdditionBatchExecutionOutput,
+  seriesAdditionBatchReceiptOutput,
+  seriesAdditionBatchReviewOutput,
+  matchesSeriesAdditionBatchReview,
+  matchesSeriesAdditionBatchReceipts,
+} from "../application/active-series-addition-batch.js";
+import { seriesAdditionBatchInput } from "../application/sonarr-series-addition-batch-contract.js";
+import {
   matchesPrivateRadarrCollections,
   privateRadarrCollectionsInput,
   privateRadarrCollectionsOutput,
@@ -697,6 +707,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   prepareMovieAdditionBatch?: PrivateCatalogue["prepareMovieAdditionBatch"];
   executeMovieAdditionBatch?: PrivateCatalogue["executeMovieAdditionBatch"];
   readMovieAdditionBatchReceipts?: PrivateCatalogue["readMovieAdditionBatchReceipts"];
+  prepareSeriesAdditionBatch?: PrivateCatalogue["prepareSeriesAdditionBatch"];
+  executeSeriesAdditionBatch?: PrivateCatalogue["executeSeriesAdditionBatch"];
+  readSeriesAdditionBatchReceipts?: PrivateCatalogue["readSeriesAdditionBatchReceipts"];
 
   readMovieAdditionReceipt?: PrivateCatalogue["readMovieAdditionReceipt"];
   reconcileMovieAdditionReceipt?: PrivateCatalogue["reconcileMovieAdditionReceipt"];
@@ -6889,6 +6902,166 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         options.reconcileSeriesAdditionReceipt
       ) {
         const auth = authInfo;
+        if (
+          options.prepareSeriesAdditionBatch &&
+          options.executeSeriesAdditionBatch &&
+          options.readSeriesAdditionBatchReceipts
+        ) {
+          server.registerTool(
+            "review_series_addition_batch",
+            {
+              description:
+                "Review 2–20 exact TVDB series with explicit source and settings for every series. Only explicit unmonitored mode, seasonSelection {kind:none}, includeSpecials false and futureSeasons false. No implicit alternative or write. Present all ready, already-registered and refused entries with their settings, then obtain explicit consent for the exact ready subset before add_multiple_series. Retain the original ordered plan and batchRef for receipt recovery.",
+              inputSchema: seriesAdditionBatchInput,
+              outputSchema: seriesAdditionBatchReviewOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: true,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(70000),
+              ]);
+              let result: unknown = null;
+              try {
+                if (!signal.aborted)
+                  result = await options.prepareSeriesAdditionBatch!(
+                    auth,
+                    input,
+                    signal,
+                  );
+              } catch {
+                /* redacted */
+              }
+              const r = seriesAdditionBatchReviewOutput.safeParse(result);
+              if (
+                !r.success ||
+                signal.aborted ||
+                !matchesSeriesAdditionBatchReview(r.data, input) ||
+                r.data.state === "not-submitted"
+              )
+                return {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: "Series batch review unavailable or not authorized.",
+                    },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(r.data) }],
+                structuredContent: r.data,
+              };
+            },
+          );
+          server.registerTool(
+            "add_multiple_series",
+            {
+              description:
+                "ONLY after the user explicitly confirms the exact ready subset of review_series_addition_batch. Submit its unchanged batchRef and planDigest once; confirmedByUser must be true. Each ready series has its own durable journal, and a response with uncertain outcome stops the remaining entries. Never retry a group automatically. Only the independently qualified unmonitored addition mode is allowed; no monitoring, future seasons, search, deletion, profile substitution or claim of transfer. If the reply is lost, use get_series_addition_batch_receipts with the original plan and batchRef.",
+              inputSchema: seriesAdditionBatchConfirmInput.extend({
+                confirmedByUser: z.literal(true),
+              }),
+              outputSchema: seriesAdditionBatchExecutionOutput,
+              annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: true,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(70000),
+              ]);
+              let result: unknown = null;
+              try {
+                if (!signal.aborted)
+                  result = await options.executeSeriesAdditionBatch!(
+                    auth,
+                    { batchRef: input.batchRef, planDigest: input.planDigest },
+                    signal,
+                  );
+              } catch {
+                /* redacted */
+              }
+              const r = seriesAdditionBatchExecutionOutput.safeParse(result);
+              if (
+                !r.success ||
+                signal.aborted ||
+                (r.data.state !== "not-submitted" &&
+                  (r.data.batchRef !== input.batchRef ||
+                    r.data.planDigest !== input.planDigest))
+              )
+                return {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: "Batch outcome unconfirmed. Read receipts; never retry the batch.",
+                    },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(r.data) }],
+                structuredContent: r.data,
+              };
+            },
+          );
+          server.registerTool(
+            "get_series_addition_batch_receipts",
+            {
+              description:
+                "Read the durable independent child receipts of a previously reviewed series batch using its original ordered plan and batchRef. An invisible receipt proves neither absence nor that a series was not submitted. No repeat, no new registration, no native write. For an unknown visible child use reconcile_series_addition_receipt on its exact source and operation ID.",
+              inputSchema: seriesAdditionBatchReceiptInput,
+              outputSchema: seriesAdditionBatchReceiptOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(70000),
+              ]);
+              let result: unknown = null;
+              try {
+                if (!signal.aborted)
+                  result = await options.readSeriesAdditionBatchReceipts!(
+                    auth,
+                    input,
+                    signal,
+                  );
+              } catch {
+                /* redacted */
+              }
+              const r = seriesAdditionBatchReceiptOutput.safeParse(result);
+              if (
+                !r.success ||
+                signal.aborted ||
+                r.data.state === "not-submitted" ||
+                !matchesSeriesAdditionBatchReceipts(r.data, input)
+              )
+                return {
+                  isError: true,
+                  content: [
+                    { type: "text", text: "Batch receipts not visible." },
+                  ],
+                };
+              return {
+                content: [{ type: "text", text: JSON.stringify(r.data) }],
+                structuredContent: r.data,
+              };
+            },
+          );
+        }
         server.registerTool(
           "review_series_addition",
           {

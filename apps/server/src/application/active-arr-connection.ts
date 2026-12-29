@@ -138,6 +138,18 @@ import {
 } from "./active-movie-addition-batch.js";
 import { movieAdditionBatchInput } from "./radarr-movie-addition-batch-contract.js";
 import {
+  createActiveSeriesAdditionBatch,
+  seriesAdditionBatchConfirmInput,
+  seriesAdditionBatchExecutionOutput,
+  seriesAdditionBatchReceiptInput,
+  seriesAdditionBatchReceiptOutput,
+  seriesAdditionBatchReviewOutput,
+  matchesSeriesAdditionBatchReview,
+  matchesSeriesAdditionBatchReceipts,
+  type SeriesAdditionBatchAccess,
+} from "./active-series-addition-batch.js";
+import { seriesAdditionBatchInput } from "./sonarr-series-addition-batch-contract.js";
+import {
   createActiveEpisodeMonitoringBatch,
   episodeMonitoringBatchConfirmInput,
   episodeMonitoringBatchReceiptInput,
@@ -783,6 +795,22 @@ export const activeArrInput = z.discriminatedUnion("action", [
     query: movieAdditionBatchReceiptInput,
   }),
   z.strictObject({
+    action: z.literal("series-addition-batch-prepare"),
+    query: seriesAdditionBatchInput,
+  }),
+  z.strictObject({
+    action: z.literal("series-addition-batch-confirm"),
+    query: seriesAdditionBatchConfirmInput,
+  }),
+  z.strictObject({
+    action: z.literal("series-addition-batch-cancel"),
+    query: seriesAdditionBatchConfirmInput,
+  }),
+  z.strictObject({
+    action: z.literal("series-addition-batch-receipts"),
+    query: seriesAdditionBatchReceiptInput,
+  }),
+  z.strictObject({
     action: z.literal("episode-monitoring-batch-prepare"),
     query: episodeMonitoringBatchInput,
   }),
@@ -1103,6 +1131,7 @@ export function createActiveArrConnections(
   const seriesOptions = { ...options, nativeQualified: () => true };
   const seriesAdditionAccess = createActiveSeriesAdditionAccess(seriesOptions);
   const seriesAddition = createActiveSeriesAdditionExecution(seriesOptions);
+  const seriesAdditionBatch = createActiveSeriesAdditionBatch(seriesAddition);
   // Pinned native proof in #667: exact episode flags only, no series activation,
   // season/future changes or search; the separate binding/version guard applies.
   const episodeMonitorAccess =
@@ -1178,6 +1207,7 @@ export function createActiveArrConnections(
     movieAddition.clearSource(id);
     movieAdditionBatch.clearSource(id);
     seriesAddition.clearSource(id);
+    seriesAdditionBatch.clearSource(id);
     episodeMonitor.clearSource(id);
     seriesPolicyMonitor.clearSource(id);
     seasonPolicyMonitor.clearSource(id);
@@ -2432,6 +2462,58 @@ export function createActiveArrConnections(
       }
     }
     if (
+      input.action === "series-addition-batch-prepare" ||
+      input.action === "series-addition-batch-confirm" ||
+      input.action === "series-addition-batch-cancel" ||
+      input.action === "series-addition-batch-receipts"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      const denied = { state: "not-submitted" as const };
+      if (!digest) return denied;
+      const principal = { actor, scope, channel: "web" as const };
+      const access: SeriesAdditionBatchAccess = async (_source, work) =>
+        permission.signal.aborted || !(await permission.stillSignedIn())
+          ? null
+          : work({ ...principal, sessionDigest: digest, permission });
+      try {
+        if (input.action === "series-addition-batch-prepare") {
+          const result = seriesAdditionBatchReviewOutput.safeParse(
+            await seriesAdditionBatch.prepare(principal, input.query, access),
+          );
+          return result.success &&
+            matchesSeriesAdditionBatchReview(result.data, input.query)
+            ? result.data
+            : denied;
+        }
+        if (input.action === "series-addition-batch-cancel")
+          return seriesAdditionBatch.cancel(principal, input.query);
+        if (input.action === "series-addition-batch-confirm") {
+          const result = seriesAdditionBatchExecutionOutput.safeParse(
+            await seriesAdditionBatch.execute(principal, input.query, access),
+          );
+          return result.success &&
+            (result.data.state === "not-submitted" ||
+              (result.data.batchRef === input.query.batchRef &&
+                result.data.planDigest === input.query.planDigest))
+            ? result.data
+            : { state: "needs-reconciliation" as const, ...input.query };
+        }
+        const result = seriesAdditionBatchReceiptOutput.safeParse(
+          await seriesAdditionBatch.readReceipts(
+            principal,
+            input.query,
+            access,
+          ),
+        );
+        return result.success &&
+          matchesSeriesAdditionBatchReceipts(result.data, input.query)
+          ? result.data
+          : denied;
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (
       input.action === "episode-monitoring-batch-prepare" ||
       input.action === "episode-monitoring-batch-confirm" ||
       input.action === "episode-monitoring-batch-cancel" ||
@@ -2609,8 +2691,10 @@ export function createActiveArrConnections(
         input,
         permission,
       );
-      if (result.state === "series-addition-access-changed")
+      if (result.state === "series-addition-access-changed") {
         seriesAddition.clearSource(input.draftId);
+        seriesAdditionBatch.clearSource(input.draftId);
+      }
       return result;
     }
     if (
