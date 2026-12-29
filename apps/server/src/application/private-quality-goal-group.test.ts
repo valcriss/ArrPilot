@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   projectQualityGoalGroup,
+  readOwnedFilmGoalList,
   sameQualityGoalGroupTargets,
 } from "./private-quality-goal-group.js";
 const source = "arr-00000000-0000-0000-0000-000000000001";
@@ -57,5 +58,60 @@ describe("quality goal group membership", () => {
         { ...entry(1), target: { ...entry(1).target, tmdbId: null } },
       ]).state,
     ).toBe("unavailable");
+  });
+});
+
+describe("bounded owned personal list", () => {
+  const listId = "22222222-2222-4222-8222-222222222222";
+  const page = (
+    p: number,
+    total: number,
+    version = 1,
+    owned = true,
+    kind = "film",
+  ) => ({
+    state: "visible",
+    list: { id: listId, owned, version, itemCount: total },
+    page: p,
+    total,
+    nextPage: p * 20 < total ? p + 1 : null,
+    items: Array.from(
+      { length: Math.min(20, Math.max(0, total - (p - 1) * 20)) },
+      (_, i) => ({
+        kind,
+        canonicalId: (p - 1) * 20 + i + 1,
+        position: (p - 1) * 20 + i + 1,
+      }),
+    ),
+  });
+  it("uses two pages of the same owned list without titles, rejects sharing changes and partial sets", async () => {
+    expect(
+      await readOwnedFilmGoalList(async (p) => page(p, 25), listId),
+    ).toMatchObject({
+      state: "observed",
+      ids: Array.from({ length: 25 }, (_, i) => i + 1),
+      version: 1,
+    });
+    expect(
+      await readOwnedFilmGoalList(async (p) => page(p, 26), listId),
+    ).toEqual({ state: "limit" });
+    expect(
+      await readOwnedFilmGoalList(async (p) => page(p, 1, 1, false), listId),
+    ).toEqual({ state: "missing" });
+    expect(
+      await readOwnedFilmGoalList(
+        async (p) => page(p, 1, 1, true, "series"),
+        listId,
+      ),
+    ).toEqual({ state: "mixed-kind" });
+    expect(
+      await readOwnedFilmGoalList(async (p) => page(p, 25, p), listId),
+    ).toEqual({ state: "unavailable" });
+    expect(
+      await readOwnedFilmGoalList(
+        async () => ({ state: "not-visible" }),
+        listId,
+      ),
+    ).toEqual({ state: "missing" });
   });
 });

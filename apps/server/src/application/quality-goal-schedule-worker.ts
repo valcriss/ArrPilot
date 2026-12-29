@@ -1,6 +1,7 @@
 import {
   observeQualityGoalGroup,
   sameQualityGoalGroupTargets,
+  readOwnedFilmGoalList,
 } from "./private-quality-goal-group.js";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { createSecretEnvelope } from "@arrpilot/security";
@@ -19,6 +20,7 @@ type Lease = Extract<
 >;
 type Store = Pick<
   Lease,
+  | "runLibraryPersonalList"
   | "claimLibraryQualityGoalSchedule"
   | "preflightLibraryQualityGoalSchedule"
   | "finishLibraryQualityGoalSchedule"
@@ -94,6 +96,27 @@ export function createQualityGoalScheduleWorker({
             },
             { signal: timeout, canContinue },
             ref,
+            ref.kind === "radarr-personal-list"
+              ? () =>
+                  readOwnedFilmGoalList(
+                    async (page) =>
+                      (await canContinue())
+                        ? store.runLibraryPersonalList(claimed.actor, "read", {
+                            source: ref.source,
+                            revision: d.targets[0]!.sourceRevision,
+                            listId: ref.listId,
+                            page,
+                          })
+                        : null,
+                    ref.listId,
+                  )
+              : undefined,
+            true,
+            ref.kind === "radarr-personal-list"
+              ? d.targets.map((t) =>
+                  t.target.kind === "film" ? t.target.tmdbId : 0,
+                )
+              : undefined,
           );
           if (preview.state === "unavailable" || !(await canContinue()))
             return "unavailable" as const;

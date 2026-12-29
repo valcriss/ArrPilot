@@ -314,6 +314,7 @@ test("real local OIDC authorizes separate preference consent and never widens th
       { source, target: { kind: "film" as const, movieId: 21, tmdbId: 401 } },
     ],
     progress: null,
+    recommendation: "evaluate" as const,
     basis: "exact-selected-targets-native-declarations" as const,
     diskEvidence: "not-checked" as const,
     actionability: "not-established" as const,

@@ -26,7 +26,8 @@ export type LibraryQualityGoalGroupRef =
       collectionId: number;
       tmdbId: number;
     }
-  | { kind: "radarr-instance"; source: string };
+  | { kind: "radarr-instance"; source: string }
+  | { kind: "radarr-personal-list"; source: string; listId: string };
 export type LibraryQualityGoalGroup = {
   reference: LibraryQualityGoalGroupRef;
   state: "reviewed" | "review-required";

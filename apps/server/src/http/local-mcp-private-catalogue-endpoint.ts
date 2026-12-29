@@ -1090,7 +1090,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "preview_quality_goal_group",
           {
             description:
-              "Read an exact bounded group of up to 25 known native identities from an approved Sonarr series, locally known Radarr collection, or small Radarr instance. Unregistered, unidentified, oversized or inaccessible groups are not valid targets. No Arr write or search. Requires preferences:read.",
+              "Read an exact bounded group of up to 25 known native identities from an approved Sonarr series, locally known Radarr collection, small Radarr instance, or owned personal movie list in an approved Radarr source. Unregistered, unidentified, oversized or inaccessible groups are not valid targets. No Arr write or search. Requires preferences:read.",
             inputSchema: qualityGoalGroupReference,
             outputSchema: qualityGoalGroupPreviewOutput,
             annotations: readHints,

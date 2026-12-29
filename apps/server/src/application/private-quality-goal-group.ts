@@ -24,6 +24,11 @@ export const qualityGoalGroupReference = z.discriminatedUnion("kind", [
     tmdbId: id,
   }),
   z.strictObject({ kind: z.literal("radarr-instance"), source }),
+  z.strictObject({
+    kind: z.literal("radarr-personal-list"),
+    source,
+    listId: z.uuidv4(),
+  }),
 ]);
 type Reference = z.infer<typeof qualityGoalGroupReference>;
 const entry = z.strictObject({ source, target: isolatedReleaseTarget });
@@ -42,7 +47,14 @@ export const qualityGoalGroupPreviewOutput = z.discriminatedUnion("state", [
         v.targets.every((t) => t.source === v.reference.source),
     ),
   z.strictObject({
-    state: z.enum(["empty", "limit", "unregistered", "unavailable"]),
+    state: z.enum([
+      "empty",
+      "limit",
+      "unregistered",
+      "unavailable",
+      "mixed-kind",
+      "changed",
+    ]),
     reference: qualityGoalGroupReference,
   }),
 ]);
@@ -111,6 +123,85 @@ export function projectQualityGoalGroup(
     return { state: "unavailable", reference };
   return { state: "observed", reference, targets, knownCount: targets.length };
 }
+type ListSnapshot =
+  | { state: "observed"; ids: number[]; version: number }
+  | { state: "missing" | "empty" | "limit" | "unavailable" | "mixed-kind" };
+/** Exactly one owned list, two bounded pages at most. Reject mixed media
+ * rather than dropping series silently; only film references are used. */
+export async function readOwnedFilmGoalList(
+  read: (page: number) => Promise<unknown>,
+  listId: string,
+): Promise<ListSnapshot> {
+  const row = z.object({
+    kind: z.enum(["film", "series"]),
+    canonicalId: id,
+    position: z.int().min(1).max(1000),
+  });
+  const pageSchema = z.object({
+    state: z.literal("visible"),
+    list: z.object({
+      id: z.uuidv4(),
+      owned: z.boolean(),
+      version: z.int().positive(),
+      itemCount: z.int().min(0).max(1000),
+    }),
+    page: z.int().positive(),
+    total: z.int().min(0).max(1000),
+    nextPage: z.int().positive().nullable(),
+    items: z.array(row).max(20),
+  });
+  const firstRaw = await read(1);
+  if (
+    firstRaw &&
+    typeof firstRaw === "object" &&
+    "state" in firstRaw &&
+    firstRaw.state === "not-visible"
+  )
+    return { state: "missing" };
+  const first = pageSchema.safeParse(firstRaw);
+  if (
+    !first.success ||
+    first.data.list.id !== listId ||
+    first.data.page !== 1 ||
+    first.data.total !== first.data.list.itemCount
+  )
+    return { state: "unavailable" };
+  if (!first.data.list.owned) return { state: "missing" };
+  const total = first.data.total;
+  if (total === 0) return { state: "empty" };
+  if (total > 25) return { state: "limit" };
+  const version = first.data.list.version,
+    items = [...first.data.items];
+  if (total > 20) {
+    if (first.data.nextPage !== 2 || items.length !== 20)
+      return { state: "unavailable" };
+    const second = pageSchema.safeParse(await read(2));
+    if (
+      !second.success ||
+      !second.data.list.owned ||
+      second.data.list.id !== listId ||
+      second.data.list.version !== version ||
+      second.data.list.itemCount !== total ||
+      second.data.total !== total ||
+      second.data.page !== 2 ||
+      second.data.nextPage !== null
+    )
+      return { state: "unavailable" };
+    items.push(...second.data.items);
+  } else if (first.data.nextPage !== null) return { state: "unavailable" };
+  if (
+    items.length !== total ||
+    items.some((v, i) => v.position !== i + 1) ||
+    new Set(items.map((v) => v.canonicalId)).size !== total
+  )
+    return { state: "unavailable" };
+  if (items.some((v) => v.kind !== "film")) return { state: "mixed-kind" };
+  return {
+    state: "observed",
+    ids: items.map((v) => v.canonicalId).sort((a, b) => a - b),
+    version,
+  };
+}
 type Options = Parameters<typeof createVerifiedPrivateCatalogueRows>[0];
 type Input = Parameters<
   ReturnType<typeof createVerifiedPrivateCatalogueRows>
@@ -125,6 +216,9 @@ export async function observeQualityGoalGroup(
   input: Input,
   permit: Permit,
   reference: Reference,
+  list?: () => Promise<ListSnapshot>,
+  existingGoal = false,
+  expectedListIds?: number[],
 ): Promise<Preview> {
   const unavailable = { state: "unavailable", reference } as const;
   if (
@@ -173,6 +267,47 @@ export async function observeQualityGoalGroup(
         },
       })),
     );
+  }
+  if (reference.kind === "radarr-personal-list") {
+    if (!list) return unavailable;
+    const first = await list();
+    if (first.state !== "observed")
+      return first.state === "missing"
+        ? existingGoal
+          ? { state: "empty", reference }
+          : unavailable
+        : first.state === "empty" ||
+            first.state === "limit" ||
+            first.state === "mixed-kind"
+          ? { state: first.state, reference }
+          : unavailable;
+    if (
+      expectedListIds &&
+      JSON.stringify([...expectedListIds].sort((a, b) => a - b)) !==
+        JSON.stringify(first.ids)
+    )
+      return { state: "changed", reference };
+    const targets: Entry[] = [];
+    for (const tmdbId of first.ids) {
+      if (!(await permit.canContinue())) return unavailable;
+      const registered = await createVerifiedRadarrMovieRegistrationObservation(
+        options,
+      )(input, permit, tmdbId);
+      if (!registered) return unavailable;
+      targets.push({
+        source: reference.source,
+        target: { kind: "film", movieId: registered.nativeMovieId, tmdbId },
+      });
+    }
+    const last = await list();
+    if (
+      last.state !== "observed" ||
+      last.version !== first.version ||
+      JSON.stringify(last.ids) !== JSON.stringify(first.ids) ||
+      !(await permit.canContinue())
+    )
+      return unavailable;
+    return projectQualityGoalGroup(reference, targets);
   }
   const query = {
     source: reference.source,

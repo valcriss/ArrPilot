@@ -54,6 +54,7 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   for (const kind of ["sonarr", "radarr"]) {
     const fixture = await startArrHttpsDraftFixture(kind, {
       detailedLibrary: true,
+      metadataLookup: kind === "radarr",
     });
     cleanup.push(fixture.close);
     const draft = await lease.createArrDraft(
@@ -1009,6 +1010,61 @@ test("local Web activation and current grant bind real TLS reads and separate MC
   });
   assert.equal(sdkPresence.structuredContent.rows[0].state, "registered");
   assert.ok(totalReads() > beforeList);
+  const listGroup = { kind: "radarr-personal-list", source: radarrId, listId };
+  const priorSharedRead = totalReads();
+  const sharedGoalPreview = await recipientSdk.callTool({
+    name: "preview_quality_goal_group",
+    arguments: listGroup,
+  });
+  assert.deepEqual(sharedGoalPreview.structuredContent, {
+    state: "unavailable",
+    reference: listGroup,
+  });
+  assert.equal(totalReads(), priorSharedRead);
+  const ownListPreview = await ownerSdk.callTool({
+    name: "preview_quality_goal_group",
+    arguments: listGroup,
+  });
+  assert.equal(ownListPreview.structuredContent.state, "observed");
+  assert.deepEqual(ownListPreview.structuredContent.targets, goalTargets);
+  assert.doesNotMatch(
+    JSON.stringify(ownListPreview),
+    /Shared fixture|recipientId|owner_id/u,
+  );
+  const listGoal = await run({
+    action: "quality-goal-create",
+    query: { ...goalQuery, criterion: "declared-file", group: listGroup },
+  });
+  assert.equal(listGoal.result.state, "created");
+  const listGoalId = listGoal.result.goalId,
+    listGoalRead = { goalId: listGoalId, sources: [radarrId] };
+  assert.equal(
+    (
+      await run({
+        action: "quality-goal-configure-schedule",
+        query: { ...scheduleInput, ...listGoalRead },
+      })
+    ).result.schedule.status,
+    "enabled",
+  );
+  const dueList = () =>
+    f.withDb((db) =>
+      db
+        .prepare(
+          "UPDATE library_quality_goal_schedules SET next_due_at_ms=? WHERE goal_id=?",
+        )
+        .run(Date.now(), listGoalId),
+    );
+  dueList();
+  assert.equal((await worker()).state, "finished");
+  const listGoalBefore = (
+    await ownerSdk.callTool({
+      name: "get_quality_goal",
+      arguments: listGoalRead,
+    })
+  ).structuredContent.goal;
+  assert.equal(listGoalBefore.group.state, "reviewed");
+  assert.equal(listGoalBefore.progress.total, 1);
   const afterPresence = totalReads();
   const sdkForbiddenEdit = await recipientSdk.callTool({
     name: "update_personal_list",
@@ -1057,6 +1113,32 @@ test("local Web activation and current grant bind real TLS reads and separate MC
     [],
   );
   assert.equal(totalReads(), afterPresence);
+  dueList();
+  assert.equal((await worker()).state, "suspended");
+  const listGoalAfter = (
+    await ownerSdk.callTool({
+      name: "get_quality_goal",
+      arguments: listGoalRead,
+    })
+  ).structuredContent.goal;
+  assert.equal(listGoalAfter.group.state, "review-required");
+  assert.deepEqual(listGoalAfter.progress, listGoalBefore.progress);
+  assert.deepEqual(listGoalAfter.targets, listGoalBefore.targets);
+  assert.equal(totalReads(), afterPresence);
+  assert.equal(
+    (
+      await run({
+        action: "quality-goal-manage",
+        query: {
+          ...listGoalRead,
+          action: "delete",
+          expectedVersion: 1,
+          confirmedByUser: true,
+        },
+      })
+    ).result.state,
+    "deleted",
+  );
   // A grant revoked independently of list sharing blocks the next HTTP read.
   f.withDb((db) =>
     db

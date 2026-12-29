@@ -3,6 +3,7 @@ import {
   qualityGoalGroupPreviewOutput,
   observeQualityGoalGroup,
   sameQualityGoalGroupTargets,
+  readOwnedFilmGoalList,
 } from "./private-quality-goal-group.js";
 import { z } from "zod";
 import type { acquireStartupDatabase } from "@arrpilot/database";
@@ -24,6 +25,7 @@ type Lease = Extract<
 >;
 type Store = Pick<
   Lease,
+  | "runLibraryPersonalList"
   | "createLibraryQualityGoal"
   | "loadLibraryQualityGoal"
   | "listLibraryQualityGoals"
@@ -202,6 +204,26 @@ const progress = z
     profileChanged: z.int().min(0).max(25),
   })
   .refine((p) => p.met + p.notMet + p.unknown + p.profileChanged === p.total);
+export const qualityGoalRecommendation = z.enum([
+  "review-membership",
+  "review-profile",
+  "paused",
+  "evaluate",
+  "verify-unknown",
+  "inspect-unmet",
+  "observed-met",
+]);
+export function recommendQualityGoal(
+  value: Pick<Definition, "group" | "status" | "progress">,
+): z.infer<typeof qualityGoalRecommendation> {
+  if (value.group?.state === "review-required") return "review-membership";
+  if (value.progress && value.progress.profileChanged > 0)
+    return "review-profile";
+  if (value.status === "paused") return "paused";
+  if (!value.progress) return "evaluate";
+  if (value.progress.unknown > 0) return "verify-unknown";
+  return value.progress.notMet > 0 ? "inspect-unmet" : "observed-met";
+}
 export const qualityGoalView = z
   .strictObject({
     id: goalId,
@@ -217,6 +239,7 @@ export const qualityGoalView = z
       .min(1)
       .max(25),
     progress: progress.nullable(),
+    recommendation: qualityGoalRecommendation,
     group: z
       .strictObject({
         reference: qualityGoalGroupReference,
@@ -291,6 +314,7 @@ function redact(value: Definition) {
             unknown: p.unknown,
             profileChanged: p.profileChanged,
           },
+    recommendation: recommendQualityGoal(value),
     basis: "exact-selected-targets-native-declarations",
     diskEvidence: "not-checked",
     actionability: "not-established",
@@ -344,6 +368,8 @@ export function createPrivateLibraryQualityGoals(
     reference: z.infer<typeof qualityGoalGroupReference>,
     permission: Permission,
     guard?: (actor: string, source: string, revision: string) => boolean,
+    existingGoal = false,
+    expectedListIds?: number[],
   ) {
     const value = await active(
       actor,
@@ -356,6 +382,23 @@ export function createPrivateLibraryQualityGoals(
           input,
           permit,
           reference,
+          reference.kind === "radarr-personal-list"
+            ? () =>
+                readOwnedFilmGoalList(
+                  async (page) =>
+                    (await permit.canContinue())
+                      ? options.store.runLibraryPersonalList(actor, "read", {
+                          source: reference.source,
+                          revision,
+                          listId: reference.listId,
+                          page,
+                        })
+                      : null,
+                  reference.listId,
+                )
+            : undefined,
+          existingGoal,
+          expectedListIds,
         );
         return !guard || guard(actor, reference.source, revision)
           ? { preview, revision }
@@ -779,6 +822,13 @@ export function createPrivateLibraryQualityGoals(
             actor,
             d.group.reference,
             permission,
+            undefined,
+            true,
+            d.group.reference.kind === "radarr-personal-list"
+              ? d.targets.map((t) =>
+                  t.target.kind === "film" ? t.target.tmdbId : 0,
+                )
+              : undefined,
           );
           if (
             !sample ||
@@ -870,6 +920,21 @@ export function createPrivateLibraryQualityGoals(
             : aggregate,
           authorization,
         );
+        if (saved.state === "review-required" && d.group) {
+          const updated = await options.store.loadLibraryQualityGoal(
+            actor,
+            d.id,
+            authorization,
+          );
+          if (
+            updated.state !== "loaded" ||
+            updated.definition.group?.state !== "review-required" ||
+            !(await live(permission))
+          )
+            return unavailable;
+          const view = redact(updated.definition);
+          return view ? { state: "visible" as const, goal: view } : unavailable;
+        }
         if (saved.state !== "recorded") return unavailable;
         if (!(await live(p))) return unavailable;
         const view = redact({
