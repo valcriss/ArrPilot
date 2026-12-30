@@ -193,6 +193,20 @@ printf '%s' '{"openapi":"3.1.0","paths":{}}' > "${@: -1}"
 
 
 class WorkflowReviewTests(unittest.TestCase):
+    def test_browser_setup_is_bounded_without_starving_mandatory_evidence(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        acceptance = ci.split("\n  acceptance-evidence:\n", 1)[1].split("\n  dependency-audit:\n", 1)[0]
+        setup = acceptance.split("Install all pinned Playwright browsers and system dependencies", 1)[1]
+        job_timeout = int(acceptance.split("    timeout-minutes: ", 1)[1].splitlines()[0])
+        setup_timeout = int(setup.split("        timeout-minutes: ", 1)[1].splitlines()[0])
+        self.assertGreaterEqual(setup_timeout, 20)
+        self.assertGreaterEqual(job_timeout - setup_timeout, 10)
+        self.assertIn("run: pnpm exec playwright install --with-deps chromium firefox webkit", setup)
+        self.assertIn("run: pnpm test:accessibility --workers=2", setup)
+        self.assertNotIn("continue-on-error", acceptance)
+        self.assertIn("ACCEPTANCE_EVIDENCE: ${{ needs.acceptance-evidence.result }}", ci)
+        self.assertIn('test "$ACCEPTANCE_EVIDENCE" = success', ci)
+
     def test_periodic_jobs_do_not_publish_and_never_cancel_candidate_release(self):
         workflows = ROOT / ".github/workflows"
         daily = (workflows / "published-image-review.yml").read_text()

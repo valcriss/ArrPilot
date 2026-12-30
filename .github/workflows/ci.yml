@@ -174,7 +174,10 @@ jobs:
   acceptance-evidence:
     name: Performance and accessibility evidence
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    # Hosted browser dependency downloads can take over 17 minutes even when
+    # the complete four-browser suite then passes. Keep a bounded setup step
+    # and enough remaining job time for all mandatory evidence.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -201,7 +204,9 @@ jobs:
           path: ${{ runner.temp }}/arrpilot-performance/
           if-no-files-found: error
           retention-days: 90
-      - run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - name: Install all pinned Playwright browsers and system dependencies
+        timeout-minutes: 25
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
       - run: pnpm test:accessibility --workers=2
 
   dependency-audit:
