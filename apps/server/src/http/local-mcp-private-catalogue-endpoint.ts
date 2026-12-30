@@ -785,9 +785,21 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   reconcileMovieMonitoringReceipt?: PrivateCatalogue["reconcileMovieMonitoringReceipt"];
 
   readQueuePair?: ReadQueuePair;
-  libraryTaste?: ReturnType<typeof createLocalMcpLibraryTaste>;
-  libraryLists?: ReturnType<typeof createLocalMcpLibraryLists>;
-  libraryWatch?: ReturnType<typeof createLocalMcpLibraryWatch>;
+  libraryTaste?: Pick<
+    ReturnType<typeof createLocalMcpLibraryTaste>,
+    "read" | "candidates"
+  > &
+    Partial<Pick<ReturnType<typeof createLocalMcpLibraryTaste>, "save">>;
+  libraryLists?: Pick<
+    ReturnType<typeof createLocalMcpLibraryLists>,
+    "read" | "presence"
+  > &
+    Partial<Pick<ReturnType<typeof createLocalMcpLibraryLists>, "save">>;
+  libraryWatch?: Pick<
+    ReturnType<typeof createLocalMcpLibraryWatch>,
+    "read" | "series"
+  > &
+    Partial<Pick<ReturnType<typeof createLocalMcpLibraryWatch>, "save">>;
   libraryQualityGoals?: ReturnType<typeof createLocalMcpLibraryQualityGoals>;
   libraryOverview?: ReturnType<typeof createLocalMcpLibraryOverview>;
   mediaVersions?: ReturnType<typeof createLocalMcpMediaVersions>;
@@ -1907,7 +1919,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             },
           );
         }
-        if (authInfo.scopes.includes("preferences:write"))
+        const save = watch.save;
+        if (save && authInfo.scopes.includes("preferences:write"))
           server.registerTool(
             "set_watch_status",
             {
@@ -1929,8 +1942,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               ]);
               let raw: unknown = null;
               try {
-                if (!signal.aborted)
-                  raw = await watch.save(authInfo, input, signal);
+                if (!signal.aborted) raw = await save(authInfo, input, signal);
               } catch {
                 /* redact */
               }
@@ -2048,7 +2060,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
-        if (authInfo.scopes.includes("preferences:write"))
+        const save = lists.save;
+        if (save && authInfo.scopes.includes("preferences:write"))
           server.registerTool(
             "update_personal_list",
             {
@@ -2070,8 +2083,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               ]);
               let raw: unknown = null;
               try {
-                if (!signal.aborted)
-                  raw = await lists.save(authInfo, input, signal);
+                if (!signal.aborted) raw = await save(authInfo, input, signal);
               } catch {
                 /* redact */
               }
@@ -2189,7 +2201,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
-        if (authInfo.scopes.includes("preferences:write"))
+        const save = taste.save;
+        if (save && authInfo.scopes.includes("preferences:write"))
           server.registerTool(
             "update_media_preferences",
             {
@@ -2211,8 +2224,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               ]);
               let raw: unknown = null;
               try {
-                if (!signal.aborted)
-                  raw = await taste.save(authInfo, input, signal);
+                if (!signal.aborted) raw = await save(authInfo, input, signal);
               } catch {
                 /* redact */
               }

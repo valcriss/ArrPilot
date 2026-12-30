@@ -14,7 +14,12 @@ test("account grant panel only accepts bounded redacted grant references, scopes
   expect(parseProductionOAuthGrantView(view)).toEqual(view);
   const expanded = {
     ...view,
-    items: [{ ...item, additionalScopes: ["calendar:read", "history:read"] }],
+    items: [
+      {
+        ...item,
+        additionalScopes: ["calendar:read", "history:read", "preferences:read"],
+      },
+    ],
   };
   expect(parseProductionOAuthGrantView(expanded)).toEqual(expanded);
   for (const malformed of [
@@ -34,6 +39,8 @@ test("account grant panel only accepts bounded redacted grant references, scopes
       { additionalScopes: ["library:read"] },
       { additionalScopes: ["calendar:read", "calendar:read"] },
       { additionalScopes: ["movie:add"] },
+      { additionalScopes: ["preferences:write"] },
+      { additionalScopes: ["preferences:read", "preferences:read"] },
       { createdAtMs: 0 },
       { refreshedAtMs: 1.2 },
       { expiresAtMs: Infinity },

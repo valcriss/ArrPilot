@@ -26,9 +26,18 @@ import {
   createLocalMcpLibraryOverview,
   createLocalMcpMediaVersions,
   createLocalMcpRecentlyAdded,
+  createLocalMcpLibraryLists,
+  createLocalMcpLibraryWatch,
+  createLocalMcpLibraryTaste,
+  createLocalMcpPersonalPreferenceReader,
 } from "./local-mcp-private-arr.js";
 import { createProductionOAuthTokenReader } from "./production-oauth-token-reader.js";
 import { createProductionPinnedConsentReader } from "./production-pinned-consent-reader.js";
+import {
+  asProductionPreferenceRead,
+  createProductionPreferenceOAuthProjection,
+  productionPreferenceScope,
+} from "./production-preference-oauth-projection.js";
 import { createPrivateHealthHistory } from "./private-health-history.js";
 import { createPrivateSourceDiagnostics } from "./private-source-diagnostics.js";
 import { createPrivateSourceDiagnosticsGroup } from "./private-source-diagnostics-group.js";
@@ -211,6 +220,7 @@ export async function assembleProductionOAuthRuntime({
           input: I,
           signal: AbortSignal,
         ) => Promise<T | null>,
+        project: (auth: AuthInfo) => AuthInfo = asLibrary,
       ) =>
       async (
         auth: AuthInfo,
@@ -237,7 +247,7 @@ export async function assembleProductionOAuthRuntime({
             signal.aborted
           )
             return null;
-          return await reader(asLibrary(fresh), input, signal);
+          return await reader(project(fresh), input, signal);
         } finally {
           productionRequests.delete(actor);
         }
@@ -260,6 +270,37 @@ export async function assembleProductionOAuthRuntime({
         "downloads:read",
       ] as const;
     const oauth = oauthFor(libraryScope);
+    const preferencesOAuth = createProductionPreferenceOAuthProjection({
+      readToken,
+      readConsent: createProductionPinnedConsentReader(
+        readConsent,
+        readRevision,
+      ),
+    });
+    const preferenceLists = createLocalMcpLibraryLists(
+      sourceOptions,
+      preferencesOAuth,
+    );
+    const preferenceWatch = createLocalMcpLibraryWatch(
+      sourceOptions,
+      preferencesOAuth,
+    );
+    const preferenceTaste = createLocalMcpLibraryTaste(
+      sourceOptions,
+      preferencesOAuth,
+    );
+    const preferenceRead = createLocalMcpPersonalPreferenceReader(
+      sourceOptions,
+      preferencesOAuth,
+    );
+    // Do not mount any production save callback or implicit consent.
+    const gatePreference = <I, T>(
+      reader: (
+        auth: AuthInfo,
+        input: I,
+        signal: AbortSignal,
+      ) => Promise<T | null>,
+    ) => gate(productionPreferenceScope, reader, asProductionPreferenceRead);
     const pageFor = (required: readonly ProductionAdmittedReadScope[]) =>
       createLocalMcpApprovedCataloguePage({
         ...sourceOptions,
@@ -374,6 +415,19 @@ export async function assembleProductionOAuthRuntime({
         createLocalMcpLibraryOverview(sourceOptions, oauthFor(statisticsScope)),
       ),
       readQueue: gate(downloadsScope, downloads.readQueue),
+      libraryLists: {
+        read: gatePreference(preferenceLists.read),
+        presence: gatePreference(preferenceLists.presence),
+      },
+      libraryWatch: {
+        read: gatePreference(preferenceWatch.read),
+        series: gatePreference(preferenceWatch.series),
+      },
+      libraryTaste: {
+        read: gatePreference(preferenceTaste.read),
+        candidates: gatePreference(preferenceTaste.candidates),
+      },
+      readPersonalPreference: gatePreference(preferenceRead),
       readHealthHistory: gate(healthScope, health.readHealthHistory),
       readSourceDiagnostics: gate(
         diagnosticsScope,

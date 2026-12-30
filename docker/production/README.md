@@ -201,7 +201,9 @@ filtres étendus du catalogue sont refusés avant tout contact source. Un
 historique ancré dans la file nécessite également `downloads:read`. Les
 scopes `health:read` et `diagnostics:read` donnent accès uniquement aux
 observations et incidents enregistrés de ces mêmes sources : aucun appel
-externe au moment du diagnostic. La recherche externe et les écritures restent
+externe au moment du diagnostic. Le scope `preferences:read` doit être demandé et
+consenti séparément ; listes personnelles/partagées, visionnage, goûts et
+préférences restent consultatifs et soumis à la source approuvée. La recherche externe et les écritures restent
 non admises. Le mode d'observation périodique est désactivé par défaut ;
 l'opérateur peut activer explicitement `ARRPILOT_PRODUCTION_OBSERVATIONS=1`
 dans l'overlay des sources approuvées. Le cycle sérialisé relève santé,

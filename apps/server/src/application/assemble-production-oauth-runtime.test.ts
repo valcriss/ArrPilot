@@ -15,6 +15,10 @@ const mock = vi.hoisted(() => ({
   libraryOverview: vi.fn(),
   mediaVersions: vi.fn(),
   recentlyAdded: vi.fn(),
+  preferenceLists: vi.fn(),
+  preferenceWatch: vi.fn(),
+  preferenceTaste: vi.fn(),
+  preferenceRead: vi.fn(),
   endpoint: vi.fn(),
   bridge: vi.fn(),
   bindingStore: vi.fn(),
@@ -54,6 +58,10 @@ vi.mock("./local-mcp-private-arr.js", () => ({
   createLocalMcpLibraryOverview: mock.libraryOverview,
   createLocalMcpMediaVersions: mock.mediaVersions,
   createLocalMcpRecentlyAdded: mock.recentlyAdded,
+  createLocalMcpLibraryLists: mock.preferenceLists,
+  createLocalMcpLibraryWatch: mock.preferenceWatch,
+  createLocalMcpLibraryTaste: mock.preferenceTaste,
+  createLocalMcpPersonalPreferenceReader: mock.preferenceRead,
 }));
 vi.mock("../http/local-mcp-private-catalogue-endpoint.js", () => ({
   createLocalMcpPrivateCatalogueEndpoint: mock.endpoint,
@@ -129,6 +137,24 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
   mock.libraryOverview.mockReturnValue(vi.fn());
   mock.mediaVersions.mockReturnValue(vi.fn());
   mock.recentlyAdded.mockReturnValue(vi.fn());
+  const personalRead = vi.fn(async () => ({ visible: true }));
+  mock.preferenceLists.mockReturnValue({
+    read: personalRead,
+    presence: personalRead,
+    save: vi.fn(),
+  });
+  mock.preferenceWatch.mockReturnValue({
+    read: personalRead,
+    series: personalRead,
+    save: vi.fn(),
+  });
+  mock.preferenceTaste.mockReturnValue({
+    read: personalRead,
+    candidates: personalRead,
+    save: vi.fn(),
+  });
+  mock.preferenceRead.mockReturnValue(personalRead);
+
   mock.endpoint.mockReturnValue(endpoint);
   const options = {
     admission: {
@@ -174,6 +200,11 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
       "executeTargetedSearch",
     );
     const surface = mock.endpoint.mock.lastCall?.[0];
+    for (const name of ["libraryLists", "libraryWatch", "libraryTaste"]) {
+      expect(surface[name].read).toBeTypeOf("function");
+      expect(surface[name]).not.toHaveProperty("save");
+    }
+    expect(surface).not.toHaveProperty("writePersonalPreference");
     const actor = {
       token: "fixture-token",
       clientId: "fixture-client",
@@ -216,6 +247,23 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
     ])
       expect(await surface[name](actor, {}, signal)).toBeNull();
     expect(readers).not.toHaveBeenCalled();
+    const personal = { ...actor, scopes: ["library:read", "preferences:read"] };
+    expect(await surface.libraryLists.read(actor, {}, signal)).toBeNull();
+    expect(await surface.libraryLists.read(personal, {}, signal)).toBeNull();
+    expect(personalRead).not.toHaveBeenCalled();
+    readToken.mockResolvedValue(personal);
+    expect(await surface.libraryLists.read(personal, {}, signal)).toEqual({
+      visible: true,
+    });
+    expect(personalRead).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scopes: ["library:read", "preferences:read"] }),
+      {},
+      signal,
+    );
+    expect(mock.preferenceLists.mock.lastCall).toHaveLength(2);
+    expect(mock.preferenceWatch.mock.lastCall).toHaveLength(2);
+    expect(mock.preferenceTaste.mock.lastCall).toHaveLength(2);
+
     readToken.mockResolvedValue(expanded);
     readers.mockResolvedValue({ observed: true });
     expect(
