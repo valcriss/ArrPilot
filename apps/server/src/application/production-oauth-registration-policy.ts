@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { parseAdmittedProductionReadScopes } from "./production-oauth-read-scope-policy.js";
 import {
   chatgptRedirect,
   claudeManualRedirect,
@@ -44,7 +45,8 @@ export function createProductionOAuthRegistrationPolicy(now = Date.now) {
       body.token_endpoint_auth_method !== "none" ||
       (body.application_type !== undefined &&
         body.application_type !== "web") ||
-      (body.scope !== undefined && body.scope !== "library:read")
+      (body.scope !== undefined &&
+        parseAdmittedProductionReadScopes(body.scope) === null)
     )
       return false;
     return (

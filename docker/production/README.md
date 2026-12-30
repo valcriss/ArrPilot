@@ -190,6 +190,19 @@ pins ; la découverte ne contacte pas les instances. Les capacités et scopes
 relatifs aux téléchargements, historique, diagnostics, recherches externes,
 automatisation et écriture ne sont pas ajoutés par ce grant.
 
+Pour les lectures complémentaires, le client doit demander et l'utilisateur
+doit accepter explicitement les scopes `calendar:read` (dates et épisodes),
+`statistics:read` (agrégats et stockage déclaré), `downloads:read` (file native)
+et/ou `history:read` (historique natif et importations). Le consentement conservé
+est immutable, lié au compte/client/sources et contrôlé à chaque lecture ; un
+ancien grant bibliothèque ne gagne aucun nouveau droit lors du refresh. Les
+outils complémentaires sont absents de la découverte sans leur scope, et les
+filtres étendus du catalogue sont refusés avant tout contact source. Un
+historique ancré dans la file nécessite également `downloads:read`. Les
+scopes diagnostics/santé, recherche externe et écritures restent non admis
+dans cette composition de production. La qualification de réseau privé réelle
+est effectuée en CI avec une source synthétique, jamais un Arr utilisateur.
+
 ## English summary
 
 This is a candidate-only package, not a stable release. Use the root Compose

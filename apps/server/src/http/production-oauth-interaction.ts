@@ -1,6 +1,10 @@
 import { Buffer } from "node:buffer";
 import { createHmac, timingSafeEqual, type KeyObject } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+  parseAdmittedProductionReadScopes,
+  productionReadScopeLabels,
+} from "../application/production-oauth-read-scope-policy.js";
 import { readWebSessionDigest } from "@arrpilot/security";
 import type { ProductionOAuthReadGrantStore } from "@arrpilot/database";
 import type { createLocalPrivateOAuthInteraction } from "./local-private-oauth-interaction.js";
@@ -158,6 +162,7 @@ export function createProductionOAuthInteraction({
       actor: string;
       client: string;
       redirect: string;
+      scope: string;
       csrf: string;
       sources: readonly string[];
       revisions: Readonly<Record<string, string>>;
@@ -170,6 +175,7 @@ export function createProductionOAuthInteraction({
     actor: string,
     client: string,
     redirect: string,
+    scope: string,
     digest: Uint8Array,
     sources: readonly string[],
     revisions: Readonly<Record<string, string>>,
@@ -183,6 +189,7 @@ export function createProductionOAuthInteraction({
           actor,
           client,
           redirect,
+          scope,
           Buffer.from(digest).toString("hex"),
           sources.map((id) => [id, revisions[id]]),
           expires,
@@ -222,6 +229,8 @@ export function createProductionOAuthInteraction({
     );
     const client = params.client_id,
       redirect = params.redirect_uri;
+    const requestedScopes = parseAdmittedProductionReadScopes(params.scope);
+    const scope = requestedScopes?.join(" ");
     if (
       !uidPattern.test(uid) ||
       request.url !== localPrivateInteractionPath + uid ||
@@ -230,7 +239,8 @@ export function createProductionOAuthInteraction({
       typeof client !== "string" ||
       typeof redirect !== "string" ||
       redirect !== (await callbackFor(client)) ||
-      params.scope !== localPrivateOAuthScope ||
+      !requestedScopes ||
+      !scope ||
       !(
         params.resource === resource.href ||
         (Array.isArray(params.resource) &&
@@ -270,6 +280,7 @@ export function createProductionOAuthInteraction({
           session.userId,
           client,
           redirect,
+          scope,
           digest,
           ids,
           revisions,
@@ -280,6 +291,7 @@ export function createProductionOAuthInteraction({
           actor: session.userId,
           client,
           redirect,
+          scope,
           csrf,
           sources: ids,
           expires,
@@ -294,7 +306,13 @@ export function createProductionOAuthInteraction({
           client === "https://chatgpt.com/oauth/client.json"
             ? "Document client ChatGPT vérifié"
             : "Client OAuth enregistré ou configuré";
-        const html = `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Autoriser un client · ArrPilot</title><h1>Autoriser un client MCP</h1><p>${escape(clientName)} (${escape(client)}). Autorisation : lecture du catalogue uniquement (library:read).</p><p>Choisissez au plus deux sources. Aucune clé API ni action d’écriture ne sera transmise.</p><form method="post" action="${localPrivateInteractionPath + uid}"><input type="hidden" name="csrf" value="${csrf}">${rows || "<p>Aucune source approuvée disponible.</p>"}<button name="decision" value="approve">Autoriser</button> <button name="decision" value="deny">Refuser</button></form></html>`;
+        const scopeRows = requestedScopes
+          .map(
+            (value) =>
+              `<li>${escape(productionReadScopeLabels[value])} (${escape(value)})</li>`,
+          )
+          .join("");
+        const html = `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Autoriser un client · ArrPilot</title><h1>Autoriser un client MCP</h1><p>${escape(clientName)} (${escape(client)}). Autorisations demandées (lecture seule) :</p><ul>${scopeRows}</ul><p>Choisissez au plus deux sources. Aucune clé API ni action d’écriture ne sera transmise.</p><form method="post" action="${localPrivateInteractionPath + uid}"><input type="hidden" name="csrf" value="${csrf}">${rows || "<p>Aucune source approuvée disponible.</p>"}<button name="decision" value="approve">Autoriser</button> <button name="decision" value="deny">Refuser</button></form></html>`;
         response
           .writeHead(200, {
             ...headers,
@@ -315,6 +333,7 @@ export function createProductionOAuthInteraction({
         row.actor !== session.userId ||
         row.client !== client ||
         row.redirect !== redirect ||
+        row.scope !== scope ||
         !timingSafeEqual(Buffer.from(form.csrf), Buffer.from(row.csrf)) ||
         !timingSafeEqual(
           Buffer.from(row.csrf),
@@ -324,6 +343,7 @@ export function createProductionOAuthInteraction({
               session.userId,
               client,
               redirect,
+              scope,
               digest,
               row.sources,
               row.revisions,
@@ -358,13 +378,13 @@ export function createProductionOAuthInteraction({
         accountId: session.userId,
         clientId: client,
       });
-      grant.addResourceScope(resource.href, localPrivateOAuthScope);
+      grant.addResourceScope(resource.href, scope);
       // The registered client may declare the same library:read permission
       // at both authorization-server and resource levels. No additional
       // identity/openid scope is approved here.
       (
         grant as typeof grant & { addOIDCScope: (scope: string) => void }
-      ).addOIDCScope(localPrivateOAuthScope);
+      ).addOIDCScope(scope);
       const grantId = await grant.save();
       try {
         if (
@@ -373,6 +393,7 @@ export function createProductionOAuthInteraction({
             grantId,
             accountId: session.userId,
             sessionDigest: digest,
+            ...(scope !== localPrivateOAuthScope ? { scope } : {}),
             sources: form.sources,
             revisions: Object.fromEntries(
               form.sources.map((id) => [id, row.revisions[id]!]),

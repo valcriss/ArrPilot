@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  productionOAuthReadScopes,
+  parseProductionOAuthReadScopes,
+  productionOAuthReadScopeSubset,
+} from "../src/index.mjs";
+
+test("explicit production consent is canonical, duplicate-free and never expands existing library-only authority", () => {
+  assert.deepEqual(parseProductionOAuthReadScopes("library:read"), [
+    "library:read",
+  ]);
+  assert.deepEqual(
+    parseProductionOAuthReadScopes(
+      "diagnostics:read library:read calendar:read",
+    ),
+    ["library:read", "calendar:read", "diagnostics:read"],
+  );
+  assert.deepEqual(
+    parseProductionOAuthReadScopes(productionOAuthReadScopes.join(" ")),
+    productionOAuthReadScopes,
+  );
+  assert.equal(
+    Object.isFrozen(parseProductionOAuthReadScopes("library:read")),
+    true,
+  );
+  for (const scope of [
+    undefined,
+    null,
+    [],
+    "",
+    " calendar:read library:read",
+    "library:read ",
+    "library:read  calendar:read",
+    "library:read\tcalendar:read",
+    "library:read library:read",
+    "calendar:read",
+    "library:read downloads:write",
+    "library:read media:add",
+    "library:read supervision:read",
+    "library:read LIBRARY:READ",
+    "library:read " + "a".repeat(300),
+  ])
+    assert.equal(parseProductionOAuthReadScopes(scope), null);
+  assert.equal(
+    productionOAuthReadScopeSubset(
+      "library:read calendar:read",
+      "library:read",
+    ),
+    false,
+  );
+  assert.equal(
+    productionOAuthReadScopeSubset(
+      "library:read",
+      "library:read calendar:read",
+    ),
+    true,
+  );
+  assert.equal(
+    productionOAuthReadScopeSubset(
+      "library:read calendar:read",
+      "downloads:read library:read calendar:read",
+    ),
+    true,
+  );
+  assert.equal(productionOAuthReadScopeSubset("library:read", null), false);
+});

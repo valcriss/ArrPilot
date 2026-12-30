@@ -37,6 +37,18 @@ const supported =
   process.platform === "linux" && (process.geteuid?.() ?? 0) > 0;
 const nativeHttp = process.env.ARRPILOT_NATIVE_HTTP_QUALIFICATION === "1";
 const nativeAddress = "192.168.249.17";
+const extraScope =
+  process.env.ARRPILOT_PRODUCTION_EXTRA_SCOPE_QUALIFICATION === "1";
+const extraScopes = [
+  "calendar:read",
+  "statistics:read",
+  "downloads:read",
+  "history:read",
+];
+const requestedScope = [
+  "library:read",
+  ...(extraScope ? extraScopes : []),
+].join(" ");
 
 test(
   "explicit production OAuth Web consent, PKCE, opaque SDK admission, refresh rotation and replay notice on a real TLS edge",
@@ -88,8 +100,22 @@ test(
                 year: 2025,
                 monitored: true,
                 hasFile: false,
+                digitalRelease: "2027-01-07T00:00:00Z",
               },
             ]),
+          );
+        if (
+          req.url === "/private/api/v3/queue?page=1&pageSize=25" ||
+          req.url ===
+            "/private/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true"
+        )
+          return res.end(
+            JSON.stringify({
+              page: 1,
+              pageSize: 25,
+              totalRecords: 0,
+              records: [],
+            }),
           );
         return res.writeHead(404).end();
       }).listen(0, address);
@@ -334,6 +360,20 @@ test(
       const discovered = JSON.parse(meta.body);
       assert.equal(discovered.issuer, origin);
       assert.ok(discovered.code_challenge_methods_supported.includes("S256"));
+      assert.deepEqual(
+        new Set(
+          discovered.scopes_supported.filter((scope) => scope !== "openid"),
+        ),
+        new Set(["library:read", ...extraScopes]),
+      );
+      const resourceMetadata = await send(
+        "/.well-known/oauth-protected-resource/mcp",
+      );
+      assert.equal(resourceMetadata.status, 200, resourceMetadata.body);
+      assert.deepEqual(
+        new Set(JSON.parse(resourceMetadata.body).scopes_supported),
+        new Set(["library:read", ...extraScopes]),
+      );
       const registered = await send("/reg", {
         body: {
           client_name: "Fixture registered client",
@@ -342,7 +382,7 @@ test(
           response_types: ["code"],
           token_endpoint_auth_method: "none",
           application_type: "web",
-          scope: "library:read",
+          scope: requestedScope,
         },
       });
       assert.equal(registered.status, 201, registered.body);
@@ -356,7 +396,7 @@ test(
         client_id: client,
         redirect_uri: callback,
         response_type: "code",
-        scope: "library:read",
+        scope: requestedScope,
         resource,
         code_challenge: challenge,
         code_challenge_method: "S256",
@@ -440,6 +480,9 @@ test(
       assert.equal(page.status, 200, page.body);
       assert.ok(page.body.includes("Approved fixture"));
       assert.ok(!page.body.includes("Foreign fixture"));
+      for (const scope of extraScopes)
+        assert.equal(page.body.includes(scope), extraScope, scope);
+      assert.ok(page.body.includes("library:read"));
       const csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(page.body)?.[1];
       assert.ok(csrf);
       const bad = await send(interaction.pathname, {
@@ -473,6 +516,10 @@ test(
           const access = JSON.parse(token.body);
           assert.equal(access.expires_in, 900);
           assert.ok(access.access_token && access.refresh_token);
+          assert.deepEqual(
+            new Set(access.scope.split(" ")),
+            new Set(requestedScope.split(" ")),
+          );
           // SDK initialize does not contact the fake Arr target. No real source
           // or vendor callback is ever contacted by this fixture.
           const init = await send("/mcp", {
@@ -513,6 +560,22 @@ test(
           ])
             assert.ok(tools.body.includes(name), name);
           assert.doesNotMatch(tools.body, /"name":"execute_/);
+          for (const name of [
+            "get_upcoming_movies",
+            "get_movie_release_dates",
+            "get_library_statistics",
+            "get_library_storage",
+            "get_library_summary",
+            "get_library_duplicates",
+            "read_local_arr_download_queue",
+            "read_local_arr_download_history",
+            "get_recently_imported",
+          ])
+            assert.equal(
+              tools.body.includes(`"name":"${name}"`),
+              extraScope,
+              name,
+            );
           const instances = await send("/mcp", {
             authorization: access.access_token,
             body: {
@@ -617,12 +680,93 @@ test(
               search.body.includes("Synthetic private HTTP title"),
               search.body,
             );
+            const callScoped = (name, args) =>
+              send("/mcp", {
+                authorization: access.access_token,
+                body: {
+                  jsonrpc: "2.0",
+                  id: 8,
+                  method: "tools/call",
+                  params: { name, arguments: args },
+                },
+                headers: {
+                  Accept: "application/json, text/event-stream",
+                  "MCP-Protocol-Version": "2025-11-25",
+                },
+              });
+            if (extraScope) {
+              const dates = await callScoped("get_movie_release_dates", {
+                source,
+                tmdbId: 12345,
+              });
+              assert.equal(dates.status, 200, dates.body);
+              assert.ok(dates.body.includes("2027-01-07"), dates.body);
+              assert.ok(!dates.body.includes('"isError":true'), dates.body);
+              for (const [name, args, marker] of [
+                [
+                  "get_library_statistics",
+                  { sources: [source] },
+                  '"view":"statistics"',
+                ],
+                [
+                  "read_local_arr_download_queue",
+                  { source, page: 1 },
+                  '"state":"observed"',
+                ],
+                [
+                  "read_local_arr_download_history",
+                  { source, page: 1 },
+                  '"state":"observed"',
+                ],
+              ]) {
+                const response = await callScoped(name, args);
+                assert.equal(response.status, 200, response.body);
+                assert.ok(response.body.includes(marker), response.body);
+                assert.ok(
+                  !response.body.includes('"isError":true'),
+                  response.body,
+                );
+              }
+              assert.ok(
+                nativeHits.some(
+                  (hit) =>
+                    hit.path === "/private/api/v3/queue?page=1&pageSize=25",
+                ),
+              );
+              assert.ok(
+                nativeHits.some((hit) =>
+                  hit.path.startsWith("/private/api/v3/history?"),
+                ),
+              );
+            } else {
+              const beforeDenied = nativeHits.length;
+              for (const args of [
+                { source, page: 1, includeStatistics: true },
+                { source, page: 1, includeFileCounts: true },
+                { source, page: 1, includeReleaseDates: true },
+              ]) {
+                const response = await callScoped(
+                  "read_local_arr_catalogue_page",
+                  args,
+                );
+                assert.ok(
+                  response.body.includes('"isError":true') ||
+                    !response.body.includes("Synthetic private HTTP title"),
+                  response.body,
+                );
+              }
+              assert.equal(nativeHits.length, beforeDenied);
+            }
           }
           const grantsView = await send("/api/v1/session/oauth-grants");
           assert.equal(grantsView.status, 200, grantsView.body);
           const grants = JSON.parse(grantsView.body);
           assert.equal(grants.items.length, 1);
           assert.equal(grants.items[0].clientKind, "manual-client");
+          assert.deepEqual(
+            new Set(grants.items[0].additionalScopes ?? []),
+            new Set(extraScope ? extraScopes : []),
+          );
           assert.equal(
             (
               await send("/api/v1/session/oauth-grants/revoke", {
@@ -641,6 +785,10 @@ test(
           });
           assert.equal(refresh.status, 200, refresh.body);
           const rotated = JSON.parse(refresh.body);
+          assert.deepEqual(
+            new Set(rotated.scope.split(" ")),
+            new Set(requestedScope.split(" ")),
+          );
           assert.notEqual(rotated.refresh_token, access.refresh_token);
           const replay = await send("/token", {
             form: {

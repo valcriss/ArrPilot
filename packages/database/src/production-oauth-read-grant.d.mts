@@ -1,4 +1,5 @@
 import type { KeyObject } from "node:crypto";
+import type { ProductionOAuthAdditionalReadScope } from "@arrpilot/security";
 export const productionOAuthGrantLifetimeMs: number;
 export type ProductionOAuthReadGrantOptions = Readonly<{
   issuer: string;
@@ -10,6 +11,7 @@ export type ProductionReadGrant = Readonly<{
   accountId: string;
   clientId: string;
   scope: "library:read";
+  additionalScopes?: readonly ProductionOAuthAdditionalReadScope[];
   sources: readonly string[];
   expiresAtMs: number;
 }>;
@@ -18,6 +20,7 @@ export type ProductionReadGrantList = Readonly<{
     id: string;
     clientKind: "chatgpt-metadata" | "registered-client" | "manual-client";
     scope: "library:read";
+    additionalScopes?: readonly ProductionOAuthAdditionalReadScope[];
     createdAtMs: number;
     refreshedAtMs: number;
     expiresAtMs: number;
@@ -35,6 +38,7 @@ export interface ProductionOAuthReadGrantStore {
       sessionDigest: Uint8Array;
       sources: readonly string[];
       revisions: Readonly<Record<string, string>>;
+      scope?: string;
     }>,
   ): Promise<boolean>;
   read(clientId: string, grantId: string): Promise<ProductionReadGrant | null>;

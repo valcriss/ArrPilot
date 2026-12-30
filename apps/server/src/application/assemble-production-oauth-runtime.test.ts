@@ -12,6 +12,7 @@ const mock = vi.hoisted(() => ({
   tokenReader: vi.fn(),
   page: vi.fn(),
   librarySearch: vi.fn(),
+  libraryOverview: vi.fn(),
   mediaVersions: vi.fn(),
   recentlyAdded: vi.fn(),
   endpoint: vi.fn(),
@@ -41,13 +42,16 @@ vi.mock("../http/production-oauth-interaction.js", () => ({
   createProductionOAuthInteraction: mock.interaction,
 }));
 vi.mock("./local-private-oauth-provider.js", () => ({
-  createLocalPrivateOAuthTokenReader: mock.tokenReader,
   localPrivateInteractionPath: "/private-interaction/",
   localPrivateAuthorizationPath: "/auth",
+}));
+vi.mock("./production-oauth-token-reader.js", () => ({
+  createProductionOAuthTokenReader: mock.tokenReader,
 }));
 vi.mock("./local-mcp-private-arr.js", () => ({
   createLocalMcpApprovedCataloguePage: mock.page,
   createLocalMcpLibrarySearch: mock.librarySearch,
+  createLocalMcpLibraryOverview: mock.libraryOverview,
   createLocalMcpMediaVersions: mock.mediaVersions,
   createLocalMcpRecentlyAdded: mock.recentlyAdded,
 }));
@@ -107,9 +111,15 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
     readEpisodes: vi.fn(),
     readMixedCatalogue: vi.fn(),
     readWorkCatalogue: vi.fn(),
+    readSeasonCalendar: vi.fn(),
+    readSonarrCalendar: vi.fn(),
+    readMixedAgenda: vi.fn(),
+    readQueue: vi.fn(),
+    readHistory: vi.fn(),
   });
   mock.page.mockReturnValue(readers);
   mock.librarySearch.mockReturnValue(vi.fn());
+  mock.libraryOverview.mockReturnValue(vi.fn());
   mock.mediaVersions.mockReturnValue(vi.fn());
   mock.recentlyAdded.mockReturnValue(vi.fn());
   mock.endpoint.mockReturnValue(endpoint);
@@ -130,9 +140,17 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
   const runtime = await assembleProductionOAuthRuntime(options);
   try {
     expect(mock.endpoint.mock.lastCall?.[0]).toMatchObject({
-      readEpisodes: readers.readEpisodes,
-      readMixedCatalogue: readers.readMixedCatalogue,
-      readWorkCatalogue: readers.readWorkCatalogue,
+      readEpisodes: expect.any(Function),
+      readMixedCatalogue: expect.any(Function),
+      readWorkCatalogue: expect.any(Function),
+      productionScopeGating: true,
+      readCalendarPage: expect.any(Function),
+      readSeasonCalendar: expect.any(Function),
+      readSonarrCalendar: expect.any(Function),
+      readMixedAgenda: expect.any(Function),
+      readQueue: expect.any(Function),
+      readHistory: expect.any(Function),
+      libraryOverview: expect.any(Function),
       listInstances: expect.any(Function),
       librarySearch: expect.any(Function),
       mediaVersions: expect.any(Function),
@@ -141,6 +159,64 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
     expect(mock.endpoint.mock.lastCall?.[0]).not.toHaveProperty(
       "executeTargetedSearch",
     );
+    const surface = mock.endpoint.mock.lastCall?.[0];
+    const actor = {
+      token: "fixture-token",
+      clientId: "fixture-client",
+      resource: new URL(origin + "/mcp"),
+      scopes: ["library:read"],
+      extra: { accountId: "owner", consentId: "grant" },
+    };
+    const expanded = {
+      ...actor,
+      scopes: [
+        "library:read",
+        "calendar:read",
+        "statistics:read",
+        "downloads:read",
+        "history:read",
+      ],
+    };
+    const signal = AbortSignal.timeout(1000);
+    readToken.mockResolvedValue(actor);
+    for (const query of [
+      { includeStatistics: true },
+      { includeFileCounts: true },
+      { includeReleaseDates: true },
+      { includeReleaseCoverage: true },
+      { releaseWindow: {} },
+    ]) {
+      expect(await surface.readPage(actor, query, signal)).toBeNull();
+    }
+    expect(await surface.readCalendarPage(actor, {}, signal)).toBeNull();
+    expect(await surface.readQueue(actor, {}, signal)).toBeNull();
+    expect(await surface.readHistory(actor, {}, signal)).toBeNull();
+    expect(readers).not.toHaveBeenCalled();
+    readToken.mockResolvedValue(expanded);
+    readers.mockResolvedValue({ observed: true });
+    expect(
+      await surface.readPage(
+        expanded,
+        { includeStatistics: true, includeReleaseDates: true },
+        signal,
+      ),
+    ).toEqual({ observed: true });
+    expect(readers).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scopes: ["library:read"] }),
+      expect.anything(),
+      signal,
+    );
+    const historical = { ...actor, scopes: ["library:read", "history:read"] };
+    expect(
+      await surface.readHistory(
+        historical,
+        { relatedTo: { queueId: 1 } },
+        signal,
+      ),
+    ).toBeNull();
+    readToken.mockResolvedValue(actor);
+    expect(await surface.readCalendarPage(expanded, {}, signal)).toBeNull();
+    expect(readers).toHaveBeenCalledTimes(1);
     function send(
       url: string,
       method = "GET",

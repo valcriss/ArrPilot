@@ -23,12 +23,15 @@ import { activeArrBindingStore } from "./active-arr-connection.js";
 import {
   createLocalMcpApprovedCataloguePage,
   createLocalMcpLibrarySearch,
+  createLocalMcpLibraryOverview,
   createLocalMcpMediaVersions,
   createLocalMcpRecentlyAdded,
 } from "./local-mcp-private-arr.js";
+import { createProductionOAuthTokenReader } from "./production-oauth-token-reader.js";
+import type { ProductionAdmittedReadScope } from "./production-oauth-read-scope-policy.js";
+import { createPrivateReadAdmission } from "./private-read-admission.js";
 import { createProductionMcpInstanceList } from "./production-mcp-instance-list.js";
 import {
-  createLocalPrivateOAuthTokenReader,
   localPrivateInteractionPath,
   localPrivateAuthorizationPath,
 } from "./local-private-oauth-provider.js";
@@ -156,7 +159,7 @@ export async function assembleProductionOAuthRuntime({
     });
     const readConsent = (id: string, client?: string) =>
       client ? consent.read(client, id) : Promise.resolve(null);
-    const readToken = createLocalPrivateOAuthTokenReader({
+    const readToken = createProductionOAuthTokenReader({
       resource: policy.resource,
       admitsClient: policy.admitsClient,
       findToken: (token) => provider.AccessToken.find(token),
@@ -168,16 +171,124 @@ export async function assembleProductionOAuthRuntime({
       store: activeArrBindingStore({ store: lease, approval }),
       openEnvelope: vault.open,
     };
-    const oauth = {
-      readConsent,
-      revalidate: (auth: AuthInfo) => readToken(auth.token),
-    };
-    const readPage = createLocalMcpApprovedCataloguePage({
-      ...sourceOptions,
-      oauth,
-      enableBoundedRadarrCatalogue: true,
-      enableEpisodePages: true,
+    // Existing library projection code receives only the normalized library
+    // view. The exact production token and required scope set are revalidated
+    // before every read/result, never converted into broader fixture grants.
+    const asLibrary = (auth: AuthInfo): AuthInfo => ({
+      ...auth,
+      scopes: ["library:read"],
     });
+    const allows = (
+      auth: AuthInfo,
+      required: readonly ProductionAdmittedReadScope[],
+    ) => required.every((scope) => auth.scopes.includes(scope));
+    const oauthFor = (required: readonly ProductionAdmittedReadScope[]) => ({
+      readConsent,
+      async revalidate(auth: AuthInfo) {
+        const fresh = await readToken(auth.token);
+        return fresh && allows(fresh, required) ? asLibrary(fresh) : null;
+      },
+    });
+    const productionRequests = createPrivateReadAdmission();
+    const gate =
+      <I, T>(
+        required: readonly ProductionAdmittedReadScope[],
+        reader: (
+          auth: AuthInfo,
+          input: I,
+          signal: AbortSignal,
+        ) => Promise<T | null>,
+      ) =>
+      async (
+        auth: AuthInfo,
+        input: I,
+        signal: AbortSignal,
+      ): Promise<T | null> => {
+        const actor = auth.extra?.["accountId"];
+        if (
+          typeof actor !== "string" ||
+          signal.aborted ||
+          !allows(auth, required) ||
+          !(await productionRequests.acquire(actor, signal))
+        )
+          return null;
+        try {
+          const fresh = await readToken(auth.token);
+          if (
+            !fresh ||
+            fresh.extra?.["accountId"] !== actor ||
+            fresh.extra?.["consentId"] !== auth.extra?.["consentId"] ||
+            fresh.clientId !== auth.clientId ||
+            fresh.resource?.href !== auth.resource?.href ||
+            !allows(fresh, required) ||
+            signal.aborted
+          )
+            return null;
+          return await reader(asLibrary(fresh), input, signal);
+        } finally {
+          productionRequests.delete(actor);
+        }
+      };
+    const libraryScope = ["library:read"] as const,
+      calendarScope = ["library:read", "calendar:read"] as const,
+      statisticsScope = ["library:read", "statistics:read"] as const,
+      statsCalendarScope = [
+        "library:read",
+        "calendar:read",
+        "statistics:read",
+      ] as const,
+      downloadsScope = ["library:read", "downloads:read"] as const,
+      historyScope = ["library:read", "history:read"] as const,
+      historyDownloadsScope = [
+        "library:read",
+        "history:read",
+        "downloads:read",
+      ] as const;
+    const oauth = oauthFor(libraryScope);
+    const pageFor = (required: readonly ProductionAdmittedReadScope[]) =>
+      createLocalMcpApprovedCataloguePage({
+        ...sourceOptions,
+        oauth: oauthFor(required),
+        enableBoundedRadarrCatalogue: true,
+        enableEpisodePages: true,
+      });
+    const readPage = pageFor(libraryScope),
+      calendar = pageFor(calendarScope),
+      stats = pageFor(statisticsScope),
+      statsCalendar = pageFor(statsCalendarScope),
+      downloads = pageFor(downloadsScope),
+      history = pageFor(historyScope),
+      historyDownloads = pageFor(historyDownloadsScope);
+    const libraryPage = gate(libraryScope, readPage),
+      calendarPage = gate(calendarScope, calendar),
+      statsPage = gate(statisticsScope, stats),
+      statsCalendarPage = gate(statsCalendarScope, statsCalendar);
+    const gatedPage: typeof libraryPage = (auth, input, signal) => {
+      const query =
+        input && typeof input === "object" && !Array.isArray(input)
+          ? (input as Record<string, unknown>)
+          : {};
+      const wantsStats =
+        query.includeStatistics === true || query.includeFileCounts === true;
+      const wantsCalendar =
+        query.includeReleaseDates === true ||
+        query.releaseWindow !== undefined ||
+        query.includeReleaseCoverage === true;
+      return (
+        wantsStats && wantsCalendar
+          ? statsCalendarPage
+          : wantsStats
+            ? statsPage
+            : wantsCalendar
+              ? calendarPage
+              : libraryPage
+      )(auth, input, signal);
+    };
+    const historyRead = gate(historyScope, history.readHistory),
+      historyRelatedRead = gate(
+        historyDownloadsScope,
+        historyDownloads.readHistory,
+      );
     const endpoint = createLocalMcpPrivateCatalogueEndpoint({
       resourceOrigin: origin.origin,
       issuer: origin.origin,
@@ -193,18 +304,54 @@ export async function assembleProductionOAuthRuntime({
           return auth;
         },
       },
-      readPage,
-      listInstances: createProductionMcpInstanceList({
-        oauth,
-        list: (actor) => lease.listActiveArrSources(actor),
-        revision: readRevision,
-      }),
-      readEpisodes: readPage.readEpisodes,
-      readMixedCatalogue: readPage.readMixedCatalogue,
-      readWorkCatalogue: readPage.readWorkCatalogue,
-      librarySearch: createLocalMcpLibrarySearch(sourceOptions, oauth),
-      mediaVersions: createLocalMcpMediaVersions(sourceOptions, oauth),
-      recentlyAdded: createLocalMcpRecentlyAdded(sourceOptions, oauth),
+      productionScopeGating: true,
+      readPage: gatedPage,
+      readCalendarPage: calendarPage,
+      listInstances: (() => {
+        const read = createProductionMcpInstanceList({
+          oauth,
+          list: (actor) => lease.listActiveArrSources(actor),
+          revision: readRevision,
+        });
+        return (auth, signal) =>
+          allows(auth, libraryScope)
+            ? read(asLibrary(auth), signal)
+            : Promise.resolve(null);
+      })(),
+      readEpisodes: gate(libraryScope, readPage.readEpisodes),
+      readMixedCatalogue: gate(libraryScope, readPage.readMixedCatalogue),
+      readWorkCatalogue: gate(libraryScope, readPage.readWorkCatalogue),
+      librarySearch: gate(
+        libraryScope,
+        createLocalMcpLibrarySearch(sourceOptions, oauth),
+      ),
+      mediaVersions: gate(
+        libraryScope,
+        createLocalMcpMediaVersions(sourceOptions, oauth),
+      ),
+      recentlyAdded: gate(
+        libraryScope,
+        createLocalMcpRecentlyAdded(sourceOptions, oauth),
+      ),
+      readSeasonCalendar: gate(calendarScope, calendar.readSeasonCalendar),
+      readSonarrCalendar: gate(calendarScope, calendar.readSonarrCalendar),
+      readMixedAgenda: gate(calendarScope, calendar.readMixedAgenda),
+      libraryOverview: gate(
+        statisticsScope,
+        createLocalMcpLibraryOverview(sourceOptions, oauthFor(statisticsScope)),
+      ),
+      readQueue: gate(downloadsScope, downloads.readQueue),
+      readHistory: (auth, input, signal) => {
+        const query =
+          input && typeof input === "object" && "relatedTo" in input
+            ? input.relatedTo
+            : null;
+        return (
+          query && typeof query === "object" && "queueId" in query
+            ? historyRelatedRead
+            : historyRead
+        )(auth, input, signal);
+      },
     });
     // Renew only the same durable key material, never generate replacement in
     // a running process if the installation has lost its binding.

@@ -1,3 +1,4 @@
+import { productionAdmittedReadScopes } from "../application/production-oauth-read-scope-policy.js";
 import { readProductionOrigin } from "../network/production-origin.js";
 import {
   getOAuthProtectedResourceMetadataUrl,
@@ -44,6 +45,7 @@ export function createLocalMcpOAuthResource({
   enableMediaSearch = false,
   enableMediaAdd = false,
   enableReleaseGrab = false,
+  productionReadScopes = false,
   read,
 }: {
   resourceOrigin: string;
@@ -58,6 +60,7 @@ export function createLocalMcpOAuthResource({
   enableMediaSearch?: boolean;
   enableMediaAdd?: boolean;
   enableReleaseGrab?: boolean;
+  productionReadScopes?: boolean;
   read: (request: Request, auth: AuthInfo) => Promise<Response>;
 }) {
   let expectedOrigin: string;
@@ -77,6 +80,8 @@ export function createLocalMcpOAuthResource({
       throw new Error("Expected the exact production OAuth authority");
     expectedOrigin = authorizationOrigin = origin.origin;
   }
+  if (productionReadScopes && originMode !== "trusted-https-edge")
+    throw new Error("Production scopes require an admitted HTTPS edge");
   const resource = new URL("/mcp", expectedOrigin);
   const resourceMetadata = new URL(
     getOAuthProtectedResourceMetadataUrl(resource),
@@ -91,22 +96,24 @@ export function createLocalMcpOAuthResource({
       response_types_supported: ["code"],
     } satisfies OAuthMetadata,
     resourceServerUrl: resource,
-    scopesSupported: [
-      scope,
-      ...(enablePreferences
-        ? [
-            "preferences:read",
-            ...(enablePreferenceWrite ? ["preferences:write"] : []),
-            ...(enableTargetedSearch
-              ? ["releases:search", "downloads:write"]
-              : []),
-          ]
-        : []),
-      ...(enableSupervision ? ["supervision:read"] : []),
-      ...(enableReleaseGrab ? ["release:grab"] : []),
-      ...(enableMediaSearch ? ["media:search"] : []),
-      ...(enableMediaSearch && enableMediaAdd ? ["media:add"] : []),
-    ],
+    scopesSupported: productionReadScopes
+      ? [...productionAdmittedReadScopes]
+      : [
+          scope,
+          ...(enablePreferences
+            ? [
+                "preferences:read",
+                ...(enablePreferenceWrite ? ["preferences:write"] : []),
+                ...(enableTargetedSearch
+                  ? ["releases:search", "downloads:write"]
+                  : []),
+              ]
+            : []),
+          ...(enableSupervision ? ["supervision:read"] : []),
+          ...(enableReleaseGrab ? ["release:grab"] : []),
+          ...(enableMediaSearch ? ["media:search"] : []),
+          ...(enableMediaSearch && enableMediaAdd ? ["media:add"] : []),
+        ],
     resourceName,
   });
   const requireRead = requireBearerAuth({

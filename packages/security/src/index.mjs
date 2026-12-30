@@ -15,3 +15,8 @@ export {
 } from "./web-session-token.mjs";
 export { createSecretEnvelope } from "./secret-envelope.mjs";
 export { matchTotpStep, totpSecretBytes } from "./totp-factor.mjs";
+export {
+  productionOAuthReadScopes,
+  parseProductionOAuthReadScopes,
+  productionOAuthReadScopeSubset,
+} from "./production-oauth-read-scopes.mjs";

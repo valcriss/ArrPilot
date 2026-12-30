@@ -668,6 +668,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   originMode?: "loopback-fixture" | "trusted-https-edge";
   verifier: OAuthTokenVerifier;
   readPage: ReadPage;
+  productionScopeGating?: true;
+  readCalendarPage?: ReadPage;
   listInstances?: ReturnType<typeof createProductionMcpInstanceList>;
   readEpisodes?: ReadEpisodes;
   readSeasonCalendar?: ReadSeasonCalendar;
@@ -808,9 +810,25 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         { name: "arrpilot-private-catalogue", version: "0.0.0" },
         { instructions: privateMcpInstructions },
       );
+      const mayScope = (scope: string) =>
+        !options.productionScopeGating ||
+        authInfo?.scopes.includes(scope) === true;
       if (authInfo?.scopes.includes("library:read")) {
         registerPrivateMcpGuidance(server);
-        registerPrivateMcpDataResources(server, authInfo, options);
+        const readers = options.productionScopeGating
+          ? {
+              ...(mayScope("statistics:read") && options.libraryOverview
+                ? { libraryOverview: options.libraryOverview }
+                : {}),
+              ...(mayScope("downloads:read") && options.readQueue
+                ? { readQueue: options.readQueue }
+                : {}),
+              ...(mayScope("calendar:read") && options.readMixedAgenda
+                ? { readMixedAgenda: options.readMixedAgenda }
+                : {}),
+            }
+          : options;
+        registerPrivateMcpDataResources(server, authInfo, readers);
         const listInstances = options.listInstances;
         if (listInstances)
           server.registerTool(
@@ -875,83 +893,87 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         try {
           return privateCataloguePageOutput.safeParse(
             authInfo && !signal.aborted
-              ? await options.readPage(authInfo, query, signal)
+              ? await (options.productionScopeGating
+                  ? options.readCalendarPage?.(authInfo, query, signal)
+                  : options.readPage(authInfo, query, signal))
               : null,
           );
         } catch {
           return privateCataloguePageOutput.safeParse(null);
         }
       };
-      server.registerTool(
-        "get_upcoming_movies",
-        {
-          description:
-            "Read a fresh page of declared cinema/digital/physical release days for one approved Radarr source over an upcoming inclusive UTC date window (up to 366 days). Default monitored; missing applicable dates are counted separately from outside-window films. No commercial availability or file proof.",
-          inputSchema: privateUpcomingMoviesInput,
-          outputSchema: privateCataloguePageOutput,
-          annotations: {
-            readOnlyHint: true,
-            destructiveHint: false,
-            openWorldHint: false,
+      if (mayScope("calendar:read"))
+        server.registerTool(
+          "get_upcoming_movies",
+          {
+            description:
+              "Read a fresh page of declared cinema/digital/physical release days for one approved Radarr source over an upcoming inclusive UTC date window (up to 366 days). Default monitored; missing applicable dates are counted separately from outside-window films. No commercial availability or file proof.",
+            inputSchema: privateUpcomingMoviesInput,
+            outputSchema: privateCataloguePageOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
           },
-        },
-        async (input, ctx) => {
-          if (input.window.from < new Date().toISOString().slice(0, 10))
-            return calendarReadError();
-          const signal = AbortSignal.any([
-            AbortSignal.timeout(6000),
-            ctx.mcpReq.signal,
-          ]);
-          const output = await readMovieCalendar(
-            upcomingMoviesQuery(input),
-            signal,
-          );
-          if (
-            !output.success ||
-            signal.aborted ||
-            !matchesUpcomingMovies(output.data, input)
-          )
-            return calendarReadError();
-          return {
-            content: [{ type: "text", text: JSON.stringify(output.data) }],
-            structuredContent: output.data,
-          };
-        },
-      );
-      server.registerTool(
-        "get_movie_release_dates",
-        {
-          description:
-            "Read declared cinema/digital/physical dates of one exact TMDB identity already registered on an approved Radarr source. Zero matches means not observed in that local catalogue, missing fields mean unknown; no external lookup, no physical evidence.",
-          inputSchema: privateMovieDatesInput,
-          outputSchema: privateCataloguePageOutput,
-          annotations: {
-            readOnlyHint: true,
-            destructiveHint: false,
-            openWorldHint: false,
+          async (input, ctx) => {
+            if (input.window.from < new Date().toISOString().slice(0, 10))
+              return calendarReadError();
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            const output = await readMovieCalendar(
+              upcomingMoviesQuery(input),
+              signal,
+            );
+            if (
+              !output.success ||
+              signal.aborted ||
+              !matchesUpcomingMovies(output.data, input)
+            )
+              return calendarReadError();
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
           },
-        },
-        async (input, ctx) => {
-          const signal = AbortSignal.any([
-            AbortSignal.timeout(6000),
-            ctx.mcpReq.signal,
-          ]);
-          const output = await readMovieCalendar(
-            movieDatesQuery(input),
-            signal,
-          );
-          if (
-            !output.success ||
-            signal.aborted ||
-            !matchesMovieDates(output.data)
-          )
-            return calendarReadError();
-          return {
-            content: [{ type: "text", text: JSON.stringify(output.data) }],
-            structuredContent: output.data,
-          };
-        },
-      );
+        );
+      if (mayScope("calendar:read"))
+        server.registerTool(
+          "get_movie_release_dates",
+          {
+            description:
+              "Read declared cinema/digital/physical dates of one exact TMDB identity already registered on an approved Radarr source. Zero matches means not observed in that local catalogue, missing fields mean unknown; no external lookup, no physical evidence.",
+            inputSchema: privateMovieDatesInput,
+            outputSchema: privateCataloguePageOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            const output = await readMovieCalendar(
+              movieDatesQuery(input),
+              signal,
+            );
+            if (
+              !output.success ||
+              signal.aborted ||
+              !matchesMovieDates(output.data)
+            )
+              return calendarReadError();
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
+        );
       if (
         options.monitoringRule &&
         authInfo?.scopes.length === 2 &&
@@ -1185,7 +1207,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       const overview = options.libraryOverview;
-      if (overview && authInfo?.scopes.includes("library:read")) {
+      if (
+        overview &&
+        authInfo?.scopes.includes("library:read") &&
+        mayScope("statistics:read")
+      ) {
         const appMeta = libraryAppHtml
           ? registerLibraryOverviewApp(server, libraryAppHtml)
           : null;
@@ -1249,7 +1275,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           );
         }
       }
-      if (overview && authInfo?.scopes.includes("library:read")) {
+      if (
+        overview &&
+        authInfo?.scopes.includes("library:read") &&
+        mayScope("statistics:read")
+      ) {
         for (const view of ["statistics", "storage"] as const) {
           server.registerTool(
             view === "statistics"
@@ -2370,7 +2400,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       const readSeasonCalendar = options.readSeasonCalendar;
-      if (readSeasonCalendar) {
+      if (readSeasonCalendar && mayScope("calendar:read")) {
         const configurations = [
           {
             name: "get_season_schedule",
@@ -2462,7 +2492,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         }
       }
       const readSonarrCalendar = options.readSonarrCalendar;
-      if (readSonarrCalendar)
+      if (readSonarrCalendar && mayScope("calendar:read"))
         server.registerTool(
           "read_local_sonarr_calendar",
           {
@@ -2784,7 +2814,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         }
       }
       const readMixedAgenda = options.readMixedAgenda;
-      if (readMixedAgenda) {
+      if (readMixedAgenda && mayScope("calendar:read")) {
         const configs = [
           [
             "read_local_arr_agenda",
@@ -3027,7 +3057,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       const readQueue = options.readQueue;
-      if (readQueue)
+      if (readQueue && mayScope("downloads:read"))
         server.registerTool(
           "read_local_arr_download_queue",
           {
@@ -4488,7 +4518,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       const readHistory = options.readHistory;
-      if (readHistory)
+      if (readHistory && mayScope("history:read"))
         server.registerTool(
           "read_local_arr_download_history",
           {
@@ -4540,6 +4570,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       if (
         recentlyAdded &&
         readHistory &&
+        mayScope("history:read") &&
         authInfo?.scopes.includes("library:read")
       )
         server.registerTool(
@@ -7476,6 +7507,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         : { originMode: options.originMode }),
       verifier: options.verifier,
       resourceName: "ArrPilot private catalogue",
+      ...(options.productionScopeGating ? { productionReadScopes: true } : {}),
       enablePreferences: options.readPersonalPreference !== undefined,
       enableReleaseGrab:
         options.executeReleaseGrab !== undefined &&

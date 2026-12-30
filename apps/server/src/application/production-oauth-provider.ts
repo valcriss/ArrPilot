@@ -1,3 +1,9 @@
+import { productionOAuthReadScopeSubset } from "@arrpilot/security";
+import {
+  parseAdmittedProductionReadScopes,
+  productionAdmittedReadScopes,
+  productionAdmittedScopeString,
+} from "./production-oauth-read-scope-policy.js";
 import { errors, interactionPolicy } from "oidc-provider";
 import type { ProductionOAuthReadGrantStore } from "@arrpilot/database";
 import type { createProductionOAuthMaterial } from "../infrastructure/production-oauth-material.js";
@@ -35,6 +41,7 @@ type Credential = Readonly<{
   consumed?: unknown;
   rotations?: unknown;
   gty?: unknown;
+  scope?: unknown;
 }>;
 const conflict = (error: unknown) =>
   error instanceof Error &&
@@ -120,6 +127,13 @@ export function createProductionOAuthProviderConfig({
         consent.clientId === value.clientId &&
         consent.scope === localPrivateOAuthScope &&
         consent.sources.length > 0 &&
+        parseAdmittedProductionReadScopes(
+          value.scope ?? localPrivateOAuthScope,
+        ) !== null &&
+        productionOAuthReadScopeSubset(
+          value.scope ?? localPrivateOAuthScope,
+          [consent.scope, ...(consent.additionalScopes ?? [])].join(" "),
+        ) &&
         (await isKnownAccount(value.accountId))
       );
     } catch {
@@ -261,7 +275,7 @@ export function createProductionOAuthProviderConfig({
         ]
       : [],
     responseTypes: ["code"],
-    scopes: [localPrivateOAuthScope],
+    scopes: [...productionAdmittedReadScopes],
     pkce: { required: () => true },
     issueRefreshToken: async (
       _context?: unknown,
@@ -354,7 +368,7 @@ export function createProductionOAuthProviderConfig({
           if (requested !== resource.href)
             throw new errors.InvalidTarget("Unknown resource");
           return {
-            scope: localPrivateOAuthScope,
+            scope: productionAdmittedScopeString,
             audience: resource.href,
             accessTokenFormat: "opaque",
             accessTokenTTL: accessLifetime,
