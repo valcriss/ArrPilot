@@ -801,6 +801,16 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   > &
     Partial<Pick<ReturnType<typeof createLocalMcpLibraryWatch>, "save">>;
   libraryQualityGoals?: ReturnType<typeof createLocalMcpLibraryQualityGoals>;
+  libraryQualityGoalReads?: Pick<
+    ReturnType<typeof createLocalMcpLibraryQualityGoals>,
+    | "previewGroup"
+    | "list"
+    | "read"
+    | "schedule"
+    | "noticePreference"
+    | "notices"
+    | "notificationOverview"
+  >;
   libraryOverview?: ReturnType<typeof createLocalMcpLibraryOverview>;
   mediaVersions?: ReturnType<typeof createLocalMcpMediaVersions>;
   librarySearch?: ReturnType<typeof createLocalMcpLibrarySearch>;
@@ -1356,7 +1366,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           );
         }
       }
-      const qualityGoals = options.libraryQualityGoals;
+      const qualityGoalWriter = options.libraryQualityGoals;
+      const qualityGoals = qualityGoalWriter ?? options.libraryQualityGoalReads;
       if (qualityGoals && authInfo?.scopes.includes("preferences:read")) {
         const denied = () => ({
           isError: true,
@@ -1624,7 +1635,10 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             }
           },
         );
-        if (authInfo.scopes.includes("preferences:write")) {
+        if (
+          qualityGoalWriter &&
+          authInfo.scopes.includes("preferences:write")
+        ) {
           server.registerTool(
             "set_quality_goal_notification_preference",
             {
@@ -1641,7 +1655,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               ]);
               try {
                 const out = qualityGoalNoticePreferenceOutput.safeParse(
-                  await qualityGoals.setNoticePreference(
+                  await qualityGoalWriter.setNoticePreference(
                     authInfo,
                     input,
                     signal,
@@ -1677,7 +1691,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               ]);
               try {
                 const out = qualityGoalNoticeMarkOutput.safeParse(
-                  await qualityGoals.markNotice(authInfo, input, signal),
+                  await qualityGoalWriter.markNotice(authInfo, input, signal),
                 );
                 if (!out.success || signal.aborted || out.data.id !== input.id)
                   return denied();
@@ -1703,7 +1717,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               ]);
               try {
                 const out = qualityGoalScheduleOutput.safeParse(
-                  await qualityGoals.configureSchedule(authInfo, input, signal),
+                  await qualityGoalWriter.configureSchedule(
+                    authInfo,
+                    input,
+                    signal,
+                  ),
                 );
                 const v = out.success ? out.data.schedule : null;
                 if (
@@ -1743,7 +1761,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               ]);
               try {
                 const out = qualityGoalCreatedOutput.safeParse(
-                  await qualityGoals.create(authInfo, input, signal),
+                  await qualityGoalWriter.create(authInfo, input, signal),
                 );
                 if (!out.success || signal.aborted) return denied();
                 return answer(out.data);
@@ -1768,7 +1786,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               ]);
               try {
                 const out = qualityGoalVisibleOutput.safeParse(
-                  await qualityGoals.refresh(authInfo, input, signal),
+                  await qualityGoalWriter.refresh(authInfo, input, signal),
                 );
                 if (
                   !out.success ||
@@ -1800,7 +1818,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               ]);
               try {
                 const out = qualityGoalManagedOutput.safeParse(
-                  await qualityGoals.manage(authInfo, input, signal),
+                  await qualityGoalWriter.manage(authInfo, input, signal),
                 );
                 if (
                   !out.success ||
@@ -4863,7 +4881,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       if (
         lookup &&
         authInfo &&
-        (authInfo.scopes.length === 2 || mediaAdd) &&
+        (options.productionScopeGating ||
+          authInfo.scopes.length === 2 ||
+          mediaAdd) &&
         authInfo.scopes.includes("media:search") &&
         authInfo.scopes.includes("library:read")
       )
@@ -4917,7 +4937,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       if (
         sonarrLookup &&
         authInfo &&
-        (authInfo.scopes.length === 2 || seriesAdd) &&
+        (options.productionScopeGating ||
+          authInfo.scopes.length === 2 ||
+          seriesAdd) &&
         authInfo.scopes.includes("media:search") &&
         authInfo.scopes.includes("library:read")
       )
@@ -4972,7 +4994,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         preparation &&
         lookup &&
         authInfo &&
-        (authInfo.scopes.length === 2 || mediaAdd) &&
+        (options.productionScopeGating ||
+          authInfo.scopes.length === 2 ||
+          mediaAdd) &&
         authInfo.scopes.includes("media:search") &&
         authInfo.scopes.includes("library:read")
       )
@@ -5029,7 +5053,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         seriesPreparation &&
         sonarrLookup &&
         authInfo &&
-        (authInfo.scopes.length === 2 || seriesAdd) &&
+        (options.productionScopeGating ||
+          authInfo.scopes.length === 2 ||
+          seriesAdd) &&
         authInfo.scopes.includes("media:search") &&
         authInfo.scopes.includes("library:read")
       )

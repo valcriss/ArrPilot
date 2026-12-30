@@ -11,6 +11,7 @@ export const productionAdmittedReadScopes = Object.freeze([
   "health:read",
   "diagnostics:read",
   "preferences:read",
+  "media:search",
 ] as const);
 export type ProductionAdmittedReadScope =
   (typeof productionAdmittedReadScopes)[number];
@@ -38,4 +39,6 @@ export const productionReadScopeLabels: Readonly<
   "diagnostics:read": "Diagnostics et incidents issus des observations",
   "preferences:read":
     "Listes personnelles, visionnage et préférences en lecture seule",
+  "media:search":
+    "Recherche de métadonnées externe ponctuelle et préparation consultative",
 });

@@ -38,6 +38,12 @@ import {
   createProductionPreferenceOAuthProjection,
   productionPreferenceScope,
 } from "./production-preference-oauth-projection.js";
+import {
+  asProductionMediaSearch,
+  createProductionMediaSearchOAuthProjection,
+  productionMediaSearchScope,
+} from "./production-media-search-oauth-projection.js";
+import { createProductionQualityGoalReads } from "./production-quality-goal-read.js";
 import { createPrivateHealthHistory } from "./private-health-history.js";
 import { createPrivateSourceDiagnostics } from "./private-source-diagnostics.js";
 import { createPrivateSourceDiagnosticsGroup } from "./private-source-diagnostics-group.js";
@@ -301,6 +307,30 @@ export async function assembleProductionOAuthRuntime({
         signal: AbortSignal,
       ) => Promise<T | null>,
     ) => gate(productionPreferenceScope, reader, asProductionPreferenceRead);
+    const qualityGoalReads = createProductionQualityGoalReads(sourceOptions, {
+      ...preferencesOAuth,
+      readRevision,
+    });
+    const mediaOAuth = createProductionMediaSearchOAuthProjection({
+      readToken,
+      readConsent: createProductionPinnedConsentReader(
+        readConsent,
+        readRevision,
+      ),
+    });
+    const mediaPage = createLocalMcpApprovedCataloguePage({
+      ...sourceOptions,
+      oauth: mediaOAuth,
+      mediaSearchAuthorized: async (actor) =>
+        (await lease.listActiveArrSources(actor)) !== null,
+    });
+    const gateMediaSearch = <I, T>(
+      reader: (
+        auth: AuthInfo,
+        input: I,
+        signal: AbortSignal,
+      ) => Promise<T | null>,
+    ) => gate(productionMediaSearchScope, reader, asProductionMediaSearch);
     const pageFor = (required: readonly ProductionAdmittedReadScope[]) =>
       createLocalMcpApprovedCataloguePage({
         ...sourceOptions,
@@ -428,6 +458,26 @@ export async function assembleProductionOAuthRuntime({
         candidates: gatePreference(preferenceTaste.candidates),
       },
       readPersonalPreference: gatePreference(preferenceRead),
+      readRadarrCollections: gate(libraryScope, readPage.readRadarrCollections),
+      readRadarrLookup: gateMediaSearch(mediaPage.readRadarrLookup),
+      readSonarrLookup: gateMediaSearch(mediaPage.readSonarrLookup),
+      readRadarrMoviePreparation: gateMediaSearch(
+        mediaPage.readRadarrMoviePreparation,
+      ),
+      readSonarrSeriesPreparation: gateMediaSearch(
+        mediaPage.readSonarrSeriesPreparation,
+      ),
+      libraryQualityGoalReads: {
+        previewGroup: gatePreference(qualityGoalReads.previewGroup),
+        list: gatePreference(qualityGoalReads.list),
+        read: gatePreference(qualityGoalReads.read),
+        schedule: gatePreference(qualityGoalReads.schedule),
+        noticePreference: gatePreference(qualityGoalReads.noticePreference),
+        notices: gatePreference(qualityGoalReads.notices),
+        notificationOverview: gatePreference(
+          qualityGoalReads.notificationOverview,
+        ),
+      },
       readHealthHistory: gate(healthScope, health.readHealthHistory),
       readSourceDiagnostics: gate(
         diagnosticsScope,

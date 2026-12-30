@@ -203,8 +203,11 @@ scopes `health:read` et `diagnostics:read` donnent accès uniquement aux
 observations et incidents enregistrés de ces mêmes sources : aucun appel
 externe au moment du diagnostic. Le scope `preferences:read` doit être demandé et
 consenti séparément ; listes personnelles/partagées, visionnage, goûts et
-préférences restent consultatifs et soumis à la source approuvée. La recherche externe et les écritures restent
-non admises. Le mode d'observation périodique est désactivé par défaut ;
+préférences restent consultatifs et soumis à la source approuvée. Les objectifs de qualité, leur calendrier et leurs notifications internes sont également consultables ; aucune création, évaluation ni modification de planification ou d’état lu. Les lectures exigent les révisions d’activation courantes. Les collections Radarr connues restent sous `library:read`. Le scope
+`media:search`, explicitement consenti, autorise uniquement la recherche de
+métadonnées demandée par l’utilisateur (Arr peut contacter son fournisseur) et
+la préparation consultative d’un ajout. Ni ajout, ni surveillance, ni
+téléchargement ; la recherche de releases et les écritures restent non admises. Le mode d'observation périodique est désactivé par défaut ;
 l'opérateur peut activer explicitement `ARRPILOT_PRODUCTION_OBSERVATIONS=1`
 dans l'overlay des sources approuvées. Le cycle sérialisé relève santé,
 file/historique et tendances de bibliothèque sous les permissions courantes ;

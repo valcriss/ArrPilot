@@ -118,6 +118,11 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
   const readers = Object.assign(vi.fn(), {
     readEpisodes: vi.fn(),
     readMixedCatalogue: vi.fn(),
+    readRadarrCollections: vi.fn(),
+    readRadarrLookup: vi.fn(),
+    readSonarrLookup: vi.fn(),
+    readRadarrMoviePreparation: vi.fn(),
+    readSonarrSeriesPreparation: vi.fn(),
     readWorkCatalogue: vi.fn(),
     readSeasonCalendar: vi.fn(),
     readSonarrCalendar: vi.fn(),
@@ -247,6 +252,36 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
     ])
       expect(await surface[name](actor, {}, signal)).toBeNull();
     expect(readers).not.toHaveBeenCalled();
+    const media = {
+      ...actor,
+      scopes: ["library:read", "media:search", "preferences:read"],
+    };
+    for (const name of [
+      "readRadarrLookup",
+      "readSonarrLookup",
+      "readRadarrMoviePreparation",
+      "readSonarrSeriesPreparation",
+    ]) {
+      expect(await surface[name](actor, {}, signal)).toBeNull();
+      expect(await surface[name](media, {}, signal)).toBeNull();
+      expect(readers[name as keyof typeof readers]).not.toHaveBeenCalled();
+    }
+    readToken.mockResolvedValue(media);
+    readers.readRadarrLookup.mockResolvedValue({ observed: true });
+    readers.readSonarrLookup.mockResolvedValue({ observed: true });
+    for (const name of ["readRadarrLookup", "readSonarrLookup"] as const) {
+      expect(await surface[name](media, {}, signal)).toEqual({
+        observed: true,
+      });
+      expect(readers[name]).toHaveBeenLastCalledWith(
+        expect.objectContaining({ scopes: ["library:read", "media:search"] }),
+        {},
+        signal,
+      );
+    }
+    expect(surface).not.toHaveProperty("executeMovieAddition");
+    expect(surface).not.toHaveProperty("executeSeriesAddition");
+    readToken.mockResolvedValue(actor);
     const personal = { ...actor, scopes: ["library:read", "preferences:read"] };
     expect(await surface.libraryLists.read(actor, {}, signal)).toBeNull();
     expect(await surface.libraryLists.read(personal, {}, signal)).toBeNull();

@@ -17,7 +17,12 @@ test("account grant panel only accepts bounded redacted grant references, scopes
     items: [
       {
         ...item,
-        additionalScopes: ["calendar:read", "history:read", "preferences:read"],
+        additionalScopes: [
+          "calendar:read",
+          "history:read",
+          "preferences:read",
+          "media:search",
+        ],
       },
     ],
   };
