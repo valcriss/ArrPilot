@@ -43,6 +43,10 @@ The [MCP Apps SDK](https://github.com/modelcontextprotocol/ext-apps) is pinned f
 
 `read_local_arr_quality_profiles` advertises `ui://arrpilot/quality-profiles.html` with a valid bundle and the relevant grant (`quality:read` in production). It shows the native list and explicit visible profile details, quality/group order, allowed flags, cutoff and declared signed format scores. Refresh, back and detail navigation retain the exact source. No media target assessment, cache reuse, search, download eligibility or write. Incoherent or unbound results clear the view.
 
+`read_personal_lists` advertises `ui://arrpilot/personal-lists.html` only with a valid bundle and the relevant library/preferences read grants. Follow a visible owned/shared list by exact ID and page, refresh or return to the list index on the same authorization source. No recipient identifiers are shown, no source access is inherited from sharing, and no presence, file, viewing or edit action is implied. The textual response remains available.
+
+`search_local_radarr_titles` and `search_local_sonarr_titles` advertise separate static movie/series lookup views with valid bundles and the explicit media:search plus library:read grants. Only the exact source and user-requested query result are shown; selecting a visible candidate displays canonical identity, provider metadata and reported seasons/status for series locally. No new provider call, external poster, addition, release search, presence or file inference. Text fallback remains complete.
+
 ## Acceptance record for the two real clients
 
 Run separately for Claude and ChatGPT, using the same candidate revision and a test environment containing only synthetic data and sources. Opening a test HTTPS endpoint, its network scope and any write rehearsal require separate authorization. Do not use personal Arr accounts, keys or instances. Before the session, verify the host and account's current capabilities (custom connector, OAuth, tools and MCP Apps), without assuming availability.

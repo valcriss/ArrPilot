@@ -6,6 +6,12 @@ import {
   loadDownloadQueueApp,
   loadInstanceHealthApp,
   loadWantedApp,
+  loadListsApp,
+  loadMovieLookupApp,
+  loadSeriesLookupApp,
+  registerMovieLookupApp,
+  registerSeriesLookupApp,
+  registerListsApp,
   loadQualityApp,
   registerQualityApp,
   registerWantedApp,
@@ -837,6 +843,13 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
     : null;
   const queueAppHtml = options.readQueue ? loadDownloadQueueApp() : null;
   const wantedAppHtml = options.readWanted ? loadWantedApp() : null;
+  const movieLookupAppHtml = options.readRadarrLookup
+    ? loadMovieLookupApp()
+    : null;
+  const seriesLookupAppHtml = options.readSonarrLookup
+    ? loadSeriesLookupApp()
+    : null;
+  const listsAppHtml = options.libraryLists ? loadListsApp() : null;
   const qualityAppHtml = options.readQualityProfiles ? loadQualityApp() : null;
   const healthAppHtml = options.readHealthHistory
     ? loadInstanceHealthApp()
@@ -1996,6 +2009,10 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       }
       const lists = options.libraryLists;
       if (lists && authInfo?.scopes.includes("preferences:read")) {
+        const listsMeta =
+          listsAppHtml && authInfo.scopes.includes("library:read")
+            ? registerListsApp(server, listsAppHtml)
+            : null;
         server.registerTool(
           "read_personal_lists",
           {
@@ -2003,6 +2020,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               "Read own or explicitly shared local personal lists or a page of their external film TMDB/series TVDB references. List sharing never grants access to an Arr source. Requires preferences:read and one currently approved source as an authorization anchor. No native request or proof of media presence. Export structured page content only.",
             inputSchema: libraryListReadInput,
             outputSchema: libraryListOutput,
+            ...(listsMeta ? { _meta: listsMeta } : {}),
             annotations: {
               readOnlyHint: true,
               destructiveHint: false,
@@ -2040,6 +2058,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return {
               content: [{ type: "text", text: JSON.stringify(out.data) }],
               structuredContent: out.data,
+              ...(listsMeta
+                ? { _meta: { "arrpilot/listsSelection": input } }
+                : {}),
             };
           },
         );
@@ -4984,7 +5005,10 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           mediaAdd) &&
         authInfo.scopes.includes("media:search") &&
         authInfo.scopes.includes("library:read")
-      )
+      ) {
+        const lookupMeta = movieLookupAppHtml
+          ? registerMovieLookupApp(server, movieLookupAppHtml)
+          : null;
         server.registerTool(
           "search_local_radarr_titles",
           {
@@ -4992,6 +5016,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               "Explicit on-demand metadata lookup for new movie titles through one approved active Radarr source. Radarr may contact its metadata provider; use only for a user-requested lookup. Title with optional year or exact TMDB/IMDb identity. No release search, addition, monitoring change or download. Results are reported provider metadata, local registration is not checked. An empty result does not prove global absence. Requires separate media:search consent.",
             inputSchema: privateRadarrLookupInput,
             outputSchema: privateRadarrLookupOutput,
+            ...(lookupMeta ? { _meta: lookupMeta } : {}),
             annotations: {
               readOnlyHint: true,
               destructiveHint: false,
@@ -5028,9 +5053,17 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return {
               content: [{ type: "text", text: JSON.stringify(checked.data) }],
               structuredContent: checked.data,
+              ...(lookupMeta
+                ? {
+                    _meta: {
+                      "arrpilot/lookupSelection": { kind: "radarr", input },
+                    },
+                  }
+                : {}),
             };
           },
         );
+      }
       const sonarrLookup = options.readSonarrLookup;
       if (
         sonarrLookup &&
@@ -5040,7 +5073,10 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           seriesAdd) &&
         authInfo.scopes.includes("media:search") &&
         authInfo.scopes.includes("library:read")
-      )
+      ) {
+        const lookupMeta = seriesLookupAppHtml
+          ? registerSeriesLookupApp(server, seriesLookupAppHtml)
+          : null;
         server.registerTool(
           "search_local_sonarr_titles",
           {
@@ -5048,6 +5084,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               "Explicit on-demand metadata lookup for new series titles through one approved active Sonarr source. Sonarr may contact its metadata provider; use only for a user-requested lookup. Title with optional year or exact TVDB/IMDb identity. No release search, addition, monitoring change or download. Results are reported provider metadata, known seasons and reported series type/status; local registration is not checked. An empty result does not prove global absence. Requires separate media:search consent.",
             inputSchema: privateSonarrLookupInput,
             outputSchema: privateSonarrLookupOutput,
+            ...(lookupMeta ? { _meta: lookupMeta } : {}),
             annotations: {
               readOnlyHint: true,
               destructiveHint: false,
@@ -5084,9 +5121,17 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return {
               content: [{ type: "text", text: JSON.stringify(checked.data) }],
               structuredContent: checked.data,
+              ...(lookupMeta
+                ? {
+                    _meta: {
+                      "arrpilot/lookupSelection": { kind: "sonarr", input },
+                    },
+                  }
+                : {}),
             };
           },
         );
+      }
       const preparation = options.readRadarrMoviePreparation;
       if (
         preparation &&

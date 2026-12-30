@@ -12,6 +12,15 @@ import {
   healthAppUri,
   wantedAppUri,
   qualityAppUri,
+  listsAppUri,
+  movieLookupAppUri,
+  seriesLookupAppUri,
+  loadMovieLookupApp,
+  loadSeriesLookupApp,
+  registerMovieLookupApp,
+  registerSeriesLookupApp,
+  loadListsApp,
+  registerListsApp,
   loadQualityApp,
   registerQualityApp,
   loadWantedApp,
@@ -67,6 +76,10 @@ test("library App asset loader fails closed when absent, oversized, malformed or
     expect(loadInstanceHealthApp(url)).toBe(html);
     expect(loadWantedApp(url)).toBe(html);
     expect(loadQualityApp(url)).toBe(html);
+    expect(loadListsApp(url)).toBe(html);
+    expect(loadMovieLookupApp(url)).toBe(html);
+    expect(loadSeriesLookupApp(url)).toBe(html);
+    expect(loadListsApp(pathToFileURL(join(dir, "missing.html")))).toBeNull();
     const alias = join(dir, "alias.html");
     await symlink(path, alias);
     expect(loadLibraryOverviewApp(pathToFileURL(alias))).toBeNull();
@@ -112,6 +125,19 @@ test("MCP App resource metadata is normalized, private and static; no data tool 
       ui: { resourceUri: qualityAppUri, visibility: ["model", "app"] },
       "ui/resourceUri": qualityAppUri,
     });
+    const lists = registerListsApp(server, html);
+    expect(lists).toEqual({
+      ui: { resourceUri: listsAppUri, visibility: ["model", "app"] },
+      "ui/resourceUri": listsAppUri,
+    });
+    for (const [uri, meta] of [
+      [movieLookupAppUri, registerMovieLookupApp(server, html)],
+      [seriesLookupAppUri, registerSeriesLookupApp(server, html)],
+    ])
+      expect(meta).toEqual({
+        ui: { resourceUri: uri, visibility: ["model", "app"] },
+        "ui/resourceUri": uri,
+      });
     return server;
   });
   async function rpc(method: string, params?: unknown) {
@@ -159,6 +185,13 @@ test("MCP App resource metadata is normalized, private and static; no data tool 
           { uri: healthAppUri, mimeType: libraryAppMime, _meta: metadata },
           { uri: wantedAppUri, mimeType: libraryAppMime, _meta: metadata },
           { uri: qualityAppUri, mimeType: libraryAppMime, _meta: metadata },
+          { uri: listsAppUri, mimeType: libraryAppMime, _meta: metadata },
+          { uri: movieLookupAppUri, mimeType: libraryAppMime, _meta: metadata },
+          {
+            uri: seriesLookupAppUri,
+            mimeType: libraryAppMime,
+            _meta: metadata,
+          },
         ],
       },
     });
@@ -224,6 +257,33 @@ test("MCP App resource metadata is normalized, private and static; no data tool 
         ],
       },
     });
+    expect(await rpc("resources/read", { uri: listsAppUri })).toMatchObject({
+      result: {
+        contents: [
+          {
+            uri: listsAppUri,
+            mimeType: libraryAppMime,
+            text: html,
+            _meta: metadata,
+          },
+        ],
+      },
+    });
+    expect(
+      await rpc("resources/read", { uri: listsAppUri + "?source=other" }),
+    ).toHaveProperty("error");
+    for (const uri of [movieLookupAppUri, seriesLookupAppUri]) {
+      expect(await rpc("resources/read", { uri })).toMatchObject({
+        result: {
+          contents: [
+            { uri, mimeType: libraryAppMime, text: html, _meta: metadata },
+          ],
+        },
+      });
+      expect(
+        await rpc("resources/read", { uri: uri + "?source=other" }),
+      ).toHaveProperty("error");
+    }
     expect(await rpc("resources/read", { uri: wantedAppUri })).toMatchObject({
       result: {
         contents: [
