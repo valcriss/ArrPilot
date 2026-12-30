@@ -8,6 +8,7 @@ export const diagnosticsAppUri = "ui://arrpilot/source-diagnostics.html";
 export const queueAppUri = "ui://arrpilot/download-queue.html";
 export const healthAppUri = "ui://arrpilot/instance-health.html";
 export const wantedAppUri = "ui://arrpilot/wanted-media.html";
+export const releaseAppUri = "ui://arrpilot/release-observation.html";
 export const movieLookupAppUri = "ui://arrpilot/movie-lookup.html";
 export const seriesLookupAppUri = "ui://arrpilot/series-lookup.html";
 export const listsAppUri = "ui://arrpilot/personal-lists.html";
@@ -88,6 +89,14 @@ export function loadMovieLookupApp(
 }
 export function loadSeriesLookupApp(
   path = new URL("../../../mcp-apps/dist/series-lookup.html", import.meta.url),
+): string | null {
+  return loadApp(path);
+}
+export function loadReleaseApp(
+  path = new URL(
+    "../../../mcp-apps/dist/release-observation.html",
+    import.meta.url,
+  ),
 ): string | null {
   return loadApp(path);
 }
@@ -254,6 +263,19 @@ export function registerSeriesLookupApp(
     "arrpilot_series_lookup_view",
     "ArrPilot series metadata",
     "series metadata",
+  );
+}
+export function registerReleaseApp(
+  server: Pick<McpServer, "registerResource">,
+  html: string,
+) {
+  return registerReadOnlyApp(
+    server,
+    html,
+    releaseAppUri,
+    "arrpilot_release_observation_view",
+    "ArrPilot release observations",
+    "release observations",
   );
 }
 function registerReadOnlyApp(

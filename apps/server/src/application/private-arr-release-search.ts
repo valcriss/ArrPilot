@@ -43,35 +43,49 @@ export const privateReleaseFilter = z.enum([
 const rankPair = z
   .tuple([count.min(1), count.min(1)])
   .refine(([a, b]) => a !== b);
-export const privateReleaseSearchInput = z
-  .strictObject({
-    source: z
-      .string()
-      .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
-    target: isolatedReleaseLookup,
-    page: z.int().min(1).max(120).default(1),
-    pageSize: z.int().min(1).max(30).default(10),
-    filter: privateReleaseFilter.default("compatible"),
-    sessionId: z.uuidv4().optional(),
-    compareRanks: rankPair.optional(),
-    compareFileRank: count.min(1).optional(),
-    prepareRank: count.min(1).optional(),
-    confirmPreparationRef: z.uuidv4().optional(),
-  })
+const releaseSearchFields = z.strictObject({
+  source: z
+    .string()
+    .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
+  target: isolatedReleaseLookup,
+  page: z.int().min(1).max(120).default(1),
+  pageSize: z.int().min(1).max(30).default(10),
+  filter: privateReleaseFilter.default("compatible"),
+  sessionId: z.uuidv4().optional(),
+  compareRanks: rankPair.optional(),
+  compareFileRank: count.min(1).optional(),
+  prepareRank: count.min(1).optional(),
+  confirmPreparationRef: z.uuidv4().optional(),
+});
+export const privateReleaseSearchInput = releaseSearchFields.refine(
+  (value) =>
+    [
+      value.compareRanks,
+      value.compareFileRank,
+      value.prepareRank,
+      value.confirmPreparationRef,
+    ].filter((v) => v !== undefined).length <= 1 &&
+    (value.sessionId !== undefined ||
+      (value.page === 1 &&
+        value.compareRanks === undefined &&
+        value.compareFileRank === undefined &&
+        value.prepareRank === undefined &&
+        value.confirmPreparationRef === undefined)),
+);
+// Production release-search consent permits only a new explicit observation,
+// cached pagination/comparison and a separately requested file comparison.
+// No preparation, confirmation, grab, receipt or command is in this schema.
+export const productionReleaseSearchInput = releaseSearchFields
+  .omit({ prepareRank: true, confirmPreparationRef: true })
   .refine(
     (value) =>
-      [
-        value.compareRanks,
-        value.compareFileRank,
-        value.prepareRank,
-        value.confirmPreparationRef,
-      ].filter((v) => v !== undefined).length <= 1 &&
+      !(
+        value.compareRanks !== undefined && value.compareFileRank !== undefined
+      ) &&
       (value.sessionId !== undefined ||
         (value.page === 1 &&
           value.compareRanks === undefined &&
-          value.compareFileRank === undefined &&
-          value.prepareRank === undefined &&
-          value.confirmPreparationRef === undefined)),
+          value.compareFileRank === undefined)),
   );
 export type PrivateReleaseSearchInput = z.infer<
   typeof privateReleaseSearchInput

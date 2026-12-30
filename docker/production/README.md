@@ -207,7 +207,7 @@ préférences restent consultatifs et soumis à la source approuvée. Les object
 `media:search`, explicitement consenti, autorise uniquement la recherche de
 métadonnées demandée par l’utilisateur (Arr peut contacter son fournisseur) et
 la préparation consultative d’un ajout. Ni ajout, ni surveillance, ni
-téléchargement ; la recherche de releases et les écritures restent non admises. Le scope `supervision:read` requiert un consentement distinct : journal propre
+téléchargement. Le scope séparé `releases:search` autorise uniquement une observation interactive explicitement demandée via Arr, ses pages et comparaisons consultatives ; aucun grab, aucune préparation ni écriture. Le scope `supervision:read` requiert un consentement distinct : journal propre
 des commandes, règles planifiées et fenêtres de maintenance de la source
 approuvée. Un reçu accepté ne prouve pas un téléchargement ni un fichier ;
 aucune exécution, relance ou mutation.

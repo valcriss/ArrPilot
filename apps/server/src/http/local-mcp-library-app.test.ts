@@ -14,6 +14,9 @@ import {
   qualityAppUri,
   listsAppUri,
   movieLookupAppUri,
+  releaseAppUri,
+  loadReleaseApp,
+  registerReleaseApp,
   seriesLookupAppUri,
   loadMovieLookupApp,
   loadSeriesLookupApp,
@@ -78,6 +81,7 @@ test("library App asset loader fails closed when absent, oversized, malformed or
     expect(loadQualityApp(url)).toBe(html);
     expect(loadListsApp(url)).toBe(html);
     expect(loadMovieLookupApp(url)).toBe(html);
+    expect(loadReleaseApp(url)).toBe(html);
     expect(loadSeriesLookupApp(url)).toBe(html);
     expect(loadListsApp(pathToFileURL(join(dir, "missing.html")))).toBeNull();
     const alias = join(dir, "alias.html");
@@ -132,6 +136,7 @@ test("MCP App resource metadata is normalized, private and static; no data tool 
     });
     for (const [uri, meta] of [
       [movieLookupAppUri, registerMovieLookupApp(server, html)],
+      [releaseAppUri, registerReleaseApp(server, html)],
       [seriesLookupAppUri, registerSeriesLookupApp(server, html)],
     ])
       expect(meta).toEqual({
@@ -187,6 +192,7 @@ test("MCP App resource metadata is normalized, private and static; no data tool 
           { uri: qualityAppUri, mimeType: libraryAppMime, _meta: metadata },
           { uri: listsAppUri, mimeType: libraryAppMime, _meta: metadata },
           { uri: movieLookupAppUri, mimeType: libraryAppMime, _meta: metadata },
+          { uri: releaseAppUri, mimeType: libraryAppMime, _meta: metadata },
           {
             uri: seriesLookupAppUri,
             mimeType: libraryAppMime,
@@ -272,7 +278,7 @@ test("MCP App resource metadata is normalized, private and static; no data tool 
     expect(
       await rpc("resources/read", { uri: listsAppUri + "?source=other" }),
     ).toHaveProperty("error");
-    for (const uri of [movieLookupAppUri, seriesLookupAppUri]) {
+    for (const uri of [movieLookupAppUri, seriesLookupAppUri, releaseAppUri]) {
       expect(await rpc("resources/read", { uri })).toMatchObject({
         result: {
           contents: [
