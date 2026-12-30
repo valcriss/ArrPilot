@@ -304,7 +304,11 @@ test("operator approval is separate and fail-closed; active source wrapper filte
     expect(mock.approval).toHaveBeenLastCalledWith(
       sourceEnv.ARRPILOT_SOURCE_APPROVAL_FILE,
       true,
+      true,
     );
+    expect(mock.active.mock.lastCall?.[0]).toMatchObject({
+      productionPlainHttpRead: true,
+    });
     const options = mock.routes.mock.calls[0]![0] as Parameters<
       typeof createLocalWebLoginRoutes
     >[0];

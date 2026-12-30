@@ -71,6 +71,13 @@ def with_traefik(value):
     return value
 
 
+def with_private_arr(value):
+    value = with_traefik(value)
+    value["services"]["arrpilot"]["networks"]["arr_private"] = None
+    value["networks"]["arr_private"] = {"external": True, "name": "dedicated-arr"}
+    return value
+
+
 def with_maintenance(value):
     app = value["services"]["arrpilot"]
     common = {key: copy.deepcopy(app[key]) for key in ("user", "init", "read_only", "cap_drop", "security_opt", "tmpfs", "stop_grace_period")}
@@ -84,7 +91,7 @@ def with_maintenance(value):
 
 class Review(unittest.TestCase):
     def test_all_shapes_are_only_candidate_evidence(self):
-        for mode, value in (("base", model()), ("secrets", with_secrets(model())), ("traefik", with_traefik(model())), ("maintenance", with_maintenance(model()))):
+        for mode, value in (("base", model()), ("secrets", with_secrets(model())), ("traefik", with_traefik(model())), ("traefik-arr", with_private_arr(model())), ("maintenance", with_maintenance(model()))):
             with self.subTest(mode=mode):
                 self.assertFalse(review.validate(value, RUNTIME, mode, initializer=INIT)["releaseReady"])
 
@@ -112,6 +119,10 @@ class Review(unittest.TestCase):
         value["services"]["arrpilot"]["ports"] = model()["services"]["arrpilot"]["ports"]
         with self.assertRaises(ValueError):
             review.validate(value, RUNTIME, "traefik")
+        value = with_private_arr(model())
+        value["networks"]["arr_private"]["name"] = value["networks"]["proxy"]["name"]
+        with self.assertRaises(ValueError):
+            review.validate(value, RUNTIME, "traefik-arr")
         value = with_maintenance(model())
         value["services"]["first-run"]["volumes"][0]["source"] = "/wrong/data"
         with self.assertRaises(ValueError):

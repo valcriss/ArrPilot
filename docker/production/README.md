@@ -116,7 +116,7 @@ backup/restore et absence de régression avant toute ouverture externe.
 
 ### Preuves de transport locales
 
-Le banc `tests/docker/production-proxy-envelope-ci.sh` vérifie les quatre
+Le banc `tests/docker/production-proxy-envelope-ci.sh` vérifie les cinq
 rendus Compose, puis utilise des exécutables Caddy et Traefik de versions
 précises, téléchargements épinglés par SHA-256. Aucune installation de proxy,
 connexion publique, émission de certificat public ou accès Arr. Le banc
@@ -129,6 +129,54 @@ n'est routé vers le backend de test. La même épreuve peut être rejouée avec
 exécutable local vérifié ; les trois exemples ont passé cette épreuve locale.
 L'intégration Docker provider/Traefik, les vrais certificats, les timeouts
 et le déploiement restent à qualifier sur la cible.
+
+### Connexion Arr privée explicitement autorisée (lecture seule)
+
+Par défaut, le fichier d'approbation séparé exige HTTPS validé. Pour un
+service HTTP **sur un réseau Docker/LAN privé maîtrisé** uniquement, le
+mode de production accepte une entrée version 1 avec `allowPlainHttp: true`,
+l'URL HTTP canonique exacte (avec le sous-chemin éventuel), l'adresse IP
+privée fixe et le SHA-256 de la clé déjà enregistrée dans le brouillon. Une
+URL HTTPS avec cette option, une IP publique/loopback/link-local, une adresse
+non canonique ou un webhook sur une source HTTP sont refusés. Le fichier
+reste strictement détenu par l'utilisateur du service (0600), monté hors
+données/sauvegardes, inaccessible aux agents distants. Exemple **fictif** :
+
+```json
+{
+  "version": 1,
+  "sources": [
+    {
+      "draftId": "arr-11111111-1111-4111-8111-111111111111",
+      "baseUrl": "http://sonarr:8989/private/",
+      "address": "192.168.249.17",
+      "keySha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "allowPlainHttp": true
+    }
+  ]
+}
+```
+
+Le fichier complémentaire `docker/production/docker-compose.arr-network.yml`
+attache seulement ArrPilot à un réseau privé **déjà existant** sélectionné
+par `ARRPILOT_ARR_NETWORK`. L'overlay Traefik conserve son réseau distinct et
+supprime toujours le port hôte. Aucun service Arr existant n'est modifié.
+
+HTTP ne fournit ni confidentialité ni identité cryptographique du serveur :
+la clé API circulera en clair **sur ce réseau privé**. Ne jamais utiliser un
+réseau public, des voisins non fiables, une adresse susceptible d'être
+réattribuée ou exposer Sonarr/Radarr par le proxy public. Utiliser de préférence
+HTTPS, sinon une adresse fixe sur un réseau isolé dont l'opérateur maîtrise
+l'accès. L'application connecte directement l'adresse approuvée (pas de
+nouvelle résolution DNS, redirection ou changement automatique de cible),
+contrôle l'IP/le port effectivement connectés avant la lecture de la clé et
+réévalue les droits/sessions/activation. Changer d'adresse/URL impose une
+désactivation, un nouveau test et une approbation explicite. Tous les droits
+et transports d'écriture restent refusés pour HTTP ; le mode HTTPS et les
+fonctionnalités de recette existantes ne sont pas assouplis. La migration
+conserve les activations et consentements HTTPS existants, sans les réattribuer.
+L'essai de qualification utilise une IP privée fictive isolée par namespace et
+une source synthétique, jamais un endpoint Arr réel.
 
 ## English summary
 

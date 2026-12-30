@@ -152,6 +152,7 @@ export async function assembleProductionOAuthRuntime({
     });
     const readPage = createLocalMcpApprovedCataloguePage({
       approval,
+      productionPlainHttpRead: true,
       store: activeArrBindingStore({ store: lease, approval }),
       openEnvelope: vault.open,
       oauth: { readConsent, revalidate: (auth) => readToken(auth.token) },

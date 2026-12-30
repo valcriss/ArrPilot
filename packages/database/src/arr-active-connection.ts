@@ -567,6 +567,28 @@ export function confirmEmptyCommandMigrationReviewUnderLease(
   });
 }
 
+/** The production operator pin must also be a canonical private numeric
+ * address at the persistence boundary. No TLS downgrade or public metadata IP. */
+function isExplicitPrivateHttpAddress(address: string) {
+  const family = isIP(address);
+  if (family === 6) {
+    const canonical = new URL("http://[" + address + "]/").hostname.slice(
+      1,
+      -1,
+    );
+    return (
+      canonical === address &&
+      /^fd[0-9a-f]{2}:/u.test(address) &&
+      !address.startsWith("fd00:ec2:")
+    );
+  }
+  if (family !== 4) return false;
+  const [a, b] = address.split(".").map(Number);
+  return (
+    a === 10 || (a === 172 && b! >= 16 && b! <= 31) || (a === 192 && b === 168)
+  );
+}
+
 /** Atomic local activation: signed-in administrator, exact tested draft,
  * mounted approval proof verified by application. No network inside transaction. */
 export function activateArrConnectionUnderLease(
@@ -582,10 +604,8 @@ export function activateArrConnectionUnderLease(
     sessionDigest.length !== 32
   )
     return false;
-  const { id, revision, address, version, testedAt } = input as Record<
-    string,
-    unknown
-  >;
+  const { id, revision, address, version, testedAt, productionPlainHttpRead } =
+    input as Record<string, unknown>;
   if (
     typeof id !== "string" ||
     !idPattern.test(id) ||
@@ -596,7 +616,8 @@ export function activateArrConnectionUnderLease(
     typeof version !== "string" ||
     !versionPattern.test(version) ||
     typeof testedAt !== "number" ||
-    !Number.isSafeInteger(testedAt)
+    !Number.isSafeInteger(testedAt) ||
+    (productionPlainHttpRead !== undefined && productionPlainHttpRead !== true)
   )
     return false;
   return write(canonical, (db) => {
@@ -618,7 +639,10 @@ export function activateArrConnectionUnderLease(
       !draft ||
       (draft.kind !== "sonarr" && draft.kind !== "radarr") ||
       typeof draft.url !== "string" ||
-      !draft.url.startsWith("https://") ||
+      !(productionPlainHttpRead === true
+        ? draft.url.startsWith("http://") &&
+          isExplicitPrivateHttpAddress(address)
+        : draft.url.startsWith("https://")) ||
       typeof draft.envelope !== "string" ||
       hash([id, draft.kind, draft.url, draft.envelope]) !== revision
     )

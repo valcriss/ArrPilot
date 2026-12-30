@@ -57,6 +57,75 @@ test("accepts only exact pinned private HTTPS approvals with a digest", () => {
     expect(() => parsePrivateArrApproval(bad)).toThrow();
 });
 
+test("production-only plain HTTP approval is explicit, exact and confined to a private pin", () => {
+  const plain = {
+    ...entry,
+    baseUrl: "http://sonarr:8989/library/",
+    allowPlainHttp: true,
+  };
+  const approved = { version: 1, sources: [plain] };
+  expect(() => parsePrivateArrApproval(approved)).toThrow();
+  const result = parsePrivateArrApproval(approved, true);
+  expect(result.find(draftId)).toEqual(plain);
+  expect(result.admit(draftId, plain.baseUrl, [plain.address])).toMatchObject({
+    secure: false,
+    basePath: "/library",
+    addresses: [plain.address],
+  });
+  expect(
+    result.admit(draftId, plain.baseUrl, [plain.address, "8.8.8.8"]),
+  ).toBeNull();
+  expect(result.admit(draftId, entry.baseUrl, [plain.address])).toBeNull();
+  for (const row of [
+    { ...plain, allowPlainHttp: undefined },
+    { ...plain, allowPlainHttp: false },
+    { ...entry, allowPlainHttp: true },
+    { ...plain, address: "127.0.0.1" },
+    { ...plain, address: "169.254.169.254" },
+    {
+      ...plain,
+      webhook: {
+        activationId: "fd20845b-6e8d-4c79-8b5b-729594f42c54",
+        secretSha256: "cd".repeat(32),
+      },
+    },
+  ])
+    expect(() =>
+      parsePrivateArrApproval({ version: 1, sources: [row] }, true),
+    ).toThrow();
+});
+
+test("plain read opt-in requires strict operator ownership, not a local fixture file", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "arrpilot-private-http-approval-"));
+  const file = join(dir, "approval.json");
+  const plain = {
+    ...entry,
+    baseUrl: "http://sonarr:8989/",
+    allowPlainHttp: true,
+  };
+  try {
+    await writeFile(file, JSON.stringify({ version: 1, sources: [plain] }), {
+      mode: 0o600,
+    });
+    await expect(readPrivateArrApprovalFile(file)).rejects.toThrow();
+    await expect(
+      readPrivateArrApprovalFile(file, false, true),
+    ).rejects.toThrow();
+    if (process.platform === "linux") {
+      await expect(readPrivateArrApprovalFile(file, true)).rejects.toThrow();
+      expect(
+        (await readPrivateArrApprovalFile(file, true, true)).find(draftId),
+      ).toEqual(plain);
+      await chmod(file, 0o640);
+      await expect(
+        readPrivateArrApprovalFile(file, true, true),
+      ).rejects.toThrow();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("the browser approval starter cannot authorise an incomplete source", () => {
   const starter = {
     draftId: "arr-16109fc1-0dd8-4451-b5af-6a83633d520e",

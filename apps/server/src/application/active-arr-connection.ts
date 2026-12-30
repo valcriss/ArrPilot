@@ -3581,7 +3581,17 @@ export function createActiveArrConnections(
       if (
         !(await store.activateArrConnection(
           actor,
-          { id, revision, address: pin.address, version, testedAt: issued },
+          {
+            id,
+            revision,
+            address: pin.address,
+            version,
+            testedAt: issued,
+            ...(options.productionPlainHttpRead === true &&
+            pin.allowPlainHttp === true
+              ? { productionPlainHttpRead: true as const }
+              : {}),
+          },
           digest,
         ))
       )

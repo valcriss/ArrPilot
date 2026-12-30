@@ -1,0 +1,10 @@
+# Explicit operator-selected network for private Arr reads. It neither creates
+# the network nor connects/modifies any existing Arr service. Use a dedicated,
+# controlled network, never an Internet-facing or untrusted shared bridge.
+services:
+  arrpilot:
+    networks: [default, arr_private]
+networks:
+  arr_private:
+    external: true
+    name: "${ARRPILOT_ARR_NETWORK:?Existing dedicated private Arr network required}"

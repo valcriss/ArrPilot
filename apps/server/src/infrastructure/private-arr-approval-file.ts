@@ -3,6 +3,7 @@ import { open, realpath } from "node:fs/promises";
 import process from "node:process";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
+import { canonicalIp } from "../network/canonical-ip.js";
 import { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
 
 const maxBytes = 16_384;
@@ -10,7 +11,11 @@ const entry = z.strictObject({
   draftId: z
     .string()
     .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
-  baseUrl: z.string().startsWith("https://").max(2048),
+  baseUrl: z
+    .string()
+    .regex(/^https?:\/\//u)
+    .max(2048),
+  allowPlainHttp: z.literal(true).optional(),
   address: z.string().min(1).max(64),
   keySha256: z.string().regex(/^[0-9a-f]{64}$/u),
   webhook: z
@@ -39,9 +44,23 @@ function invalid() {
 
 /** The local operator supplies this file separately from browser draft data.
  * Invalid, public or ambiguous targets fail before any listener starts. */
-export function parsePrivateArrApproval(input: unknown) {
+export function parsePrivateArrApproval(
+  input: unknown,
+  allowProductionPlainHttp = false,
+) {
   const result = document.safeParse(input);
   if (!result.success) throw invalid();
+  for (const row of result.data.sources) {
+    const plain = row.baseUrl.startsWith("http://");
+    if (
+      plain !== (row.allowPlainHttp === true) ||
+      (plain &&
+        (!allowProductionPlainHttp ||
+          row.webhook !== undefined ||
+          canonicalIp(row.address) !== row.address))
+    )
+      throw invalid();
+  }
   const sources = new Map(
     result.data.sources.map((row) => [row.draftId, Object.freeze(row)]),
   );
@@ -59,11 +78,14 @@ export function parsePrivateArrApproval(input: unknown) {
     Object.freeze(webhook);
   }
   const admit = createArrPrivateTargetPolicy(
-    result.data.sources.map(({ draftId, baseUrl, address }) => ({
-      instanceId: draftId,
-      baseUrl,
-      addresses: [address],
-    })),
+    result.data.sources.map(
+      ({ draftId, baseUrl, address, allowPlainHttp }) => ({
+        instanceId: draftId,
+        baseUrl,
+        addresses: [address],
+        ...(allowPlainHttp === true ? { allowPlainHttp } : {}),
+      }),
+    ),
   );
   return Object.freeze({
     admit,
@@ -74,7 +96,9 @@ export function parsePrivateArrApproval(input: unknown) {
 export async function readPrivateArrApprovalFile(
   path: string,
   strictOwner = false,
+  allowProductionPlainHttp = false,
 ) {
+  if (allowProductionPlainHttp && !strictOwner) throw invalid();
   if (
     !isAbsolute(path) ||
     path !== path.trim() ||
@@ -126,7 +150,10 @@ export async function readPrivateArrApprovalFile(
           const json = new TextDecoder("utf-8", { fatal: true }).decode(
             bytes.subarray(0, offset),
           );
-          return parsePrivateArrApproval(JSON.parse(json));
+          return parsePrivateArrApproval(
+            JSON.parse(json),
+            allowProductionPlainHttp,
+          );
         } catch {
           throw invalid();
         }

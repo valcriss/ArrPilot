@@ -19,6 +19,7 @@ FILES = (
     "docker-compose.yml", ".env.example", "docker/production/README.md",
     "docker/production/operator.compose.yaml", "docker/production/verify-compose.py",
     "docker/production/compose.web-sources.example.yml", "docker/production/compose.web-mcp.example.yml",
+    "docker/production/docker-compose.arr-network.yml",
     "docker/traefik/docker-compose.traefik.yml", "docker/nginx/arrpilot.conf.example",
     "docker/caddy/Caddyfile.example", "docker/secrets/docker-compose.secrets.yml",
     "docs/docker-installation-preflight.md",

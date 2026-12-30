@@ -13,7 +13,7 @@ render() {
   env -i HOME="$scratch" PATH="$PATH" DOCKER_HOST="unix://$scratch/no-daemon.sock" \
     ARRPILOT_IMAGE="$runtime" ARRPILOT_INIT_IMAGE="$initializer" \
     ARRPILOT_PUBLIC_URL=https://arrpilot.example.com ARRPILOT_TRUST_PROXY=192.0.2.10 \
-    ARRPILOT_PORT=18080 ARRPILOT_DOMAIN=arrpilot.example.com TRAEFIK_NETWORK=private-arrpilot-proxy \
+    ARRPILOT_PORT=18080 ARRPILOT_DOMAIN=arrpilot.example.com TRAEFIK_NETWORK=private-arrpilot-proxy ARRPILOT_ARR_NETWORK=private-arr-fixture \
     ARRPILOT_DATA_PATH="$scratch/data" ARRPILOT_BACKUP_PATH="$scratch/backups" \
     ARRPILOT_ENCRYPTION_KEY_PATH="$scratch/secrets/encryption_key" ARRPILOT_SESSION_SECRET_PATH="$scratch/secrets/session_secret" \
     "${base[@]}" "$@" config --format json
@@ -27,6 +27,9 @@ render -f "$root/docker/secrets/docker-compose.secrets.yml" > "$scratch/secrets.
 verify secrets
 render -f "$root/docker/secrets/docker-compose.secrets.yml" -f "$root/docker/traefik/docker-compose.traefik.yml" > "$scratch/traefik.json"
 verify traefik
+render -f "$root/docker/secrets/docker-compose.secrets.yml" -f "$root/docker/traefik/docker-compose.traefik.yml" \
+  -f "$root/docker/production/docker-compose.arr-network.yml" > "$scratch/traefik-arr.json"
+verify traefik-arr
 if [[ -n "${ARRPILOT_PROXY_RENDER_OUTPUT:-}" ]]; then
   # This is the fictional reviewed model, not an operator configuration.
   (set -o noclobber; cat "$scratch/traefik.json" > "$ARRPILOT_PROXY_RENDER_OUTPUT")
