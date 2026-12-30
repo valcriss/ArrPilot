@@ -44,6 +44,7 @@ import {
   productionMediaSearchScope,
 } from "./production-media-search-oauth-projection.js";
 import { createProductionQualityGoalReads } from "./production-quality-goal-read.js";
+import { createPrivateCommandObservation } from "./private-command-observation.js";
 import { createPrivateCommandJournal } from "./private-command-journal.js";
 import { createPrivateSchedulerInventory } from "./private-scheduler-inventory.js";
 import { privateWantedInput } from "./private-arr-wanted.js";
@@ -274,6 +275,12 @@ export async function assembleProductionOAuthRuntime({
       healthScope = ["library:read", "health:read"] as const,
       diagnosticsScope = ["library:read", "diagnostics:read"] as const,
       supervisionScope = ["library:read", "supervision:read"] as const,
+      commandObservationScope = [
+        "library:read",
+        "supervision:read",
+        "history:read",
+        "downloads:read",
+      ] as const,
       qualityScope = ["library:read", "quality:read"] as const,
       qualityDownloadsScope = [
         "library:read",
@@ -356,6 +363,11 @@ export async function assembleProductionOAuthRuntime({
         oauth: oauthFor(required, true),
         healthHistory: createPrivateHealthHistory(lease),
         commandJournal: createPrivateCommandJournal(lease),
+        commandObservation: createPrivateCommandObservation(
+          sourceOptions,
+          lease,
+          vault.releaseEvidenceFingerprints,
+        ),
         schedulerInventory: createPrivateSchedulerInventory(lease),
         sourceDiagnostics: createPrivateSourceDiagnostics(lease),
         sourceDiagnosticsGroup: createPrivateSourceDiagnosticsGroup(lease),
@@ -374,6 +386,7 @@ export async function assembleProductionOAuthRuntime({
       health = observationPage(healthScope),
       diagnostics = observationPage(diagnosticsScope),
       supervision = observationPage(supervisionScope),
+      commandObservationPage = observationPage(commandObservationScope),
       quality = observationPage(qualityScope),
       qualityDownloads = observationPage(qualityDownloadsScope),
       downloadObservations = observationPage(downloadsScope),
@@ -494,6 +507,18 @@ export async function assembleProductionOAuthRuntime({
         ),
       },
       readHealthHistory: gate(healthScope, health.readHealthHistory),
+      readCommandStatus: gate(
+        commandObservationScope,
+        commandObservationPage.readCommandStatus,
+      ),
+      readDownloadDiagnostics: gate(
+        historyDownloadsScope,
+        historyDownloads.readDownloadDiagnostics,
+      ),
+      readMediaEvidence: gate(
+        historyDownloadsScope,
+        historyDownloads.readMediaEvidence,
+      ),
       readQualityProfiles: gate(qualityScope, quality.readQualityProfiles),
       readWanted: (auth, input, signal) => {
         const q = privateWantedInput.safeParse(input);
