@@ -44,6 +44,9 @@ import {
   productionMediaSearchScope,
 } from "./production-media-search-oauth-projection.js";
 import { createProductionQualityGoalReads } from "./production-quality-goal-read.js";
+import { createPrivateCommandJournal } from "./private-command-journal.js";
+import { createPrivateSchedulerInventory } from "./private-scheduler-inventory.js";
+import { privateWantedInput } from "./private-arr-wanted.js";
 import { createPrivateHealthHistory } from "./private-health-history.js";
 import { createPrivateSourceDiagnostics } from "./private-source-diagnostics.js";
 import { createPrivateSourceDiagnosticsGroup } from "./private-source-diagnostics-group.js";
@@ -270,6 +273,13 @@ export async function assembleProductionOAuthRuntime({
       historyScope = ["library:read", "history:read"] as const,
       healthScope = ["library:read", "health:read"] as const,
       diagnosticsScope = ["library:read", "diagnostics:read"] as const,
+      supervisionScope = ["library:read", "supervision:read"] as const,
+      qualityScope = ["library:read", "quality:read"] as const,
+      qualityDownloadsScope = [
+        "library:read",
+        "quality:read",
+        "downloads:read",
+      ] as const,
       historyDownloadsScope = [
         "library:read",
         "history:read",
@@ -345,6 +355,8 @@ export async function assembleProductionOAuthRuntime({
         ...sourceOptions,
         oauth: oauthFor(required, true),
         healthHistory: createPrivateHealthHistory(lease),
+        commandJournal: createPrivateCommandJournal(lease),
+        schedulerInventory: createPrivateSchedulerInventory(lease),
         sourceDiagnostics: createPrivateSourceDiagnostics(lease),
         sourceDiagnosticsGroup: createPrivateSourceDiagnosticsGroup(lease),
         diagnosticReport: createPrivateDiagnosticReport(lease),
@@ -361,6 +373,9 @@ export async function assembleProductionOAuthRuntime({
       historyDownloads = pageFor(historyDownloadsScope),
       health = observationPage(healthScope),
       diagnostics = observationPage(diagnosticsScope),
+      supervision = observationPage(supervisionScope),
+      quality = observationPage(qualityScope),
+      qualityDownloads = observationPage(qualityDownloadsScope),
       downloadObservations = observationPage(downloadsScope),
       growth = observationPage(statisticsScope);
     const libraryPage = gate(libraryScope, readPage),
@@ -479,6 +494,27 @@ export async function assembleProductionOAuthRuntime({
         ),
       },
       readHealthHistory: gate(healthScope, health.readHealthHistory),
+      readQualityProfiles: gate(qualityScope, quality.readQualityProfiles),
+      readWanted: (auth, input, signal) => {
+        const q = privateWantedInput.safeParse(input);
+        if (!q.success || q.data.targetedSearch !== undefined)
+          return Promise.resolve(null);
+        // Triage/selection reads the native queue, not merely wanted rows.
+        const required =
+          q.data.triage === true ? qualityDownloadsScope : qualityScope;
+        return gate(
+          required,
+          (q.data.triage === true ? qualityDownloads : quality).readWanted,
+        )(auth, q.data, signal);
+      },
+      readCommandJournal: gate(
+        supervisionScope,
+        supervision.readCommandJournal,
+      ),
+      readSchedulerInventory: gate(
+        supervisionScope,
+        supervision.readSchedulerInventory,
+      ),
       readSourceDiagnostics: gate(
         diagnosticsScope,
         diagnostics.readSourceDiagnostics,

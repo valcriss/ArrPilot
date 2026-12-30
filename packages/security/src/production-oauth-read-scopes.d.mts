@@ -8,6 +8,8 @@ export const productionOAuthReadScopes: readonly [
   "diagnostics:read",
   "preferences:read",
   "media:search",
+  "supervision:read",
+  "quality:read",
 ];
 export type ProductionOAuthReadScope =
   (typeof productionOAuthReadScopes)[number];

@@ -207,7 +207,14 @@ préférences restent consultatifs et soumis à la source approuvée. Les object
 `media:search`, explicitement consenti, autorise uniquement la recherche de
 métadonnées demandée par l’utilisateur (Arr peut contacter son fournisseur) et
 la préparation consultative d’un ajout. Ni ajout, ni surveillance, ni
-téléchargement ; la recherche de releases et les écritures restent non admises. Le mode d'observation périodique est désactivé par défaut ;
+téléchargement ; la recherche de releases et les écritures restent non admises. Le scope `supervision:read` requiert un consentement distinct : journal propre
+des commandes, règles planifiées et fenêtres de maintenance de la source
+approuvée. Un reçu accepté ne prouve pas un téléchargement ni un fichier ;
+aucune exécution, relance ou mutation.
+Le scope explicite `quality:read` donne accès aux profils natifs, à la
+conformité déclarée et aux listes manquants/cutoff. Le triage par file nécessite
+aussi `downloads:read` ; aucune préparation de recherche ciblée ni mutation.
+Le mode d'observation périodique est désactivé par défaut ;
 l'opérateur peut activer explicitement `ARRPILOT_PRODUCTION_OBSERVATIONS=1`
 dans l'overlay des sources approuvées. Le cycle sérialisé relève santé,
 file/historique et tendances de bibliothèque sous les permissions courantes ;

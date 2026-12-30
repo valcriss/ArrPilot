@@ -39,7 +39,7 @@ test("explicit production consent is canonical, duplicate-free and never expands
     "library:read preferences:write",
     "preferences:read",
     "library:read media:add",
-    "library:read supervision:read",
+    "supervision:read",
     "library:read LIBRARY:READ",
     "library:read " + "a".repeat(300),
   ])
@@ -66,6 +66,28 @@ test("explicit production consent is canonical, duplicate-free and never expands
     true,
   );
   assert.equal(productionOAuthReadScopeSubset("library:read", null), false);
+  assert.deepEqual(
+    parseProductionOAuthReadScopes("quality:read library:read"),
+    ["library:read", "quality:read"],
+  );
+  assert.equal(
+    productionOAuthReadScopeSubset(
+      "library:read quality:read",
+      "library:read statistics:read",
+    ),
+    false,
+  );
+  assert.deepEqual(
+    parseProductionOAuthReadScopes("supervision:read library:read"),
+    ["library:read", "supervision:read"],
+  );
+  assert.equal(
+    productionOAuthReadScopeSubset(
+      "library:read supervision:read",
+      "library:read diagnostics:read",
+    ),
+    false,
+  );
   assert.deepEqual(
     parseProductionOAuthReadScopes("media:search library:read"),
     ["library:read", "media:search"],
