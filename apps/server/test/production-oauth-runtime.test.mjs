@@ -441,6 +441,15 @@ test(
       const login = await send("/login");
       assert.equal(login.status, 200);
       assert.ok(login.body.includes("oauth-resume"));
+      assert.ok(login.body.includes("/pwa/manifest.webmanifest"));
+      const manifest = await send("/pwa/manifest.webmanifest");
+      assert.equal(manifest.status, 200);
+      assert.equal(JSON.parse(manifest.body).display, "standalone");
+      const worker = await send("/pwa-worker.js");
+      assert.equal(worker.status, 200);
+      assert.match(worker.body, /Aucune donnée personnelle/);
+      assert.doesNotMatch(worker.body, /caches\.|indexedDB|localStorage/);
+      assert.equal((await send("/pwa-worker.js?x=1")).status, 404);
       assert.equal(
         (
           await send("/api/v1/demo/login/password", {
