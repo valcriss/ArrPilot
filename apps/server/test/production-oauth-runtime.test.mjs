@@ -110,6 +110,8 @@ test(
       foreignCommand = "c1111111-2222-4333-8444-777777777777",
       ownWindow = "d1111111-2222-4333-8444-555555555555",
       foreignWindow = "d1111111-2222-4333-8444-777777777777";
+    const acceptedCommand = "e1111111-2222-4333-8444-555555555555";
+    let acceptedAt = 0;
     const apiKey = "fixture-only-key";
     const address = nativeHttp ? nativeAddress : "192.168.244.1";
     let sourceUrl = "https://synthetic.invalid/";
@@ -228,6 +230,49 @@ test(
               ],
             }),
           );
+        if (req.url === "/private/api/v3/command/101")
+          return res.end(
+            JSON.stringify({
+              id: 101,
+              name: "MoviesSearch",
+              body: { movieIds: [44] },
+              status: "completed",
+              queued: new Date(acceptedAt - 1).toISOString(),
+            }),
+          );
+        if (req.url === "/private/api/v3/movie/42")
+          return res.end(
+            JSON.stringify({
+              id: 42,
+              title: "Synthetic private HTTP title",
+              tmdbId: 12345,
+              hasFile: false,
+              monitored: true,
+              qualityProfileId: 11,
+            }),
+          );
+        if (
+          req.url ===
+          "/private/api/v3/queue?page=1&pageSize=25&status=downloading"
+        )
+          return res.end(
+            JSON.stringify({
+              page: 1,
+              pageSize: 25,
+              totalRecords: 1,
+              records: [
+                {
+                  id: 7,
+                  movieId: 42,
+                  title: "Synthetic queue row",
+                  status: "downloading",
+                  size: 100,
+                  sizeleft: 40,
+                  protocol: "torrent",
+                },
+              ],
+            }),
+          );
         if (req.url === "/private/api/v3/movie")
           return res.end(
             JSON.stringify([
@@ -243,6 +288,9 @@ test(
             ]),
           );
         if (
+          req.url === "/private/api/v3/queue?page=1&pageSize=25&movieIds=42" ||
+          req.url ===
+            "/private/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true&movieIds=42" ||
           req.url === "/private/api/v3/queue?page=1&pageSize=25" ||
           req.url ===
             "/private/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true"
@@ -716,6 +764,59 @@ test(
           state: "activated",
           mode: "read-only",
         });
+        if (extraScope) {
+          // A synthetic own receipt is seeded after activation; no command is issued.
+          const fixtureDb = new DatabaseSync(file);
+          try {
+            fixtureDb.exec("PRAGMA foreign_keys=ON");
+            const activation = fixtureDb
+              .prepare(
+                "SELECT activation_id FROM arr_instance_connections WHERE instance_id=?",
+              )
+              .get(source).activation_id;
+            acceptedAt = Date.now();
+            fixtureDb
+              .prepare(
+                "INSERT INTO arr_command_intents(id,creator_id,instance_id,operation,channel,target_kind,media_id,item_id,tmdb_id,state,reason,created_at_ms,updated_at_ms,claim_digest,dispatch_admitted_at_ms,native_command_id,source_activation_id) VALUES(?,?,?,'targeted-search','web','film',44,44,12347,'accepted','adapter-accepted',?,?,?,?,101,?)",
+              )
+              .run(
+                acceptedCommand,
+                seed.adminId,
+                source,
+                acceptedAt - 2,
+                acceptedAt,
+                "b".repeat(64),
+                acceptedAt - 1,
+                activation,
+              );
+            const event = fixtureDb.prepare(
+              "INSERT INTO arr_command_events(command_id,observed_at_ms,state,reason,origin) VALUES(?,?,?,?,?)",
+            );
+            event.run(
+              acceptedCommand,
+              acceptedAt - 2,
+              "reserved",
+              "confirmed-intent",
+              "actor",
+            );
+            event.run(
+              acceptedCommand,
+              acceptedAt - 1,
+              "dispatching",
+              "dispatch-intent",
+              "actor",
+            );
+            event.run(
+              acceptedCommand,
+              acceptedAt,
+              "accepted",
+              "adapter-accepted",
+              "adapter",
+            );
+          } finally {
+            fixtureDb.close();
+          }
+        }
         const webRead = await send(activePath, {
           body: { action: "read", draftId: source },
           headers: { "X-ArrPilot-Csrf": sourceCsrf },
@@ -847,6 +948,19 @@ test(
             assert.ok(tools.body.includes(name), name);
           assert.doesNotMatch(tools.body, /"name":"execute_/);
           for (const name of [
+            "read_local_arr_command_status",
+            "diagnose_download",
+            "read_local_arr_media_download_evidence",
+            "diagnose_media",
+          ])
+            assert.equal(
+              tools.body.includes(`"name":"${name}"`),
+              extraScope,
+              name,
+            );
+          assert.doesNotMatch(tools.body, /"name":"reconcile_/);
+
+          for (const name of [
             "read_local_arr_quality_profiles",
             "diagnose_quality",
             "read_local_arr_wanted_page",
@@ -955,6 +1069,50 @@ test(
                 !status.body.includes('"isError":true'),
               status.body,
             );
+            if (extraScope) {
+              for (const [sourceId, operationId] of [
+                [source, otherCommand],
+                [foreign, foreignCommand],
+              ]) {
+                const denied = await read("read_local_arr_command_status", {
+                  source: sourceId,
+                  operationId,
+                });
+                assert.ok(denied.body.includes('"isError":true'), denied.body);
+              }
+              for (const [name, args] of [
+                [
+                  "diagnose_download",
+                  { source: foreign, anchor: { page: 1, queueId: 7 } },
+                ],
+                [
+                  "read_local_arr_media_download_evidence",
+                  {
+                    source: foreign,
+                    kind: "radarr",
+                    nativeId: 42,
+                    queuePage: 1,
+                    historyPage: 1,
+                  },
+                ],
+                [
+                  "diagnose_media",
+                  { source: foreign, kind: "radarr", nativeId: 42 },
+                ],
+              ]) {
+                const denied = await read(name, args);
+                assert.ok(denied.body.includes('"isError":true'), denied.body);
+              }
+              const pending = await read("read_local_arr_command_status", {
+                source,
+                operationId: ownCommand,
+              });
+              assert.ok(
+                pending.body.includes('"state":"unverified"') &&
+                  pending.body.includes('"reason":"not-accepted-search"'),
+                pending.body,
+              );
+            }
             const windows = await read("get_maintenance_windows", { source });
             assert.ok(
               windows.body.includes(ownWindow) &&
@@ -1350,6 +1508,56 @@ test(
               collections.body,
             );
             if (extraScope) {
+              const commandStatus = await callScoped(
+                "read_local_arr_command_status",
+                { source, operationId: acceptedCommand },
+              );
+              assert.ok(
+                commandStatus.body.includes('"state":"observed"') &&
+                  commandStatus.body.includes('"status":"completed"') &&
+                  commandStatus.body.includes('"transfer":"not-checked"') &&
+                  commandStatus.body.includes('"file":"not-checked"'),
+                commandStatus.body,
+              );
+              const mediaEvidence = await callScoped(
+                "read_local_arr_media_download_evidence",
+                {
+                  source,
+                  kind: "radarr",
+                  nativeId: 42,
+                  queuePage: 1,
+                  historyPage: 1,
+                },
+              );
+              assert.ok(
+                mediaEvidence.body.includes('"state":"observed"') &&
+                  mediaEvidence.body.includes('"fileState":"none"') &&
+                  mediaEvidence.body.includes('"diskEvidence":"not-checked"'),
+                mediaEvidence.body,
+              );
+              const mediaDiagnosis = await callScoped("diagnose_media", {
+                source,
+                kind: "radarr",
+                nativeId: 42,
+              });
+              assert.ok(
+                mediaDiagnosis.body.includes('"evidenceState":"observed"') &&
+                  mediaDiagnosis.body.includes('"code":"file-none"'),
+                mediaDiagnosis.body,
+              );
+              const download = await callScoped("diagnose_download", {
+                source,
+                anchor: {
+                  page: 1,
+                  queueId: 7,
+                  filters: { nativeStatus: "downloading" },
+                },
+              });
+              assert.ok(
+                download.body.includes('"evidenceState":"partial"') &&
+                  download.body.includes('"history":"unavailable"'),
+                download.body,
+              );
               const profile = await callScoped(
                 "read_local_arr_quality_profiles",
                 { source, profileId: 11 },

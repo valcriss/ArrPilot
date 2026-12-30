@@ -121,6 +121,9 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
     readRadarrCollections: vi.fn(),
     readCommandJournal: vi.fn(),
     readSchedulerInventory: vi.fn(),
+    readCommandStatus: vi.fn(),
+    readDownloadDiagnostics: vi.fn(),
+    readMediaEvidence: vi.fn(),
     readQualityProfiles: vi.fn(),
     readWanted: vi.fn(),
     readRadarrLookup: vi.fn(),
@@ -256,6 +259,52 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
     ])
       expect(await surface[name](actor, {}, signal)).toBeNull();
     expect(readers).not.toHaveBeenCalled();
+    const downloads = { ...actor, scopes: ["library:read", "downloads:read"] };
+    const downloadsHistory = {
+      ...actor,
+      scopes: ["library:read", "downloads:read", "history:read"],
+    };
+    const command = {
+      ...actor,
+      scopes: [
+        "library:read",
+        "supervision:read",
+        "downloads:read",
+        "history:read",
+      ],
+    };
+    readToken.mockResolvedValue(downloads);
+    expect(
+      await surface.readDownloadDiagnostics(downloads, {}, signal),
+    ).toBeNull();
+    expect(await surface.readMediaEvidence(downloads, {}, signal)).toBeNull();
+    readToken.mockResolvedValue(downloadsHistory);
+    expect(
+      await surface.readCommandStatus(downloadsHistory, {}, signal),
+    ).toBeNull();
+    expect(readers.readCommandStatus).not.toHaveBeenCalled();
+    for (const name of [
+      "readDownloadDiagnostics",
+      "readMediaEvidence",
+    ] as const) {
+      readers[name].mockResolvedValue({ visible: true });
+      expect(await surface[name](downloadsHistory, {}, signal)).toEqual({
+        visible: true,
+      });
+      expect(readers[name]).toHaveBeenLastCalledWith(
+        expect.objectContaining({ scopes: ["library:read"] }),
+        {},
+        signal,
+      );
+    }
+    expect(await surface.readCommandStatus(command, {}, signal)).toBeNull();
+    readToken.mockResolvedValue(command);
+    readers.readCommandStatus.mockResolvedValue({ visible: true });
+    expect(await surface.readCommandStatus(command, {}, signal)).toEqual({
+      visible: true,
+    });
+    expect(surface).not.toHaveProperty("reconcileCommandReceipt");
+    readToken.mockResolvedValue(actor);
     const qSource = "arr-11111111-1111-4111-8111-111111111111";
     const quality = { ...actor, scopes: ["library:read", "quality:read"] };
     const both = {

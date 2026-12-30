@@ -3213,7 +3213,12 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       const commandStatus = options.readCommandStatus;
-      if (commandStatus)
+      if (
+        commandStatus &&
+        mayScope("supervision:read") &&
+        mayScope("downloads:read") &&
+        mayScope("history:read")
+      )
         server.registerTool(
           "read_local_arr_command_status",
           {
@@ -4709,7 +4714,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       const diagnoseDownload = options.readDownloadDiagnostics;
-      if (diagnoseDownload)
+      if (
+        diagnoseDownload &&
+        mayScope("downloads:read") &&
+        mayScope("history:read")
+      )
         server.registerTool(
           "diagnose_download",
           {
@@ -4755,7 +4764,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       const readMediaEvidence = options.readMediaEvidence;
-      if (readMediaEvidence)
+      if (
+        readMediaEvidence &&
+        mayScope("downloads:read") &&
+        mayScope("history:read")
+      )
         server.registerTool(
           "read_local_arr_media_download_evidence",
           {
@@ -4797,7 +4810,12 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
-      if (readMediaEvidence && options.readSourceDiagnostics)
+      if (
+        readMediaEvidence &&
+        options.readSourceDiagnostics &&
+        mayScope("downloads:read") &&
+        mayScope("history:read")
+      )
         server.registerTool(
           "diagnose_media",
           {
