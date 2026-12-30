@@ -52,6 +52,7 @@ test("Sonarr provider candidates keep exact TVDB identities, ordered known seaso
     overview: "x".repeat(900),
     genres: ["Animation"],
     runtime: 24,
+    ratings: { value: 7.39, votes: 12, opaque: "secret" },
     path: "/private/path",
     remotePoster: "https://private.invalid/image",
   };
@@ -83,6 +84,7 @@ test("Sonarr provider candidates keep exact TVDB identities, ordered known seaso
   expect(result.candidates[0]).toMatchObject({
     tvdbId: 401,
     seriesType: "anime",
+    rating: { provider: "sonarr-reported", tenths: 73, votes: 12 },
     seasons: [0, 1, 2],
     status: "continuing",
     registration: "not-checked",
@@ -170,4 +172,54 @@ test("bounds provider pages, suppresses conflicting TVDB identities and rejects 
   expect(
     projectPrivateSonarrLookup(q, json(Array(129).fill(rows[0])), 123),
   ).toBeNull();
+});
+
+test("Sonarr uses only the declared native rating and a positive integer vote count", () => {
+  const input = { source, query: { mode: "tvdb", id: 401 } };
+  for (const ratings of [
+    undefined,
+    { tmdb: { value: 8, votes: 20 } },
+    { value: 8, votes: 0 },
+    { value: -1, votes: 12 },
+    { value: 8, votes: "12" },
+  ])
+    expect(
+      projectPrivateSonarrLookup(
+        input,
+        json([{ tvdbId: 401, title: "Fixture", ratings }]),
+      ),
+    ).toMatchObject({
+      state: "observed",
+      candidates: [{ tvdbId: 401, rating: null, registration: "not-checked" }],
+    });
+});
+
+test("cached lookup request cannot form a fresh Sonarr native route; full capture is bounded", () => {
+  const raw = { source, query: { mode: "title", title: "Fixture" } },
+    sessionId = "11111111-2222-4333-8444-555555555555";
+  expect(
+    privateSonarrLookupPath({ ...raw, sessionId, page: 2, pageSize: 10 }),
+  ).toBeNull();
+  expect(privateSonarrLookupPath({ ...raw, page: 1, pageSize: 10 })).toBe(
+    "/api/v3/series/lookup?term=Fixture",
+  );
+  const full = projectPrivateSonarrLookup(
+    raw,
+    json(
+      Array.from({ length: 128 }, (_, i) => ({
+        tvdbId: i + 1,
+        title: "Fixture",
+      })),
+    ),
+    123,
+    true,
+  );
+  expect(full).toMatchObject({
+    state: "observed",
+    matching: 128,
+    conflicting: 0,
+    truncated: false,
+  });
+  if (full?.state !== "observed") throw Error("expected observation");
+  expect(full.candidates).toHaveLength(128);
 });

@@ -1,7 +1,7 @@
 /* global document, window */
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-async function start(page, fixture, fr, kind) {
+async function start(page, fixture, fr, kind, paged = false) {
   const network = [],
     errors = [];
   page.on("request", (r) => {
@@ -36,7 +36,14 @@ async function start(page, fixture, fr, kind) {
   await page.exposeBinding("fixtureHostCall", async ({ frame }, params) => {
     if (frame !== page.mainFrame()) throw Error("Unexpected bridge source");
     hostCalls.push(params);
-    throw Error("Provider calls require a new explicit conversation request");
+    if (
+      !paged ||
+      params.name !== name ||
+      typeof params.arguments?.sessionId !== "string" ||
+      JSON.stringify(params.arguments?.query) !== JSON.stringify(query.query)
+    )
+      throw Error("Provider calls require a new explicit conversation request");
+    return client.callTool({ name, arguments: params.arguments });
   });
   await page.evaluate(
     ({ html, query, initial, tool, fr }) => {
@@ -138,6 +145,21 @@ for (const kind of ["radarr", "sonarr"]) {
           frame.getByText("<img src=x onerror=alert(1)>", { exact: true }),
         ).toBeVisible();
         await expect(frame.locator("img")).toHaveCount(0);
+        await expect(
+          frame.getByText(
+            kind === "radarr" ? /TMDB · 50 votes/u : /Sonarr .* · 12 votes/u,
+          ),
+        ).toBeVisible();
+        if (kind === "radarr") {
+          await expect(
+            frame.getByText(/Fixture saga \(TMDB 321\)/u),
+          ).toBeVisible();
+          await expect(
+            frame.getByText(
+              fr ? /Statut fournisseur.*Sorti/u : /Provider status.*Released/u,
+            ),
+          ).toBeVisible();
+        }
         if (kind === "sonarr")
           await expect(
             frame.getByText(fr ? "Spéciales (0), 1, 2" : "Specials (0), 1, 2", {
@@ -263,3 +285,65 @@ for (const kind of ["radarr", "sonarr"]) {
     },
   );
 }
+
+for (const kind of ["radarr", "sonarr"])
+  test(`${kind} lookup App reads only exact cached pages and clears on revoked scope`, async ({
+    page,
+  }, testInfo) => {
+    const { makeLookupAppBrowserFixture } =
+        await import("../../apps/server/test/mcp-lookup-app-browser-fixture.mjs"),
+      f = await makeLookupAppBrowserFixture(kind, true),
+      fr = testInfo.project.name === "chromium-mobile";
+    try {
+      const { frame, network, errors, hostCalls, initial } = await start(
+        page,
+        f,
+        fr,
+        kind,
+        true,
+      );
+      const next = frame.getByRole("button", {
+          name: fr ? "Page suivante" : "Next page",
+        }),
+        previous = frame.getByRole("button", {
+          name: fr ? "Page précédente" : "Previous page",
+        });
+      await expect(
+        frame.getByRole("heading", { name: "Fixture page 10 (2026)" }),
+      ).toBeVisible();
+      await expect(frame.getByText("Fixture page 11 (2026)")).toHaveCount(0);
+      await expect(previous).toBeDisabled();
+      await expect(next).toBeEnabled();
+      const sessionId = initial.structuredContent.pagination.sessionId;
+      await next.click();
+      await expect(
+        frame.getByRole("heading", { name: "Fixture page 11 (2026)" }),
+      ).toBeVisible();
+      await expect(
+        frame.getByRole("heading", { name: "Fixture page 10 (2026)" }),
+      ).toHaveCount(0);
+      await expect(next).toBeDisabled();
+      expect(hostCalls[0].arguments).toEqual({
+        ...f.query,
+        sessionId,
+        page: 2,
+        pageSize: 10,
+      });
+      expect(f.providerCalls()).toBe(1);
+      await previous.click();
+      await expect(
+        frame.getByRole("heading", { name: "Fixture page 1 (2026)" }),
+      ).toBeVisible();
+      f.dropScope();
+      await next.click();
+      await expect(frame.getByRole("status")).toContainText(
+        fr ? "Recherche indisponible" : "Search unavailable",
+      );
+      await expect(frame.getByText("Fixture page 1 (2026)")).toHaveCount(0);
+      expect(f.providerCalls()).toBe(1);
+      expect(network).toEqual([]);
+      expect(errors).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  });

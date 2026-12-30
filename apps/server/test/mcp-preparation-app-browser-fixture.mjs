@@ -30,10 +30,18 @@ export async function makePreparationAppBrowserFixture(kind) {
     reportedNativeId: null,
     registration: "not-checked",
   };
-  const movie = { ...common, tmdbId: 12345, excluded: null };
+  const movie = {
+    ...common,
+    tmdbId: 12345,
+    excluded: null,
+    rating: null,
+    reportedStatus: null,
+    collection: null,
+  };
   const series = {
     ...common,
     tvdbId: 12346,
+    rating: null,
     status: "continuing",
     seriesType: "standard",
     seasons: [0, 1, 2],

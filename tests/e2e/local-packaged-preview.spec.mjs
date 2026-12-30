@@ -9090,6 +9090,9 @@ for (const reconcileUnknown of [false, true])
                   overview: "Synopsis fictif",
                   genres: null,
                   runtime: null,
+                  rating: { provider: "tmdb", tenths: 82, votes: 50 },
+                  reportedStatus: "released",
+                  collection: { tmdbId: 321, title: "Saga fictive" },
                   excluded: null,
                   reportedNativeId: null,
                   registration: "not-checked",
@@ -9160,6 +9163,12 @@ for (const reconcileUnknown of [false, true])
           page.getByText("Film nouveau fictif (2025) · TMDB 420", {
             exact: true,
           }),
+        ).toBeVisible();
+        await expect(
+          page.getByText(/Note signalée : 8,2\/10 · TMDB · 50 votes/u),
+        ).toBeVisible();
+        await expect(
+          page.getByText(/Collection signalée : Saga fictive \(TMDB 321\)/u),
         ).toBeVisible();
         expect(calls).toEqual([
           {
@@ -9464,6 +9473,7 @@ test("active Sonarr metadata lookup is explicit and shows exact series and known
               overview: "Synopsis fictif",
               genres: null,
               runtime: null,
+              rating: { provider: "sonarr-reported", tenths: 73, votes: 12 },
               seriesType: "anime",
               status: "continuing",
               seasons: [0, 1, 2],
@@ -9506,6 +9516,11 @@ test("active Sonarr metadata lookup is explicit and shows exact series and known
     await expect(
       page.getByRole("list", { name: "Résultats de recherche Sonarr" }),
     ).toContainText("Prochaine diffusion signalée : 2027-01-02T18:00:00Z");
+    await expect(
+      page.getByText(
+        /Note signalée : 7,3\/10 · Sonarr \(source signalée\) · 12 votes/u,
+      ),
+    ).toBeVisible();
     expect(calls).toEqual([
       {
         action: "review",
@@ -12621,6 +12636,166 @@ test("active source agenda filters surveillance with full-window statistics and 
           globalThis.innerWidth,
       ),
     ).toBe(true);
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});
+
+test("active metadata lookup Web navigation uses exact cached pages and fails closed on expiry", async ({
+  page,
+}) => {
+  const child = spawn(
+      process.execPath,
+      ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+      { stdio: ["ignore", "pipe", "ignore"] },
+    ),
+    reader = createInterface({ input: child.stdout });
+  try {
+    const demo = JSON.parse(
+      (await reader[Symbol.asyncIterator]().next()).value,
+    );
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const id = "arr-00000000-0000-0000-0000-000000000001",
+      sessionId = "11111111-2222-4333-8444-555555555555",
+      calls = [];
+    let expired = false,
+      providerCalls = 0;
+    await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+      const response = await route.fetch(),
+        body = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...body, activeConnectionsAvailable: true, items: [] },
+      });
+    });
+    await page.route("**/api/v1/local/active-arr-connections", (route) =>
+      route.fulfill({
+        json: {
+          state: "listed",
+          items: [
+            {
+              id,
+              kind: "sonarr",
+              name: "Sonarr fictif",
+              state: "active-read-only",
+              version: "4.0.20.3014",
+            },
+          ],
+          truncated: false,
+        },
+      }),
+    );
+    await page.route("**/api/v1/local/active-arr-review", (route) => {
+      const q = route.request().postDataJSON();
+      calls.push(q);
+      if (q.review !== "sonarr-lookup") return route.fulfill({ status: 404 });
+      const r = q.query;
+      if (!r.sessionId) providerCalls++;
+      else if (
+        expired ||
+        r.sessionId !== sessionId ||
+        r.source !== id ||
+        r.query.title !== "Fixture" ||
+        r.pageSize !== 10
+      )
+        return route.fulfill({ json: { state: "unavailable", source: id } });
+      const n = r.page ?? 1,
+        start = (n - 1) * 10,
+        candidates = Array.from(
+          { length: Math.min(10, 12 - start) },
+          (_, i) => ({
+            tvdbId: 420 + start + i,
+            title: `Fixture page ${start + i + 1}`,
+            year: 2025,
+            imdbId: null,
+            originalTitle: null,
+            overview: null,
+            genres: null,
+            runtime: null,
+            rating: null,
+            seriesType: "standard",
+            status: "continuing",
+            seasons: [1],
+            nextAiring: null,
+            reportedNativeId: null,
+            registration: "not-checked",
+          }),
+        );
+      return route.fulfill({
+        json: {
+          state: "observed",
+          source: id,
+          observedAtMs: Date.now(),
+          lookupVersion: "4.0.20.3014",
+          matching: 12,
+          conflicting: 0,
+          truncated: true,
+          presence: "not-checked",
+          pagination: {
+            sessionId,
+            page: n,
+            pageSize: 10,
+            total: 12,
+            nextPage: n === 1 ? 2 : null,
+          },
+          candidates,
+        },
+      });
+    });
+    await page.getByRole("link", { name: "Configurer une instance" }).click();
+    await page
+      .getByText("Rechercher de nouvelles séries dans Sonarr", { exact: true })
+      .click();
+    const term = page.getByRole("textbox", {
+      name: "Titre ou identifiant fournisseur",
+    });
+    await term.fill("Fixture");
+    await page
+      .getByRole("button", { name: "Lancer la recherche de métadonnées" })
+      .click();
+    await expect(
+      page.getByText("Fixture page 10 (2025) · TVDB 429", { exact: true }),
+    ).toBeVisible();
+    const navigation = page.getByRole("navigation", {
+      name: "Pages de résultats",
+      exact: true,
+    });
+    await navigation
+      .getByRole("button", { name: "Page suivante", exact: true })
+      .click();
+    await expect(
+      page.getByText("Fixture page 11 (2025) · TVDB 430", { exact: true }),
+    ).toBeVisible();
+    expect(calls.at(-1).query).toEqual({
+      source: id,
+      query: { mode: "title", title: "Fixture" },
+      sessionId,
+      page: 2,
+      pageSize: 10,
+    });
+    expect(providerCalls).toBe(1);
+    await expect(
+      navigation.getByRole("button", { name: "Page suivante", exact: true }),
+    ).toBeDisabled();
+    expired = true;
+    await navigation
+      .getByRole("button", { name: "Page précédente", exact: true })
+      .click();
+    await expect(page.getByText(/Recherche indisponible/u)).toBeVisible();
+    await expect(
+      page.getByText("Fixture page 11 (2025) · TVDB 430", { exact: true }),
+    ).toHaveCount(0);
+    expect(providerCalls).toBe(1);
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {

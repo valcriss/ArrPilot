@@ -20,6 +20,12 @@ const row = {
   overview: "Fixture\nsummary",
   genres: ["Drama"],
   runtime: 120,
+  ratings: {
+    tmdb: { value: 8.29, votes: 50, url: "https://private.invalid" },
+    imdb: { value: 9, votes: 99 },
+  },
+  status: "released",
+  collection: { tmdbId: 321, title: "Fixture saga", path: "/secret" },
   path: "/secret/path",
   remotePoster: "https://fixture.invalid/poster",
   images: [{ url: "secret" }],
@@ -91,6 +97,9 @@ test("provider evidence projects only bounded fields, ranks exact and preserves 
         overview: "Fixture summary",
         genres: ["Drama"],
         runtime: 120,
+        rating: { provider: "tmdb", tenths: 82, votes: 50 },
+        reportedStatus: "released",
+        collection: { tmdbId: 321, title: "Fixture saga" },
         registration: "not-checked",
         excluded: true,
         reportedNativeId: null,
@@ -154,4 +163,65 @@ test("ambiguous IDs, different exact provider identity, malformed and oversized 
       expect.objectContaining({ tmdbId: i + 1 }),
     ),
   });
+});
+
+test("unverified rating provider, malformed votes, status and collection remain unknown without dropping exact title", () => {
+  const exact = { source, query: { mode: "tmdb", id: 420 } };
+  for (const ratings of [
+    undefined,
+    { imdb: { value: 9, votes: 50 } },
+    { tmdb: { value: 8, votes: 0 } },
+    { tmdb: { value: 11, votes: 5 } },
+    { tmdb: { value: 8, votes: 1.5 } },
+  ]) {
+    const result = projectPrivateRadarrLookup(
+      exact,
+      bytes([
+        {
+          ...row,
+          ratings,
+          status: "unknown",
+          collection: { tmdbId: 0, title: "Secret collection" },
+        },
+      ]),
+    );
+    expect(result).toMatchObject({
+      state: "observed",
+      candidates: [
+        {
+          tmdbId: 420,
+          rating: null,
+          reportedStatus: null,
+          collection: null,
+          registration: "not-checked",
+        },
+      ],
+    });
+    expect(JSON.stringify(result)).not.toContain("Secret collection");
+  }
+});
+
+test("full bounded metadata observation can be paged without exposing a session as a native lookup", () => {
+  const raw = { source, query: { mode: "title", title: "Fixture" } },
+    sessionId = "11111111-2222-4333-8444-555555555555";
+  expect(
+    privateRadarrLookupPath({ ...raw, sessionId, page: 2, pageSize: 10 }),
+  ).toBeNull();
+  expect(privateRadarrLookupPath({ ...raw, page: 1, pageSize: 10 })).toBe(
+    "/api/v3/movie/lookup?term=Fixture",
+  );
+  const full = projectPrivateRadarrLookup(
+    raw,
+    bytes(Array.from({ length: 128 }, (_, i) => ({ ...row, tmdbId: i + 1 }))),
+    123,
+    true,
+  );
+  expect(full).toMatchObject({
+    state: "observed",
+    matching: 128,
+    conflicting: 0,
+    truncated: false,
+  });
+  if (full?.state !== "observed") throw Error("expected observation");
+  expect(full.candidates).toHaveLength(128);
 });

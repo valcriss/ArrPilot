@@ -1659,6 +1659,96 @@ test("explicit Sonarr metadata lookup is active-admin only, pinned-version GET, 
   expect(f.paths).toEqual(["/api/v3/system/status"]);
 });
 
+for (const kind of ["radarr", "sonarr"] as const)
+  test(`${kind} metadata pages remain bound to the exact active revision, never call native again`, async () => {
+    const f = fixture(),
+      binding = { id: draftId, kind, baseUrl, revision: "a".repeat(64) };
+    f.store.readActiveArrBinding.mockResolvedValue(binding);
+    f.store.readActiveArrKey.mockImplementation(async () => Buffer.from(key));
+    f.store.readAdministratorInstallation.mockResolvedValue({
+      state: "available",
+      report: {
+        database: "verified",
+        administrator: "configured",
+        secondFactor: "confirmed",
+      },
+    });
+    const movie = kind === "radarr",
+      path = movie
+        ? "/api/v3/movie/lookup?term=Fixture+2025"
+        : "/api/v3/series/lookup?term=Fixture+2025";
+    f.reviewBodies.set("/api/v3/system/status", {
+      appName: movie ? "Radarr" : "Sonarr",
+      version: movie ? "7.0.3.10918" : "4.0.20.3014",
+    });
+    f.reviewBodies.set(
+      path,
+      Array.from({ length: 35 }, (_, i) => ({
+        [movie ? "tmdbId" : "tvdbId"]: 420 + i,
+        title: `Fixture ${i + 1}`,
+        year: 2025,
+        id: 0,
+      })),
+    );
+    const query = {
+      source: draftId,
+      query: { mode: "title", title: "Fixture", year: 2025 },
+    };
+    const run = (extra: Record<string, unknown> = {}) =>
+      f.activation(
+        "admin",
+        f.token.token,
+        "browser",
+        activeArrReviewInput.parse({
+          action: "review",
+          draftId,
+          review: movie ? "radarr-lookup" : "sonarr-lookup",
+          query: { ...query, ...extra },
+        }),
+        f.permission,
+      );
+    const first = await run();
+    expect(first).toMatchObject({
+      state: "review",
+      result: {
+        state: "observed",
+        pagination: { page: 1, pageSize: 10, total: 35, nextPage: 2 },
+        candidates: Array.from({ length: 10 }, (_, i) =>
+          expect.objectContaining({ [movie ? "tmdbId" : "tvdbId"]: 420 + i }),
+        ),
+      },
+    });
+    expect(f.paths).toEqual(["/api/v3/system/status", path]);
+    if (
+      first.state !== "review" ||
+      !("pagination" in first.result) ||
+      !first.result.pagination
+    )
+      throw Error("expected pagination");
+    const sessionId = first.result.pagination.sessionId;
+    f.paths.length = 0;
+    expect(await run({ sessionId, page: 4, pageSize: 10 })).toMatchObject({
+      state: "review",
+      result: {
+        state: "observed",
+        pagination: { page: 4, total: 35, nextPage: null },
+        candidates: Array.from({ length: 5 }, (_, i) =>
+          expect.objectContaining({ [movie ? "tmdbId" : "tvdbId"]: 450 + i }),
+        ),
+      },
+    });
+    expect(f.paths).toEqual([]);
+    f.store.readActiveArrBinding.mockResolvedValue({
+      ...binding,
+      revision: "b".repeat(64),
+    });
+    expect(await run({ sessionId, page: 2, pageSize: 10 })).not.toMatchObject({
+      state: "review",
+      result: { state: "observed" },
+    });
+    expect(f.paths).toEqual([]);
+  });
+
 test("consultative Radarr addition reads exact duplicate first, resolves live settings, and stops on revocation", async () => {
   const f = fixture(),
     binding = {

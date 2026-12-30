@@ -3,6 +3,7 @@ import {
   createLookupModel,
   emptyLookupState,
   lookupSelectionMeta,
+  nextLookupPage,
 } from "./lookup-model";
 const source = "arr-00000000-0000-0000-0000-000000000001";
 const foreign = "arr-00000000-0000-0000-0000-000000000002";
@@ -21,10 +22,18 @@ const common = {
   reportedNativeId: 7,
   registration: "not-checked",
 };
-const movie = { ...common, tmdbId: 42, excluded: null };
+const movie = {
+  ...common,
+  tmdbId: 42,
+  excluded: null,
+  rating: { provider: "tmdb", tenths: 82, votes: 50 },
+  reportedStatus: "released",
+  collection: { tmdbId: 321, title: "Fixture saga" },
+};
 const series = {
   ...common,
   tvdbId: 52,
+  rating: { provider: "sonarr-reported", tenths: 73, votes: 12 },
   status: "continuing",
   seriesType: "standard",
   seasons: [0, 1, 2],
@@ -139,4 +148,84 @@ test("only exact canonical and IMDb queries can show exact matching IDs; empty a
       ),
     ).status,
   ).toBe("unavailable");
+});
+
+test("strict App model rejects substituted rating provenance and invalid provider collection/status", () => {
+  const model = createLookupModel("radarr"),
+    loading = model.select(emptyLookupState(), query);
+  for (const bad of [
+    {
+      ...movie,
+      rating: { provider: "sonarr-reported", tenths: 82, votes: 50 },
+    },
+    { ...movie, rating: { provider: "tmdb", tenths: 101, votes: 50 } },
+    { ...movie, rating: { provider: "tmdb", tenths: 82, votes: 0 } },
+    { ...movie, reportedStatus: "downloaded" },
+    { ...movie, collection: { tmdbId: 0, title: "Fixture" } },
+    {
+      ...movie,
+      collection: {
+        tmdbId: 321,
+        title: "Fixture",
+        url: "https://private.invalid",
+      },
+    },
+  ])
+    expect(
+      model.accept(loading, envelope({ ...radarr, candidates: [bad] })).status,
+    ).toBe("unavailable");
+});
+
+test("lookup pagination accepts only exact session, page, size and internally coherent visible page", () => {
+  const model = createLookupModel("radarr"),
+    loading = model.select(emptyLookupState(), query),
+    sessionId = "11111111-2222-4333-8444-555555555555";
+  const data = {
+    ...radarr,
+    matching: 12,
+    conflicting: 0,
+    truncated: true,
+    candidates: Array.from({ length: 10 }, (_, i) => ({
+      ...movie,
+      tmdbId: 42 + i,
+    })),
+    pagination: { sessionId, page: 1, pageSize: 10, total: 12, nextPage: 2 },
+  };
+  const ready = model.accept(loading, envelope(data));
+  expect(ready.status).toBe("ready");
+  expect(nextLookupPage(ready, "previous")).toBeNull();
+  const next = nextLookupPage(ready, "next")!;
+  expect(next).toEqual({ ...query, sessionId, page: 2, pageSize: 10 });
+  const page2 = model.select(ready, next);
+  const other = {
+    ...data,
+    candidates: [
+      { ...movie, tmdbId: 52 },
+      { ...movie, tmdbId: 53 },
+    ],
+    pagination: { ...data.pagination, page: 2, nextPage: null },
+  };
+  const final = model.accept(page2, envelope(other, next));
+  expect(final.status).toBe("ready");
+  expect(nextLookupPage(final, "next")).toBeNull();
+  expect(nextLookupPage(final, "previous")).toEqual({
+    ...query,
+    sessionId,
+    page: 1,
+    pageSize: 10,
+  });
+  for (const bad of [
+    {
+      ...other,
+      pagination: {
+        ...other.pagination,
+        sessionId: "22222222-2222-4333-8444-555555555555",
+      },
+    },
+    { ...other, pagination: { ...other.pagination, total: 11 } },
+    { ...other, pagination: { ...other.pagination, page: 1 } },
+    { ...other, pagination: { ...other.pagination, nextPage: 3 } },
+    { ...other, pagination: undefined },
+  ])
+    expect(model.accept(page2, envelope(bad, next)).status).toBe("unavailable");
 });

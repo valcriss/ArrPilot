@@ -1998,6 +1998,53 @@ test(
                 metadata.body.includes('"arrpilot/lookupSelection"'),
                 loadMovieLookupApp() !== null,
               );
+              const readMcpResult = (response) => {
+                const event = response.body
+                  .split("\n")
+                  .find((line) => line.startsWith("data: "));
+                const message = JSON.parse(
+                  event ? event.slice(6) : response.body,
+                );
+                assert.ok(
+                  message.result && !message.result.isError,
+                  response.body,
+                );
+                return message.result.structuredContent;
+              };
+              const observedMetadata = readMcpResult(metadata);
+              assert.equal(observedMetadata.pagination.page, 1);
+              assert.equal(observedMetadata.pagination.total, 1);
+              const beforeCachedMetadata = nativeHits.length;
+              const cachedMetadata = await callScoped(
+                "search_local_radarr_titles",
+                {
+                  source,
+                  query: { mode: "tmdb", id: 12345 },
+                  sessionId: observedMetadata.pagination.sessionId,
+                  page: 1,
+                  pageSize: 10,
+                },
+              );
+              assert.deepEqual(readMcpResult(cachedMetadata), observedMetadata);
+              const wrongMetadata = await callScoped(
+                "search_local_radarr_titles",
+                {
+                  source,
+                  query: { mode: "tmdb", id: 12346 },
+                  sessionId: observedMetadata.pagination.sessionId,
+                  page: 1,
+                  pageSize: 10,
+                },
+              );
+              assert.ok(
+                /"isError":true|"error":/.test(wrongMetadata.body),
+                wrongMetadata.body,
+              );
+              assert.equal(
+                nativeHits.length,
+                beforeCachedMetadata,
+                "cached metadata must not dial the native service",
+              );
               const beforeExistingLookup = nativeHits.filter((hit) =>
                 hit.path.includes("/movie/lookup?"),
               ).length;
