@@ -75,9 +75,12 @@ jobs:
             setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
               env -i PATH="$3:/usr/bin:/bin" LANG=C.UTF-8 ARRPILOT_NATIVE_HTTP_QUALIFICATION=1 \
               node --test apps/server/test/production-oauth-runtime.test.mjs
-            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
+            setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
               env -i PATH="$3:/usr/bin:/bin" LANG=C.UTF-8 ARRPILOT_NATIVE_HTTP_QUALIFICATION=1 \
               ARRPILOT_PRODUCTION_EXTRA_SCOPE_QUALIFICATION=1 node --test apps/server/test/production-oauth-runtime.test.mjs
+            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
+              env -i PATH="$3:/usr/bin:/bin" LANG=C.UTF-8 ARRPILOT_NATIVE_HTTP_QUALIFICATION=1 \
+              ARRPILOT_PRODUCTION_RELEASE_SEARCH_QUALIFICATION=1 node --test apps/server/test/production-oauth-runtime.test.mjs
           ' bash "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")"
       - run: pnpm --filter @arrpilot/server test:startup:post-oauth
       - name: Rehearse a loopback TLS proxy without opening a deployment

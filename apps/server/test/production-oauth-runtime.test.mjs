@@ -39,6 +39,8 @@ import {
   loadQualityApp,
   loadListsApp,
   movieLookupAppUri,
+  releaseAppUri,
+  loadReleaseApp,
   seriesLookupAppUri,
   loadMovieLookupApp,
   loadSeriesLookupApp,
@@ -68,6 +70,9 @@ const mediaSearchScope =
 const supervisionScope =
   extraScope ||
   process.env.ARRPILOT_PRODUCTION_SUPERVISION_QUALIFICATION === "1";
+const releaseOnly =
+  process.env.ARRPILOT_PRODUCTION_RELEASE_SEARCH_QUALIFICATION === "1";
+const releaseSearchScope = extraScope || releaseOnly;
 const qualityScope =
   extraScope || process.env.ARRPILOT_PRODUCTION_QUALITY_QUALIFICATION === "1";
 const extraScopes = [
@@ -81,6 +86,7 @@ const extraScopes = [
   "media:search",
   "supervision:read",
   "quality:read",
+  "releases:search",
 ];
 const requestedScope = [
   "library:read",
@@ -92,6 +98,7 @@ const requestedScope = [
         ...(mediaSearchScope ? ["media:search"] : []),
         ...(supervisionScope ? ["supervision:read"] : []),
         ...(qualityScope ? ["quality:read"] : []),
+        ...(releaseSearchScope ? ["releases:search"] : []),
       ]),
 ].join(" ");
 
@@ -255,6 +262,43 @@ test(
               queued: new Date(acceptedAt - 1).toISOString(),
             }),
           );
+        if (req.url === "/private/api/v3/release?movieId=42") {
+          const release = {
+            approved: true,
+            rejected: false,
+            temporarilyRejected: false,
+            downloadAllowed: true,
+            mappedMovieId: 42,
+            tmdbId: 12345,
+            title: "Synthetic approved release",
+            quality: { quality: { id: 5, name: "HDTV", resolution: 1080 } },
+            size: 1024,
+            protocol: "torrent",
+            age: 2,
+            customFormatScore: 4,
+            customFormats: [{ name: "Example" }],
+            indexer: "Synthetic indexer",
+            indexerId: 21,
+            guid: "fixture-hidden-guid",
+            downloadUrl: "https://fixture.invalid/private-release",
+            rejections: [],
+          };
+          return res.end(
+            JSON.stringify([
+              release,
+              {
+                ...release,
+                title: "Synthetic rejected release",
+                guid: "fixture-hidden-other-guid",
+                approved: false,
+                rejected: true,
+                size: 2048,
+                customFormatScore: 1,
+                rejections: ["Release is blocklisted"],
+              },
+            ]),
+          );
+        }
         if (req.url === "/private/api/v3/movie/42")
           return res.end(
             JSON.stringify({
@@ -1274,6 +1318,65 @@ test(
           }
 
           for (const name of [
+            "search_local_arr_release_page",
+            "get_release_rejections",
+          ])
+            assert.equal(
+              tools.body.includes(`"name":"${name}"`),
+              releaseSearchScope,
+              name,
+            );
+          assert.doesNotMatch(
+            tools.body,
+            /"name":"(grab_local_arr_release|execute_targeted_search|launch_targeted_search)"/,
+          );
+          assert.equal(
+            tools.body.includes(releaseAppUri),
+            releaseSearchScope && loadReleaseApp() !== null,
+          );
+          if (releaseSearchScope) {
+            const before = nativeHits.length,
+              target = { kind: "film", movieId: 42, tmdbId: 12345 };
+            for (const args of [
+              { source: foreign, target },
+              {
+                source,
+                target,
+                sessionId: "10000000-0000-4000-8000-000000000001",
+                prepareRank: 1,
+              },
+              {
+                source,
+                target,
+                sessionId: "10000000-0000-4000-8000-000000000001",
+                confirmPreparationRef: "10000000-0000-4000-8000-000000000002",
+              },
+            ]) {
+              const denied = await send("/mcp", {
+                authorization: access.access_token,
+                body: {
+                  jsonrpc: "2.0",
+                  id: 19,
+                  method: "tools/call",
+                  params: {
+                    name: "search_local_arr_release_page",
+                    arguments: args,
+                  },
+                },
+                headers: {
+                  Accept: "application/json, text/event-stream",
+                  "MCP-Protocol-Version": "2025-11-25",
+                },
+              });
+              assert.ok(
+                /"isError":true|"error":/.test(denied.body),
+                denied.body,
+              );
+            }
+            assert.equal(nativeHits.length, before);
+          }
+
+          for (const name of [
             "get_upcoming_movies",
             "get_movie_release_dates",
             "get_upcoming_episodes",
@@ -1616,6 +1719,82 @@ test(
                   "MCP-Protocol-Version": "2025-11-25",
                 },
               });
+            if (releaseOnly) {
+              const target = { kind: "film", movieId: 42, tmdbId: 12345 };
+              const countSearch = () =>
+                nativeHits.filter(
+                  (hit) => hit.path === "/private/api/v3/release?movieId=42",
+                ).length;
+              const parseResult = (response) => {
+                const event = response.body
+                  .split("\n")
+                  .find((line) => line.startsWith("data: "));
+                const message = JSON.parse(
+                  event ? event.slice(6) : response.body,
+                );
+                assert.ok(
+                  message.result && !message.result.isError,
+                  response.body,
+                );
+                return message.result.structuredContent;
+              };
+              const before = countSearch();
+              const first = await callScoped("search_local_arr_release_page", {
+                source,
+                target,
+                filter: "all",
+              });
+              const result = parseResult(first);
+              assert.equal(
+                first.body.includes('"arrpilot/releaseSelection"'),
+                loadReleaseApp() !== null,
+              );
+              assert.equal(result.status, "observed");
+              assert.equal(result.rows.length, 2);
+              assert.equal(result.compatible, 1);
+              assert.equal(result.rejected, 1);
+              assert.doesNotMatch(
+                first.body,
+                /fixture-hidden|private-release|downloadUrl|fixture-only-key/,
+              );
+              assert.equal(countSearch(), before + 1);
+              const cached = {
+                source,
+                target,
+                sessionId: result.sessionId,
+                filter: "all",
+              };
+              const comparison = parseResult(
+                await callScoped("search_local_arr_release_page", {
+                  ...cached,
+                  compareRanks: [1, 2],
+                }),
+              );
+              assert.equal(comparison.comparison.status, "observed");
+              assert.equal(comparison.comparison.difference.sizeBytes, 1024);
+              const rejection = parseResult(
+                await callScoped("get_release_rejections", {
+                  source,
+                  target,
+                  sessionId: result.sessionId,
+                }),
+              );
+              assert.equal(rejection.summary.rejectedCandidates, 1);
+              assert.equal(
+                countSearch(),
+                before + 1,
+                "cached comparison and rejections never query indexers",
+              );
+              const changed = await callScoped(
+                "search_local_arr_release_page",
+                { ...cached, target: { ...target, tmdbId: 12346 } },
+              );
+              assert.ok(
+                /"status":"unavailable"|"isError":true/.test(changed.body),
+                changed.body,
+              );
+              assert.equal(countSearch(), before + 1);
+            }
             const collections = await callScoped(
               "read_local_radarr_collections",
               { source, selection: { mode: "known" } },
@@ -2036,6 +2215,14 @@ test(
             ).status,
             403,
           );
+          if (nativeHttp && extraScope && !releaseOnly)
+            assert.equal(
+              nativeHits.filter(
+                (hit) => hit.path === "/private/api/v3/release?movieId=42",
+              ).length,
+              0,
+              "granting a release-search scope never implicitly queries indexers",
+            );
           const refresh = await send("/token", {
             form: {
               grant_type: "refresh_token",

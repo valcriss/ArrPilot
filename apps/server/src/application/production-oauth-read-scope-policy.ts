@@ -14,6 +14,7 @@ export const productionAdmittedReadScopes = Object.freeze([
   "media:search",
   "supervision:read",
   "quality:read",
+  "releases:search",
 ] as const);
 export type ProductionAdmittedReadScope =
   (typeof productionAdmittedReadScopes)[number];
@@ -47,4 +48,6 @@ export const productionReadScopeLabels: Readonly<
     "Journal personnel des commandes, règles planifiées et maintenance en lecture seule",
   "quality:read":
     "Profils, conformité et listes manquants/cutoff en lecture seule",
+  "releases:search":
+    "Recherche interactive explicite via les indexeurs Arr et comparaison consultative ; aucun téléchargement ni commande",
 });

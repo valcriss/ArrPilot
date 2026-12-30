@@ -47,6 +47,8 @@ The [MCP Apps SDK](https://github.com/modelcontextprotocol/ext-apps) is pinned f
 
 `search_local_radarr_titles` and `search_local_sonarr_titles` advertise separate static movie/series lookup views with valid bundles and the explicit media:search plus library:read grants. Only the exact source and user-requested query result are shown; selecting a visible candidate displays canonical identity, provider metadata and reported seasons/status for series locally. No new provider call, external poster, addition, release search, presence or file inference. Text fallback remains complete.
 
+Production `releases:search` is separate from media:search, download/write and grab authority. The explicit user-requested `search_local_arr_release_page` can cause Arr to query its configured indexers; bounded cached pages, rank comparisons, rejection summaries and separately requested file comparison are read-only. The `ui://arrpilot/release-observation.html` App uses only cached pages/filter and two visible selected native ranks, never a new indexer query, preparation, confirmation or grab. Native decisions are reported, not authorization or file proof.
+
 ## Acceptance record for the two real clients
 
 Run separately for Claude and ChatGPT, using the same candidate revision and a test environment containing only synthetic data and sources. Opening a test HTTPS endpoint, its network scope and any write rehearsal require separate authorization. Do not use personal Arr accounts, keys or instances. Before the session, verify the host and account's current capabilities (custom connector, OAuth, tools and MCP Apps), without assuming availability.

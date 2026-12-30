@@ -8,6 +8,7 @@ import {
   createPrivateReleasePages,
   privateReleasePageOutput,
   privateReleaseSearchInput,
+  productionReleaseSearchInput,
   projectPrivateReleaseObservation,
   resolvePrivateReleaseTarget,
 } from "./private-arr-release-search.js";
@@ -78,6 +79,65 @@ test("resolves native coordinates and refuses ambiguous or foreign matches", () 
   expect(
     privateReleaseSearchInput.safeParse({ ...input, page: 2 }).success,
   ).toBe(false);
+});
+
+test("production release scope has no preparation, confirmation, write or implicit search action", () => {
+  const sessionId = "10000000-0000-4000-8000-000000000001";
+  expect(
+    productionReleaseSearchInput.safeParse({ source, target: film }).success,
+  ).toBe(true);
+  for (const action of [
+    { prepareRank: 1 },
+    { confirmPreparationRef: sessionId },
+    { compareRanks: [1, 1] },
+    { compareRanks: [1, 2], compareFileRank: 1 },
+    { url: "https://fixture.invalid" },
+  ]) {
+    expect(
+      productionReleaseSearchInput.safeParse({
+        source,
+        target: film,
+        sessionId,
+        ...action,
+      }).success,
+    ).toBe(false);
+  }
+  expect(
+    productionReleaseSearchInput.safeParse({
+      source,
+      target: film,
+      compareRanks: [1, 2],
+    }).success,
+  ).toBe(false);
+  expect(
+    productionReleaseSearchInput.safeParse({ source, target: film, page: 2 })
+      .success,
+  ).toBe(false);
+  expect(
+    productionReleaseSearchInput.safeParse({
+      source,
+      target: film,
+      sessionId,
+      compareRanks: [1, 2],
+    }).success,
+  ).toBe(true);
+  expect(
+    productionReleaseSearchInput.safeParse({
+      source,
+      target: episode,
+      sessionId,
+      compareFileRank: 1,
+    }).success,
+  ).toBe(true);
+  expect(
+    productionReleaseSearchInput.safeParse({
+      source,
+      target: episode,
+      sessionId,
+      page: 2,
+      filter: "pack",
+    }).success,
+  ).toBe(true);
 });
 
 test("projects metadata only and preserves native rank, decisions, omissions and truncation", () => {

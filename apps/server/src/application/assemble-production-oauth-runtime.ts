@@ -50,6 +50,7 @@ import { createProductionQualityGoalReads } from "./production-quality-goal-read
 import { createPrivateCommandObservation } from "./private-command-observation.js";
 import { createPrivateCommandJournal } from "./private-command-journal.js";
 import { createPrivateSchedulerInventory } from "./private-scheduler-inventory.js";
+import { productionReleaseSearchInput } from "./private-arr-release-search.js";
 import { privateWantedInput } from "./private-arr-wanted.js";
 import { privateMonitoringSummaryInput } from "./private-monitoring-summary.js";
 import { createPrivateHealthHistory } from "./private-health-history.js";
@@ -294,6 +295,7 @@ export async function assembleProductionOAuthRuntime({
         "downloads:read",
       ] as const,
       qualityScope = ["library:read", "quality:read"] as const,
+      releaseScope = ["library:read", "releases:search"] as const,
       qualityDownloadsScope = [
         "library:read",
         "quality:read",
@@ -430,7 +432,11 @@ export async function assembleProductionOAuthRuntime({
       quality = observationPage(qualityScope),
       qualityDownloads = observationPage(qualityDownloadsScope),
       downloadObservations = observationPage(downloadsScope),
-      growth = observationPage(statisticsScope);
+      growth = observationPage(statisticsScope),
+      releases = createLocalMcpApprovedCataloguePage({
+        ...sourceOptions,
+        oauth: oauthFor(releaseScope, true),
+      });
     const libraryPage = gate(libraryScope, readPage),
       calendarPage = gate(calendarScope, calendar),
       statsPage = gate(statisticsScope, stats),
@@ -461,6 +467,7 @@ export async function assembleProductionOAuthRuntime({
         historyDownloadsScope,
         historyDownloads.readHistory,
       );
+    const readReleasePage = gate(releaseScope, releases.readReleases);
     const endpoint = createLocalMcpPrivateCatalogueEndpoint({
       resourceOrigin: origin.origin,
       issuer: origin.origin,
@@ -558,6 +565,18 @@ export async function assembleProductionOAuthRuntime({
       },
       readPersonalPreference: gatePreference(preferenceRead),
       readRadarrCollections: gate(libraryScope, readPage.readRadarrCollections),
+      readReleases: async (auth, input, signal) => {
+        const query = productionReleaseSearchInput.safeParse(input);
+        if (!query.success) return null;
+        const result = await readReleasePage(auth, query.data, signal);
+        if (
+          !result ||
+          ("preparation" in result && result.preparation !== undefined) ||
+          ("confirmation" in result && result.confirmation !== undefined)
+        )
+          return null;
+        return result;
+      },
       readRadarrLookup: gateMediaSearch(mediaPage.readRadarrLookup),
       readSonarrLookup: gateMediaSearch(mediaPage.readSonarrLookup),
       readRadarrMoviePreparation: gateMediaSearch(

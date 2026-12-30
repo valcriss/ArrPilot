@@ -8,6 +8,8 @@ import {
   loadWantedApp,
   loadListsApp,
   loadMovieLookupApp,
+  loadReleaseApp,
+  registerReleaseApp,
   loadSeriesLookupApp,
   registerMovieLookupApp,
   registerSeriesLookupApp,
@@ -457,6 +459,7 @@ import {
 } from "../application/private-command-journal.js";
 import {
   privateReleaseSearchInput,
+  productionReleaseSearchInput,
   privateReleasePageOutput,
   matchesPrivateReleasePage,
   privateReleaseSearchTimeoutMs,
@@ -843,6 +846,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
     : null;
   const queueAppHtml = options.readQueue ? loadDownloadQueueApp() : null;
   const wantedAppHtml = options.readWanted ? loadWantedApp() : null;
+  const releaseAppHtml = options.readReleases ? loadReleaseApp() : null;
   const movieLookupAppHtml = options.readRadarrLookup
     ? loadMovieLookupApp()
     : null;
@@ -7561,21 +7565,53 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         );
       }
       const readReleases = options.readReleases;
-      if (readReleases)
+      const admitReleaseSearch =
+        readReleases &&
+        (!options.productionScopeGating ||
+          authInfo?.scopes.includes("releases:search"));
+      const readOnlyReleaseMode =
+        options.productionScopeGating ||
+        (authInfo?.scopes.includes("releases:search") &&
+          !authInfo.scopes.includes("downloads:write"));
+      if (admitReleaseSearch && readReleases) {
+        const releaseMeta =
+          releaseAppHtml &&
+          readOnlyReleaseMode &&
+          authInfo?.scopes.includes("library:read") &&
+          authInfo.scopes.includes("releases:search")
+            ? registerReleaseApp(server, releaseAppHtml)
+            : null;
         server.registerTool(
           "search_local_arr_release_page",
           {
-            description:
-              "Explicit interactive release search for one already-visible native film or exact series/season/episode on one approved local Sonarr/Radarr source. With no sessionId this may cause Arr to query its configured indexers. No direct indexer access, command, grab, download or monitoring change. Provide source and target {kind:film,movieId,tmdbId?} or {kind:episode,seriesId,seasonNumber,episodeNumber,episodeId?}. Verified native metadata only, no GUIDs/links/arbitrary raw rejection messages. Only allowlisted exact static native rejection reasons are returned with the count, otherwise not exposed. Languages, group, publication date and quality source if reported by Arr are not verified file metadata. Compatible filter excludes packs; rejected and pack views are explicit. A native empty result is not proof of indexer health. A returned sessionId permits read-only pagination/filtering of that bounded observation, for up to 15 minutes within still-authorized exact binding and grant; no new search for a cached page. With an existing sessionId, optionally provide compareRanks: [firstNativeRank, secondNativeRank] (distinct, 1–120); return both redacted observations and signed second-minus-first deltas for size, native score and resolution, with unknown values null. Comparison does not rerank or change rejection decisions, and reads no new source data. Alternatively with an existing sessionId provide compareFileRank (1–120, mutually exclusive with compareRanks): explicitly read the exact current Arr-declared file and recheck the native media pointer. Return release-minus-file size, native score, quality-resolution and language differences only for an unambiguous single-media file. No disk read; packs/shared/absent/ambiguous/changed files are not treated as equivalent, and no new indexer search is run. Native upgrades may replace existing files; no decision or permission changes. Alternatively prepareRank (1–120, existing sessionId, mutually exclusive with comparisons) explicitly re-searches via Arr and rechecks the exact mapped target and unique native identity. Arr may query configured indexers again; use only after an explicit selection. A revalidated result includes an ephemeral preparationRef (at most five minutes and never beyond the original observation or grant). ONLY after the user explicitly confirms this exact selection, call with the same sessionId and confirmPreparationRef, mutually exclusive with all ranks. This records an ephemeral session selection receipt, NOT a persistent command journal or a command. It reads first native queue/history pages and rechecks the exact target; a matching torrent hash or reported historic reference is blocking evidence, no match is never proof of absence. Repeated confirmation returns the same scoped receipt without new native reads. Earlier candidate compatibility is not refreshed and execution is not authorized. No permission, download or command is issued. A new search requires omitting sessionId and all action ranks/references.",
-            inputSchema: privateReleaseSearchInput,
+            description: readOnlyReleaseMode
+              ? "Explicit user-requested interactive release observation on one authorized source; a new request may cause Arr to query its configured indexers. Separate releases:search consent required. Cached session pagination/filter and compareRanks use observed data; compareFileRank explicitly reads the exact current Arr-declared file only. No preparation, confirmation, grab, write, download or command. No direct indexer access. Redacted native observations only; empty is not proof of global absence."
+              : "Explicit interactive release search for one already-visible native film or exact series/season/episode on one approved local Sonarr/Radarr source. With no sessionId this may cause Arr to query its configured indexers. No direct indexer access, command, grab, download or monitoring change. Provide source and target {kind:film,movieId,tmdbId?} or {kind:episode,seriesId,seasonNumber,episodeNumber,episodeId?}. Verified native metadata only, no GUIDs/links/arbitrary raw rejection messages. Only allowlisted exact static native rejection reasons are returned with the count, otherwise not exposed. Languages, group, publication date and quality source if reported by Arr are not verified file metadata. Compatible filter excludes packs; rejected and pack views are explicit. A native empty result is not proof of indexer health. A returned sessionId permits read-only pagination/filtering of that bounded observation, for up to 15 minutes within still-authorized exact binding and grant; no new search for a cached page. With an existing sessionId, optionally provide compareRanks: [firstNativeRank, secondNativeRank] (distinct, 1–120); return both redacted observations and signed second-minus-first deltas for size, native score and resolution, with unknown values null. Comparison does not rerank or change rejection decisions, and reads no new source data. Alternatively with an existing sessionId provide compareFileRank (1–120, mutually exclusive with compareRanks): explicitly read the exact current Arr-declared file and recheck the native media pointer. Return release-minus-file size, native score, quality-resolution and language differences only for an unambiguous single-media file. No disk read; packs/shared/absent/ambiguous/changed files are not treated as equivalent, and no new indexer search is run. Native upgrades may replace existing files; no decision or permission changes. Alternatively prepareRank (1–120, existing sessionId, mutually exclusive with comparisons) explicitly re-searches via Arr and rechecks the exact mapped target and unique native identity. Arr may query configured indexers again; use only after an explicit selection. A revalidated result includes an ephemeral preparationRef (at most five minutes and never beyond the original observation or grant). ONLY after the user explicitly confirms this exact selection, call with the same sessionId and confirmPreparationRef, mutually exclusive with all ranks. This records an ephemeral session selection receipt, NOT a persistent command journal or a command. It reads first native queue/history pages and rechecks the exact target; a matching torrent hash or reported historic reference is blocking evidence, no match is never proof of absence. Repeated confirmation returns the same scoped receipt without new native reads. Earlier candidate compatibility is not refreshed and execution is not authorized. No permission, download or command is issued. A new search requires omitting sessionId and all action ranks/references.",
+            inputSchema: readOnlyReleaseMode
+              ? productionReleaseSearchInput
+              : privateReleaseSearchInput,
             outputSchema: privateReleasePageOutput,
+            ...(releaseMeta ? { _meta: releaseMeta } : {}),
             annotations: {
               readOnlyHint: true,
               destructiveHint: false,
               openWorldHint: true,
             },
           },
-          async (input, ctx) => {
+          async (rawInput, ctx) => {
+            const checked = privateReleaseSearchInput.safeParse(rawInput);
+            if (
+              !checked.success ||
+              (readOnlyReleaseMode &&
+                !productionReleaseSearchInput.safeParse(rawInput).success)
+            )
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "Release observation not visible." },
+                ],
+              };
+            const input = checked.data;
             const signal = AbortSignal.any([
               AbortSignal.timeout(
                 input.sessionId === undefined || input.prepareRank !== undefined
@@ -7606,10 +7642,17 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return {
               content: [{ type: "text", text: JSON.stringify(output.data) }],
               structuredContent: output.data,
+              ...(releaseMeta &&
+              input.compareFileRank === undefined &&
+              input.prepareRank === undefined &&
+              input.confirmPreparationRef === undefined
+                ? { _meta: { "arrpilot/releaseSelection": input } }
+                : {}),
             };
           },
         );
-      if (readReleases)
+      }
+      if (admitReleaseSearch && readReleases)
         server.registerTool(
           "get_release_rejections",
           {

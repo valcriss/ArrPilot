@@ -132,6 +132,7 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
     readMediaEvidence: vi.fn(),
     readQualityProfiles: vi.fn(),
     readWanted: vi.fn(),
+    readReleases: vi.fn(),
     readRadarrLookup: vi.fn(),
     readSonarrLookup: vi.fn(),
     readRadarrMoviePreparation: vi.fn(),
@@ -538,6 +539,62 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
         signal,
       );
     }
+    const releaseActor = {
+      ...actor,
+      scopes: ["library:read", "releases:search"],
+    };
+    const releaseQuery = {
+      source: qSource,
+      target: { kind: "film", movieId: 42, tmdbId: 12345 },
+    };
+    const releaseSession = "10000000-0000-4000-8000-000000000001";
+    expect(await surface.readReleases(actor, releaseQuery, signal)).toBeNull();
+    expect(await surface.readReleases(media, releaseQuery, signal)).toBeNull();
+    expect(
+      await surface.readReleases(releaseActor, releaseQuery, signal),
+    ).toBeNull();
+    expect(readers.readReleases).not.toHaveBeenCalled();
+    readToken.mockResolvedValue(releaseActor);
+    readers.readReleases.mockResolvedValue({ status: "busy" });
+    expect(
+      await surface.readReleases(releaseActor, releaseQuery, signal),
+    ).toEqual({ status: "busy" });
+    expect(readers.readReleases).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scopes: ["library:read"] }),
+      { ...releaseQuery, page: 1, pageSize: 10, filter: "compatible" },
+      signal,
+    );
+    const releaseCalls = readers.readReleases.mock.calls.length;
+    for (const action of [
+      { prepareRank: 1 },
+      { confirmPreparationRef: releaseSession },
+      { compareRanks: [1, 1] },
+    ])
+      expect(
+        await surface.readReleases(
+          releaseActor,
+          { ...releaseQuery, sessionId: releaseSession, ...action },
+          signal,
+        ),
+      ).toBeNull();
+    expect(readers.readReleases.mock.calls.length).toBe(releaseCalls);
+    readers.readReleases.mockResolvedValue({
+      status: "observed",
+      preparation: { status: "revalidated" },
+    });
+    expect(
+      await surface.readReleases(releaseActor, releaseQuery, signal),
+    ).toBeNull();
+    readers.readReleases.mockResolvedValue({ status: "busy" });
+    expect(
+      await surface.readReleases(
+        releaseActor,
+        { ...releaseQuery, sessionId: releaseSession, compareRanks: [1, 2] },
+        signal,
+      ),
+    ).toEqual({ status: "busy" });
+    expect(surface).not.toHaveProperty("executeReleaseGrab");
+    readToken.mockResolvedValue(actor);
     expect(surface).not.toHaveProperty("executeMovieAddition");
     expect(surface).not.toHaveProperty("executeSeriesAddition");
     readToken.mockResolvedValue(actor);

@@ -13,7 +13,8 @@ export default defineConfig(({ mode }) => ({
     mode === "quality" ||
     mode === "lists" ||
     mode === "movie-lookup" ||
-    mode === "series-lookup"
+    mode === "series-lookup" ||
+    mode === "releases"
       ? {
           outDir: `dist/${mode}-build`,
           rollupOptions: { input: `${mode}.html` },
