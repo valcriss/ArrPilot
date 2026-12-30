@@ -11,6 +11,9 @@ const mock = vi.hoisted(() => ({
   interaction: vi.fn(),
   tokenReader: vi.fn(),
   page: vi.fn(),
+  librarySearch: vi.fn(),
+  mediaVersions: vi.fn(),
+  recentlyAdded: vi.fn(),
   endpoint: vi.fn(),
   bridge: vi.fn(),
   bindingStore: vi.fn(),
@@ -44,6 +47,9 @@ vi.mock("./local-private-oauth-provider.js", () => ({
 }));
 vi.mock("./local-mcp-private-arr.js", () => ({
   createLocalMcpApprovedCataloguePage: mock.page,
+  createLocalMcpLibrarySearch: mock.librarySearch,
+  createLocalMcpMediaVersions: mock.mediaVersions,
+  createLocalMcpRecentlyAdded: mock.recentlyAdded,
 }));
 vi.mock("../http/local-mcp-private-catalogue-endpoint.js", () => ({
   createLocalMcpPrivateCatalogueEndpoint: mock.endpoint,
@@ -97,7 +103,15 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
   });
   mock.interaction.mockReturnValue(interaction);
   mock.tokenReader.mockReturnValue(readToken);
-  mock.page.mockReturnValue(vi.fn());
+  const readers = Object.assign(vi.fn(), {
+    readEpisodes: vi.fn(),
+    readMixedCatalogue: vi.fn(),
+    readWorkCatalogue: vi.fn(),
+  });
+  mock.page.mockReturnValue(readers);
+  mock.librarySearch.mockReturnValue(vi.fn());
+  mock.mediaVersions.mockReturnValue(vi.fn());
+  mock.recentlyAdded.mockReturnValue(vi.fn());
   mock.endpoint.mockReturnValue(endpoint);
   const options = {
     admission: {
@@ -115,6 +129,18 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
   } as unknown as Parameters<typeof assembleProductionOAuthRuntime>[0];
   const runtime = await assembleProductionOAuthRuntime(options);
   try {
+    expect(mock.endpoint.mock.lastCall?.[0]).toMatchObject({
+      readEpisodes: readers.readEpisodes,
+      readMixedCatalogue: readers.readMixedCatalogue,
+      readWorkCatalogue: readers.readWorkCatalogue,
+      listInstances: expect.any(Function),
+      librarySearch: expect.any(Function),
+      mediaVersions: expect.any(Function),
+      recentlyAdded: expect.any(Function),
+    });
+    expect(mock.endpoint.mock.lastCall?.[0]).not.toHaveProperty(
+      "executeTargetedSearch",
+    );
     function send(
       url: string,
       method = "GET",

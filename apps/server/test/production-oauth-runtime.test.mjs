@@ -490,6 +490,53 @@ test(
             headers: { Accept: "application/json, text/event-stream" },
           });
           assert.equal(init.status, 200, init.body);
+          const tools = await send("/mcp", {
+            authorization: access.access_token,
+            body: { jsonrpc: "2.0", id: 5, method: "tools/list" },
+            headers: {
+              Accept: "application/json, text/event-stream",
+              "MCP-Protocol-Version": "2025-11-25",
+            },
+          });
+          assert.equal(tools.status, 200, tools.body);
+          for (const name of [
+            "list_instances",
+            "search_library",
+            "list_library_movies",
+            "list_library_series",
+            "export_library",
+            "read_local_arr_mixed_catalogue",
+            "read_local_arr_work_catalogue",
+            "list_local_sonarr_episodes",
+            "get_media_versions",
+            "get_recently_added",
+          ])
+            assert.ok(tools.body.includes(name), name);
+          assert.doesNotMatch(tools.body, /"name":"execute_/);
+          const instances = await send("/mcp", {
+            authorization: access.access_token,
+            body: {
+              jsonrpc: "2.0",
+              id: 6,
+              method: "tools/call",
+              params: { name: "list_instances", arguments: {} },
+            },
+            headers: {
+              Accept: "application/json, text/event-stream",
+              "MCP-Protocol-Version": "2025-11-25",
+            },
+          });
+          assert.equal(instances.status, 200, instances.body);
+          assert.ok(
+            instances.body.includes("Approved fixture"),
+            instances.body,
+          );
+          assert.ok(instances.body.includes(source));
+          assert.doesNotMatch(
+            instances.body,
+            /Foreign fixture|fixture-only-key|synthetic.invalid|radarr.fixture.invalid/,
+          );
+          assert.ok(!instances.body.includes(foreign));
           if (nativeHttp) {
             assert.equal(nativeHits.length, nativeHitsBeforeConsent);
             const read = await send("/mcp", {
@@ -549,6 +596,27 @@ test(
               !foreignRead.body.includes("Synthetic private HTTP title"),
             );
             assert.equal(nativeHits.length, before);
+            const search = await send("/mcp", {
+              authorization: access.access_token,
+              body: {
+                jsonrpc: "2.0",
+                id: 7,
+                method: "tools/call",
+                params: {
+                  name: "list_library_movies",
+                  arguments: { sources: [source] },
+                },
+              },
+              headers: {
+                Accept: "application/json, text/event-stream",
+                "MCP-Protocol-Version": "2025-11-25",
+              },
+            });
+            assert.equal(search.status, 200, search.body);
+            assert.ok(
+              search.body.includes("Synthetic private HTTP title"),
+              search.body,
+            );
           }
           const grantsView = await send("/api/v1/session/oauth-grants");
           assert.equal(grantsView.status, 200, grantsView.body);

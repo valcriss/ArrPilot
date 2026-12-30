@@ -178,6 +178,18 @@ conserve les activations et consentements HTTPS existants, sans les réattribuer
 L'essai de qualification utilise une IP privée fictive isolée par namespace et
 une source synthétique, jamais un endpoint Arr réel.
 
+### Capacités MCP du consentement lecture bibliothèque
+
+Le grant de production `library:read` permet de découvrir les seules instances
+actives explicitement approuvées (`list_instances`), lire une page de catalogue,
+chercher/filtrer/exporter les copies autorisées, consulter les épisodes,
+rapprocher les catalogues et versions et consulter les ajouts récents. La liste
+ne renvoie ni URL, IP, clé, autre compte ni droit d'écriture. Les résultats
+sont filtrés par le grant OAuth réévalué, la permission active et le fichier de
+pins ; la découverte ne contacte pas les instances. Les capacités et scopes
+relatifs aux téléchargements, historique, diagnostics, recherches externes,
+automatisation et écriture ne sont pas ajoutés par ce grant.
+
 ## English summary
 
 This is a candidate-only package, not a stable release. Use the root Compose
