@@ -1,6 +1,7 @@
 """The real-client receipt cannot substitute local SDK or release evidence."""
 import importlib.util
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -22,6 +23,9 @@ def filled():
     for client in receipt["clients"].values():
         client.update(basis="manual-real-client", version="1.2.3", testedAt=NOW)
         client["observations"] = {key: "passed" for key in RECEIPT.ASSERTIONS}
+        client["appObservations"] = {
+            app: {key: "passed" for key in RECEIPT.APP_ASSERTIONS} for app in RECEIPT.APP_IDS
+        }
     return receipt
 
 
@@ -37,15 +41,22 @@ class HostReceiptTests(unittest.TestCase):
             self.assertEqual(set(host["scenarios"].values()), {"not-run"})
             self.assertEqual(set(host["remainingAssertions"]), set(RECEIPT.ASSERTIONS))
             self.assertFalse(host["versionKnown"])
+            self.assertEqual(len(host["remainingAppAssertions"]),
+                             len(RECEIPT.APP_IDS) * len(RECEIPT.APP_ASSERTIONS))
+            self.assertEqual({app["status"] for app in host["apps"].values()}, {"not-run"})
         self.assertFalse(result["releaseReady"])
         self.assertFalse(result["realClientQualificationVerified"])
 
     def test_complete_manual_claims_never_prove_qualification_or_release(self):
         result = self.summary(filled())
         self.assertEqual(result["checklistState"], "all-assertions-declared-passed")
+        self.assertEqual(result["schemaVersion"], 2)
+        self.assertEqual(result["receiptSchemaVersion"], 2)
         for host in result["clients"].values():
             self.assertEqual(set(host["scenarios"].values()), {"passed"})
             self.assertEqual(host["remainingAssertions"], [])
+            self.assertEqual(host["remainingAppAssertions"], [])
+            self.assertEqual({app["status"] for app in host["apps"].values()}, {"passed"})
         self.assertEqual(result["evidenceBasis"], "operator-declared-not-independently-verified")
         self.assertFalse(result["releaseReady"])
         self.assertFalse(result["realClientQualificationVerified"])
@@ -53,6 +64,8 @@ class HostReceiptTests(unittest.TestCase):
     def test_host_without_app_is_not_green_even_with_text_fallback(self):
         item = filled()
         item["clients"]["Claude"]["observations"]["appSandboxView"] = "unsupported"
+        for app in item["clients"]["Claude"]["appObservations"].values():
+            app["web"] = "unsupported"
         result = self.summary(item)
         self.assertEqual(result["checklistState"], "incomplete")
         claude = result["clients"]["Claude"]
@@ -184,6 +197,82 @@ class HostReceiptTests(unittest.TestCase):
         expected = {key: scenario for scenario, group in RECEIPT.SCENARIOS.items()
                     for key in group}
         self.assertEqual(keys, expected)
+
+    def test_matrix_matches_all_v1_registry_resource_ids(self):
+        registry = (SCRIPT.parents[2] / "apps/server/src/http/local-mcp-library-app.ts").read_text(
+            encoding="utf-8"
+        )
+        resources = re.findall(r'ui://arrpilot/([a-z-]+)\.html', registry)
+        self.assertEqual(len(resources), len(set(resources)))
+        self.assertEqual(set(resources), set(RECEIPT.APP_IDS))
+        self.assertEqual(len(RECEIPT.APP_IDS), 13)
+
+    def test_aggregate_pass_requires_each_app_not_only_generic_claim(self):
+        for aggregate, assertion in RECEIPT.APP_AGGREGATES.items():
+            for outcome in ("blocked", "failed", "not-run"):
+                item = filled()
+                item["clients"]["Claude"]["appObservations"]["series-preparation"][assertion] = outcome
+                with self.subTest(aggregate=aggregate, outcome=outcome), self.assertRaises(RECEIPT.Refused):
+                    self.summary(item)
+                item["clients"]["Claude"]["observations"][aggregate] = outcome
+                result = self.summary(item)
+                self.assertEqual(result["checklistState"], "incomplete")
+                self.assertEqual(result["clients"]["Claude"]["remainingAppAssertions"],
+                                 ["series-preparation." + assertion])
+                self.assertEqual(result["clients"]["ChatGPT"]["remainingAppAssertions"], [])
+
+    def test_revocation_is_required_for_each_app_even_generic_denial_passed(self):
+        item = filled()
+        claude = item["clients"]["Claude"]
+        claude["appObservations"]["release-observation"]["revocation"] = "failed"
+        result = self.summary(item)
+        self.assertEqual(result["checklistState"], "incomplete")
+        self.assertEqual(result["clients"]["Claude"]["scenarios"]["C6"], "passed")
+        self.assertEqual(result["clients"]["Claude"]["scenarios"]["C7"], "blocked")
+        self.assertEqual(result["clients"]["Claude"]["apps"]["release-observation"]["status"], "blocked")
+
+    def test_app_specific_basis_and_unknown_fields_refused(self):
+        for change in (
+            lambda apps: apps.pop("library-overview"),
+            lambda apps: apps.update(other={"web": "passed"}),
+            lambda apps: apps["library-overview"].pop("web"),
+            lambda apps: apps["library-overview"].update(url="private-unknown"),
+            lambda apps: apps["library-overview"].update(web=True),
+            lambda apps: apps["library-overview"].update(textFallback="unsupported"),
+            lambda apps: apps["library-overview"].update(revocation="unsupported"),
+        ):
+            item = filled()
+            change(item["clients"]["Claude"]["appObservations"])
+            with self.subTest(change=change), self.assertRaises(RECEIPT.Refused) as exc:
+                self.summary(item)
+            self.assertNotIn("private-unknown", str(exc.exception))
+        item = RECEIPT.template(REVISION, DIGEST)
+        item["clients"]["Claude"]["appObservations"]["movie-lookup"]["web"] = "passed"
+        with self.assertRaises(RECEIPT.Refused):
+            self.summary(item)
+        item["clients"]["Claude"].update(basis="manual-real-client", version="1.2.3", testedAt=NOW)
+        self.assertEqual(self.summary(item)["clients"]["Claude"]["scenarios"]["C7"], "incomplete")
+
+    def test_unsupported_claim_with_positive_app_evidence_refused(self):
+        item = filled()
+        item["clients"]["Claude"]["observations"]["mobileView"] = "unsupported"
+        with self.assertRaises(RECEIPT.Refused):
+            self.summary(item)
+
+    def test_legacy_generic_receipt_never_proves_per_app_acceptance(self):
+        item = filled()
+        item["schemaVersion"] = 1
+        for client in item["clients"].values():
+            del client["appObservations"]
+        result = self.summary(item)
+        self.assertEqual(result["schemaVersion"], 2)
+        self.assertEqual(result["receiptSchemaVersion"], 1)
+        self.assertEqual(result["checklistState"], "incomplete")
+        for host in result["clients"].values():
+            self.assertEqual(host["scenarios"]["C7"], "incomplete")
+            self.assertEqual(host["appEvidence"], "legacy-matrix-missing")
+        self.assertFalse(result["realClientQualificationVerified"])
+        self.assertFalse(result["releaseReady"])
 
     def test_templates_are_independent_and_reject_bad_candidate(self):
         item = RECEIPT.template(REVISION, DIGEST)

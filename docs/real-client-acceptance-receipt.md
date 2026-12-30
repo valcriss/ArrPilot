@@ -83,7 +83,53 @@ pas uniquement sur une phrase de l'assistant.
 | C8       | `testConnectionRemoved`             | Connexions de test retirées des clients / Test connections removed                                                    |
 | C8       | `noPersonalDataOrRealDownload`      | Aucun compte/donnée personnel ni téléchargement réel / No personal data or real media download                        |
 
-Pour C7, vérifier toutes les Apps que le candidat annonce, en particulier la bibliothèque et le calendrier groupé si elles sont présentes. Tester les filtres/pages à source inchangée, les dates divergentes, la couverture partielle, le texte hostile inerte et le refus après révocation. Ne déclarer `appSandboxView` ou `mobileView` réussi que si chaque vue annoncée a été essayée avec succès sur le client et le format correspondant.
+### Matrice C7 par App / Per-App C7 matrix
+
+Le relevé v2 contient `appObservations` pour **chacun des 13 domaines V1**
+ci-dessous, séparément par client et lié à la même identité du candidat.
+Le catalogue doit être relevé en lecture seule sur le compte de recette :
+une App non annoncée ou non accessible n'est pas exemptée (`blocked`), pas
+un succès. Ne pas élargir les droits du compte pour masquer un refus.
+
+Pour chaque App, renseigner quatre assertions :
+
+- `web` : affichage intégré réel sur le client web, navigation/clavier,
+  texte hostile inerte, requêtes uniquement via l'hôte et source exacte.
+- `mobile` : même parcours effectivement essayé sur le client mobile ;
+  vérifier lisibilité, gestes/clavier et absence de débordement horizontal.
+- `textFallback` : même opération consultative en texte, mêmes droits,
+  sélection, données et refus ; aucun effet natif supplémentaire.
+- `revocation` : après révocation du droit ou jeton de recette, vérifier
+  refus de l'appel suivant, effacement ou invalidation de la vue et absence
+  d'appel natif. Tester le fallback si l'App est indisponible ; ne pas
+  annoncer un contrôle de vue non réalisé.
+
+| Identifiant (`ui://arrpilot/<id>.html`) | Point distinctif à observer / Distinct behavior to check                                                                                  |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `library-overview`                      | Filtre et page à sources inchangées, copies distinctes, couverture partielle / Filter, page, distinct copies, partial coverage            |
+| `grouped-calendar`                      | Fenêtre UTC, divergences de dates, événements et pages / UTC window, conflicting dates, events and pages                                  |
+| `source-diagnostics`                    | Sources sélectionnées, états inconnus, aucune réparation / Selected sources, unknowns, no repair                                          |
+| `download-queue`                        | File et statut déclarés, filtre, aucun grab/import affirmé / Declared queue and status, filtering, no inferred grab/import                |
+| `instance-health`                       | Observation de santé bornée, donnée périmée ou inconnue, aucune relance / Bounded health history, stale/unknown data, no restart          |
+| `wanted-media`                          | Manquants et cutoff distincts, filtre/page, aucune recherche native / Missing and cutoff distinct, filter/page, no native search          |
+| `quality-profiles`                      | Profil natif déclaré et source exacte, aucune modification / Declared native profile, exact source, no edit                               |
+| `personal-lists`                        | Liste et page exactes, droits et autorisation inchangés / Exact list/page, unchanged source and grants                                    |
+| `movie-lookup`                          | Choix TMDB exact malgré homonymies, absence de présence ou de fichier inventés / Exact TMDB identity, no invented presence/file           |
+| `series-lookup`                         | Choix TVDB exact, saisons connues, inconnues non inventées / Exact TVDB identity, known seasons, unknowns preserved                       |
+| `release-observation`                   | Résultats/échecs et comparaison cached exacts ; aucune action de téléchargement / Exact cached result/rejection comparison, no download   |
+| `movie-preparation`                     | Prévisualisation profil/dossier/mode explicites, aucun ajout / Explicit settings preview, no addition                                     |
+| `series-preparation`                    | Prévisualisation de saisons concrètes, S00 et futures séparées, aucun ajout / Exact season preview, specials/future separate, no addition |
+
+`unsupported` est autorisé pour les contrôles `web` et `mobile` uniquement
+si cette capacité hôte est effectivement absente. Les deux autres restent
+requis. Une assertion globale `appSandboxView`, `mobileView` ou
+`sameScopeTextFallback` ne peut être marquée `passed` tant que toutes les
+assertions détaillées correspondantes ne le sont pas. Un `unsupported`
+global impose la même absence dans chaque App. La vue C7 reste incomplète
+si un contrôle détaillé n'est pas réussi. Les anciens relevés v1 restent
+lisibles mais n'apportent pas de preuve par App ; C7 et la checklist ne
+peuvent pas devenir complets sur la seule déclaration agrégée. La sortie
+est au format v2 et précise la version du relevé (`receiptSchemaVersion`).
 
 Une capacité absente ne donne jamais un succès à C7. En particulier, le
 fallback peut réussir alors que MCP Apps ou la progression est indisponible.
@@ -103,8 +149,9 @@ python3 tests/docker/private-mcp-host-receipt.py report \
 Le contrôle hors ligne refuse les champs inconnus ou dupliqués, le mélange
 de candidats, les versions/dates mal formées et les états incohérents.
 Il sépare les scénarios réussis, bloqués, non joués et incomplets pour les
-deux clients, ainsi que la matrice des capacités. Il ne rend pas les
-entrées brutes et ne crée aucun fichier automatiquement.
+deux clients, ainsi que la matrice des capacités et les assertions par App
+restantes (`remainingAppAssertions`). Il ne rend pas les entrées brutes et
+ne crée aucun fichier automatiquement.
 
 La sortie `all-assertions-declared-passed` signifie uniquement que les
 assertions **déclarées par l'opérateur** sont complètes avec les versions
@@ -125,7 +172,15 @@ test record `manual-real-client`, a UTC timestamp, the public numeric
 version (or `not-disclosed` if unavailable), and results for the assertions
 in the table. Use `passed`, `failed`, `blocked`, `not-run`, or
 `unsupported` only for the four host-specific capabilities. Text fallback
-success does not prove Apps, mobile, native confirmations or progress. For C7, exercise every App advertised by the candidate, including library and grouped calendar when present, preserving source and filter constraints, conflicting dates, partial coverage and denial after revocation; declare the UI/mobile assertion passed only if all advertised views were observed in the corresponding host and format.
+success does not prove Apps, mobile, native confirmations or progress. The v2
+receipt enumerates all 13 V1 App resources, with separate web, mobile,
+text fallback and revocation checks per real host. A missing/unadvertised
+App is blocked, never exempted; aggregate passes require every corresponding
+App pass and aggregate unsupported requires every corresponding UI check
+unsupported. Text fallback and revocation cannot be marked unsupported.
+Legacy v1 receipts remain readable but their generic C7 claims cannot
+complete per-App qualification. Use the per-domain checklist above and
+record only observed outcomes with the same candidate and synthetic data.
 Do not include account details, private URLs, secrets, transcripts or media
 data. Do not mix different client versions/candidates in one receipt.
 Run `report` with expected identities supplied independently. A valid

@@ -8,6 +8,8 @@ export const diagnosticsAppUri = "ui://arrpilot/source-diagnostics.html";
 export const queueAppUri = "ui://arrpilot/download-queue.html";
 export const healthAppUri = "ui://arrpilot/instance-health.html";
 export const wantedAppUri = "ui://arrpilot/wanted-media.html";
+export const moviePreparationAppUri = "ui://arrpilot/movie-preparation.html";
+export const seriesPreparationAppUri = "ui://arrpilot/series-preparation.html";
 export const releaseAppUri = "ui://arrpilot/release-observation.html";
 export const movieLookupAppUri = "ui://arrpilot/movie-lookup.html";
 export const seriesLookupAppUri = "ui://arrpilot/series-lookup.html";
@@ -95,6 +97,22 @@ export function loadSeriesLookupApp(
 export function loadReleaseApp(
   path = new URL(
     "../../../mcp-apps/dist/release-observation.html",
+    import.meta.url,
+  ),
+): string | null {
+  return loadApp(path);
+}
+export function loadMoviePreparationApp(
+  path = new URL(
+    "../../../mcp-apps/dist/movie-preparation.html",
+    import.meta.url,
+  ),
+): string | null {
+  return loadApp(path);
+}
+export function loadSeriesPreparationApp(
+  path = new URL(
+    "../../../mcp-apps/dist/series-preparation.html",
     import.meta.url,
   ),
 ): string | null {
@@ -276,6 +294,32 @@ export function registerReleaseApp(
     "arrpilot_release_observation_view",
     "ArrPilot release observations",
     "release observations",
+  );
+}
+export function registerMoviePreparationApp(
+  server: Pick<McpServer, "registerResource">,
+  html: string,
+) {
+  return registerReadOnlyApp(
+    server,
+    html,
+    moviePreparationAppUri,
+    "arrpilot_movie_preparation_view",
+    "ArrPilot movie preparation",
+    "movie preparation",
+  );
+}
+export function registerSeriesPreparationApp(
+  server: Pick<McpServer, "registerResource">,
+  html: string,
+) {
+  return registerReadOnlyApp(
+    server,
+    html,
+    seriesPreparationAppUri,
+    "arrpilot_series_preparation_view",
+    "ArrPilot series preparation",
+    "series preparation",
   );
 }
 function registerReadOnlyApp(

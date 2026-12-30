@@ -15,6 +15,12 @@ import {
   listsAppUri,
   movieLookupAppUri,
   releaseAppUri,
+  moviePreparationAppUri,
+  seriesPreparationAppUri,
+  loadMoviePreparationApp,
+  loadSeriesPreparationApp,
+  registerMoviePreparationApp,
+  registerSeriesPreparationApp,
   loadReleaseApp,
   registerReleaseApp,
   seriesLookupAppUri,
@@ -82,6 +88,8 @@ test("library App asset loader fails closed when absent, oversized, malformed or
     expect(loadListsApp(url)).toBe(html);
     expect(loadMovieLookupApp(url)).toBe(html);
     expect(loadReleaseApp(url)).toBe(html);
+    expect(loadMoviePreparationApp(url)).toBe(html);
+    expect(loadSeriesPreparationApp(url)).toBe(html);
     expect(loadSeriesLookupApp(url)).toBe(html);
     expect(loadListsApp(pathToFileURL(join(dir, "missing.html")))).toBeNull();
     const alias = join(dir, "alias.html");
@@ -138,6 +146,8 @@ test("MCP App resource metadata is normalized, private and static; no data tool 
       [movieLookupAppUri, registerMovieLookupApp(server, html)],
       [releaseAppUri, registerReleaseApp(server, html)],
       [seriesLookupAppUri, registerSeriesLookupApp(server, html)],
+      [moviePreparationAppUri, registerMoviePreparationApp(server, html)],
+      [seriesPreparationAppUri, registerSeriesPreparationApp(server, html)],
     ])
       expect(meta).toEqual({
         ui: { resourceUri: uri, visibility: ["model", "app"] },
@@ -195,6 +205,16 @@ test("MCP App resource metadata is normalized, private and static; no data tool 
           { uri: releaseAppUri, mimeType: libraryAppMime, _meta: metadata },
           {
             uri: seriesLookupAppUri,
+            mimeType: libraryAppMime,
+            _meta: metadata,
+          },
+          {
+            uri: moviePreparationAppUri,
+            mimeType: libraryAppMime,
+            _meta: metadata,
+          },
+          {
+            uri: seriesPreparationAppUri,
             mimeType: libraryAppMime,
             _meta: metadata,
           },
@@ -278,7 +298,13 @@ test("MCP App resource metadata is normalized, private and static; no data tool 
     expect(
       await rpc("resources/read", { uri: listsAppUri + "?source=other" }),
     ).toHaveProperty("error");
-    for (const uri of [movieLookupAppUri, seriesLookupAppUri, releaseAppUri]) {
+    for (const uri of [
+      movieLookupAppUri,
+      seriesLookupAppUri,
+      releaseAppUri,
+      moviePreparationAppUri,
+      seriesPreparationAppUri,
+    ]) {
       expect(await rpc("resources/read", { uri })).toMatchObject({
         result: {
           contents: [

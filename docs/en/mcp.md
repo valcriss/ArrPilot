@@ -49,6 +49,8 @@ The [MCP Apps SDK](https://github.com/modelcontextprotocol/ext-apps) is pinned f
 
 Production `releases:search` is separate from media:search, download/write and grab authority. The explicit user-requested `search_local_arr_release_page` can cause Arr to query its configured indexers; bounded cached pages, rank comparisons, rejection summaries and separately requested file comparison are read-only. The `ui://arrpilot/release-observation.html` App uses only cached pages/filter and two visible selected native ranks, never a new indexer query, preparation, confirmation or grab. Native decisions are reported, not authorization or file proof.
 
+`prepare_movie_addition` and `prepare_series_addition` expose optional read-only preparation Apps under explicit library:read and media:search grants. Select visible profile/folder/tag references, planned mode, and exact known seasons (including specials and future-season policy separately) for a consultative preview. Arr may reread metadata/settings only on an explicit preview action; no addition, confirmation, native monitoring, automatic search or download is executed. Already-observed registration remains read-only.
+
 ## Acceptance record for the two real clients
 
 Run separately for Claude and ChatGPT, using the same candidate revision and a test environment containing only synthetic data and sources. Opening a test HTTPS endpoint, its network scope and any write rehearsal require separate authorization. Do not use personal Arr accounts, keys or instances. Before the session, verify the host and account's current capabilities (custom connector, OAuth, tools and MCP Apps), without assuming availability.
@@ -68,7 +70,7 @@ For each client record host name and version, test revision/digest, UTC date and
 
 ## Offline acceptance receipt
 
-The [secret-free C1–C8 receipt](https://github.com/valcriss/ArrPilot/blob/main/docs/real-client-acceptance-receipt.md) provides a client/version matrix, empty template, closed observation fields and offline validation against the exact Git revision and OCI runtime index digest. Even all declared passes neither independently establish native effects nor authorize a connection or publication. Unsupported Apps or progress remain distinct from an observed success.
+The [secret-free C1–C8 receipt](https://github.com/valcriss/ArrPilot/blob/main/docs/real-client-acceptance-receipt.md) provides a client/version and per-App matrix (web, mobile, text fallback, revocation), empty template, closed observation fields and offline validation against the exact Git revision and OCI runtime index digest. Even all declared passes neither independently establish native effects nor authorize a connection or publication. Unsupported Apps or progress remain distinct from an observed success.
 
 ## Conversation examples for the test catalogue
 

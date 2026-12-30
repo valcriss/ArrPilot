@@ -23,7 +23,9 @@ assert.ok(
         mode === "lists" ||
         mode === "movie-lookup" ||
         mode === "series-lookup" ||
-        mode === "releases")),
+        mode === "releases" ||
+        mode === "movie-preparation" ||
+        mode === "series-preparation")),
 );
 const output = new URL("../dist/", import.meta.url);
 const dir = mode ? new URL(`${mode}-build/`, output) : output;
@@ -48,7 +50,11 @@ const filename =
                     ? "series-lookup.html"
                     : mode === "releases"
                       ? "release-observation.html"
-                      : "library-overview.html";
+                      : mode === "movie-preparation"
+                        ? "movie-preparation.html"
+                        : mode === "series-preparation"
+                          ? "series-preparation.html"
+                          : "library-overview.html";
 const htmlFile = new URL(mode ? `${mode}.html` : "index.html", dir);
 const html = await readFile(htmlFile, "utf8");
 const scripts = [
