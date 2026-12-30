@@ -126,6 +126,7 @@ import {
   createVerifiedPrivateCurrentFileReader,
   createVerifiedPrivateReleaseReader,
   createVerifiedPrivateRadarrLookupReader,
+  createVerifiedLookupPresenceReader,
   createVerifiedPrivateRadarrCollectionsReader,
   createVerifiedPrivateSonarrLookupReader,
   createVerifiedRadarrMoviePreparationReader,
@@ -2041,8 +2042,26 @@ export function createPrivateArrDraftInspection(
       async (read, approved, permit, revision) => {
         if (approved.kind !== "Sonarr" || !(await permit.canContinue()))
           return null;
-        if (query.data.sessionId !== undefined)
-          return sonarrLookupPages.read(query.data, actor, scope, revision);
+        if (query.data.sessionId !== undefined) {
+          const page = sonarrLookupPages.read(
+            query.data,
+            actor,
+            scope,
+            revision,
+          );
+          const candidateId = query.data.verifyPresenceId;
+          if (candidateId === undefined) return page;
+          if (!page || !page.candidates.some((c) => c.tvdbId === candidateId))
+            return null;
+          const presenceCheck = await createVerifiedLookupPresenceReader(read)(
+            approved,
+            permit,
+            candidateId,
+          );
+          return presenceCheck && (await permit.canContinue())
+            ? { ...page, presenceCheck }
+            : null;
+        }
         const value = await createVerifiedPrivateSonarrLookupReader(read)(
           approved,
           permit,
@@ -2113,8 +2132,26 @@ export function createPrivateArrDraftInspection(
       async (read, approved, permit, revision) => {
         if (approved.kind !== "Radarr" || !(await permit.canContinue()))
           return null;
-        if (query.data.sessionId !== undefined)
-          return radarrLookupPages.read(query.data, actor, scope, revision);
+        if (query.data.sessionId !== undefined) {
+          const page = radarrLookupPages.read(
+            query.data,
+            actor,
+            scope,
+            revision,
+          );
+          const candidateId = query.data.verifyPresenceId;
+          if (candidateId === undefined) return page;
+          if (!page || !page.candidates.some((c) => c.tmdbId === candidateId))
+            return null;
+          const presenceCheck = await createVerifiedLookupPresenceReader(read)(
+            approved,
+            permit,
+            candidateId,
+          );
+          return presenceCheck && (await permit.canContinue())
+            ? { ...page, presenceCheck }
+            : null;
+        }
         const value = await createVerifiedPrivateRadarrLookupReader(read)(
           approved,
           permit,

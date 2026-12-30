@@ -31,6 +31,17 @@ const labels = {
       "Résultats bornés : d’autres réponses du fournisseur ne sont pas affichées.",
     empty:
       "Aucun résultat dans cette réponse. Cela ne prouve pas une absence globale.",
+    checkPresence: "Vérifier la présence locale",
+    registered: "Inscription observée dans la source",
+    notObserved: "Inscription non observée dans cette source",
+    presenceUnavailable: "Vérification indisponible",
+    profile: "Profil déclaré",
+    file: "Fichier déclaré par Radarr",
+    fileReported: "Présent (signalé)",
+    fileNone: "Absent (signalé)",
+    quality: "Qualité signalée",
+    presenceLimit:
+      "Vérification de la source uniquement, pas du disque ni d’un téléchargement.",
     details: "Consulter le détail",
     back: "Retour aux résultats",
     selection: "Détail consulté",
@@ -65,7 +76,7 @@ const labels = {
     daily: "Quotidienne",
     nextAiring: "Prochaine diffusion signalée",
     disclaimer:
-      "Ni présence dans Arr, ni fichier, ni éligibilité à un téléchargement n’ont été vérifiés. Aucun ajout, aucune recherche de release et aucune requête de métadonnées supplémentaire ne sont déclenchés par cette vue. Les affiches externes ne sont pas chargées.",
+      "Sans vérification explicite, la présence dans Arr reste inconnue. Aucun fichier sur disque ni téléchargement n’est vérifié. Aucun ajout, recherche de release ou appel de métadonnées supplémentaire n’est déclenché par cette vue. Les affiches externes ne sont pas chargées.",
   },
   en: {
     radarr: "Movie search",
@@ -88,6 +99,17 @@ const labels = {
     truncated:
       "Bounded results: additional provider responses are not displayed.",
     empty: "No result in this response. This is not proof of global absence.",
+    checkPresence: "Check local registration",
+    registered: "Registration observed in this source",
+    notObserved: "Registration not observed in this source",
+    presenceUnavailable: "Verification unavailable",
+    profile: "Reported profile",
+    file: "File reported by Radarr",
+    fileReported: "Present (reported)",
+    fileNone: "Absent (reported)",
+    quality: "Reported quality",
+    presenceLimit:
+      "Source verification only, not disk or download verification.",
     details: "View details",
     back: "Back to results",
     selection: "Viewed details",
@@ -122,7 +144,7 @@ const labels = {
     daily: "Daily",
     nextAiring: "Reported next airing",
     disclaimer:
-      "Arr registration, files and download eligibility are not verified. This view does not add media, search releases or perform additional metadata calls. External poster images are not loaded.",
+      "Without an explicit check, Arr registration remains unknown. No disk file or download is verified. This view does not add media, search releases or perform additional metadata calls. External poster images are not loaded.",
   },
 } as const;
 export function LookupView({
@@ -161,6 +183,58 @@ export function LookupView({
   const choose = (id: number | null) => {
     local.current = true;
     setPicked(id === null ? null : { version: state.version, id });
+  };
+  const presence = (id: number) => {
+    const check = d?.presenceCheck?.candidateId === id ? d.presenceCheck : null;
+    return d?.pagination ? (
+      <>
+        <Button
+          disabled={!canNavigate}
+          onClick={() => {
+            if (pageAction({ verifyPresenceId: id })) local.current = true;
+          }}
+        >
+          {t.checkPresence}
+        </Button>
+        {check && (
+          <div role="status">
+            <p>
+              {check.state === "registered"
+                ? t.registered
+                : check.state === "not-observed"
+                  ? t.notObserved
+                  : t.presenceUnavailable}
+            </p>
+            {check.state !== "unavailable" && (
+              <p>
+                {t.observed}:{" "}
+                <time dateTime={new Date(check.observedAtMs).toISOString()}>
+                  {new Date(check.observedAtMs).toLocaleString(language)}
+                </time>
+              </p>
+            )}
+            {check.state === "registered" && (
+              <p>
+                {t.profile}: {check.profileId ?? t.unknown}
+                {kind === "radarr" && (
+                  <>
+                    {" "}
+                    · {t.file}:{" "}
+                    {check.fileState === "reported"
+                      ? t.fileReported
+                      : check.fileState === "none"
+                        ? t.fileNone
+                        : t.unknown}{" "}
+                    · {t.quality}: {check.quality ?? t.unknown}
+                  </>
+                )}
+              </p>
+            )}
+            <p className="view-note">{t.presenceLimit}</p>
+          </div>
+        )}
+      </>
+    ) : null;
   };
   return (
     <main className="library-view" aria-label={t[kind]}>
@@ -235,6 +309,7 @@ export function LookupView({
                       >
                         {t.details}
                       </Button>
+                      {presence(canonicalId(c))}
                     </li>
                   ))}
                 </ul>
@@ -271,6 +346,7 @@ export function LookupView({
                 {detail.title}
               </h3>
               <Button onClick={() => choose(null)}>{t.back}</Button>
+              {presence(canonicalId(detail))}
               <p>
                 {kind === "radarr" ? "TMDB" : "TVDB"} {canonicalId(detail)}
                 {detail.imdbId ? " · IMDb " + detail.imdbId : ""}

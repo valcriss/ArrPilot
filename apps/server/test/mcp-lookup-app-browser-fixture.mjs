@@ -18,7 +18,8 @@ export async function makeLookupAppBrowserFixture(kind, paged = false) {
   };
   const reads = [];
   const pages = createPrivateLookupPages();
-  let providerCalls = 0;
+  let providerCalls = 0,
+    presenceCalls = 0;
   let scopes = ["library:read", "media:search"];
   const common = {
     imdbId: "tt1234567",
@@ -65,8 +66,38 @@ export async function makeLookupAppBrowserFixture(kind, paged = false) {
       mode === "radarr"
         ? { ...movie, tmdbId: 43, title: "Fixture alternate" }
         : { ...series, tvdbId: 53, title: "Fixture alternate" };
-    if (paged && input.sessionId !== undefined)
-      return pages.read(input, "fixture-actor", token, "fixture-revision");
+    if (paged && input.sessionId !== undefined) {
+      const page = pages.read(
+        input,
+        "fixture-actor",
+        token,
+        "fixture-revision",
+      );
+      if (input.verifyPresenceId === undefined) return page;
+      if (
+        !page ||
+        !page.candidates.some(
+          (c) =>
+            (mode === "radarr" ? c.tmdbId : c.tvdbId) ===
+            input.verifyPresenceId,
+        )
+      )
+        return null;
+      presenceCalls++;
+      return {
+        ...page,
+        presenceCheck: {
+          state: "registered",
+          candidateId: input.verifyPresenceId,
+          observedAtMs: Date.now(),
+          nativeId: 7,
+          profileId: 3,
+          monitored: true,
+          fileState: mode === "radarr" ? "reported" : "unknown",
+          quality: mode === "radarr" ? "Bluray-1080p" : null,
+        },
+      };
+    }
     ++providerCalls;
     const observation = {
       state: "observed",
@@ -141,6 +172,7 @@ export async function makeLookupAppBrowserFixture(kind, paged = false) {
     query,
     reads: () => reads.map((x) => ({ ...x })),
     providerCalls: () => providerCalls,
+    presenceCalls: () => presenceCalls,
     dropScope: () => {
       scopes = ["library:read"];
     },

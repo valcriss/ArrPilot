@@ -5028,7 +5028,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "search_local_radarr_titles",
           {
             description:
-              "Explicit on-demand metadata lookup for new movie titles through one approved active Radarr source. Radarr may contact its metadata provider; use only for a user-requested lookup. Title with optional year or exact TMDB/IMDb identity. Default page 10 (max 30); use exact query, sessionId and page for cached navigation (30 min, no new provider call). No release search, addition, monitoring change or download. Results are reported provider metadata, local registration is not checked. An empty result does not prove global absence. Requires separate media:search consent.",
+              "Explicit on-demand metadata lookup for new movie titles through one approved active Radarr source. Radarr may contact its metadata provider; use only for a user-requested lookup. Title with optional year or exact TMDB/IMDb identity. Default page 10 (max 30); use exact query, sessionId and page for cached navigation (30 min, no new provider call). No release search, addition, monitoring change or download. Results are reported provider metadata; local registration is not checked unless verifyPresenceId selects one candidate on the exact cached page. A fresh exact local registration GET may report profile and Radarr file quality, never disk or download evidence. An empty result does not prove global absence. Requires separate media:search consent.",
             inputSchema: privateRadarrLookupInput,
             outputSchema: privateRadarrLookupOutput,
             ...(lookupMeta ? { _meta: lookupMeta } : {}),
@@ -5096,7 +5096,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "search_local_sonarr_titles",
           {
             description:
-              "Explicit on-demand metadata lookup for new series titles through one approved active Sonarr source. Sonarr may contact its metadata provider; use only for a user-requested lookup. Title with optional year or exact TVDB/IMDb identity. Default page 10 (max 30); use exact query, sessionId and page for cached navigation (30 min, no new provider call). No release search, addition, monitoring change or download. Results are reported provider metadata, known seasons and reported series type/status; local registration is not checked. An empty result does not prove global absence. Requires separate media:search consent.",
+              "Explicit on-demand metadata lookup for new series titles through one approved active Sonarr source. Sonarr may contact its metadata provider; use only for a user-requested lookup. Title with optional year or exact TVDB/IMDb identity. Default page 10 (max 30); use exact query, sessionId and page for cached navigation (30 min, no new provider call). No release search, addition, monitoring change or download. Results are reported provider metadata, known seasons and reported series type/status; local registration is not checked unless verifyPresenceId selects one candidate on the exact cached page. A fresh exact local registration GET may report profile, never disk or download evidence. An empty result does not prove global absence. Requires separate media:search consent.",
             inputSchema: privateSonarrLookupInput,
             outputSchema: privateSonarrLookupOutput,
             ...(lookupMeta ? { _meta: lookupMeta } : {}),
