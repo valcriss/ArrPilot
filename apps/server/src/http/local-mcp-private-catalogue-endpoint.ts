@@ -3414,7 +3414,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "diagnose_instances",
           {
             description:
-              "Read quick diagnostic findings for exactly two selected Arr sources from the same stored SQLite snapshot under independent current source grants. An inaccessible or revoked source is unavailable, not healthy. Per-source evidence and severity only, no global status, unique transfer count, native query, search, download or write.",
+              "Read quick diagnostic findings for two to eight distinct selected Arr sources from the same stored SQLite snapshot under independent current source grants. An inaccessible or revoked source is unavailable, not healthy. Per-source evidence and severity only, no global status, unique transfer count, native query, search, download or write.",
             inputSchema: privateSourceDiagnosticsGroupInput,
             outputSchema: privateSourceDiagnosticsGroupOutput,
             ...(diagnosticsMeta ? { _meta: diagnosticsMeta } : {}),

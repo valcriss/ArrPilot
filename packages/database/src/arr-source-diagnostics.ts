@@ -36,7 +36,7 @@ function evidenceSnapshot(
   );
   return health && downloads ? { health, downloads } : null;
 }
-/** Two independently grant-checked sources, read in a single SQLite snapshot.
+/** Up to eight independently grant-checked sources, read in a single SQLite snapshot.
  * No lookup for sources omitted by the OAuth restriction at the caller. */
 export function readSourceDiagnosticEvidenceGroupUnderLease(
   file: string,
@@ -47,7 +47,7 @@ export function readSourceDiagnosticEvidenceGroupUnderLease(
     typeof actor !== "string" ||
     !Array.isArray(sources) ||
     sources.length < 1 ||
-    sources.length > 2 ||
+    sources.length > 8 ||
     new Set(sources).size !== sources.length ||
     sources.some((s) => typeof s !== "string" || !sourcePattern.test(s))
   )

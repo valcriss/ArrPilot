@@ -84,11 +84,21 @@ function evidence(source, at) {
   };
   return { health, downloads };
 }
-export async function makeDiagnosticsAppBrowserFixture() {
+export async function makeDiagnosticsAppBrowserFixture(count = 2) {
   const source = "arr-00000000-0000-0000-0000-000000000001",
     other = "arr-00000000-0000-0000-0000-000000000002",
     token = randomBytes(32).toString("base64url"),
-    query = { sources: [source, other] };
+    query = {
+      sources: [
+        source,
+        other,
+        ...Array.from(
+          { length: count - 2 },
+          (_, i) =>
+            "arr-00000000-0000-0000-0000-" + String(i + 3).padStart(12, "0"),
+        ),
+      ],
+    };
   let grants = new Set(query.sources),
     scopes = ["library:read"];
   const reads = [];

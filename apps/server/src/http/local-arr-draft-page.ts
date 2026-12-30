@@ -8536,20 +8536,25 @@ function makeLibraryOverviewPanel(items){
 }
 function makeActiveSourceDiagnosticsGroup(items){
   const l=(fr,en)=>fixtureLocale()==="fr"?fr:en,host=document.createElement("li"),title=document.createElement("h3"),first=document.createElement("select"),second=document.createElement("select"),read=document.createElement("button"),status=document.createElement("p"),results=document.createElement("ul");
-  title.textContent=l("Diagnostic de deux instances","Two-source diagnosis");first.setAttribute("aria-label",l("Première instance de diagnostic","First diagnostic source"));second.setAttribute("aria-label",l("Deuxième instance de diagnostic","Second diagnostic source"));
+  title.textContent=l("Diagnostic de plusieurs instances","Multi-source diagnosis");first.setAttribute("aria-label",l("Première instance de diagnostic","First diagnostic source"));second.setAttribute("aria-label",l("Deuxième instance de diagnostic","Second diagnostic source"));
   for(const item of items){first.add(new Option(item.name+" · "+item.kind,item.id));second.add(new Option(item.name+" · "+item.kind,item.id));}second.selectedIndex=1;
+  const extras=Array.from({length:Math.min(6,Math.max(0,items.length-2))},(_,i)=>{const select=document.createElement("select"),n=i+3;select.setAttribute("aria-label",l("Instance de diagnostic "+n+" (facultative)","Diagnostic source "+n+" (optional)"));select.add(new Option(l("Aucune instance supplémentaire","No additional source"),""));for(const item of items)select.add(new Option(item.name+" · "+item.kind,item.id));return select;});
+  const selectors=[first,second,...extras],selected=()=>selectors.map(s=>s.value).filter(Boolean);
+  const valid=()=>{const values=selected();return values.length>=2&&values.length<=8&&new Set(values).size===values.length;};
+  const field=document.createElement("fieldset"),legend=document.createElement("legend");legend.textContent=l("Sélectionner de 2 à 8 instances distinctes","Select 2 to 8 distinct sources");field.append(legend);for(const select of selectors)field.append(select," ");
   read.type="button";read.textContent=l("Comparer les diagnostics","Compare diagnoses");status.setAttribute("role","status");
   const severity={information:["Information","Information"],warning:["Avertissement","Warning"],error:["Erreur","Error"],critical:["Critique","Critical"]};
   let active;
-  function reset(){active?.abort();active=undefined;results.replaceChildren();status.textContent="";read.disabled=first.value===second.value;}
-  first.addEventListener("change",reset);second.addEventListener("change",reset);
+  function reset(){active?.abort();active=undefined;results.replaceChildren();status.textContent="";read.disabled=!valid();}
+  for(const select of selectors)select.addEventListener("change",reset);
   read.addEventListener("click",async()=>{
-    if(first.value===second.value||!host.isConnected)return;reset();const sources=[first.value,second.value],controller=new AbortController();active=controller;read.disabled=true;status.textContent=l("Lecture…","Reading…");
-    const current=()=>active===controller&&!controller.signal.aborted&&host.isConnected&&first.value===sources[0]&&second.value===sources[1];
+    if(!valid()||!host.isConnected)return;reset();const sources=selected(),controller=new AbortController();active=controller;read.disabled=true;status.textContent=l("Lecture…","Reading…");
+    const current=()=>active===controller&&!controller.signal.aborted&&host.isConnected&&selected().length===sources.length&&selected().every((id,i)=>id===sources[i]);
     try{
       const response=await fetch("${activeArrConnectionsPath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({action:"source-diagnostics-group",sources})});
       if(!response.ok)throw Error("unavailable");const data=await response.json(),r=data.result;if(!current())return;
-      if(data.state!=="source-diagnostics-group"||!r||r.basis!=="two-selected-sources-same-stored-snapshot"||!Array.isArray(r.sources)||r.sources.length!==2||r.sources.some((x,i)=>x.source!==sources[i])||!Number.isSafeInteger(r.observedSources)||r.observedSources<1||r.observedSources>2||r.unavailableSources!==2-r.observedSources||!Number.isSafeInteger(r.partialSources)||r.partialSources<0||r.partialSources>r.observedSources)throw Error("unavailable");
+      if(data.state!=="source-diagnostics-group"||!r||r.basis!==(sources.length===2?"two-selected-sources-same-stored-snapshot":"selected-sources-same-stored-snapshot")||!Array.isArray(r.sources)||r.sources.length!==sources.length||r.sources.some((x,i)=>x.source!==sources[i])||!Number.isSafeInteger(r.observedSources)||r.observedSources<1||r.observedSources>sources.length||r.unavailableSources!==sources.length-r.observedSources||!Number.isSafeInteger(r.partialSources)||r.partialSources<0||r.partialSources>r.observedSources)throw Error("unavailable");
+      const seen=r.sources.filter(x=>x.state==="observed");if(seen.length!==r.observedSources||seen.filter(x=>x.result?.evidenceState==="partial").length!==r.partialSources)throw Error("unavailable");
       for(const x of r.sources){
         const line=document.createElement("li"),name=items.find(i=>i.id===x.source)?.name??x.source;
         if(x.state==="unavailable")line.textContent=name+" · "+l("Indisponible ou autorisation retirée","Unavailable or grant removed");
@@ -8558,10 +8563,10 @@ function makeActiveSourceDiagnosticsGroup(items){
         }else throw Error("unavailable");
         results.append(line);
       }
-      status.textContent=r.observedSources+"/2 "+l("instances lues (","sources read (")+r.partialSources+" "+l("partielles) · même instantané stocké, aucun total global ni déduplication des transferts.","partial) · same stored snapshot, no global or deduplicated transfer total.");
-    }catch{if(current()){results.replaceChildren();status.textContent=l("Diagnostic groupé indisponible.","Grouped diagnosis unavailable.");}}finally{if(active===controller){active=undefined;read.disabled=first.value===second.value;}}
+      status.textContent=r.observedSources+"/"+sources.length+" "+l("instances lues (","sources read (")+r.partialSources+" "+l("partielles) · même instantané stocké, aucun total global ni déduplication des transferts.","partial) · same stored snapshot, no global or deduplicated transfer total.");
+    }catch{if(current()){results.replaceChildren();status.textContent=l("Diagnostic groupé indisponible.","Grouped diagnosis unavailable.");}}finally{if(active===controller){active=undefined;read.disabled=!valid();}}
   });
-  host.append(title,first," ",second," ",read,status,results);return host;
+  host.append(title,field,read,status,results);return host;
 }
 function makeNotificationOverviewPanel(activeSources){
   const tr=(fr,en)=>fixtureLocale()==="en"?en:fr;

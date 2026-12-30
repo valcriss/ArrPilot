@@ -10045,6 +10045,7 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
     await page.getByRole("button", { name: "Continuer" }).click();
     const a = "arr-00000000-0000-0000-0000-000000000001",
       b = "arr-00000000-0000-0000-0000-000000000002",
+      c = "arr-00000000-0000-0000-0000-000000000003",
       calls = [];
     const overviewCalls = [],
       versionCalls = [],
@@ -10079,6 +10080,13 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
                   name: "Radarr fictif",
                   state: "active-read-only",
                   version: "7.0.3.1",
+                },
+                {
+                  id: c,
+                  kind: "sonarr",
+                  name: "Autre Sonarr fictif",
+                  state: "active-read-only",
+                  version: "4.0.20.3014",
                 },
               ],
               truncated: false,
@@ -10407,7 +10415,10 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
             state: "source-diagnostics-group",
             result: {
               observedAtMs: now,
-              basis: "two-selected-sources-same-stored-snapshot",
+              basis:
+                q.sources.length === 2
+                  ? "two-selected-sources-same-stored-snapshot"
+                  : "selected-sources-same-stored-snapshot",
               sources: [
                 {
                   source: a,
@@ -10421,10 +10432,13 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
                   },
                 },
                 { source: b, state: "unavailable" },
+                ...(q.sources.length === 3
+                  ? [{ source: c, state: "unavailable" }]
+                  : []),
               ],
               observedSources: 1,
               partialSources: 1,
-              unavailableSources: 1,
+              unavailableSources: q.sources.length - 1,
             },
           },
         });
@@ -10638,6 +10652,26 @@ test("two-source diagnostics separates partial evidence from unavailable and rej
       page.getByText("Diagnostic groupé indisponible.", { exact: true }),
     ).toBeVisible();
     expect(calls[1].sources).toEqual([b, a]);
+    await page.getByLabel("Première instance de diagnostic").selectOption(a);
+    await page.getByLabel("Deuxième instance de diagnostic").selectOption(b);
+    const third = page.getByLabel("Instance de diagnostic 3 (facultative)");
+    await third.selectOption(a);
+    await expect(read).toBeDisabled();
+    await third.selectOption(c);
+    await read.click();
+    await expect(page.getByText(/1\/3 instances lues/u)).toBeVisible();
+    await expect(
+      page.getByText(
+        /Autre Sonarr fictif · Indisponible ou autorisation retirée/u,
+      ),
+    ).toBeVisible();
+    expect(calls[2].sources).toEqual([a, b, c]);
+    await third.selectOption("");
+    await expect(
+      page.getByText(
+        /Autre Sonarr fictif · Indisponible ou autorisation retirée/u,
+      ),
+    ).toHaveCount(0);
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {

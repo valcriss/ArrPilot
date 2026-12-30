@@ -71,7 +71,12 @@ test("strict input, exact ordered IDs, counts, severity, times and closed findin
     { sources: [source, source] },
     { sources: [source] },
     { ...q, action: "search" },
-    { sources: [source, other, foreign] },
+    {
+      sources: Array.from(
+        { length: 9 },
+        (_, i) => "arr-00000000-0000-0000-0000-" + String(i).padStart(12, "0"),
+      ),
+    },
   ]) {
     const s = selectDiagnostics(emptyDiagnosticsState(), raw);
     expect(s.selection).toBeNull();
@@ -169,4 +174,34 @@ test("no observed sources or non-structured host outputs cannot impersonate a su
     }).status,
   ).toBe("unavailable");
   expect(acceptDiagnostics(select(), null).status).toBe("unavailable");
+});
+
+test("expanded source group remains exact, bounded, and clears partial or reordered results", () => {
+  const sources = [source, other, foreign];
+  const selection = selectDiagnostics(emptyDiagnosticsState(), { sources });
+  const expanded = {
+    ...valid,
+    sources: [...valid.sources, { source: foreign, state: "unavailable" }],
+    unavailableSources: 2,
+    basis: "selected-sources-same-stored-snapshot",
+  };
+  const state = acceptDiagnostics(selection, { structuredContent: expanded });
+  expect(state.status).toBe("ready");
+  expect(nextDiagnosticsSelection(state, "refresh")).toEqual({ sources });
+  for (const raw of [
+    valid,
+    { ...expanded, basis: valid.basis },
+    {
+      ...expanded,
+      sources: [...expanded.sources.slice(0, 2), expanded.sources[1]],
+    },
+    {
+      ...expanded,
+      sources: [expanded.sources[2], ...expanded.sources.slice(0, 2)],
+    },
+    { ...expanded, unavailableSources: 1 },
+  ])
+    expect(
+      acceptDiagnostics(selection, { structuredContent: raw }).status,
+    ).toBe("unavailable");
 });

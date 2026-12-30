@@ -2583,7 +2583,7 @@ test("incident centre acknowledges only an exact open alert under current admini
   }
 });
 
-test("group diagnostics read exactly two independently visible sources in one SQLite snapshot", async () => {
+test("group diagnostics read up to eight independently visible sources in one SQLite snapshot", async () => {
   const { readSourceDiagnosticEvidenceGroupUnderLease: group } =
     await import("./arr-source-diagnostics.js");
   const f = fixture();
@@ -2616,6 +2616,41 @@ test("group diagnostics read exactly two independently visible sources in one SQ
       expect(i.evidence.health.observedAtMs).toBe(both.observedAtMs);
       expect(i.evidence.downloads.observedAtMs).toBe(both.observedAtMs);
     }
+    const more = Array.from({ length: 6 }, () => "arr-" + randomUUID());
+    for (const [j, id] of more.entries()) {
+      f.db
+        .prepare("INSERT INTO arr_instances VALUES (?,'sonarr','Additional',1)")
+        .run(id);
+      f.db
+        .prepare("INSERT INTO arr_instance_connections VALUES (?,?,?,?,?,?,?)")
+        .run(
+          id,
+          "https://additional" + j + ".invalid/",
+          "fixture" + j,
+          "192.168.10." + (10 + j),
+          "4.0.17.2952",
+          f.now(),
+          randomUUID(),
+        );
+      if (j % 2 === 0)
+        f.db
+          .prepare("INSERT INTO arr_instance_grants VALUES (?,?,'read')")
+          .run("observer", id);
+    }
+    const selected = [f.source, other, ...more];
+    const expanded = group(f.file, "observer", selected)!;
+    expect(expanded.items.map((i) => i.source)).toEqual([
+      f.source,
+      other,
+      ...more.filter((_, j) => j % 2 === 0),
+    ]);
+    for (const i of expanded.items) {
+      expect(i.evidence.health.observedAtMs).toBe(expanded.observedAtMs);
+      expect(i.evidence.downloads.observedAtMs).toBe(expanded.observedAtMs);
+    }
+    expect(
+      group(f.file, "observer", [...selected, "arr-" + randomUUID()]),
+    ).toBeNull();
     f.db
       .prepare(
         "DELETE FROM arr_instance_grants WHERE user_id='observer' AND instance_id=?",

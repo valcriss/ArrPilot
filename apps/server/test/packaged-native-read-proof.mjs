@@ -2406,6 +2406,27 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         [chosen.hits.length, other.hits.length],
         hitsBeforeGroup,
       );
+      const foreignDiagnosticSource =
+        "arr-00000000-0000-0000-0000-000000000099";
+      const expandedGroup = await activeClient.callTool({
+        name: "diagnose_instances",
+        arguments: { sources: [...diagnosticSources, foreignDiagnosticSource] },
+      });
+      assert.notEqual(expandedGroup.isError, true);
+      assert.equal(expandedGroup.structuredContent.observedSources, 2);
+      assert.equal(expandedGroup.structuredContent.unavailableSources, 1);
+      assert.equal(
+        expandedGroup.structuredContent.basis,
+        "selected-sources-same-stored-snapshot",
+      );
+      assert.deepEqual(expandedGroup.structuredContent.sources[2], {
+        source: foreignDiagnosticSource,
+        state: "unavailable",
+      });
+      assert.deepEqual(
+        [chosen.hits.length, other.hits.length],
+        hitsBeforeGroup,
+      );
       const overview = await activeClient.callTool({
         name: "get_library_summary",
         arguments: { sources: diagnosticSources },
