@@ -263,7 +263,9 @@ export async function rehearseLocalUpgrade({
         });
         try {
           await migrate(working);
-        } catch {
+        } catch (error) {
+          if (error?.code === "DATABASE_MIGRATION_TIMEOUT")
+            throw fail("DATABASE_MIGRATION_TIMEOUT");
           throw fail("DATABASE_UPGRADE_REHEARSAL_MIGRATION_FAILED");
         }
         assertDatabaseSchema(working);

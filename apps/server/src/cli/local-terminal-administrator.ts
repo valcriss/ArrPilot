@@ -1,4 +1,5 @@
 import { acquireStartupDatabase } from "@arrpilot/database";
+import { isSupportedPassword } from "@arrpilot/security";
 import { createStartupAdministratorService } from "../application/initialize-administrator.js";
 import { createLocalTotpEnrollment } from "../application/local-totp-enrollment.js";
 import { loadExternalSecretEnvelope } from "../infrastructure/external-encryption-key.js";
@@ -29,10 +30,21 @@ async function bootstrap(lease: Lease, io: TerminalIo, signal: AbortSignal) {
     if (token === null || signal.aborted) return false;
     const email = await io.prompt("Administrator email (hidden): ", signal);
     if (email === null || signal.aborted) return false;
-    const password = await io.prompt("New administrator password: ", signal);
+    const password = await io.prompt(
+      "New administrator password (12–128 characters): ",
+      signal,
+    );
     if (password === null || signal.aborted) return false;
+    if (!isSupportedPassword(password)) {
+      io.stderr("Password must contain 12–128 supported characters.\n");
+      return false;
+    }
     const confirmation = await io.prompt("Repeat the password: ", signal);
-    if (password !== confirmation || signal.aborted) return false;
+    if (confirmation === null || signal.aborted) return false;
+    if (password !== confirmation) {
+      io.stderr("Passwords do not match.\n");
+      return false;
+    }
 
     const result = await service.initialize({ token, email, password });
     return result.kind === "created";

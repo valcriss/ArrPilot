@@ -25,6 +25,8 @@ docker compose --project-directory . -f docker/installation-rehearsal.compose.ym
 docker compose --project-directory . -f docker/installation-rehearsal.compose.yml --env-file .env --profile preflight ps
 ```
 
+La migration Prisma hors ligne peut prendre jusqu’à cinq minutes. Si `DATABASE_MIGRATION_TIMEOUT` apparaît, vérifiez les ressources de l’hôte et arrêtez toute opération concurrente avant de réessayer. Ne supprimez pas la base existante : une migration expirée ne doit pas publier de nouvelle base partielle.
+
 Un processus sain ne prouve pas la disponibilité fonctionnelle complète. Arrêtez-le avec le même projet et `docker compose --project-directory . -f docker/installation-rehearsal.compose.yml --env-file .env --profile preflight stop server`. Ne supprimez pas le volume nommé.
 
 Le [guide du candidat GHCR](https://github.com/valcriss/ArrPilot/blob/main/docker/recette/README.md) décrit les packages distincts, digests exacts et preuves requises. N'utilisez pas un tag non vérifié ni ne présentez un candidat comme une release stable. Le proxy HTTPS et les clients externes nécessitent une recette séparée.

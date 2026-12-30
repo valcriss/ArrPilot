@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import childProcess from "node:child_process";
+import { writeFileSync } from "node:fs";
 import {
   lstat,
   mkdtemp,
@@ -8,13 +11,16 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { initializeLocalDatabase } from "../src/local-first-run.mjs";
 import { withDatabaseMaintenance } from "../src/maintenance-lock.mjs";
+import { deployPinnedPrismaMigrations } from "../src/pinned-prisma-deploy.mjs";
 import { applyMigrations } from "./prisma-fixture.mjs";
 
 async function setup(t) {
@@ -134,4 +140,93 @@ test("an existing migrated database without WAL is refused rather than modified"
     code: "DATABASE_FIRST_RUN_WAL_REQUIRED",
   });
   assert.deepEqual(await readFile(file), original);
+});
+
+test("the pinned offline runner allows a migration beyond 60 seconds and keeps its invocation bounded", async (t) => {
+  const { file } = await setup(t);
+  const original = childProcess.execFileSync;
+  const simulatedDuration = 72_000;
+  let runs = 0;
+  const mock = t.mock.method(
+    childProcess,
+    "execFileSync",
+    (command, args, options) => {
+      runs++;
+      assert.equal(command, process.execPath);
+      assert.deepEqual(args.slice(1), ["migrate", "deploy"]);
+      assert.equal(options.timeout, 300_000);
+      assert.equal(options.killSignal, "SIGKILL");
+      assert.ok(options.timeout > simulatedDuration);
+      assert.equal(options.stdio, "pipe");
+      assert.equal(options.maxBuffer, 256 * 1024);
+      assert.deepEqual(Object.keys(options.env).sort(), [
+        "ARRPILOT_MIGRATION_DATABASE_URL",
+        "CHECKPOINT_DISABLE",
+        "HOME",
+        "PATH",
+        "PRISMA_HIDE_UPDATE_MESSAGE",
+        "TMPDIR",
+      ]);
+      assert.notEqual(
+        fileURLToPath(options.env.ARRPILOT_MIGRATION_DATABASE_URL),
+        file,
+      );
+      return original(command, args, options);
+    },
+  );
+  syncBuiltinESMExports();
+  try {
+    assert.equal(
+      await initializeLocalDatabase(file, deployPinnedPrismaMigrations),
+      "initialized",
+    );
+    assert.equal(
+      await initializeLocalDatabase(file, deployPinnedPrismaMigrations),
+      "already-initialized",
+    );
+    assert.equal(runs, 1);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test("a timed-out pinned migration is redacted and leaves no published database or lease", async (t) => {
+  const { folder, file } = await setup(t);
+  const mock = t.mock.method(
+    childProcess,
+    "execFileSync",
+    (_command, _args, options) => {
+      // Simulate a child interrupted after creating an incomplete staged file.
+      writeFileSync(
+        fileURLToPath(options.env.ARRPILOT_MIGRATION_DATABASE_URL),
+        "partial",
+      );
+      throw Object.assign(new Error("synthetic sensitive child error"), {
+        code: "ETIMEDOUT",
+        stderr: Buffer.from("synthetic child output"),
+      });
+    },
+  );
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(
+      initializeLocalDatabase(file, deployPinnedPrismaMigrations),
+      (error) => {
+        assert.equal(error.code, "DATABASE_MIGRATION_TIMEOUT");
+        assert.equal(error.message, "DATABASE_MIGRATION_TIMEOUT");
+        assert.equal(error.stderr, undefined);
+        assert.equal(error.cause, undefined);
+        return true;
+      },
+    );
+    assert.deepEqual(await readdir(folder), []);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(
+    await initializeLocalDatabase(file, deployPinnedPrismaMigrations),
+    "initialized",
+  );
 });

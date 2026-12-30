@@ -231,6 +231,31 @@ test("cleans a failing scratch migration but keeps an unchanged private backup",
   assert.deepEqual(await readdir(f.archives), ["pre-upgrade.sqlite"]);
 });
 
+test("an expired migration reports a bounded timeout and keeps the original and backup", async (t) => {
+  const f = await precedingDatabase(t);
+  const bytes = await readFile(f.database);
+  let backupBytes;
+  await assert.rejects(
+    rehearseLocalUpgrade({
+      ...f,
+      async migrate(file) {
+        backupBytes = await readFile(f.snapshot);
+        await writeFile(file, "partial fixture");
+        throw Object.assign(new Error("synthetic child details"), {
+          code: "DATABASE_MIGRATION_TIMEOUT",
+        });
+      },
+    }),
+    {
+      code: "DATABASE_MIGRATION_TIMEOUT",
+      message: "DATABASE_MIGRATION_TIMEOUT",
+    },
+  );
+  assert.deepEqual(await readFile(f.database), bytes);
+  assert.deepEqual(await readFile(f.snapshot), backupBytes);
+  assert.deepEqual(await readdir(f.archives), ["pre-upgrade.sqlite"]);
+});
+
 test("a successful exit without applying all migrations never reports a successful rehearsal", async (t) => {
   const f = await precedingDatabase(t);
   await assert.rejects(
