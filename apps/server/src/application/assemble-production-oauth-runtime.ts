@@ -5,7 +5,11 @@ import { z } from "zod";
 import { readBoundedLocalJson } from "../http/local-bootstrap-json.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { acquireStartupDatabase } from "@arrpilot/database";
-import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
+import {
+  OAuthError,
+  OAuthErrorCode,
+  type AuthInfo,
+} from "@modelcontextprotocol/server";
 import { Provider } from "oidc-provider";
 import type { admitProductionInstallation } from "../cli/production-installation-preflight.js";
 import type { readPrivateArrApprovalFile } from "../infrastructure/private-arr-approval-file.js";
@@ -16,7 +20,13 @@ import { createWebBrowserAdmission } from "../http/web-browser-admission.js";
 import { createLocalMcpPrivateCatalogueEndpoint } from "../http/local-mcp-private-catalogue-endpoint.js";
 import { serveLocalMcpResource } from "../http/local-mcp-resource-bridge.js";
 import { activeArrBindingStore } from "./active-arr-connection.js";
-import { createLocalMcpApprovedCataloguePage } from "./local-mcp-private-arr.js";
+import {
+  createLocalMcpApprovedCataloguePage,
+  createLocalMcpLibrarySearch,
+  createLocalMcpMediaVersions,
+  createLocalMcpRecentlyAdded,
+} from "./local-mcp-private-arr.js";
+import { createProductionMcpInstanceList } from "./production-mcp-instance-list.js";
 import {
   createLocalPrivateOAuthTokenReader,
   localPrivateInteractionPath,
@@ -103,6 +113,27 @@ export async function assembleProductionOAuthRuntime({
     const provider = new Provider(origin.origin, policy.configuration);
     provider.proxy = true;
     const dispatch = provider.callback();
+    const readRevision = async (actor: string, id: string) => {
+      const pin = approval.find(id);
+      if (!pin) return null;
+      const digest = Buffer.from(pin.keySha256, "hex");
+      try {
+        return (
+          (
+            await lease.readActiveArrBinding(
+              actor,
+              id,
+              pin.baseUrl,
+              pin.address,
+              digest,
+              vault.open,
+            )
+          )?.revision ?? null
+        );
+      } finally {
+        digest.fill(0);
+      }
+    };
     const interaction = createProductionOAuthInteraction({
       provider,
       browser,
@@ -117,27 +148,8 @@ export async function assembleProductionOAuthRuntime({
         if (!rows) return null;
         const allowed = [];
         for (const row of rows.slice(0, 100)) {
-          const pin = approval.find(row.id);
-          if (!pin) continue;
-          const digest = Buffer.from(pin.keySha256, "hex");
-          try {
-            const binding = await lease.readActiveArrBinding(
-              actor,
-              row.id,
-              pin.baseUrl,
-              pin.address,
-              digest,
-              vault.open,
-            );
-            if (binding)
-              allowed.push({
-                id: row.id,
-                name: row.name,
-                revision: binding.revision,
-              });
-          } finally {
-            digest.fill(0);
-          }
+          const revision = await readRevision(actor, row.id);
+          if (revision) allowed.push({ id: row.id, name: row.name, revision });
         }
         return allowed.length <= 16 ? allowed : null;
       },
@@ -150,13 +162,21 @@ export async function assembleProductionOAuthRuntime({
       findToken: (token) => provider.AccessToken.find(token),
       readConsent,
     });
-    const readPage = createLocalMcpApprovedCataloguePage({
+    const sourceOptions = {
       approval,
-      productionPlainHttpRead: true,
+      productionPlainHttpRead: true as const,
       store: activeArrBindingStore({ store: lease, approval }),
       openEnvelope: vault.open,
-      oauth: { readConsent, revalidate: (auth) => readToken(auth.token) },
+    };
+    const oauth = {
+      readConsent,
+      revalidate: (auth: AuthInfo) => readToken(auth.token),
+    };
+    const readPage = createLocalMcpApprovedCataloguePage({
+      ...sourceOptions,
+      oauth,
       enableBoundedRadarrCatalogue: true,
+      enableEpisodePages: true,
     });
     const endpoint = createLocalMcpPrivateCatalogueEndpoint({
       resourceOrigin: origin.origin,
@@ -174,6 +194,17 @@ export async function assembleProductionOAuthRuntime({
         },
       },
       readPage,
+      listInstances: createProductionMcpInstanceList({
+        oauth,
+        list: (actor) => lease.listActiveArrSources(actor),
+        revision: readRevision,
+      }),
+      readEpisodes: readPage.readEpisodes,
+      readMixedCatalogue: readPage.readMixedCatalogue,
+      readWorkCatalogue: readPage.readWorkCatalogue,
+      librarySearch: createLocalMcpLibrarySearch(sourceOptions, oauth),
+      mediaVersions: createLocalMcpMediaVersions(sourceOptions, oauth),
+      recentlyAdded: createLocalMcpRecentlyAdded(sourceOptions, oauth),
     });
     // Renew only the same durable key material, never generate replacement in
     // a running process if the installation has lost its binding.

@@ -6,6 +6,10 @@ import {
   registerGroupedCalendarApp,
   registerLibraryOverviewApp,
 } from "./local-mcp-library-app.js";
+import {
+  productionMcpInstanceListOutput,
+  type createProductionMcpInstanceList,
+} from "../application/production-mcp-instance-list.js";
 import { registerPrivateMcpDataResources } from "./local-mcp-data-resources.js";
 import {
   privateMcpInstructions,
@@ -664,6 +668,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   originMode?: "loopback-fixture" | "trusted-https-edge";
   verifier: OAuthTokenVerifier;
   readPage: ReadPage;
+  listInstances?: ReturnType<typeof createProductionMcpInstanceList>;
   readEpisodes?: ReadEpisodes;
   readSeasonCalendar?: ReadSeasonCalendar;
   readMonitoringSummary?: ReadMonitoringSummary;
@@ -806,6 +811,44 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       if (authInfo?.scopes.includes("library:read")) {
         registerPrivateMcpGuidance(server);
         registerPrivateMcpDataResources(server, authInfo, options);
+        const listInstances = options.listInstances;
+        if (listInstances)
+          server.registerTool(
+            "list_instances",
+            {
+              description:
+                "List only currently approved sources visible to this read-only OAuth grant. Returns local source ID, name, kind and last tested version; no URL, credentials or other account information.",
+              inputSchema: z.strictObject({}),
+              outputSchema: productionMcpInstanceListOutput,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (_input, ctx) => {
+              const signal = AbortSignal.any([
+                ctx.mcpReq.signal,
+                AbortSignal.timeout(6000),
+              ]);
+              const result = productionMcpInstanceListOutput.safeParse(
+                await listInstances(authInfo, signal).catch(() => null),
+              );
+              if (!result.success || signal.aborted)
+                return {
+                  isError: true,
+                  content: [
+                    { type: "text" as const, text: "Source list unavailable." },
+                  ],
+                };
+              return {
+                content: [
+                  { type: "text" as const, text: JSON.stringify(result.data) },
+                ],
+                structuredContent: result.data,
+              };
+            },
+          );
       }
       if (options.recordToolObservation && authInfo)
         instrumentMcpToolCallbacks(
