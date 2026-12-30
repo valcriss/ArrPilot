@@ -5,6 +5,10 @@ import {
   loadSourceDiagnosticsApp,
   loadDownloadQueueApp,
   loadInstanceHealthApp,
+  loadWantedApp,
+  loadQualityApp,
+  registerQualityApp,
+  registerWantedApp,
   registerInstanceHealthApp,
   registerDownloadQueueApp,
   registerSourceDiagnosticsApp,
@@ -832,6 +836,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
     ? loadSourceDiagnosticsApp()
     : null;
   const queueAppHtml = options.readQueue ? loadDownloadQueueApp() : null;
+  const wantedAppHtml = options.readWanted ? loadWantedApp() : null;
+  const qualityAppHtml = options.readQualityProfiles ? loadQualityApp() : null;
   const healthAppHtml = options.readHealthHistory
     ? loadInstanceHealthApp()
     : null;
@@ -4213,7 +4219,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         readQualityProfiles &&
         (!options.productionScopeGating ||
           authInfo?.scopes.includes("quality:read"))
-      )
+      ) {
+        const qualityMeta =
+          qualityAppHtml && authInfo?.scopes.includes("library:read")
+            ? registerQualityApp(server, qualityAppHtml)
+            : null;
         server.registerTool(
           "read_local_arr_quality_profiles",
           {
@@ -4221,6 +4231,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               "Read native Sonarr/Radarr quality profile descriptions for one approved source. Without profileId lists bounded profile summaries; with an exact ID includes native quality/group order, allowed flags, cutoff identity and custom-format score targets where validated. With target instead of profileId, read the exact native assigned profile, monitoring and declared file, report separate quality and score axes including configured/effective cutoffs. No physical file check, search, download eligibility or profile modification. Explicit reuseObservation=true is available only for profile list/detail (never target assessment): prior exact authorized metadata for up to five minutes with timestamp and not-current-state-proof warning. Omit for a fresh read. Target always reads fresh.",
             inputSchema: privateQualityProfileMcpInput,
             outputSchema: privateQualityProfileOutput,
+            ...(qualityMeta ? { _meta: qualityMeta } : {}),
             annotations: {
               readOnlyHint: true,
               destructiveHint: false,
@@ -4252,9 +4263,22 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return {
               content: [{ type: "text", text: JSON.stringify(output.data) }],
               structuredContent: output.data,
+              ...(qualityMeta && !input.target && !input.reuseObservation
+                ? {
+                    _meta: {
+                      "arrpilot/qualitySelection": {
+                        source: input.source,
+                        ...(input.profileId !== undefined
+                          ? { profileId: input.profileId }
+                          : {}),
+                      },
+                    },
+                  }
+                : {}),
             };
           },
         );
+      }
       if (
         readQualityProfiles &&
         options.readSourceDiagnostics &&
@@ -4576,7 +4600,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         readWanted &&
         (!options.productionScopeGating ||
           authInfo?.scopes.includes("quality:read"))
-      )
+      ) {
+        const wantedMeta =
+          wantedAppHtml && authInfo?.scopes.includes("library:read")
+            ? registerWantedApp(server, wantedAppHtml)
+            : null;
         server.registerTool(
           "read_local_arr_wanted_page",
           {
@@ -4587,6 +4615,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               ? privateWantedInput.refine((q) => q.targetedSearch === undefined)
               : privateWantedInput,
             outputSchema: privateWantedOutput,
+            ...(wantedMeta ? { _meta: wantedMeta } : {}),
             annotations: {
               readOnlyHint: true,
               destructiveHint: false,
@@ -4618,9 +4647,24 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return {
               content: [{ type: "text", text: JSON.stringify(output.data) }],
               structuredContent: output.data,
+              ...(wantedMeta && !input.selection && !input.targetedSearch
+                ? {
+                    _meta: {
+                      "arrpilot/wantedSelection": {
+                        source: input.source,
+                        mode: input.mode,
+                        monitored: input.monitored,
+                        page: input.page,
+                        ...(input.triage ? { triage: true } : {}),
+                        ...(input.sourceTotals ? { sourceTotals: true } : {}),
+                      },
+                    },
+                  }
+                : {}),
             };
           },
         );
+      }
       const readHistory = options.readHistory;
       if (readHistory && mayScope("history:read"))
         server.registerTool(

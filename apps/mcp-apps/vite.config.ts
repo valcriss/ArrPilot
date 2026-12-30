@@ -8,7 +8,9 @@ export default defineConfig(({ mode }) => ({
     ...(mode === "calendar" ||
     mode === "diagnostics" ||
     mode === "queue" ||
-    mode === "health"
+    mode === "health" ||
+    mode === "wanted" ||
+    mode === "quality"
       ? {
           outDir: `dist/${mode}-build`,
           rollupOptions: { input: `${mode}.html` },

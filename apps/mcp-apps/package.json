@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build && node scripts/inline-view.mjs && vite build --mode calendar && node scripts/inline-view.mjs calendar && vite build --mode diagnostics && node scripts/inline-view.mjs diagnostics && vite build --mode queue && node scripts/inline-view.mjs queue && vite build --mode health && node scripts/inline-view.mjs health",
+    "build": "vite build && node scripts/inline-view.mjs && vite build --mode calendar && node scripts/inline-view.mjs calendar && vite build --mode diagnostics && node scripts/inline-view.mjs diagnostics && vite build --mode queue && node scripts/inline-view.mjs queue && vite build --mode health && node scripts/inline-view.mjs health && vite build --mode wanted && node scripts/inline-view.mjs wanted && vite build --mode quality && node scripts/inline-view.mjs quality",
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {

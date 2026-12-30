@@ -7,6 +7,8 @@ export const calendarAppUri = "ui://arrpilot/grouped-calendar.html";
 export const diagnosticsAppUri = "ui://arrpilot/source-diagnostics.html";
 export const queueAppUri = "ui://arrpilot/download-queue.html";
 export const healthAppUri = "ui://arrpilot/instance-health.html";
+export const wantedAppUri = "ui://arrpilot/wanted-media.html";
+export const qualityAppUri = "ui://arrpilot/quality-profiles.html";
 export const libraryAppMime = "text/html;profile=mcp-app";
 const maxBytes = 512 * 1024;
 const file = new URL(
@@ -53,6 +55,19 @@ export function loadDownloadQueueApp(
 export function loadInstanceHealthApp(
   path = new URL(
     "../../../mcp-apps/dist/instance-health.html",
+    import.meta.url,
+  ),
+): string | null {
+  return loadApp(path);
+}
+export function loadWantedApp(
+  path = new URL("../../../mcp-apps/dist/wanted-media.html", import.meta.url),
+): string | null {
+  return loadApp(path);
+}
+export function loadQualityApp(
+  path = new URL(
+    "../../../mcp-apps/dist/quality-profiles.html",
     import.meta.url,
   ),
 ): string | null {
@@ -156,6 +171,32 @@ export function registerInstanceHealthApp(
     "arrpilot_instance_health_view",
     "ArrPilot instance health",
     "instance health",
+  );
+}
+export function registerWantedApp(
+  server: Pick<McpServer, "registerResource">,
+  html: string,
+) {
+  return registerReadOnlyApp(
+    server,
+    html,
+    wantedAppUri,
+    "arrpilot_wanted_media_view",
+    "ArrPilot wanted media",
+    "wanted media",
+  );
+}
+export function registerQualityApp(
+  server: Pick<McpServer, "registerResource">,
+  html: string,
+) {
+  return registerReadOnlyApp(
+    server,
+    html,
+    qualityAppUri,
+    "arrpilot_quality_profiles_view",
+    "ArrPilot native quality profiles",
+    "quality profiles",
   );
 }
 function registerReadOnlyApp(
