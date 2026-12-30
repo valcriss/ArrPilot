@@ -41,6 +41,10 @@ import {
   movieLookupAppUri,
   releaseAppUri,
   loadReleaseApp,
+  loadMoviePreparationApp,
+  loadSeriesPreparationApp,
+  moviePreparationAppUri,
+  seriesPreparationAppUri,
   seriesLookupAppUri,
   loadMovieLookupApp,
   loadSeriesLookupApp,
@@ -1291,6 +1295,14 @@ test(
             tools.body.includes(seriesLookupAppUri),
             mediaSearchScope && loadSeriesLookupApp() !== null,
           );
+          assert.equal(
+            tools.body.includes(moviePreparationAppUri),
+            mediaSearchScope && loadMoviePreparationApp() !== null,
+          );
+          assert.equal(
+            tools.body.includes(seriesPreparationAppUri),
+            mediaSearchScope && loadSeriesPreparationApp() !== null,
+          );
           if (mediaSearchScope) {
             const before = nativeHits.length;
             const denied = await send("/mcp", {
@@ -1993,6 +2005,10 @@ test(
                 source,
                 tmdbId: 12345,
               });
+              assert.equal(
+                existing.body.includes('"arrpilot/preparationSelection"'),
+                loadMoviePreparationApp() !== null,
+              );
               assert.ok(
                 existing.body.includes('"state":"existing"'),
                 existing.body,

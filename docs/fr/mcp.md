@@ -49,6 +49,8 @@ Le [SDK MCP Apps officiel](https://github.com/modelcontextprotocol/ext-apps) est
 
 En production, `releases:search` est séparé de media:search et des droits d’écriture/téléchargement/grab. La recherche explicitement demandée via `search_local_arr_release_page` peut déclencher une consultation des indexeurs configurés par Arr ; pages en cache, comparaison de rangs, motifs de rejet et comparaison de fichier demandée séparément restent consultatifs. L’App `ui://arrpilot/release-observation.html` utilise uniquement la session observée, ses filtres/pages et deux rangs visibles choisis, sans nouvelle requête indexeur, préparation, confirmation ni grab. Les décisions natives sont déclarées, pas une autorisation ni une preuve de fichier.
 
+`prepare_movie_addition` et `prepare_series_addition` exposent deux Apps consultatives facultatives sous droits library:read et media:search explicites. Choisir les références profil/dossier/tags visibles, le mode prévu et les saisons connues exactes (spéciales et politique future indépendantes) pour une prévisualisation. Arr peut relire ses métadonnées et réglages uniquement sur action explicite de preview ; aucun ajout, confirmation, surveillance native, recherche automatique ou téléchargement n’est exécuté. Un enregistrement déjà observé reste consultatif.
+
 ## Procès-verbal de qualification des deux clients
 
 À exécuter séparément pour Claude et ChatGPT, sur la même révision candidate et un environnement de recette contenant exclusivement des données et sources fictives. L'ouverture d'un point HTTPS de test, son périmètre réseau et tout essai d'écriture doivent être autorisés séparément. N'utilisez pas les comptes, clés ou instances Arr d'une installation personnelle. Avant la session, vérifiez les capacités actuelles du client et de son abonnement (connecteur personnalisé, OAuth, outils et interface MCP Apps), sans présumer leur disponibilité.
@@ -68,7 +70,7 @@ Pour chaque client, consigner le nom et la version de l'hôte, la révision/dige
 
 ## Relevé de recette hors ligne
 
-Le [relevé C1–C8 sans données sensibles](https://github.com/valcriss/ArrPilot/blob/main/docs/real-client-acceptance-receipt.md) fournit une matrice par client/version, avec modèle vide, observations fermées et contrôle hors ligne lié au SHA Git et au digest exact de l’index OCI. Même si tout est déclaré réussi, cet outil ne vérifie pas les effets natifs et n’autorise ni connexion, ni publication. Un hôte n'exposant pas les Apps ou la progression reste distingué d’un parcours réellement réussi.
+Le [relevé C1–C8 sans données sensibles](https://github.com/valcriss/ArrPilot/blob/main/docs/real-client-acceptance-receipt.md) fournit une matrice par client/version et par App (web, mobile, fallback texte, révocation), avec modèle vide, observations fermées et contrôle hors ligne lié au SHA Git et au digest exact de l’index OCI. Même si tout est déclaré réussi, cet outil ne vérifie pas les effets natifs et n’autorise ni connexion, ni publication. Un hôte n'exposant pas les Apps ou la progression reste distingué d’un parcours réellement réussi.
 
 ## Exemples de conversation sur le catalogue de test
 

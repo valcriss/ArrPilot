@@ -9,6 +9,10 @@ import {
   loadListsApp,
   loadMovieLookupApp,
   loadReleaseApp,
+  loadMoviePreparationApp,
+  loadSeriesPreparationApp,
+  registerMoviePreparationApp,
+  registerSeriesPreparationApp,
   registerReleaseApp,
   loadSeriesLookupApp,
   registerMovieLookupApp,
@@ -846,6 +850,12 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
     : null;
   const queueAppHtml = options.readQueue ? loadDownloadQueueApp() : null;
   const wantedAppHtml = options.readWanted ? loadWantedApp() : null;
+  const moviePreparationAppHtml = options.readRadarrMoviePreparation
+    ? loadMoviePreparationApp()
+    : null;
+  const seriesPreparationAppHtml = options.readSonarrSeriesPreparation
+    ? loadSeriesPreparationApp()
+    : null;
   const releaseAppHtml = options.readReleases ? loadReleaseApp() : null;
   const movieLookupAppHtml = options.readRadarrLookup
     ? loadMovieLookupApp()
@@ -5146,7 +5156,10 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           mediaAdd) &&
         authInfo.scopes.includes("media:search") &&
         authInfo.scopes.includes("library:read")
-      )
+      ) {
+        const prepMeta = moviePreparationAppHtml
+          ? registerMoviePreparationApp(server, moviePreparationAppHtml)
+          : null;
         server.registerTool(
           "prepare_movie_addition",
           {
@@ -5154,6 +5167,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               "Consultative Radarr addition preview for one selected exact TMDB identity. No approval or write. First reads exact native registration and returns an existing film unchanged. If not observed it queries metadata via Radarr and reads current profile, folder and tag IDs. Radarr may contact its metadata provider; use on explicit user request. Omit selection to see available references; supply all settings explicitly (profileId, folderId, tagIds, minimumAvailability, mode) to preview. Monitored modes may result in future automatic searches; unmonitored avoids them. No download, no mutation, no persistent action receipt. Preparation is not authorization to add. Requires explicit media:search consent.",
             inputSchema: privateRadarrMoviePreparationInput,
             outputSchema: privateRadarrMoviePreparationOutput,
+            ...(prepMeta ? { _meta: prepMeta } : {}),
             annotations: {
               readOnlyHint: true,
               destructiveHint: false,
@@ -5192,9 +5206,17 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return {
               content: [{ type: "text", text: JSON.stringify(checked.data) }],
               structuredContent: checked.data,
+              ...(prepMeta
+                ? {
+                    _meta: {
+                      "arrpilot/preparationSelection": { kind: "movie", input },
+                    },
+                  }
+                : {}),
             };
           },
         );
+      }
       const seriesPreparation = options.readSonarrSeriesPreparation;
       if (
         seriesPreparation &&
@@ -5205,7 +5227,10 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           seriesAdd) &&
         authInfo.scopes.includes("media:search") &&
         authInfo.scopes.includes("library:read")
-      )
+      ) {
+        const prepMeta = seriesPreparationAppHtml
+          ? registerSeriesPreparationApp(server, seriesPreparationAppHtml)
+          : null;
         server.registerTool(
           "prepare_series_addition",
           {
@@ -5213,6 +5238,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               "Consultative preparation for one exact TVDB series on an approved active Sonarr source. Read registration first, then metadata and live quality profile/root/tag references only if absent. Choose concrete season numbers, specials and independent future-season policy, series type, season folder and search mode. Individual episode plans and unsafe/unknown metadata are blocked; no addition, monitoring change, approval or search is issued.",
             inputSchema: privateSonarrSeriesPreparationInput,
             outputSchema: privateSonarrSeriesPreparationOutput,
+            ...(prepMeta ? { _meta: prepMeta } : {}),
             annotations: {
               readOnlyHint: true,
               destructiveHint: false,
@@ -5251,9 +5277,20 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return {
               content: [{ type: "text", text: JSON.stringify(checked.data) }],
               structuredContent: checked.data,
+              ...(prepMeta
+                ? {
+                    _meta: {
+                      "arrpilot/preparationSelection": {
+                        kind: "series",
+                        input,
+                      },
+                    },
+                  }
+                : {}),
             };
           },
         );
+      }
       if (
         mediaAdd &&
         authInfo &&

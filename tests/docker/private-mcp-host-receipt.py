@@ -30,6 +30,22 @@ ASSERTIONS = tuple(name for group in SCENARIOS.values() for name in group)
 OPTIONAL_CAPABILITIES = frozenset(("appSandboxView", "mobileView", "nativeConfirmation",
                                   "operationProgress"))
 RESULTS = frozenset(("passed", "failed", "blocked", "unsupported", "not-run"))
+# Closed V1 checklist: the resource names must match the candidate server's
+# App registry. A missing/non-advertised App is blocked, never exempted.
+APP_IDS = (
+    "library-overview", "grouped-calendar", "source-diagnostics", "download-queue",
+    "instance-health", "wanted-media", "quality-profiles", "personal-lists",
+    "movie-lookup", "series-lookup", "release-observation", "movie-preparation",
+    "series-preparation",
+)
+APP_ASSERTIONS = ("web", "mobile", "textFallback", "revocation")
+APP_OPTIONAL = frozenset(("web", "mobile"))
+APP_AGGREGATES = {
+    "appSandboxView": "web",
+    "mobileView": "mobile",
+    "sameScopeTextFallback": "textFallback",
+}
+
 MAX_RECEIPT_BYTES = 16 * 1024
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
@@ -68,7 +84,7 @@ def utc_date(value):
 
 def template(revision, digest):
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "candidate": candidate(revision, digest),
         "data": "synthetic-only",
         "clients": {
@@ -78,15 +94,37 @@ def template(revision, digest):
                 "version": None,
                 "testedAt": None,
                 "observations": {key: "not-run" for key in ASSERTIONS},
+                "appObservations": {
+                    app: {key: "not-run" for key in APP_ASSERTIONS} for app in APP_IDS
+                },
             }
             for name in CLIENTS
         },
     }
 
 
-def validate_client(value):
-    object_keys(value, ("surface", "basis", "version", "testedAt", "observations"),
-                "Invalid client record fields")
+def validate_app_observations(value, observations):
+    object_keys(value, APP_IDS, "Incomplete or unknown App observation set")
+    for checks in value.values():
+        object_keys(checks, APP_ASSERTIONS, "Incomplete or unknown App assertion set")
+        for assertion, state in checks.items():
+            require(isinstance(state, str) and state in RESULTS, "Invalid App observation state")
+            require(state != "unsupported" or assertion in APP_OPTIONAL,
+                    "Required App behavior cannot be marked unsupported")
+    for aggregate, assertion in APP_AGGREGATES.items():
+        if observations[aggregate] == "passed":
+            require(all(checks[assertion] == "passed" for checks in value.values()),
+                    "A passed aggregate App observation lacks per-App evidence")
+        if observations[aggregate] == "unsupported":
+            require(all(checks[assertion] == "unsupported" for checks in value.values()),
+                    "An unsupported host capability lacks consistent per-App evidence")
+
+
+def validate_client(value, schema_version):
+    expected = ("surface", "basis", "version", "testedAt", "observations")
+    if schema_version == 2:
+        expected += ("appObservations",)
+    object_keys(value, expected, "Invalid client record fields")
     require(value["surface"] == "web", "Unexpected client surface")
     require(value["basis"] in ("not-executed", "manual-real-client"),
             "Unexpected observation basis")
@@ -101,6 +139,10 @@ def validate_client(value):
         require(state != "unsupported" or key in OPTIONAL_CAPABILITIES,
                 "Required behavior cannot be marked unsupported")
     ran = any(state != "not-run" for state in observations.values())
+    if schema_version == 2:
+        apps = value["appObservations"]
+        validate_app_observations(apps, observations)
+        ran = ran or any(state != "not-run" for checks in apps.values() for state in checks.values())
     if ran:
         require(value["basis"] == "manual-real-client", "Real-client basis required")
         require(utc_date(value["testedAt"]), "A valid UTC observation date is required")
@@ -134,7 +176,8 @@ def summarize(receipt, revision, digest):
     expected = candidate(revision, digest)
     object_keys(receipt, ("schemaVersion", "candidate", "data", "clients"),
                 "Invalid receipt fields")
-    require(type(receipt["schemaVersion"]) is int and receipt["schemaVersion"] == 1,
+    schema_version = receipt["schemaVersion"]
+    require(type(schema_version) is int and schema_version in (1, 2),
             "Unsupported receipt version")
     require(receipt["data"] == "synthetic-only", "Synthetic data is required")
     object_keys(receipt["candidate"], expected, "Invalid candidate fields")
@@ -143,10 +186,17 @@ def summarize(receipt, revision, digest):
     hosts = {}
     for name in CLIENTS:
         client = receipt["clients"][name]
-        validate_client(client)
+        validate_client(client, schema_version)
         observations = client["observations"]
+        app_observations = (client["appObservations"] if schema_version == 2 else
+                            {app: {key: "not-run" for key in APP_ASSERTIONS} for app in APP_IDS})
         scenarios = {key: scenario_state([observations[item] for item in group])
                      for key, group in SCENARIOS.items()}
+        # Do not silently promote a legacy generic C7 claim or a detailed matrix
+        # with failures/missing entries. This does not certify real observations.
+        scenarios["C7"] = scenario_state([observations[item] for item in SCENARIOS["C7"]]
+                                         + [state for checks in app_observations.values()
+                                            for state in checks.values()])
         hosts[name] = {
             "surface": "web",
             "basis": client["basis"],
@@ -160,12 +210,18 @@ def summarize(receipt, revision, digest):
                 "nativeConfirmation", "mobileView", "operationProgress", "operationStatusFallback",
             )},
             "remainingAssertions": [key for key in ASSERTIONS if observations[key] != "passed"],
+            "appEvidence": "per-app-operator-declared" if schema_version == 2 else "legacy-matrix-missing",
+            "apps": {app: {"checks": checks, "status": scenario_state(list(checks.values()))}
+                     for app, checks in app_observations.items()},
+            "remainingAppAssertions": [f"{app}.{key}" for app, checks in app_observations.items()
+                                       for key, state in checks.items() if state != "passed"],
             "versionKnown": client["version"] not in (None, "not-disclosed"),
         }
     passed = all(all(status == "passed" for status in host["scenarios"].values())
                  and host["versionKnown"] for host in hosts.values())
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
+        "receiptSchemaVersion": schema_version,
         "candidate": expected,
         "evidenceBasis": "operator-declared-not-independently-verified",
         "clients": hosts,
