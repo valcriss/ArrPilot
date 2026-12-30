@@ -48,6 +48,9 @@ const extraScope =
 const preferencesScope =
   extraScope ||
   process.env.ARRPILOT_PRODUCTION_PREFERENCES_QUALIFICATION === "1";
+const mediaSearchScope =
+  extraScope ||
+  process.env.ARRPILOT_PRODUCTION_MEDIA_SEARCH_QUALIFICATION === "1";
 const extraScopes = [
   "calendar:read",
   "statistics:read",
@@ -56,10 +59,16 @@ const extraScopes = [
   "health:read",
   "diagnostics:read",
   "preferences:read",
+  "media:search",
 ];
 const requestedScope = [
   "library:read",
-  ...(extraScope ? extraScopes : preferencesScope ? ["preferences:read"] : []),
+  ...(extraScope
+    ? extraScopes
+    : [
+        ...(preferencesScope ? ["preferences:read"] : []),
+        ...(mediaSearchScope ? ["media:search"] : []),
+      ]),
 ].join(" ");
 
 test(
@@ -83,6 +92,10 @@ test(
       sharedList = "11111111-2222-4333-8444-666666666666",
       privateList = "11111111-2222-4333-8444-777777777777",
       otherActor = "other-pref-fixture";
+    const ownGoal = "a1111111-2222-4333-8444-555555555555",
+      otherGoal = "a1111111-2222-4333-8444-666666666666",
+      foreignGoal = "a1111111-2222-4333-8444-777777777777",
+      ownNotice = "b1111111-2222-4333-8444-555555555555";
     const apiKey = "fixture-only-key";
     const address = nativeHttp ? nativeAddress : "192.168.244.1";
     let sourceUrl = "https://synthetic.invalid/";
@@ -112,6 +125,50 @@ test(
           return res.end(JSON.stringify([{ id: 11, name: "Fixture profile" }]));
         if (req.url === "/private/api/v3/rootfolder")
           return res.end(JSON.stringify([{ id: 21, path: "/synthetic/root" }]));
+        if (req.url === "/private/api/v3/collection")
+          return res.end(JSON.stringify([]));
+        if (req.url === "/private/api/v3/movie/lookup?term=tmdb%3A12345")
+          return res.end(
+            JSON.stringify([
+              {
+                tmdbId: 12345,
+                title: "Synthetic metadata title",
+                year: 2025,
+                id: 0,
+                overview: "Synthetic metadata only",
+                remotePoster: "https://fixture.invalid/private",
+              },
+            ]),
+          );
+        if (req.url === "/private/api/v3/movie/lookup?term=tmdb%3A12346")
+          return res.end(
+            JSON.stringify([
+              {
+                tmdbId: 12346,
+                title: "Synthetic new metadata title",
+                year: 2026,
+                id: 0,
+              },
+            ]),
+          );
+        if (
+          req.url === "/private/api/v3/movie?tmdbId=12346" ||
+          req.url === "/private/api/v3/tag"
+        )
+          return res.end(JSON.stringify([]));
+        if (req.url === "/private/api/v3/movie?tmdbId=12345")
+          return res.end(
+            JSON.stringify([
+              {
+                id: 42,
+                tmdbId: 12345,
+                title: "Synthetic private HTTP title",
+                year: 2025,
+                monitored: true,
+                hasFile: false,
+              },
+            ]),
+          );
         if (req.url === "/private/api/v3/movie")
           return res.end(
             JSON.stringify([
@@ -212,6 +269,8 @@ test(
           id,
           "read",
         );
+        const activatedAt = Date.now(),
+          activationId = id.slice(4);
         db.prepare(
           "INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)",
         ).run(
@@ -220,9 +279,44 @@ test(
           envelope,
           address,
           "7.0.3.10918",
-          Date.now(),
-          id.slice(4),
+          activatedAt,
+          activationId,
         );
+        const revision = createHash("sha256")
+          .update(
+            JSON.stringify([
+              id,
+              "radarr",
+              sourceUrl,
+              envelope,
+              address,
+              String(activatedAt),
+              "7.0.3.10918",
+              activationId,
+            ]),
+          )
+          .digest("hex");
+        for (const [goalId, creator] of id === source
+          ? [
+              [ownGoal, seed.adminId],
+              [otherGoal, otherActor],
+            ]
+          : [[foreignGoal, seed.adminId]]) {
+          db.prepare(
+            "INSERT INTO library_quality_goals VALUES(?,?,'declared-file',NULL,'active',1,?,?)",
+          ).run(goalId, creator, now, now);
+          db.prepare(
+            "INSERT INTO library_quality_goal_targets VALUES(?,0,?,?,?,'film',42,12345,NULL,NULL,NULL,NULL)",
+          ).run(goalId, id, activationId, revision);
+          if (goalId === ownGoal) {
+            db.prepare(
+              "INSERT INTO library_quality_goal_notice_preferences VALUES(?,'internal',1)",
+            ).run(goalId);
+            db.prepare(
+              "INSERT INTO library_quality_goal_notices VALUES(?,?,1,'goal-met',?,NULL)",
+            ).run(ownNotice, goalId, now);
+          }
+        }
       }
     } finally {
       db.close();
@@ -657,9 +751,50 @@ test(
             "list_local_sonarr_episodes",
             "get_media_versions",
             "get_recently_added",
+            "read_local_radarr_collections",
           ])
             assert.ok(tools.body.includes(name), name);
           assert.doesNotMatch(tools.body, /"name":"execute_/);
+          for (const name of [
+            "search_local_radarr_titles",
+            "search_local_sonarr_titles",
+            "prepare_movie_addition",
+            "prepare_series_addition",
+          ])
+            assert.equal(
+              tools.body.includes(`"name":"${name}"`),
+              mediaSearchScope,
+              name,
+            );
+          assert.doesNotMatch(
+            tools.body,
+            /"name":"(add_movie|add_series|execute_movie_addition|execute_series_addition)"/,
+          );
+          if (mediaSearchScope) {
+            const before = nativeHits.length;
+            const denied = await send("/mcp", {
+              authorization: access.access_token,
+              body: {
+                jsonrpc: "2.0",
+                id: 19,
+                method: "tools/call",
+                params: {
+                  name: "search_local_radarr_titles",
+                  arguments: {
+                    source: foreign,
+                    query: { mode: "tmdb", id: 12345 },
+                  },
+                },
+              },
+              headers: {
+                Accept: "application/json, text/event-stream",
+                "MCP-Protocol-Version": "2025-11-25",
+              },
+            });
+            assert.ok(denied.body.includes('"isError":true'), denied.body);
+            assert.equal(nativeHits.length, before);
+          }
+
           for (const name of [
             "get_upcoming_movies",
             "get_movie_release_dates",
@@ -703,6 +838,13 @@ test(
             "get_media_preferences",
             "get_recommendation_candidates",
             "read_local_arr_personal_preference",
+            "preview_quality_goal_group",
+            "get_quality_goals",
+            "get_quality_goal",
+            "get_quality_goal_schedule",
+            "get_quality_goal_notification_preference",
+            "get_notification_overview",
+            "get_quality_goal_notifications",
           ])
             assert.equal(
               tools.body.includes(`"name":"${name}"`),
@@ -714,6 +856,12 @@ test(
             "set_watch_status",
             "update_media_preferences",
             "write_local_arr_personal_preference",
+            "create_quality_goal",
+            "evaluate_quality_goal",
+            "manage_quality_goal",
+            "configure_quality_goal_schedule",
+            "set_quality_goal_notification_preference",
+            "mark_quality_goal_notification_read",
           ])
             assert.ok(!tools.body.includes(`"name":"${name}"`), name);
           if (preferencesScope) {
@@ -775,6 +923,74 @@ test(
             });
             assert.ok(taste.body.includes('"state":"visible"'), taste.body);
             assert.doesNotMatch(taste.body, /"canEdit":true/);
+            const goals = await preferenceCall("get_quality_goals", {
+              sources: [source],
+              page: 1,
+            });
+            assert.equal(goals.status, 200, goals.body);
+            assert.ok(goals.body.includes('"state":"listed"'), goals.body);
+            assert.doesNotMatch(goals.body, /"canEdit":true/);
+            assert.ok(
+              !goals.body.includes(otherGoal) &&
+                !goals.body.includes(foreignGoal),
+              goals.body,
+            );
+            if (!nativeHttp) {
+              assert.ok(goals.body.includes(ownGoal), goals.body);
+              const goal = await preferenceCall("get_quality_goal", {
+                sources: [source],
+                goalId: ownGoal,
+              });
+              assert.ok(goal.body.includes('"state":"visible"'), goal.body);
+              assert.doesNotMatch(goal.body, /"canEdit":true/);
+              const schedule = await preferenceCall(
+                "get_quality_goal_schedule",
+                { sources: [source], goalId: ownGoal },
+              );
+              assert.ok(
+                schedule.body.includes('"state":"schedule"'),
+                schedule.body,
+              );
+              const pref = await preferenceCall(
+                "get_quality_goal_notification_preference",
+                { sources: [source], goalId: ownGoal },
+              );
+              assert.ok(pref.body.includes('"state":"preference"'), pref.body);
+              const notices = await preferenceCall(
+                "get_quality_goal_notifications",
+                { sources: [source], page: 1, unreadOnly: true },
+              );
+              assert.ok(notices.body.includes(ownNotice), notices.body);
+              for (const goalId of [otherGoal, foreignGoal]) {
+                const denied = await preferenceCall("get_quality_goal", {
+                  sources: [source],
+                  goalId,
+                });
+                assert.ok(denied.body.includes('"isError":true'), denied.body);
+              }
+            }
+            const overview = await preferenceCall("get_notification_overview", {
+              sources: [source],
+              days: 7,
+            });
+            assert.ok(
+              overview.body.includes('"state":"overview"'),
+              overview.body,
+            );
+            if (!nativeHttp)
+              assert.ok(overview.body.includes(ownNotice), overview.body);
+            const deniedGoals = await preferenceCall("get_quality_goals", {
+              sources: [source, foreign],
+              page: 1,
+            });
+            assert.ok(
+              deniedGoals.body.includes('"isError":true'),
+              deniedGoals.body,
+            );
+            assert.ok(
+              !deniedGoals.body.includes(foreignGoal),
+              deniedGoals.body,
+            );
             assert.equal(
               nativeHits.length,
               before,
@@ -899,7 +1115,77 @@ test(
                   "MCP-Protocol-Version": "2025-11-25",
                 },
               });
+            const collections = await callScoped(
+              "read_local_radarr_collections",
+              { source, selection: { mode: "known" } },
+            );
+            assert.ok(
+              collections.body.includes('"state":"known"'),
+              collections.body,
+            );
             if (extraScope) {
+              const metadata = await callScoped("search_local_radarr_titles", {
+                source,
+                query: { mode: "tmdb", id: 12345 },
+              });
+              assert.ok(
+                metadata.body.includes('"state":"observed"') &&
+                  metadata.body.includes("Synthetic metadata title"),
+                metadata.body,
+              );
+              assert.doesNotMatch(
+                metadata.body,
+                /fixture\.invalid\/private|fixture-only-key/,
+              );
+              assert.ok(
+                metadata.body.includes('"registration":"not-checked"'),
+                metadata.body,
+              );
+              const beforeExistingLookup = nativeHits.filter((hit) =>
+                hit.path.includes("/movie/lookup?"),
+              ).length;
+              const existing = await callScoped("prepare_movie_addition", {
+                source,
+                tmdbId: 12345,
+              });
+              assert.ok(
+                existing.body.includes('"state":"existing"'),
+                existing.body,
+              );
+              assert.ok(
+                existing.body.includes("Synthetic private HTTP title"),
+                existing.body,
+              );
+              assert.equal(
+                nativeHits.filter((hit) => hit.path.includes("/movie/lookup?"))
+                  .length,
+                beforeExistingLookup,
+                "already registered movie is not looked up again",
+              );
+              const prepared = await callScoped("prepare_movie_addition", {
+                source,
+                tmdbId: 12346,
+                selection: {
+                  profileId: 11,
+                  folderId: 21,
+                  tagIds: [],
+                  minimumAvailability: "released",
+                  mode: "unmonitored",
+                },
+              });
+              assert.ok(
+                prepared.body.includes('"state":"prepared"') &&
+                  prepared.body.includes("Synthetic new metadata title"),
+                prepared.body,
+              );
+              assert.doesNotMatch(
+                prepared.body,
+                /\/synthetic\/root|fixture-only-key/,
+              );
+              assert.ok(
+                nativeHits.every((hit) => hit.method === "GET"),
+                "metadata and preview never write",
+              );
               const presence = await callScoped(
                 "check_personal_list_presence",
                 { source, listId: ownList, page: 1 },
@@ -923,6 +1209,28 @@ test(
                 foreignPresence.body,
               );
               assert.equal(nativeHits.length, beforeForeignPresence);
+              const group = await callScoped("preview_quality_goal_group", {
+                kind: "radarr-instance",
+                source,
+              });
+              assert.equal(group.status, 200, group.body);
+              assert.ok(
+                group.body.includes('"state":"observed"') &&
+                  group.body.includes('"tmdbId":12345'),
+                group.body,
+              );
+              assert.ok(!group.body.includes('"isError":true'), group.body);
+              const beforeForeignGroup = nativeHits.length;
+              const foreignGroup = await callScoped(
+                "preview_quality_goal_group",
+                { kind: "radarr-instance", source: foreign },
+              );
+              assert.ok(
+                foreignGroup.body.includes('"isError":true'),
+                foreignGroup.body,
+              );
+              assert.equal(nativeHits.length, beforeForeignGroup);
+
               const dates = await callScoped("get_movie_release_dates", {
                 source,
                 tmdbId: 12345,

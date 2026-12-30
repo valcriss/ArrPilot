@@ -514,7 +514,7 @@ test("additional read scopes are explicit, immutable, MAC-bound and never added 
       [sourceA],
       digestA,
       "owner",
-      "diagnostics:read library:read calendar:read preferences:read",
+      "diagnostics:read library:read calendar:read preferences:read media:search",
     ),
     true,
   );
@@ -522,12 +522,14 @@ test("additional read scopes are explicit, immutable, MAC-bound and never added 
     "calendar:read",
     "diagnostics:read",
     "preferences:read",
+    "media:search",
   ]);
   assert.equal(await store.renewVerifiedRefresh(chatgpt, "new", "owner"), true);
   assert.deepEqual((await store.read(chatgpt, "new")).additionalScopes, [
     "calendar:read",
     "diagnostics:read",
     "preferences:read",
+    "media:search",
   ]);
   assert.equal((await store.read(chatgpt, "old")).additionalScopes, undefined);
   const newRef = (await store.list("owner")).items.find(

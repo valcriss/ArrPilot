@@ -7,6 +7,7 @@ export const productionOAuthReadScopes: readonly [
   "health:read",
   "diagnostics:read",
   "preferences:read",
+  "media:search",
 ];
 export type ProductionOAuthReadScope =
   (typeof productionOAuthReadScopes)[number];
