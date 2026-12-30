@@ -1,0 +1,93 @@
+name: Qualify synthetic version images
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Exact protected main commit with green push CI
+        required: true
+        type: string
+      ci_run_id:
+        description: Successful main push CI run for that commit
+        required: true
+        type: string
+
+# This is a local synthetic build and smoke only. No official Git tag,
+# registry publication, release, environment deployment or package credentials.
+permissions: {}
+concurrency:
+  group: arrpilot-version-fixture
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify the exact protected main CI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      revision: ${{ steps.commit.outputs.revision }}
+    steps:
+      - id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ inputs.revision }}
+          CI_RUN_ID: ${{ inputs.ci_run_id }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = valcriss/ArrPilot
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$REVISION" =~ ^[a-f0-9]{40}$ && "$CI_RUN_ID" =~ ^[1-9][0-9]{0,15}$ ]]
+          test "$REVISION" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/branches/main" |
+            jq -e --arg rev "$REVISION" '.protected==true and .commit.sha==$rev'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID" |
+            jq -e --arg rev "$REVISION" --arg repo "$GITHUB_REPOSITORY" '
+              .head_sha==$rev and .head_branch=="main" and .event=="push"
+              and .repository.full_name==$repo and .head_repository.full_name==$repo
+              and .path==".github/workflows/ci.yml" and .status=="completed" and .conclusion=="success"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID/jobs?filter=latest&per_page=100" |
+            jq -e --arg rev "$REVISION" --argjson run "$CI_RUN_ID" '
+              .total_count==13 and (.jobs|length)==13
+              and all(.jobs[]; .head_sha==$rev and .run_id==$run
+                and .status=="completed" and .conclusion=="success")
+              and ([.jobs[]|select(.name=="ci-gate")]|length)==1'
+          echo "revision=$REVISION" >> "$GITHUB_OUTPUT"
+
+  native:
+    name: Synthetic native version (${{ matrix.arch }})
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.verify.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install pinned pnpm for isolated OAuth SDK fixture
+        run: npm install --global "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1]")"
+      - name: Build and verify local-only synthetic version images
+        env:
+          ARRPILOT_CI_NODE_MIRROR: public-ecr
+        run: |
+          set -euo pipefail
+          bash docker/build-private-read-images.sh --version-fixture 1.10.2 \
+            arrpilot-local:version-fixture-ci-server arrpilot-local:version-fixture-ci-init
+          bash tests/docker/version-fixture-smoke.sh 1.10.2 \
+            arrpilot-local:version-fixture-ci-server arrpilot-local:version-fixture-ci-init
+          git diff --exit-code

@@ -62,6 +62,12 @@ def build(revision, runtime, initializer, *, root=ROOT):
     contents[".env.example"] = sample.replace(b"\nARRPILOT_IMAGE=\n", f"\nARRPILOT_IMAGE={runtime}\n".encode("ascii")) \
         .replace(b"\nARRPILOT_INIT_IMAGE=\n", f"\nARRPILOT_INIT_IMAGE={initializer}\n".encode("ascii"))
     contents["REVISION"] = (revision + "\n").encode("ascii")
+    return zip_contents(contents)
+
+
+def zip_contents(contents):
+    contents = dict(contents)
+    require("SHA256SUMS" not in contents)
     contents["SHA256SUMS"] = "".join(f"{sha256(value).hexdigest()}  {path}\n" for path, value in sorted(contents.items())).encode("ascii")
     out = BytesIO()
     with ZipFile(out, "w") as archive:

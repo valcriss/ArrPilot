@@ -141,7 +141,8 @@ def verify_native(version, revision, role, architecture, descriptor, native):
             or labels.get("org.opencontainers.image.source") != SOURCE
             or labels.get("org.opencontainers.image.revision") != revision
             or labels.get("org.opencontainers.image.version") != version
-            or labels.get("org.arrpilot.kit.role") != role):
+            or labels.get("org.arrpilot.kit.role") != role
+            or "org.arrpilot.kit.version-fixture" in labels):
         raise ValueError("OCI native version, role, origin, revision or platform mismatch.")
     return {"manifest": digest(manifest_raw), "config": digest(config_raw)}
 
