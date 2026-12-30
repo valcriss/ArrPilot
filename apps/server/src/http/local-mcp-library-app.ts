@@ -8,6 +8,9 @@ export const diagnosticsAppUri = "ui://arrpilot/source-diagnostics.html";
 export const queueAppUri = "ui://arrpilot/download-queue.html";
 export const healthAppUri = "ui://arrpilot/instance-health.html";
 export const wantedAppUri = "ui://arrpilot/wanted-media.html";
+export const movieLookupAppUri = "ui://arrpilot/movie-lookup.html";
+export const seriesLookupAppUri = "ui://arrpilot/series-lookup.html";
+export const listsAppUri = "ui://arrpilot/personal-lists.html";
 export const qualityAppUri = "ui://arrpilot/quality-profiles.html";
 export const libraryAppMime = "text/html;profile=mcp-app";
 const maxBytes = 512 * 1024;
@@ -70,6 +73,21 @@ export function loadQualityApp(
     "../../../mcp-apps/dist/quality-profiles.html",
     import.meta.url,
   ),
+): string | null {
+  return loadApp(path);
+}
+export function loadListsApp(
+  path = new URL("../../../mcp-apps/dist/personal-lists.html", import.meta.url),
+): string | null {
+  return loadApp(path);
+}
+export function loadMovieLookupApp(
+  path = new URL("../../../mcp-apps/dist/movie-lookup.html", import.meta.url),
+): string | null {
+  return loadApp(path);
+}
+export function loadSeriesLookupApp(
+  path = new URL("../../../mcp-apps/dist/series-lookup.html", import.meta.url),
 ): string | null {
   return loadApp(path);
 }
@@ -197,6 +215,45 @@ export function registerQualityApp(
     "arrpilot_quality_profiles_view",
     "ArrPilot native quality profiles",
     "quality profiles",
+  );
+}
+export function registerListsApp(
+  server: Pick<McpServer, "registerResource">,
+  html: string,
+) {
+  return registerReadOnlyApp(
+    server,
+    html,
+    listsAppUri,
+    "arrpilot_personal_lists_view",
+    "ArrPilot personal lists",
+    "personal lists",
+  );
+}
+export function registerMovieLookupApp(
+  server: Pick<McpServer, "registerResource">,
+  html: string,
+) {
+  return registerReadOnlyApp(
+    server,
+    html,
+    movieLookupAppUri,
+    "arrpilot_movie_lookup_view",
+    "ArrPilot movie metadata",
+    "movie metadata",
+  );
+}
+export function registerSeriesLookupApp(
+  server: Pick<McpServer, "registerResource">,
+  html: string,
+) {
+  return registerReadOnlyApp(
+    server,
+    html,
+    seriesLookupAppUri,
+    "arrpilot_series_lookup_view",
+    "ArrPilot series metadata",
+    "series metadata",
   );
 }
 function registerReadOnlyApp(

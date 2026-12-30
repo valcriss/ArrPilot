@@ -10,7 +10,10 @@ export default defineConfig(({ mode }) => ({
     mode === "queue" ||
     mode === "health" ||
     mode === "wanted" ||
-    mode === "quality"
+    mode === "quality" ||
+    mode === "lists" ||
+    mode === "movie-lookup" ||
+    mode === "series-lookup"
       ? {
           outDir: `dist/${mode}-build`,
           rollupOptions: { input: `${mode}.html` },

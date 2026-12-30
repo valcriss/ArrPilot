@@ -37,6 +37,12 @@ import {
   wantedAppUri,
   qualityAppUri,
   loadQualityApp,
+  loadListsApp,
+  movieLookupAppUri,
+  seriesLookupAppUri,
+  loadMovieLookupApp,
+  loadSeriesLookupApp,
+  listsAppUri,
   loadWantedApp,
 } from "../dist/http/local-mcp-library-app.js";
 import { assembleProductionWebRuntime } from "../dist/application/assemble-production-web-runtime.js";
@@ -1233,6 +1239,14 @@ test(
             tools.body,
             /"name":"(add_movie|add_series|execute_movie_addition|execute_series_addition)"/,
           );
+          assert.equal(
+            tools.body.includes(movieLookupAppUri),
+            mediaSearchScope && loadMovieLookupApp() !== null,
+          );
+          assert.equal(
+            tools.body.includes(seriesLookupAppUri),
+            mediaSearchScope && loadSeriesLookupApp() !== null,
+          );
           if (mediaSearchScope) {
             const before = nativeHits.length;
             const denied = await send("/mcp", {
@@ -1255,6 +1269,7 @@ test(
               },
             });
             assert.ok(denied.body.includes('"isError":true'), denied.body);
+            assert.doesNotMatch(denied.body, /arrpilot\/lookupSelection/);
             assert.equal(nativeHits.length, before);
           }
 
@@ -1337,6 +1352,10 @@ test(
             "mark_quality_goal_notification_read",
           ])
             assert.ok(!tools.body.includes(`"name":"${name}"`), name);
+          assert.equal(
+            tools.body.includes(listsAppUri),
+            preferencesScope && loadListsApp() !== null,
+          );
           if (preferencesScope) {
             const preferenceCall = (name, args) =>
               send("/mcp", {
@@ -1358,6 +1377,10 @@ test(
               operation: { action: "list", page: 1 },
             });
             assert.equal(lists.status, 200, lists.body);
+            assert.equal(
+              lists.body.includes('"arrpilot/listsSelection"'),
+              loadListsApp() !== null,
+            );
             assert.ok(lists.body.includes("Own fixture list"), lists.body);
             assert.ok(lists.body.includes("Shared fixture list"), lists.body);
             assert.doesNotMatch(
@@ -1370,6 +1393,10 @@ test(
               operation: { action: "read", listId: ownList, page: 1 },
             });
             assert.ok(items.body.includes("Own fixture item"), items.body);
+            assert.equal(
+              items.body.includes('"arrpilot/listsSelection"'),
+              loadListsApp() !== null,
+            );
             assert.doesNotMatch(items.body, /"canEdit":true/);
             for (const query of [
               {
@@ -1380,6 +1407,7 @@ test(
             ]) {
               const denied = await preferenceCall("read_personal_lists", query);
               assert.ok(denied.body.includes('"isError":true'), denied.body);
+              assert.doesNotMatch(denied.body, /arrpilot\/listsSelection/);
               assert.doesNotMatch(
                 denied.body,
                 /Private fixture list|Own fixture item/,
@@ -1774,6 +1802,10 @@ test(
               assert.ok(
                 metadata.body.includes('"registration":"not-checked"'),
                 metadata.body,
+              );
+              assert.equal(
+                metadata.body.includes('"arrpilot/lookupSelection"'),
+                loadMovieLookupApp() !== null,
               );
               const beforeExistingLookup = nativeHits.filter((hit) =>
                 hit.path.includes("/movie/lookup?"),
