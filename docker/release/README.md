@@ -67,3 +67,49 @@ identities and extra files. The future executor must apply those bytes only
 to its verified disposable source archive, not the checkout.
 An unversioned build remains unversioned; no execution of the release build
 transformation, public registry writes or release trigger is implemented here.
+
+## Prepare a versioned deployment configuration archive
+
+`build-versioned-kit.py` prepares a ZIP from the exact selected Git commit
+using the same explicit file allowlist as the candidate package. The version
+is recorded in `VERSION`, `.env.example` and `release-kit.json`. Both image
+references use the official repository names and exact independently verified
+index digests, not the candidate repositories or mutable tags. The two
+digests must differ. The ZIP is deterministic and includes `REVISION` and
+`SHA256SUMS`; local working files and private `.env` are never included.
+
+The version in this archive is identity metadata, not a mutable image
+selector. Replace the complete verified kit when changing versions and retain
+the prior kit for rollback. The future publication pipeline must independently
+establish the protected tag, exact build identity, scans, attestations,
+qualified final pulls and release assets. This offline archive remains
+`releaseReady:false`; it cannot authorize an actual deployment. Its Compose
+and versioned image references still require native runtime qualification.
+
+Fixture tests:
+
+```sh
+python3 -m unittest discover -s tests/docker -p 'test_private_release_versioned_kit.py'
+```
+
+## Native version fixture (no publication)
+
+On a disposable native Linux Docker test runner, use two new local-only
+fixture aliases. The builder transforms the two package manifests only inside
+the committed source archive and labels both images as version fixtures. It
+does not export a trial kit or change the source checkout. The official OCI
+identity verifier rejects these fixture-labelled images, even if the labels and
+digests otherwise match a proposed version.
+
+```sh
+bash docker/build-private-read-images.sh --version-fixture 1.10.2 \
+  arrpilot-local:version-fixture-example-server arrpilot-local:version-fixture-example-init
+bash tests/docker/version-fixture-smoke.sh 1.10.2 \
+  arrpilot-local:version-fixture-example-server arrpilot-local:version-fixture-example-init
+```
+
+The smoke checks the exact revision, CPU, fixture role and version labels,
+then exercises the CLI version in both images and runs the existing isolated
+native smoke suite, including migrations and the packaged OAuth MCP SDK
+fixture. Use only a disposable local Engine and synthetic inputs. These are
+not official release artifacts, and the fixture is not triggered by a tag.

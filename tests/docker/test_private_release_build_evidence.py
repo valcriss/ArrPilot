@@ -133,6 +133,19 @@ class ReleaseBuildIdentityTests(unittest.TestCase):
             with self.subTest(replacement=replacement), self.assertRaises(ValueError):
                 evidence.verify_versioned_pair(VERSION, REVISION, indexes, natives)
 
+    def test_version_fixture_label_is_never_official_identity(self):
+        indexes, natives = artifacts()
+        manifest, config = natives["server"]["amd64"]
+        obj = json.loads(config)
+        obj["config"]["Labels"]["org.arrpilot.kit.version-fixture"] = "true"
+        raw_config = encode(obj)
+        raw_manifest = json.loads(manifest)
+        raw_manifest["config"] = descriptor(raw_config, evidence.OCI_CONFIG)
+        natives["server"]["amd64"] = (encode(raw_manifest), raw_config)
+        indexes["server"] = index(natives["server"])
+        with self.assertRaises(ValueError):
+            evidence.verify_versioned_pair(VERSION, REVISION, indexes, natives)
+
     def test_raw_native_bytes_changed_after_test_are_rejected(self):
         indexes, natives = artifacts()
         manifest, config = natives["server"]["amd64"]

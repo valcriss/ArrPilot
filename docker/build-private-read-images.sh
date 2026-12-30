@@ -12,6 +12,13 @@ esac
 export_to=
 expected_revision=
 check_only=false
+fixture_version=
+if [[ "${1:-}" == --version-fixture ]]; then
+  (( $# == 4 )) && [[ "$2" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && ${#2} -le 64 ]] ||
+    fail "Use --version-fixture <numeric-version> <two new version-fixture local aliases>."
+  fixture_version=$2
+  shift 2
+fi
 if [[ "${1:-}" == --check-export || "${1:-}" == --export-to ]]; then
   [[ "$1" != --check-export ]] || check_only=true
   (( $# >= 4 )) && [[ -n "$2" && "$3" == --revision ]] ||
@@ -37,6 +44,11 @@ for ref in "$server" "$initializer"; do
   [[ "$ref" =~ ^arrpilot-local:[a-z0-9][a-z0-9.-]{0,100}$ && "$ref" != arrpilot-local:latest ]] ||
     fail "Use exact new arrpilot-local tags (not latest)."
 done
+if [[ -n "$fixture_version" ]]; then
+  [[ -z "$export_to" && "$server" == arrpilot-local:version-fixture-* && "$initializer" == arrpilot-local:version-fixture-* ]] ||
+    fail "Version fixtures require separate local aliases and cannot export a private kit."
+  command -v python3 >/dev/null || fail "Python 3 is required for a version fixture."
+fi
 [[ "$server" != "$initializer" ]] || fail "Select two different image references."
 unset DOCKER_DEFAULT_PLATFORM
 command -v docker >/dev/null || fail "Install a native Linux Docker CLI and Engine first."
@@ -78,6 +90,15 @@ if "$check_only"; then
   printf '{"status":"producer-preflight-only","revision":"%s","platform":"linux/%s","built":false,"exported":false}\n' "$revision" "$arch"
   exit 0
 fi
+version_labels=()
+if [[ -n "$fixture_version" ]]; then
+  # The exact committed archive is disposable. The original checkout, package
+  # lock and ordinary candidate remain unchanged. Mark both images as fixtures.
+  python3 "$scratch/docker/release/prepare-version-fixture.py" "$scratch" \
+    --version "$fixture_version" --revision "$revision"
+  version_labels=(--label "org.opencontainers.image.version=$fixture_version"
+    --label org.arrpilot.kit.version-fixture=true)
+fi
 build=(docker build)
 context=("$scratch")
 if [[ "${ARRPILOT_CI_NODE_MIRROR:-}" == public-ecr ]]; then
@@ -88,15 +109,20 @@ fi
 if [[ -n "$export_to" ]]; then exec 3>&1 1>&2; fi
 "${build[@]}" --pull --platform "linux/$arch" --target runtime \
   --label "org.opencontainers.image.revision=$revision" --label org.opencontainers.image.source=https://github.com/valcriss/ArrPilot --label org.arrpilot.kit.role=server \
-  --tag "$server" "${context[@]}"
+  "${version_labels[@]}" --tag "$server" "${context[@]}"
 "${build[@]}" --platform "linux/$arch" --target local-init \
   --label "org.opencontainers.image.revision=$revision" --label org.opencontainers.image.source=https://github.com/valcriss/ArrPilot --label org.arrpilot.kit.role=initializer \
-  --tag "$initializer" "${context[@]}"
+  "${version_labels[@]}" --tag "$initializer" "${context[@]}"
 for role in server initializer; do
   if [[ "$role" == server ]]; then ref=$server; else ref=$initializer; fi
   labels=$(docker image inspect --format \
     '{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.arrpilot.kit.role"}}' "$ref")
   [[ "$labels" == "linux/$arch $revision $role" ]] || fail "Unexpected image metadata after the build."
+  if [[ -n "$fixture_version" ]]; then
+    observed=$(docker image inspect --format \
+      '{{index .Config.Labels "org.opencontainers.image.version"}} {{index .Config.Labels "org.arrpilot.kit.version-fixture"}}' "$ref")
+    [[ "$observed" == "$fixture_version true" ]] || fail "Unexpected version fixture metadata."
+  fi
 done
 printf 'Built and verified the private trial pair from the exact committed snapshot.\n'
 printf 'REVISION=%s\nARRPILOT_INSTALL_SERVER_IMAGE=%s\nARRPILOT_INSTALL_INIT_IMAGE=%s\n' "$revision" "$server" "$initializer"

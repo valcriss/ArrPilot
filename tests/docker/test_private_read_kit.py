@@ -944,6 +944,11 @@ class PrivateReadBuild(unittest.TestCase):
         dockerfile.write_text("committed\n")
         (self.repo / "app").mkdir()
         (self.repo / "app/package.json").write_text("{}")
+        for path in ("docker/release/prepare-version-fixture.py", "docker/release/release-build-evidence.py",
+                     "packages/core/package.json", "apps/server/package.json"):
+            target = self.repo / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((ROOT / path).read_bytes())
         for cmd in (["init", "-q"], ["add", "."],
                     ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "snapshot"]):
             subprocess.run(["git", *cmd], cwd=self.repo, check=True, capture_output=True)
@@ -951,7 +956,7 @@ class PrivateReadBuild(unittest.TestCase):
         (self.repo / ".env").write_text("NOT_FOR_BUILD=1\n")
         fake = self.work / "docker"
         fake.write_text("""#!/usr/bin/env python3
-import os, pathlib, sys
+import json, os, pathlib, sys
 args = sys.argv[1:]
 if args[0] == "info":
     if os.environ.get("TEST_ENGINE_FAILURE") == "1":
@@ -967,12 +972,23 @@ elif args[0] == "build":
     assert (root / "app/package.json").stat().st_mode & 0o777 == 0o644
     assert not (root / ".env").exists() and not (root / ".git").exists()
     assert "--push" not in args
+    if "org.arrpilot.kit.version-fixture=true" in args:
+        version = next(x.split("=", 1)[1] for x in args if x.startswith("org.opencontainers.image.version="))
+        assert version == "1.10.2"
+        for path in ("packages/core/package.json", "apps/server/package.json"):
+            assert json.loads((root / path).read_text())["version"] == version
+    else:
+        for path in ("packages/core/package.json", "apps/server/package.json"):
+            assert json.loads((root / path).read_text())["version"] == "0.0.0"
     with open(os.environ["TEST_BUILD_LOG"], "a") as out:
         print(args[args.index("--target")+1], file=out)
 elif args[:2] == ["image", "inspect"]:
     arch = {"x86_64": "amd64", "aarch64": "arm64"}[os.uname().machine]
-    role = "server" if args[-1].endswith(":smoke") else "initializer"
-    print("linux/" + arch, os.environ["TEST_REVISION"], role)
+    if "org.arrpilot.kit.version-fixture" in args[args.index("--format")+1]:
+        print("1.10.2", "true")
+    else:
+        role = "server" if args[-1].endswith((":smoke", "-server")) else "initializer"
+        print("linux/" + arch, os.environ["TEST_REVISION"], role)
 else:
     raise AssertionError(args)
 """)
@@ -999,6 +1015,23 @@ else:
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.log.read_text().splitlines(), ["runtime", "local-init"])
         self.assertIn(b"Built and verified the private trial pair", result.stdout)
+
+    def test_version_fixture_uses_only_disposable_snapshot_and_distinct_local_labels(self):
+        result = subprocess.run(
+            ["bash", str(self.script), "--version-fixture", "1.10.2",
+             "arrpilot-local:version-fixture-server", "arrpilot-local:version-fixture-init"],
+            cwd=self.work, env=self.env, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log.read_text().splitlines(), ["runtime", "local-init"])
+        for path in ("packages/core/package.json", "apps/server/package.json"):
+            self.assertEqual(json.loads((self.repo / path).read_text())["version"], "0.0.0")
+
+    def test_version_fixture_rejects_nonfixture_names_and_export_before_build(self):
+        for options in (("--version-fixture", "01.2.3"), ("--version-fixture", "1.10.2"),
+                        ("--version-fixture", "1.10.2", "--export-to", str(self.work / "export"))):
+            result = self.invoke(*options)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertFalse(self.log.exists())
 
     def test_refuses_remote_engine_or_existing_second_tag_before_build(self):
         for overrides in ({"DOCKER_HOST": "ssh://example.invalid"},
