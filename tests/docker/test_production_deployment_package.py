@@ -82,7 +82,7 @@ def with_maintenance(value):
     app = value["services"]["arrpilot"]
     common = {key: copy.deepcopy(app[key]) for key in ("user", "init", "read_only", "cap_drop", "security_opt", "tmpfs", "stop_grace_period")}
     common.update(pull_policy="never", network_mode="none", restart="no", healthcheck={"disable": True}, logging={"driver": "none"})
-    value["services"]["first-run"] = {**common, "image": INIT, "profiles": ["maintenance"], "volumes": [mount("/fixture/data", "/var/lib/arrpilot/data")]}
+    value["services"]["first-run"] = {**common, "image": INIT, "profiles": ["maintenance"], "environment": {key: app["environment"][key] for key in ("ARRPILOT_DEFAULT_LANGUAGE", "TZ")}, "volumes": [mount("/fixture/data", "/var/lib/arrpilot/data")]}
     value["services"]["operator"] = {**common, "image": RUNTIME, "profiles": ["operator"],
                                     "entrypoint": ["node", "/app/apps/server/dist/local-admin.js"], "command": ["--help"],
                                     "environment": {"ARRPILOT_DATABASE_FILE": "/app/data/arrpilot.sqlite"}, "volumes": copy.deepcopy(app["volumes"])}
@@ -127,6 +127,17 @@ class Review(unittest.TestCase):
         value["services"]["first-run"]["volumes"][0]["source"] = "/wrong/data"
         with self.assertRaises(ValueError):
             review.validate(value, RUNTIME, "maintenance", initializer=INIT)
+
+    def test_maintenance_initial_preferences_must_match_runtime_and_are_the_only_env(self):
+        for update in ({"TZ": "UTC"}, {"ARRPILOT_DEFAULT_LANGUAGE": "en"}, {"UNEXPECTED": "value"}):
+            value = with_maintenance(model())
+            value["services"]["first-run"]["environment"].update(update)
+            with self.assertRaises(ValueError):
+                review.validate(value, RUNTIME, "maintenance", initializer=INIT)
+        value = with_maintenance(model())
+        for name in ("arrpilot", "first-run"):
+            value["services"][name]["environment"].update(ARRPILOT_DEFAULT_LANGUAGE="en", TZ="UTC")
+        self.assertFalse(review.validate(value, RUNTIME, "maintenance", initializer=INIT)["releaseReady"])
 
 
 class Archive(unittest.TestCase):

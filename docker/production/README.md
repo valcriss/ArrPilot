@@ -56,6 +56,24 @@ docker compose -f docker-compose.yml -f docker/production/operator.compose.yaml 
   --profile operator run --rm --no-deps --pull never operator bootstrap-terminal
 ```
 
+L'initialiseur écrit les préférences initiales (`ARRPILOT_DEFAULT_LANGUAGE`,
+`TZ`) dans la nouvelle base avant sa publication atomique. Un nouveau premier
+démarrage n'écrase pas une base existante. Si une ancienne installation est
+incomplète uniquement parce que la ligne de préférences manque, arrêter le
+runtime puis lancer explicitement avec l'image initialiseur vérifiée :
+
+```sh
+docker compose -f docker-compose.yml -f docker/production/operator.compose.yaml \
+  --profile maintenance run --rm --no-deps --pull never --entrypoint node first-run \
+  /workspace/packages/database/tools/initialize-local-image.mjs repair-settings
+```
+
+La commande retourne `settings-created` ou `settings-already-present`, ne
+modifie jamais les préférences existantes, ni les comptes/MFA/sessions. Pour
+un checkout local, le même mode explicite est disponible via
+`node packages/database/tools/initialize-local-checkout.mjs repair-settings`
+avec le chemin privé déjà configuré.
+
 Pour le MFA, monter le **même** fichier de clé de chiffrement qui sera utilisé
 par le runtime. Ne pas coller la clé ni l'URI TOTP dans un chat ou un journal.
 

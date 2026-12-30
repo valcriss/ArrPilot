@@ -34,9 +34,20 @@ if (process.env.ARRPILOT_SMOKE_SET_PREFERENCE === "1") {
   const db = new DatabaseSync(databaseFile);
   try {
     assert.equal(db.prepare("PRAGMA journal_mode").get().journal_mode, "wal");
-    db.prepare("INSERT INTO installation_settings VALUES (1, ?, ?)").run(
-      "fr",
-      "Europe/Paris",
+    assert.equal(
+      db
+        .prepare("SELECT 1 AS present FROM installation_settings WHERE id=1")
+        .get()?.present,
+      1,
+      "first-run must initialise preferences",
+    );
+    assert.equal(
+      db
+        .prepare(
+          "UPDATE installation_settings SET locale=?, timeZone=? WHERE id=1",
+        )
+        .run("fr", "Europe/Paris").changes,
+      1,
     );
   } finally {
     db.close();

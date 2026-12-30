@@ -166,7 +166,9 @@ for (const mode of [
       const configured = new DatabaseSync(file);
       try {
         configured
-          .prepare("INSERT INTO installation_settings VALUES(1,'fr','UTC')")
+          .prepare(
+            "INSERT INTO installation_settings VALUES(1,'fr','UTC') ON CONFLICT(id) DO UPDATE SET locale=excluded.locale, timeZone=excluded.timeZone",
+          )
           .run();
         for (const id of [source, secondSource]) {
           configured

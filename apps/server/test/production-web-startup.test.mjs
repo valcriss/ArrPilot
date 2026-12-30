@@ -42,7 +42,7 @@ test(
   "explicit production startup uses installation lease and loopback health without exposing a ready MCP service",
   { skip: !supported, timeout: 30_000 },
   async (t) => {
-    const seed = await localPreviewFixture(t);
+    const seed = await localPreviewFixture(t, { initializeSettings: true });
     const root = await mkdtemp(join(tmpdir(), "arrpilot-startup-admission-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const data = join(root, "data"),
@@ -55,9 +55,13 @@ test(
     await chmod(file, 0o600);
     const db = new DatabaseSync(file);
     try {
-      db.prepare(
-        "INSERT INTO installation_settings VALUES(1,'fr','UTC')",
-      ).run();
+      assert.equal(
+        db
+          .prepare("SELECT 1 AS present FROM installation_settings WHERE id=1")
+          .get()?.present,
+        1,
+        "actual first-run must create preferences",
+      );
     } finally {
       db.close();
     }

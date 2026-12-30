@@ -21,6 +21,11 @@ import { fileURLToPath } from "node:url";
 import { initializeLocalDatabase } from "../src/local-first-run.mjs";
 import { withDatabaseMaintenance } from "../src/maintenance-lock.mjs";
 import { deployPinnedPrismaMigrations } from "../src/pinned-prisma-deploy.mjs";
+import {
+  initializeMissingInstallationSettings,
+  readInitialInstallationSettings,
+} from "../src/local-installation-settings.mjs";
+import { enableDatabaseWal } from "../src/wal-maintenance.mjs";
 import { applyMigrations } from "./prisma-fixture.mjs";
 
 async function setup(t) {
@@ -57,10 +62,19 @@ test("a real migration publishes a private WAL database exactly once", async (t)
       db.prepare("SELECT count(*) AS count FROM user_accounts").get().count,
       0,
     );
-    db.prepare("INSERT INTO installation_settings VALUES (1, ?, ?)").run(
-      "fr",
-      "Europe/Paris",
+    assert.equal(
+      db.prepare("SELECT locale FROM installation_settings WHERE id=1").get()
+        .locale,
+      "en",
     );
+    assert.equal(
+      db.prepare("SELECT timeZone FROM installation_settings WHERE id=1").get()
+        .timeZone,
+      "UTC",
+    );
+    db.prepare(
+      "UPDATE installation_settings SET locale=?, timeZone=? WHERE id=1",
+    ).run("fr", "Europe/Paris");
   } finally {
     db.close();
   }
@@ -229,4 +243,115 @@ test("a timed-out pinned migration is redacted and leaves no published database 
     await initializeLocalDatabase(file, deployPinnedPrismaMigrations),
     "initialized",
   );
+});
+
+test("explicit defaults are validated and written before atomic first-run publication", async (t) => {
+  const { folder, file } = await setup(t);
+  for (const settings of [
+    { locale: "bogus", timeZone: "UTC" },
+    { locale: "fr", timeZone: "invalid-zone" },
+    { locale: "fr", timeZone: "+01:00" },
+  ]) {
+    await assert.rejects(
+      initializeLocalDatabase(file, mustNotMigrate, settings),
+      { code: "DATABASE_INSTALLATION_SETTINGS_INVALID" },
+    );
+    assert.deepEqual(await readdir(folder), []);
+  }
+  const settings = readInitialInstallationSettings({
+    ARRPILOT_DEFAULT_LANGUAGE: "fr",
+    TZ: "Europe/Paris",
+  });
+  assert.equal(
+    await initializeLocalDatabase(file, applyMigrations, settings),
+    "initialized",
+  );
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    const row = db
+      .prepare("SELECT locale,timeZone FROM installation_settings WHERE id=1")
+      .get();
+    assert.deepEqual({ ...row }, settings);
+  } finally {
+    db.close();
+  }
+  const before = await readFile(file);
+  assert.equal(
+    await initializeLocalDatabase(file, mustNotMigrate, {
+      locale: "en",
+      timeZone: "UTC",
+    }),
+    "already-initialized",
+  );
+  assert.deepEqual(await readFile(file), before);
+});
+
+test("offline repair fills a legacy missing row without overwriting existing preferences or making a database", async (t) => {
+  const { folder, file } = await setup(t);
+  await assert.rejects(
+    initializeMissingInstallationSettings(file, {
+      locale: "fr",
+      timeZone: "Europe/Paris",
+    }),
+  );
+  assert.deepEqual(await readdir(folder), []);
+  applyMigrations(file);
+  await assert.rejects(
+    initializeMissingInstallationSettings(file, {
+      locale: "fr",
+      timeZone: "Europe/Paris",
+    }),
+    { code: "DATABASE_INSTALLATION_SETTINGS_WAL_REQUIRED" },
+  );
+  await enableDatabaseWal(file);
+  const legacy = await readFile(file);
+  assert.equal(
+    await initializeLocalDatabase(file, mustNotMigrate),
+    "already-initialized",
+  );
+  assert.deepEqual(await readFile(file), legacy);
+  await withDatabaseMaintenance(file, async () => {
+    await assert.rejects(
+      initializeMissingInstallationSettings(file, {
+        locale: "fr",
+        timeZone: "Europe/Paris",
+      }),
+      { code: "DATABASE_MAINTENANCE_LOCKED" },
+    );
+  });
+  assert.equal(
+    await initializeMissingInstallationSettings(file, {
+      locale: "fr",
+      timeZone: "Europe/Paris",
+    }),
+    "settings-created",
+  );
+  const repaired = await readFile(file);
+  assert.equal(
+    await initializeMissingInstallationSettings(file, {
+      locale: "en",
+      timeZone: "UTC",
+    }),
+    "settings-already-present",
+  );
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    assert.deepEqual(
+      {
+        ...db
+          .prepare(
+            "SELECT locale,timeZone FROM installation_settings WHERE id=1",
+          )
+          .get(),
+      },
+      { locale: "fr", timeZone: "Europe/Paris" },
+    );
+    assert.equal(
+      db.prepare("SELECT count(*) AS n FROM user_accounts").get().n,
+      0,
+    );
+  } finally {
+    db.close();
+  }
+  assert.deepEqual(await readFile(file), repaired);
 });
