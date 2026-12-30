@@ -10,8 +10,16 @@ const mock = vi.hoisted(() => ({
   login: vi.fn(),
   resolve: vi.fn(),
   routes: vi.fn(),
+  approval: vi.fn(),
+  active: vi.fn(),
 }));
 vi.mock("@arrpilot/database", () => ({ acquireStartupDatabase: mock.acquire }));
+vi.mock("../infrastructure/private-arr-approval-file.js", () => ({
+  readPrivateArrApprovalFile: mock.approval,
+}));
+vi.mock("./active-arr-connection.js", () => ({
+  createActiveArrConnections: mock.active,
+}));
 vi.mock("../cli/production-installation-preflight.js", () => ({
   admitProductionInstallation: mock.preflight,
 }));
@@ -53,6 +61,7 @@ const lease = {
   readAccountSecurityNotifications: vi.fn(),
   revokeOwnWebSession: vi.fn(async () => true),
   listArrDrafts: vi.fn(),
+  listActiveArrSources: vi.fn(),
   createAuthenticatedArrDraft: vi.fn(),
 };
 const login = {
@@ -261,6 +270,90 @@ test("bounded session memory never trusts an evicted token and checks administra
         Buffer.alloc(32, 3),
       ),
     ).toEqual({ count: 0, truncated: false, items: [] });
+  } finally {
+    await runtime.close();
+  }
+});
+
+test("operator approval is separate and fail-closed; active source wrapper filters list and rejects all unpinned selectors", async () => {
+  const sourceEnv = {
+    ...env,
+    ARRPILOT_DATA_PATH: "/app/data",
+    ARRPILOT_BACKUP_PATH: "/app/backups",
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/private/approvals.json",
+  };
+  await expect(
+    assembleProductionWebRuntime({
+      ...sourceEnv,
+      ARRPILOT_SOURCE_APPROVAL_FILE: "/app/data/approval.json",
+    }),
+  ).rejects.toThrow("separate from persisted data");
+  mock.approval.mockRejectedValueOnce(new Error("unreadable"));
+  await expect(assembleProductionWebRuntime(sourceEnv)).rejects.toThrow(
+    "source approval blocked",
+  );
+  expect(mock.acquire).not.toHaveBeenCalled();
+  const pinned = "arr-11111111-1111-4111-8111-111111111111",
+    foreign = "arr-22222222-2222-4222-8222-222222222222";
+  const pins = { find: (id: string) => (id === pinned ? { id } : null) };
+  mock.approval.mockResolvedValue(pins);
+  const action = vi.fn(async () => ({ state: "listed", items: [] }));
+  mock.active.mockReturnValue(action);
+  const runtime = await assembleProductionWebRuntime(sourceEnv);
+  try {
+    expect(mock.approval).toHaveBeenLastCalledWith(
+      sourceEnv.ARRPILOT_SOURCE_APPROVAL_FILE,
+      true,
+    );
+    const options = mock.routes.mock.calls[0]![0] as Parameters<
+      typeof createLocalWebLoginRoutes
+    >[0];
+    const store = mock.active.mock.calls[0]![0].store;
+    lease.listActiveArrSources
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce([{ id: pinned }, { id: foreign }]);
+    expect(await store.listActiveArrSources("admin")).toBeNull();
+    expect(await store.listActiveArrSources("admin")).toEqual([{ id: pinned }]);
+    const permit = {
+      signal: new AbortController().signal,
+      stillSignedIn: async () => true,
+      selectionScope: "scope",
+    };
+    expect(
+      await options.activeConnections!(
+        "admin",
+        token,
+        "scope",
+        { action: "test", draftId: foreign },
+        permit,
+      ),
+    ).toEqual({ state: "not-approved" });
+    expect(
+      await options.activeConnections!(
+        "admin",
+        token,
+        "scope",
+        {
+          action: "library-overview",
+          sources: [pinned, foreign],
+          page: 1,
+          filterKind: "all",
+          duplicatesOnly: false,
+        },
+        permit,
+      ),
+    ).toEqual({ state: "not-approved" });
+    expect(action).not.toHaveBeenCalled();
+    expect(
+      await options.activeConnections!(
+        "admin",
+        token,
+        "scope",
+        { action: "test", draftId: pinned },
+        permit,
+      ),
+    ).toEqual({ state: "listed", items: [] });
+    expect(action).toHaveBeenCalledOnce();
   } finally {
     await runtime.close();
   }

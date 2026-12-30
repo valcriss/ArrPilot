@@ -377,6 +377,7 @@ import {
   privateArrDraftAdditionPath,
 } from "./local-arr-draft-page.js";
 import { createWebBrowserAdmission } from "./web-browser-admission.js";
+import { admitsProductionSourceAction } from "../application/production-source-action-policy.js";
 
 type Login = Pick<
   ReturnType<typeof createPrivateWebLogin>,
@@ -1310,7 +1311,10 @@ export function createLocalWebLoginRoutes(
           request.url ?? "",
         ) ||
           (request.url === localArrDraftApiPath &&
-            drafts?.createBound !== undefined))
+            drafts?.createBound !== undefined) ||
+          (!!activeConnections &&
+            (request.url === activeArrConnectionsPath ||
+              request.url === activeArrReviewPath)))
       )
     )
       return reply(response, 404);
@@ -2741,6 +2745,11 @@ export function createLocalWebLoginRoutes(
               : activeArrInput,
         );
         if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
+        if (
+          trustedEdge &&
+          !admitsProductionSourceAction(input.value, reviewing)
+        )
+          return reply(response, 404);
         const session = await resolveSession(token);
         if (!session) return reply(response, 401);
         if (

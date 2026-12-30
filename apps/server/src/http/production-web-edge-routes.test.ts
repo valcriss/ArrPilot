@@ -66,6 +66,18 @@ test("trusted edge gates every Web request except exact local health probes and 
       active = false;
       return true;
     });
+    const activeConnections = vi.fn(async () => ({
+      state: "listed" as const,
+      items: [],
+      truncated: false,
+    }));
+    const createBound = vi.fn(async () => ({
+      id: "arr-11111111-1111-4111-8111-111111111111",
+      kind: "radarr" as const,
+      name: "Fixture",
+      state: "draft" as const,
+      hasApiKey: false,
+    }));
     routes = createLocalWebLoginRoutes({
       port,
       trustedEdge,
@@ -78,6 +90,13 @@ test("trusted edge gates every Web request except exact local health probes and 
         active && supplied === token ? { userId: "owner" } : null,
       revokeSession: revoke,
       privateReadiness: async () => true,
+      privateSourceSetup: true,
+      activeConnections,
+      drafts: {
+        list: async () => ({ items: [], truncated: false }),
+        create: async () => null,
+        createBound,
+      },
     });
     function send(
       path: string,
@@ -205,6 +224,52 @@ test("trusted edge gates every Web request except exact local health probes and 
         })
       ).status,
     ).toBe(404);
+    const listed = await send("/api/v1/demo/instance-drafts", {
+      headers: { Cookie: auth },
+    });
+    expect(listed.status).toBe(200);
+    const csrf = JSON.parse(listed.body).csrf as string;
+    const action = "/api/v1/local/active-arr-connections";
+    expect(
+      (
+        await send(action, {
+          method: "POST",
+          body: { action: "list" },
+          headers: { Cookie: auth },
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await send(action, {
+          method: "POST",
+          body: { action: "calendar-subscriptions-list" },
+          headers: { Cookie: auth, "X-ArrPilot-Csrf": csrf },
+        })
+      ).status,
+    ).toBe(404);
+    expect(activeConnections).not.toHaveBeenCalled();
+    expect(
+      (
+        await send(action, {
+          method: "POST",
+          body: { action: "list" },
+          headers: { Cookie: auth, "X-ArrPilot-Csrf": csrf },
+        })
+      ).status,
+    ).toBe(200);
+    expect(activeConnections).toHaveBeenCalledOnce();
+    const created = await send("/api/v1/demo/instance-drafts", {
+      method: "POST",
+      body: { kind: "radarr", name: "Fixture" },
+      headers: { Cookie: auth, "X-ArrPilot-Csrf": csrf },
+    });
+    expect(created.status).toBe(201);
+    expect(createBound).toHaveBeenCalledWith(
+      "owner",
+      { kind: "radarr", name: "Fixture" },
+      expect.any(Uint8Array),
+    );
     const logout = await send("/api/v1/session/logout", {
       method: "POST",
       body: {},

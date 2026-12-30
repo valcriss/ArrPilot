@@ -9,6 +9,7 @@ import {
   mkdtemp,
   readFile,
   rm,
+  writeFile,
 } from "node:fs/promises";
 import {
   createServer as createBackend,
@@ -116,6 +117,7 @@ test(
     await once(edge, "listening");
     const edgePort = edge.address().port,
       origin = "https://" + hostname + ":" + edgePort;
+    const source = "arr-f565db0e-21a1-448b-94bb-506d7ed92a30";
     const env = {
       ARRPILOT_RUNTIME_MODE: "production",
       ARRPILOT_PUBLIC_URL: origin,
@@ -199,7 +201,6 @@ test(
         /requires offline administrator and MFA setup/,
       );
       const db = new DatabaseSync(file);
-      const source = "arr-f565db0e-21a1-448b-94bb-506d7ed92a30";
       try {
         db.prepare(
           "INSERT INTO installation_settings VALUES(1,'fr','UTC')",
@@ -220,6 +221,40 @@ test(
       } finally {
         db.close();
       }
+      // Approval is operator-owned and separated from writable data. The
+      // synthetic draft has no URL/key; the pin cannot establish a network
+      // binding and absolutely no connection is attempted in this test.
+      const approvalFile = join(root, "approved-sources.json");
+      await writeFile(
+        approvalFile,
+        JSON.stringify({
+          version: 1,
+          sources: [
+            {
+              draftId: source,
+              baseUrl: "https://sonarr.fixture.invalid/",
+              address: "192.168.244.1",
+              keySha256: "ab".repeat(32),
+            },
+          ],
+        }),
+        { mode: 0o600 },
+      );
+      await assert.rejects(
+        assembleProductionWebRuntime({
+          ...env,
+          ARRPILOT_SOURCE_APPROVAL_FILE: join(data, "approval.json"),
+        }),
+        /separate from persisted data/,
+      );
+      await assert.rejects(
+        assembleProductionWebRuntime({
+          ...env,
+          ARRPILOT_SOURCE_APPROVAL_FILE: join(root, "absent.json"),
+        }),
+        /source approval blocked/,
+      );
+      env.ARRPILOT_SOURCE_APPROVAL_FILE = approvalFile;
       await start();
       assert.equal((await send("/health/ready")).status, 503);
       assert.equal((await send("/api/v1/demo/session")).status, 401);
@@ -270,6 +305,28 @@ test(
         [{ id: source, name: "Production fixture draft", hasApiKey: false }],
       );
       const csrf = JSON.parse(drafts.body).csrf;
+      const activePath = "/api/v1/local/active-arr-connections";
+      const readAction = async (body) =>
+        send(activePath, body, cookie, { "X-ArrPilot-Csrf": csrf });
+      const listed = await readAction({ action: "list" });
+      assert.equal(listed.status, 200);
+      assert.deepEqual(JSON.parse(listed.body).items, []);
+      const unapproved = await readAction({
+        action: "test",
+        draftId: "arr-33333333-3333-4333-8333-333333333333",
+      });
+      assert.equal(unapproved.status, 200);
+      assert.equal(JSON.parse(unapproved.body).state, "not-approved");
+      const incompatible = await readAction({
+        action: "test",
+        draftId: source,
+      });
+      assert.equal(incompatible.status, 200);
+      assert.equal(JSON.parse(incompatible.body).state, "draft-changed");
+      const unqualified = await readAction({
+        action: "calendar-subscriptions-list",
+      });
+      assert.equal(unqualified.status, 404);
       const candidate = {
         kind: "radarr",
         name: "Second inactive fixture",

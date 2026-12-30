@@ -57,6 +57,23 @@ test("production declaration rejects inherited fixture flags, wildcard host publ
     { ...env, ARRPILOT_DEFAULT_LANGUAGE: "xx" },
     { ...env, ARRPILOT_LOG_LEVEL: "verbose" },
     { ...env, ARRPILOT_METRICS_ENABLED: "true" },
+    { ...env, ARRPILOT_SOURCE_APPROVAL_FILE: "relative" },
+    { ...env, ARRPILOT_SOURCE_APPROVAL_FILE: "//absolute" },
+    { ...env, ARRPILOT_SOURCE_APPROVAL_FILE: "/path/" },
+    { ...env, ARRPILOT_SOURCE_APPROVAL_FILE: "/path/../file" },
+    { ...env, ARRPILOT_SOURCE_APPROVAL_FILE: "/path/./file" },
+    { ...env, ARRPILOT_SOURCE_APPROVAL_FILE: "/path/file " },
+    { ...env, ARRPILOT_SOURCE_APPROVAL_FILE: "/path/\0" },
+    { ...env, ARRPILOT_SOURCE_APPROVAL_FILE: "/" + "a".repeat(4096) },
   ])
     expect(readProductionWebRuntimeConfig(invalid)).toBeNull();
+});
+
+test("production source approval declaration is optional and its path is not returned", () => {
+  const result = readProductionWebRuntimeConfig({
+    ...env,
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/private/approvals.json",
+  });
+  expect(result).not.toBeNull();
+  expect(JSON.stringify(result)).not.toContain("/run/private");
 });

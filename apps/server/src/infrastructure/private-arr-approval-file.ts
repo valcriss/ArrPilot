@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { open, realpath } from "node:fs/promises";
+import process from "node:process";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
@@ -70,7 +71,10 @@ export function parsePrivateArrApproval(input: unknown) {
   });
 }
 
-export async function readPrivateArrApprovalFile(path: string) {
+export async function readPrivateArrApprovalFile(
+  path: string,
+  strictOwner = false,
+) {
   if (
     !isAbsolute(path) ||
     path !== path.trim() ||
@@ -80,6 +84,11 @@ export async function readPrivateArrApprovalFile(path: string) {
   )
     throw new PrivateArrApprovalFileError("invalid-path");
   try {
+    if (
+      strictOwner &&
+      (process.platform !== "linux" || (await realpath(path)) !== path)
+    )
+      throw new PrivateArrApprovalFileError("invalid-path");
     const file = await open(
       path,
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -90,7 +99,13 @@ export async function readPrivateArrApprovalFile(path: string) {
     });
     try {
       const info = await file.stat();
-      if (!info.isFile() || info.nlink !== 1 || (info.mode & 0o077) !== 0)
+      if (
+        !info.isFile() ||
+        info.nlink !== 1 ||
+        (info.mode & 0o077) !== 0 ||
+        (strictOwner &&
+          (info.uid !== process.geteuid?.() || (info.mode & 0o777) !== 0o600))
+      )
         throw new PrivateArrApprovalFileError("unreadable");
       if (info.size < 1 || info.size > maxBytes) throw invalid();
       const bytes = Buffer.alloc(info.size + 1);

@@ -1,4 +1,6 @@
 import { createBoundedSerialOperationQueue } from "./bounded-serial-operation-queue.js";
+import { productionSourceSelectorsAdmitted } from "./production-source-action-policy.js";
+import { readPrivateArrApprovalFile } from "../infrastructure/private-arr-approval-file.js";
 import { Buffer } from "node:buffer";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { readWebSessionDigest } from "@arrpilot/security";
@@ -26,6 +28,25 @@ export async function assembleProductionWebRuntime(
   if (!admission || signal?.aborted || admission.origin !== config.origin)
     throw new Error("Production Web installation admission blocked");
   const vault = admission.createVault();
+  const approvalPath = env.ARRPILOT_SOURCE_APPROVAL_FILE;
+  let approval:
+    Awaited<ReturnType<typeof readPrivateArrApprovalFile>> | undefined;
+  if (approvalPath !== undefined) {
+    const persisted = [env.ARRPILOT_DATA_PATH!, env.ARRPILOT_BACKUP_PATH!];
+    if (
+      persisted.some(
+        (dir) => approvalPath === dir || approvalPath.startsWith(dir + "/"),
+      )
+    )
+      throw new Error(
+        "Production source approval must be separate from persisted data",
+      );
+    try {
+      approval = await readPrivateArrApprovalFile(approvalPath, true);
+    } catch {
+      throw new Error("Production source approval blocked");
+    }
+  }
   const acquired = await acquireStartupDatabase(admission.databaseFile);
   if (acquired.status !== "verified")
     throw new Error("Production Web database unavailable");
@@ -89,6 +110,43 @@ export async function assembleProductionWebRuntime(
       throw new Error("Production Web bundle admission blocked");
     login = createPrivateWebLogin(lease, vault.open);
     const credentials = login;
+    const pins = approval;
+    const activeConnections = pins
+      ? await (async () => {
+          const { createActiveArrConnections } =
+            await import("./active-arr-connection.js");
+          const service = createActiveArrConnections({
+            approval: pins,
+            store: {
+              ...lease,
+              async listActiveArrSources(actor) {
+                const rows = await lease.listActiveArrSources(actor);
+                return rows === null
+                  ? null
+                  : rows.filter((row) => pins.find(row.id) !== null);
+              },
+            },
+            openEnvelope: vault.open,
+          });
+          const guarded: typeof service = async (
+            actor,
+            token,
+            scope,
+            input,
+            permission,
+          ) => {
+            if (
+              !productionSourceSelectorsAdmitted(
+                input,
+                (id) => pins.find(id) !== null,
+              )
+            )
+              return { state: "not-approved" } as const;
+            return service(actor, token, scope, input, permission);
+          };
+          return guarded;
+        })()
+      : undefined;
     const handler = createLocalWebLoginRoutes({
       port: config.listener.port,
       trustedEdge: {
@@ -164,6 +222,7 @@ export async function assembleProductionWebRuntime(
         ),
       },
       privateSourceSetup: true,
+      ...(activeConnections === undefined ? {} : { activeConnections }),
       drafts: {
         list(actor) {
           return operations.run(null, async () => {
