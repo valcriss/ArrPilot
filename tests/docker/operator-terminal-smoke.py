@@ -124,12 +124,20 @@ def exercise(operator, enrollment, inspect=None, record=None, packaged=False, ke
     identity = (b"Administrator email (hidden): ", email + b"\n")
 
     session(bootstrap, [(b"First-run token: ", b"\x03")], result=1, reject=never_echo)
+    password_prompt = "New administrator password (12–128 characters): ".encode()
+    session(
+        bootstrap,
+        [(b"First-run token: ", token + b"\n"), identity, (password_prompt, b"too-short\n")],
+        result=1,
+        success="Password must contain 12–128 supported characters".encode(),
+        reject=never_echo + (b"too-short",),
+    )
     session(
         bootstrap,
         [
             (b"First-run token: ", token + b"\n"),
             identity,
-            (b"New administrator password: ", password + b"\n"),
+            (password_prompt, password + b"\n"),
             (b"Repeat the password: ", password + b"\n"),
         ],
         success=b"First administrator created",

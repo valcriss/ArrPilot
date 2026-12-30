@@ -45,6 +45,7 @@ signifie jamais que `/health/ready` est positif.
 Chargez les images vérifiées avant les opérations. Utilisez un nom de projet
 neuf et gardez le runtime arrêté. Les commandes de l'opérateur doivent être
 exécutées sur un terminal privé non enregistré ; les réponses sont interactives.
+Le nouveau mot de passe doit contenir entre 12 et 128 caractères.
 
 ```sh
 docker compose -f docker-compose.yml -f docker/production/operator.compose.yaml \

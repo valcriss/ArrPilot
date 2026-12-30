@@ -55,9 +55,13 @@ if (
         await initializeLocalDatabase(file, deployPinnedPrismaMigrations),
       );
     }
-  } catch {
+  } catch (error) {
     // The operator does not need raw migration output, paths or secret values.
-    console.error("Could not initialize the private local database.");
+    console.error(
+      error?.code === "DATABASE_MIGRATION_TIMEOUT"
+        ? "DATABASE_MIGRATION_TIMEOUT"
+        : "Could not initialize the private local database.",
+    );
     process.exitCode = 1;
   }
 }

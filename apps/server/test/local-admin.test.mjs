@@ -797,16 +797,25 @@ test("terminal bootstrap requires hidden input, a live proof and exclusive datab
 
   const email = "fixture-operator@example.invalid";
   const password = "fictitious-operator-password";
+  const prompts = [];
   const run = (values) =>
     runLocalAdmin(["bootstrap-terminal"], env, {
       ...c.io,
-      prompt: async () => {
+      prompt: async (label) => {
+        prompts.push(label);
         assert.ok(values.length > 0, "unexpected hidden prompt");
         return values.shift();
       },
     });
   assert.equal(await run([token, email, null]), 1);
+  assert.ok(prompts.some((label) => label.includes("12–128 characters")));
+  assert.equal(await run([token, email, "too-short"]), 1);
+  assert.match(
+    c.err.join(""),
+    /Password must contain 12–128 supported characters/u,
+  );
   assert.equal(await run([token, email, password, "mismatch"]), 1);
+  assert.match(c.err.join(""), /Passwords do not match/u);
   assert.equal(digest(), before);
   assert.equal(await run([token, email, password, password]), 0);
   assert.equal(digest(), null);
@@ -819,6 +828,10 @@ test("terminal bootstrap requires hidden input, a live proof and exclusive datab
   ]);
   assert.ok(!(c.out.join("") + c.err.join("")).includes(password));
   assert.ok(!(c.out.join("") + c.err.join("")).includes(token));
+  assert.doesNotMatch(
+    c.out.join("") + c.err.join(""),
+    /too-short|fixture-operator@example\.invalid/u,
+  );
 });
 
 test("terminal 2FA rejects non-private keys and cancellation does not retain the database lease", async (t) => {

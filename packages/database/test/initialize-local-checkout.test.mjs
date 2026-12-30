@@ -41,7 +41,7 @@ test(
           ARRPILOT_MIGRATION_DATABASE_URL: "file:" + ignored,
         },
         encoding: "utf8",
-        timeout: 65_000,
+        timeout: 305_000,
       });
     assert.equal(run("relative.sqlite").status, 2);
     assert.equal(
