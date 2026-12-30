@@ -8,6 +8,7 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { isIP } from "node:net";
 import { lstatSync, realpathSync } from "node:fs";
 
 const models = new Set([
@@ -73,7 +74,7 @@ function exactBase64(value, bytes) {
  * passed in errors. */
 export function createDurableOAuthProviderState(
   databasePath,
-  { issuer, indexKey, encryptionKey, clock = Date.now },
+  { issuer, indexKey, encryptionKey, clock = Date.now, mode = "fixture" },
 ) {
   let url;
   try {
@@ -86,13 +87,33 @@ export function createDurableOAuthProviderState(
     url.origin !== issuer ||
     !key32(indexKey) ||
     !key32(encryptionKey) ||
-    typeof clock !== "function"
+    typeof clock !== "function" ||
+    (mode !== "fixture" && mode !== "production") ||
+    (mode === "production" &&
+      (issuer.length > 512 ||
+        url.port === "0" ||
+        isIP(url.hostname) ||
+        !url.hostname.includes(".") ||
+        /\.(?:test|invalid|localhost)$/u.test(url.hostname) ||
+        !url.hostname
+          .split(".")
+          .every((label) =>
+            /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label),
+          )))
   )
     throw invalid();
 
   const mac = (key, parts) =>
     createHmac("sha256", key)
-      .update(JSON.stringify(["arrpilot-oauth-state-v1", issuer, ...parts]))
+      .update(
+        JSON.stringify([
+          mode === "production"
+            ? "arrpilot-oauth-state-production-v1"
+            : "arrpilot-oauth-state-v1",
+          issuer,
+          ...parts,
+        ]),
+      )
       .digest("hex");
   // A distinct binding both detects either key changing and binds storage to
   // the exact issuer. A mismatched key cannot silently open a fresh namespace.
@@ -317,11 +338,37 @@ export function createDurableOAuthProviderState(
 
   return Object.freeze({
     issuer,
+    mode,
     async admit() {
       return operate(() => true);
     },
     async revokeRefreshFamily(grantId) {
       operate((db, now) => revokeFamily(db, now, grantId, "refresh-replay"));
+    },
+    async renewProductionRegistration(clientId) {
+      if (
+        mode !== "production" ||
+        typeof clientId !== "string" ||
+        !/^aprod-[A-Za-z0-9_-]{32}$/u.test(clientId)
+      )
+        return false;
+      return operate((db, now) => {
+        const previous = read(db, "Client", clientId),
+          payload = open(previous);
+        if (!previous || !payload) return false;
+        const row = {
+          ...previous,
+          expires_at_ms: now + maxLifetimeSeconds * 1000,
+        };
+        const envelope = seal(row, payload);
+        return (
+          db
+            .prepare(
+              "UPDATE oauth_provider_state SET expires_at_ms=?,envelope=? WHERE model='Client' AND id_digest=?",
+            )
+            .run(row.expires_at_ms, envelope, row.id_digest).changes === 1
+        );
+      });
     },
     adapter(model) {
       if (!models.has(model)) throw invalid();
@@ -331,7 +378,11 @@ export function createDurableOAuthProviderState(
             !Number.isSafeInteger(expiresIn) ||
             expiresIn < 1 ||
             expiresIn > maxLifetimeSeconds ||
-            (model === "Client" && expiresIn > maxClientLifetimeSeconds) ||
+            (model === "Client" &&
+              expiresIn >
+                (mode === "production"
+                  ? maxLifetimeSeconds
+                  : maxClientLifetimeSeconds)) ||
             !payload ||
             Array.isArray(payload) ||
             typeof payload !== "object"
@@ -340,9 +391,9 @@ export function createDurableOAuthProviderState(
           const saved = operate((db, now) => {
             const old = read(db, model, value);
             if (createOnly && old) throw invalid();
-            // The synthetic dynamic registration path has its own persistent
-            // capacity and bounded lifetime. It cannot consume the full
-            // credential store or extend an existing registration.
+            // Registration is immutable, bounded separately from tokens. Only
+            // explicit production admission may use the longer client lifetime
+            // and larger capacity; the historical synthetic limits remain.
             if (
               model === "Client" &&
               (old ||
@@ -350,7 +401,7 @@ export function createDurableOAuthProviderState(
                   .prepare(
                     "SELECT count(*) AS n FROM oauth_provider_state WHERE model='Client'",
                   )
-                  .get().n >= maxClientRecords)
+                  .get().n >= (mode === "production" ? 128 : maxClientRecords))
             )
               throw invalid();
             const previous = open(old);
@@ -514,9 +565,12 @@ export function createLeasedDurableOAuthProviderState(
   }
   return Object.freeze({
     issuer: state.issuer,
+    mode: state.mode,
     admit: () => enqueue(() => state.admit()),
     revokeRefreshFamily: (grantId) =>
       enqueue(() => state.revokeRefreshFamily(grantId)),
+    renewProductionRegistration: (clientId) =>
+      enqueue(() => state.renewProductionRegistration(clientId)),
     adapter(model) {
       const adapter = state.adapter(model);
       return Object.freeze({

@@ -106,7 +106,10 @@ function verifiedBinding(auth: AuthInfo) {
 }
 
 type ConsentBindingOptions = {
-  readConsent: (id: string) => Promise<LocalFixtureReadConsent | null>;
+  readConsent: (
+    id: string,
+    clientId?: string,
+  ) => Promise<LocalFixtureReadConsent | null>;
   revalidate: (auth: AuthInfo) => Promise<AuthInfo | null>;
 };
 
@@ -149,7 +152,7 @@ export function createLocalMcpOAuthReadBinding({
           fresh.resource?.href !== auth.resource?.href
         )
           return null;
-        const consent = await readConsent(binding.consentId);
+        const consent = await readConsent(binding.consentId, binding.clientId);
         if (
           consent?.id !== binding.consentId ||
           consent.accountId !== binding.accountId ||

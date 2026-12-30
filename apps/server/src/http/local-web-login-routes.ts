@@ -342,6 +342,7 @@ import {
   localWebLoginPage,
   localWebLoginPagePolicy,
   productionWebLoginPage,
+  productionOAuthLoginPage,
 } from "./local-web-login-page.js";
 import {
   localArrDraftApiPath,
@@ -796,6 +797,7 @@ export function createLocalWebLoginRoutes(
       cookieBindingKey: KeyObject;
     }>;
     revokeSession?: (token: string, userId: string) => Promise<boolean>;
+    productionOAuthLoginNavigation?: true;
     login: Login;
     resolveSession: (token: string) => Promise<{ userId: string } | null>;
     // This guard is required for OAuth write consent: local browser admission
@@ -1165,6 +1167,7 @@ export function createLocalWebLoginRoutes(
       "port",
       "trustedEdge",
       "revokeSession",
+      "productionOAuthLoginNavigation",
       "login",
       "resolveSession",
       "isSessionIssued",
@@ -1201,7 +1204,9 @@ export function createLocalWebLoginRoutes(
     ? createWebBrowserAdmission({ kind: "loopback", port })
     : undefined;
   const loginPage = trustedEdge
-    ? productionWebLoginPage
+    ? options.productionOAuthLoginNavigation
+      ? productionOAuthLoginPage
+      : productionWebLoginPage
     : { html: localWebLoginPage, policy: localWebLoginPagePolicy };
   const { origin: webOrigin, cookies } = transport;
   const memberPreviews = new Map<string, FixtureDraftPreview>();
@@ -1438,6 +1443,7 @@ export function createLocalWebLoginRoutes(
                     "arr-write-grant-activated",
                     "arr-write-grant-revoked",
                     "arr-source-grant-revoked",
+                    "oauth-refresh-replay",
                   ]),
                   observedAtMs: z.int().positive(),
                 }),

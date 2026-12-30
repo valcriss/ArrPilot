@@ -39,6 +39,9 @@ createRoot(root).render(
           "data-private-account-security",
         )}
         privateMcpCatalogue={root.hasAttribute("data-private-mcp-catalogue")}
+        productionOAuthGrants={root.hasAttribute(
+          "data-production-oauth-grants",
+        )}
         privateSourceSetup={root.hasAttribute("data-private-source-setup")}
         instanceDraftFixture={root.hasAttribute("data-instance-draft-fixture")}
       />

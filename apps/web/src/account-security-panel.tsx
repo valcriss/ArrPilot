@@ -15,6 +15,10 @@ const labels = {
     "Droit d’écriture Arr retiré",
     "Arr write grant revoked",
   ],
+  "oauth-refresh-replay": [
+    "Réutilisation d’un jeton MCP détectée ; autorisation révoquée",
+    "MCP refresh token replay detected; grant revoked",
+  ],
   "arr-source-grant-revoked": [
     "Droit d’accès Arr retiré",
     "Arr source grant revoked",

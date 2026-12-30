@@ -1,0 +1,413 @@
+import { Buffer } from "node:buffer";
+import { createHmac, timingSafeEqual, type KeyObject } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { readWebSessionDigest } from "@arrpilot/security";
+import type { ProductionOAuthReadGrantStore } from "@arrpilot/database";
+import type { createLocalPrivateOAuthInteraction } from "./local-private-oauth-interaction.js";
+import type { createWebBrowserAdmission } from "./web-browser-admission.js";
+import {
+  localPrivateInteractionPath,
+  localPrivateOAuthScope,
+} from "../application/local-private-oauth-provider.js";
+const uidPattern = /^[A-Za-z0-9_-]{1,128}$/u;
+const sourcePattern = /^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
+const expiresMs = 120000;
+const maxBytes = 4096;
+type Provider = Parameters<
+  typeof createLocalPrivateOAuthInteraction
+>[0]["provider"];
+type Source = Readonly<{ id: string; name: string; revision: string }>;
+type Browser = ReturnType<typeof createWebBrowserAdmission>;
+type Grants = Pick<ProductionOAuthReadGrantStore, "activate" | "revokeGrant">;
+const headers = {
+  "Cache-Control": "no-store",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+  "Cross-Origin-Resource-Policy": "same-origin",
+};
+function escape(value: string) {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+function reply(response: ServerResponse, status: number) {
+  if (!response.destroyed && !response.headersSent)
+    response.writeHead(status, headers).end();
+}
+function safeSources(input: readonly Source[] | null) {
+  if (
+    !Array.isArray(input) ||
+    input.length > 16 ||
+    input.some((row) => !row) ||
+    new Set(input.map((row) => row.id)).size !== input.length ||
+    input.some(
+      (row) =>
+        !row ||
+        !sourcePattern.test(row.id) ||
+        typeof row.name !== "string" ||
+        row.name.length < 1 ||
+        row.name.length > 120 ||
+        !/^[0-9a-f]{64}$/u.test(row.revision),
+    )
+  )
+    return null;
+  return input.map(({ id, name, revision }) => ({ id, name, revision }));
+}
+async function readForm(request: IncomingMessage) {
+  const values = new Map<string, string[]>();
+  for (let i = 0; i < request.rawHeaders.length; i += 2) {
+    const name = request.rawHeaders[i]!.toLowerCase();
+    if (!["content-type", "content-length", "transfer-encoding"].includes(name))
+      continue;
+    values.set(name, [...(values.get(name) ?? []), request.rawHeaders[i + 1]!]);
+  }
+  const type = values.get("content-type"),
+    length = values.get("content-length");
+  if (
+    type?.length !== 1 ||
+    !/^application\/x-www-form-urlencoded(?:;\s*charset=utf-8)?$/iu.test(
+      type[0]!,
+    ) ||
+    length?.length !== 1 ||
+    !/^\d{1,4}$/u.test(length[0]!) ||
+    Number(length[0]) < 1 ||
+    Number(length[0]) > maxBytes ||
+    values.has("transfer-encoding")
+  )
+    return null;
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const raw of request) {
+    const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+    size += chunk.length;
+    if (size > maxBytes) return null;
+    chunks.push(chunk);
+  }
+  if (size !== Number(length[0])) return null;
+  let parsed: URLSearchParams;
+  try {
+    parsed = new URLSearchParams(
+      new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)),
+    );
+  } catch {
+    return null;
+  }
+  if (
+    [...parsed.keys()].some(
+      (key) => !["csrf", "decision", "source"].includes(key),
+    )
+  )
+    return null;
+  const csrf = parsed.getAll("csrf"),
+    decision = parsed.getAll("decision"),
+    sources = parsed.getAll("source");
+  if (
+    csrf.length !== 1 ||
+    !/^[a-f0-9]{64}$/u.test(csrf[0]!) ||
+    decision.length !== 1 ||
+    !["approve", "deny"].includes(decision[0]!) ||
+    sources.length > 2 ||
+    new Set(sources).size !== sources.length ||
+    !sources.every((id) => sourcePattern.test(id)) ||
+    (decision[0] === "approve" && sources.length === 0)
+  )
+    return null;
+  return { csrf: csrf[0]!, decision: decision[0]!, sources };
+}
+
+/** Production interaction is bound to the provider's interaction cookie AND
+ * the current, independently authenticated browser session. No synthetic
+ * account or pre-selected cross-user grants. Every approved source is
+ * selectively re-read and transactionally bound to the approving session. */
+export function createProductionOAuthInteraction({
+  provider,
+  browser,
+  transportAdmitted,
+  resource,
+  callbackFor,
+  resolveSession,
+  readSources,
+  grants,
+  csrfKey,
+  now = Date.now,
+}: Readonly<{
+  provider: Provider;
+  browser: Browser;
+  transportAdmitted: (request: IncomingMessage) => boolean;
+  resource: URL;
+  callbackFor: (id: unknown) => Promise<string | null>;
+  resolveSession: (token: string) => Promise<{ userId: string } | null>;
+  readSources: (actor: string) => Promise<readonly Source[] | null>;
+  grants: Grants;
+  csrfKey: KeyObject;
+  now?: () => number;
+}>) {
+  if (
+    csrfKey.type !== "secret" ||
+    csrfKey.symmetricKeySize !== 32 ||
+    resource.origin !== browser.origin ||
+    resource.pathname !== "/mcp"
+  )
+    throw new Error("Production OAuth consent admission blocked");
+  const pending = new Map<
+    string,
+    {
+      actor: string;
+      client: string;
+      redirect: string;
+      csrf: string;
+      sources: readonly string[];
+      revisions: Readonly<Record<string, string>>;
+      expires: number;
+    }
+  >();
+  const replace = { mergeWithLastSubmission: false } as const;
+  const mac = (
+    uid: string,
+    actor: string,
+    client: string,
+    redirect: string,
+    digest: Uint8Array,
+    sources: readonly string[],
+    revisions: Readonly<Record<string, string>>,
+    expires: number,
+  ) =>
+    createHmac("sha256", csrfKey)
+      .update(
+        JSON.stringify([
+          "arrpilot-production-oauth-consent-v1",
+          uid,
+          actor,
+          client,
+          redirect,
+          Buffer.from(digest).toString("hex"),
+          sources.map((id) => [id, revisions[id]]),
+          expires,
+        ]),
+      )
+      .digest("hex");
+  async function denied(req: IncomingMessage, res: ServerResponse) {
+    await provider.interactionFinished(
+      req,
+      res,
+      { error: "access_denied" },
+      replace,
+    );
+  }
+  async function handle(request: IncomingMessage, response: ServerResponse) {
+    if (!transportAdmitted(request)) return reply(response, 403);
+    const originHeaders = request.rawHeaders.flatMap((name, index) =>
+      index % 2 === 0 && name.toLowerCase() === "origin"
+        ? [request.rawHeaders[index + 1]]
+        : [],
+    );
+    if (
+      originHeaders.length > 1 ||
+      (originHeaders.length === 1 && originHeaders[0] !== browser.origin)
+    )
+      return reply(response, 403);
+    if (
+      request.method === "GET" &&
+      request.headers["sec-fetch-site"] === "cross-site" &&
+      (request.headers["sec-fetch-mode"] !== "navigate" ||
+        request.headers["sec-fetch-dest"] !== "document")
+    )
+      return reply(response, 403);
+    const { uid, prompt, params } = await provider.interactionDetails(
+      request,
+      response,
+    );
+    const client = params.client_id,
+      redirect = params.redirect_uri;
+    if (
+      !uidPattern.test(uid) ||
+      request.url !== localPrivateInteractionPath + uid ||
+      !["GET", "POST"].includes(request.method ?? "") ||
+      prompt.name !== "login" ||
+      typeof client !== "string" ||
+      typeof redirect !== "string" ||
+      redirect !== (await callbackFor(client)) ||
+      params.scope !== localPrivateOAuthScope ||
+      !(
+        params.resource === resource.href ||
+        (Array.isArray(params.resource) &&
+          params.resource.length === 1 &&
+          params.resource[0] === resource.href)
+      )
+    )
+      return reply(response, 403);
+    const token = browser.cookies.read("session", request.rawHeaders);
+    const session = token === null ? null : await resolveSession(token);
+    if (!session || !token) {
+      if (request.method !== "GET") return reply(response, 401);
+      response
+        .writeHead(303, { ...headers, Location: "/login#oauth-resume=" + uid })
+        .end();
+      return;
+    }
+    const digest = readWebSessionDigest(token);
+    if (!digest) return reply(response, 401);
+    try {
+      const at = now();
+      if (!Number.isSafeInteger(at) || at <= 0) return reply(response, 503);
+      for (const [id, value] of pending)
+        if (value.expires <= at) pending.delete(id);
+      if (request.method === "GET") {
+        const visible = safeSources(await readSources(session.userId));
+        if (!visible) return reply(response, 403);
+        if (!pending.has(uid) && pending.size >= 32)
+          return reply(response, 429);
+        const ids = visible.map((row) => row.id),
+          expires = at + expiresMs;
+        const revisions = Object.fromEntries(
+          visible.map((row) => [row.id, row.revision]),
+        );
+        const csrf = mac(
+          uid,
+          session.userId,
+          client,
+          redirect,
+          digest,
+          ids,
+          revisions,
+          expires,
+        );
+        pending.set(uid, {
+          revisions,
+          actor: session.userId,
+          client,
+          redirect,
+          csrf,
+          sources: ids,
+          expires,
+        });
+        const rows = visible
+          .map(
+            (row) =>
+              `<label><input type="checkbox" name="source" value="${escape(row.id)}"> ${escape(row.name)}</label><br>`,
+          )
+          .join("");
+        const clientName =
+          client === "https://chatgpt.com/oauth/client.json"
+            ? "Document client ChatGPT vérifié"
+            : "Client OAuth enregistré ou configuré";
+        const html = `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Autoriser un client · ArrPilot</title><h1>Autoriser un client MCP</h1><p>${escape(clientName)} (${escape(client)}). Autorisation : lecture du catalogue uniquement (library:read).</p><p>Choisissez au plus deux sources. Aucune clé API ni action d’écriture ne sera transmise.</p><form method="post" action="${localPrivateInteractionPath + uid}"><input type="hidden" name="csrf" value="${csrf}">${rows || "<p>Aucune source approuvée disponible.</p>"}<button name="decision" value="approve">Autoriser</button> <button name="decision" value="deny">Refuser</button></form></html>`;
+        response
+          .writeHead(200, {
+            ...headers,
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Security-Policy":
+              "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+          })
+          .end(html);
+        return;
+      }
+      if (browser.mutationClient(request) === null) return reply(response, 403);
+      const form = await readForm(request),
+        row = pending.get(uid);
+      if (
+        !form ||
+        !row ||
+        row.expires <= at ||
+        row.actor !== session.userId ||
+        row.client !== client ||
+        row.redirect !== redirect ||
+        !timingSafeEqual(Buffer.from(form.csrf), Buffer.from(row.csrf)) ||
+        !timingSafeEqual(
+          Buffer.from(row.csrf),
+          Buffer.from(
+            mac(
+              uid,
+              session.userId,
+              client,
+              redirect,
+              digest,
+              row.sources,
+              row.revisions,
+              row.expires,
+            ),
+          ),
+        )
+      )
+        return reply(response, 403);
+      pending.delete(uid);
+      if (form.decision === "deny") {
+        await denied(request, response);
+        return;
+      }
+      const current = safeSources(await readSources(session.userId));
+      if (
+        !current ||
+        form.sources.some(
+          (id) =>
+            !row.sources.includes(id) ||
+            !current.some(
+              (source) =>
+                source.id === id && source.revision === row.revisions[id],
+            ),
+        ) ||
+        (await resolveSession(token))?.userId !== session.userId
+      ) {
+        await denied(request, response);
+        return;
+      }
+      const grant = new provider.Grant({
+        accountId: session.userId,
+        clientId: client,
+      });
+      grant.addResourceScope(resource.href, localPrivateOAuthScope);
+      // The registered client may declare the same library:read permission
+      // at both authorization-server and resource levels. No additional
+      // identity/openid scope is approved here.
+      (
+        grant as typeof grant & { addOIDCScope: (scope: string) => void }
+      ).addOIDCScope(localPrivateOAuthScope);
+      const grantId = await grant.save();
+      try {
+        if (
+          !(await grants.activate({
+            clientId: client,
+            grantId,
+            accountId: session.userId,
+            sessionDigest: digest,
+            sources: form.sources,
+            revisions: Object.fromEntries(
+              form.sources.map((id) => [id, row.revisions[id]!]),
+            ),
+          }))
+        ) {
+          await grant.destroy();
+          await denied(request, response);
+          return;
+        }
+        await provider.interactionFinished(
+          request,
+          response,
+          {
+            login: { accountId: session.userId, remember: false },
+            consent: { grantId },
+          },
+          replace,
+        );
+      } catch (error) {
+        try {
+          await grants.revokeGrant(client, grantId, session.userId);
+        } finally {
+          await grant.destroy();
+        }
+        throw error;
+      }
+    } finally {
+      digest.fill(0);
+    }
+  }
+  return Object.freeze({
+    handle,
+    close() {
+      pending.clear();
+    },
+  });
+}

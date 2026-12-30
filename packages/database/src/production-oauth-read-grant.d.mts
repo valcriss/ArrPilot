@@ -1,0 +1,73 @@
+import type { KeyObject } from "node:crypto";
+export const productionOAuthGrantLifetimeMs: number;
+export type ProductionOAuthReadGrantOptions = Readonly<{
+  issuer: string;
+  grantKey: KeyObject;
+  clock?: () => number;
+}>;
+export type ProductionReadGrant = Readonly<{
+  id: string;
+  accountId: string;
+  clientId: string;
+  scope: "library:read";
+  sources: readonly string[];
+  expiresAtMs: number;
+}>;
+export type ProductionReadGrantList = Readonly<{
+  items: readonly Readonly<{
+    id: string;
+    clientKind: "chatgpt-metadata" | "registered-client" | "manual-client";
+    scope: "library:read";
+    createdAtMs: number;
+    refreshedAtMs: number;
+    expiresAtMs: number;
+    sources: readonly string[];
+  }>[];
+  truncated: boolean;
+}>;
+export interface ProductionOAuthReadGrantStore {
+  readonly issuer: string;
+  activate(
+    input: Readonly<{
+      clientId: string;
+      grantId: string;
+      accountId: string;
+      sessionDigest: Uint8Array;
+      sources: readonly string[];
+      revisions: Readonly<Record<string, string>>;
+    }>,
+  ): Promise<boolean>;
+  read(clientId: string, grantId: string): Promise<ProductionReadGrant | null>;
+  renewVerifiedRefresh(
+    clientId: string,
+    grantId: string,
+    accountId: string,
+  ): Promise<boolean>;
+  revokeSource(
+    clientId: string,
+    grantId: string,
+    accountId: string,
+    source: string,
+  ): Promise<boolean>;
+  revokeReplay(
+    clientId: string,
+    grantId: string,
+    accountId: string,
+  ): Promise<boolean>;
+  revokeGrant(
+    clientId: string,
+    grantId: string,
+    accountId: string,
+  ): Promise<boolean>;
+  list(accountId: string): Promise<ProductionReadGrantList | null>;
+  revokeReference(
+    accountId: string,
+    id: string,
+    sessionDigest: Uint8Array,
+  ): Promise<boolean>;
+  close(): void;
+}
+export function createProductionOAuthReadGrantStore(
+  databasePath: string,
+  options: ProductionOAuthReadGrantOptions,
+): ProductionOAuthReadGrantStore;

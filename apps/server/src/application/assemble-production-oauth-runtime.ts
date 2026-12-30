@@ -1,0 +1,408 @@
+import { Buffer } from "node:buffer";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { readWebSessionDigest } from "@arrpilot/security";
+import { z } from "zod";
+import { readBoundedLocalJson } from "../http/local-bootstrap-json.js";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { acquireStartupDatabase } from "@arrpilot/database";
+import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
+import { Provider } from "oidc-provider";
+import type { admitProductionInstallation } from "../cli/production-installation-preflight.js";
+import type { readPrivateArrApprovalFile } from "../infrastructure/private-arr-approval-file.js";
+import { createProductionOAuthMaterial } from "../infrastructure/production-oauth-material.js";
+import { createProductionOAuthInteraction } from "../http/production-oauth-interaction.js";
+import { createTrustedProxyTransportPolicy } from "../http/web-auth-origin.js";
+import { createWebBrowserAdmission } from "../http/web-browser-admission.js";
+import { createLocalMcpPrivateCatalogueEndpoint } from "../http/local-mcp-private-catalogue-endpoint.js";
+import { serveLocalMcpResource } from "../http/local-mcp-resource-bridge.js";
+import { activeArrBindingStore } from "./active-arr-connection.js";
+import { createLocalMcpApprovedCataloguePage } from "./local-mcp-private-arr.js";
+import {
+  createLocalPrivateOAuthTokenReader,
+  localPrivateInteractionPath,
+  localPrivateAuthorizationPath,
+} from "./local-private-oauth-provider.js";
+import { createProductionOAuthProviderConfig } from "./production-oauth-provider.js";
+import type { createProductionClientMetadataReader } from "../network/production-client-metadata-transport.js";
+type Lease = Extract<
+  Awaited<ReturnType<typeof acquireStartupDatabase>>,
+  { status: "verified" }
+>;
+type Admission = NonNullable<
+  Awaited<ReturnType<typeof admitProductionInstallation>>
+>;
+type Approval = Awaited<ReturnType<typeof readPrivateArrApprovalFile>>;
+const handle = /^[A-Za-z0-9_-]{1,128}$/u;
+const denied = (response: ServerResponse, status: number) => {
+  if (!response.destroyed && !response.headersSent)
+    response
+      .writeHead(status, {
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        Connection: "close",
+      })
+      .end();
+};
+
+/** Explicit production read-only OAuth composition under the same admitted
+ * installation lease and browser authentication. No real source or client
+ * is contacted until that client requests an authorized tool. No listener. */
+export async function assembleProductionOAuthRuntime({
+  admission,
+  lease,
+  approval,
+  vault,
+  resolveSession,
+  manualClient,
+  metadata,
+}: Readonly<{
+  admission: Admission;
+  lease: Lease;
+  approval: Approval;
+  vault: ReturnType<Admission["createVault"]>;
+  resolveSession: (token: string) => Promise<{ userId: string } | null>;
+  manualClient?: Readonly<{ id: string; redirectUri: string }>;
+  metadata?: ReturnType<typeof createProductionClientMetadataReader>;
+}>) {
+  const origin = new URL(admission.origin),
+    proxyAddresses = admission.proxyAddresses;
+  const admitsTransport = createTrustedProxyTransportPolicy({
+    origin: origin.origin,
+    proxyAddresses,
+  });
+  const browser = createWebBrowserAdmission({
+    kind: "trusted-https-edge",
+    origin: origin.origin,
+    proxyAddresses,
+    cookieBindingKey: admission.browserCookieKey(),
+  });
+  const state = await lease.openDurableOAuthProviderState({
+    issuer: origin.origin,
+    ...admission.oauthProviderKeys(),
+    mode: "production",
+  });
+  let grants:
+    Awaited<ReturnType<Lease["openProductionOAuthReadGrants"]>> | undefined;
+  let closing = false;
+  let refreshTimer: ReturnType<typeof setInterval> | undefined;
+  try {
+    const material = await createProductionOAuthMaterial(state, origin.origin);
+    grants = await lease.openProductionOAuthReadGrants({
+      issuer: origin.origin,
+      grantKey: admission.oauthReadConsentKey(),
+    });
+    const consent = grants;
+    const policy = createProductionOAuthProviderConfig({
+      issuer: origin.origin,
+      material,
+      grants: consent,
+      isKnownAccount: async (actor) => (await consent.list(actor)) !== null,
+      ...(manualClient ? { manualClient } : {}),
+      ...(metadata ? { metadata } : {}),
+    });
+    const provider = new Provider(origin.origin, policy.configuration);
+    provider.proxy = true;
+    const dispatch = provider.callback();
+    const interaction = createProductionOAuthInteraction({
+      provider,
+      browser,
+      resource: policy.resource,
+      transportAdmitted: admitsTransport,
+      callbackFor: policy.callbackFor,
+      resolveSession,
+      csrfKey: admission.consentCsrfKey(),
+      grants: consent,
+      async readSources(actor) {
+        const rows = await lease.listActiveArrSources(actor);
+        if (!rows) return null;
+        const allowed = [];
+        for (const row of rows.slice(0, 100)) {
+          const pin = approval.find(row.id);
+          if (!pin) continue;
+          const digest = Buffer.from(pin.keySha256, "hex");
+          try {
+            const binding = await lease.readActiveArrBinding(
+              actor,
+              row.id,
+              pin.baseUrl,
+              pin.address,
+              digest,
+              vault.open,
+            );
+            if (binding)
+              allowed.push({
+                id: row.id,
+                name: row.name,
+                revision: binding.revision,
+              });
+          } finally {
+            digest.fill(0);
+          }
+        }
+        return allowed.length <= 16 ? allowed : null;
+      },
+    });
+    const readConsent = (id: string, client?: string) =>
+      client ? consent.read(client, id) : Promise.resolve(null);
+    const readToken = createLocalPrivateOAuthTokenReader({
+      resource: policy.resource,
+      admitsClient: policy.admitsClient,
+      findToken: (token) => provider.AccessToken.find(token),
+      readConsent,
+    });
+    const readPage = createLocalMcpApprovedCataloguePage({
+      approval,
+      store: activeArrBindingStore({ store: lease, approval }),
+      openEnvelope: vault.open,
+      oauth: { readConsent, revalidate: (auth) => readToken(auth.token) },
+      enableBoundedRadarrCatalogue: true,
+    });
+    const endpoint = createLocalMcpPrivateCatalogueEndpoint({
+      resourceOrigin: origin.origin,
+      issuer: origin.origin,
+      originMode: "trusted-https-edge",
+      verifier: {
+        async verifyAccessToken(token) {
+          const auth = await readToken(token);
+          if (!auth)
+            throw new OAuthError(
+              OAuthErrorCode.InvalidToken,
+              "Invalid access token",
+            );
+          return auth;
+        },
+      },
+      readPage,
+    });
+    // Renew only the same durable key material, never generate replacement in
+    // a running process if the installation has lost its binding.
+    refreshTimer = setInterval(() => {
+      void material.renewSameKeys().catch(() => {
+        closing = true;
+      });
+    }, 14 * 86400000);
+    refreshTimer.unref();
+    const grantCsrf = (digest: Uint8Array) =>
+      createHmac("sha256", admission.consentCsrfKey())
+        .update("arrpilot-production-oauth-grant-management-v1\0")
+        .update(digest)
+        .digest("hex");
+    async function manageGrants(
+      request: IncomingMessage,
+      response: ServerResponse,
+    ) {
+      if (!browser.admitsRequest(request)) {
+        denied(response, 403);
+        return;
+      }
+      const token = browser.cookies.read("session", request.rawHeaders);
+      const session = token === null ? null : await resolveSession(token);
+      if (!token || !session) {
+        denied(response, 401);
+        return;
+      }
+      const digest = readWebSessionDigest(token);
+      if (!digest) {
+        denied(response, 401);
+        return;
+      }
+      try {
+        if (
+          request.url === "/api/v1/session/oauth-grants" &&
+          request.method === "GET"
+        ) {
+          const items = await consent.list(session.userId);
+          if (
+            !items ||
+            (await resolveSession(token))?.userId !== session.userId
+          ) {
+            denied(response, 403);
+            return;
+          }
+          response
+            .writeHead(200, {
+              "Cache-Control": "no-store",
+              "Referrer-Policy": "no-referrer",
+              "Content-Type": "application/json",
+            })
+            .end(JSON.stringify({ ...items, csrf: grantCsrf(digest) }));
+          return;
+        }
+        if (
+          request.url !== "/api/v1/session/oauth-grants/revoke" ||
+          request.method !== "POST" ||
+          browser.mutationClient(request) === null
+        ) {
+          denied(response, 403);
+          return;
+        }
+        const input = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          512,
+          z.strictObject({
+            id: z.string().regex(/^[a-f0-9]{64}$/u),
+            csrf: z.string().regex(/^[a-f0-9]{64}$/u),
+          }),
+        );
+        if (
+          input.kind !== "ok" ||
+          !timingSafeEqual(
+            Buffer.from(input.value.csrf),
+            Buffer.from(grantCsrf(digest)),
+          ) ||
+          (await resolveSession(token))?.userId !== session.userId
+        ) {
+          denied(response, 403);
+          return;
+        }
+        if (
+          !(await consent.revokeReference(
+            session.userId,
+            input.value.id,
+            digest,
+          ))
+        ) {
+          denied(response, 409);
+          return;
+        }
+        response
+          .writeHead(204, {
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+          })
+          .end();
+      } finally {
+        digest.fill(0);
+      }
+    }
+    async function handleRequest(
+      request: IncomingMessage,
+      response: ServerResponse,
+    ): Promise<boolean> {
+      const target = request.url ?? "",
+        method = request.method ?? "";
+      const grantManagement =
+        target === "/api/v1/session/oauth-grants" ||
+        target === "/api/v1/session/oauth-grants/revoke";
+      const isResource =
+        target === "/mcp" ||
+        target === "/.well-known/oauth-protected-resource/mcp";
+      const isInteraction =
+        target.startsWith(localPrivateInteractionPath) &&
+        handle.test(target.slice(localPrivateInteractionPath.length));
+      const authResume = localPrivateAuthorizationPath + "/";
+      const issuerRoute =
+        [
+          "/.well-known/oauth-authorization-server",
+          "/.well-known/openid-configuration",
+          "/jwks",
+          "/token",
+          "/reg",
+          localPrivateAuthorizationPath,
+        ].includes(target) ||
+        target.startsWith(localPrivateAuthorizationPath + "?") ||
+        (target.startsWith(authResume) &&
+          handle.test(target.slice(authResume.length)));
+      if (!isResource && !isInteraction && !issuerRoute && !grantManagement)
+        return false;
+      if (closing || !admitsTransport(request)) {
+        denied(response, closing ? 503 : 403);
+        return true;
+      }
+      if (grantManagement) {
+        await manageGrants(request, response);
+        return true;
+      }
+      if (isResource) {
+        await serveLocalMcpResource(request, response, origin, endpoint, {
+          kind: "trusted-https-edge",
+          proxyAddresses,
+        });
+        return true;
+      }
+      const origins = request.rawHeaders.flatMap((name, index) =>
+        index % 2 === 0 && name.toLowerCase() === "origin"
+          ? [request.rawHeaders[index + 1]]
+          : [],
+      );
+      if (
+        origins.length > 1 ||
+        (origins.length === 1 && origins[0] !== origin.origin)
+      ) {
+        denied(response, 403);
+        return true;
+      }
+      if (isInteraction) {
+        if (!["GET", "POST"].includes(method)) {
+          denied(response, 405);
+          return true;
+        }
+        try {
+          await interaction.handle(request, response);
+        } catch {
+          denied(response, 403);
+        }
+        return true;
+      }
+      const get = method === "GET" && target !== "/token" && target !== "/reg",
+        post = method === "POST" && (target === "/token" || target === "/reg");
+      if (!get && !post) {
+        denied(response, 405);
+        return true;
+      }
+      if (post) {
+        const length = request.headers["content-length"],
+          type = request.headers["content-type"];
+        if (target === "/reg" && !policy.reserveRegistrationAttempt()) {
+          denied(response, 429);
+          return true;
+        }
+        if (
+          request.headers["transfer-encoding"] !== undefined ||
+          typeof length !== "string" ||
+          !/^\d{1,4}$/u.test(length) ||
+          Number(length) < 1 ||
+          Number(length) > 4096 ||
+          typeof type !== "string" ||
+          !(
+            target === "/reg"
+              ? /^application\/json(?:;\s*charset=utf-8)?$/iu
+              : /^application\/x-www-form-urlencoded(?:;\s*charset=utf-8)?$/iu
+          ).test(type)
+        ) {
+          denied(response, 400);
+          return true;
+        }
+      }
+      response.setHeader("Cache-Control", "no-store");
+      response.setHeader("Referrer-Policy", "no-referrer");
+      try {
+        await dispatch(request, response);
+      } catch {
+        denied(response, 503);
+      }
+      return true;
+    }
+    let closed = false;
+    return Object.freeze({
+      handleRequest,
+      close() {
+        if (closed) return;
+        closed = true;
+        closing = true;
+        if (refreshTimer) clearInterval(refreshTimer);
+        endpoint.close();
+        interaction.close();
+        consent.close();
+        material.close();
+      },
+    });
+  } catch (error) {
+    closing = true;
+    if (refreshTimer) clearInterval(refreshTimer);
+    grants?.close();
+    state.close();
+    throw error;
+  }
+}

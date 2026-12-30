@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 const loginScript = (
   path: "/api/v1/demo/login/" | "/api/v1/session/",
-  preserveLocalConsent: boolean,
+  preserveLocalConsent: boolean | "production-oauth",
 ) => `
 const form = document.querySelector("form");
 const account = document.querySelector("#account");
@@ -35,10 +35,13 @@ form.addEventListener("submit", async (event) => {
     }
     if (needsCode) {
       ${
-        preserveLocalConsent
-          ? `const handle = window.location.hash;
+        preserveLocalConsent === "production-oauth"
+          ? `const resume = /^#oauth-resume=([A-Za-z0-9_-]{1,128})$/.exec(window.location.hash);
+      window.location.replace(resume ? "/private-interaction/" + resume[1] : "/");`
+          : preserveLocalConsent
+            ? `const handle = window.location.hash;
       window.location.replace("/" + (/^#oauth-consent=[a-f0-9]{32}$/.test(handle) ? handle : ""));`
-          : 'window.location.replace("/");'
+            : 'window.location.replace("/");'
       }
       return;
     }
@@ -111,4 +114,9 @@ export const proxyWebLoginPage = loginPage(
 export const productionWebLoginPage = loginPage(
   loginScript("/api/v1/demo/login/", true),
   "Connexion sécurisée à votre espace ArrPilot.",
+);
+
+export const productionOAuthLoginPage = loginPage(
+  loginScript("/api/v1/demo/login/", "production-oauth"),
+  "Connexion sécurisée pour autoriser un client MCP.",
 );

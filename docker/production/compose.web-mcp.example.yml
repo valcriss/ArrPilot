@@ -1,0 +1,11 @@
+# Explicit production-shaped OAuth/MCP qualification only. Combine with both
+# Web admission and separately approved read-only source overlays. No public
+# routing, source mutation, or stable release is authorized by this example.
+services:
+  arrpilot:
+    environment:
+      ARRPILOT_PRODUCTION_MCP: "1"
+      # Optional manual client registration; omit both values to use the exact
+      # admitted CIMD document or bounded dynamic registration.
+      # ARRPILOT_OAUTH_MANUAL_CLIENT_ID: arrpilot-manual-<random-id>
+      # ARRPILOT_OAUTH_MANUAL_REDIRECT_URI: https://claude.ai/api/mcp/auth_callback

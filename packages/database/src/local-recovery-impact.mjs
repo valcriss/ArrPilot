@@ -300,6 +300,8 @@ export function resetRestoredAccess(file, now = Date.now) {
     // Restoring a backup is never allowed to resurrect OAuth credentials,
     // authorization codes, client registrations or the old binding epoch.
     for (const name of [
+      "oauth_production_read_sources",
+      "oauth_production_read_grants",
       "oauth_read_consent_sources",
       "oauth_read_consents",
       "oauth_provider_state",
@@ -527,6 +529,19 @@ export function previewRestoreImpact(file, archive, format, installationKey) {
     db.exec("PRAGMA trusted_schema = OFF; BEGIN");
     const count = (table, where = "") =>
       db.prepare("SELECT count(*) AS n FROM " + table + " " + where).get().n;
+    const oauthReadCount = [
+      "oauth_read_consents",
+      "oauth_production_read_grants",
+    ].reduce(
+      (total, table) =>
+        total +
+        (db
+          .prepare("SELECT 1 FROM sqlite_schema WHERE name=? AND type='table'")
+          .get(table)
+          ? count(table)
+          : 0),
+      0,
+    );
     return {
       status: "archive-verified",
       archive,
@@ -561,12 +576,8 @@ export function previewRestoreImpact(file, archive, format, installationKey) {
               ),
             }
           : {}),
-        ...(db
-          .prepare(
-            "SELECT 1 FROM sqlite_schema WHERE name='oauth_read_consents' AND type='table'",
-          )
-          .get() && count("oauth_read_consents") > 0
-          ? { oauthReadConsentRecordsInvalidated: count("oauth_read_consents") }
+        ...(oauthReadCount > 0
+          ? { oauthReadConsentRecordsInvalidated: oauthReadCount }
           : {}),
 
         ...(db

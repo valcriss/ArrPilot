@@ -5,6 +5,7 @@ export type DurableOAuthProviderOptions = Readonly<{
   indexKey: KeyObject;
   encryptionKey: KeyObject;
   clock?: () => number;
+  mode?: "fixture" | "production";
 }>;
 
 export interface DurableOAuthProviderAdapter {
@@ -23,8 +24,10 @@ export interface DurableOAuthProviderAdapter {
 
 export interface DurableOAuthProviderState {
   readonly issuer: string;
+  readonly mode?: "fixture" | "production";
   admit(): Promise<true>;
   revokeRefreshFamily(grantId: string): Promise<void>;
+  renewProductionRegistration?(clientId: string): Promise<boolean>;
   adapter(model: string): DurableOAuthProviderAdapter;
   close(): void;
 }

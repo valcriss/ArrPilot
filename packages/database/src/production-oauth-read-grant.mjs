@@ -1,0 +1,465 @@
+import { Buffer } from "node:buffer";
+import { createHash, createHmac, randomUUID } from "node:crypto";
+import { lstatSync, realpathSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { isIP } from "node:net";
+import { URL } from "node:url";
+import { isSupportedWalEngine } from "./wal-maintenance.mjs";
+
+const day = 86400000;
+export const productionOAuthGrantLifetimeMs = 90 * day;
+const maxClock = 253370764800000;
+const maxRecords = 4096;
+const maxSources = 2;
+const unavailable = () => new Error("Production OAuth grant unavailable");
+const identifier = (value) =>
+  typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/u.test(value);
+const sourceId = (value) =>
+  typeof value === "string" &&
+  /^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(value);
+const reference = (value) =>
+  typeof value === "string" && /^[0-9a-f]{64}$/u.test(value);
+function clientKind(clientId) {
+  if (clientId === "https://chatgpt.com/oauth/client.json")
+    return "chatgpt-metadata";
+  if (typeof clientId !== "string") return null;
+  if (/^aprod-[A-Za-z0-9_-]{16,96}$/u.test(clientId))
+    return "registered-client";
+  if (/^arrpilot-manual-[A-Za-z0-9_-]{8,96}$/u.test(clientId))
+    return "manual-client";
+  return null;
+}
+const activeAccount =
+  "account.is_active=1 AND role.is_builtin=1 AND role.key IN ('administrator','user','observer') AND EXISTS(SELECT 1 FROM account_password_credentials WHERE user_id=account.id)";
+const currentSession = `session.revoked_at_ms IS NULL AND session.created_at_ms>0 AND session.last_activity_at_ms>=session.created_at_ms AND session.last_activity_at_ms<=? AND session.absolute_expires_at_ms-session.created_at_ms<=${30 * day} AND session.absolute_expires_at_ms>? AND ?-session.last_activity_at_ms<${day} AND ${activeAccount} AND EXISTS(SELECT 1 FROM totp_factors WHERE user_id=account.id AND confirmed_at_ms IS NOT NULL)`;
+const currentSource =
+  "grant_row.level IN ('read','write') AND source.is_enabled=1 AND source.kind IN ('sonarr','radarr') AND EXISTS(SELECT 1 FROM arr_instance_connections WHERE instance_id=source.id) AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts WHERE instance_id=source.id)";
+
+/** Internal durable production library-read consent. Only a verified startup
+ * lease may expose it. The provider must already have admitted exact client
+ * identity and the selected private source pins before activation. Account and
+ * current source permissions are revalidated transactionally for every read.
+ * The approving session is checked at issuance and explicit logout revokes its
+ * grants. A rolling deadline is extended only by the verified refresh path;
+ * neither an ordinary token read nor a UI list extends its lifetime. */
+export function createProductionOAuthReadGrantStore(
+  databasePath,
+  { issuer, grantKey, clock = Date.now },
+) {
+  let url;
+  try {
+    url = new URL(issuer);
+  } catch {
+    throw unavailable();
+  }
+  if (
+    url.protocol !== "https:" ||
+    url.origin !== issuer ||
+    !url.hostname.includes(".") ||
+    issuer.length > 512 ||
+    url.port === "0" ||
+    isIP(url.hostname) ||
+    !url.hostname
+      .split(".")
+      .every((label) =>
+        /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label),
+      ) ||
+    /\.(?:test|invalid|localhost)$/u.test(url.hostname) ||
+    grantKey?.type !== "secret" ||
+    grantKey.symmetricKeySize !== 32 ||
+    typeof clock !== "function"
+  )
+    throw unavailable();
+  const digest = (...parts) =>
+    createHmac("sha256", grantKey)
+      .update(
+        JSON.stringify(["arrpilot-production-oauth-read-v1", issuer, ...parts]),
+      )
+      .digest("hex");
+  const issuerDigest = digest("issuer");
+  const clientDigest = (id) => digest("client", id);
+  const grantDigest = (client, id) => digest("grant", client, id);
+  let closed = false;
+  function operate(work) {
+    if (closed) throw unavailable();
+    let db;
+    try {
+      if (
+        !lstatSync(databasePath).isFile() ||
+        realpathSync(databasePath) !== databasePath
+      )
+        throw unavailable();
+      db = new DatabaseSync(databasePath, {
+        allowExtension: false,
+        allowBareNamedParameters: false,
+        timeout: 500,
+      });
+      db.exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON");
+      if (
+        !isSupportedWalEngine(
+          db.prepare("SELECT sqlite_version() AS version").get()?.version,
+        ) ||
+        db.prepare("PRAGMA journal_mode").get()?.journal_mode !== "wal"
+      )
+        throw unavailable();
+      db.exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE");
+      const time = clock(),
+        stored = db
+          .prepare(
+            "SELECT high_water_ms AS t FROM oauth_production_read_clock WHERE singleton=1",
+          )
+          .get()?.t;
+      if (
+        !Number.isSafeInteger(time) ||
+        time <= 0 ||
+        time > maxClock - productionOAuthGrantLifetimeMs ||
+        !Number.isSafeInteger(stored) ||
+        stored < 0 ||
+        stored > maxClock - productionOAuthGrantLifetimeMs
+      )
+        throw unavailable();
+      const now = Math.max(time, stored);
+      db.prepare(
+        "UPDATE oauth_production_read_clock SET high_water_ms=? WHERE singleton=1",
+      ).run(now);
+      db.prepare(
+        "UPDATE oauth_production_read_grants SET revoked=1 WHERE revoked=0 AND expires_at_ms<=?",
+      ).run(now);
+      db.exec(
+        "DELETE FROM oauth_production_read_sources WHERE grant_digest IN (SELECT grant_digest FROM oauth_production_read_grants WHERE revoked=1)",
+      );
+      db.prepare(
+        "DELETE FROM oauth_production_read_grants WHERE revoked=1 AND expires_at_ms<?",
+      ).run(now - productionOAuthGrantLifetimeMs);
+      const result = work(db, now);
+      db.exec("COMMIT");
+      return result;
+    } catch {
+      throw unavailable();
+    } finally {
+      if (db?.isTransaction) db.exec("ROLLBACK");
+      db?.close();
+    }
+  }
+  function revoke(db, id) {
+    db.prepare(
+      "UPDATE oauth_production_read_grants SET revoked=1 WHERE grant_digest=?",
+    ).run(id);
+    db.prepare(
+      "DELETE FROM oauth_production_read_sources WHERE grant_digest=?",
+    ).run(id);
+  }
+  function selected(db, row, now) {
+    if (!row || row.revoked !== 0 || row.expires_at_ms <= now) return null;
+    const present = db
+      .prepare(
+        `SELECT 1 FROM user_accounts account JOIN roles role ON role.key=account.role_key WHERE account.id=? AND ${activeAccount}`,
+      )
+      .get(row.user_id);
+    if (!present) {
+      revoke(db, row.grant_digest);
+      return null;
+    }
+    const sources = db
+      .prepare(
+        `SELECT selected.source_id AS id FROM oauth_production_read_sources selected JOIN arr_instance_grants grant_row ON grant_row.user_id=selected.user_id AND grant_row.instance_id=selected.source_id JOIN arr_instances source ON source.id=selected.source_id WHERE selected.grant_digest=? AND selected.user_id=? AND ${currentSource} ORDER BY selected.source_id`,
+      )
+      .all(row.grant_digest, row.user_id)
+      .map((source) => source.id);
+    const keep = new Set(sources);
+    for (const { id } of db
+      .prepare(
+        "SELECT source_id AS id FROM oauth_production_read_sources WHERE grant_digest=?",
+      )
+      .all(row.grant_digest))
+      if (!keep.has(id))
+        db.prepare(
+          "DELETE FROM oauth_production_read_sources WHERE grant_digest=? AND source_id=?",
+        ).run(row.grant_digest, id);
+    if (sources.length < 1 || sources.length > maxSources) {
+      revoke(db, row.grant_digest);
+      return null;
+    }
+    return sources;
+  }
+  const exact = (db, clientId, id) =>
+    db
+      .prepare(
+        "SELECT * FROM oauth_production_read_grants WHERE grant_digest=? AND issuer_digest=? AND client_digest=?",
+      )
+      .get(grantDigest(clientId, id), issuerDigest, clientDigest(clientId));
+  function view(row, clientId, grantId, sources) {
+    return Object.freeze({
+      id: grantId,
+      accountId: row.user_id,
+      clientId,
+      scope: "library:read",
+      sources: Object.freeze(sources),
+      expiresAtMs: row.expires_at_ms,
+    });
+  }
+  return Object.freeze({
+    issuer,
+    async activate({
+      clientId,
+      grantId,
+      accountId,
+      sessionDigest,
+      sources,
+      revisions,
+    } = {}) {
+      const kind = clientKind(clientId);
+      if (
+        !kind ||
+        !identifier(grantId) ||
+        !identifier(accountId) ||
+        !(sessionDigest instanceof Uint8Array) ||
+        sessionDigest.length !== 32 ||
+        !Array.isArray(sources) ||
+        sources.length < 1 ||
+        sources.length > maxSources ||
+        new Set(sources).size !== sources.length ||
+        !sources.every(sourceId) ||
+        !revisions ||
+        typeof revisions !== "object" ||
+        Array.isArray(revisions) ||
+        Object.keys(revisions).length !== sources.length ||
+        sources.some((id) => !reference(revisions[id]))
+      )
+        return false;
+      const secret = Buffer.from(sessionDigest);
+      try {
+        return operate((db, now) => {
+          const id = grantDigest(clientId, grantId);
+          if (
+            db
+              .prepare(
+                "SELECT 1 FROM oauth_production_read_grants WHERE grant_digest=?",
+              )
+              .get(id) ||
+            db
+              .prepare("SELECT count(*) AS n FROM oauth_production_read_grants")
+              .get().n >= maxRecords
+          )
+            return false;
+          const session = db
+            .prepare(
+              `SELECT session.id AS id FROM web_sessions session JOIN user_accounts account ON account.id=session.user_id JOIN roles role ON role.key=account.role_key WHERE session.user_id=? AND session.token_digest=? AND ${currentSession}`,
+            )
+            .get(accountId, secret, now, now, now);
+          if (!session) return false;
+          const permitted = db.prepare(
+            `SELECT source.kind,c.base_url AS baseUrl,c.api_key_envelope AS envelope,c.address,c.activated_at_ms AS activated,c.version,c.activation_id AS activationId FROM arr_instance_grants grant_row JOIN arr_instances source ON source.id=grant_row.instance_id JOIN arr_instance_connections c ON c.instance_id=source.id WHERE grant_row.user_id=? AND grant_row.instance_id=? AND ${currentSource}`,
+          );
+          for (const source of sources) {
+            const row = permitted.get(accountId, source);
+            if (!row) return false;
+            const revision = createHash("sha256")
+              .update(
+                JSON.stringify([
+                  source,
+                  row.kind,
+                  row.baseUrl,
+                  row.envelope,
+                  row.address,
+                  String(row.activated),
+                  row.version,
+                  row.activationId,
+                ]),
+              )
+              .digest("hex");
+            if (revision !== revisions[source]) return false;
+          }
+          db.prepare(
+            "INSERT INTO oauth_production_read_grants (grant_digest,issuer_digest,client_digest,client_kind,approval_session_id,user_id,scope,created_at_ms,refreshed_at_ms,expires_at_ms) VALUES (?,?,?,?,?,?,'library:read',?,?,?)",
+          ).run(
+            id,
+            issuerDigest,
+            clientDigest(clientId),
+            kind,
+            session.id,
+            accountId,
+            now,
+            now,
+            now + productionOAuthGrantLifetimeMs,
+          );
+          const insert = db.prepare(
+            "INSERT INTO oauth_production_read_sources VALUES(?,?,?)",
+          );
+          for (const source of sources) insert.run(id, accountId, source);
+          return true;
+        });
+      } finally {
+        secret.fill(0);
+      }
+    },
+    async read(clientId, grantId) {
+      if (!clientKind(clientId) || !identifier(grantId)) return null;
+      return operate((db, now) => {
+        const row = exact(db, clientId, grantId),
+          sources = selected(db, row, now);
+        return sources ? view(row, clientId, grantId, sources) : null;
+      });
+    },
+    async renewVerifiedRefresh(clientId, grantId, accountId) {
+      if (
+        !clientKind(clientId) ||
+        !identifier(grantId) ||
+        !identifier(accountId)
+      )
+        return false;
+      return operate((db, now) => {
+        const row = exact(db, clientId, grantId);
+        if (row?.user_id !== accountId || !selected(db, row, now)) return false;
+        return (
+          db
+            .prepare(
+              "UPDATE oauth_production_read_grants SET refreshed_at_ms=?,expires_at_ms=? WHERE grant_digest=? AND revoked=0",
+            )
+            .run(now, now + productionOAuthGrantLifetimeMs, row.grant_digest)
+            .changes === 1
+        );
+      });
+    },
+    async revokeSource(clientId, grantId, accountId, source) {
+      if (
+        !clientKind(clientId) ||
+        !identifier(grantId) ||
+        !identifier(accountId) ||
+        !sourceId(source)
+      )
+        return false;
+      return operate((db) => {
+        const row = exact(db, clientId, grantId);
+        if (!row || row.revoked !== 0 || row.user_id !== accountId)
+          return false;
+        const changed =
+          db
+            .prepare(
+              "DELETE FROM oauth_production_read_sources WHERE grant_digest=? AND user_id=? AND source_id=?",
+            )
+            .run(row.grant_digest, accountId, source).changes === 1;
+        if (
+          !db
+            .prepare(
+              "SELECT 1 FROM oauth_production_read_sources WHERE grant_digest=? LIMIT 1",
+            )
+            .get(row.grant_digest)
+        )
+          revoke(db, row.grant_digest);
+        return changed;
+      });
+    },
+    async revokeReplay(clientId, grantId, accountId) {
+      if (
+        !clientKind(clientId) ||
+        !identifier(grantId) ||
+        !identifier(accountId)
+      )
+        return false;
+      return operate((db, now) => {
+        const row = exact(db, clientId, grantId);
+        if (!row || row.revoked !== 0 || row.user_id !== accountId)
+          return false;
+        revoke(db, row.grant_digest);
+        db.prepare(
+          "DELETE FROM arr_account_security_notifications WHERE observed_at_ms<?",
+        ).run(now - 366 * day);
+        db.prepare(
+          "DELETE FROM arr_account_security_notifications WHERE id IN (SELECT id FROM arr_account_security_notifications WHERE user_id=? ORDER BY observed_at_ms DESC,id DESC LIMIT -1 OFFSET 255)",
+        ).run(accountId);
+        db.exec(
+          "DELETE FROM arr_account_security_notifications WHERE id IN (SELECT id FROM arr_account_security_notifications ORDER BY observed_at_ms DESC,id DESC LIMIT -1 OFFSET 19999)",
+        );
+        db.prepare(
+          "INSERT INTO arr_account_security_notifications(id,user_id,code,observed_at_ms) VALUES(?,?,'oauth-refresh-replay',?)",
+        ).run(randomUUID(), accountId, now);
+        return true;
+      });
+    },
+    async revokeGrant(clientId, grantId, accountId) {
+      if (
+        !clientKind(clientId) ||
+        !identifier(grantId) ||
+        !identifier(accountId)
+      )
+        return false;
+      return operate((db) => {
+        const row = exact(db, clientId, grantId);
+        if (!row || row.revoked !== 0 || row.user_id !== accountId)
+          return false;
+        revoke(db, row.grant_digest);
+        return true;
+      });
+    },
+    async list(accountId) {
+      if (!identifier(accountId)) return null;
+      return operate((db, now) => {
+        const account = db
+          .prepare(
+            `SELECT 1 FROM user_accounts account JOIN roles role ON role.key=account.role_key WHERE account.id=? AND ${activeAccount}`,
+          )
+          .get(accountId);
+        if (!account) return null;
+        const items = [];
+        const rows = db
+          .prepare(
+            "SELECT * FROM oauth_production_read_grants WHERE issuer_digest=? AND user_id=? AND revoked=0 ORDER BY refreshed_at_ms DESC,grant_digest LIMIT 101",
+          )
+          .all(issuerDigest, accountId);
+        for (const row of rows.slice(0, 100)) {
+          const sources = selected(db, row, now);
+          if (sources)
+            items.push(
+              Object.freeze({
+                id: row.grant_digest,
+                clientKind: row.client_kind,
+                scope: row.scope,
+                createdAtMs: row.created_at_ms,
+                refreshedAtMs: row.refreshed_at_ms,
+                expiresAtMs: row.expires_at_ms,
+                sources: Object.freeze(sources),
+              }),
+            );
+        }
+        return Object.freeze({
+          items: Object.freeze(items),
+          truncated: rows.length > 100,
+        });
+      });
+    },
+    async revokeReference(accountId, id, sessionDigest) {
+      if (
+        !identifier(accountId) ||
+        !reference(id) ||
+        !(sessionDigest instanceof Uint8Array) ||
+        sessionDigest.length !== 32
+      )
+        return false;
+      const secret = Buffer.from(sessionDigest);
+      try {
+        return operate((db, now) => {
+          const session = db
+            .prepare(
+              `SELECT session.id AS id FROM web_sessions session JOIN user_accounts account ON account.id=session.user_id JOIN roles role ON role.key=account.role_key WHERE session.user_id=? AND session.token_digest=? AND ${currentSession}`,
+            )
+            .get(accountId, secret, now, now, now);
+          if (!session) return false;
+          const row = db
+            .prepare(
+              "SELECT 1 FROM oauth_production_read_grants WHERE issuer_digest=? AND grant_digest=? AND user_id=? AND revoked=0",
+            )
+            .get(issuerDigest, id, accountId);
+          if (!row) return false;
+          revoke(db, id);
+          return true;
+        });
+      } finally {
+        secret.fill(0);
+      }
+    },
+    close() {
+      closed = true;
+    },
+  });
+}
