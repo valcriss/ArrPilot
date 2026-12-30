@@ -64,6 +64,18 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - run: pnpm --filter @arrpilot/server test:startup:pre-oauth
+      - name: Prove a private HTTP Arr read through production OAuth on an isolated network
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          sudo -n unshare --net -- /bin/bash -euc '
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            ip address add 192.168.249.17/32 dev lo
+            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
+              env -i PATH="$3:/usr/bin:/bin" LANG=C.UTF-8 ARRPILOT_NATIVE_HTTP_QUALIFICATION=1 \
+              node --test apps/server/test/production-oauth-runtime.test.mjs
+          ' bash "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")"
       - run: pnpm --filter @arrpilot/server test:startup:post-oauth
       - name: Rehearse a loopback TLS proxy without opening a deployment
         run: node --test apps/server/test/proxy-rehearsal.test.mjs

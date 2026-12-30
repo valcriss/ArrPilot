@@ -43,7 +43,7 @@ export async function assembleProductionWebRuntime(
         "Production source approval must be separate from persisted data",
       );
     try {
-      approval = await readPrivateArrApprovalFile(approvalPath, true);
+      approval = await readPrivateArrApprovalFile(approvalPath, true, true);
     } catch {
       throw new Error("Production source approval blocked");
     }
@@ -133,6 +133,7 @@ export async function assembleProductionWebRuntime(
             await import("./active-arr-connection.js");
           const service = createActiveArrConnections({
             approval: pins,
+            productionPlainHttpRead: true,
             store: {
               ...lease,
               async listActiveArrSources(actor) {

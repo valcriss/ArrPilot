@@ -28,12 +28,15 @@ import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { createSecretEnvelope } from "@arrpilot/security";
 import { assembleProductionWebRuntime } from "../dist/application/assemble-production-web-runtime.js";
+import { createProductionPrivateHttpArrReadChannel } from "../dist/network/production-private-http-arr-read-channel.js";
 import {
   localPreviewFixture,
   localPreviewFixtureCode,
 } from "./local-preview-fixture.mjs";
 const supported =
   process.platform === "linux" && (process.geteuid?.() ?? 0) > 0;
+const nativeHttp = process.env.ARRPILOT_NATIVE_HTTP_QUALIFICATION === "1";
+const nativeAddress = "192.168.249.17";
 
 test(
   "explicit production OAuth Web consent, PKCE, opaque SDK admission, refresh rotation and replay notice on a real TLS edge",
@@ -52,9 +55,48 @@ test(
     await chmod(file, 0o600);
     const source = "arr-11111111-1111-4111-8111-111111111111",
       foreign = "arr-22222222-2222-4222-8222-222222222222";
-    const apiKey = "fixture-only-key",
-      address = "192.168.244.1",
-      sourceUrl = "https://synthetic.invalid/";
+    const apiKey = "fixture-only-key";
+    const address = nativeHttp ? nativeAddress : "192.168.244.1";
+    let sourceUrl = "https://synthetic.invalid/";
+    const nativeHits = [];
+    if (nativeHttp) {
+      const native = createBackend((req, res) => {
+        nativeHits.push({
+          method: req.method,
+          path: req.url,
+          key: req.headers["x-api-key"],
+          host: req.headers.host,
+        });
+        res.setHeader("Content-Type", "application/json");
+        if (req.method !== "GET" || req.headers["x-api-key"] !== apiKey)
+          return res.writeHead(401).end();
+        if (req.url === "/private/api/v3/system/status")
+          return res.end(
+            JSON.stringify({ appName: "Radarr", version: "7.0.3.10918" }),
+          );
+        if (req.url === "/private/api/v3/qualityprofile")
+          return res.end(JSON.stringify([{ id: 11, name: "Fixture profile" }]));
+        if (req.url === "/private/api/v3/rootfolder")
+          return res.end(JSON.stringify([{ id: 21, path: "/synthetic/root" }]));
+        if (req.url === "/private/api/v3/movie")
+          return res.end(
+            JSON.stringify([
+              {
+                id: 42,
+                tmdbId: 12345,
+                title: "Synthetic private HTTP title",
+                year: 2025,
+                monitored: true,
+                hasFile: false,
+              },
+            ]),
+          );
+        return res.writeHead(404).end();
+      }).listen(0, address);
+      await once(native, "listening");
+      t.after(() => new Promise((resolve) => native.close(resolve)));
+      sourceUrl = `http://radarr.fixture.invalid:${native.address().port}/private/`;
+    }
     const vaultKey = Buffer.from(
         (await readFile(seed.env.ARRPILOT_ENCRYPTION_KEY_FILE, "utf8")).trim(),
         "hex",
@@ -71,21 +113,31 @@ test(
         "INSERT INTO installation_settings VALUES(1,'fr','UTC')",
       ).run();
       for (const id of [source, foreign]) {
-        db.prepare("INSERT INTO arr_instances VALUES(?,?,?,1)").run(
+        const inactive = nativeHttp && id === source;
+        db.prepare("INSERT INTO arr_instances VALUES(?,?,?,?)").run(
           id,
           "radarr",
           id === source ? "Approved fixture" : "Foreign fixture",
-        );
-        db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,?)").run(
-          seed.adminId,
-          id,
-          "read",
+          inactive ? 0 : 1,
         );
         const envelope = vault.seal(Buffer.from(apiKey), {
           purpose: "arr-api-key",
           recordId: id,
           ownerId: "arrpilot-instance",
         });
+        if (inactive) {
+          db.prepare("INSERT INTO arr_instance_drafts VALUES(?,?,?)").run(
+            id,
+            sourceUrl,
+            envelope,
+          );
+          continue;
+        }
+        db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,?)").run(
+          seed.adminId,
+          id,
+          "read",
+        );
         db.prepare(
           "INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)",
         ).run(
@@ -112,6 +164,7 @@ test(
             baseUrl: sourceUrl,
             address,
             keySha256: createHash("sha256").update(apiKey).digest("hex"),
+            ...(nativeHttp ? { allowPlainHttp: true } : {}),
           },
         ],
       }),
@@ -336,6 +389,53 @@ test(
         ).status,
         204,
       );
+      if (nativeHttp) {
+        const drafts = await send("/api/v1/demo/instance-drafts");
+        assert.equal(drafts.status, 200);
+        const sourceCsrf = JSON.parse(drafts.body).csrf;
+        assert.ok(sourceCsrf);
+        const activePath = "/api/v1/local/active-arr-connections";
+        assert.equal(nativeHits.length, 0);
+        const tested = await send(activePath, {
+          body: { action: "test", draftId: source },
+          headers: { "X-ArrPilot-Csrf": sourceCsrf },
+        });
+        assert.equal(tested.status, 200, tested.body);
+        const proof = JSON.parse(tested.body);
+        assert.equal(proof.state, "tested", tested.body);
+        assert.equal(proof.profiles, 1);
+        assert.equal(proof.folders, 1);
+        const activated = await send(activePath, {
+          body: { action: "activate", draftId: source, proof: proof.proof },
+          headers: { "X-ArrPilot-Csrf": sourceCsrf },
+        });
+        assert.equal(activated.status, 200, activated.body);
+        assert.deepEqual(JSON.parse(activated.body), {
+          state: "activated",
+          mode: "read-only",
+        });
+        const webRead = await send(activePath, {
+          body: { action: "read", draftId: source },
+          headers: { "X-ArrPilot-Csrf": sourceCsrf },
+        });
+        assert.equal(webRead.status, 200, webRead.body);
+        assert.ok(
+          webRead.body.includes("Synthetic private HTTP title"),
+          webRead.body,
+        );
+        assert.doesNotMatch(
+          webRead.body,
+          /fixture-only-key|radarr\.fixture\.invalid/,
+        );
+        const before = nativeHits.length;
+        const denied = await send(activePath, {
+          body: { action: "read", draftId: foreign },
+          headers: { "X-ArrPilot-Csrf": sourceCsrf },
+        });
+        assert.ok(!denied.body.includes("Synthetic private HTTP title"));
+        assert.equal(nativeHits.length, before);
+      }
+      const nativeHitsBeforeConsent = nativeHits.length;
       const page = await send(interaction.pathname);
       assert.equal(page.status, 200, page.body);
       assert.ok(page.body.includes("Approved fixture"));
@@ -390,6 +490,66 @@ test(
             headers: { Accept: "application/json, text/event-stream" },
           });
           assert.equal(init.status, 200, init.body);
+          if (nativeHttp) {
+            assert.equal(nativeHits.length, nativeHitsBeforeConsent);
+            const read = await send("/mcp", {
+              authorization: access.access_token,
+              body: {
+                jsonrpc: "2.0",
+                id: 3,
+                method: "tools/call",
+                params: {
+                  name: "read_local_arr_catalogue_page",
+                  arguments: { source, page: 1 },
+                },
+              },
+              headers: {
+                Accept: "application/json, text/event-stream",
+                "MCP-Protocol-Version": "2025-11-25",
+              },
+            });
+            assert.equal(read.status, 200, read.body);
+            assert.ok(
+              read.body.includes("Synthetic private HTTP title"),
+              read.body,
+            );
+            assert.doesNotMatch(
+              read.body,
+              /fixture-only-key|radarr\.fixture\.invalid/,
+            );
+            assert.ok(
+              nativeHits.some((hit) => hit.path === "/private/api/v3/movie"),
+            );
+            assert.ok(
+              nativeHits.every(
+                (hit) =>
+                  hit.method === "GET" &&
+                  hit.key === apiKey &&
+                  hit.host === new URL(sourceUrl).host,
+              ),
+            );
+            const before = nativeHits.length;
+            const foreignRead = await send("/mcp", {
+              authorization: access.access_token,
+              body: {
+                jsonrpc: "2.0",
+                id: 4,
+                method: "tools/call",
+                params: {
+                  name: "read_local_arr_catalogue_page",
+                  arguments: { source: foreign, page: 1 },
+                },
+              },
+              headers: {
+                Accept: "application/json, text/event-stream",
+                "MCP-Protocol-Version": "2025-11-25",
+              },
+            });
+            assert.ok(
+              !foreignRead.body.includes("Synthetic private HTTP title"),
+            );
+            assert.equal(nativeHits.length, before);
+          }
           const grantsView = await send("/api/v1/session/oauth-grants");
           assert.equal(grantsView.status, 200, grantsView.body);
           const grants = JSON.parse(grantsView.body);
@@ -469,5 +629,89 @@ test(
       await runtime?.close();
       await new Promise((resolve) => edge.close(resolve));
     }
+  },
+);
+
+test(
+  "isolated direct private HTTP channel refuses public, redirects, repeat and oversized reads",
+  { skip: !nativeHttp || !supported, timeout: 10000 },
+  async (t) => {
+    const seen = [];
+    const server = createBackend((req, res) => {
+      seen.push([
+        req.method,
+        req.url,
+        req.headers["x-api-key"],
+        req.headers.host,
+      ]);
+      res.setHeader("Content-Type", "application/json");
+      if (req.url === "/redirect")
+        return res
+          .writeHead(302, { Location: "http://127.0.0.1/forbidden" })
+          .end();
+      if (req.url === "/oversized") return res.end("x".repeat(800));
+      return res.end("{}");
+    }).listen(0, nativeAddress);
+    await once(server, "listening");
+    t.after(() => new Promise((resolve) => server.close(resolve)));
+    const port = server.address().port,
+      connect = createProductionPrivateHttpArrReadChannel();
+    const target = {
+      address: nativeAddress,
+      port,
+      identity: "synthetic.fixture.invalid",
+      secure: false,
+    };
+    const read = {
+      method: "GET",
+      path: "/approved",
+      authority: `synthetic.fixture.invalid:${port}`,
+      headers: { Accept: "application/json", "X-Api-Key": "fixture-only" },
+    };
+    const deadline = () => globalThis.AbortSignal.timeout(2000);
+    for (const address of [
+      "127.0.0.1",
+      "169.254.169.254",
+      "8.8.8.8",
+      "synthetic.fixture.invalid",
+    ]) {
+      await assert.rejects(
+        connect({ ...target, address }, deadline()),
+        /unavailable/,
+      );
+    }
+    assert.equal(seen.length, 0);
+    let channel = await connect(target, deadline());
+    assert.equal(channel.peer().address, nativeAddress);
+    assert.equal(channel.peer().port, port);
+    assert.equal((await channel.exchange(read, 1024, deadline())).status, 200);
+    await assert.rejects(
+      channel.exchange(read, 1024, deadline()),
+      /unavailable/,
+    );
+    channel = await connect(target, deadline());
+    assert.equal(
+      (await channel.exchange({ ...read, path: "/redirect" }, 1024, deadline()))
+        .status,
+      302,
+    );
+    channel = await connect(target, deadline());
+    await assert.rejects(
+      channel.exchange({ ...read, path: "/oversized" }, 32, deadline()),
+      /exceeded/,
+    );
+    assert.deepEqual(
+      seen.map((hit) => hit.slice(0, 2)),
+      [
+        ["GET", "/approved"],
+        ["GET", "/redirect"],
+        ["GET", "/oversized"],
+      ],
+    );
+    assert.ok(
+      seen.every(
+        (hit) => hit[2] === "fixture-only" && hit[3] === read.authority,
+      ),
+    );
   },
 );

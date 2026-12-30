@@ -243,6 +243,8 @@ type Options = Readonly<{
   /** Returns a uniquely owned mutable buffer, released after this operation. */
   readKey: (instanceId: string, signal: AbortSignal) => Promise<Buffer | null>;
   timeoutMs?: number;
+  /** Production-only explicit read capability from the separately owned pin. */
+  productionPlainHttpRead?: true;
 }>;
 
 type Input = Readonly<{
@@ -309,7 +311,13 @@ type ArrReadPath =
   | `/api/v3/release?movieId=${number}`;
 
 function createVerifiedRead<T>(
-  { admit, connect, readKey, timeoutMs = 2500 }: Options,
+  {
+    admit,
+    connect,
+    readKey,
+    timeoutMs = 2500,
+    productionPlainHttpRead,
+  }: Options,
   endpoint: ArrReadPath,
   project: (kind: ArrKind, bytes: Uint8Array) => T,
   maxBytes = maxArrStatusBytes,
@@ -377,7 +385,11 @@ function createVerifiedRead<T>(
       signal.throwIfAborted();
       const plan = admit(instanceId, storedBaseUrl, addresses);
       const address = plan?.addresses[0];
-      if (plan == null || address === undefined || (permission && !plan.secure))
+      if (
+        plan == null ||
+        address === undefined ||
+        (permission && !plan.secure && productionPlainHttpRead !== true)
+      )
         return { state: "target-denied" };
       const connected = await connect(
         Object.freeze({

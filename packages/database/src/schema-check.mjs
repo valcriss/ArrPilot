@@ -268,6 +268,85 @@ export function assertDatabaseSchema(databasePath) {
           .get(),
       "DATABASE_SCHEMA_LAYOUT",
     );
+    const privateHttpMigration = manifest.get(
+      "20261230010000_arr_private_http_read",
+    );
+    requireSchema(privateHttpMigration, "DATABASE_SCHEMA_LAYOUT");
+    const recreatedConnections =
+      /^CREATE TABLE "arr_instance_connections_v13" \([\s\S]*?^\);/mu.exec(
+        privateHttpMigration.sql,
+      )?.[0];
+    const actualConnectionTable = db
+      .prepare(
+        "SELECT sql FROM sqlite_schema WHERE name='arr_instance_connections' AND type='table'",
+      )
+      .get()?.sql;
+    requireSchema(
+      recreatedConnections &&
+        actualConnectionTable ===
+          recreatedConnections
+            .replace(
+              '"arr_instance_connections_v13"',
+              '"arr_instance_connections"',
+            )
+            .replace(/;$/u, ""),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    const privateHttpTriggers = [
+      ...privateHttpMigration.sql.matchAll(
+        /^CREATE TRIGGER ([a-z0-9_]+) [\s\S]*?^END;/gmu,
+      ),
+    ];
+    const newHttpTriggers = privateHttpTriggers.filter((match) =>
+      match[1].startsWith("arr_http_read_only_"),
+    );
+    requireSchema(
+      newHttpTriggers.length === 20 &&
+        privateHttpTriggers.length === 30 &&
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM sqlite_schema WHERE type='trigger' AND name GLOB 'arr_http_read_only_*'",
+          )
+          .get()?.n === newHttpTriggers.length,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const [statement, name] of privateHttpTriggers) {
+      requireSchema(
+        db
+          .prepare(
+            "SELECT sql FROM sqlite_schema WHERE type='trigger' AND name=?",
+          )
+          .get(name)?.sql === statement.replace(/;$/u, ""),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      !db
+        .prepare(
+          "SELECT 1 FROM arr_instance_grants g JOIN arr_instance_connections c ON c.instance_id=g.instance_id WHERE substr(c.base_url,1,7)='http://' AND g.level<>'read' LIMIT 1",
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const grant of [
+      "targeted_search",
+      "release_grab",
+      "movie_addition",
+      "series_addition",
+      "episode_monitoring",
+      "movie_monitoring",
+      "series_policy",
+      "season_policy",
+    ]) {
+      requireSchema(
+        !db
+          .prepare(
+            `SELECT 1 FROM arr_${grant}_grants g JOIN arr_instance_connections c ON c.instance_id=g.instance_id WHERE substr(c.base_url,1,7)='http://' LIMIT 1`,
+          )
+          .get(),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
     requireSchema(
       table.get("arr_demo_draft_defaults"),
       "DATABASE_SCHEMA_LAYOUT",

@@ -94,6 +94,7 @@ import {
 } from "./private-agenda-subscription.js";
 import { privateSonarrCalendarWindow } from "./private-sonarr-calendar.js";
 import { isPrivateSonarrSeriesId } from "./private-sonarr-episodes.js";
+import { createProductionPrivateHttpArrReadChannel } from "../network/production-private-http-arr-read-channel.js";
 import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
 import {
   createVerifiedArrFixtureCatalogue,
@@ -157,6 +158,7 @@ type PrivateReadOptions = {
   store: Store;
   openEnvelope: ReturnType<typeof createSecretEnvelope>["open"];
   connect?: VerifiedArrConnect;
+  productionPlainHttpRead?: true;
 };
 
 type ReadOptions = Parameters<typeof createVerifiedArrStatus>[0];
@@ -171,6 +173,7 @@ export function createPrivateRead({
   store,
   openEnvelope,
   connect = createLocalVerifiedArrChannel(),
+  productionPlainHttpRead,
 }: PrivateReadOptions) {
   return async <T>(
     actor: string,
@@ -228,9 +231,12 @@ export function createPrivateRead({
       if (!(await stillAuthorized()))
         return { state: "draft-changed" } as const;
       if (deadline.aborted) return { state: "unavailable" } as const;
+      const plain =
+        productionPlainHttpRead === true && selected.allowPlainHttp === true;
       const options = {
         admit: approval.admit,
-        connect,
+        connect: plain ? createProductionPrivateHttpArrReadChannel() : connect,
+        ...(plain ? { productionPlainHttpRead: true as const } : {}),
         readKey: (id: string, readSignal: AbortSignal) =>
           id !== draftId || readSignal.aborted
             ? Promise.resolve(null)

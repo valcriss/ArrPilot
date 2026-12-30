@@ -376,6 +376,69 @@ test("rejects a test catalogue on HTTP even if allowed for status", async () => 
   expect(f.readKey).not.toHaveBeenCalled();
 });
 
+test("an explicit production HTTP read still verifies the exact peer and live permission before key release", async () => {
+  const baseUrl = "http://sonarr.lan:9443/arr/";
+  const admit = createArrPrivateTargetPolicy([
+    {
+      instanceId: input.instanceId,
+      baseUrl,
+      addresses: [address],
+      allowPlainHttp: true,
+    },
+  ]);
+  const f = fixture();
+  f.reply.body = Buffer.from(
+    JSON.stringify([
+      { id: 21, title: "Synthetic", year: 2024, monitored: false },
+    ]),
+  );
+  const plainPeer = vi.fn(() => ({ address, port: 9443 }));
+  const connect = vi.fn(async () => ({
+    peer: plainPeer,
+    exchange: f.exchange,
+    close: f.close,
+  }));
+  const read = createVerifiedArrFixtureCatalogue({
+    ...f,
+    admit,
+    connect,
+    productionPlainHttpRead: true,
+  });
+  const permission = {
+    signal: AbortSignal.timeout(1000),
+    canContinue: async () => true,
+  };
+  expect(
+    await read(
+      { ...input, storedBaseUrl: baseUrl, addresses: [address, "8.8.8.8"] },
+      permission,
+    ),
+  ).toBeNull();
+  expect(connect).not.toHaveBeenCalled();
+  plainPeer.mockReturnValueOnce({ address: "10.8.4.3", port: 9443 });
+  expect(
+    await read({ ...input, storedBaseUrl: baseUrl }, permission),
+  ).toBeNull();
+  expect(f.readKey).not.toHaveBeenCalled();
+  expect(f.exchange).not.toHaveBeenCalled();
+  expect(await read({ ...input, storedBaseUrl: baseUrl }, permission)).toEqual({
+    kind: "sonarr",
+    library: {
+      series: [{ id: 21, title: "Synthetic", year: 2024, monitored: false }],
+    },
+  });
+  expect(connect).toHaveBeenLastCalledWith(
+    { address, port: 9443, identity: "sonarr.lan", secure: false },
+    expect.any(AbortSignal),
+  );
+  expect(f.exchange).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ method: "GET", path: "/arr/api/v3/series" }),
+    256 * 1024,
+    expect.any(AbortSignal),
+  );
+  expect(f.key.every((entry) => entry === 0)).toBe(true);
+});
+
 test.each([1, 2, 3, 4])(
   "enforces the live test read permission at checkpoint %s",
   async (until) => {

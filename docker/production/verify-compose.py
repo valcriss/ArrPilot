@@ -93,7 +93,7 @@ def exact_proxy(value):
 
 
 def validate(model, image, mode, *, initializer=None):
-    require(mode in {"base", "secrets", "traefik", "maintenance"} and re.fullmatch(RUNTIME, image) is not None)
+    require(mode in {"base", "secrets", "traefik", "traefik-arr", "maintenance"} and re.fullmatch(RUNTIME, image) is not None)
     require(set(model) <= {"name", "services", "networks", "secrets", "x-isolated"})
     require(isinstance(model.get("name"), str) and model["name"])
     default_network = model.get("networks", {}).get("default", {})
@@ -105,7 +105,7 @@ def validate(model, image, mode, *, initializer=None):
     isolation(service)
     require(service.get("image") == image)
     env = service.get("environment", {})
-    file_mode = mode == "secrets" or mode == "traefik"
+    file_mode = mode in {"secrets", "traefik", "traefik-arr"}
     require(set(env) == ENV | ({"ARRPILOT_ENCRYPTION_KEY_FILE", "ARRPILOT_SESSION_SECRET_FILE"} if file_mode else set()))
     expected = {"NODE_ENV": "production", "ARRPILOT_RUNTIME_MODE": "production", "ARRPILOT_BIND_IP": "127.0.0.1",
                 "ARRPILOT_PORT": "8080", "ARRPILOT_DATA_PATH": "/app/data", "ARRPILOT_BACKUP_PATH": "/app/backups",
@@ -136,11 +136,16 @@ def validate(model, image, mode, *, initializer=None):
         require(not model.get("secrets") and not service.get("secrets"))
         # Review without collecting or echoing any secret values.
         require(all(isinstance(env[key], str) for key in ("ARRPILOT_ENCRYPTION_KEY", "ARRPILOT_SESSION_SECRET")))
-    if mode == "traefik":
-        require(not service.get("ports") and set(service.get("networks", {})) == {"default", "proxy"})
-        require(set(model.get("networks", {})) == {"default", "proxy"})
+    if mode in {"traefik", "traefik-arr"}:
+        names = {"default", "proxy"} | ({"arr_private"} if mode == "traefik-arr" else set())
+        require(not service.get("ports") and set(service.get("networks", {})) == names)
+        require(set(model.get("networks", {})) == names)
         net = model["networks"]["proxy"]
         require(set(net) <= {"external", "name", "ipam"} and net.get("ipam", {}) == {} and net.get("external") is True and isinstance(net.get("name"), str) and net["name"])
+        if mode == "traefik-arr":
+            arr = model["networks"]["arr_private"]
+            require(set(arr) <= {"external", "name", "ipam"} and arr.get("ipam", {}) == {} and arr.get("external") is True
+                    and isinstance(arr.get("name"), str) and arr["name"] and arr["name"] != net["name"])
         labels = service.get("labels", {})
         require(labels.get("traefik.enable") == "true" and labels.get("traefik.docker.network") == net["name"]
                 and labels.get("traefik.http.routers.arrpilot.rule") == f"Host(`{parsed.hostname}`)"
@@ -178,7 +183,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path)
     parser.add_argument("image")
-    parser.add_argument("mode", choices=["base", "secrets", "traefik", "maintenance"])
+    parser.add_argument("mode", choices=["base", "secrets", "traefik", "traefik-arr", "maintenance"])
     parser.add_argument("--initializer")
     args = parser.parse_args()
     try:
