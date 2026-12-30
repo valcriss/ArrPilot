@@ -1940,6 +1940,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
               episodeRef,
               includeFileDetails: true,
               includeFileStatistics: true,
+              includeDiagnostics: true,
               fileFilter: {
                 videoCodec: "hevc",
                 reportedAudioCodec: "dts",
@@ -1951,6 +1952,46 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           });
           assert.notEqual(filtered.isError, true);
           assert.equal(filtered.structuredContent.totalMatches, 1);
+          assert.ok(
+            Number.isSafeInteger(
+              filtered.structuredContent.diagnosticsObservedAtMs,
+            ),
+          );
+          const seasonDiagnostic =
+            filtered.structuredContent.diagnosticSeasonSummary;
+          assert.equal(
+            seasonDiagnostic.reduce((n, s) => n + s.total, 0),
+            observed.episodes.length,
+          );
+          for (const s of seasonDiagnostic) {
+            assert.equal(
+              s.total,
+              s.monitored + s.unmonitored + s.monitoringUnknown,
+            );
+            const c = observed.seasonCoverage.find(
+              (v) => v.seasonNumber === s.seasonNumber,
+            );
+            assert.equal(
+              s.pastWithoutFile.monitored +
+                s.pastWithoutFile.unmonitored +
+                s.pastWithoutFile.monitoringUnknown,
+              c.noFileAired,
+            );
+          }
+          const episodeDiagnostic =
+            filtered.structuredContent.rows[0].diagnostic;
+          assert.equal(episodeDiagnostic.basis, "exact-episode-declarations");
+          assert.deepEqual(episodeDiagnostic.findings[0], {
+            code: "file-reported",
+            certainty: "reported",
+            severity: "information",
+            recommendation: "none",
+          });
+          assert.deepEqual(episodeDiagnostic.limitations, [
+            "no-effective-monitoring-or-profile-proof",
+            "no-causal-download-or-disk-proof",
+          ]);
+
           assert.deepEqual(
             filtered.structuredContent.fileStatistics.distributions
               .reportedAudioLanguages.buckets,

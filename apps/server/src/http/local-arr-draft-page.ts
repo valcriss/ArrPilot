@@ -22,6 +22,10 @@ import {
 } from "../application/private-movie-release-dates.js";
 import { summarizePrivateEpisodeFiles } from "../application/private-sonarr-episode-file-statistics.js";
 import { classifyPrivateEpisodeFile } from "../application/private-sonarr-episode-file-filter.js";
+import {
+  projectPrivateSonarrEpisodeQuickDiagnostic,
+  projectPrivateSonarrSeasonQuickDiagnostics,
+} from "../application/private-sonarr-episode-diagnostics.js";
 import { indexPrivateWorkKeys } from "../application/private-work-identity.js";
 import { maxPrivateCatalogueRows } from "../application/private-arr-catalogue-limits.js";
 import { maxFixtureEntries } from "../application/fixture-addition-batch.js";
@@ -2997,6 +3001,8 @@ function attachApprovalStarter(row, item) {
 const privateWorkKeys = ${indexPrivateWorkKeys.toString()};
 const episodeFileCriterion = ${classifyPrivateEpisodeFile.toString()};
 const episodeFileStatistics = ${summarizePrivateEpisodeFiles.toString()};
+const episodeQuickDiagnostic = ${projectPrivateSonarrEpisodeQuickDiagnostic.toString()};
+const seasonQuickDiagnostics = ${projectPrivateSonarrSeasonQuickDiagnostics.toString()};
 function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
   if (!entry.episodeRead) return;
   const { draftId, selection, deadline } = entry.episodeRead;
@@ -3231,6 +3237,23 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
     preview.append(previewTitle, previewNote, modeLabel, countLabel, specialsLabel, exact, previewButton, previewOutput);
     const list = document.createElement("ul");
     const overview = document.createElement("p");
+    const diagnosis = document.createElement("input");
+    diagnosis.type = "checkbox";
+    const diagnosisLabel = document.createElement("label");
+    diagnosisLabel.append(diagnosis, " Afficher le diagnostic rapide des épisodes");
+    const diagnosisSeasons = document.createElement("details");
+    diagnosisSeasons.hidden = true;
+    const diagnosisSeasonTitle=document.createElement("summary");
+    diagnosisSeasonTitle.textContent="Diagnostic par saison observée";
+    const diagnosisSeasonNote=document.createElement("p");
+    diagnosisSeasonNote.textContent="Bilan de toutes les positions observées sur cette source, indépendamment des filtres et de la page. Ni diffusion effective, ni surveillance de la série, ni complétude d’une saison ne sont prouvées.";
+    const diagnosisSeasonList=document.createElement("ul");
+    for(const s of seasonQuickDiagnostics(episodes,observedAt)){
+      const row=document.createElement("li");
+      row.textContent=(s.seasonNumber===0?"Épisodes spéciaux":"Saison "+s.seasonNumber)+" : "+s.total+" épisode(s) observé(s) · Suivi déclaré : "+s.monitored+" actif, "+s.unmonitored+" inactif, "+s.monitoringUnknown+" inconnu · Date annoncée passée sans fichier signalé : "+s.pastWithoutFile.monitored+" suivi(s), "+s.pastWithoutFile.unmonitored+" non suivi(s), "+s.pastWithoutFile.monitoringUnknown+" au suivi inconnu · État fichier inconnu : "+s.fileUnknown+" · Heure inconnue : "+s.airTimeUnknown+" · "+(s.evidenceState==="partial"?"Diagnostic partiel":"Champs observés");
+      diagnosisSeasonList.append(row);
+    }
+    diagnosisSeasons.append(diagnosisSeasonTitle,diagnosisSeasonNote,diagnosisSeasonList);
     const statistics = document.createElement("details");
     statistics.hidden = !files.checked;
     const statisticsTitle=document.createElement("summary");
@@ -3336,6 +3359,34 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
           if (metadata.length) detail.textContent += " · Fichier déclaré : " + metadata.join(", ");
         }
         item.append(title, document.createElement("br"), detail);
+        if(diagnosis.checked){
+          const projected=episodeQuickDiagnostic(episode,observedAt);
+          const findings=document.createElement("ul");
+          const captions={
+            "file-reported":"Fichier signalé par Sonarr",
+            "file-none":"Aucun fichier signalé par Sonarr",
+            "file-unknown":"État du fichier inconnu",
+            "monitoring-on":"Surveillance de l’épisode déclarée active",
+            "monitoring-off":"Surveillance de l’épisode déclarée inactive",
+            "monitoring-unknown":"Surveillance de l’épisode inconnue",
+            "air-date-passed":"Date et heure annoncées passées (diffusion non prouvée)",
+            "air-date-future":"Date et heure annoncées à venir",
+            "air-date-unknown":"Heure de diffusion inconnue",
+          };
+          const recommendations={
+            "none":"",
+            "check-monitoring":" · Vérifier le choix de surveillance",
+            "check-arr-media":" · Vérifier l’épisode dans Sonarr",
+            "wait-for-observation":" · Attendre une observation exploitable",
+          };
+          for(const finding of projected.findings){
+            const entry=document.createElement("li");entry.textContent=(finding.severity==="warning"?"Avertissement":"Information")+" · "+captions[finding.code]+" · "+({reported:"déclaré",derived:"dérivé",unknown:"inconnu"}[finding.certainty])+recommendations[finding.recommendation];
+            findings.append(entry);
+          }
+          const note=document.createElement("small");
+          note.textContent=(projected.evidenceState==="partial"?"Diagnostic partiel. ":"")+"Observation : "+new Date(observedAt).toISOString()+". Pas de preuve de surveillance effective, de compatibilité de profil, de cause, de téléchargement ni de fichier sur disque.";
+          item.append(findings,note);
+        }
         list.append(item);
       }
       nav.hidden = rows.length <= pageSize;
@@ -3348,7 +3399,8 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
     previous.addEventListener("click", () => { if (!previous.disabled) { page--; render(); } });
     next.addEventListener("click", () => { if (!next.disabled) { page++; render(); } });
     status.textContent = "Épisodes lus sur cette source, sans vérification des fichiers sur disque.";
-    content.replaceChildren(coverage, preview, label, availabilityLabel, fileFilters, statistics, overview, list, nav);
+    diagnosis.addEventListener("change", () => { diagnosisSeasons.hidden=!diagnosis.checked; render(); });
+    content.replaceChildren(coverage, preview, label, availabilityLabel, fileFilters, statistics, diagnosisLabel, diagnosisSeasons, overview, list, nav);
     render();
   }
   async function read(choice, previewOutput) {
