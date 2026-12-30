@@ -45,6 +45,9 @@ const nativeHttp = process.env.ARRPILOT_NATIVE_HTTP_QUALIFICATION === "1";
 const nativeAddress = "192.168.249.17";
 const extraScope =
   process.env.ARRPILOT_PRODUCTION_EXTRA_SCOPE_QUALIFICATION === "1";
+const preferencesScope =
+  extraScope ||
+  process.env.ARRPILOT_PRODUCTION_PREFERENCES_QUALIFICATION === "1";
 const extraScopes = [
   "calendar:read",
   "statistics:read",
@@ -52,10 +55,11 @@ const extraScopes = [
   "history:read",
   "health:read",
   "diagnostics:read",
+  "preferences:read",
 ];
 const requestedScope = [
   "library:read",
-  ...(extraScope ? extraScopes : []),
+  ...(extraScope ? extraScopes : preferencesScope ? ["preferences:read"] : []),
 ].join(" ");
 
 test(
@@ -75,6 +79,10 @@ test(
     await chmod(file, 0o600);
     const source = "arr-11111111-1111-4111-8111-111111111111",
       foreign = "arr-22222222-2222-4222-8222-222222222222";
+    const ownList = "11111111-2222-4333-8444-555555555555",
+      sharedList = "11111111-2222-4333-8444-666666666666",
+      privateList = "11111111-2222-4333-8444-777777777777",
+      otherActor = "other-pref-fixture";
     const apiKey = "fixture-only-key";
     const address = nativeHttp ? nativeAddress : "192.168.244.1";
     let sourceUrl = "https://synthetic.invalid/";
@@ -152,6 +160,32 @@ test(
       db.prepare(
         "INSERT INTO installation_settings VALUES(1,'fr','UTC')",
       ).run();
+      const now = Date.now();
+      db.prepare(
+        "INSERT INTO user_accounts VALUES(?,?,1,'user',CURRENT_TIMESTAMP)",
+      ).run(otherActor, "other-pref@example.invalid");
+      for (const [id, owner, name] of [
+        [ownList, seed.adminId, "Own fixture list"],
+        [sharedList, otherActor, "Shared fixture list"],
+        [privateList, otherActor, "Private fixture list"],
+      ])
+        db.prepare(
+          "INSERT INTO library_personal_lists VALUES(?,?,?,'custom',1,?,?)",
+        ).run(id, owner, name, now, now);
+      db.prepare("INSERT INTO library_personal_list_shares VALUES(?,?,?)").run(
+        sharedList,
+        seed.adminId,
+        now,
+      );
+      db.prepare(
+        "INSERT INTO library_personal_list_items VALUES(?,'film',12345,'Own fixture item',1,?)",
+      ).run(ownList, now);
+      db.prepare(
+        "INSERT INTO library_watch_status VALUES(?,'film',12345,-1,-1,'watched',1,?)",
+      ).run(seed.adminId, now);
+      db.prepare(
+        "INSERT INTO library_taste_preferences VALUES(?,'[]','[]',70,0,1,?)",
+      ).run(seed.adminId, now);
       for (const id of [source, foreign]) {
         const inactive = nativeHttp && id === source;
         db.prepare("INSERT INTO arr_instances VALUES(?,?,?,?)").run(
@@ -543,7 +577,11 @@ test(
       assert.ok(page.body.includes("Approved fixture"));
       assert.ok(!page.body.includes("Foreign fixture"));
       for (const scope of extraScopes)
-        assert.equal(page.body.includes(scope), extraScope, scope);
+        assert.equal(
+          page.body.includes(scope),
+          requestedScope.split(" ").includes(scope),
+          scope,
+        );
       assert.ok(page.body.includes("library:read"));
       const csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(page.body)?.[1];
       assert.ok(csrf);
@@ -656,6 +694,93 @@ test(
             extraScope && loadInstanceHealthApp() !== null,
             "health UI requires the health scope and a valid bundle",
           );
+          for (const name of [
+            "read_personal_lists",
+            "check_personal_list_presence",
+            "get_watch_status",
+            "get_watch_progress",
+            "get_next_unwatched_episode",
+            "get_media_preferences",
+            "get_recommendation_candidates",
+            "read_local_arr_personal_preference",
+          ])
+            assert.equal(
+              tools.body.includes(`"name":"${name}"`),
+              preferencesScope,
+              name,
+            );
+          for (const name of [
+            "update_personal_list",
+            "set_watch_status",
+            "update_media_preferences",
+            "write_local_arr_personal_preference",
+          ])
+            assert.ok(!tools.body.includes(`"name":"${name}"`), name);
+          if (preferencesScope) {
+            const preferenceCall = (name, args) =>
+              send("/mcp", {
+                authorization: access.access_token,
+                body: {
+                  jsonrpc: "2.0",
+                  id: 20,
+                  method: "tools/call",
+                  params: { name, arguments: args },
+                },
+                headers: {
+                  Accept: "application/json, text/event-stream",
+                  "MCP-Protocol-Version": "2025-11-25",
+                },
+              });
+            const before = nativeHits.length;
+            const lists = await preferenceCall("read_personal_lists", {
+              source,
+              operation: { action: "list", page: 1 },
+            });
+            assert.equal(lists.status, 200, lists.body);
+            assert.ok(lists.body.includes("Own fixture list"), lists.body);
+            assert.ok(lists.body.includes("Shared fixture list"), lists.body);
+            assert.doesNotMatch(
+              lists.body,
+              /Private fixture list|"canCreate":true|"canEdit":true/,
+              lists.body,
+            );
+            const items = await preferenceCall("read_personal_lists", {
+              source,
+              operation: { action: "read", listId: ownList, page: 1 },
+            });
+            assert.ok(items.body.includes("Own fixture item"), items.body);
+            assert.doesNotMatch(items.body, /"canEdit":true/);
+            for (const query of [
+              {
+                source,
+                operation: { action: "read", listId: privateList, page: 1 },
+              },
+              { source: foreign, operation: { action: "list", page: 1 } },
+            ]) {
+              const denied = await preferenceCall("read_personal_lists", query);
+              assert.ok(denied.body.includes('"isError":true'), denied.body);
+              assert.doesNotMatch(
+                denied.body,
+                /Private fixture list|Own fixture item/,
+              );
+            }
+            const watch = await preferenceCall("get_watch_status", {
+              source,
+              target: { kind: "film", canonicalId: 12345 },
+            });
+            assert.ok(watch.body.includes('"status":"watched"'), watch.body);
+            assert.doesNotMatch(watch.body, /"canEdit":true/);
+            const taste = await preferenceCall("get_media_preferences", {
+              source,
+            });
+            assert.ok(taste.body.includes('"state":"visible"'), taste.body);
+            assert.doesNotMatch(taste.body, /"canEdit":true/);
+            assert.equal(
+              nativeHits.length,
+              before,
+              "Account local reads must not query Arr",
+            );
+          }
           const instances = await send("/mcp", {
             authorization: access.access_token,
             body: {
@@ -775,6 +900,29 @@ test(
                 },
               });
             if (extraScope) {
+              const presence = await callScoped(
+                "check_personal_list_presence",
+                { source, listId: ownList, page: 1 },
+              );
+              assert.equal(presence.status, 200, presence.body);
+              assert.ok(
+                presence.body.includes('"state":"registered"'),
+                presence.body,
+              );
+              assert.ok(
+                !presence.body.includes('"isError":true'),
+                presence.body,
+              );
+              const beforeForeignPresence = nativeHits.length;
+              const foreignPresence = await callScoped(
+                "check_personal_list_presence",
+                { source: foreign, listId: ownList, page: 1 },
+              );
+              assert.ok(
+                foreignPresence.body.includes('"isError":true'),
+                foreignPresence.body,
+              );
+              assert.equal(nativeHits.length, beforeForeignPresence);
               const dates = await callScoped("get_movie_release_dates", {
                 source,
                 tmdbId: 12345,
@@ -900,7 +1048,11 @@ test(
           assert.equal(grants.items[0].clientKind, "manual-client");
           assert.deepEqual(
             new Set(grants.items[0].additionalScopes ?? []),
-            new Set(extraScope ? extraScopes : []),
+            new Set(
+              requestedScope
+                .split(" ")
+                .filter((scope) => scope !== "library:read"),
+            ),
           );
           assert.equal(
             (

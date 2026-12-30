@@ -399,7 +399,7 @@ export function createLocalMcpPersonalPreferenceWriter(
 export function createLocalMcpLibraryTaste(
   options: Parameters<typeof createPrivateLibraryTaste>[0],
   oauth: FixtureReadOptions["oauth"],
-  approvals: ReturnType<typeof createLocalMcpPrivateConsent>,
+  approvals?: ReturnType<typeof createLocalMcpPrivateConsent>,
 ) {
   const authorize = withPrivateConsent(oauth),
     taste = createPrivateLibraryTaste(options);
@@ -432,7 +432,7 @@ export function createLocalMcpLibraryTaste(
         !auth.scopes.includes("preferences:write")
       )
         return Promise.resolve(null);
-      const guard = approvals.writeAuthorization(auth, q.data.source, signal);
+      const guard = approvals?.writeAuthorization(auth, q.data.source, signal);
       if (!guard) return Promise.resolve(null);
       return authorize(auth, q.data.source, signal, (actor, permission) =>
         taste.save(actor, q.data, permission, undefined, guard),
@@ -537,7 +537,7 @@ export function createLocalMcpPersonalCalendar(
 export function createLocalMcpLibraryLists(
   options: Parameters<typeof createPrivateLibraryLists>[0],
   oauth: FixtureReadOptions["oauth"],
-  approvals: ReturnType<typeof createLocalMcpPrivateConsent>,
+  approvals?: ReturnType<typeof createLocalMcpPrivateConsent>,
 ) {
   const authorize = withPrivateConsent(oauth),
     lists = createPrivateLibraryLists(options);
@@ -587,7 +587,7 @@ export function createLocalMcpLibraryLists(
         !auth.scopes.includes("preferences:write")
       )
         return Promise.resolve(null);
-      const guard = approvals.writeAuthorization(auth, q.data.source, signal);
+      const guard = approvals?.writeAuthorization(auth, q.data.source, signal);
       if (!guard) return Promise.resolve(null);
       return authorize(auth, q.data.source, signal, (actor, permission) =>
         lists.save(actor, q.data, permission, undefined, guard),
@@ -770,7 +770,7 @@ export function createLocalMcpLibraryQualityGoals(
 export function createLocalMcpLibraryWatch(
   options: Parameters<typeof createPrivateLibraryWatch>[0],
   oauth: FixtureReadOptions["oauth"],
-  approvals: ReturnType<typeof createLocalMcpPrivateConsent>,
+  approvals?: ReturnType<typeof createLocalMcpPrivateConsent>,
 ) {
   const authorize = withPrivateConsent(oauth),
     watch = createPrivateLibraryWatch(options);
@@ -811,7 +811,7 @@ export function createLocalMcpLibraryWatch(
         !auth.scopes.includes("preferences:write")
       )
         return Promise.resolve(null);
-      const guard = approvals.writeAuthorization(auth, q.data.source, signal);
+      const guard = approvals?.writeAuthorization(auth, q.data.source, signal);
       if (!guard) return Promise.resolve(null);
       return authorize(auth, q.data.source, signal, (actor, permission) =>
         watch.save(actor, q.data, permission, undefined, guard),
