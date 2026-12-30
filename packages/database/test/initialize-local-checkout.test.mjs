@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { fileURLToPath, URL } from "node:url";
 
@@ -33,12 +34,15 @@ test(
     await chmod(dir, 0o700);
     const db = join(dir, "test.sqlite");
     const ignored = join(dir, "must-not-be-created.sqlite");
-    const run = (file, args = []) =>
+    const run = (file, args = [], preferences = {}) =>
       spawnSync(process.execPath, [script, ...args], {
         env: {
           ...process.env,
           ARRPILOT_DATABASE_FILE: file,
           ARRPILOT_MIGRATION_DATABASE_URL: "file:" + ignored,
+          ARRPILOT_DEFAULT_LANGUAGE: "en",
+          TZ: "UTC",
+          ...preferences,
         },
         encoding: "utf8",
         timeout: 305_000,
@@ -65,6 +69,52 @@ test(
     assert.equal(run(db).stdout.trim(), "already-initialized");
     assert.deepEqual(await readFile(db), initial);
     await assert.rejects(lstat(ignored), { code: "ENOENT" });
+
+    const preferences = { ARRPILOT_DEFAULT_LANGUAGE: "fr", TZ: "Europe/Paris" };
+    assert.equal(
+      run(db, ["repair-settings"], preferences).stdout.trim(),
+      "settings-already-present",
+    );
+    const legacy = new DatabaseSync(db);
+    try {
+      assert.deepEqual(
+        {
+          ...legacy
+            .prepare(
+              "SELECT locale,timeZone FROM installation_settings WHERE id=1",
+            )
+            .get(),
+        },
+        { locale: "en", timeZone: "UTC" },
+      );
+      // Synthetic legacy state only: the repair command must fill the gap.
+      legacy.exec("DELETE FROM installation_settings WHERE id=1");
+    } finally {
+      legacy.close();
+    }
+    assert.equal(
+      run(db, ["repair-settings"], preferences).stdout.trim(),
+      "settings-created",
+    );
+    const repaired = new DatabaseSync(db, { readOnly: true });
+    try {
+      assert.deepEqual(
+        {
+          ...repaired
+            .prepare(
+              "SELECT locale,timeZone FROM installation_settings WHERE id=1",
+            )
+            .get(),
+        },
+        { locale: "fr", timeZone: "Europe/Paris" },
+      );
+    } finally {
+      repaired.close();
+    }
+    assert.equal(
+      run(db, ["repair-settings"]).stdout.trim(),
+      "settings-already-present",
+    );
 
     const other = join(dir, "not-a-database");
     await writeFile(other, "keep", { mode: 0o600, flag: "wx" });

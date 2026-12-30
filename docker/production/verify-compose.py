@@ -169,7 +169,11 @@ def validate(model, image, mode, *, initializer=None):
         isolation(first, True)
         isolation(operator, True)
         require(first.get("image") == initializer and first.get("profiles") == ["maintenance"]
-                and not first.get("entrypoint") and not first.get("command") and not first.get("environment"))
+                and not first.get("entrypoint") and not first.get("command"))
+        require(env.get("ARRPILOT_DEFAULT_LANGUAGE") in {"fr", "en"}
+                and isinstance(env.get("TZ"), str)
+                and re.fullmatch(r"[A-Za-z][A-Za-z0-9_+/-]{0,127}", env["TZ"]) is not None
+                and first.get("environment") == {"ARRPILOT_DEFAULT_LANGUAGE": env["ARRPILOT_DEFAULT_LANGUAGE"], "TZ": env["TZ"]})
         require(operator.get("image") == image and operator.get("profiles") == ["operator"]
                 and operator.get("entrypoint") == ["node", "/app/apps/server/dist/local-admin.js"]
                 and operator.get("command") == ["--help"]

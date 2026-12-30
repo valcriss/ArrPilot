@@ -203,7 +203,7 @@ test(
       const db = new DatabaseSync(file);
       try {
         db.prepare(
-          "INSERT INTO installation_settings VALUES(1,'fr','UTC')",
+          "INSERT INTO installation_settings VALUES(1,'fr','UTC') ON CONFLICT(id) DO UPDATE SET locale=excluded.locale, timeZone=excluded.timeZone",
         ).run();
         db.prepare("INSERT INTO arr_instances VALUES(?,?,?,0)").run(
           source,

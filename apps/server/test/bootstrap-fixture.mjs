@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createBootstrapToken } from "@arrpilot/security";
 import process from "node:process";
 
-export async function fixture(t) {
+export async function fixture(t, { initializeSettings = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "arrpilot-bootstrap-composition-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, "fixture.db");
@@ -31,8 +31,17 @@ export async function fixture(t) {
       await import("../../../packages/database/src/wal-maintenance.mjs");
     const { applyMigrations } =
       await import("../../../packages/database/test/prisma-fixture.mjs");
-    applyMigrations(file);
-    await enableDatabaseWal(file);
+    if (initializeSettings) {
+      const { initializeLocalDatabase } =
+        await import("../../../packages/database/src/local-first-run.mjs");
+      assert.equal(
+        await initializeLocalDatabase(file, applyMigrations),
+        "initialized",
+      );
+    } else {
+      applyMigrations(file);
+      await enableDatabaseWal(file);
+    }
   }
   const withDb = (work) => {
     const db = new DatabaseSync(file);

@@ -27,6 +27,8 @@ docker compose --project-directory . -f docker/installation-rehearsal.compose.ym
 
 La migration Prisma hors ligne peut prendre jusqu’à cinq minutes. Si `DATABASE_MIGRATION_TIMEOUT` apparaît, vérifiez les ressources de l’hôte et arrêtez toute opération concurrente avant de réessayer. Ne supprimez pas la base existante : une migration expirée ne doit pas publier de nouvelle base partielle.
 
+Le premier démarrage initialise aussi les préférences d’installation (langue `fr` ou `en` et fuseau IANA). Le Compose de production transmet `ARRPILOT_DEFAULT_LANGUAGE` et `TZ` ; en l’absence de déclaration, l’initialiseur autonome choisit `en` et `UTC`. Une base existante n’est jamais modifiée par `first-run`. Pour réparer une ancienne base dont les préférences sont absentes, arrêtez le runtime et exécutez la commande de maintenance `repair-settings` décrite dans le guide de production ; les préférences présentes et les comptes sont conservés.
+
 Un processus sain ne prouve pas la disponibilité fonctionnelle complète. Arrêtez-le avec le même projet et `docker compose --project-directory . -f docker/installation-rehearsal.compose.yml --env-file .env --profile preflight stop server`. Ne supprimez pas le volume nommé.
 
 Le [guide du candidat GHCR](https://github.com/valcriss/ArrPilot/blob/main/docker/recette/README.md) décrit les packages distincts, digests exacts et preuves requises. N'utilisez pas un tag non vérifié ni ne présentez un candidat comme une release stable. Le proxy HTTPS et les clients externes nécessitent une recette séparée.

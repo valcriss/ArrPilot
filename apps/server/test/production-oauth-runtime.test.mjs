@@ -385,7 +385,7 @@ test(
     try {
       db.exec("PRAGMA foreign_keys=ON");
       db.prepare(
-        "INSERT INTO installation_settings VALUES(1,'fr','UTC')",
+        "INSERT INTO installation_settings VALUES(1,'fr','UTC') ON CONFLICT(id) DO UPDATE SET locale=excluded.locale, timeZone=excluded.timeZone",
       ).run();
       const now = Date.now();
       db.prepare(

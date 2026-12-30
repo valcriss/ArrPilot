@@ -12,6 +12,10 @@ import { DatabaseSync } from "node:sqlite";
 import { withDatabaseMaintenance } from "./maintenance-lock.mjs";
 import { assertDatabaseSchema } from "./schema-check.mjs";
 import { enableDatabaseWal } from "./wal-maintenance.mjs";
+import {
+  initializeMissingInstallationSettings,
+  validateInitialInstallationSettings,
+} from "./local-installation-settings.mjs";
 
 const companions = ["-wal", "-shm", "-journal"];
 
@@ -47,7 +51,8 @@ function requireRegularFile(info) {
  * part of server startup and never upgrades, deletes or replaces a target.
  * The pinned migration runner supplied by the caller sees only a new file.
  */
-export async function initializeLocalDatabase(file, migrate) {
+export async function initializeLocalDatabase(file, migrate, settings) {
+  const initialSettings = validateInitialInstallationSettings(settings);
   if (typeof file !== "string" || !isAbsolute(file)) {
     throw initError("DATABASE_FIRST_RUN_UNSAFE_PATH");
   }
@@ -84,6 +89,7 @@ export async function initializeLocalDatabase(file, migrate) {
       await migrate(staged);
       requireRegularFile(await entry(staged));
       await enableDatabaseWal(staged);
+      await initializeMissingInstallationSettings(staged, initialSettings);
       // A standalone published file cannot depend on companion data.
       await refuseOrphans(staged);
       await chmod(staged, 0o600);

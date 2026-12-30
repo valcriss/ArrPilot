@@ -20,6 +20,9 @@ services:
   first-run:
     <<: *isolated
     image: "${ARRPILOT_INIT_IMAGE:?Supply the same verified build initializer image}"
+    environment:
+      ARRPILOT_DEFAULT_LANGUAGE: "${ARRPILOT_DEFAULT_LANGUAGE:-fr}"
+      TZ: "${TZ:-Europe/Paris}"
     volumes:
       - type: bind
         source: "${ARRPILOT_DATA_PATH:-./data}"

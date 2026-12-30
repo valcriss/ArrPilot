@@ -369,15 +369,18 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
   let child;
   try {
     const natives = { sonarr, radarr };
-    const f = await localPreviewFixture({
-      after: (work) => cleanup.push(work),
-    });
+    const f = await localPreviewFixture(
+      { after: (work) => cleanup.push(work) },
+      { initializeSettings: true },
+    );
     f.withDb((db) =>
-      db
-        .prepare(
-          "INSERT OR IGNORE INTO installation_settings VALUES(1,'fr','UTC')",
-        )
-        .run(),
+      assert.equal(
+        db
+          .prepare("SELECT 1 AS present FROM installation_settings WHERE id=1")
+          .get()?.present,
+        1,
+        "actual first-run must initialise preferences",
+      ),
     );
     const caPath = join(dirname(f.file), "pinned-test-ca.pem");
     const approvalFile = join(dirname(f.file), "pinned-approval.json");

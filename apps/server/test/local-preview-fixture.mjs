@@ -30,14 +30,14 @@ export function localPreviewFixtureCode(
 
 export async function localPreviewFixture(
   t,
-  { previousSessionLifetimeMs = 60_000 } = {},
+  { previousSessionLifetimeMs = 60_000, initializeSettings = false } = {},
 ) {
   assert.ok(
     Number.isSafeInteger(previousSessionLifetimeMs) &&
       previousSessionLifetimeMs > 0 &&
       previousSessionLifetimeMs <= 300_000,
   );
-  const { file, input, withDb } = await fixture(t);
+  const { file, input, withDb } = await fixture(t, { initializeSettings });
   const admin = await initializeOfflineAdministrator(file, input);
   assert.equal(admin.kind, "created");
   const key = Buffer.alloc(32, 54);
