@@ -497,6 +497,19 @@ le même bilan pour les saisons observées, indépendamment de la page ou de la
 saison affichée. Radarr n’émet pas de référence d’épisodes ; le
 client Python fourni continue de lire le catalogue seulement.
 
+Sur la page d’épisodes, l’option **Afficher le diagnostic rapide des épisodes**
+présente les constats de la page courante sans nouvel appel Sonarr.
+Pour le MCP, demande `includeDiagnostics: true` : chaque ligne de la page
+filtrée reçoit un `diagnostic`, et `diagnosticsObservedAtMs` donne l’instant
+commun de lecture. Les trois constats distinguent état de fichier déclaré,
+surveillance de l’épisode déclarée et date/heure UTC annoncée passée, future ou
+inconnue. Une heure passée sans fichier signalé suscite une recommandation de
+vérification, pas une preuve de diffusion, de cause ni de manque physique.
+La surveillance de la série et la compatibilité effective du profil ne sont
+pas déduites. Les suggestions ne déclenchent aucune action. Une lecture
+incomplète reste explicitement partielle. Le bilan `diagnosticSeasonSummary` et le détail Web par saison utilisent toutes les positions observées, avant filtres et pagination : suivi déclaré, date et fichier inconnus, positions sans fichier signalé après l’heure annoncée ventilées selon le suivi déclaré. Les épisodes spéciaux restent séparés ; aucune complétude de saison n’est présumée. L’option ne change ni l’autorisation,
+ni la référence temporaire, ni la pagination et n'ajoute pas d'appel natif.
+
 Le bilan de la lecture filtrée couvre toutes les pages. Il distingue les titres
 uniques identifiés, les identités non confirmées et les exemplaires correspondant
 aux filtres. Les états « avec fichier signalé », « aucun fichier signalé » et

@@ -5,6 +5,12 @@ import {
 } from "./private-sonarr-season-preview.js";
 import { z } from "zod";
 import {
+  privateSonarrEpisodeQuickDiagnostic,
+  projectPrivateSonarrEpisodeQuickDiagnostic,
+  privateSonarrSeasonQuickDiagnostic,
+  projectPrivateSonarrSeasonQuickDiagnostics,
+} from "./private-sonarr-episode-diagnostics.js";
+import {
   privateEpisodeFileStatistics,
   summarizePrivateEpisodeFiles,
 } from "./private-sonarr-episode-file-statistics.js";
@@ -47,6 +53,7 @@ export const privateEpisodePageInput = z
       .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
     episodeRef: privateEpisodeRef,
     includeFileDetails: z.boolean().optional(),
+    includeDiagnostics: z.boolean().optional(),
     fileFilter: privateEpisodeFileFilter.optional(),
     includeFileStatistics: z.boolean().optional(),
     seasonChoice: privateSonarrSeasonChoice.optional(),
@@ -92,6 +99,7 @@ const episodeRow = z
       .optional(),
     airDateUtc: z.iso.datetime({ offset: true }).nullable(),
     airDate: z.iso.date().nullable(),
+    diagnostic: privateSonarrEpisodeQuickDiagnostic.optional(),
   })
   .refine((row) => row.declaredFile === undefined || row.hasFile === true);
 export const privateEpisodePageOutput = z.discriminatedUnion("state", [
@@ -109,9 +117,88 @@ export const privateEpisodePageOutput = z.discriminatedUnion("state", [
     fileFilterSummary: fileFilterSummary.optional(),
     fileStatistics: privateEpisodeFileStatistics.optional(),
     nextPage: z.int().positive().nullable(),
+    diagnosticsObservedAtMs: z
+      .int()
+      .nonnegative()
+      .max(8640000000000000)
+      .optional(),
+    diagnosticSeasonSummary: z
+      .array(privateSonarrSeasonQuickDiagnostic)
+      .max(maxPrivateSonarrEpisodes)
+      .optional(),
     rows: z.array(episodeRow).max(pageSize),
   }),
 ]);
+
+export function matchesEpisodePageDiagnostics(
+  output: z.infer<typeof privateEpisodePageOutput>,
+  includeDiagnostics: boolean | undefined,
+): boolean {
+  if (output.state !== "observed") return true;
+  if (includeDiagnostics !== true)
+    return (
+      output.diagnosticsObservedAtMs === undefined &&
+      output.diagnosticSeasonSummary === undefined &&
+      output.rows.every((row) => row.diagnostic === undefined)
+    );
+  const observedAt = output.diagnosticsObservedAtMs;
+  const summary = output.diagnosticSeasonSummary;
+  if (
+    observedAt === undefined ||
+    summary === undefined ||
+    summary.length !== output.seasonCoverage.length ||
+    new Set(summary.map((s) => s.seasonNumber)).size !== summary.length ||
+    !summary.every((s, i) => {
+      const c = output.seasonCoverage[i]!;
+      return (
+        s.seasonNumber === c.seasonNumber &&
+        s.total === c.total &&
+        s.fileUnknown === c.unknown &&
+        s.airTimeUnknown >= c.noFileDateUnknown &&
+        s.airTimeUnknown + c.noFileAired + c.noFileFuture <= s.total &&
+        s.pastWithoutFile.monitored +
+          s.pastWithoutFile.unmonitored +
+          s.pastWithoutFile.monitoringUnknown ===
+          c.noFileAired
+      );
+    })
+  )
+    return false;
+  // A filtered page is a subset of the full observed season summary.
+  const pageSummary = projectPrivateSonarrSeasonQuickDiagnostics(
+    output.rows,
+    observedAt,
+  );
+  if (
+    !pageSummary.every((p) => {
+      const s = summary.find((v) => v.seasonNumber === p.seasonNumber);
+      return (
+        s !== undefined &&
+        (
+          [
+            "total",
+            "monitored",
+            "unmonitored",
+            "monitoringUnknown",
+            "airTimeUnknown",
+            "fileUnknown",
+          ] as const
+        ).every((k) => p[k] <= s[k]) &&
+        (["monitored", "unmonitored", "monitoringUnknown"] as const).every(
+          (k) => p.pastWithoutFile[k] <= s.pastWithoutFile[k],
+        )
+      );
+    })
+  )
+    return false;
+  return output.rows.every(
+    (row) =>
+      JSON.stringify(row.diagnostic) ===
+      JSON.stringify(
+        projectPrivateSonarrEpisodeQuickDiagnostic(row, observedAt),
+      ),
+  );
+}
 
 export function projectPrivateEpisodePage(
   episodes: NonNullable<ReturnType<typeof projectPrivateSonarrEpisodes>>,
@@ -166,11 +253,29 @@ export function projectPrivateEpisodePage(
       : {}),
     ...(input.fileFilter === undefined ? {} : { fileFilterSummary: summary }),
     nextPage: offset + pageSize < matches.length ? input.page + 1 : null,
+    ...(input.includeDiagnostics === true
+      ? {
+          diagnosticsObservedAtMs: observedAt,
+          diagnosticSeasonSummary: projectPrivateSonarrSeasonQuickDiagnostics(
+            episodes,
+            observedAt,
+          ),
+        }
+      : {}),
     rows: matches.slice(offset, offset + pageSize).map((row) => {
-      if (input.includeFileDetails === true) return episodeRow.parse(row);
       const basic = { ...row };
-      delete basic.declaredFile;
-      return episodeRow.parse(basic);
+      if (input.includeFileDetails !== true) delete basic.declaredFile;
+      return episodeRow.parse({
+        ...basic,
+        ...(input.includeDiagnostics === true
+          ? {
+              diagnostic: projectPrivateSonarrEpisodeQuickDiagnostic(
+                row,
+                observedAt,
+              ),
+            }
+          : {}),
+      });
     }),
   };
 }

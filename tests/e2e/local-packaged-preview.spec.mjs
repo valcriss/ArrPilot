@@ -1960,6 +1960,48 @@ test("the private setup saves disabled drafts after two factors and never reveal
     expect(episodeCalls).toEqual([
       { draftId: sonarrId, seriesId: 31, selection: episodeSelection },
     ]);
+    const diagnosisToggle = episodeSheet.getByRole("checkbox", {
+      name: "Afficher le diagnostic rapide des épisodes",
+    });
+    await diagnosisToggle.check();
+    const seasonDiagnosticTitle = episodeSheet.getByText(
+      "Diagnostic par saison observée",
+      { exact: true },
+    );
+    await seasonDiagnosticTitle.click();
+    await expect(
+      episodeSheet.getByText(
+        /Épisodes spéciaux : 1 épisode\(s\) observé\(s\).*0 actif, 1 inactif, 0 inconnu.*État fichier inconnu : 1.*Diagnostic partiel/u,
+      ),
+    ).toBeVisible();
+    await expect(
+      episodeSheet.getByText(
+        /Saison 1 : 21 épisode\(s\) observé\(s\).*21 actif, 0 inactif, 0 inconnu.*Date annoncée passée sans fichier signalé : 1 suivi\(s\), 0 non suivi\(s\), 0 au suivi inconnu/u,
+      ),
+    ).toBeVisible();
+    await expect(
+      episodeSheet.getByText(
+        /indépendamment des filtres et de la page.*complétude/u,
+      ),
+    ).toBeVisible();
+    await expect(
+      episodeSheet.getByText(/Diagnostic partiel.*Pas de preuve/u),
+    ).toBeVisible();
+    await expect(
+      episodeSheet.getByText(
+        /Surveillance de l’épisode déclarée inactive.*déclaré.*Vérifier le choix/u,
+      ),
+    ).toBeVisible();
+    await expect(
+      episodeSheet.getByText(/État du fichier inconnu.*inconnu/u),
+    ).toBeVisible();
+    expect(episodeCalls).toHaveLength(1);
+    await diagnosisToggle.uncheck();
+    await expect(seasonDiagnosticTitle).not.toBeVisible();
+    await expect(
+      episodeSheet.getByText(/Diagnostic partiel.*Pas de preuve/u),
+    ).toHaveCount(0);
+
     await episodeSheet
       .locator("summary")
       .getByText("Disponibilité par saison")
@@ -2012,10 +2054,35 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       episodeSheet.getByText("Épisode 3 : Épisode de recette 3"),
     ).toHaveCount(0);
+    await diagnosisToggle.check();
+    await expect(
+      episodeSheet.getByText(
+        /Avertissement · Aucun fichier signalé par Sonarr.*Vérifier l’épisode/u,
+      ),
+    ).toBeVisible();
+    await expect(
+      episodeSheet.getByText(
+        /Date et heure annoncées passées \(diffusion non prouvée\).*dérivé/u,
+      ),
+    ).toBeVisible();
     await episodeAvailability.selectOption("noFileFuture");
     await expect(
       episodeSheet.getByText("Épisode 3 : Épisode de recette 3"),
     ).toBeVisible();
+    await expect(
+      episodeSheet.getByText(/Information · Aucun fichier signalé par Sonarr/u),
+    ).toBeVisible();
+    await expect(
+      episodeSheet.getByText(/Date et heure annoncées à venir.*dérivé/u),
+    ).toBeVisible();
+    await expect(
+      episodeSheet.getByText(
+        /Avertissement · Aucun fichier signalé par Sonarr/u,
+      ),
+    ).toHaveCount(0);
+    expect(episodeCalls).toHaveLength(1);
+    await diagnosisToggle.uncheck();
+
     await episodeAvailability.selectOption("unknown");
     await expect(
       episodeSheet.getByText(

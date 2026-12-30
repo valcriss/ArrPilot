@@ -722,10 +722,30 @@ test("SDK library scale: 10,000 films and 50,000 episodes with partial, unknown 
     episodeRef: references[0],
     availability: "unknown",
     page: 10,
+    includeDiagnostics: true,
   });
   assert.equal(unknownPage.totalMatches, 200);
   assert.equal(unknownPage.nextPage, null);
   assert.ok(unknownPage.rows.every((row) => row.hasFile === null));
+  assert.ok(Number.isSafeInteger(unknownPage.diagnosticsObservedAtMs));
+  assert.equal(unknownPage.diagnosticSeasonSummary.length, 10);
+  assert.equal(
+    unknownPage.diagnosticSeasonSummary.reduce((n, s) => n + s.total, 0),
+    1000,
+  );
+  assert.equal(
+    unknownPage.diagnosticSeasonSummary.reduce((n, s) => n + s.fileUnknown, 0),
+    200,
+  );
+
+  assert.ok(
+    unknownPage.rows.every(
+      (row) =>
+        row.diagnostic.evidenceState === "partial" &&
+        row.diagnostic.findings[0].code === "file-unknown" &&
+        row.diagnostic.findings[0].certainty === "unknown",
+    ),
+  );
 
   const beforeDetails = hits.episodes;
   const filePage = await successful(owner, "list_local_sonarr_episodes", {

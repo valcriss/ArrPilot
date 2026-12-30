@@ -2,6 +2,8 @@ import { summarizePrivateSonarrSeasons } from "./private-sonarr-season-coverage.
 import { expect, test } from "vitest";
 import {
   privateEpisodePageInput,
+  privateEpisodePageOutput,
+  matchesEpisodePageDiagnostics,
   projectPrivateEpisodePage,
 } from "./local-mcp-private-episode-page.js";
 
@@ -401,4 +403,246 @@ test("file filter excludes cross-track matches, distinguishes unknown facts and 
   ).toMatchObject({
     fileFilterSummary: { candidates: 25, matched: 21, excluded: 2, unknown: 2 },
   });
+});
+
+test("projects diagnostics only for the selected page, distinguishing declarations, derivation and unknowns", () => {
+  const asOf = Date.parse("2026-12-30T12:00:00Z");
+  const rows = [
+    {
+      ...unknowns,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      hasFile: false,
+      monitored: false,
+      airDateUtc: "2026-12-30T12:00:00Z",
+    },
+    {
+      ...unknowns,
+      seasonNumber: 1,
+      episodeNumber: 2,
+      hasFile: false,
+      monitored: true,
+      airDateUtc: "2026-12-31T12:00:00Z",
+    },
+    {
+      ...unknowns,
+      seasonNumber: 1,
+      episodeNumber: 3,
+      hasFile: true,
+      airDate: "2026-12-29",
+    },
+    { ...unknowns, seasonNumber: 1, episodeNumber: 4 },
+    ...Array.from({ length: 17 }, (_, i) => ({
+      ...unknowns,
+      seasonNumber: 1,
+      episodeNumber: i + 5,
+    })),
+  ];
+  const coverage = summarizePrivateSonarrSeasons(rows, asOf);
+  const q = privateEpisodePageInput.parse({
+    source,
+    episodeRef,
+    season: 1,
+    includeDiagnostics: true,
+  });
+  const result = projectPrivateEpisodePage(rows, q, coverage, asOf);
+  expect(result.state).toBe("observed");
+  if (result.state !== "observed") throw Error("missing results");
+  expect(result.diagnosticsObservedAtMs).toBe(asOf);
+  expect(result.rows).toHaveLength(20);
+  expect(result.rows[0]?.diagnostic).toMatchObject({
+    evidenceState: "observed",
+    findings: [
+      {
+        code: "file-none",
+        certainty: "reported",
+        severity: "warning",
+        recommendation: "check-arr-media",
+      },
+      {
+        code: "monitoring-off",
+        certainty: "reported",
+        severity: "information",
+        recommendation: "check-monitoring",
+      },
+      {
+        code: "air-date-passed",
+        certainty: "derived",
+        severity: "information",
+      },
+    ],
+    limitations: [
+      "no-effective-monitoring-or-profile-proof",
+      "no-causal-download-or-disk-proof",
+    ],
+  });
+  expect(result.rows[1]?.diagnostic?.findings).toMatchObject([
+    { code: "file-none", severity: "information" },
+    { code: "monitoring-on" },
+    { code: "air-date-future", certainty: "derived" },
+  ]);
+  expect(result.rows[2]?.diagnostic).toMatchObject({
+    evidenceState: "partial",
+    findings: [
+      { code: "file-reported" },
+      { code: "monitoring-unknown" },
+      { code: "air-date-unknown" },
+    ],
+  });
+  expect(
+    result.rows[3]?.diagnostic?.findings.every(
+      (f) => f.certainty === "unknown",
+    ),
+  ).toBe(true);
+  expect(matchesEpisodePageDiagnostics(result, true)).toBe(true);
+  expect(matchesEpisodePageDiagnostics(result, false)).toBe(false);
+  const wrong = structuredClone(result);
+  wrong.rows[0]!.diagnostic!.findings[0].severity = "information";
+  expect(matchesEpisodePageDiagnostics(wrong, true)).toBe(false);
+  const second = projectPrivateEpisodePage(
+    rows,
+    { ...q, page: 2 },
+    coverage,
+    asOf,
+  );
+  expect(second).toMatchObject({
+    rows: [{ episodeNumber: 21, diagnostic: { evidenceState: "partial" } }],
+  });
+  const plain = projectPrivateEpisodePage(
+    rows,
+    { ...q, includeDiagnostics: false },
+    coverage,
+    asOf,
+  );
+  expect(matchesEpisodePageDiagnostics(plain, false)).toBe(true);
+  expect(matchesEpisodePageDiagnostics(plain, true)).toBe(false);
+});
+
+test("season diagnostics use the full observed series before page and availability filters, with exact partial counts", () => {
+  const asOf = Date.parse("2026-12-30T12:00:00Z");
+  const past = "2026-12-29T12:00:00Z";
+  const future = "2026-12-31T12:00:00Z";
+  const rows = [
+    {
+      ...unknowns,
+      seasonNumber: 0,
+      episodeNumber: 1,
+      hasFile: false,
+      monitored: false,
+      airDateUtc: past,
+    },
+    {
+      ...unknowns,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      hasFile: false,
+      monitored: true,
+      airDateUtc: past,
+    },
+    {
+      ...unknowns,
+      seasonNumber: 1,
+      episodeNumber: 2,
+      hasFile: false,
+      monitored: false,
+      airDateUtc: past,
+    },
+    {
+      ...unknowns,
+      seasonNumber: 1,
+      episodeNumber: 3,
+      hasFile: false,
+      airDateUtc: past,
+    },
+    {
+      ...unknowns,
+      seasonNumber: 1,
+      episodeNumber: 4,
+      hasFile: false,
+      monitored: true,
+      airDateUtc: future,
+    },
+    {
+      ...unknowns,
+      seasonNumber: 1,
+      episodeNumber: 5,
+      hasFile: true,
+      monitored: true,
+      airDateUtc: past,
+    },
+    { ...unknowns, seasonNumber: 1, episodeNumber: 6, monitored: true },
+  ];
+  const coverage = summarizePrivateSonarrSeasons(rows, asOf);
+  const input = privateEpisodePageInput.parse({
+    source,
+    episodeRef,
+    season: 1,
+    availability: "reported",
+    includeDiagnostics: true,
+  });
+  const result = projectPrivateEpisodePage(rows, input, coverage, asOf);
+  expect(result).toMatchObject({
+    totalMatches: 1,
+    rows: [{ episodeNumber: 5, diagnostic: { evidenceState: "observed" } }],
+    diagnosticSeasonSummary: [
+      {
+        seasonNumber: 0,
+        total: 1,
+        monitored: 0,
+        unmonitored: 1,
+        monitoringUnknown: 0,
+        airTimeUnknown: 0,
+        fileUnknown: 0,
+        pastWithoutFile: { monitored: 0, unmonitored: 1, monitoringUnknown: 0 },
+        evidenceState: "observed",
+      },
+      {
+        seasonNumber: 1,
+        total: 6,
+        monitored: 4,
+        unmonitored: 1,
+        monitoringUnknown: 1,
+        airTimeUnknown: 1,
+        fileUnknown: 1,
+        pastWithoutFile: { monitored: 1, unmonitored: 1, monitoringUnknown: 1 },
+        evidenceState: "partial",
+      },
+    ],
+  });
+  const parsed = privateEpisodePageOutput.parse(result);
+  expect(matchesEpisodePageDiagnostics(parsed, true)).toBe(true);
+  if (parsed.state !== "observed") throw Error("missing results");
+  const wrong = structuredClone(parsed);
+  wrong.diagnosticSeasonSummary![1]!.pastWithoutFile.monitored = 0;
+  expect(
+    matchesEpisodePageDiagnostics(privateEpisodePageOutput.parse(wrong), true),
+  ).toBe(false);
+  const wrongSeason = structuredClone(parsed);
+  wrongSeason.diagnosticSeasonSummary![1]!.seasonNumber = 2;
+  expect(
+    matchesEpisodePageDiagnostics(
+      privateEpisodePageOutput.parse(wrongSeason),
+      true,
+    ),
+  ).toBe(false);
+  const invalid = structuredClone(parsed);
+  invalid.diagnosticSeasonSummary![1]!.total = 8;
+  expect(privateEpisodePageOutput.safeParse(invalid).success).toBe(false);
+  const omitted = structuredClone(parsed);
+  delete omitted.diagnosticSeasonSummary;
+  expect(matchesEpisodePageDiagnostics(omitted, true)).toBe(false);
+  const empty = projectPrivateEpisodePage(
+    rows,
+    { ...input, season: 9 },
+    coverage,
+    asOf,
+  );
+  expect(empty).toMatchObject({
+    totalMatches: 0,
+    rows: [],
+    diagnosticSeasonSummary: parsed.diagnosticSeasonSummary,
+  });
+  expect(
+    matchesEpisodePageDiagnostics(privateEpisodePageOutput.parse(empty), true),
+  ).toBe(true);
 });
