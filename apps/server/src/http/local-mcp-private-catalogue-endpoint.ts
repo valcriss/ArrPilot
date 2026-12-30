@@ -4042,7 +4042,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         );
       }
       const inventory = options.readSchedulerInventory;
-      if (inventory) {
+      if (
+        inventory &&
+        (!options.productionScopeGating ||
+          authInfo?.scopes.includes("supervision:read"))
+      ) {
         async function readInventory(
           input: z.infer<typeof privateSchedulerInventoryInput>,
           signal: AbortSignal,
@@ -4141,7 +4145,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         );
       }
       const journal = options.readCommandJournal;
-      if (journal)
+      if (
+        journal &&
+        (!options.productionScopeGating ||
+          authInfo?.scopes.includes("supervision:read"))
+      )
         server.registerTool(
           "read_local_arr_command_journal",
           {
@@ -4184,7 +4192,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       const readQualityProfiles = options.readQualityProfiles;
-      if (readQualityProfiles)
+      if (
+        readQualityProfiles &&
+        (!options.productionScopeGating ||
+          authInfo?.scopes.includes("quality:read"))
+      )
         server.registerTool(
           "read_local_arr_quality_profiles",
           {
@@ -4226,7 +4238,12 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
-      if (readQualityProfiles && options.readSourceDiagnostics)
+      if (
+        readQualityProfiles &&
+        options.readSourceDiagnostics &&
+        (!options.productionScopeGating ||
+          authInfo?.scopes.includes("quality:read"))
+      )
         server.registerTool(
           "diagnose_quality",
           {
@@ -4538,13 +4555,20 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         );
       }
       const readWanted = options.readWanted;
-      if (readWanted)
+      if (
+        readWanted &&
+        (!options.productionScopeGating ||
+          authInfo?.scopes.includes("quality:read"))
+      )
         server.registerTool(
           "read_local_arr_wanted_page",
           {
-            description:
-              "Read native Sonarr/Radarr wanted lists: missing declared files or native cutoff unmet, not the same thing. Select source, mode, monitored (effective series and episode for Sonarr), page. Native filter before pagination. Dates, availability and quality profile IDs are reported only when known. Optionally set triage:true to read the first unfiltered native queue page and classify wanted page metadata and positive exact (or ambiguous series-only) queue evidence. An absent match on that page does not prove no transfer; age is days since known episode air date, not missing duration. Optionally set sourceTotals:true for four separately observed native counts (missing/cutoff, monitored/unmonitored) on this same source; unavailable counts remain unknown, no cross-source or work-level deduplication. Supply triage:true and selection: [exact film {kind:film,movieId,tmdbId} or episode {kind:episode,seriesId,episodeId,seasonNumber,episodeNumber}] (1–25 distinct) only after the user explicitly selects the items on this current wanted page. The preview freshly checks exact identity and queue evidence, never substitutes moved rows, and authorizes no execution. Optionally request targetedSearch:{stage:prepare} with that explicit selection and no sourceTotals to review the proposed native MoviesSearch/EpisodeSearch effect and blockers: exact current missing/monitored/eligible identity, known profile, bounded complete queue identity observation, recent native searches, and unresolved own local command records. A prepared reference lasts at most five minutes and is bound to the exact account, source activation, page, order and token. ONLY after explicit conversational confirmation reuse the same selection and targetedSearch:{stage:confirm,preparationRef}. Fresh observations are compared; changed, expired or blocked plans are not silently replaced. confirmed-preview is only an ephemeral review receipt, never execution consent; global command conflicts and write scope still require checking before any future dispatch. The effective personal exclusion is checked only for visible identities if the separate preferences:read scope is present; otherwise it is explicitly not checked and must be checked before dispatch. No private reason is returned. No final actionability or physical file proof. No searches, commands or writes.",
-            inputSchema: privateWantedInput,
+            description: options.productionScopeGating
+              ? "Read native missing declared files or cutoff unmet on one approved source. Requires quality:read. Triage and selection additionally require downloads:read to read the native queue; absence on its first page is not proof of no transfer. SourceTotals are separately observed counts. No targeted-search preparation, confirmation, dispatch, retry, physical file proof or mutation in production."
+              : "Read native Sonarr/Radarr wanted lists: missing declared files or native cutoff unmet, not the same thing. Select source, mode, monitored (effective series and episode for Sonarr), page. Native filter before pagination. Dates, availability and quality profile IDs are reported only when known. Optionally set triage:true to read the first unfiltered native queue page and classify wanted page metadata and positive exact (or ambiguous series-only) queue evidence. An absent match on that page does not prove no transfer; age is days since known episode air date, not missing duration. Optionally set sourceTotals:true for four separately observed native counts (missing/cutoff, monitored/unmonitored) on this same source; unavailable counts remain unknown, no cross-source or work-level deduplication. Supply triage:true and selection: [exact film {kind:film,movieId,tmdbId} or episode {kind:episode,seriesId,episodeId,seasonNumber,episodeNumber}] (1–25 distinct) only after the user explicitly selects the items on this current wanted page. The preview freshly checks exact identity and queue evidence, never substitutes moved rows, and authorizes no execution. Optionally request targetedSearch:{stage:prepare} with that explicit selection and no sourceTotals to review the proposed native MoviesSearch/EpisodeSearch effect and blockers: exact current missing/monitored/eligible identity, known profile, bounded complete queue identity observation, recent native searches, and unresolved own local command records. A prepared reference lasts at most five minutes and is bound to the exact account, source activation, page, order and token. ONLY after explicit conversational confirmation reuse the same selection and targetedSearch:{stage:confirm,preparationRef}. Fresh observations are compared; changed, expired or blocked plans are not silently replaced. confirmed-preview is only an ephemeral review receipt, never execution consent; global command conflicts and write scope still require checking before any future dispatch. The effective personal exclusion is checked only for visible identities if the separate preferences:read scope is present; otherwise it is explicitly not checked and must be checked before dispatch. No private reason is returned. No final actionability or physical file proof. No searches, commands or writes.",
+            inputSchema: options.productionScopeGating
+              ? privateWantedInput.refine((q) => q.targetedSearch === undefined)
+              : privateWantedInput,
             outputSchema: privateWantedOutput,
             annotations: {
               readOnlyHint: true,

@@ -10,6 +10,8 @@ export const productionOAuthReadScopes = Object.freeze([
   "diagnostics:read",
   "preferences:read",
   "media:search",
+  "supervision:read",
+  "quality:read",
 ]);
 
 export function parseProductionOAuthReadScopes(value) {

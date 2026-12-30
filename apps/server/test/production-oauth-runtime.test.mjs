@@ -51,6 +51,11 @@ const preferencesScope =
 const mediaSearchScope =
   extraScope ||
   process.env.ARRPILOT_PRODUCTION_MEDIA_SEARCH_QUALIFICATION === "1";
+const supervisionScope =
+  extraScope ||
+  process.env.ARRPILOT_PRODUCTION_SUPERVISION_QUALIFICATION === "1";
+const qualityScope =
+  extraScope || process.env.ARRPILOT_PRODUCTION_QUALITY_QUALIFICATION === "1";
 const extraScopes = [
   "calendar:read",
   "statistics:read",
@@ -60,6 +65,8 @@ const extraScopes = [
   "diagnostics:read",
   "preferences:read",
   "media:search",
+  "supervision:read",
+  "quality:read",
 ];
 const requestedScope = [
   "library:read",
@@ -68,6 +75,8 @@ const requestedScope = [
     : [
         ...(preferencesScope ? ["preferences:read"] : []),
         ...(mediaSearchScope ? ["media:search"] : []),
+        ...(supervisionScope ? ["supervision:read"] : []),
+        ...(qualityScope ? ["quality:read"] : []),
       ]),
 ].join(" ");
 
@@ -96,6 +105,11 @@ test(
       otherGoal = "a1111111-2222-4333-8444-666666666666",
       foreignGoal = "a1111111-2222-4333-8444-777777777777",
       ownNotice = "b1111111-2222-4333-8444-555555555555";
+    const ownCommand = "c1111111-2222-4333-8444-555555555555",
+      otherCommand = "c1111111-2222-4333-8444-666666666666",
+      foreignCommand = "c1111111-2222-4333-8444-777777777777",
+      ownWindow = "d1111111-2222-4333-8444-555555555555",
+      foreignWindow = "d1111111-2222-4333-8444-777777777777";
     const apiKey = "fixture-only-key";
     const address = nativeHttp ? nativeAddress : "192.168.244.1";
     let sourceUrl = "https://synthetic.invalid/";
@@ -122,7 +136,29 @@ test(
             JSON.stringify([{ freeSpace: 800, totalSpace: 1000 }]),
           );
         if (req.url === "/private/api/v3/qualityprofile")
-          return res.end(JSON.stringify([{ id: 11, name: "Fixture profile" }]));
+          return res.end(
+            JSON.stringify([
+              {
+                id: 11,
+                name: "Fixture profile",
+                cutoff: 3,
+                upgradeAllowed: true,
+                items: [
+                  {
+                    id: 0,
+                    name: null,
+                    quality: { id: 3, name: "HDTV-1080p" },
+                    allowed: true,
+                    items: [],
+                  },
+                ],
+                minFormatScore: 0,
+                cutoffFormatScore: 0,
+                minUpgradeFormatScore: 0,
+                formatItems: [],
+              },
+            ]),
+          );
         if (req.url === "/private/api/v3/rootfolder")
           return res.end(JSON.stringify([{ id: 21, path: "/synthetic/root" }]));
         if (req.url === "/private/api/v3/collection")
@@ -168,6 +204,29 @@ test(
                 hasFile: false,
               },
             ]),
+          );
+        if (
+          req.url ===
+          "/private/api/v3/wanted/missing?page=1&pageSize=25&monitored=true"
+        )
+          return res.end(
+            JSON.stringify({
+              page: 1,
+              pageSize: 25,
+              totalRecords: 1,
+              records: [
+                {
+                  id: 42,
+                  tmdbId: 12345,
+                  title: "Synthetic missing movie",
+                  monitored: true,
+                  hasFile: false,
+                  movieFileId: 0,
+                  qualityProfileId: 11,
+                  isAvailable: true,
+                },
+              ],
+            }),
           );
         if (req.url === "/private/api/v3/movie")
           return res.end(
@@ -250,6 +309,38 @@ test(
           "radarr",
           id === source ? "Approved fixture" : "Foreign fixture",
           inactive ? 0 : 1,
+        );
+        for (const [commandId, creator] of id === source
+          ? [
+              [ownCommand, seed.adminId],
+              [otherCommand, otherActor],
+            ]
+          : [[foreignCommand, seed.adminId]]) {
+          db.prepare(
+            "INSERT INTO arr_command_intents(id,creator_id,instance_id,operation,channel,target_kind,media_id,item_id,tmdb_id,state,reason,created_at_ms,updated_at_ms) VALUES(?,?,?,'targeted-search','web','film',?,?,?,'reserved','confirmed-intent',?,?)",
+          ).run(
+            commandId,
+            creator,
+            id,
+            commandId === otherCommand ? 43 : 42,
+            commandId === otherCommand ? 43 : 42,
+            commandId === otherCommand ? 12346 : 12345,
+            now,
+            now,
+          );
+          db.prepare(
+            "INSERT INTO arr_command_events(command_id,observed_at_ms,state,reason,origin) VALUES(?,?,'reserved','confirmed-intent','actor')",
+          ).run(commandId, now);
+        }
+        db.prepare(
+          "INSERT INTO arr_scheduler_maintenance_windows VALUES(?,?,?,?,?,60000,0,?,NULL)",
+        ).run(
+          id === source ? ownWindow : foreignWindow,
+          id,
+          seed.adminId,
+          now,
+          now + 60000,
+          now + 120000,
         );
         const envelope = vault.seal(Buffer.from(apiKey), {
           purpose: "arr-api-key",
@@ -756,6 +847,141 @@ test(
             assert.ok(tools.body.includes(name), name);
           assert.doesNotMatch(tools.body, /"name":"execute_/);
           for (const name of [
+            "read_local_arr_quality_profiles",
+            "diagnose_quality",
+            "read_local_arr_wanted_page",
+          ])
+            assert.equal(
+              tools.body.includes(`"name":"${name}"`),
+              qualityScope,
+              name,
+            );
+          if (qualityScope) {
+            const before = nativeHits.length;
+            const callQuality = (name, args) =>
+              send("/mcp", {
+                authorization: access.access_token,
+                body: {
+                  jsonrpc: "2.0",
+                  id: 17,
+                  method: "tools/call",
+                  params: { name, arguments: args },
+                },
+                headers: {
+                  Accept: "application/json, text/event-stream",
+                  "MCP-Protocol-Version": "2025-11-25",
+                },
+              });
+            for (const [name, args] of [
+              ["read_local_arr_quality_profiles", { source: foreign }],
+              [
+                "read_local_arr_wanted_page",
+                { source: foreign, mode: "missing" },
+              ],
+            ]) {
+              const denied = await callQuality(name, args);
+              assert.ok(denied.body.includes('"isError":true'), denied.body);
+            }
+            if (!extraScope) {
+              const denied = await callQuality("read_local_arr_wanted_page", {
+                source,
+                mode: "missing",
+                triage: true,
+              });
+              assert.ok(denied.body.includes('"isError":true'), denied.body);
+            }
+            const deniedPlan = await callQuality("read_local_arr_wanted_page", {
+              source,
+              mode: "missing",
+              triage: true,
+              selection: [{ kind: "film", movieId: 42, tmdbId: 12345 }],
+              targetedSearch: { stage: "prepare" },
+            });
+            assert.ok(
+              deniedPlan.body.includes('"isError":true') ||
+                deniedPlan.body.includes('"error"'),
+              deniedPlan.body,
+            );
+            assert.equal(
+              nativeHits.length,
+              before,
+              "Denied quality requests never reach Arr",
+            );
+          }
+
+          for (const name of [
+            "get_scheduler_status",
+            "get_maintenance_windows",
+            "read_local_arr_command_journal",
+          ])
+            assert.equal(
+              tools.body.includes(`"name":"${name}"`),
+              supervisionScope,
+              name,
+            );
+          if (supervisionScope) {
+            const before = nativeHits.length;
+            const read = (name, args) =>
+              send("/mcp", {
+                authorization: access.access_token,
+                body: {
+                  jsonrpc: "2.0",
+                  id: 18,
+                  method: "tools/call",
+                  params: { name, arguments: args },
+                },
+                headers: {
+                  Accept: "application/json, text/event-stream",
+                  "MCP-Protocol-Version": "2025-11-25",
+                },
+              });
+            const journal = await read("read_local_arr_command_journal", {
+              source,
+              summaryDays: 7,
+            });
+            assert.ok(
+              journal.body.includes('"state":"listed"') &&
+                journal.body.includes(ownCommand),
+              journal.body,
+            );
+            assert.ok(
+              !journal.body.includes(otherCommand) &&
+                !journal.body.includes(foreignCommand),
+              journal.body,
+            );
+            const status = await read("get_scheduler_status", { source });
+            assert.ok(
+              status.body.includes('"rules":[]') &&
+                !status.body.includes('"isError":true'),
+              status.body,
+            );
+            const windows = await read("get_maintenance_windows", { source });
+            assert.ok(
+              windows.body.includes(ownWindow) &&
+                !windows.body.includes(foreignWindow),
+              windows.body,
+            );
+            for (const name of [
+              "get_scheduler_status",
+              "get_maintenance_windows",
+              "read_local_arr_command_journal",
+            ]) {
+              const denied = await read(name, { source: foreign });
+              assert.ok(denied.body.includes('"isError":true'), denied.body);
+              assert.ok(
+                !denied.body.includes(foreignWindow) &&
+                  !denied.body.includes(foreignCommand),
+                denied.body,
+              );
+            }
+            assert.equal(
+              nativeHits.length,
+              before,
+              "Stored supervision reads never contact Arr",
+            );
+          }
+
+          for (const name of [
             "search_local_radarr_titles",
             "search_local_sonarr_titles",
             "prepare_movie_addition",
@@ -1124,6 +1350,24 @@ test(
               collections.body,
             );
             if (extraScope) {
+              const profile = await callScoped(
+                "read_local_arr_quality_profiles",
+                { source, profileId: 11 },
+              );
+              assert.ok(
+                profile.body.includes('"state":"observed"') &&
+                  profile.body.includes("Fixture profile"),
+                profile.body,
+              );
+              const wanted = await callScoped("read_local_arr_wanted_page", {
+                source,
+                mode: "missing",
+              });
+              assert.ok(
+                wanted.body.includes('"state":"observed"') &&
+                  wanted.body.includes("Synthetic missing movie"),
+                wanted.body,
+              );
               const metadata = await callScoped("search_local_radarr_titles", {
                 source,
                 query: { mode: "tmdb", id: 12345 },

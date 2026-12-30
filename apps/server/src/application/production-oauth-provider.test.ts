@@ -144,7 +144,7 @@ test("production provider admits only exact configured or validated public clien
   ).toMatchObject({
     accessTokenTTL: 900,
     scope:
-      "library:read calendar:read statistics:read downloads:read history:read health:read diagnostics:read preferences:read media:search",
+      "library:read calendar:read statistics:read downloads:read history:read health:read diagnostics:read preferences:read media:search supervision:read quality:read",
   });
   await expect(
     c.features.resourceIndicators.getResourceServerInfo({}, issuer + "/wrong"),

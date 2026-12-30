@@ -119,6 +119,10 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
     readEpisodes: vi.fn(),
     readMixedCatalogue: vi.fn(),
     readRadarrCollections: vi.fn(),
+    readCommandJournal: vi.fn(),
+    readSchedulerInventory: vi.fn(),
+    readQualityProfiles: vi.fn(),
+    readWanted: vi.fn(),
     readRadarrLookup: vi.fn(),
     readSonarrLookup: vi.fn(),
     readRadarrMoviePreparation: vi.fn(),
@@ -252,6 +256,92 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
     ])
       expect(await surface[name](actor, {}, signal)).toBeNull();
     expect(readers).not.toHaveBeenCalled();
+    const qSource = "arr-11111111-1111-4111-8111-111111111111";
+    const quality = { ...actor, scopes: ["library:read", "quality:read"] };
+    const both = {
+      ...actor,
+      scopes: ["library:read", "quality:read", "downloads:read"],
+    };
+    expect(
+      await surface.readQualityProfiles(actor, { source: qSource }, signal),
+    ).toBeNull();
+    expect(
+      await surface.readWanted(
+        actor,
+        { source: qSource, mode: "missing" },
+        signal,
+      ),
+    ).toBeNull();
+    readToken.mockResolvedValue(quality);
+    readers.readWanted.mockResolvedValue({ visible: true });
+    readers.readQualityProfiles.mockResolvedValue({ visible: true });
+    expect(
+      await surface.readQualityProfiles(quality, { source: qSource }, signal),
+    ).toEqual({ visible: true });
+    expect(
+      await surface.readWanted(
+        quality,
+        { source: qSource, mode: "missing" },
+        signal,
+      ),
+    ).toEqual({ visible: true });
+    expect(
+      await surface.readWanted(
+        quality,
+        { source: qSource, mode: "missing", triage: true },
+        signal,
+      ),
+    ).toBeNull();
+    readToken.mockResolvedValue(both);
+    expect(
+      await surface.readWanted(
+        both,
+        { source: qSource, mode: "missing", triage: true },
+        signal,
+      ),
+    ).toEqual({ visible: true });
+    const beforeWanted = readers.readWanted.mock.calls.length;
+    expect(
+      await surface.readWanted(
+        both,
+        {
+          source: qSource,
+          mode: "missing",
+          triage: true,
+          selection: [{ kind: "film", movieId: 42, tmdbId: 12345 }],
+          targetedSearch: { stage: "prepare" },
+        },
+        signal,
+      ),
+    ).toBeNull();
+    expect(readers.readWanted.mock.calls.length).toBe(beforeWanted);
+    readToken.mockResolvedValue(actor);
+    const supervision = {
+      ...actor,
+      scopes: ["library:read", "supervision:read", "diagnostics:read"],
+    };
+    const supervisionTools = [
+      "readCommandJournal",
+      "readSchedulerInventory",
+    ] as const;
+    for (const name of supervisionTools) {
+      expect(await surface[name](actor, {}, signal)).toBeNull();
+      expect(await surface[name](supervision, {}, signal)).toBeNull();
+      expect(readers[name]).not.toHaveBeenCalled();
+    }
+    readToken.mockResolvedValue(supervision);
+    for (const name of supervisionTools) {
+      readers[name].mockResolvedValue({ visible: true });
+      expect(await surface[name](supervision, {}, signal)).toEqual({
+        visible: true,
+      });
+      expect(readers[name]).toHaveBeenLastCalledWith(
+        expect.objectContaining({ scopes: ["library:read"] }),
+        {},
+        signal,
+      );
+    }
+    readToken.mockResolvedValue(actor);
     const media = {
       ...actor,
       scopes: ["library:read", "media:search", "preferences:read"],
