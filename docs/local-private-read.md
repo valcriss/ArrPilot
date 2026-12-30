@@ -250,10 +250,10 @@ locally, extracts it outside the checkout, and uses the packaged Compose
 files with matching preloaded images. It does not publish the archive.
 
 Une fois les deux images de **même révision** chargées localement, le
-[Compose d’installation](../docker-compose.yml), son
-[exemple d’environnement](../.env.example) et le
+[Compose d’installation](../docker/installation-rehearsal.compose.yml), son
+[exemple d’environnement](../docker/installation-rehearsal.env.example) et le
 [fichier complémentaire](../docker/private-read.compose.yaml) suffisent
-pour ce parcours. Aucun clone, build, registre ou nouveau port publié.
+pour ce parcours. Le kit extrait conserve les noms `docker-compose.yml` et `.env.example`. Aucun clone, build, registre ou nouveau port publié.
 Il ne s’agit pas d’une distribution : les fichiers n’obtiennent pas les
 images pour toi. La validation vise Docker Engine Linux sur la machine
 du navigateur, pas un contexte distant ni Docker Desktop.

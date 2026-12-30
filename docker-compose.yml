@@ -1,51 +1,55 @@
-# Installation rehearsal only. No public ingress, Arr access, or registry pulls.
-name: arrpilot-installation
-
-x-isolated-installation: &isolated-installation
-  network_mode: none
-  pull_policy: never
-  restart: "no"
-  user: "10001:10001"
-  init: true
-  read_only: true
-  cap_drop: [ALL]
-  security_opt: ["no-new-privileges:true"]
-  tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
-  stop_grace_period: 60s
-  logging:
-    driver: json-file
-    options:
-      max-size: "10m"
-      max-file: "5"
-  volumes:
-    - type: volume
-      source: installation-data
-      target: /var/lib/arrpilot
-
+# Production-shaped candidate configuration. No stable image exists yet.
+# Use a verified runtime index digest, never an unqualified latest tag.
+name: arrpilot
 services:
-  server:
-    <<: *isolated-installation
-    image: "${ARRPILOT_INSTALL_SERVER_IMAGE:?Select the already loaded runtime image with an exact tag or digest}"
-    profiles: [preflight]
+  arrpilot:
+    image: "${ARRPILOT_IMAGE:?Supply the verified GHCR runtime image reference}"
+    restart: unless-stopped
+    init: true
+    user: "10001:10001"
     environment:
-      ARRPILOT_DATABASE_FILE: /var/lib/arrpilot/data/arrpilot.sqlite
-      ARRPILOT_PORT: "${ARRPILOT_INSTALL_INTERNAL_PORT:-8080}"
-
-  first-run:
-    <<: *isolated-installation
-    image: "${ARRPILOT_INSTALL_INIT_IMAGE:?Select the already loaded initializer image with an exact tag or digest}"
-    profiles: [maintenance]
-
-  operator:
-    <<: *isolated-installation
-    image: "${ARRPILOT_INSTALL_SERVER_IMAGE:?Select the already loaded runtime image with an exact tag or digest}"
-    profiles: [operator]
-    entrypoint: ["node", "/app/apps/server/dist/local-admin.js"]
-    command: ["--help"]
+      NODE_ENV: production
+      TZ: "${TZ:-Europe/Paris}"
+      ARRPILOT_RUNTIME_MODE: production
+      ARRPILOT_PUBLIC_URL: "${ARRPILOT_PUBLIC_URL:?Exact HTTPS origin required}"
+      ARRPILOT_BIND_IP: 127.0.0.1
+      ARRPILOT_PORT: "8080"
+      ARRPILOT_TRUST_PROXY: "${ARRPILOT_TRUST_PROXY:?Specific trusted proxy address required}"
+      ARRPILOT_DEFAULT_LANGUAGE: "${ARRPILOT_DEFAULT_LANGUAGE:-fr}"
+      ARRPILOT_ENCRYPTION_KEY: "${ARRPILOT_ENCRYPTION_KEY:-}"
+      ARRPILOT_SESSION_SECRET: "${ARRPILOT_SESSION_SECRET:-}"
+      ARRPILOT_DATA_PATH: /app/data
+      ARRPILOT_BACKUP_PATH: /app/backups
+      ARRPILOT_LOG_LEVEL: "${ARRPILOT_LOG_LEVEL:-info}"
+      ARRPILOT_METRICS_ENABLED: "false"
+    ports:
+      - "127.0.0.1:${ARRPILOT_PORT:-8080}:8080"
+    volumes:
+      - type: bind
+        source: "${ARRPILOT_DATA_PATH:-./data}"
+        target: /app/data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${ARRPILOT_BACKUP_PATH:-./backups}"
+        target: /app/backups
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: "${ARRPILOT_MEMORY_LIMIT:-512m}"
+    cpus: "${ARRPILOT_CPU_LIMIT:-2.0}"
+    stop_grace_period: 60s
+    healthcheck:
+      test: [CMD, node, /app/docker/local-healthcheck.mjs]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     logging:
-      driver: "none"
-    environment:
-      ARRPILOT_DATABASE_FILE: /var/lib/arrpilot/data/arrpilot.sqlite
-
-volumes:
-  installation-data: {}
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"

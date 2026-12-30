@@ -1,0 +1,160 @@
+# Configuration de déploiement candidate / Deployment candidate configuration
+
+**Ce document prépare la qualification, pas la mise en production.** Aucune
+release stable ni preuve de la disponibilité publique n'est annoncée. Le
+Compose racine est distinct du kit de recette hors réseau, dont le contenu ne
+change pas. Le démarrage de production exige une base initialisée, un premier
+administrateur avec MFA et les deux secrets indépendants. `/health/live` ne
+signifie jamais que `/health/ready` est positif.
+
+## Préparer une installation neuve et isolée
+
+1. Docker Engine Linux et Compose V2 ≥ 2.24.4. Utiliser uniquement le couple
+   runtime/initialiseur GHCR dont les deux digests d'index, la révision, le SBOM,
+   l'attestation, les pulls sans identifiants et les tests AMD64/ARM64 concordent
+   avec le reçu candidat. Les packages candidats sont distincts d'une release.
+2. Dans un répertoire privé hors du dépôt, disposer du Compose racine, de son
+   exemple `.env` et des overlays correspondants à ce même commit. Créer les
+   répertoires data, backups et secrets distincts, sans liens symboliques.
+   `data` et `backups` doivent être des répertoires privés de mode 0700, détenus
+   par l'UID/GID conteneur 10001. Les secrets sont des fichiers réguliers séparés,
+   mode 0600, UID 10001, sans lien supplémentaire. Avec rootless/userns/NAS,
+   adapter les propriétaires côté hôte à leur correspondance effective. Ne
+   jamais assouplir les droits. Les chemins relatifs sont résolus à partir du
+   premier Compose ; utiliser des chemins absolus sur Portainer.
+3. Copier `.env.example` dans un nouveau `.env` mode 0600 et renseigner
+   `ARRPILOT_IMAGE` et `ARRPILOT_INIT_IMAGE` (`repo@sha256:...` issus du même
+   reçu), l'origine HTTPS exacte et le seul IP du proxy vu côté conteneur.
+   `ARRPILOT_PORT` règle le port **hôte** en boucle locale ; le port interne
+   reste 8080. Ne pas utiliser un réseau partagé entier comme proxy de confiance.
+4. Générer séparément les deux valeurs de 32 octets via `openssl rand -hex 32`,
+   directement dans de nouveaux fichiers privés, jamais dans le journal du
+   terminal. Le fichier `docker/secrets/docker-compose.secrets.yml` les monte en
+   lecture seule dans `/run/secrets`. Conserver la clé de chiffrement séparément
+   des sauvegardes. Si vous choisissez les variables d'environnement à la place,
+   ne combinez pas les modes et ne diffusez jamais le Compose résolu (les
+   valeurs peuvent figurer dans `docker inspect`). Ne régénérez jamais une clé
+   d'une base existante. Ne placez aucune vraie valeur dans le dépôt ou le ZIP.
+5. Contrôler hors ligne le rendu `docker compose config --quiet` et les chemins.
+   Examiner le modèle résolu dans un fichier privé, non dans des logs publics.
+   Les exemples de proxy et de secrets sont à qualifier dans l'environnement
+   cible avant toute activation de route ou exposition.
+
+### Préparer le premier compte sans réseau
+
+Chargez les images vérifiées avant les opérations. Utilisez un nom de projet
+neuf et gardez le runtime arrêté. Les commandes de l'opérateur doivent être
+exécutées sur un terminal privé non enregistré ; les réponses sont interactives.
+
+```sh
+docker compose -f docker-compose.yml -f docker/production/operator.compose.yaml \
+  --profile maintenance run --rm --no-deps --pull never first-run
+docker compose -f docker-compose.yml -f docker/production/operator.compose.yaml \
+  --profile operator run --rm --no-deps --pull never operator bootstrap-token
+docker compose -f docker-compose.yml -f docker/production/operator.compose.yaml \
+  --profile operator run --rm --no-deps --pull never operator bootstrap-terminal
+```
+
+Pour le MFA, monter le **même** fichier de clé de chiffrement qui sera utilisé
+par le runtime. Ne pas coller la clé ni l'URI TOTP dans un chat ou un journal.
+
+```sh
+docker compose -f docker-compose.yml -f docker/production/operator.compose.yaml \
+  --profile operator run --rm --no-deps --pull never \
+  -v /chemin/prive/secrets/encryption_key:/run/arrpilot-operator.key:ro \
+  -e ARRPILOT_ENCRYPTION_KEY_FILE=/run/arrpilot-operator.key \
+  operator totp-terminal
+```
+
+L'initialiseur et l'opérateur utilisent la même base que le runtime et ne
+peuvent pas entrer en concurrence avec lui. Ils n'ont ni réseau ni port ni
+journal Docker persistant. Le compte n'est pas créé automatiquement. Les
+instructions relatives au token, à l'authenticator et à la vérification sont
+[décrites ici](../../docs/docker-installation-preflight.md).
+
+### Proxy HTTPS (qualification, sans routage automatique)
+
+- **Proxy sur l'hôte** : le Compose publie uniquement `127.0.0.1:8080` par
+  défaut. Nginx et Caddy ont des exemples séparés. Remplacer le domaine,
+  certificats et port, vérifier leur syntaxe puis l'adresse IP effectivement
+  observée par le backend (le pont Docker peut présenter une autre IP que
+  127.0.0.1). Ne jamais autoriser le sous-réseau entier en guise de dépannage.
+- **Traefik Docker** : l'overlay `docker/traefik/docker-compose.traefik.yml`
+  retire entièrement `ports` avec `!reset []`. Le réseau externe dédié est
+  explicitement fourni (`TRAEFIK_NETWORK`), les labels ciblent le nom DNS exact
+  `ARRPILOT_DOMAIN` correspondant à l'origine HTTPS, pas un domaine joker.
+  Vérifier la configuration statique d'entrée (pas de forwardedHeaders insecure,
+  pas d'acceptation d'en-têtes provenant d'un client arbitraire) et la véritable
+  IP du proxy. Le modèle d'en-têtes Traefik doit être testé en conditions réelles
+  car l'ordre d'insertion/suppression dépend de la configuration du proxy.
+- Aucune confiance dans un second proxy implicite. L'application accepte
+  seulement `Host` d'origine, `X-Forwarded-Proto: https` et une seule adresse IP
+  canonique `X-Forwarded-For` fournie par le proxy. Les autres en-têtes de
+  transfert, valeurs multiples ou sources non approuvées sont refusés (même
+  si le proxy n'a pas supprimé un en-tête atypique). Vérifier que les en-têtes
+  injectés par le client sont écrasés, pas ajoutés, et que les flux MCP/SSE,
+  redirects et cookies sont conservés sans mise en cache ni buffering.
+  Nginx Proxy Manager exige la même configuration d'en-têtes, pas seulement
+  une case à cocher. Sonarr/Radarr ne doivent jamais être publiés par ces labels.
+
+Une fois le proxy qualifié **sur un candidat isolé**, effectuer la prévalidation
+locale à l'aide de l'image exacte (ne pas démarrer le service public) :
+
+```sh
+docker compose -f docker-compose.yml -f docker/secrets/docker-compose.secrets.yml \
+  run --rm --no-deps --pull never --entrypoint node arrpilot \
+  /app/apps/server/dist/local-admin.js preflight-production
+```
+
+La prévalidation ne vérifie ni les droits de source Arr, ni les certificats,
+ni les vrais clients OAuth. Le mode MCP et les sources sont désactivés dans
+le Compose de base. Des overlays de qualification séparés explicitent ces
+capacités et nécessitent une approbation locale de chaque source exacte ; ne
+les ajoutez pas pour une installation initiale. La collecte de preuves doit
+ensuite confirmer image, proxy, authentification, autorisation, client réel,
+backup/restore et absence de régression avant toute ouverture externe.
+
+### Preuves de transport locales
+
+Le banc `tests/docker/production-proxy-envelope-ci.sh` vérifie les quatre
+rendus Compose, puis utilise des exécutables Caddy et Traefik de versions
+précises, téléchargements épinglés par SHA-256. Aucune installation de proxy,
+connexion publique, émission de certificat public ou accès Arr. Le banc
+utilise des certificats privés éphémères, une adresse de boucle locale et les
+labels réellement rendus pour reproduire le middleware Traefik avec son
+fournisseur de fichiers. Le garde de transport compilé accepte une requête
+normale et une requête dont les métadonnées standard falsifiées ont été
+écrasées, mais rejette un en-tête de transfert inconnu. Aucun domaine externe
+n'est routé vers le backend de test. La même épreuve peut être rejouée avec Nginx via l'option `--nginx` et un
+exécutable local vérifié ; les trois exemples ont passé cette épreuve locale.
+L'intégration Docker provider/Traefik, les vrais certificats, les timeouts
+et le déploiement restent à qualifier sur la cible.
+
+## English summary
+
+This is a candidate-only package, not a stable release. Use the root Compose
+with the matching verified runtime and initializer digests and fresh private
+0700 data/backup directories owned by UID 10001. Keys are independent 32-byte
+hexadecimal secrets, stored outside data/backups in separate owner-only files;
+use the secrets overlay or explicit environment values, not both. The offline
+operator must initialize the database and enroll the first administrator/MFA
+before starting the runtime. Never start the initializer concurrently with the
+runtime. The base Compose only publishes host loopback; the Traefik overlay
+removes it altogether for a dedicated proxy network. The trusted edge's exact
+actual peer IP, canonical HTTPS origin, forwarded headers, real TLS, client
+registration and read scopes must all be verified before allowing public use.
+The server deliberately reports readiness false. Source and MCP overlays are
+optional, separately approved qualification steps, not default permissions.
+
+### Archive reproductible de configuration
+
+`docker/production/build-deployment-kit.py arrpilot-deployment.zip --revision SHA --runtime REF --initializer REF`
+prépare uniquement les fichiers suivis de ce commit et renseigne les deux
+références d'images candidates exactes. Fournir les références d'un même reçu
+vérifié ; le script ne vérifie pas lui-même les attestations GHCR. Le ZIP ne
+contient ni données, ni clés, ni fichiers locaux, ni code à compiler ; il inclut
+`REVISION` et `SHA256SUMS`. Après extraction dans un nouveau répertoire privé,
+contrôler le SHA-256 externe puis `sha256sum --strict -c SHA256SUMS`. Le workflow de publication candidate conserve également ce ZIP et son reçu
+vérifié dans l'artefact `candidate-deployment-config` après les deux pulls
+natifs anonymes et attestations. L'archive candidate n'est pas une release
+stable et ne doit pas être publiée comme telle.

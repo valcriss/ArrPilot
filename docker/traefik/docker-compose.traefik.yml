@@ -1,0 +1,29 @@
+# Requires Docker Compose 2.24.4+ and a dedicated private proxy network.
+# Qualification only: do not expose until the exact header/peer checks pass.
+services:
+  arrpilot:
+    ports: !reset []
+    networks: [default, proxy]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "${TRAEFIK_NETWORK:?Existing dedicated proxy network required}"
+      traefik.http.routers.arrpilot.rule: "Host(`${ARRPILOT_DOMAIN:?Exact DNS hostname required}`)"
+      traefik.http.routers.arrpilot.entrypoints: websecure
+      traefik.http.routers.arrpilot.tls: "true"
+      traefik.http.routers.arrpilot.tls.certresolver: "${TRAEFIK_CERT_RESOLVER:-letsencrypt}"
+      traefik.http.routers.arrpilot.service: arrpilot
+      traefik.http.routers.arrpilot.middlewares: arrpilot-edge-headers
+      traefik.http.services.arrpilot.loadbalancer.server.port: "8080"
+      traefik.http.services.arrpilot.loadbalancer.passhostheader: "true"
+      traefik.http.middlewares.arrpilot-edge-headers.headers.customrequestheaders.Forwarded: ""
+      traefik.http.middlewares.arrpilot-edge-headers.headers.customrequestheaders.Via: ""
+      traefik.http.middlewares.arrpilot-edge-headers.headers.customrequestheaders.X-Real-IP: ""
+      traefik.http.middlewares.arrpilot-edge-headers.headers.customrequestheaders.X-Forwarded-Host: ""
+      traefik.http.middlewares.arrpilot-edge-headers.headers.customrequestheaders.X-Forwarded-Port: ""
+      traefik.http.middlewares.arrpilot-edge-headers.headers.customrequestheaders.X-Forwarded-Server: ""
+      traefik.http.middlewares.arrpilot-edge-headers.headers.customrequestheaders.X-Forwarded-Prefix: ""
+      traefik.http.middlewares.arrpilot-edge-headers.headers.customrequestheaders.X-Forwarded-Proto: https
+networks:
+  proxy:
+    external: true
+    name: "${TRAEFIK_NETWORK:?Existing dedicated proxy network required}"

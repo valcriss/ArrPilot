@@ -24,3 +24,8 @@ packages/database/src/generated/
 
 # Generated documentation cache.
 docs/.vitepress/cache/
+
+# Production installation material is always local.
+/data/
+/backups/
+/secrets/

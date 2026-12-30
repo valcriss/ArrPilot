@@ -1,5 +1,5 @@
 # Opt-in local Web rehearsal for an already-initialized installation volume.
-# Use with docker-compose.yml; does not change any existing service.
+# Use with installation-rehearsal.compose.yml (docker-compose.yml in the extracted kit); does not change any existing service.
 services:
   private-web:
     image: "${ARRPILOT_INSTALL_SERVER_IMAGE:?Select the preloaded runtime image}"

@@ -12,8 +12,8 @@ from zipfile import BadZipFile, ZIP_STORED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {
-    ".env.example": ".env.example",
-    "docker-compose.yml": "docker-compose.yml",
+    ".env.example": "docker/installation-rehearsal.env.example",
+    "docker-compose.yml": "docker/installation-rehearsal.compose.yml",
     "private-read.compose.yaml": "docker/private-read.compose.yaml",
     "arrpilot-local.py": "docker/private-read-kit/arrpilot-local.py",
     "arrpilot-mcp-check.py": "docker/private-read-kit/arrpilot-mcp-check.py",
@@ -37,7 +37,10 @@ def read_committed_input(revision, source):
 
     if git("rev-parse", "--verify", revision + "^{commit}") != (revision + "\n").encode("ascii"):
         raise ValueError("The specified revision must be an exact Git commit.")
-    entry = git("ls-tree", revision, "--", source).split(b"\t", 1)
+    raw_entry = git("ls-tree", revision, "--", source)
+    if not raw_entry:
+        raise FileNotFoundError("A required committed kit input is unavailable.")
+    entry = raw_entry.split(b"\t", 1)
     if len(entry) != 2 or not entry[0].startswith((b"100644 blob ", b"100755 blob ")):
         raise ValueError("A required committed kit input is not a regular file.")
     content = git("show", f"{revision}:{source}")
@@ -52,7 +55,21 @@ def build(revision, *, from_git=False):
     entries = {}
     for name, source in FILES.items():
         if from_git:
-            entries[name] = read_committed_input(revision, source)
+            try:
+                entries[name] = read_committed_input(revision, source)
+            except FileNotFoundError:
+                # Older exact revisions predate the separate rehearsal files.
+                # Never package the production root in a private rehearsal kit.
+                markers = {
+                    ".env.example": b"# Isolated test installation.",
+                    "docker-compose.yml": b"# Installation rehearsal only.",
+                }
+                if name not in markers:
+                    raise
+                legacy = read_committed_input(revision, name)
+                if not legacy.startswith(markers[name]):
+                    raise ValueError("Historical input is not an isolated rehearsal.")
+                entries[name] = legacy
             continue
         path = ROOT / source
         if not path.is_file() or path.resolve(strict=True) != path:

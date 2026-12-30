@@ -1,7 +1,7 @@
 # Installation et premier essai privé
 
 ::: warning Candidat de développement
-Aucune release stable de production n'est disponible. Le Compose racine est une recette isolée et non un déploiement public. N'exposez pas l'écran temporaire local et ne connectez pas vos instances personnelles aux fixtures de test.
+Aucune release stable de production n'est disponible. Le Compose racine prépare une configuration de production encore non qualifiée ; la recette de test privé utilise un fichier distinct. N'exposez pas l'écran temporaire local et ne connectez pas vos instances personnelles aux fixtures de test.
 :::
 
 ## Prérequis
@@ -17,15 +17,15 @@ Suivez le [parcours de première lecture privée](https://github.com/valcriss/Ar
 
 ## Recette Docker (hors ligne)
 
-Copiez `.env.example` vers un nouveau fichier `.env` privé et sélectionnez les deux références d'images déjà chargées issues du même build. Le Compose racine ne télécharge aucune image et ne publie aucun port. Rendez et vérifiez le plan avec la [procédure preflight](https://github.com/valcriss/ArrPilot/blob/main/docs/docker-installation-preflight.md), puis uniquement sur la base de recette :
+Copiez `docker/installation-rehearsal.env.example` vers un nouveau fichier `.env` privé et sélectionnez les deux références d'images déjà chargées issues du même build. Le Compose de recette distinct ne télécharge aucune image et ne publie aucun port. Rendez et vérifiez le plan avec la [procédure preflight](https://github.com/valcriss/ArrPilot/blob/main/docs/docker-installation-preflight.md), puis uniquement sur la base de recette :
 
 ```sh
-docker compose --env-file .env --profile maintenance run --rm --no-deps --pull never first-run
-docker compose --env-file .env --profile preflight up -d --no-deps --no-build --pull never server
-docker compose --env-file .env --profile preflight ps
+docker compose --project-directory . -f docker/installation-rehearsal.compose.yml --env-file .env --profile maintenance run --rm --no-deps --pull never first-run
+docker compose --project-directory . -f docker/installation-rehearsal.compose.yml --env-file .env --profile preflight up -d --no-deps --no-build --pull never server
+docker compose --project-directory . -f docker/installation-rehearsal.compose.yml --env-file .env --profile preflight ps
 ```
 
-Un processus sain ne prouve pas la disponibilité fonctionnelle complète. Arrêtez-le avec le même projet et `docker compose --env-file .env --profile preflight stop server`. Ne supprimez pas le volume nommé.
+Un processus sain ne prouve pas la disponibilité fonctionnelle complète. Arrêtez-le avec le même projet et `docker compose --project-directory . -f docker/installation-rehearsal.compose.yml --env-file .env --profile preflight stop server`. Ne supprimez pas le volume nommé.
 
 Le [guide du candidat GHCR](https://github.com/valcriss/ArrPilot/blob/main/docker/recette/README.md) décrit les packages distincts, digests exacts et preuves requises. N'utilisez pas un tag non vérifié ni ne présentez un candidat comme une release stable. Le proxy HTTPS et les clients externes nécessitent une recette séparée.
 
@@ -37,7 +37,7 @@ Indiquez une origine HTTPS canonique (nom DNS, sans chemin ni barre finale), les
 
 Le code de sortie `0` et `configuration-and-local-access-checked` ne prouvent **ni le démarrage de production, ni TLS, ni le proxy, ni la base**. Le code `3` signale un contrôle bloqué. Le rapport est masqué et ne contient aucune valeur, clé ou chemin saisi. Le Compose à la racine reste celui de répétition isolée ; ne le redirigez pas vers Internet.
 
-La capacité interne `assembleProductionWebRuntime` exige en plus `ARRPILOT_RUNTIME_MODE=production`, une base SQLite vérifiée, le MFA administrateur confirmé et le bundle Web empaqueté. Elle accepte un proxy HTTPS approuvé, lie les cookies à la clé admise et permet la lecture et la création authentifiées de brouillons d’instances **désactivées** (identifiants chiffrés, session administrateur exacte vérifiée dans la transaction). Aucune source n’est contactée ni activée. La déconnexion révoque la session persistée exacte. Le démarrage par défaut reste celui du socle en boucle locale. Le mode de production explicite sélectionne désormais le service Web sur le port interne 8080 ; une déclaration, une base ou une configuration invalide bloque le démarrage sans repli. Le fichier distinct `docker/production/compose.web-admission.example.yml` est réservé à la qualification d’une image exacte déjà chargée et publiée en boucle locale ; ne l’exposez pas publiquement. `/health/live` confirme l’écoute, pas la disponibilité fonctionnelle. MCP reste indisponible et `/health/ready` reste négatif.
+La capacité interne `assembleProductionWebRuntime` exige en plus `ARRPILOT_RUNTIME_MODE=production`, une base SQLite vérifiée, le MFA administrateur confirmé et le bundle Web empaqueté. Elle accepte un proxy HTTPS approuvé, lie les cookies à la clé admise et permet la lecture et la création authentifiées de brouillons d’instances **désactivées** (identifiants chiffrés, session administrateur exacte vérifiée dans la transaction). Aucune source n’est contactée ni activée. La déconnexion révoque la session persistée exacte. Le démarrage par défaut reste celui du socle en boucle locale. Le mode de production explicite sélectionne désormais le service Web sur le port interne 8080 ; une déclaration, une base ou une configuration invalide bloque le démarrage sans repli. Le fichier distinct `docker/production/compose.web-admission.example.yml` est réservé à la qualification d’une image exacte déjà chargée et publiée en boucle locale ; ne l’exposez pas publiquement. `/health/live` confirme l’écoute, pas la disponibilité fonctionnelle. MCP reste désactivé sauf activation explicite avec fichier des sources approuvées ; client externe et déploiement restent à qualifier. `/health/ready` reste négatif.
 
 Le fichier facultatif `ARRPILOT_SOURCE_APPROVAL_FILE` constitue une approbation explicite de l’opérateur, et non une configuration fournie par le navigateur. Utilisez l’overlay de qualification Web sources séparé, avec un fichier régulier mode 0600 appartenant au service et distinct des données et sauvegardes. Le document v1 contient l’identifiant exact du brouillon, l’URL HTTPS canonique, l’IP privée fixée et le SHA-256 de la clé API existante. Le service autorise les tests/activations en lecture seule et une liste explicite de consultations bornées du catalogue et des diagnostics ; l’activation ou désactivation modifie uniquement l’état local. Il refuse toute source non approuvée ou modifiée et n’effectue aucune écriture vers Arr. Les autres mutations, jobs et accès OAuth/MCP externes restent à qualifier. Ne placez aucune vraie approbation ou clé dans le dépôt ou les tests.
 

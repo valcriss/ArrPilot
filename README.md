@@ -37,8 +37,10 @@ The [local Docker smoke test](docs/local-docker.md) checks the non-root server
 image without publishing a port or connecting to any Arr instance.
 
 The [Docker installation rehearsal](docs/docker-installation-preflight.md)
-uses the root Compose file with preloaded images. It does not publish an
-address or configure a production instance.
+uses the separate rehearsal Compose file with preloaded images. It does not
+publish an address or configure a production instance. The root Compose is a
+[production-shaped candidate configuration](docker/production/README.md),
+not a stable release or an approved public deployment.
 
 For a checkout-based first read rather than the simulated demo, see the
 [private local Sonarr/Radarr walkthrough](docs/local-private-read.md).

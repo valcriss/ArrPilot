@@ -1,0 +1,47 @@
+# Explicit offline maintenance. Stop the runtime first; never run it concurrently.
+# Both files must come from the same verified image pair.
+x-isolated: &isolated
+  profiles: [maintenance]
+  network_mode: none
+  pull_policy: never
+  restart: "no"
+  user: "10001:10001"
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
+  stop_grace_period: 60s
+  logging:
+    driver: "none"
+  healthcheck:
+    disable: true
+services:
+  first-run:
+    <<: *isolated
+    image: "${ARRPILOT_INIT_IMAGE:?Supply the same verified build initializer image}"
+    volumes:
+      - type: bind
+        source: "${ARRPILOT_DATA_PATH:-./data}"
+        target: /var/lib/arrpilot/data
+        bind:
+          create_host_path: false
+  operator:
+    <<: *isolated
+    image: "${ARRPILOT_IMAGE:?Supply the verified runtime image}"
+    profiles: [operator]
+    entrypoint: [node, /app/apps/server/dist/local-admin.js]
+    command: ["--help"]
+    environment:
+      ARRPILOT_DATABASE_FILE: /app/data/arrpilot.sqlite
+    volumes:
+      - type: bind
+        source: "${ARRPILOT_DATA_PATH:-./data}"
+        target: /app/data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${ARRPILOT_BACKUP_PATH:-./backups}"
+        target: /app/backups
+        bind:
+          create_host_path: false

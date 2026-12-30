@@ -1,0 +1,29 @@
+# Qualification example: replace domain, certificate paths and loopback port.
+# Never put this in a live ingress until the trusted-edge request tests pass.
+server {
+    listen 443 ssl;
+    server_name arrpilot.example.com;
+    # Do not let an unmatched/default virtual host rewrite an unrelated Host.
+    if ($host != arrpilot.example.com) { return 421; }
+    ssl_certificate /etc/ssl/arrpilot/fullchain.pem;
+    ssl_certificate_key /etc/ssl/arrpilot/privkey.pem;
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host arrpilot.example.com;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Forwarded "";
+        proxy_set_header Via "";
+        proxy_set_header X-Real-IP "";
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Forwarded-Port "";
+        proxy_set_header X-Forwarded-Server "";
+        proxy_set_header X-Forwarded-Prefix "";
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 180s;
+        proxy_send_timeout 180s;
+    }
+}
