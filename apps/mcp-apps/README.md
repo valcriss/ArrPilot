@@ -1,6 +1,6 @@
-# ArrPilot MCP Apps — Library, calendar, diagnostics, download queue and supervision views
+# ArrPilot MCP Apps — Library, calendar, diagnostics, download queue, supervision, wanted media and native quality profiles views
 
-This package builds five read-only MCP Apps, attached to the existing `get_library_summary`, `get_grouped_calendar`, `diagnose_instances`, `read_local_arr_download_queue` and `get_instance_health` tools. See [MCP Apps overview](https://modelcontextprotocol.io/extensions/apps/overview) and the [official ext-apps SDK](https://github.com/modelcontextprotocol/ext-apps). It uses the official `@modelcontextprotocol/ext-apps` 2.2.0 App API and shared React UI primitives.
+This package builds seven read-only MCP Apps, attached to the existing `get_library_summary`, `get_grouped_calendar`, `diagnose_instances`, `read_local_arr_download_queue`, `get_instance_health`, `read_local_arr_wanted_page` and `read_local_arr_quality_profiles` tools. See [MCP Apps overview](https://modelcontextprotocol.io/extensions/apps/overview) and the [official ext-apps SDK](https://github.com/modelcontextprotocol/ext-apps). It uses the official `@modelcontextprotocol/ext-apps` 2.2.0 App API and shared React UI primitives.
 
 ## Build and rehearse locally
 
@@ -10,11 +10,11 @@ From the repository root:
 pnpm install --frozen-lockfile
 pnpm build
 pnpm --filter @arrpilot/mcp-apps typecheck
-pnpm exec vitest run apps/mcp-apps/src/library-model.test.ts apps/mcp-apps/src/calendar-model.test.ts apps/mcp-apps/src/diagnostics-model.test.ts apps/mcp-apps/src/queue-model.test.ts apps/mcp-apps/src/health-model.test.ts apps/server/src/http/local-mcp-library-app.test.ts
-pnpm exec playwright test tests/e2e/mcp-library-app.spec.mjs tests/e2e/mcp-calendar-app.spec.mjs tests/e2e/mcp-diagnostics-app.spec.mjs tests/e2e/mcp-queue-app.spec.mjs tests/e2e/mcp-health-app.spec.mjs
+pnpm exec vitest run apps/mcp-apps/src/library-model.test.ts apps/mcp-apps/src/calendar-model.test.ts apps/mcp-apps/src/diagnostics-model.test.ts apps/mcp-apps/src/queue-model.test.ts apps/mcp-apps/src/health-model.test.ts apps/mcp-apps/src/wanted-model.test.ts apps/mcp-apps/src/quality-model.test.ts apps/server/src/http/local-mcp-library-app.test.ts
+pnpm exec playwright test tests/e2e/mcp-library-app.spec.mjs tests/e2e/mcp-calendar-app.spec.mjs tests/e2e/mcp-diagnostics-app.spec.mjs tests/e2e/mcp-queue-app.spec.mjs tests/e2e/mcp-health-app.spec.mjs tests/e2e/mcp-wanted-app.spec.mjs tests/e2e/mcp-quality-app.spec.mjs
 ```
 
-The build produces five independently self-contained files, `dist/library-overview.html`, `dist/grouped-calendar.html`, `dist/source-diagnostics.html`, `dist/download-queue.html` and `dist/instance-health.html`, each with a hash-based content security policy, no external scripts, fonts, media or network origins. The server verifies the asset hashes and resource size before advertising each corresponding resource (`ui://arrpilot/library-overview.html`, `ui://arrpilot/grouped-calendar.html`, `ui://arrpilot/source-diagnostics.html`, `ui://arrpilot/download-queue.html`, `ui://arrpilot/instance-health.html`). The runtime Docker image packages all five assets; old/partial installations without a valid asset retain the corresponding structured and textual tool without a broken UI reference. Nothing opens another port or listener.
+The build produces seven independently self-contained files, `dist/library-overview.html`, `dist/grouped-calendar.html`, `dist/source-diagnostics.html`, `dist/download-queue.html`, `dist/instance-health.html`, `dist/wanted-media.html` and `dist/quality-profiles.html`, each with a hash-based content security policy, no external scripts, fonts, media or network origins. The server verifies the asset hashes and resource size before advertising each corresponding resource (`ui://arrpilot/library-overview.html`, `ui://arrpilot/grouped-calendar.html`, `ui://arrpilot/source-diagnostics.html`, `ui://arrpilot/download-queue.html`, `ui://arrpilot/instance-health.html`, `ui://arrpilot/wanted-media.html`, `ui://arrpilot/quality-profiles.html`). The runtime Docker image packages all seven assets; old/partial installations without a valid asset retain the corresponding structured and textual tool without a broken UI reference. Nothing opens another port or listener.
 
 The library App receives the host's exact initial tool input and structured result. It shows only the selected source set, declared catalogue coverage, identified works and individual copies; it does not infer a physical file or disk total. The user can choose the work-type filter, refresh or change the page using **only** the existing host-proxied read tool with the same source IDs. The server revalidates the ordinary OAuth scope and current source grants on each read. A refusal, mismatched source, cancellation or uncertain response clears the previous view. No API key, account secret, host styling HTML, external image, native write or direct Arr URL enters the App.
 
@@ -62,3 +62,7 @@ structured results are unchanged. Invalid durations, ratios, source, period,
 timestamps or revoked rights clear previous data. The local SDK/sandbox test
 checks period selection, staleness, revocation, OAuth scope, axe and no external
 network; real commercial hosts remain unqualified.
+
+The wanted media App preserves exactly one source, missing/cutoff mode, monitored filter, optional advisory triage and native totals. Paging and explicit refresh use only the authorized read tool. It renders separately observed counts, distinguishes missing declared files from quality-cutoff unmet, and reports unknown or unavailable queue coverage without inferring an absent transfer. An absent, mismatched, revoked, planned/selection-preview, or malformed result cannot be displayed; no write, command or search preparation is available in the App.
+
+The native quality profiles App preserves the exact selected source, provides explicit read-only detail navigation among visible profiles, and displays native quality and group order, allowed flags, declared cutoff and signed custom format score targets. Refresh and back retain the source. It never assesses a target, reuses cached observations, searches releases or edits profiles; the tool's conversation fallback remains available for modes outside the App.

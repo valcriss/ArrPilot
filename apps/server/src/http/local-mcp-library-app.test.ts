@@ -10,6 +10,12 @@ import {
   diagnosticsAppUri,
   queueAppUri,
   healthAppUri,
+  wantedAppUri,
+  qualityAppUri,
+  loadQualityApp,
+  registerQualityApp,
+  loadWantedApp,
+  registerWantedApp,
   loadInstanceHealthApp,
   registerInstanceHealthApp,
   loadDownloadQueueApp,
@@ -59,6 +65,8 @@ test("library App asset loader fails closed when absent, oversized, malformed or
     expect(loadSourceDiagnosticsApp(url)).toBe(html);
     expect(loadDownloadQueueApp(url)).toBe(html);
     expect(loadInstanceHealthApp(url)).toBe(html);
+    expect(loadWantedApp(url)).toBe(html);
+    expect(loadQualityApp(url)).toBe(html);
     const alias = join(dir, "alias.html");
     await symlink(path, alias);
     expect(loadLibraryOverviewApp(pathToFileURL(alias))).toBeNull();
@@ -93,6 +101,16 @@ test("MCP App resource metadata is normalized, private and static; no data tool 
     expect(health).toEqual({
       ui: { resourceUri: healthAppUri, visibility: ["model", "app"] },
       "ui/resourceUri": healthAppUri,
+    });
+    const wanted = registerWantedApp(server, html);
+    expect(wanted).toEqual({
+      ui: { resourceUri: wantedAppUri, visibility: ["model", "app"] },
+      "ui/resourceUri": wantedAppUri,
+    });
+    const quality = registerQualityApp(server, html);
+    expect(quality).toEqual({
+      ui: { resourceUri: qualityAppUri, visibility: ["model", "app"] },
+      "ui/resourceUri": qualityAppUri,
     });
     return server;
   });
@@ -139,6 +157,8 @@ test("MCP App resource metadata is normalized, private and static; no data tool 
           { uri: diagnosticsAppUri, mimeType: libraryAppMime, _meta: metadata },
           { uri: queueAppUri, mimeType: libraryAppMime, _meta: metadata },
           { uri: healthAppUri, mimeType: libraryAppMime, _meta: metadata },
+          { uri: wantedAppUri, mimeType: libraryAppMime, _meta: metadata },
+          { uri: qualityAppUri, mimeType: libraryAppMime, _meta: metadata },
         ],
       },
     });
@@ -185,6 +205,30 @@ test("MCP App resource metadata is normalized, private and static; no data tool 
         contents: [
           {
             uri: queueAppUri,
+            mimeType: libraryAppMime,
+            text: html,
+            _meta: metadata,
+          },
+        ],
+      },
+    });
+    expect(await rpc("resources/read", { uri: qualityAppUri })).toMatchObject({
+      result: {
+        contents: [
+          {
+            uri: qualityAppUri,
+            mimeType: libraryAppMime,
+            text: html,
+            _meta: metadata,
+          },
+        ],
+      },
+    });
+    expect(await rpc("resources/read", { uri: wantedAppUri })).toMatchObject({
+      result: {
+        contents: [
+          {
+            uri: wantedAppUri,
             mimeType: libraryAppMime,
             text: html,
             _meta: metadata,

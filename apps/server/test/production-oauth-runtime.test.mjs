@@ -34,6 +34,10 @@ import {
   loadInstanceHealthApp,
   calendarAppUri,
   loadGroupedCalendarApp,
+  wantedAppUri,
+  qualityAppUri,
+  loadQualityApp,
+  loadWantedApp,
 } from "../dist/http/local-mcp-library-app.js";
 import { assembleProductionWebRuntime } from "../dist/application/assemble-production-web-runtime.js";
 import { createProductionPrivateHttpArrReadChannel } from "../dist/network/production-private-http-arr-read-channel.js";
@@ -1017,6 +1021,14 @@ test(
             assert.ok(denied.body.includes('"isError":true'), denied.body);
             assert.equal(nativeHits.length, before);
           }
+          assert.equal(
+            tools.body.includes(wantedAppUri),
+            qualityScope && loadWantedApp() !== null,
+          );
+          assert.equal(
+            tools.body.includes(qualityAppUri),
+            qualityScope && loadQualityApp() !== null,
+          );
           if (qualityScope) {
             const before = nativeHits.length;
             const callQuality = (name, args) =>
@@ -1727,6 +1739,11 @@ test(
                   profile.body.includes("Fixture profile"),
                 profile.body,
               );
+              if (loadQualityApp())
+                assert.ok(
+                  profile.body.includes('"arrpilot/qualitySelection"'),
+                  profile.body,
+                );
               const wanted = await callScoped("read_local_arr_wanted_page", {
                 source,
                 mode: "missing",
@@ -1736,6 +1753,11 @@ test(
                   wanted.body.includes("Synthetic missing movie"),
                 wanted.body,
               );
+              if (loadWantedApp())
+                assert.ok(
+                  wanted.body.includes('"arrpilot/wantedSelection"'),
+                  wanted.body,
+                );
               const metadata = await callScoped("search_local_radarr_titles", {
                 source,
                 query: { mode: "tmdb", id: 12345 },

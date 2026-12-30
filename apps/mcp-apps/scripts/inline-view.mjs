@@ -17,7 +17,9 @@ assert.ok(
       (mode === "calendar" ||
         mode === "diagnostics" ||
         mode === "queue" ||
-        mode === "health")),
+        mode === "health" ||
+        mode === "wanted" ||
+        mode === "quality")),
 );
 const output = new URL("../dist/", import.meta.url);
 const dir = mode ? new URL(`${mode}-build/`, output) : output;
@@ -30,7 +32,11 @@ const filename =
         ? "download-queue.html"
         : mode === "health"
           ? "instance-health.html"
-          : "library-overview.html";
+          : mode === "wanted"
+            ? "wanted-media.html"
+            : mode === "quality"
+              ? "quality-profiles.html"
+              : "library-overview.html";
 const htmlFile = new URL(mode ? `${mode}.html` : "index.html", dir);
 const html = await readFile(htmlFile, "utf8");
 const scripts = [

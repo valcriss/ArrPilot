@@ -39,6 +39,10 @@ The [MCP Apps SDK](https://github.com/modelcontextprotocol/ext-apps) is pinned f
 
 `get_instance_health` advertises `ui://arrpilot/instance-health.html` when the asset is valid and read-only health grants permit it. The view separates observed coverage, availability during eligible time, maintenance, unknown periods, staleness, latency and incidents. Explicit period changes and refresh preserve the source and scope; no new native request or write. Incoherent data or revoked rights clear old results; the conversational tool remains available. Local SDK/sandbox qualification only.
 
+`read_local_arr_wanted_page` also advertises `ui://arrpilot/wanted-media.html` with a valid bundle and the relevant grant (`quality:read` in production). It preserves the exact source, missing/cutoff mode, monitored filter, optional first-page queue triage and separately observed source totals. Only page navigation and explicit refresh are available. No targeted-search plans/selection previews, commands, download eligibility or physical file proof. An unavailable or unbound result clears the view.
+
+`read_local_arr_quality_profiles` advertises `ui://arrpilot/quality-profiles.html` with a valid bundle and the relevant grant (`quality:read` in production). It shows the native list and explicit visible profile details, quality/group order, allowed flags, cutoff and declared signed format scores. Refresh, back and detail navigation retain the exact source. No media target assessment, cache reuse, search, download eligibility or write. Incoherent or unbound results clear the view.
+
 ## Acceptance record for the two real clients
 
 Run separately for Claude and ChatGPT, using the same candidate revision and a test environment containing only synthetic data and sources. Opening a test HTTPS endpoint, its network scope and any write rehearsal require separate authorization. Do not use personal Arr accounts, keys or instances. Before the session, verify the host and account's current capabilities (custom connector, OAuth, tools and MCP Apps), without assuming availability.
