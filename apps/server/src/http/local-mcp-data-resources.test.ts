@@ -1,6 +1,8 @@
 import {
   libraryAppUri,
   loadLibraryOverviewApp,
+  queueAppUri,
+  loadDownloadQueueApp,
 } from "./local-mcp-library-app.js";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
 import { expect, test, vi } from "vitest";
@@ -247,10 +249,21 @@ test("dynamic MCP resources only read exact authorized resource URIs through the
       .map((e: { uri: string }) => e.uri)
       .sort();
     expect(staticResources).toEqual(
-      loadLibraryOverviewApp()
-        ? ["arrpilot://help", libraryAppUri].sort()
-        : ["arrpilot://help"],
+      [
+        "arrpilot://help",
+        ...(loadLibraryOverviewApp() ? [libraryAppUri] : []),
+        ...(loadDownloadQueueApp() ? [queueAppUri] : []),
+      ].sort(),
     );
+    if (loadDownloadQueueApp()) {
+      const view = await result("resources/read", { uri: queueAppUri });
+      expect(view.result.contents[0]).toMatchObject({
+        uri: queueAppUri,
+        mimeType: "text/html;profile=mcp-app",
+      });
+      expect(readQueue).not.toHaveBeenCalled();
+      await rejected(queueAppUri + "?source=" + foreign);
+    }
     const templates = await result("resources/templates/list");
     expect(
       templates.result.resourceTemplates

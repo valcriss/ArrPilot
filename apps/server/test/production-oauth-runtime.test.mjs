@@ -27,6 +27,12 @@ import { URL, URLSearchParams } from "node:url";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { createSecretEnvelope } from "@arrpilot/security";
+import {
+  loadDownloadQueueApp,
+  queueAppUri,
+  healthAppUri,
+  loadInstanceHealthApp,
+} from "../dist/http/local-mcp-library-app.js";
 import { assembleProductionWebRuntime } from "../dist/application/assemble-production-web-runtime.js";
 import { createProductionPrivateHttpArrReadChannel } from "../dist/network/production-private-http-arr-read-channel.js";
 import {
@@ -640,6 +646,16 @@ test(
               extraScope,
               name,
             );
+          assert.equal(
+            tools.body.includes(queueAppUri),
+            extraScope && loadDownloadQueueApp() !== null,
+            "download queue UI requires the download scope and a valid bundle",
+          );
+          assert.equal(
+            tools.body.includes(healthAppUri),
+            extraScope && loadInstanceHealthApp() !== null,
+            "health UI requires the health scope and a valid bundle",
+          );
           const instances = await send("/mcp", {
             authorization: access.access_token,
             body: {
@@ -786,6 +802,16 @@ test(
                 const response = await callScoped(name, args);
                 assert.equal(response.status, 200, response.body);
                 assert.ok(response.body.includes(marker), response.body);
+                if (
+                  name === "read_local_arr_download_queue" &&
+                  loadDownloadQueueApp()
+                ) {
+                  assert.ok(
+                    response.body.includes('"arrpilot/queueSelection"'),
+                    response.body,
+                  );
+                  assert.ok(response.body.includes(source), response.body);
+                }
                 assert.ok(
                   !response.body.includes('"isError":true'),
                   response.body,

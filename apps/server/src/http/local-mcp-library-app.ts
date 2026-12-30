@@ -5,6 +5,8 @@ import type { McpServer } from "@modelcontextprotocol/server";
 export const libraryAppUri = "ui://arrpilot/library-overview.html";
 export const calendarAppUri = "ui://arrpilot/grouped-calendar.html";
 export const diagnosticsAppUri = "ui://arrpilot/source-diagnostics.html";
+export const queueAppUri = "ui://arrpilot/download-queue.html";
+export const healthAppUri = "ui://arrpilot/instance-health.html";
 export const libraryAppMime = "text/html;profile=mcp-app";
 const maxBytes = 512 * 1024;
 const file = new URL(
@@ -38,6 +40,19 @@ export function loadGroupedCalendarApp(
 export function loadSourceDiagnosticsApp(
   path = new URL(
     "../../../mcp-apps/dist/source-diagnostics.html",
+    import.meta.url,
+  ),
+): string | null {
+  return loadApp(path);
+}
+export function loadDownloadQueueApp(
+  path = new URL("../../../mcp-apps/dist/download-queue.html", import.meta.url),
+): string | null {
+  return loadApp(path);
+}
+export function loadInstanceHealthApp(
+  path = new URL(
+    "../../../mcp-apps/dist/instance-health.html",
     import.meta.url,
   ),
 ): string | null {
@@ -115,6 +130,32 @@ export function registerSourceDiagnosticsApp(
     "arrpilot_source_diagnostics_view",
     "ArrPilot source diagnostics",
     "diagnostics",
+  );
+}
+export function registerDownloadQueueApp(
+  server: Pick<McpServer, "registerResource">,
+  html: string,
+) {
+  return registerReadOnlyApp(
+    server,
+    html,
+    queueAppUri,
+    "arrpilot_download_queue_view",
+    "ArrPilot download queue",
+    "download queue",
+  );
+}
+export function registerInstanceHealthApp(
+  server: Pick<McpServer, "registerResource">,
+  html: string,
+) {
+  return registerReadOnlyApp(
+    server,
+    html,
+    healthAppUri,
+    "arrpilot_instance_health_view",
+    "ArrPilot instance health",
+    "instance health",
   );
 }
 function registerReadOnlyApp(

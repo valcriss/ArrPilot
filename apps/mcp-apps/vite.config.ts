@@ -5,7 +5,10 @@ export default defineConfig(({ mode }) => ({
     cssCodeSplit: false,
     assetsInlineLimit: 0,
     sourcemap: false,
-    ...(mode === "calendar" || mode === "diagnostics"
+    ...(mode === "calendar" ||
+    mode === "diagnostics" ||
+    mode === "queue" ||
+    mode === "health"
       ? {
           outDir: `dist/${mode}-build`,
           rollupOptions: { input: `${mode}.html` },
