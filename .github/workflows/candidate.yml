@@ -232,6 +232,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
+    outputs:
+      verification_attempt: ${{ steps.receipt.outputs.verification_attempt }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -263,5 +265,54 @@ jobs:
         with:
           name: isolated-candidate-verified-${{ github.run_attempt }}
           path: ${{ runner.temp }}/candidate-verified.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - id: receipt
+        run: echo "verification_attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  deployment-config:
+    name: Bundle the exact verified candidate configuration
+    needs: [verify, publish, verified]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.verify.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: isolated-candidate-verified-${{ needs.verified.outputs.verification_attempt }}
+          path: ${{ runner.temp }}/deployment-config
+          digest-mismatch: error
+      - name: Produce reproducible candidate package, not a release
+        env:
+          REVISION: ${{ needs.verify.outputs.revision }}
+          RUNTIME_DIGEST: ${{ needs.publish.outputs.runtime_digest }}
+          INIT_DIGEST: ${{ needs.publish.outputs.initializer_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$REVISION" =~ ^[a-f0-9]{40}$ && "$RUNTIME_DIGEST" =~ ^sha256:[a-f0-9]{64}$ && "$INIT_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          d="$RUNNER_TEMP/deployment-config"
+          note="$d/candidate-verified.json"
+          [[ -f "$note" && ! -L "$note" ]]
+          jq -e --arg rev "$REVISION" --arg run "$GITHUB_RUN_ID" --arg r "$RUNTIME_DIGEST" --arg i "$INIT_DIGEST" '
+            .schema==1 and .revision==$rev and .runId==$run and .runtimeDigest==$r and .initializerDigest==$i and
+            .status=="isolated-candidate-verified" and .releaseReady==false and
+            .verified.anonymousPull==true and .verified.attestations==true and .verified.isolatedCompose==true and
+            .verified.productionReady==false and .verified.publicIngress==false and .verified.userLogin==false and
+            .verified.nativePlatforms==["linux/amd64","linux/arm64"]' "$note" >/dev/null
+          python3 docker/production/build-deployment-kit.py "$d/arrpilot-deployment.zip" \
+            --revision "$REVISION" --runtime "ghcr.io/valcriss/arrpilot-candidate@$RUNTIME_DIGEST" \
+            --initializer "ghcr.io/valcriss/arrpilot-initializer-candidate@$INIT_DIGEST"
+          (cd "$d" && sha256sum arrpilot-deployment.zip candidate-verified.json > SHA256SUMS && sha256sum --strict -c SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: candidate-deployment-config-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/deployment-config/
           if-no-files-found: error
           retention-days: 30

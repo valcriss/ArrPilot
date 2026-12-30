@@ -38,11 +38,11 @@ class PrivateReadKit(unittest.TestCase):
         first = self.work / "one.zip"
         self.assertEqual(first.read_bytes(), (self.work / "two.zip").read_bytes())
         sources = {
-            ".env.example": ".env.example",
+            ".env.example": "docker/installation-rehearsal.env.example",
             "arrpilot-local.py": "docker/private-read-kit/arrpilot-local.py",
             "arrpilot-mcp-check.py": "docker/private-read-kit/arrpilot-mcp-check.py",
             "README.md": "docker/private-read-kit/README.md",
-            "docker-compose.yml": "docker-compose.yml",
+            "docker-compose.yml": "docker/installation-rehearsal.compose.yml",
             "private-read.compose.yaml": "docker/private-read.compose.yaml",
         }
         with ZipFile(first) as kit:

@@ -79,6 +79,8 @@ jobs:
       - name: Render and review a fictional production Compose candidate offline
         run: |
           bash tests/docker/production-compose-review-smoke.sh
+          python3 -m unittest discover -s tests/docker -p 'test_production_deployment_package.py'
+          bash tests/docker/production-proxy-envelope-ci.sh
           bash tests/docker/private-web-service-compose-smoke.sh
       - name: Verify the manual candidate publication contracts
         run: |
@@ -317,7 +319,7 @@ jobs:
         run: bash tests/docker/mailpit-notification-smoke.sh arrpilot-local:smoke
       - name: Check isolated Compose persistence and offline recovery
         run: bash tests/docker/compose-smoke.sh arrpilot-local:smoke arrpilot-local:init
-      - name: Verify the root installation Compose in isolation
+      - name: Verify the separate installation Compose in isolation
         run: |
           node --test tests/docker/installation-preflight.test.mjs
           bash tests/docker/installation-smoke.sh arrpilot-local:smoke arrpilot-local:init recreation-only

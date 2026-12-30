@@ -1,7 +1,8 @@
 # Rehearse a Docker installation
 
-The root `docker-compose.yml` is an isolated installation rehearsal, **not a
-production deployment**. It uses two images already loaded on the host: a
+The separate `docker/installation-rehearsal.compose.yml` is an isolated
+installation rehearsal, **not a production deployment**. In the extracted private
+read kit, this file retains the name `docker-compose.yml`. It uses two images already loaded on the host: a
 runtime and a separate initializer from the same build and native CPU
 architecture. It does not build, pull or expose an image. The container has no
 external network and publishes no port. The Web interface, MCP and Arr
@@ -9,7 +10,11 @@ connections are not enabled by this configuration.
 
 ## Choose the inputs and review the plan
 
-Copy `.env.example` to `.env` and fill in the two image references. Use the
+Run the following examples from the repository root. In an extracted kit,
+use `-f docker-compose.yml` instead; its content is identical.
+
+From the repository, copy `docker/installation-rehearsal.env.example` to a
+private `.env` (the extracted kit retains `.env.example`) and fill in the two image references. Use the
 exact tags or digests of the local images, not `latest`. For example, ArrPilot's
 local CI builds `arrpilot-local:smoke` and `arrpilot-local:init`. These are
 examples for a matching local build, not published image names. Do not copy
@@ -24,7 +29,7 @@ docker image inspect arrpilot-local:smoke arrpilot-local:init >/dev/null
 # Use a private, disposable rendered file; do not paste it into a public log.
 rendered=$(mktemp)
 result=0
-docker compose --env-file .env --profile preflight --profile maintenance --profile operator \
+docker compose --project-directory . -f docker/installation-rehearsal.compose.yml --env-file .env --profile preflight --profile maintenance --profile operator \
   config --format json > "$rendered" &&
   node docker/installation-preflight.mjs "$rendered" || result=$?
 rm -f -- "$rendered"
@@ -43,9 +48,9 @@ On a fresh **test** installation, run the initializer once while the server is
 stopped. Then start the runtime without an image build or pull:
 
 ```sh
-docker compose --env-file .env --profile maintenance run --rm --no-deps --pull never first-run
-docker compose --env-file .env --profile preflight up -d --no-deps --no-build --pull never server
-docker compose --env-file .env --profile preflight ps
+docker compose --project-directory . -f docker/installation-rehearsal.compose.yml --env-file .env --profile maintenance run --rm --no-deps --pull never first-run
+docker compose --project-directory . -f docker/installation-rehearsal.compose.yml --env-file .env --profile preflight up -d --no-deps --no-build --pull never server
+docker compose --project-directory . -f docker/installation-rehearsal.compose.yml --env-file .env --profile preflight ps
 ```
 
 The image probes process liveness inside the container. A healthy process is
@@ -55,7 +60,7 @@ initializer does not run implicitly when the server starts. Stopping or
 recreating the service does not erase the named installation volume.
 
 ```sh
-docker compose --env-file .env --profile preflight stop server
+docker compose --project-directory . -f docker/installation-rehearsal.compose.yml --env-file .env --profile preflight stop server
 ```
 
 Do not use `down --volumes` on a volume you want to keep. CI uses a unique
@@ -72,9 +77,9 @@ network access, published port or persistent Docker logs. Use neither
 commands.
 
 ```sh
-docker compose --env-file .env --profile preflight stop server
-docker compose --env-file .env --profile operator run --rm --no-deps --pull never operator bootstrap-token
-docker compose --env-file .env --profile operator run --rm --no-deps --pull never operator bootstrap-terminal
+docker compose --project-directory . -f docker/installation-rehearsal.compose.yml --env-file .env --profile preflight stop server
+docker compose --project-directory . -f docker/installation-rehearsal.compose.yml --env-file .env --profile operator run --rm --no-deps --pull never operator bootstrap-token
+docker compose --project-directory . -f docker/installation-rehearsal.compose.yml --env-file .env --profile operator run --rm --no-deps --pull never operator bootstrap-terminal
 ```
 
 The token is displayed once and expires. Enter it, the administrator email
@@ -95,7 +100,7 @@ ownership that preserve the private mode and allow that mapped user to
 read. Keep the file separate from the database backup.
 
 ```sh
-docker compose --env-file .env --profile operator run --rm --no-deps --pull never \
+docker compose --project-directory . -f docker/installation-rehearsal.compose.yml --env-file .env --profile operator run --rm --no-deps --pull never \
   --volume /private/path/arrpilot-operator.key:/run/arrpilot-operator.key:ro \
   --env ARRPILOT_ENCRYPTION_KEY_FILE=/run/arrpilot-operator.key \
   operator totp-terminal
@@ -137,7 +142,7 @@ administrator, unconfirmed 2FA and a confirmed factor, without showing any
 credentials:
 
 ```sh
-docker compose --env-file .env --profile preflight run --rm --no-deps --pull never \
+docker compose --project-directory . -f docker/installation-rehearsal.compose.yml --env-file .env --profile preflight run --rm --no-deps --pull never \
   --entrypoint node server /app/apps/server/dist/local-admin.js doctor
 ```
 

@@ -9,3 +9,5 @@ services:
         source: "${ARRPILOT_QUALIFICATION_APPROVAL:?Separate private file owned by service UID 10001, mode 0600}"
         target: /run/arrpilot-approvals/sources.json
         read_only: true
+        bind:
+          create_host_path: false

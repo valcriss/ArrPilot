@@ -57,6 +57,8 @@ env_file="$scratch/fixture.env"
 printf 'ARRPILOT_INSTALL_SERVER_IMAGE=%s\nARRPILOT_INSTALL_INIT_IMAGE=%s\nARRPILOT_INSTALL_INTERNAL_PORT=%s\n' \
   "$runtime" "$initializer" "$port" > "$env_file"
 source_dir=$root
+base_file="$root/docker/installation-rehearsal.compose.yml"
+sample_file="$root/docker/installation-rehearsal.env.example"
 overlay="$root/docker/private-read.compose.yaml"
 if [[ "$mode" == operator ]]; then
   revision=$(git -C "$root" rev-parse HEAD)
@@ -97,9 +99,11 @@ if [[ "$mode" == operator ]]; then
       -e "s|^ARRPILOT_INSTALL_INIT_IMAGE=$|ARRPILOT_INSTALL_INIT_IMAGE=$initializer|" \
       -e "s|^ARRPILOT_INSTALL_INTERNAL_PORT=8080$|ARRPILOT_INSTALL_INTERNAL_PORT=$port|" "$env_file"
   fi
+  base_file="$source_dir/docker-compose.yml"
+  sample_file="$source_dir/.env.example"
   launcher=(python3 "$source_dir/arrpilot-local.py" --project "$project")
 fi
-base=(docker compose --project-directory "$source_dir" --project-name "$project" -f "$source_dir/docker-compose.yml")
+base=(docker compose --project-directory "$source_dir" --project-name "$project" -f "$base_file")
 compose=("${base[@]}" --env-file "$env_file")
 profiles=(--profile preflight --profile maintenance --profile operator)
 review() {
@@ -107,7 +111,7 @@ review() {
 }
 
 # Reject an unedited sample and misconfigured port without starting anything.
-if "${base[@]}" --env-file "$source_dir/.env.example" "${profiles[@]}" config --quiet >/dev/null 2>&1; then
+if "${base[@]}" --env-file "$sample_file" "${profiles[@]}" config --quiet >/dev/null 2>&1; then
   echo "Unconfigured images were not rejected." >&2
   exit 1
 fi
