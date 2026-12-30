@@ -630,7 +630,7 @@ export function createLocalPrivateOAuthTokenReader({
   enableReleaseGrab = false,
 }: {
   resource: URL;
-  clientId: string;
+  clientId?: string;
   findToken: (token: string) => Promise<AccessToken | undefined>;
   admitsClient?: (clientId: string) => Promise<boolean>;
   readConsent: (

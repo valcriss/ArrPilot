@@ -12,6 +12,7 @@
     "src/startup-check.mjs",
     "src/durable-oauth-provider-state.mjs",
     "src/durable-oauth-read-consent.mjs",
+    "src/production-oauth-read-grant.mjs",
     "src/first-admin.ts",
     "src/index.mjs",
     "src/issue-bootstrap-token.ts",

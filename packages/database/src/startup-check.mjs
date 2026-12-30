@@ -274,6 +274,31 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      openProductionOAuthReadGrants: async (options) => {
+        const { createProductionOAuthReadGrantStore } =
+          await import("./production-oauth-read-grant.mjs");
+        const state = createProductionOAuthReadGrantStore(
+          lease.database,
+          options,
+        );
+        return Object.freeze({
+          issuer: state.issuer,
+          activate: (input) => scope.run(() => state.activate(input)),
+          read: (client, id) => scope.run(() => state.read(client, id)),
+          renewVerifiedRefresh: (client, id, actor) =>
+            scope.run(() => state.renewVerifiedRefresh(client, id, actor)),
+          revokeSource: (client, id, actor, source) =>
+            scope.run(() => state.revokeSource(client, id, actor, source)),
+          revokeGrant: (client, id, actor) =>
+            scope.run(() => state.revokeGrant(client, id, actor)),
+          revokeReplay: (client, id, actor) =>
+            scope.run(() => state.revokeReplay(client, id, actor)),
+          list: (actor) => scope.run(() => state.list(actor)),
+          revokeReference: (actor, id, digest) =>
+            scope.run(() => state.revokeReference(actor, id, digest)),
+          close: () => state.close(),
+        });
+      },
       openDurableOAuthReadConsent: async (options) => {
         const { createDurableOAuthReadConsent } =
           await import("./durable-oauth-read-consent.mjs");

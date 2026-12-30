@@ -1,4 +1,8 @@
 import type {
+  ProductionOAuthReadGrantOptions,
+  ProductionOAuthReadGrantStore,
+} from "./production-oauth-read-grant.mjs";
+import type {
   DurableOAuthReadConsent,
   DurableOAuthReadConsentOptions,
 } from "./durable-oauth-read-consent.mjs";
@@ -529,6 +533,9 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         candidate: unknown,
       ) => Promise<"changed" | "stale" | "forbidden" | "invalid" | null>;
       /** Internal startup admission: redacted aggregate flags, no account data. */
+      readonly openProductionOAuthReadGrants: (
+        options: ProductionOAuthReadGrantOptions,
+      ) => Promise<ProductionOAuthReadGrantStore>;
       readonly openDurableOAuthReadConsent: (
         options: DurableOAuthReadConsentOptions,
       ) => Promise<DurableOAuthReadConsent>;

@@ -1,3 +1,4 @@
+import { ProductionOAuthGrantsPanel } from "./production-oauth-grants-panel";
 import { AccountSecurityPanel } from "./account-security-panel";
 import { DemoEpisodeBatchProvider } from "./demo-episode-batch-review";
 import { DemoMonitoringSimulations } from "./demo-monitoring-simulations";
@@ -167,6 +168,7 @@ export function App({
   privateAccountSecurity = false,
   privateSourceSetup = false,
   privateMcpCatalogue = false,
+  productionOAuthGrants = false,
 }: {
   sonarrFixture?: boolean;
   radarrFixture?: boolean;
@@ -185,6 +187,7 @@ export function App({
   privateAccountSecurity?: boolean;
   privateSourceSetup?: boolean;
   privateMcpCatalogue?: boolean;
+  productionOAuthGrants?: boolean;
 }) {
   const [locale, setLocale] = useState(readLocale);
   const t = copyFor(locale);
@@ -490,6 +493,9 @@ export function App({
           )}
           {page === "overview" && privateAccountSecurity && (
             <AccountSecurityPanel locale={locale} />
+          )}
+          {page === "mcp" && productionOAuthGrants && (
+            <ProductionOAuthGrantsPanel locale={locale} />
           )}
           {page === "overview" && monitoringRuleReviewFixture && (
             <DemoMonitoringRuleReview french={locale === "fr"} />

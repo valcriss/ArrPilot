@@ -2238,6 +2238,70 @@ export function assertDatabaseSchema(databasePath) {
         "DATABASE_SCHEMA_LAYOUT",
       );
     }
+    // The production grant table is security-critical. Compare every CREATE
+    // statement (including exact checks and trigger bodies) from its canonical
+    // migration with the installed SQLite schema, not just names or substrings.
+    const productionGrantMigration = manifest.get(
+      "20261230000000_oauth_production_read_grants",
+    );
+    requireSchema(productionGrantMigration, "DATABASE_SCHEMA_LAYOUT");
+    const productionStatements = productionGrantMigration.sql
+      .split(/\n(?=CREATE |INSERT |-- |COMMIT;)/u)
+      .filter((part) => part.startsWith("CREATE "));
+    const productionObjects = db
+      .prepare(
+        "SELECT name,sql FROM sqlite_schema WHERE name GLOB 'oauth_production_read_*' AND sql IS NOT NULL",
+      )
+      .all();
+    requireSchema(
+      productionStatements.length === productionObjects.length,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const statement of productionStatements) {
+      const name =
+        /^CREATE (?:TABLE|(?:UNIQUE )?INDEX|TRIGGER) ([a-z0-9_]+)/u.exec(
+          statement,
+        )?.[1];
+      requireSchema(
+        name &&
+          productionObjects.some(
+            (row) =>
+              row.name === name &&
+              row.sql.trim() === statement.trim().replace(/;$/u, ""),
+          ),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    const productionClock = db
+      .prepare(
+        "SELECT count(*) AS n,min(singleton) AS id,min(high_water_ms) AS t FROM oauth_production_read_clock",
+      )
+      .get();
+    requireSchema(
+      productionClock?.n === 1 &&
+        productionClock.id === 1 &&
+        Number.isSafeInteger(productionClock.t) &&
+        productionClock.t >= 0 &&
+        productionClock.t <= 253370764800000,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    const replayNoticeMigration = manifest.get(
+      "20261230001000_oauth_replay_notice",
+    );
+    requireSchema(replayNoticeMigration, "DATABASE_SCHEMA_LAYOUT");
+    for (const name of [
+      "arr_account_security_notifications",
+      "arr_account_security_mfa_confirmed",
+    ]) {
+      const found = db
+        .prepare("SELECT sql FROM sqlite_schema WHERE name=?")
+        .get(name)?.sql;
+      requireSchema(
+        typeof found === "string" &&
+          replayNoticeMigration.sql.includes(found.trim() + ";"),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
     db.prepare(
       "SELECT id, token_digest, expires_at_ms, completed_at_ms FROM bootstrap_state LIMIT 0",

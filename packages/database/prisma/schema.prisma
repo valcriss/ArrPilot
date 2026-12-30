@@ -31,6 +31,7 @@ model UserAccount {
   transferConditionAcknowledgements ArrTransferConditionEpisode[]
   downloadNotificationPreferences ArrDownloadNotificationPreference[]
   accountSecurityNotifications ArrAccountSecurityNotification[]
+  oauthProductionReadGrants OAuthProductionReadGrant[]
   notificationDeliveryRoutes ArrNotificationDeliveryRoute[] @relation("NotificationDeliveryRecipient")
   notificationDeliveryApprovals ArrNotificationDeliveryRoute[] @relation("NotificationDeliveryApprover")
   notificationDeliveries ArrNotificationDelivery[]
@@ -190,6 +191,7 @@ model ArrInstanceGrant {
   sonarrCalendarSubscriptions ArrCalendarSubscription[] @relation("CalendarSonarrGrant")
   radarrCalendarSubscriptions ArrCalendarSubscription[] @relation("CalendarRadarrGrant")
   oauthReadConsentSources OAuthReadConsentSource[]
+  oauthProductionReadSources OAuthProductionReadSource[]
 
   @@id([userId, instanceId])
   @@index([instanceId])
@@ -1652,4 +1654,42 @@ model OAuthProviderRevocation {
   reason String
   @@index([expiresAtMs])
   @@map("oauth_provider_revocations")
+}
+
+
+model OAuthProductionReadClock {
+  singleton Int @id
+  highWaterMs BigInt @map("high_water_ms")
+  @@map("oauth_production_read_clock")
+}
+model OAuthProductionReadGrant {
+  grantDigest String @id @map("grant_digest")
+  issuerDigest String @map("issuer_digest")
+  clientDigest String @map("client_digest")
+  clientKind String @map("client_kind")
+  approvalSessionId String @map("approval_session_id")
+  userId String @map("user_id")
+  scope String
+  createdAtMs BigInt @map("created_at_ms")
+  refreshedAtMs BigInt @map("refreshed_at_ms")
+  expiresAtMs BigInt @map("expires_at_ms")
+  revoked Boolean @default(false)
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  sources OAuthProductionReadSource[]
+  @@unique([grantDigest,userId], map:"oauth_production_read_grants_digest_user_key")
+  @@index([issuerDigest,userId], map:"oauth_production_read_grants_issuer_user_idx")
+  @@index([approvalSessionId], map:"oauth_production_read_grants_session_idx")
+  @@index([expiresAtMs], map:"oauth_production_read_grants_expires_idx")
+  @@map("oauth_production_read_grants")
+}
+model OAuthProductionReadSource {
+  grantDigest String @map("grant_digest")
+  userId String @map("user_id")
+  sourceId String @map("source_id")
+  consent OAuthProductionReadGrant @relation(fields:[grantDigest,userId],references:[grantDigest,userId],onDelete:Cascade,onUpdate:Restrict)
+  grant ArrInstanceGrant @relation(fields:[userId,sourceId],references:[userId,instanceId],onDelete:Cascade,onUpdate:Restrict)
+  @@id([grantDigest,sourceId])
+  @@index([userId,sourceId],map:"oauth_production_read_sources_user_source_idx")
+  @@index([sourceId],map:"oauth_production_read_sources_source_idx")
+  @@map("oauth_production_read_sources")
 }

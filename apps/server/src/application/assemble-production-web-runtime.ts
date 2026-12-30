@@ -1,4 +1,5 @@
 import { createBoundedSerialOperationQueue } from "./bounded-serial-operation-queue.js";
+import type { assembleProductionOAuthRuntime } from "./assemble-production-oauth-runtime.js";
 import { productionSourceSelectorsAdmitted } from "./production-source-action-policy.js";
 import { readPrivateArrApprovalFile } from "../infrastructure/private-arr-approval-file.js";
 import { Buffer } from "node:buffer";
@@ -52,6 +53,8 @@ export async function assembleProductionWebRuntime(
     throw new Error("Production Web database unavailable");
   const lease = acquired;
   let login: ReturnType<typeof createPrivateWebLogin> | undefined;
+  let oauth:
+    Awaited<ReturnType<typeof assembleProductionOAuthRuntime>> | undefined;
   let closing: Promise<void> | undefined;
   const verifiedSessions = new Map<string, true>();
   const operations = createBoundedSerialOperationQueue();
@@ -69,6 +72,7 @@ export async function assembleProductionWebRuntime(
       signal?.removeEventListener("abort", stop);
       verifiedSessions.clear();
       try {
+        oauth?.close();
         await operations.close();
         await login?.close();
       } finally {
@@ -99,6 +103,18 @@ export async function assembleProductionWebRuntime(
     }
     verifiedSessions.set(key, true);
     return true;
+  }
+  function resolveAuthenticatedSession(token: string) {
+    return operations.run(null, async () => {
+      if (!(await administratorReady())) return null;
+      const session = await resolveWebSession(token, lease.readWebSession);
+      if (!session) {
+        const key = sessionKey(token);
+        if (key) verifiedSessions.delete(key);
+        return null;
+      }
+      return remember(token) ? session : null;
+    });
   }
   try {
     if (!(await administratorReady()))
@@ -147,7 +163,29 @@ export async function assembleProductionWebRuntime(
           return guarded;
         })()
       : undefined;
-    const handler = createLocalWebLoginRoutes({
+    if (config.mcpEnabled) {
+      if (!approval)
+        throw new Error("Production OAuth requires explicit source approval");
+      const { assembleProductionOAuthRuntime } =
+        await import("./assemble-production-oauth-runtime.js");
+      oauth = await assembleProductionOAuthRuntime({
+        admission,
+        lease,
+        approval,
+        vault,
+        resolveSession: resolveAuthenticatedSession,
+        ...(env.ARRPILOT_OAUTH_MANUAL_CLIENT_ID &&
+        env.ARRPILOT_OAUTH_MANUAL_REDIRECT_URI
+          ? {
+              manualClient: {
+                id: env.ARRPILOT_OAUTH_MANUAL_CLIENT_ID,
+                redirectUri: env.ARRPILOT_OAUTH_MANUAL_REDIRECT_URI,
+              },
+            }
+          : {}),
+      });
+    }
+    const webHandler = createLocalWebLoginRoutes({
       port: config.listener.port,
       trustedEdge: {
         origin: config.origin,
@@ -156,6 +194,7 @@ export async function assembleProductionWebRuntime(
       },
       // A working authenticated draft UI is not a ready production MCP service.
       privateReadiness: async () => false,
+      ...(oauth ? { productionOAuthLoginNavigation: true as const } : {}),
       readAccountSecurityNotifications: (actor, digest) =>
         operations.run(null, () =>
           lease.readAccountSecurityNotifications(actor, digest),
@@ -186,18 +225,7 @@ export async function assembleProductionWebRuntime(
         const key = sessionKey(token);
         return !closing && key !== null && verifiedSessions.has(key);
       },
-      resolveSession(token) {
-        return operations.run(null, async () => {
-          if (!(await administratorReady())) return null;
-          const session = await resolveWebSession(token, lease.readWebSession);
-          if (!session) {
-            const key = sessionKey(token);
-            if (key) verifiedSessions.delete(key);
-            return null;
-          }
-          return remember(token) ? session : null;
-        });
-      },
+      resolveSession: resolveAuthenticatedSession,
       revokeSession(token, actor) {
         return operations.run(false, async () => {
           const digest = readWebSessionDigest(token);
@@ -218,7 +246,9 @@ export async function assembleProductionWebRuntime(
         ...page,
         html: page.html.replace(
           "data-packaged-preview>",
-          "data-packaged-preview data-private-account-security data-private-source-setup>",
+          "data-packaged-preview data-private-account-security data-private-source-setup" +
+            (oauth ? " data-production-oauth-grants" : "") +
+            ">",
         ),
       },
       privateSourceSetup: true,
@@ -260,7 +290,13 @@ export async function assembleProductionWebRuntime(
       throw new Error("Production Web admission cancelled");
     return Object.freeze({
       config,
-      handler,
+      async handler(
+        request: Parameters<typeof webHandler>[0],
+        response: Parameters<typeof webHandler>[1],
+      ) {
+        if (oauth && (await oauth.handleRequest(request, response))) return;
+        await webHandler(request, response);
+      },
       close,
       releaseReady: false as const,
     });

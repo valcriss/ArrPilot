@@ -14,7 +14,7 @@ const providerModels = new Set([
   "Session",
 ]);
 
-function parseKeys(value: unknown): Keys {
+export function parseDurableOAuthSigningKeys(value: unknown): Keys {
   const fail = () => new Error("OAuth fixture signing material unavailable");
   if (!value || typeof value !== "object" || Array.isArray(value)) throw fail();
   const data = value as Partial<Keys>;
@@ -81,7 +81,7 @@ export async function createDurableOAuthFixtureMaterial(
     }
     saved = await keyStore.find(id);
   }
-  const keys = parseKeys(saved);
+  const keys = parseDurableOAuthSigningKeys(saved);
   return Object.freeze({
     issuer,
     keys,

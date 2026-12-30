@@ -19,6 +19,9 @@ const supported = new Set([
   "ARRPILOT_LOG_LEVEL",
   "ARRPILOT_METRICS_ENABLED",
   "ARRPILOT_SOURCE_APPROVAL_FILE",
+  "ARRPILOT_PRODUCTION_MCP",
+  "ARRPILOT_OAUTH_MANUAL_CLIENT_ID",
+  "ARRPILOT_OAUTH_MANUAL_REDIRECT_URI",
 ]);
 const logLevels = new Set(["fatal", "error", "warn", "info", "debug", "trace"]);
 
@@ -42,6 +45,22 @@ export function readProductionWebRuntimeConfig(env: Env) {
   const review = reviewDeploymentConfiguration(env);
   const language = env.ARRPILOT_DEFAULT_LANGUAGE ?? "en";
   const approvalPath = env.ARRPILOT_SOURCE_APPROVAL_FILE;
+  const mcp = env.ARRPILOT_PRODUCTION_MCP;
+  const manualId = env.ARRPILOT_OAUTH_MANUAL_CLIENT_ID,
+    manualRedirect = env.ARRPILOT_OAUTH_MANUAL_REDIRECT_URI;
+  if (
+    (mcp !== undefined && mcp !== "0" && mcp !== "1") ||
+    (mcp === "1" && !approvalPath) ||
+    ((manualId !== undefined || manualRedirect !== undefined) &&
+      (mcp !== "1" ||
+        typeof manualId !== "string" ||
+        !/^arrpilot-manual-[A-Za-z0-9_-]{8,96}$/u.test(manualId) ||
+        ![
+          "https://chatgpt.com/connector_platform_oauth_redirect",
+          "https://claude.ai/api/mcp/auth_callback",
+        ].includes(manualRedirect ?? "")))
+  )
+    return null;
   if (
     approvalPath !== undefined &&
     (!approvalPath.startsWith("/") ||
@@ -89,6 +108,7 @@ export function readProductionWebRuntimeConfig(env: Env) {
     language,
     logLevel,
     metricsEnabled: false as const,
+    ...(mcp === "1" ? { mcpEnabled: true as const } : {}),
     releaseReady: false as const,
   });
 }

@@ -582,3 +582,54 @@ test("dynamic client records have a separately bounded capacity and cannot exten
   await b.adapter("Client").upsert("after-expiry", metadata, 600);
   assert.deepEqual(await b.adapter("Client").find("after-expiry"), metadata);
 });
+
+test("explicit production provider namespace permits immutable renewable registrations without altering fixture limits", async (t) => {
+  const f = fixture(t),
+    realIssuer = "https://arrpilot.example.com";
+  for (const invalid of [
+    issuer,
+    "https://127.0.0.1",
+    "https://localhost",
+    "http://arrpilot.example.com",
+  ])
+    assert.throws(() => f.create({ mode: "production", issuer: invalid }));
+  const store = f.create({ mode: "production", issuer: realIssuer });
+  const client = "aprod-" + "a".repeat(32),
+    metadata = {
+      client_id: client,
+      redirect_uris: ["https://claude.ai/api/mcp/auth_callback"],
+      token_endpoint_auth_method: "none",
+    };
+  const ninety = 90 * 86400;
+  assert.equal(store.mode, "production");
+  await store.admit();
+  await store.adapter("Client").upsert(client, metadata, ninety, true);
+  await assert.rejects(
+    store
+      .adapter("Client")
+      .upsert(
+        client,
+        { ...metadata, redirect_uris: ["https://other.invalid"] },
+        ninety,
+      ),
+  );
+  await assert.rejects(
+    store.adapter("Client").upsert("too-long", metadata, ninety + 1),
+  );
+  assert.equal(
+    await store.renewProductionRegistration("not-registered"),
+    false,
+  );
+  f.time(1700000000000 + 89 * 86400000);
+  assert.equal(await store.renewProductionRegistration(client), true);
+  const saved = await store.adapter("Client").find(client);
+  assert.deepEqual(saved, metadata);
+  store.close();
+  const restarted = f.create({ mode: "production", issuer: realIssuer });
+  f.time(1700000000000 + 91 * 86400000);
+  assert.deepEqual(await restarted.adapter("Client").find(client), metadata);
+  await assert.rejects(f.create({ issuer: realIssuer }).admit());
+  f.time(1700000000000 + 180 * 86400000);
+  assert.equal(await restarted.adapter("Client").find(client), undefined);
+  assert.equal(await restarted.renewProductionRegistration(client), false);
+});

@@ -101,6 +101,8 @@ function requireNoRestoredAccess(file) {
       .get();
     if (present !== 0) throw recoveryError("RECOVERY_ACCESS_REMAINS");
     for (const name of [
+      "oauth_production_read_sources",
+      "oauth_production_read_grants",
       "oauth_read_consent_sources",
       "oauth_read_consents",
       "oauth_provider_state",
