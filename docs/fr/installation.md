@@ -96,3 +96,7 @@ L’overlay distinct `compose.web-mcp.example.yml` active `ARRPILOT_PRODUCTION_M
 L’unique URI CIMD exacte de ChatGPT est lue via DNS public IPv4 prudemment vérifié et TLS direct épinglé (2,5 s et 4 Kio, aucune redirection ni URI secondaire). L’inscription dynamique immuable accepte uniquement les URI de callback documentées et reste libellée « client enregistré », sans assimiler son identité à Claude ou ChatGPT. Un client manuel facultatif exige les deux valeurs exactes. Un banc local de forme production vérifie PKCE, MFA persisté, consentement, initialisation MCP opaque et rejeu sans contacter un vrai fournisseur ni un Arr privé. Les vrais clients et le déploiement conteneur/proxy restent à qualifier séparément.
 
 Suite : [administration](/fr/administration).
+
+### Installation PWA et mode hors connexion
+
+La route HTTPS de production fournit un manifest et des icônes locaux. Après l’ouverture de connexion ou du tableau de bord, un service worker réseau uniquement permet l’installation selon le navigateur. En cas de perte du réseau, seules les navigations exactes / et /login peuvent afficher un écran statique hors connexion. Aucun contenu authentifié, API, jeton, cookie ou requête OAuth/MCP n’est mis en cache ou rejoué. Les autres chemins restent indisponibles. L’installation iOS/Android et les navigateurs réels restent à qualifier.

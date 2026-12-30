@@ -96,3 +96,7 @@ The separate `compose.web-mcp.example.yml` overlay enables `ARRPILOT_PRODUCTION_
 ChatGPT's one exact CIMD URI uses pinned, conservatively vetted public IPv4 DNS answers and direct TLS (2.5 seconds and 4 KiB, no redirects or secondary URLs). Immutable dynamic registrations use exact admitted callback URIs and are labelled registered clients, not assumed to be Claude or ChatGPT. An optional manual client requires both exact configured values. A production-shaped local test verifies real PKCE, persisted MFA, consent, opaque MCP initialization and refresh replay without contacting an actual vendor or private Arr service. The real client and container/proxy rollout remain separate evidence requirements.
 
 Next: [administrator setup](/administration).
+
+### PWA installation and offline mode
+
+The production HTTPS route supplies a local manifest and icons. Login and dashboard register a network-only service worker for supported browsers. On network failure, only exact / and /login navigations can return a static offline page. No authenticated content, API payload, token, cookie or OAuth/MCP request is cached or replayed. Other paths remain unavailable. Real iOS/Android installation and browser acceptance remain to be qualified.

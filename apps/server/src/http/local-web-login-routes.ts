@@ -378,6 +378,7 @@ import {
   privateArrDraftAdditionPath,
 } from "./local-arr-draft-page.js";
 import { createWebBrowserAdmission } from "./web-browser-admission.js";
+import { productionPwaAsset, productionPwaHead } from "./production-pwa.js";
 import { admitsProductionSourceAction } from "../application/production-source-action-policy.js";
 
 type Login = Pick<
@@ -1359,6 +1360,24 @@ export function createLocalWebLoginRoutes(
         })
         .end(result);
       return;
+    }
+    if (trustedEdge && request.method === "GET") {
+      const asset = productionPwaAsset(request.url);
+      if (asset)
+        return response
+          .writeHead(200, {
+            ...security,
+            Connection: "close",
+            "Content-Type": asset.contentType,
+            ...("worker" in asset
+              ? {
+                  "Service-Worker-Allowed": "/",
+                  "Content-Security-Policy":
+                    "default-src 'none'; script-src 'self'; connect-src 'self'",
+                }
+              : {}),
+          })
+          .end(asset.body);
     }
     if (request.method === "GET" && request.url === "/login") {
       return response
@@ -4084,9 +4103,18 @@ export function createLocalWebLoginRoutes(
               Connection: "close",
               "Content-Type": "text/html; charset=utf-8",
               "Content-Security-Policy":
-                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" +
+                (trustedEdge ? "; manifest-src 'self'; worker-src 'self'" : ""),
             })
-            .end(page.html);
+            .end(
+              trustedEdge
+                ? page.html.replace(
+                    "</head>",
+                    productionPwaHead +
+                      '<script src="/pwa/register.js" defer></script></head>',
+                  )
+                : page.html,
+            );
         }
       }
       if (

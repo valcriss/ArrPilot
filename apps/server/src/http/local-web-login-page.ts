@@ -1,4 +1,8 @@
 import { createHash } from "node:crypto";
+import {
+  productionPwaHead,
+  productionPwaRegistration,
+} from "./production-pwa.js";
 
 const loginScript = (
   path: "/api/v1/demo/login/" | "/api/v1/session/",
@@ -71,16 +75,22 @@ button { font: inherit; padding: .5rem 1rem; }
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("base64");
 
-function loginPage(script: string, notice: string) {
+function loginPage(script: string, notice: string, productionPwa = false) {
+  const fullScript = productionPwa
+    ? script + productionPwaRegistration
+    : script;
   const policy =
     "default-src 'none'; script-src 'sha256-" +
-    hash(script) +
+    hash(fullScript) +
     "'; style-src 'sha256-" +
     hash(style) +
-    "'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
+    "'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'" +
+    (productionPwa
+      ? "; manifest-src 'self'; img-src 'self'; worker-src 'self'"
+      : "");
   const html = `<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Connexion · ArrPilot</title><style>${style}</style></head>
+<title>Connexion · ArrPilot</title><style>${style}</style>${productionPwa ? productionPwaHead : ""}</head>
 <body><main><h1>Connexion ArrPilot</h1><p>${notice}</p>
 <form>
 <div id="account">
@@ -92,7 +102,7 @@ function loginPage(script: string, notice: string) {
 </div>
 <button type="submit">Continuer</button><p id="status" role="status"></p>
 </form>
-</main><script>${script}</script></body></html>`;
+</main><script>${fullScript}</script></body></html>`;
 
   return { html, policy } as const;
 }
@@ -114,9 +124,11 @@ export const proxyWebLoginPage = loginPage(
 export const productionWebLoginPage = loginPage(
   loginScript("/api/v1/demo/login/", true),
   "Connexion sécurisée à votre espace ArrPilot.",
+  true,
 );
 
 export const productionOAuthLoginPage = loginPage(
   loginScript("/api/v1/demo/login/", "production-oauth"),
   "Connexion sécurisée pour autoriser un client MCP.",
+  true,
 );
