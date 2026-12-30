@@ -47,3 +47,23 @@ Test both policy and identity:
 ```sh
 python3 -m unittest discover -s tests/docker -p 'test_private_release*.py'
 ```
+
+## Application version source
+
+The product version is read from the packaged `@arrpilot/core` manifest and
+shared by the built Web diagnostics and all MCP server identities. The local
+administration CLI additionally verifies that the server manifest agrees with
+the core manifest. No user-supplied runtime environment variable or registry
+tag changes the reported version.
+
+The future tag-authorized build must derive both manifest versions from the
+exact numeric Git tag on its isolated source snapshot, compile the Web bundle
+from that snapshot, and attach the matching OCI version label to **both**
+native images on each architecture. It must not rewrite a published digest.
+The pure `plan_versioned_manifests` function returns deterministic bytes
+for the two explicitly allowed manifests, without writing files or
+authenticating a tag. It rejects conflicting source versions, wrong package
+identities and extra files. The future executor must apply those bytes only
+to its verified disposable source archive, not the checkout.
+An unversioned build remains unversioned; no execution of the release build
+transformation, public registry writes or release trigger is implemented here.

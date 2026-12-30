@@ -1,3 +1,4 @@
+import { productVersion } from "@arrpilot/core";
 import {
   registerLocalPrivateCataloguePageTool,
   type ReadPage,
@@ -161,7 +162,7 @@ export function createLocalMcpOAuthCatalogue(options: {
     ({ authInfo }) => {
       const server = new McpServer({
         name: "arrpilot-oauth-fixture-reader",
-        version: "0.0.0",
+        version: productVersion,
       });
       const nativeHistory = options.readIsolatedNativeHistory;
       if (nativeHistory) {

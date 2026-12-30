@@ -82,6 +82,37 @@ class ReleaseBuildIdentityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             policy.plan_latest(VERSION, pair, both)
 
+    def test_versioned_package_plan_is_deterministic_and_preserves_fields(self):
+        original = {
+            path: encode({"name": name, "private": True, "version": "0.0.0",
+                          "dependencies": {"@arrpilot/security": "workspace:*"}})
+            for path, name in evidence.PACKAGE_IDENTITIES.items()
+        }
+        original_copy = dict(original)
+        output = evidence.plan_versioned_manifests(VERSION, REVISION, original)
+        self.assertEqual(original, original_copy)
+        self.assertEqual(output, evidence.plan_versioned_manifests(VERSION, REVISION, original))
+        for path, raw in output.items():
+            parsed = json.loads(raw)
+            self.assertEqual(parsed, dict(json.loads(original[path]), version=VERSION))
+        self.assertEqual(set(output), set(evidence.PACKAGE_IDENTITIES))
+
+    def test_versioned_manifests_refuse_unknown_paths_or_mismatched_metadata(self):
+        source = {
+            path: encode({"name": name, "private": True, "version": "0.0.0"})
+            for path, name in evidence.PACKAGE_IDENTITIES.items()
+        }
+        with self.assertRaises(ValueError):
+            evidence.plan_versioned_manifests("v1.2.3", REVISION, source)
+        with self.assertRaises(ValueError):
+            evidence.plan_versioned_manifests(VERSION, REVISION, dict(source, other=b"{}"))
+        path = "apps/server/package.json"
+        for changes in ({"version": "0.0.1"}, {"name": "@arrpilot/unknown"}, {"private": False}):
+            broken = dict(source)
+            broken[path] = encode(dict(json.loads(source[path]), **changes))
+            with self.assertRaises(ValueError):
+                evidence.plan_versioned_manifests(VERSION, REVISION, broken)
+
     def test_numeric_tag_and_exact_revision_required(self):
         indexes, natives = artifacts()
         for version in ("v1.2.3", "1.2.3-beta", "01.2.3", "0.0.0"):

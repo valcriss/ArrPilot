@@ -179,6 +179,7 @@ export default {
   installationDiagnosticsLoading: "Checking installation…",
   installationDiagnosticsUnavailable:
     "Diagnostics are unavailable. Try again shortly.",
+  installationProductVersion: "Application version",
   installationDatabase: "Local database",
   installationDatabaseVerified: "Schema verified at startup",
   installationWalRequired: "WAL mode required",

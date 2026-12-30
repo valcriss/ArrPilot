@@ -1,5 +1,6 @@
 import {
   demoInstallationDiagnosticsPath,
+  productVersion,
   readDemoInstallationDiagnostics,
   type DemoInstallationDiagnostics,
 } from "@arrpilot/core";
@@ -89,6 +90,10 @@ export function DemoInstallationDiagnosticsPanel({ t }: { t: Copy }) {
       )}
       {current.kind === "ready" && (
         <dl className="installation-diagnostics" aria-live="polite">
+          <div className="line">
+            <dt>{t("installationProductVersion")}</dt>
+            <dd>{productVersion}</dd>
+          </div>
           <div className="line">
             <dt>{t("installationDatabase")}</dt>
             <dd>

@@ -690,6 +690,10 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     client.getServerVersion()?.name,
     "arrpilot-oauth-fixture-reader",
   );
+  assert.equal(
+    client.getServerVersion()?.version,
+    (await import("../../../packages/core/dist/index.js")).productVersion,
+  );
   assert.deepEqual(
     (await client.listTools()).tools.map(({ name }) => name).sort(),
     [

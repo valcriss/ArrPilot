@@ -1,3 +1,4 @@
+export { productVersion, readProductVersion } from "./product-version.js";
 export { type Clock, systemClock } from "./clock.js";
 export {
   createAnonymousExecutionContext,

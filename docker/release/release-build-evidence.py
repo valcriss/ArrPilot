@@ -71,6 +71,42 @@ def manifest_key(version, revision):
         raise ValueError("Invalid official version or Git revision.")
 
 
+PACKAGE_IDENTITIES = {
+    "packages/core/package.json": "@arrpilot/core",
+    "apps/server/package.json": "@arrpilot/server",
+}
+
+
+def plan_versioned_manifests(version, revision, source_manifests):
+    """Produce exact package bytes for a disposable tag-authorized build snapshot.
+
+    This does not read or write files, authenticate the tag, or change a checkout.
+    The future executor must validate the protected tag/commit independently and
+    apply the result only to an exact isolated source archive.
+    """
+    manifest_key(version, revision)
+    if not isinstance(source_manifests, dict) or set(source_manifests) != set(PACKAGE_IDENTITIES):
+        raise ValueError("Both expected package manifests required.")
+    parsed = {}
+    versions = set()
+    for path, name in PACKAGE_IDENTITIES.items():
+        value = document(source_manifests[path])
+        if value.get("name") != name or value.get("private") is not True:
+            raise ValueError("Unexpected package identity.")
+        source_version = value.get("version")
+        manifest_key(source_version, revision)
+        versions.add(source_version)
+        parsed[path] = value
+    if len(versions) != 1:
+        raise ValueError("Source product versions disagree.")
+    outputs = {}
+    for path, value in parsed.items():
+        # Keep every other field, including workspace dependency constraints.
+        outputs[path] = (json.dumps(dict(value, version=version), ensure_ascii=False,
+                                    indent=2, allow_nan=False) + "\n").encode("utf-8")
+    return outputs
+
+
 def verify_native(version, revision, role, architecture, descriptor, native):
     if (not isinstance(native, tuple) or len(native) != 2
             or not all(isinstance(value, bytes) for value in native)):

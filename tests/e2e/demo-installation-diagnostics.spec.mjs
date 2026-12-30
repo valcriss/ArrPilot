@@ -3,6 +3,7 @@ import { once } from "node:events";
 import process from "node:process";
 import { createInterface } from "node:readline";
 import { test, expect } from "@playwright/test";
+import { productVersion } from "../../packages/core/dist/index.js";
 
 const script = "apps/server/test/local-demo-harness.mjs";
 
@@ -67,6 +68,10 @@ test("installation diagnostics require current administration and clear stale fl
     await expect(french.getByText("Schéma vérifié au démarrage")).toBeVisible();
     await expect(french.getByText("Confirmé", { exact: true })).toBeVisible();
     await expect(french.getByText("Non évaluée")).toBeVisible();
+    await expect(french.getByText("Version de l’application")).toBeVisible();
+    await expect(
+      french.getByText(productVersion, { exact: true }),
+    ).toBeVisible();
     expect(
       await page.evaluate(
         () =>
@@ -84,6 +89,10 @@ test("installation diagnostics require current administration and clear stale fl
     });
     await expect(english.getByText("Schema verified at startup")).toBeVisible();
     await expect(english.getByText("Not assessed")).toBeVisible();
+    await expect(english.getByText("Application version")).toBeVisible();
+    await expect(
+      english.getByText(productVersion, { exact: true }),
+    ).toBeVisible();
     const refresh = english.getByRole("button", {
       name: "Refresh diagnostics",
     });
