@@ -14,7 +14,10 @@ const mode = process.argv[2];
 assert.ok(
   process.argv.length === 2 ||
     (process.argv.length === 3 &&
-      (mode === "calendar" || mode === "diagnostics")),
+      (mode === "calendar" ||
+        mode === "diagnostics" ||
+        mode === "queue" ||
+        mode === "health")),
 );
 const output = new URL("../dist/", import.meta.url);
 const dir = mode ? new URL(`${mode}-build/`, output) : output;
@@ -23,7 +26,11 @@ const filename =
     ? "grouped-calendar.html"
     : mode === "diagnostics"
       ? "source-diagnostics.html"
-      : "library-overview.html";
+      : mode === "queue"
+        ? "download-queue.html"
+        : mode === "health"
+          ? "instance-health.html"
+          : "library-overview.html";
 const htmlFile = new URL(mode ? `${mode}.html` : "index.html", dir);
 const html = await readFile(htmlFile, "utf8");
 const scripts = [

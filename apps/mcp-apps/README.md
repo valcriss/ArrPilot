@@ -1,6 +1,6 @@
-# ArrPilot MCP Apps — Library, calendar and source diagnostics views
+# ArrPilot MCP Apps — Library, calendar, diagnostics, download queue and supervision views
 
-This package builds three read-only MCP Apps, attached to the existing `get_library_summary`, `get_grouped_calendar` and `diagnose_instances` tools. See [MCP Apps overview](https://modelcontextprotocol.io/extensions/apps/overview) and the [official ext-apps SDK](https://github.com/modelcontextprotocol/ext-apps). It uses the official `@modelcontextprotocol/ext-apps` 2.2.0 App API and shared React UI primitives.
+This package builds five read-only MCP Apps, attached to the existing `get_library_summary`, `get_grouped_calendar`, `diagnose_instances`, `read_local_arr_download_queue` and `get_instance_health` tools. See [MCP Apps overview](https://modelcontextprotocol.io/extensions/apps/overview) and the [official ext-apps SDK](https://github.com/modelcontextprotocol/ext-apps). It uses the official `@modelcontextprotocol/ext-apps` 2.2.0 App API and shared React UI primitives.
 
 ## Build and rehearse locally
 
@@ -10,11 +10,11 @@ From the repository root:
 pnpm install --frozen-lockfile
 pnpm build
 pnpm --filter @arrpilot/mcp-apps typecheck
-pnpm exec vitest run apps/mcp-apps/src/library-model.test.ts apps/mcp-apps/src/calendar-model.test.ts apps/mcp-apps/src/diagnostics-model.test.ts apps/server/src/http/local-mcp-library-app.test.ts
-pnpm exec playwright test tests/e2e/mcp-library-app.spec.mjs tests/e2e/mcp-calendar-app.spec.mjs tests/e2e/mcp-diagnostics-app.spec.mjs
+pnpm exec vitest run apps/mcp-apps/src/library-model.test.ts apps/mcp-apps/src/calendar-model.test.ts apps/mcp-apps/src/diagnostics-model.test.ts apps/mcp-apps/src/queue-model.test.ts apps/mcp-apps/src/health-model.test.ts apps/server/src/http/local-mcp-library-app.test.ts
+pnpm exec playwright test tests/e2e/mcp-library-app.spec.mjs tests/e2e/mcp-calendar-app.spec.mjs tests/e2e/mcp-diagnostics-app.spec.mjs tests/e2e/mcp-queue-app.spec.mjs tests/e2e/mcp-health-app.spec.mjs
 ```
 
-The build produces three independently self-contained files, `dist/library-overview.html`, `dist/grouped-calendar.html` and `dist/source-diagnostics.html`, each with a hash-based content security policy, no external scripts, fonts, media or network origins. The server verifies the asset hashes and resource size before advertising each corresponding resource (`ui://arrpilot/library-overview.html`, `ui://arrpilot/grouped-calendar.html`, `ui://arrpilot/source-diagnostics.html`). The runtime Docker image packages all three assets; old/partial installations without a valid asset retain the corresponding structured and textual tool without a broken UI reference. Nothing opens another port or listener.
+The build produces five independently self-contained files, `dist/library-overview.html`, `dist/grouped-calendar.html`, `dist/source-diagnostics.html`, `dist/download-queue.html` and `dist/instance-health.html`, each with a hash-based content security policy, no external scripts, fonts, media or network origins. The server verifies the asset hashes and resource size before advertising each corresponding resource (`ui://arrpilot/library-overview.html`, `ui://arrpilot/grouped-calendar.html`, `ui://arrpilot/source-diagnostics.html`, `ui://arrpilot/download-queue.html`, `ui://arrpilot/instance-health.html`). The runtime Docker image packages all five assets; old/partial installations without a valid asset retain the corresponding structured and textual tool without a broken UI reference. Nothing opens another port or listener.
 
 The library App receives the host's exact initial tool input and structured result. It shows only the selected source set, declared catalogue coverage, identified works and individual copies; it does not infer a physical file or disk total. The user can choose the work-type filter, refresh or change the page using **only** the existing host-proxied read tool with the same source IDs. The server revalidates the ordinary OAuth scope and current source grants on each read. A refusal, mismatched source, cancellation or uncertain response clears the previous view. No API key, account secret, host styling HTML, external image, native write or direct Arr URL enters the App.
 
@@ -31,3 +31,34 @@ The calendar model independently validates the selected sources, paging, row win
 ## Source diagnostics
 
 The `diagnose_instances` App is bound to the exact two selected source IDs, in order, and displays a stored snapshot rather than a live Arr query. It keeps each source's findings, severity, certainty, observation timestamps, reported entry counts and suggested checks separate. Partial and unavailable evidence are never portrayed as healthy or complete, and possible findings remain possible. Refresh only through the host's read-only tool. No source selector, direct network, credential input, command or acknowledgement. The model rejects foreign or reversed sources, inconsistent coverage/severity, impossible observation times and unexpected fields. The sandbox rehearsal exercises the actual HTTP SDK and grouped diagnostic projection on synthetic stored evidence with changing grants, keyboard refresh, accessibility and no external network. It does not qualify a real client or prove a transfer outcome.
+
+## Download queue
+
+The `read_local_arr_download_queue` App presents one selected source, its
+native filter and exact page. It shows reported queue entries, status,
+progress and available volume/quality/estimate metadata without treating them
+as independent transfer proof. Previous, next and refresh keep the source and
+native filter unchanged. Comparison references remain conversational only:
+the App requests no comparison baseline, search, acknowledgement or write.
+Existing structured and text responses are unchanged. The server attaches
+normalized selection metadata to the successful non-comparison App result; the
+view verifies that it matches the exact selection, filters and page. A host
+that strips the metadata, a malformed response or revoked grant shows no old
+data. The sandboxed HTTP/SDK fixture for desktop/mobile checks pagination,
+hostile text rendering, keyboard focus, revocation, OAuth scope and axe;
+real Claude/ChatGPT remain to be separately qualified.
+
+## Instance health
+
+The `get_instance_health` App consumes a whitelisted projection of the
+existing stored health result, pinned to the exact selected source and
+period. It separates coverage from availability over observed eligible time,
+shows unknown and maintenance separately, labels stale observations and
+approximate long-window latency, and distinguishes incident recovery from
+continuous outage. Explicit period buttons and refresh use only the same
+host-proxied health read, not another source or live query. Unsupported trend
+input and other health sub-tools remain conversational. The existing text and
+structured results are unchanged. Invalid durations, ratios, source, period,
+timestamps or revoked rights clear previous data. The local SDK/sandbox test
+checks period selection, staleness, revocation, OAuth scope, axe and no external
+network; real commercial hosts remain unqualified.
