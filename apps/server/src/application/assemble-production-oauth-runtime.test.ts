@@ -116,6 +116,13 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
     readMixedAgenda: vi.fn(),
     readQueue: vi.fn(),
     readHistory: vi.fn(),
+    readHealthHistory: vi.fn(),
+    readSourceDiagnostics: vi.fn(),
+    readSourceDiagnosticsGroup: vi.fn(),
+    readDiagnosticReport: vi.fn(),
+    readSourceIncidents: vi.fn(),
+    readDownloadObservations: vi.fn(),
+    readLibraryGrowth: vi.fn(),
   });
   mock.page.mockReturnValue(readers);
   mock.librarySearch.mockReturnValue(vi.fn());
@@ -150,6 +157,13 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
       readMixedAgenda: expect.any(Function),
       readQueue: expect.any(Function),
       readHistory: expect.any(Function),
+      readHealthHistory: expect.any(Function),
+      readSourceDiagnostics: expect.any(Function),
+      readSourceDiagnosticsGroup: expect.any(Function),
+      readDiagnosticReport: expect.any(Function),
+      readSourceIncidents: expect.any(Function),
+      readDownloadObservations: expect.any(Function),
+      readLibraryGrowth: expect.any(Function),
       libraryOverview: expect.any(Function),
       listInstances: expect.any(Function),
       librarySearch: expect.any(Function),
@@ -191,6 +205,16 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
     expect(await surface.readCalendarPage(actor, {}, signal)).toBeNull();
     expect(await surface.readQueue(actor, {}, signal)).toBeNull();
     expect(await surface.readHistory(actor, {}, signal)).toBeNull();
+    for (const name of [
+      "readHealthHistory",
+      "readSourceDiagnostics",
+      "readSourceDiagnosticsGroup",
+      "readDiagnosticReport",
+      "readSourceIncidents",
+      "readDownloadObservations",
+      "readLibraryGrowth",
+    ])
+      expect(await surface[name](actor, {}, signal)).toBeNull();
     expect(readers).not.toHaveBeenCalled();
     readToken.mockResolvedValue(expanded);
     readers.mockResolvedValue({ observed: true });

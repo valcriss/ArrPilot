@@ -15,6 +15,7 @@ render() {
     ARRPILOT_PUBLIC_URL=https://arrpilot.example.com ARRPILOT_TRUST_PROXY=192.0.2.10 \
     ARRPILOT_PORT=18080 ARRPILOT_DOMAIN=arrpilot.example.com TRAEFIK_NETWORK=private-arrpilot-proxy ARRPILOT_ARR_NETWORK=private-arr-fixture \
     ARRPILOT_DATA_PATH="$scratch/data" ARRPILOT_BACKUP_PATH="$scratch/backups" \
+    ARRPILOT_QUALIFICATION_APPROVAL="$scratch/approvals.json" ARRPILOT_PRODUCTION_OBSERVATIONS="${ARRPILOT_PRODUCTION_OBSERVATIONS:-0}" \
     ARRPILOT_ENCRYPTION_KEY_PATH="$scratch/secrets/encryption_key" ARRPILOT_SESSION_SECRET_PATH="$scratch/secrets/session_secret" \
     "${base[@]}" "$@" config --format json
 }
@@ -30,6 +31,24 @@ verify traefik
 render -f "$root/docker/secrets/docker-compose.secrets.yml" -f "$root/docker/traefik/docker-compose.traefik.yml" \
   -f "$root/docker/production/docker-compose.arr-network.yml" > "$scratch/traefik-arr.json"
 verify traefik-arr
+# The source overlay may explicitly enable only the serialized read collector.
+source_overlay=(-f "$root/docker/secrets/docker-compose.secrets.yml" -f "$root/docker/traefik/docker-compose.traefik.yml" -f "$root/docker/production/docker-compose.arr-network.yml" -f "$root/docker/production/compose.web-sources.example.yml")
+render "${source_overlay[@]}" > "$scratch/source-off.json"
+ARRPILOT_PRODUCTION_OBSERVATIONS=1 render "${source_overlay[@]}" > "$scratch/source-on.json"
+python3 - "$scratch/traefik-arr.json" "$scratch/source-off.json" "$scratch/source-on.json" <<'PYTHON'
+import json, sys
+base, off, on = [json.load(open(path, encoding="utf-8")) for path in sys.argv[1:]]
+for model, value in [(off, "0"), (on, "1")]:
+    runtime = model["services"]["arrpilot"]
+    expected = base["services"]["arrpilot"]
+    assert runtime["environment"]["ARRPILOT_PRODUCTION_OBSERVATIONS"] == value
+    assert runtime["environment"]["ARRPILOT_SOURCE_APPROVAL_FILE"] == "/run/arrpilot-approvals/sources.json"
+    assert runtime["ports"] == expected["ports"] if "ports" in expected else "ports" not in runtime
+    assert runtime["networks"] == expected["networks"]
+    assert {k:v for k,v in runtime["environment"].items() if k not in {"ARRPILOT_PRODUCTION_OBSERVATIONS","ARRPILOT_SOURCE_APPROVAL_FILE"}} == expected["environment"]
+    approval = [mount for mount in runtime["volumes"] if mount["target"] == "/run/arrpilot-approvals/sources.json"]
+    assert len(approval) == 1 and approval[0]["read_only"] is True and approval[0].get("bind", {}).get("create_host_path", False) is False
+PYTHON
 if [[ -n "${ARRPILOT_PROXY_RENDER_OUTPUT:-}" ]]; then
   # This is the fictional reviewed model, not an operator configuration.
   (set -o noclobber; cat "$scratch/traefik.json" > "$ARRPILOT_PROXY_RENDER_OUTPUT")

@@ -44,6 +44,8 @@ const extraScopes = [
   "statistics:read",
   "downloads:read",
   "history:read",
+  "health:read",
+  "diagnostics:read",
 ];
 const requestedScope = [
   "library:read",
@@ -85,6 +87,12 @@ test(
         if (req.url === "/private/api/v3/system/status")
           return res.end(
             JSON.stringify({ appName: "Radarr", version: "7.0.3.10918" }),
+          );
+        if (req.url === "/private/api/v3/health")
+          return res.end(JSON.stringify([]));
+        if (req.url === "/private/api/v3/diskspace")
+          return res.end(
+            JSON.stringify([{ freeSpace: 800, totalSpace: 1000 }]),
           );
         if (req.url === "/private/api/v3/qualityprofile")
           return res.end(JSON.stringify([{ id: 11, name: "Fixture profile" }]));
@@ -225,7 +233,10 @@ test(
     );
     const key = await readFile(keyFile),
       cert = await readFile(certFile);
-    let runtime, backend;
+    let runtime,
+      backend,
+      collect,
+      closed = false;
     const edge = createEdge({ key, cert }, (req, res) => {
       if (!backend) {
         res.writeHead(503).end();
@@ -346,11 +357,28 @@ test(
       ARRPILOT_SESSION_SECRET: "cd".repeat(32),
       ARRPILOT_SOURCE_APPROVAL_FILE: approval,
       ARRPILOT_PRODUCTION_MCP: "1",
+      ...(nativeHttp && extraScope
+        ? { ARRPILOT_PRODUCTION_OBSERVATIONS: "1" }
+        : {}),
       ARRPILOT_OAUTH_MANUAL_CLIENT_ID: client,
       ARRPILOT_OAUTH_MANUAL_REDIRECT_URI: callback,
     };
     try {
-      runtime = await assembleProductionWebRuntime(env);
+      runtime = await assembleProductionWebRuntime(env, undefined, {
+        scheduleObservations(cycle, interval) {
+          assert.equal(interval, 60_000);
+          assert.equal(collect, undefined);
+          collect = () => cycle(globalThis.AbortSignal.timeout(30_000));
+          return {
+            async close() {
+              closed = true;
+            },
+            available: () => !closed,
+            snapshot: () => ({}),
+          };
+        },
+      });
+      assert.equal(typeof collect === "function", nativeHttp && extraScope);
       backend = createBackend(
         (req, res) => void runtime.handler(req, res),
       ).listen(0, "127.0.0.1");
@@ -474,6 +502,25 @@ test(
         });
         assert.ok(!denied.body.includes("Synthetic private HTTP title"));
         assert.equal(nativeHits.length, before);
+        if (collect) {
+          await collect();
+          assert.ok(
+            nativeHits.some((hit) => hit.path === "/private/api/v3/health"),
+          );
+          assert.ok(
+            nativeHits.some((hit) => hit.path === "/private/api/v3/diskspace"),
+          );
+          assert.ok(
+            nativeHits.some(
+              (hit) => hit.path === "/private/api/v3/queue?page=1&pageSize=25",
+            ),
+          );
+          assert.ok(
+            nativeHits.every(
+              (hit) => hit.method === "GET" && hit.key === apiKey,
+            ),
+          );
+        }
       }
       const nativeHitsBeforeConsent = nativeHits.length;
       const page = await send(interaction.pathname);
@@ -570,6 +617,14 @@ test(
             "read_local_arr_download_queue",
             "read_local_arr_download_history",
             "get_recently_imported",
+            "get_instance_health",
+            "get_supervision_history",
+            "diagnose_instance",
+            "diagnose_instances",
+            "list_source_incidents",
+            "get_diagnostic_report",
+            "get_download_observations",
+            "get_library_growth",
           ])
             assert.equal(
               tools.body.includes(`"name":"${name}"`),
@@ -738,6 +793,51 @@ test(
                   hit.path.startsWith("/private/api/v3/history?"),
                 ),
               );
+              const beforeObservations = nativeHits.length;
+              for (const [name, args, marker] of [
+                [
+                  "get_instance_health",
+                  { source, days: 1 },
+                  '"state":"operational"',
+                ],
+                ["diagnose_instance", { source }, '"stored-observations-only"'],
+                [
+                  "get_download_observations",
+                  { source, days: 1 },
+                  '"state":"observed"',
+                ],
+                [
+                  "get_library_growth",
+                  { source, months: 3, page: 1 },
+                  '"recordedDays":1',
+                ],
+                ["list_source_incidents", { source, days: 1 }, '"source"'],
+                ["get_diagnostic_report", { source, days: 1 }, '"source"'],
+              ]) {
+                const response = await callScoped(name, args);
+                assert.equal(response.status, 200, response.body);
+                assert.ok(
+                  response.body.includes(marker) &&
+                    !response.body.includes('"isError":true'),
+                  response.body,
+                );
+                assert.doesNotMatch(
+                  response.body,
+                  /fixture-only-key|radarr.fixture.invalid|synthetic\/root/,
+                );
+              }
+              const foreignDiagnostic = await callScoped("diagnose_instance", {
+                source: foreign,
+              });
+              assert.ok(
+                foreignDiagnostic.body.includes('"isError":true'),
+                foreignDiagnostic.body,
+              );
+              assert.doesNotMatch(
+                foreignDiagnostic.body,
+                /Foreign fixture|fixture-only-key|synthetic\/root/,
+              );
+              assert.equal(nativeHits.length, beforeObservations);
             } else {
               const beforeDenied = nativeHits.length;
               for (const args of [
@@ -843,6 +943,7 @@ test(
     } finally {
       if (backend) await new Promise((resolve) => backend.close(resolve));
       await runtime?.close();
+      if (collect) assert.equal(closed, true);
       await new Promise((resolve) => edge.close(resolve));
     }
   },

@@ -28,6 +28,14 @@ import {
   createLocalMcpRecentlyAdded,
 } from "./local-mcp-private-arr.js";
 import { createProductionOAuthTokenReader } from "./production-oauth-token-reader.js";
+import { createProductionPinnedConsentReader } from "./production-pinned-consent-reader.js";
+import { createPrivateHealthHistory } from "./private-health-history.js";
+import { createPrivateSourceDiagnostics } from "./private-source-diagnostics.js";
+import { createPrivateSourceDiagnosticsGroup } from "./private-source-diagnostics-group.js";
+import { createPrivateDiagnosticReport } from "./private-diagnostic-report.js";
+import { createPrivateSourceIncidents } from "./private-source-incidents.js";
+import { createPrivateDownloadObservations } from "./private-download-observations.js";
+import { createPrivateLibraryGrowth } from "./private-library-growth.js";
 import type { ProductionAdmittedReadScope } from "./production-oauth-read-scope-policy.js";
 import { createPrivateReadAdmission } from "./private-read-admission.js";
 import { createProductionMcpInstanceList } from "./production-mcp-instance-list.js";
@@ -182,8 +190,13 @@ export async function assembleProductionOAuthRuntime({
       auth: AuthInfo,
       required: readonly ProductionAdmittedReadScope[],
     ) => required.every((scope) => auth.scopes.includes(scope));
-    const oauthFor = (required: readonly ProductionAdmittedReadScope[]) => ({
-      readConsent,
+    const oauthFor = (
+      required: readonly ProductionAdmittedReadScope[],
+      stored = false,
+    ) => ({
+      readConsent: stored
+        ? createProductionPinnedConsentReader(readConsent, readRevision)
+        : readConsent,
       async revalidate(auth: AuthInfo) {
         const fresh = await readToken(auth.token);
         return fresh && allows(fresh, required) ? asLibrary(fresh) : null;
@@ -239,6 +252,8 @@ export async function assembleProductionOAuthRuntime({
       ] as const,
       downloadsScope = ["library:read", "downloads:read"] as const,
       historyScope = ["library:read", "history:read"] as const,
+      healthScope = ["library:read", "health:read"] as const,
+      diagnosticsScope = ["library:read", "diagnostics:read"] as const,
       historyDownloadsScope = [
         "library:read",
         "history:read",
@@ -252,13 +267,31 @@ export async function assembleProductionOAuthRuntime({
         enableBoundedRadarrCatalogue: true,
         enableEpisodePages: true,
       });
+    const observationPage = (
+      required: readonly ProductionAdmittedReadScope[],
+    ) =>
+      createLocalMcpApprovedCataloguePage({
+        ...sourceOptions,
+        oauth: oauthFor(required, true),
+        healthHistory: createPrivateHealthHistory(lease),
+        sourceDiagnostics: createPrivateSourceDiagnostics(lease),
+        sourceDiagnosticsGroup: createPrivateSourceDiagnosticsGroup(lease),
+        diagnosticReport: createPrivateDiagnosticReport(lease),
+        sourceIncidents: createPrivateSourceIncidents(lease),
+        downloadObservations: createPrivateDownloadObservations(lease),
+        libraryGrowth: createPrivateLibraryGrowth(lease),
+      });
     const readPage = pageFor(libraryScope),
       calendar = pageFor(calendarScope),
       stats = pageFor(statisticsScope),
       statsCalendar = pageFor(statsCalendarScope),
       downloads = pageFor(downloadsScope),
       history = pageFor(historyScope),
-      historyDownloads = pageFor(historyDownloadsScope);
+      historyDownloads = pageFor(historyDownloadsScope),
+      health = observationPage(healthScope),
+      diagnostics = observationPage(diagnosticsScope),
+      downloadObservations = observationPage(downloadsScope),
+      growth = observationPage(statisticsScope);
     const libraryPage = gate(libraryScope, readPage),
       calendarPage = gate(calendarScope, calendar),
       statsPage = gate(statisticsScope, stats),
@@ -341,6 +374,28 @@ export async function assembleProductionOAuthRuntime({
         createLocalMcpLibraryOverview(sourceOptions, oauthFor(statisticsScope)),
       ),
       readQueue: gate(downloadsScope, downloads.readQueue),
+      readHealthHistory: gate(healthScope, health.readHealthHistory),
+      readSourceDiagnostics: gate(
+        diagnosticsScope,
+        diagnostics.readSourceDiagnostics,
+      ),
+      readSourceDiagnosticsGroup: gate(
+        diagnosticsScope,
+        diagnostics.readSourceDiagnosticsGroup,
+      ),
+      readDiagnosticReport: gate(
+        diagnosticsScope,
+        diagnostics.readDiagnosticReport,
+      ),
+      readSourceIncidents: gate(
+        diagnosticsScope,
+        diagnostics.readSourceIncidents,
+      ),
+      readDownloadObservations: gate(
+        downloadsScope,
+        downloadObservations.readDownloadObservations,
+      ),
+      readLibraryGrowth: gate(statisticsScope, growth.readLibraryGrowth),
       readHistory: (auth, input, signal) => {
         const query =
           input && typeof input === "object" && "relatedTo" in input

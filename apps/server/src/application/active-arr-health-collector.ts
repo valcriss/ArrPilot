@@ -15,7 +15,7 @@ import {
   createVerifiedSupervisionStorage,
   type VerifiedArrConnect,
 } from "./verified-arr-status.js";
-import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
+import { productionObservationTransport } from "./production-observation-transport.js";
 
 type Store = Pick<
   Extract<
@@ -47,12 +47,14 @@ export function createActiveArrHealthCollector({
   approval,
   openEnvelope,
   connect,
+  productionPlainHttpRead,
   checkUpdates = false,
 }: {
   store: Store;
   approval: ReturnType<typeof parsePrivateArrApproval>;
   openEnvelope: ReturnType<typeof createSecretEnvelope>["open"];
   connect?: VerifiedArrConnect;
+  productionPlainHttpRead?: true;
   checkUpdates?: boolean;
 }) {
   const inFlight = new Set<string>();
@@ -113,7 +115,11 @@ export function createActiveArrHealthCollector({
       };
       const options = {
         admit: approval.admit,
-        connect: connect ?? createLocalVerifiedArrChannel(),
+        ...productionObservationTransport(
+          pin,
+          productionPlainHttpRead,
+          connect,
+        ),
         readKey: async (id: string, keySignal: AbortSignal) =>
           id === source && !keySignal.aborted && (await guard())
             ? store.readActiveArrKey(

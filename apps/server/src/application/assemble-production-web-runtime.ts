@@ -1,3 +1,5 @@
+import { createProductionObservationCycle } from "./production-observation-cycle.js";
+import { startSchedulerLoop } from "./scheduled-search-loop.js";
 import { createBoundedSerialOperationQueue } from "./bounded-serial-operation-queue.js";
 import type { assembleProductionOAuthRuntime } from "./assemble-production-oauth-runtime.js";
 import { productionSourceSelectorsAdmitted } from "./production-source-action-policy.js";
@@ -21,6 +23,9 @@ type Env = Readonly<Record<string, string | undefined>>;
 export async function assembleProductionWebRuntime(
   env: Env,
   signal?: AbortSignal,
+  dependencies: Readonly<{
+    scheduleObservations?: typeof startSchedulerLoop;
+  }> = {},
 ) {
   const config = readProductionWebRuntimeConfig(env);
   if (!config || signal?.aborted)
@@ -55,6 +60,7 @@ export async function assembleProductionWebRuntime(
   let login: ReturnType<typeof createPrivateWebLogin> | undefined;
   let oauth:
     Awaited<ReturnType<typeof assembleProductionOAuthRuntime>> | undefined;
+  let observationLoop: ReturnType<typeof startSchedulerLoop> | undefined;
   let closing: Promise<void> | undefined;
   const verifiedSessions = new Map<string, true>();
   const operations = createBoundedSerialOperationQueue();
@@ -73,6 +79,7 @@ export async function assembleProductionWebRuntime(
       verifiedSessions.clear();
       try {
         oauth?.close();
+        await observationLoop?.close();
         await operations.close();
         await login?.close();
       } finally {
@@ -286,6 +293,22 @@ export async function assembleProductionWebRuntime(
         },
       },
     });
+    if (config.observationsEnabled) {
+      if (!approval)
+        throw new Error(
+          "Production observations require an explicit source approval",
+        );
+      const cycle = createProductionObservationCycle({
+        store: lease,
+        approval,
+        openEnvelope: vault.open,
+        transferFingerprints: vault.transferIncidentFingerprints,
+        ready: administratorReady,
+      });
+      observationLoop = (
+        dependencies.scheduleObservations ?? startSchedulerLoop
+      )(cycle, 60_000);
+    }
     signal?.addEventListener("abort", stop, { once: true });
     if (signal?.aborted || closing)
       throw new Error("Production Web admission cancelled");
