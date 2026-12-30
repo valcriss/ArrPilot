@@ -214,6 +214,14 @@ aucune exécution, relance ou mutation.
 Le scope explicite `quality:read` donne accès aux profils natifs, à la
 conformité déclarée et aux listes manquants/cutoff. Le triage par file nécessite
 aussi `downloads:read` ; aucune préparation de recherche ciblée ni mutation.
+Le calendrier groupé (1–2 sources et MCP App facultative) exige `calendar:read`,
+les calendriers filtrés par visionnage ou liste personnelle exigent en outre
+`preferences:read`. Le résumé de surveillance exige `supervision:read` et
+ses suggestions consultatives exigent aussi `preferences:read`. Les
+déclarations ne prouvent ni diffusion ni fichier sur disque ; aucune recherche
+ni écriture. Les diagnostics de média/téléchargement exigent `downloads:read`
+et `history:read` conjointement ; observation d'un reçu propre de commande
+exige aussi `supervision:read`, sans rapprochement ni relance.
 Le mode d'observation périodique est désactivé par défaut ;
 l'opérateur peut activer explicitement `ARRPILOT_PRODUCTION_OBSERVATIONS=1`
 dans l'overlay des sources approuvées. Le cycle sérialisé relève santé,
