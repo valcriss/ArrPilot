@@ -3201,7 +3201,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       const sourceIncidents = options.readSourceIncidents;
-      if (sourceIncidents)
+      if (sourceIncidents && mayScope("diagnostics:read"))
         server.registerTool(
           "list_source_incidents",
           {
@@ -3246,7 +3246,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       const report = options.readDiagnosticReport;
-      if (report)
+      if (report && mayScope("diagnostics:read"))
         server.registerTool(
           "get_diagnostic_report",
           {
@@ -3290,7 +3290,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       const sourceDiagnosticsGroup = options.readSourceDiagnosticsGroup;
-      if (sourceDiagnosticsGroup) {
+      if (sourceDiagnosticsGroup && mayScope("diagnostics:read")) {
         const diagnosticsMeta =
           diagnosticsAppHtml && authInfo?.scopes.includes("library:read")
             ? registerSourceDiagnosticsApp(server, diagnosticsAppHtml)
@@ -3344,7 +3344,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         );
       }
       const sourceDiagnostics = options.readSourceDiagnostics;
-      if (sourceDiagnostics)
+      if (sourceDiagnostics && mayScope("diagnostics:read"))
         server.registerTool(
           "diagnose_instance",
           {
@@ -3387,7 +3387,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       const downloadObservations = options.readDownloadObservations;
-      if (downloadObservations)
+      if (downloadObservations && mayScope("downloads:read"))
         server.registerTool(
           "get_download_observations",
           {
@@ -3430,7 +3430,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       const libraryGrowth = options.readLibraryGrowth;
-      if (libraryGrowth)
+      if (libraryGrowth && mayScope("statistics:read"))
         server.registerTool(
           "get_library_growth",
           {
@@ -3643,7 +3643,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         );
       }
       const health = options.readHealthHistory;
-      if (health) {
+      if (health && mayScope("health:read")) {
         const healthTools = [
           [
             "get_instance_health",
@@ -3782,7 +3782,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             },
           );
       }
-      if (health) {
+      if (health && mayScope("health:read")) {
         const consult = async (
           auth: AuthInfo | undefined,
           source: string,

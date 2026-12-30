@@ -194,14 +194,24 @@ Pour les lectures complémentaires, le client doit demander et l'utilisateur
 doit accepter explicitement les scopes `calendar:read` (dates et épisodes),
 `statistics:read` (agrégats et stockage déclaré), `downloads:read` (file native)
 et/ou `history:read` (historique natif et importations). Le consentement conservé
-est immutable, lié au compte/client/sources et contrôlé à chaque lecture ; un
+est immuable, lié au compte/client/sources et contrôlé à chaque lecture ; un
 ancien grant bibliothèque ne gagne aucun nouveau droit lors du refresh. Les
 outils complémentaires sont absents de la découverte sans leur scope, et les
 filtres étendus du catalogue sont refusés avant tout contact source. Un
 historique ancré dans la file nécessite également `downloads:read`. Les
-scopes diagnostics/santé, recherche externe et écritures restent non admis
-dans cette composition de production. La qualification de réseau privé réelle
-est effectuée en CI avec une source synthétique, jamais un Arr utilisateur.
+scopes `health:read` et `diagnostics:read` donnent accès uniquement aux
+observations et incidents enregistrés de ces mêmes sources : aucun appel
+externe au moment du diagnostic. La recherche externe et les écritures restent
+non admises. Le mode d'observation périodique est désactivé par défaut ;
+l'opérateur peut activer explicitement `ARRPILOT_PRODUCTION_OBSERVATIONS=1`
+dans l'overlay des sources approuvées. Le cycle sérialisé relève santé,
+file/historique et tendances de bibliothèque sous les permissions courantes ;
+au plus quatre sources simultanées, seize sources par cycle, aucun appel
+vers indexer, client de téléchargement ou service de mise à jour. La collecte
+est arrêtée et attendue avant la libération de la base. L'absence de mesure
+est inconnue, jamais équivalente à une source saine ou à une file vide. La
+qualification de réseau privé réelle est effectuée en CI avec une source
+synthétique, jamais un Arr utilisateur.
 
 ## English summary
 

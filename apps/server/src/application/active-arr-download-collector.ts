@@ -4,7 +4,7 @@ import { collectNativeTransferKeys } from "./private-arr-native-transfer-identit
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
-import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
+import { productionObservationTransport } from "./production-observation-transport.js";
 import {
   createVerifiedArrStatus,
   createVerifiedPrivateQueueReader,
@@ -217,6 +217,7 @@ export function createActiveArrDownloadCollector({
   approval,
   openEnvelope,
   connect,
+  productionPlainHttpRead,
   stagnationMinutes = 120,
   transferFingerprints,
 }: {
@@ -224,6 +225,7 @@ export function createActiveArrDownloadCollector({
   approval: ReturnType<typeof parsePrivateArrApproval>;
   openEnvelope: ReturnType<typeof createSecretEnvelope>["open"];
   connect?: VerifiedArrConnect;
+  productionPlainHttpRead?: true;
   stagnationMinutes?: number;
   transferFingerprints?: TransferIncidentFingerprints;
 }) {
@@ -280,7 +282,11 @@ export function createActiveArrDownloadCollector({
       };
       const options = {
         admit: approval.admit,
-        connect: connect ?? createLocalVerifiedArrChannel(),
+        ...productionObservationTransport(
+          pin,
+          productionPlainHttpRead,
+          connect,
+        ),
         readKey: async (id: string, keySignal: AbortSignal) =>
           id === source && !keySignal.aborted && (await guard())
             ? store.readActiveArrKey(

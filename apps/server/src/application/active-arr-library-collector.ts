@@ -1,7 +1,7 @@
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
-import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
+import { productionObservationTransport } from "./production-observation-transport.js";
 import {
   createVerifiedArrStatus,
   createVerifiedPrivateWebCatalogue,
@@ -34,11 +34,13 @@ export function createActiveArrLibraryCollector({
   approval,
   openEnvelope,
   connect,
+  productionPlainHttpRead,
 }: {
   store: Store;
   approval: ReturnType<typeof parsePrivateArrApproval>;
   openEnvelope: ReturnType<typeof createSecretEnvelope>["open"];
   connect?: VerifiedArrConnect;
+  productionPlainHttpRead?: true;
 }) {
   let cursor = 0;
   let running = false;
@@ -91,7 +93,11 @@ export function createActiveArrLibraryCollector({
       };
       const options = {
         admit: approval.admit,
-        connect: connect ?? createLocalVerifiedArrChannel(),
+        ...productionObservationTransport(
+          pin,
+          productionPlainHttpRead,
+          connect,
+        ),
         readKey: async (id: string, keySignal: AbortSignal) =>
           id === source && !keySignal.aborted && (await guard())
             ? store.readActiveArrKey(

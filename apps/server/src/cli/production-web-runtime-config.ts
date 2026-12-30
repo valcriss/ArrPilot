@@ -20,6 +20,7 @@ const supported = new Set([
   "ARRPILOT_METRICS_ENABLED",
   "ARRPILOT_SOURCE_APPROVAL_FILE",
   "ARRPILOT_PRODUCTION_MCP",
+  "ARRPILOT_PRODUCTION_OBSERVATIONS",
   "ARRPILOT_OAUTH_MANUAL_CLIENT_ID",
   "ARRPILOT_OAUTH_MANUAL_REDIRECT_URI",
 ]);
@@ -46,11 +47,16 @@ export function readProductionWebRuntimeConfig(env: Env) {
   const language = env.ARRPILOT_DEFAULT_LANGUAGE ?? "en";
   const approvalPath = env.ARRPILOT_SOURCE_APPROVAL_FILE;
   const mcp = env.ARRPILOT_PRODUCTION_MCP;
+  const observations = env.ARRPILOT_PRODUCTION_OBSERVATIONS;
   const manualId = env.ARRPILOT_OAUTH_MANUAL_CLIENT_ID,
     manualRedirect = env.ARRPILOT_OAUTH_MANUAL_REDIRECT_URI;
   if (
     (mcp !== undefined && mcp !== "0" && mcp !== "1") ||
     (mcp === "1" && !approvalPath) ||
+    (observations !== undefined &&
+      observations !== "0" &&
+      observations !== "1") ||
+    (observations === "1" && !approvalPath) ||
     ((manualId !== undefined || manualRedirect !== undefined) &&
       (mcp !== "1" ||
         typeof manualId !== "string" ||
@@ -109,6 +115,7 @@ export function readProductionWebRuntimeConfig(env: Env) {
     logLevel,
     metricsEnabled: false as const,
     ...(mcp === "1" ? { mcpEnabled: true as const } : {}),
+    ...(observations === "1" ? { observationsEnabled: true as const } : {}),
     releaseReady: false as const,
   });
 }

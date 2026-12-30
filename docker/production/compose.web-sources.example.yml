@@ -4,6 +4,8 @@ services:
   arrpilot:
     environment:
       ARRPILOT_SOURCE_APPROVAL_FILE: /run/arrpilot-approvals/sources.json
+      # Explicit operator opt-in; disabled by default. Observation only, no search or writes.
+      ARRPILOT_PRODUCTION_OBSERVATIONS: "${ARRPILOT_PRODUCTION_OBSERVATIONS:-0}"
     volumes:
       - type: bind
         source: "${ARRPILOT_QUALIFICATION_APPROVAL:?Separate private file owned by service UID 10001, mode 0600}"

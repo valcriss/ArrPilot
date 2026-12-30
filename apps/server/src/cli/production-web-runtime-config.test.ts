@@ -57,6 +57,12 @@ test("production declaration rejects inherited fixture flags, wildcard host publ
     { ...env, ARRPILOT_DEFAULT_LANGUAGE: "xx" },
     { ...env, ARRPILOT_LOG_LEVEL: "verbose" },
     { ...env, ARRPILOT_METRICS_ENABLED: "true" },
+    { ...env, ARRPILOT_PRODUCTION_OBSERVATIONS: "1" },
+    {
+      ...env,
+      ARRPILOT_PRODUCTION_OBSERVATIONS: "yes",
+      ARRPILOT_SOURCE_APPROVAL_FILE: "/run/approval.json",
+    },
     { ...env, ARRPILOT_SOURCE_APPROVAL_FILE: "relative" },
     { ...env, ARRPILOT_SOURCE_APPROVAL_FILE: "//absolute" },
     { ...env, ARRPILOT_SOURCE_APPROVAL_FILE: "/path/" },
@@ -76,4 +82,26 @@ test("production source approval declaration is optional and its path is not ret
   });
   expect(result).not.toBeNull();
   expect(JSON.stringify(result)).not.toContain("/run/private");
+});
+
+test("production observations are explicit and require a private approval file", () => {
+  const withApproval = {
+    ...env,
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/approval.json",
+  };
+  expect(readProductionWebRuntimeConfig(withApproval)).not.toHaveProperty(
+    "observationsEnabled",
+  );
+  expect(
+    readProductionWebRuntimeConfig({
+      ...withApproval,
+      ARRPILOT_PRODUCTION_OBSERVATIONS: "0",
+    }),
+  ).not.toHaveProperty("observationsEnabled");
+  expect(
+    readProductionWebRuntimeConfig({
+      ...withApproval,
+      ARRPILOT_PRODUCTION_OBSERVATIONS: "1",
+    }),
+  ).toHaveProperty("observationsEnabled", true);
 });
