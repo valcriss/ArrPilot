@@ -1,3 +1,4 @@
+import { createPrivateLookupPages } from "./private-lookup-pagination.js";
 import {
   privateGroupedCalendarInput,
   projectPrivateGroupedCalendar,
@@ -17,9 +18,15 @@ import {
 } from "./private-monitoring-summary.js";
 import { privateRadarrCollectionsInput } from "./private-radarr-collections.js";
 import { privateSonarrSeriesPreparationInput } from "./private-sonarr-series-preparation.js";
-import { privateSonarrLookupInput } from "./private-sonarr-title-lookup.js";
+import {
+  privateSonarrLookupInput,
+  type PrivateSonarrLookupOutput,
+} from "./private-sonarr-title-lookup.js";
 import { privateRadarrMoviePreparationInput } from "./private-radarr-movie-preparation.js";
-import { privateRadarrLookupInput } from "./private-radarr-title-lookup.js";
+import {
+  privateRadarrLookupInput,
+  type PrivateRadarrLookupOutput,
+} from "./private-radarr-title-lookup.js";
 import { privateQualityProfileInput } from "./private-arr-quality-profile.js";
 import {
   privateWantedInput,
@@ -289,6 +296,20 @@ export function createPrivateArrDraftInspection(
   const withDraft = createPrivateRead(options);
   const proofKey = randomBytes(32);
   const releasePages = createPrivateReleasePages();
+  const sonarrLookupPages = createPrivateLookupPages<
+    Extract<
+      PrivateSonarrLookupOutput,
+      { state: "observed" }
+    >["candidates"][number],
+    Extract<PrivateSonarrLookupOutput, { state: "observed" }>
+  >();
+  const radarrLookupPages = createPrivateLookupPages<
+    Extract<
+      PrivateRadarrLookupOutput,
+      { state: "observed" }
+    >["candidates"][number],
+    Extract<PrivateRadarrLookupOutput, { state: "observed" }>
+  >();
   const targetedSearchPlans = createTargetedSearchPlans();
   const queueComparison = createQueueComparison(
     optionsForPagedCatalogue.queueComparisonClock,
@@ -2006,12 +2027,9 @@ export function createPrivateArrDraftInspection(
     request: unknown,
     permission: Permission,
   ) {
-    const query = privateSonarrLookupInput.safeParse(request);
-    if (
-      contract !== "private-web" ||
-      !query.success ||
-      !permission.selectionScope
-    )
+    const query = privateSonarrLookupInput.safeParse(request),
+      scope = permission.selectionScope;
+    if (contract !== "private-web" || !query.success || !scope)
       return {
         state: "unavailable" as const,
         source: query.success ? query.data.source : "",
@@ -2020,13 +2038,28 @@ export function createPrivateArrDraftInspection(
       actor,
       query.data.source,
       permission,
-      (read, approved, permit) =>
-        createVerifiedPrivateSonarrLookupReader(read)(
+      async (read, approved, permit, revision) => {
+        if (approved.kind !== "Sonarr" || !(await permit.canContinue()))
+          return null;
+        if (query.data.sessionId !== undefined)
+          return sonarrLookupPages.read(query.data, actor, scope, revision);
+        const value = await createVerifiedPrivateSonarrLookupReader(read)(
           approved,
           permit,
           query.data,
-        ),
-      "interactive-metadata",
+          true,
+        );
+        if (!value || !(await permit.canContinue())) return null;
+        if (value.state !== "observed") return value;
+        return sonarrLookupPages.save(
+          query.data,
+          actor,
+          scope,
+          revision,
+          value,
+        );
+      },
+      query.data.sessionId === undefined ? "interactive-metadata" : "standard",
     );
     return result.state === "available"
       ? result.value
@@ -2066,12 +2099,9 @@ export function createPrivateArrDraftInspection(
     request: unknown,
     permission: Permission,
   ) {
-    const query = privateRadarrLookupInput.safeParse(request);
-    if (
-      contract !== "private-web" ||
-      !query.success ||
-      !permission.selectionScope
-    )
+    const query = privateRadarrLookupInput.safeParse(request),
+      scope = permission.selectionScope;
+    if (contract !== "private-web" || !query.success || !scope)
       return {
         state: "unavailable" as const,
         source: query.success ? query.data.source : "",
@@ -2080,13 +2110,28 @@ export function createPrivateArrDraftInspection(
       actor,
       query.data.source,
       permission,
-      (read, approved, permit) =>
-        createVerifiedPrivateRadarrLookupReader(read)(
+      async (read, approved, permit, revision) => {
+        if (approved.kind !== "Radarr" || !(await permit.canContinue()))
+          return null;
+        if (query.data.sessionId !== undefined)
+          return radarrLookupPages.read(query.data, actor, scope, revision);
+        const value = await createVerifiedPrivateRadarrLookupReader(read)(
           approved,
           permit,
           query.data,
-        ),
-      "interactive-metadata",
+          true,
+        );
+        if (!value || !(await permit.canContinue())) return null;
+        if (value.state !== "observed") return value;
+        return radarrLookupPages.save(
+          query.data,
+          actor,
+          scope,
+          revision,
+          value,
+        );
+      },
+      query.data.sessionId === undefined ? "interactive-metadata" : "standard",
     );
     return result.state === "available"
       ? result.value

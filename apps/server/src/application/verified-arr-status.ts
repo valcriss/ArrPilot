@@ -1134,7 +1134,12 @@ export function createVerifiedPrivateReleaseTargetReader(options: Options) {
 /** Explicit metadata lookup only, not a local catalogue or release query.
  * First verify the actual service and pinned native contract. */
 export function createVerifiedPrivateSonarrLookupReader(options: Options) {
-  return async (input: Input, permit: ReadAdmission, raw: unknown) => {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    raw: unknown,
+    captureAll = false,
+  ) => {
     const query = privateSonarrLookupInput.safeParse(raw),
       path = privateSonarrLookupPath(raw);
     if (
@@ -1154,7 +1159,12 @@ export function createVerifiedPrivateSonarrLookupReader(options: Options) {
       path,
       (_kind, body) => ({
         state: "lookup-result" as const,
-        result: projectPrivateSonarrLookup(query.data, body),
+        result: projectPrivateSonarrLookup(
+          query.data,
+          body,
+          Date.now(),
+          captureAll,
+        ),
       }),
       maxPrivateSonarrLookupBytes,
     )(input, permit);
@@ -1162,7 +1172,12 @@ export function createVerifiedPrivateSonarrLookupReader(options: Options) {
   };
 }
 export function createVerifiedPrivateRadarrLookupReader(options: Options) {
-  return async (input: Input, permit: ReadAdmission, raw: unknown) => {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    raw: unknown,
+    captureAll = false,
+  ) => {
     const query = privateRadarrLookupInput.safeParse(raw),
       path = privateRadarrLookupPath(raw);
     if (
@@ -1182,7 +1197,12 @@ export function createVerifiedPrivateRadarrLookupReader(options: Options) {
       path,
       (_kind, body) => ({
         state: "lookup-result" as const,
-        result: projectPrivateRadarrLookup(query.data, body),
+        result: projectPrivateRadarrLookup(
+          query.data,
+          body,
+          Date.now(),
+          captureAll,
+        ),
       }),
       maxPrivateRadarrLookupBytes,
     )(input, permit);

@@ -2,6 +2,8 @@ import { createRoot } from "react-dom/client";
 import {
   createLookupModel,
   emptyLookupState,
+  nextLookupPage,
+  type LookupAction,
   type LookupKind,
   type LookupState,
 } from "./lookup-model";
@@ -16,7 +18,7 @@ if (mode !== "radarr" && mode !== "sonarr")
 const kind: LookupKind = mode;
 const model = createLookupModel(kind);
 const root = createRoot(element);
-mountReadOnlyApp<LookupState, never>({
+mountReadOnlyApp<LookupState, LookupAction>({
   name:
     kind === "radarr" ? "ArrPilot movie metadata" : "ArrPilot series metadata",
   hostTool:
@@ -26,8 +28,16 @@ mountReadOnlyApp<LookupState, never>({
   timeout: 10000,
   empty: emptyLookupState,
   ...model,
-  next: () => null,
-  render(state, language) {
-    root.render(<LookupView state={state} language={language} kind={kind} />);
+  next: nextLookupPage,
+  render(state, language, canNavigate, action) {
+    root.render(
+      <LookupView
+        state={state}
+        language={language}
+        kind={kind}
+        canNavigate={canNavigate}
+        pageAction={action}
+      />,
+    );
   },
 });

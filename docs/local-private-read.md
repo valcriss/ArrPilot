@@ -594,13 +594,18 @@ confirme le GET `movie/lookup?term=…`; le transport vérifie d'abord le servic
 Radarr et la version **7.0.3.10918** sur TLS, puis effectue une seule requête
 bornée de métadonnées. Nom avec année facultative ou ID TMDB/IMDb explicite ;
 l'identité exacte, les titres et un court synopsis sont projetés, les URL,
-chemins et champs de fichiers ignorés. Résultats uniques, année filtrée,
-30 candidats maximum et troncature explicite. Une réponse vide ou un service
+chemins et champs de fichiers ignorés. La note TMDB signalée par Radarr
+(votes positifs, dixièmes sur 10), le statut fournisseur et la collection
+TMDB explicite sont projetés si valides, selon le [MovieResource épinglé](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Movies/MovieResource.cs).
+Le Sonarr [SeriesResource épinglé](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Series/SeriesResource.cs)
+rapporte sa note native sans la présenter comme TMDB. Métadonnées inconnues
+restent nulles ; aucun statut de fournisseur ne prouve un fichier ou une
+disponibilité commerciale. Résultats uniques, année filtrée,
+Observation bornée à 128 réponses fournisseur, session de recherche en mémoire (30 minutes), pagination 10 par défaut et 30 maximum. Une page en cache exige source, requête exacte, `sessionId`, `page` et `pageSize` ; compte, consentement/session et révision active sont revérifiés sans appel réseau Arr. Expiration, éviction ou modification ne relancent jamais la recherche implicite. Une réponse vide ou un service
 injoignable ne prouve pas l'absence du film hors de l'instance. L'identifiant
 natif éventuellement signalé dans la réponse **n'est pas une preuve de
 présence locale**. Pas de lecture fiable de qualité/présence locale à ce stade,
-pas de session paginée ni de galerie d'images, aucun ajout ni recherche de
-release. Les tests de la nouvelle route utilisent un fournisseur fictif
+pas de galerie d'images, aucun ajout ni recherche de release. Les tests de la nouvelle route utilisent un fournisseur fictif
 injecté et un véritable serveur HTTPS isolé avec PKCE et SDK, sans appeler
 le fournisseur externe ou une instance personnelle. La recette positive
 native externe est encore à qualifier.

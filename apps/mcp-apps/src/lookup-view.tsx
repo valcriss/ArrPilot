@@ -1,7 +1,12 @@
 import { Panel, Button, StatusBadge } from "@arrpilot/ui";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { Language } from "./read-only-app";
-import { canonicalId, type LookupKind, type LookupState } from "./lookup-model";
+import {
+  canonicalId,
+  type LookupKind,
+  type LookupState,
+  type LookupAction,
+} from "./lookup-model";
 const labels = {
   fr: {
     radarr: "Recherche de films",
@@ -16,6 +21,11 @@ const labels = {
     query: "Recherche",
     observed: "Observé le",
     results: "Résultats affichés",
+    page: "Page",
+    total: "Résultats observés",
+    previous: "Page précédente",
+    next: "Page suivante",
+    cached: "Pages de la même observation, sans nouvel appel au fournisseur.",
     conflicting: "Correspondances contradictoires écartées",
     truncated:
       "Résultats bornés : d’autres réponses du fournisseur ne sont pas affichées.",
@@ -29,6 +39,16 @@ const labels = {
     year: "Année",
     runtime: "Durée",
     genres: "Genres",
+    rating: "Note signalée",
+    tmdbRating: "TMDB",
+    sonarrRating: "Sonarr (source signalée)",
+    votes: "votes",
+    collection: "Collection signalée",
+    movieStatus: "Statut fournisseur (pas disponibilité de fichier)",
+    tba: "À confirmer",
+    announced: "Annoncé",
+    inCinemas: "Au cinéma",
+    released: "Sorti",
     overview: "Synopsis",
     excluded: "Signalé exclu",
     exclusionUnknown: "Exclusion non renseignée",
@@ -59,6 +79,11 @@ const labels = {
     query: "Search",
     observed: "Observed at",
     results: "Displayed results",
+    page: "Page",
+    total: "Observed results",
+    previous: "Previous page",
+    next: "Next page",
+    cached: "Pages of the same observation, no additional provider call.",
     conflicting: "Conflicting matches excluded",
     truncated:
       "Bounded results: additional provider responses are not displayed.",
@@ -71,6 +96,16 @@ const labels = {
     year: "Year",
     runtime: "Runtime",
     genres: "Genres",
+    rating: "Reported rating",
+    tmdbRating: "TMDB",
+    sonarrRating: "Sonarr (reported source)",
+    votes: "votes",
+    collection: "Reported collection",
+    movieStatus: "Provider status (not file availability)",
+    tba: "To be announced",
+    announced: "Announced",
+    inCinemas: "In cinemas",
+    released: "Released",
     overview: "Overview",
     excluded: "Reported excluded",
     exclusionUnknown: "Exclusion not reported",
@@ -94,10 +129,14 @@ export function LookupView({
   kind,
   state,
   language,
+  canNavigate,
+  pageAction,
 }: {
   kind: LookupKind;
   state: LookupState;
   language: Language;
+  canNavigate: boolean;
+  pageAction: (action: LookupAction) => boolean;
 }) {
   const t = labels[language],
     d = state.data,
@@ -114,11 +153,11 @@ export function LookupView({
     local = useRef(false),
     listRef = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
-    if (local.current) {
+    if (local.current && state.status === "ready") {
       local.current = false;
       (detail ? detailRef : listRef).current?.focus();
     }
-  }, [detail]);
+  }, [detail, state.status, state.version]);
   const choose = (id: number | null) => {
     local.current = true;
     setPicked(id === null ? null : { version: state.version, id });
@@ -158,7 +197,9 @@ export function LookupView({
               {t.conflicting}: {n.format(d.conflicting)}
             </p>
           )}
-          {d.truncated && <p className="view-note">{t.truncated}</p>}
+          {d.truncated && !d.pagination && (
+            <p className="view-note">{t.truncated}</p>
+          )}
           {!detail ? (
             <>
               <h3 ref={listRef} tabIndex={-1}>
@@ -198,6 +239,31 @@ export function LookupView({
                   ))}
                 </ul>
               )}
+              {d.pagination && (
+                <nav aria-label={t.page}>
+                  <p>
+                    {t.page} {n.format(d.pagination.page)} · {t.total}:{" "}
+                    {n.format(d.pagination.total)}
+                  </p>
+                  <p className="view-note">{t.cached}</p>
+                  <Button
+                    disabled={!canNavigate || d.pagination.page === 1}
+                    onClick={() => {
+                      if (pageAction("previous")) local.current = true;
+                    }}
+                  >
+                    {t.previous}
+                  </Button>{" "}
+                  <Button
+                    disabled={!canNavigate || d.pagination.nextPage === null}
+                    onClick={() => {
+                      if (pageAction("next")) local.current = true;
+                    }}
+                  >
+                    {t.next}
+                  </Button>
+                </nav>
+              )}
             </>
           ) : (
             <section aria-label={t.selection}>
@@ -224,6 +290,28 @@ export function LookupView({
                   ? t.unknown
                   : detail.genres.join(", ") || t.unknown}
               </p>
+              <p>
+                {t.rating}:{" "}
+                {detail.rating === null
+                  ? t.unknown
+                  : `${n.format(detail.rating.tenths / 10)}/10 · ${detail.rating.provider === "tmdb" ? t.tmdbRating : t.sonarrRating} · ${n.format(detail.rating.votes)} ${t.votes}`}
+              </p>
+              {"reportedStatus" in detail && (
+                <>
+                  <p>
+                    {t.movieStatus}:{" "}
+                    {detail.reportedStatus === null
+                      ? t.unknown
+                      : t[detail.reportedStatus]}
+                  </p>
+                  <p>
+                    {t.collection}:{" "}
+                    {detail.collection === null
+                      ? t.unknown
+                      : `${detail.collection.title} (TMDB ${n.format(detail.collection.tmdbId)})`}
+                  </p>
+                </>
+              )}
               <h4>{t.overview}</h4>
               <p className="diagnostic-heading">
                 {detail.overview ?? t.unknown}

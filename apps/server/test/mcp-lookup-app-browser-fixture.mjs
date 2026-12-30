@@ -6,9 +6,10 @@ import {
 } from "@modelcontextprotocol/client";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
 import { createLocalMcpPrivateCatalogueEndpoint } from "../dist/http/local-mcp-private-catalogue-endpoint.js";
+import { createPrivateLookupPages } from "../dist/application/private-lookup-pagination.js";
 import { startLocalMcpPrivateCatalogueListener } from "../dist/http/local-mcp-private-catalogue-listener.js";
 
-export async function makeLookupAppBrowserFixture(kind) {
+export async function makeLookupAppBrowserFixture(kind, paged = false) {
   const token = randomBytes(32).toString("base64url"),
     source = "arr-00000000-0000-0000-0000-000000000001";
   const query = {
@@ -16,6 +17,8 @@ export async function makeLookupAppBrowserFixture(kind) {
     query: { mode: "title", title: "Fixture", year: 2026 },
   };
   const reads = [];
+  const pages = createPrivateLookupPages();
+  let providerCalls = 0;
   let scopes = ["library:read", "media:search"];
   const common = {
     imdbId: "tt1234567",
@@ -28,10 +31,18 @@ export async function makeLookupAppBrowserFixture(kind) {
     reportedNativeId: 7,
     registration: "not-checked",
   };
-  const movie = { ...common, tmdbId: 42, excluded: null };
+  const movie = {
+    ...common,
+    tmdbId: 42,
+    excluded: null,
+    rating: { provider: "tmdb", tenths: 82, votes: 50 },
+    reportedStatus: "released",
+    collection: { tmdbId: 321, title: "Fixture saga" },
+  };
   const series = {
     ...common,
     tvdbId: 52,
+    rating: { provider: "sonarr-reported", tenths: 73, votes: 12 },
     status: "continuing",
     seriesType: "standard",
     seasons: [0, 1, 2],
@@ -54,17 +65,36 @@ export async function makeLookupAppBrowserFixture(kind) {
       mode === "radarr"
         ? { ...movie, tmdbId: 43, title: "Fixture alternate" }
         : { ...series, tvdbId: 53, title: "Fixture alternate" };
-    return {
+    if (paged && input.sessionId !== undefined)
+      return pages.read(input, "fixture-actor", token, "fixture-revision");
+    ++providerCalls;
+    const observation = {
       state: "observed",
       source,
       observedAtMs: 1800000000000,
       lookupVersion: mode === "radarr" ? "7.0.3.10918" : "4.0.20.3014",
-      matching: 3,
+      matching: paged ? 13 : 3,
       conflicting: 1,
       truncated: false,
       presence: "not-checked",
-      candidates: [candidate, second],
+      candidates: paged
+        ? Array.from({ length: 12 }, (_, i) => ({
+            ...candidate,
+            [mode === "radarr" ? "tmdbId" : "tvdbId"]:
+              (mode === "radarr" ? 42 : 52) + i,
+            title: `Fixture page ${i + 1}`,
+          }))
+        : [candidate, second],
     };
+    return paged
+      ? pages.save(
+          input,
+          "fixture-actor",
+          token,
+          "fixture-revision",
+          observation,
+        )
+      : observation;
   };
   const listener = await startLocalMcpPrivateCatalogueListener(
     (resourceOrigin) => {
@@ -110,6 +140,7 @@ export async function makeLookupAppBrowserFixture(kind) {
     client,
     query,
     reads: () => reads.map((x) => ({ ...x })),
+    providerCalls: () => providerCalls,
     dropScope: () => {
       scopes = ["library:read"];
     },

@@ -26,22 +26,48 @@ const titleQuery = z.strictObject({
   year: year.optional(),
 });
 const imdbQuery = z.strictObject({ mode: z.literal("imdb"), id: imdb });
-const radarrQuery = z.strictObject({
-  source,
-  query: z.discriminatedUnion("mode", [
-    titleQuery,
-    imdbQuery,
-    z.strictObject({ mode: z.literal("tmdb"), id }),
-  ]),
+const pageFields = {
+  sessionId: z.uuidv4().optional(),
+  page: z.int().min(1).max(128).optional(),
+  pageSize: z.int().min(1).max(30).optional(),
+};
+const pagination = z.strictObject({
+  sessionId: z.uuidv4(),
+  page: z.int().min(1).max(128),
+  pageSize: z.int().min(1).max(30),
+  total: z.int().min(0).max(128),
+  nextPage: z.int().min(2).max(128).nullable(),
 });
-const sonarrQuery = z.strictObject({
-  source,
-  query: z.discriminatedUnion("mode", [
-    titleQuery,
-    imdbQuery,
-    z.strictObject({ mode: z.literal("tvdb"), id }),
-  ]),
-});
+function validPageInput(input: {
+  sessionId?: string | undefined;
+  page?: number | undefined;
+}) {
+  return input.sessionId === undefined
+    ? input.page === undefined || input.page === 1
+    : input.page !== undefined;
+}
+const radarrQuery = z
+  .strictObject({
+    source,
+    ...pageFields,
+    query: z.discriminatedUnion("mode", [
+      titleQuery,
+      imdbQuery,
+      z.strictObject({ mode: z.literal("tmdb"), id }),
+    ]),
+  })
+  .refine(validPageInput);
+const sonarrQuery = z
+  .strictObject({
+    source,
+    ...pageFields,
+    query: z.discriminatedUnion("mode", [
+      titleQuery,
+      imdbQuery,
+      z.strictObject({ mode: z.literal("tvdb"), id }),
+    ]),
+  })
+  .refine(validPageInput);
 type Query = z.infer<typeof radarrQuery> | z.infer<typeof sonarrQuery>;
 const common = {
   imdbId: imdb.nullable(),
@@ -58,14 +84,25 @@ const common = {
   reportedNativeId: id.nullable(),
   registration: z.literal("not-checked"),
 };
+const ratingFields = { tenths: z.int().min(0).max(100), votes: id };
 const movie = z.strictObject({
   ...common,
   tmdbId: id,
+  rating: z
+    .strictObject({ provider: z.literal("tmdb"), ...ratingFields })
+    .nullable(),
+  reportedStatus: z
+    .enum(["tba", "announced", "inCinemas", "released", "deleted"])
+    .nullable(),
+  collection: z.strictObject({ tmdbId: id, title }).nullable(),
   excluded: z.boolean().nullable(),
 });
 const series = z.strictObject({
   ...common,
   tvdbId: id,
+  rating: z
+    .strictObject({ provider: z.literal("sonarr-reported"), ...ratingFields })
+    .nullable(),
   status: z.enum(["continuing", "ended", "upcoming", "deleted"]).nullable(),
   seriesType: z.enum(["standard", "anime", "daily"]).nullable(),
   seasons: z
@@ -82,6 +119,7 @@ const observed = {
   matching: z.int().min(0).max(128),
   conflicting: z.int().min(0).max(128),
   truncated: z.boolean(),
+  pagination: pagination.optional(),
   presence: z.literal("not-checked"),
 };
 const radarrResult = z.strictObject({
@@ -111,7 +149,54 @@ export const emptyLookupState = (): LookupState => ({
   status: "awaiting",
   version: 0,
 });
+export type LookupAction = "previous" | "next";
+export function nextLookupPage(
+  state: LookupState,
+  action: LookupAction,
+): Record<string, unknown> | null {
+  const d = state.data,
+    q = state.selection,
+    p = d?.pagination;
+  if (state.status !== "ready" || !d || !q || !p) return null;
+  const page =
+    action === "previous"
+      ? p.page > 1
+        ? p.page - 1
+        : null
+      : action === "next"
+        ? p.nextPage
+        : null;
+  return page === null
+    ? null
+    : {
+        source: q.source,
+        sessionId: p.sessionId,
+        page,
+        pageSize: p.pageSize,
+        query: q.query,
+      };
+}
 function matches(d: Result, q: Query) {
+  const p = d.pagination;
+  if (p) {
+    const start = (p.page - 1) * p.pageSize;
+    if (
+      p.page !== (q.page ?? 1) ||
+      p.pageSize !== (q.pageSize ?? 10) ||
+      (q.sessionId !== undefined && p.sessionId !== q.sessionId) ||
+      p.total !== d.matching - d.conflicting ||
+      (p.total === 0 ? p.page !== 1 : start >= p.total) ||
+      d.candidates.length !==
+        Math.min(p.pageSize, Math.max(0, p.total - start)) ||
+      p.nextPage !== (start + p.pageSize < p.total ? p.page + 1 : null)
+    )
+      return false;
+  } else if (
+    q.sessionId !== undefined ||
+    q.page !== undefined ||
+    q.pageSize !== undefined
+  )
+    return false;
   return (
     d.source === q.source &&
     d.matching >= d.candidates.length + d.conflicting &&

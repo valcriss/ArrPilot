@@ -1,3 +1,4 @@
+import { matchesLookupPage } from "./private-lookup-pagination.js";
 import { createActiveWatchCalendar } from "./active-watch-calendar.js";
 import { privateWatchCalendarMcpInput } from "./private-watch-calendar.js";
 import { privateGroupedCalendarMcpInput } from "./private-grouped-calendar.js";
@@ -2669,7 +2670,7 @@ export function createLocalMcpApprovedCataloguePage(
           });
           if (!(await stillSignedIn())) return null;
           const output = privateSonarrLookupOutput.safeParse(result);
-          return output.success && output.data.source === query.data.source
+          return output.success && matchesLookupPage(output.data, query.data)
             ? output.data
             : null;
         } finally {
@@ -2748,7 +2749,7 @@ export function createLocalMcpApprovedCataloguePage(
           });
           if (!(await stillSignedIn())) return null;
           const output = privateRadarrLookupOutput.safeParse(result);
-          return output.success && output.data.source === query.data.source
+          return output.success && matchesLookupPage(output.data, query.data)
             ? output.data
             : null;
         } finally {
