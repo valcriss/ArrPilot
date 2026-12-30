@@ -304,6 +304,38 @@ test("two-source diagnostics apply independent OAuth restrictions before and aft
       "owner",
       [source],
     );
+    const more = Array.from(
+      { length: 6 },
+      (_, i) => "arr-00000000-0000-0000-0000-" + String(i).padStart(12, "0"),
+    );
+    const group = [source, other, ...more];
+    readRestriction
+      .mockResolvedValueOnce(new Set([source, other]))
+      .mockResolvedValueOnce(new Set([source]));
+    const expanded = await service("owner", { sources: group }, p);
+    expect(expanded?.sources.map((s) => s.source)).toEqual(group);
+    expect(expanded?.observedSources).toBe(1);
+    expect(expanded?.unavailableSources).toBe(7);
+    expect(expanded?.basis).toBe("selected-sources-same-stored-snapshot");
+    expect(matchesSourceDiagnosticsGroup(expanded!, { sources: group })).toBe(
+      true,
+    );
+    expect(matchesSourceDiagnosticsGroup(result!, { sources: group })).toBe(
+      false,
+    );
+    expect(
+      privateSourceDiagnosticsGroupOutput.safeParse({
+        ...expanded,
+        basis: "two-selected-sources-same-stored-snapshot",
+      }).success,
+    ).toBe(false);
+    expect(
+      await service(
+        "owner",
+        { sources: [...group, "arr-00000000-0000-0000-0000-000000000099"] },
+        p,
+      ),
+    ).toBeNull();
     readRestriction.mockResolvedValueOnce(new Set());
     expect(await service("owner", input, p)).toBeNull();
     expect(await service("owner", { sources: [source, source] }, p)).toBeNull();

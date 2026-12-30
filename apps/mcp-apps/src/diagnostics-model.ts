@@ -1,13 +1,17 @@
 import { z } from "zod";
 
-// The host chooses the exact two sources. No source selector or write is
+// The host chooses the exact two to eight sources. No source selector or write is
 // available in the view. Validate every stored finding independently.
 const source = z
   .string()
   .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u);
 const time = z.int().positive().max(8640000000000000);
 const input = z.strictObject({
-  sources: z.tuple([source, source]).refine(([a, b]) => a !== b),
+  sources: z
+    .array(source)
+    .min(2)
+    .max(8)
+    .refine((v) => new Set(v).size === v.length),
 });
 type Query = z.infer<typeof input>;
 const severity = z.enum(["information", "warning", "error", "critical"]);
@@ -83,11 +87,14 @@ const entry = z.discriminatedUnion("state", [
 ]);
 const result = z.strictObject({
   observedAtMs: time,
-  sources: z.tuple([entry, entry]),
-  observedSources: z.int().min(1).max(2),
-  partialSources: z.int().min(0).max(2),
-  unavailableSources: z.int().min(0).max(1),
-  basis: z.literal("two-selected-sources-same-stored-snapshot"),
+  sources: z.array(entry).min(2).max(8),
+  observedSources: z.int().min(1).max(8),
+  partialSources: z.int().min(0).max(8),
+  unavailableSources: z.int().min(0).max(7),
+  basis: z.enum([
+    "two-selected-sources-same-stored-snapshot",
+    "selected-sources-same-stored-snapshot",
+  ]),
   limitations: z.tuple([
     z.literal("no-global-or-transfer-total"),
     z.literal("no-search-download-or-write"),
@@ -97,9 +104,14 @@ type Result = z.infer<typeof result>;
 function matches(o: Result, q: Query) {
   const observed = o.sources.filter((s) => s.state === "observed");
   return (
+    o.sources.length === q.sources.length &&
+    o.basis ===
+      (o.sources.length === 2
+        ? "two-selected-sources-same-stored-snapshot"
+        : "selected-sources-same-stored-snapshot") &&
     o.sources.every((s, i) => s.source === q.sources[i]) &&
     observed.length === o.observedSources &&
-    2 - observed.length === o.unavailableSources &&
+    o.sources.length - observed.length === o.unavailableSources &&
     observed.filter((s) => s.result.evidenceState === "partial").length ===
       o.partialSources &&
     observed.every(

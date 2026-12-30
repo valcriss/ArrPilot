@@ -232,18 +232,18 @@ indeterminate axes are distinguished. No search, operation, change or physical
 inspection; recommendations point to reviewing information in Arr. Findings
 remain limited to the exact observation.
 
-## Comparaison de deux instances / Two-instance comparison (DIA-008)
+## Comparaison de plusieurs instances / Multi-instance comparison (DIA-008)
 
-Le Web permet de comparer deux sources actives choisies et le MCP expose
+Le Web permet de comparer de deux à huit sources actives distinctes choisies et le MCP expose
 `diagnose_instances {sources: [sourceA, sourceB]}`. Les observations proviennent
 d'une même transaction SQLite et d'un même instant, sans requête native.
-Les deux autorisations sont contrôlées indépendamment avant et après lecture.
+Les autorisations sont contrôlées indépendamment avant et après lecture.
 Une source indisponible ne signifie pas une source saine ; les observations
 partielles sont affichées séparément. Aucun total global ou de transferts,
 aucune recherche ni modification ne sont déduits.
 
-The Web compares two explicitly selected active sources and MCP exposes
-`diagnose_instances {sources: [sourceA, sourceB]}`. Both reads share a single
+The Web compares two to eight distinct explicitly selected active sources and MCP exposes
+`diagnose_instances {sources: [sourceA, sourceB]}`. All reads share a single
 SQLite snapshot and timestamp without native requests. Each source permission
 is checked independently before and after the read. Unavailable does not mean
 healthy; partial observations are shown separately. No global or transfer

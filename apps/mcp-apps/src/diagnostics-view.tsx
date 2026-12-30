@@ -102,7 +102,7 @@ const labels = {
   fr: {
     title: "Diagnostic ArrPilot",
     subtitle:
-      "Deux sources sélectionnées · observations stockées · lecture seule",
+      "Deux à huit sources sélectionnées · observations stockées · lecture seule",
     awaiting: "En attente de la sélection…",
     loading: "Lecture des observations autorisées…",
     unavailable:
@@ -128,7 +128,7 @@ const labels = {
   },
   en: {
     title: "ArrPilot diagnostics",
-    subtitle: "Two selected sources · stored observations · read only",
+    subtitle: "Two to eight selected sources · stored observations · read only",
     awaiting: "Waiting for the selection…",
     loading: "Reading approved observations…",
     unavailable:
@@ -212,7 +212,7 @@ export function DiagnosticsView({
             : state.status === "unavailable"
               ? t.unavailable
               : d
-                ? `${d.observedSources}/2 · ${t.observed}`
+                ? `${d.observedSources}/${d.sources.length} · ${t.observed}`
                 : ""}
       </p>
       {!canNavigate && <p className="view-note">{t.fallback}</p>}

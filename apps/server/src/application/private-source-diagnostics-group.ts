@@ -15,7 +15,11 @@ type Store = Pick<
 const source = privateSourceDiagnosticsInput.shape.source,
   time = z.int().positive().max(8640000000000000);
 export const privateSourceDiagnosticsGroupInput = z.strictObject({
-  sources: z.tuple([source, source]).refine(([a, b]) => a !== b),
+  sources: z
+    .array(source)
+    .min(2)
+    .max(8)
+    .refine((v) => new Set(v).size === v.length),
 });
 const rank = z.enum(["information", "warning", "error", "critical"]);
 const observed = z.strictObject({
@@ -36,11 +40,14 @@ function highest(result: z.infer<typeof privateSourceDiagnosticsOutput>) {
 export const privateSourceDiagnosticsGroupOutput = z
   .strictObject({
     observedAtMs: time,
-    sources: z.tuple([entry, entry]),
-    observedSources: z.int().min(1).max(2),
-    partialSources: z.int().min(0).max(2),
-    unavailableSources: z.int().min(0).max(1),
-    basis: z.literal("two-selected-sources-same-stored-snapshot"),
+    sources: z.array(entry).min(2).max(8),
+    observedSources: z.int().min(1).max(8),
+    partialSources: z.int().min(0).max(8),
+    unavailableSources: z.int().min(0).max(7),
+    basis: z.enum([
+      "two-selected-sources-same-stored-snapshot",
+      "selected-sources-same-stored-snapshot",
+    ]),
     limitations: z.tuple([
       z.literal("no-global-or-transfer-total"),
       z.literal("no-search-download-or-write"),
@@ -49,9 +56,13 @@ export const privateSourceDiagnosticsGroupOutput = z
   .refine((v) => {
     const good = v.sources.filter((s) => s.state === "observed");
     return (
-      v.sources[0].source !== v.sources[1].source &&
+      new Set(v.sources.map((s) => s.source)).size === v.sources.length &&
+      v.basis ===
+        (v.sources.length === 2
+          ? "two-selected-sources-same-stored-snapshot"
+          : "selected-sources-same-stored-snapshot") &&
       good.length === v.observedSources &&
-      v.unavailableSources === 2 - good.length &&
+      v.unavailableSources === v.sources.length - good.length &&
       v.partialSources ===
         good.filter((s) => s.result.evidenceState === "partial").length &&
       good.every(
@@ -66,7 +77,10 @@ export function matchesSourceDiagnosticsGroup(
   result: z.infer<typeof privateSourceDiagnosticsGroupOutput>,
   input: z.infer<typeof privateSourceDiagnosticsGroupInput>,
 ) {
-  return result.sources.every((x, i) => x.source === input.sources[i]);
+  return (
+    result.sources.length === input.sources.length &&
+    result.sources.every((x, i) => x.source === input.sources[i])
+  );
 }
 export function createPrivateSourceDiagnosticsGroup(store: Store) {
   return async (
@@ -136,8 +150,11 @@ export function createPrivateSourceDiagnosticsGroup(store: Store) {
         observedSources: good.length,
         partialSources: good.filter((s) => s.result.evidenceState === "partial")
           .length,
-        unavailableSources: 2 - good.length,
-        basis: "two-selected-sources-same-stored-snapshot",
+        unavailableSources: sources.length - good.length,
+        basis:
+          sources.length === 2
+            ? "two-selected-sources-same-stored-snapshot"
+            : "selected-sources-same-stored-snapshot",
         limitations: [
           "no-global-or-transfer-total",
           "no-search-download-or-write",
