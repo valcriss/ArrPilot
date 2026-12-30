@@ -1,3 +1,4 @@
+import { productVersion, readProductVersion } from "@arrpilot/core";
 import { get } from "node:http";
 import { readFile } from "node:fs/promises";
 import { URL } from "node:url";
@@ -100,10 +101,9 @@ export async function localServerVersion() {
     manifest === null ||
     typeof manifest !== "object" ||
     !("version" in manifest) ||
-    typeof manifest.version !== "string" ||
-    !/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]{1,48})?$/.test(manifest.version)
+    readProductVersion(manifest.version) !== productVersion
   ) {
     throw new Error("Unusable component version");
   }
-  return { component: "@arrpilot/server", version: manifest.version };
+  return { component: "@arrpilot/server", version: productVersion };
 }

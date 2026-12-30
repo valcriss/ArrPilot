@@ -1612,6 +1612,10 @@ async function verifyWebConsentAndCatalogue(
         authProvider: { token: async () => tokens.access_token },
       }),
     );
+    assert.equal(
+      sdk.getServerVersion()?.version,
+      (await import("../../../packages/core/dist/index.js")).productVersion,
+    );
     if (movieBatch) {
       const tools = (await sdk.listTools()).tools;
       for (const name of [

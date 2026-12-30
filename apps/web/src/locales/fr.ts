@@ -182,6 +182,7 @@ export default {
   installationDiagnosticsLoading: "Vérification en cours…",
   installationDiagnosticsUnavailable:
     "Le diagnostic est indisponible. Réessaie dans un instant.",
+  installationProductVersion: "Version de l’application",
   installationDatabase: "Base locale",
   installationDatabaseVerified: "Schéma vérifié au démarrage",
   installationWalRequired: "Mode WAL requis",

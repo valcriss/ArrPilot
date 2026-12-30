@@ -1,3 +1,4 @@
+import { productVersion } from "@arrpilot/core";
 import {
   demoFilmFollowupResult,
   type DemoFilmFollowupResult,
@@ -1268,7 +1269,7 @@ export function createDemoSeriesMcpHandler(
   return createMcpHandler(() => {
     const server = new McpServer({
       name: "arrpilot-sonarr-fixture",
-      version: "0.0.0",
+      version: productVersion,
     });
     registerDemoSeriesReadTool(server, readSeries);
     const readDraftLibrary = fixtureCapabilities?.readDraftLibraryPreview;

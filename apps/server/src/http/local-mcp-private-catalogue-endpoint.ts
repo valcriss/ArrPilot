@@ -1,3 +1,4 @@
+import { productVersion } from "@arrpilot/core";
 import {
   loadLibraryOverviewApp,
   loadGroupedCalendarApp,
@@ -807,7 +808,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   const transport = createMcpHandler(
     ({ authInfo }) => {
       const server = new McpServer(
-        { name: "arrpilot-private-catalogue", version: "0.0.0" },
+        { name: "arrpilot-private-catalogue", version: productVersion },
         { instructions: privateMcpInstructions },
       );
       const mayScope = (scope: string) =>
