@@ -12,6 +12,7 @@ import {
 import { runLocalBootstrapServe } from "./local-bootstrap-serve.js";
 
 import { runLocalTerminalAdministrator } from "./local-terminal-administrator.js";
+import { runLocalTotpRotation } from "./local-totp-rotation.js";
 import { sealLocalNotificationCredential } from "./local-notification-envelope.js";
 import type { PrivatePrompt } from "./local-terminal-input.js";
 
@@ -24,7 +25,7 @@ type Console = Readonly<{
 }>;
 
 const usage =
-  "Usage: node apps/server/dist/local-admin.js <version|doctor|review-deployment|preflight-production|bootstrap-token|bootstrap-terminal|totp-terminal|bootstrap-serve|totp-serve|preview-serve|source-setup-serve|private-service-serve|mcp-trial-serve|notification-seal>\n";
+  "Usage: node apps/server/dist/local-admin.js <version|doctor|review-deployment|preflight-production|bootstrap-token|bootstrap-terminal|totp-terminal|totp-rotate-terminal|bootstrap-serve|totp-serve|preview-serve|source-setup-serve|private-service-serve|mcp-trial-serve|notification-seal>\n";
 
 export async function runLocalAdmin(
   argv: readonly string[],
@@ -81,6 +82,7 @@ export async function runLocalAdmin(
       command !== "bootstrap-serve" &&
       command !== "bootstrap-terminal" &&
       command !== "totp-terminal" &&
+      command !== "totp-rotate-terminal" &&
       command !== "totp-serve" &&
       command !== "preview-serve" &&
       command !== "source-setup-serve" &&
@@ -120,6 +122,24 @@ export async function runLocalAdmin(
   if (databaseFile === undefined) {
     io.stderr("Set ARRPILOT_DATABASE_FILE to an absolute local path.\n");
     return 2;
+  }
+
+  if (command === "totp-rotate-terminal") {
+    if (!io.prompt) {
+      io.stderr("Private terminal input is unavailable.\n");
+      return 2;
+    }
+    const result = await runLocalTotpRotation(
+      databaseFile,
+      env,
+      { ...io, prompt: io.prompt },
+      signal,
+    );
+    if (result !== 0)
+      io.stderr(
+        "Verify the current authenticator before retrying an interrupted rotation.\n",
+      );
+    return result;
   }
 
   if (command === "bootstrap-terminal" || command === "totp-terminal") {

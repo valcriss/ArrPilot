@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHmac } from "node:crypto";
+import { Buffer } from "node:buffer";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { get as httpGet } from "node:http";
@@ -478,6 +480,7 @@ test("compiled CLI refuses piped stdout without changing the pending proof", asy
     "totp-serve",
     "bootstrap-terminal",
     "totp-terminal",
+    "totp-rotate-terminal",
   ]) {
     const result = spawnSync(process.execPath, [entry, command], {
       encoding: "utf8",
@@ -977,4 +980,128 @@ test("notification sealing requires private terminal input and delegates only co
     2,
   );
   assert.deepEqual(aborted.out, []);
+});
+
+test("offline authenticator rotation requires confirmed account, private terminal and explicit approval", async (t) => {
+  const f = await localPreviewFixture(t);
+  const c = consoleCapture();
+  const cmd = ["totp-rotate-terminal"];
+  const before = f.withDb((db) => ({
+    factor: db.prepare("SELECT * FROM totp_factors").get(),
+    session: db.prepare("SELECT * FROM web_sessions").get(),
+  }));
+  const current = () =>
+    f.withDb((db) => ({
+      factor: db.prepare("SELECT * FROM totp_factors").get(),
+      session: db.prepare("SELECT * FROM web_sessions").get(),
+    }));
+  const redirect = consoleCapture(false);
+  assert.equal(await runLocalAdmin(cmd, f.env, redirect.io), 2);
+  assert.equal(await runLocalAdmin(cmd, f.env, c.io), 2);
+  assert.equal(await runLocalAdmin([...cmd, "fixture-extra"], f.env, c.io), 2);
+  const lease = await acquireStartupDatabase(f.file);
+  assert.equal(lease.status, "verified");
+  try {
+    assert.equal(
+      await runLocalAdmin(cmd, f.env, {
+        ...c.io,
+        prompt: async () => assert.fail("locked database must not prompt"),
+      }),
+      1,
+    );
+  } finally {
+    await lease.release();
+  }
+  const run = (values) =>
+    runLocalAdmin(cmd, f.env, {
+      ...c.io,
+      prompt: async () => values.shift() ?? null,
+    });
+  assert.equal(await run([f.email, f.password, "NO"]), 1);
+  assert.equal(await run([f.email, "invalid fixture passphrase", "ROTATE"]), 1);
+  assert.ok(c.out.every((line) => !line.includes("otpauth://")));
+  assert.deepEqual(current(), before);
+  let seed = null,
+    uriCount = 0;
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  function decodeSeed(uri) {
+    const secret = new URL(uri).searchParams.get("secret");
+    assert.match(secret, /^[A-Z2-7]{32}$/);
+    const bytes = Buffer.alloc(20);
+    let bits = 0,
+      carry = 0,
+      offset = 0;
+    for (const char of secret) {
+      carry = (carry << 5) | alphabet.indexOf(char);
+      bits += 5;
+      if (bits >= 8) {
+        bits -= 8;
+        bytes[offset++] = (carry >> bits) & 255;
+        carry &= (1 << bits) - 1;
+      }
+    }
+    assert.equal(offset, 20);
+    return bytes;
+  }
+  function code() {
+    const block = Buffer.alloc(8);
+    block.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+    const mac = createHmac("sha1", seed).update(block).digest();
+    try {
+      return String(
+        (mac.readUInt32BE(mac[mac.length - 1] & 15) & 0x7fffffff) % 1000000,
+      ).padStart(6, "0");
+    } finally {
+      mac.fill(0);
+    }
+  }
+  let codePrompts = 0;
+  const io = {
+    ...c.io,
+    stdout: (line) => {
+      const uri = line
+        .split("\n")
+        .find((value) => value.startsWith("otpauth://"));
+      if (uri) {
+        seed?.fill(0);
+        seed = decodeSeed(uri);
+        uriCount++;
+      } else c.out.push(line);
+    },
+    prompt: async (label) => {
+      if (label.startsWith("Administrator email")) return f.email;
+      if (label.startsWith("Current administrator password")) return f.password;
+      if (label.startsWith("Type ROTATE")) return "ROTATE";
+      assert.equal(label, "New authenticator code: ");
+      assert.deepEqual(current(), before);
+      codePrompts++;
+      return codePrompts === 1 ? null : code();
+    },
+  };
+  try {
+    assert.equal(await runLocalAdmin(cmd, f.env, io), 1);
+    assert.deepEqual(current(), before);
+    assert.equal(await runLocalAdmin(cmd, f.env, io), 0);
+    assert.equal(uriCount, 2);
+    assert.notEqual(current().factor.id, before.factor.id);
+    assert.notEqual(
+      current().factor.secret_envelope,
+      before.factor.secret_envelope,
+    );
+    assert.ok(current().factor.confirmed_at_ms > 0);
+    assert.ok(
+      current().session.revoked_at_ms >= current().session.last_activity_at_ms,
+    );
+    assert.match(c.out.join(""), /New authenticator confirmed/);
+    const combined = c.out.join("") + c.err.join("");
+    assert.ok(!combined.includes(f.password));
+    assert.ok(!combined.includes(f.email));
+    assert.ok(!combined.includes("fixture-extra"));
+    assert.ok(!combined.includes("otpauth://"));
+  } finally {
+    seed?.fill(0);
+  }
+  const probe = await acquireStartupDatabase(f.file);
+  assert.equal(probe.status, "verified");
+  await probe.release();
 });

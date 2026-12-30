@@ -13,6 +13,13 @@ export async function issueOfflineBootstrapToken(databaseFile) {
   return issue(databaseFile);
 }
 
+/** Host-only ceremony: acquires its own exclusive maintenance lease. */
+export async function openOfflineAdminTotpRotation(databaseFile, signal) {
+  const { openOfflineAdminTotpRotation: open } =
+    await import("./offline-admin-totp-rotation.js");
+  return open(databaseFile, signal);
+}
+
 export { inspectLocalInstallation } from "./installation-inspection.mjs";
 
 export {

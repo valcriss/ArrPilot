@@ -38,7 +38,7 @@ function encodeSeed(seed: Buffer): string {
 /**
  * Private material preparation, not authorization or persistence. Only call
  * with the resolved owner of an authorized local ceremony. The caller must
- * persist the encrypted factor before disclosing the setup URI once via the
+ * stage the encrypted factor in an authorized ceremony before disclosing the setup URI; initial enrollment persists it, offline replacement stages it only in memory to keep the confirmed factor intact. Disclose once via the
  * local channel, never serialize/log that URI, and always discard on abort.
  */
 export function prepareTotpEnrollmentMaterial(

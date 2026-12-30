@@ -10,6 +10,7 @@
     "src/settings-repository.ts",
     "src/settings-transaction.ts",
     "src/startup-check.mjs",
+    "src/startup-lease-scope.mjs",
     "src/durable-oauth-provider-state.mjs",
     "src/durable-oauth-read-consent.mjs",
     "src/production-oauth-read-grant.mjs",
@@ -20,6 +21,7 @@
     "src/arr-read-scope.ts",
     "src/web-password-factor.ts",
     "src/web-totp-factor.ts",
+    "src/offline-admin-totp-rotation.ts",
     "src/monitoring-automation-authority.mjs"
   ]
 }

@@ -177,8 +177,28 @@ def exercise(operator, enrollment, inspect=None, record=None, packaged=False, ke
         result=1,
         reject=never_echo + (b"otpauth://",),
     )
+    first_seed = authenticator_seed(response)
+    rotation_step = "rotate-totp" if packaged else "totp-rotate-terminal"
+    rotation = enrollment + [rotation_step] + (["--key", key_path] if packaged else [])
+    confirmation = (b"Type ROTATE to continue: ", b"ROTATE\n")
+    session(
+        rotation, credentials + [(b"Type ROTATE to continue: ", b"NO\n")],
+        result=1, reject=never_echo + (b"otpauth://",),
+    )
+    session(
+        rotation, credentials + [confirmation, (b"New authenticator code: ", b"\x03")],
+        result=1, reject=never_echo,
+    )
+    rotated = session(
+        rotation, credentials + [confirmation, (b"New authenticator code: ", answer)],
+        success=b"New authenticator confirmed.", reject=never_echo,
+    )
+    rotated_seed = authenticator_seed(rotated)
+    require(rotated_seed != first_seed, "Replacement authenticator did not change")
+    after_prompt = rotated.split(b"New authenticator code: ", 1)[1]
+    require(emitted[-1] not in after_prompt, "Replacement code was echoed")
     if record:
-        record(password, authenticator_seed(response))
+        record(password, rotated_seed)
 
 
 def main(args):
