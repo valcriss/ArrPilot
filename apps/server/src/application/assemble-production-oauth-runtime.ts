@@ -30,6 +30,9 @@ import {
   createLocalMcpLibraryWatch,
   createLocalMcpLibraryTaste,
   createLocalMcpPersonalPreferenceReader,
+  createLocalMcpGroupedCalendar,
+  createLocalMcpWatchCalendar,
+  createLocalMcpPersonalCalendar,
 } from "./local-mcp-private-arr.js";
 import { createProductionOAuthTokenReader } from "./production-oauth-token-reader.js";
 import { createProductionPinnedConsentReader } from "./production-pinned-consent-reader.js";
@@ -48,6 +51,7 @@ import { createPrivateCommandObservation } from "./private-command-observation.j
 import { createPrivateCommandJournal } from "./private-command-journal.js";
 import { createPrivateSchedulerInventory } from "./private-scheduler-inventory.js";
 import { privateWantedInput } from "./private-arr-wanted.js";
+import { privateMonitoringSummaryInput } from "./private-monitoring-summary.js";
 import { createPrivateHealthHistory } from "./private-health-history.js";
 import { createPrivateSourceDiagnostics } from "./private-source-diagnostics.js";
 import { createPrivateSourceDiagnosticsGroup } from "./private-source-diagnostics-group.js";
@@ -264,6 +268,14 @@ export async function assembleProductionOAuthRuntime({
       };
     const libraryScope = ["library:read"] as const,
       calendarScope = ["library:read", "calendar:read"] as const,
+      calendarPreferenceScope = [
+        ...productionPreferenceScope,
+        "calendar:read",
+      ] as const,
+      monitoringPreferenceScope = [
+        ...productionPreferenceScope,
+        "supervision:read",
+      ] as const,
       statisticsScope = ["library:read", "statistics:read"] as const,
       statsCalendarScope = [
         "library:read",
@@ -293,12 +305,40 @@ export async function assembleProductionOAuthRuntime({
         "downloads:read",
       ] as const;
     const oauth = oauthFor(libraryScope);
-    const preferencesOAuth = createProductionPreferenceOAuthProjection({
-      readToken,
-      readConsent: createProductionPinnedConsentReader(
-        readConsent,
-        readRevision,
-      ),
+    const preferenceOAuthFor = (
+      required: readonly ProductionAdmittedReadScope[],
+    ) =>
+      createProductionPreferenceOAuthProjection({
+        async readToken(token) {
+          const fresh = await readToken(token);
+          return fresh && allows(fresh, required) ? fresh : null;
+        },
+        readConsent: createProductionPinnedConsentReader(
+          readConsent,
+          readRevision,
+        ),
+      });
+    const preferencesOAuth = preferenceOAuthFor(productionPreferenceScope);
+    const calendarPreferencesOAuth = preferenceOAuthFor(
+      calendarPreferenceScope,
+    );
+    const groupedCalendar = createLocalMcpGroupedCalendar(
+      sourceOptions,
+      oauthFor(calendarScope, true),
+    );
+    const watchCalendar = createLocalMcpWatchCalendar(
+      sourceOptions,
+      calendarPreferencesOAuth,
+    );
+    const personalCalendar = createLocalMcpPersonalCalendar(
+      sourceOptions,
+      calendarPreferencesOAuth,
+    );
+    const monitoringPreferencePage = createLocalMcpApprovedCataloguePage({
+      ...sourceOptions,
+      oauth: preferenceOAuthFor(monitoringPreferenceScope),
+      enableBoundedRadarrCatalogue: true,
+      enableEpisodePages: true,
     });
     const preferenceLists = createLocalMcpLibraryLists(
       sourceOptions,
@@ -450,7 +490,12 @@ export async function assembleProductionOAuthRuntime({
             ? read(asLibrary(auth), signal)
             : Promise.resolve(null);
       })(),
-      readEpisodes: gate(libraryScope, readPage.readEpisodes),
+      // Season references are bound to the same calendar-aware reader which
+      // issued them. Tokens without calendar consent keep the library-only view.
+      readEpisodes: (auth, input, signal) =>
+        allows(auth, calendarScope)
+          ? gate(calendarScope, calendar.readEpisodes)(auth, input, signal)
+          : gate(libraryScope, readPage.readEpisodes)(auth, input, signal),
       readMixedCatalogue: gate(libraryScope, readPage.readMixedCatalogue),
       readWorkCatalogue: gate(libraryScope, readPage.readWorkCatalogue),
       librarySearch: gate(
@@ -468,6 +513,32 @@ export async function assembleProductionOAuthRuntime({
       readSeasonCalendar: gate(calendarScope, calendar.readSeasonCalendar),
       readSonarrCalendar: gate(calendarScope, calendar.readSonarrCalendar),
       readMixedAgenda: gate(calendarScope, calendar.readMixedAgenda),
+      readGroupedCalendar: gate(calendarScope, groupedCalendar),
+      readWatchCalendar: gate(
+        calendarPreferenceScope,
+        watchCalendar,
+        asProductionPreferenceRead,
+      ),
+      readPersonalCalendar: gate(
+        calendarPreferenceScope,
+        personalCalendar,
+        asProductionPreferenceRead,
+      ),
+      readMonitoringSummary: (auth, input, signal) => {
+        const q = privateMonitoringSummaryInput.safeParse(input);
+        if (!q.success) return Promise.resolve(null);
+        return q.data.recommendations
+          ? gate(
+              monitoringPreferenceScope,
+              monitoringPreferencePage.readMonitoringSummary,
+              asProductionPreferenceRead,
+            )(auth, q.data, signal)
+          : gate(supervisionScope, supervision.readMonitoringSummary)(
+              auth,
+              q.data,
+              signal,
+            );
+      },
       libraryOverview: gate(
         statisticsScope,
         createLocalMcpLibraryOverview(sourceOptions, oauthFor(statisticsScope)),

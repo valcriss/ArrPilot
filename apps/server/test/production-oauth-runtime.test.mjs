@@ -32,6 +32,8 @@ import {
   queueAppUri,
   healthAppUri,
   loadInstanceHealthApp,
+  calendarAppUri,
+  loadGroupedCalendarApp,
 } from "../dist/http/local-mcp-library-app.js";
 import { assembleProductionWebRuntime } from "../dist/application/assemble-production-web-runtime.js";
 import { createProductionPrivateHttpArrReadChannel } from "../dist/network/production-private-http-arr-read-channel.js";
@@ -45,6 +47,8 @@ const nativeHttp = process.env.ARRPILOT_NATIVE_HTTP_QUALIFICATION === "1";
 const nativeAddress = "192.168.249.17";
 const extraScope =
   process.env.ARRPILOT_PRODUCTION_EXTRA_SCOPE_QUALIFICATION === "1";
+const calendarScope =
+  extraScope || process.env.ARRPILOT_PRODUCTION_CALENDAR_QUALIFICATION === "1";
 const preferencesScope =
   extraScope ||
   process.env.ARRPILOT_PRODUCTION_PREFERENCES_QUALIFICATION === "1";
@@ -73,6 +77,7 @@ const requestedScope = [
   ...(extraScope
     ? extraScopes
     : [
+        ...(calendarScope ? ["calendar:read"] : []),
         ...(preferencesScope ? ["preferences:read"] : []),
         ...(mediaSearchScope ? ["media:search"] : []),
         ...(supervisionScope ? ["supervision:read"] : []),
@@ -959,6 +964,24 @@ test(
               name,
             );
           assert.doesNotMatch(tools.body, /"name":"reconcile_/);
+          assert.equal(
+            tools.body.includes('"name":"get_monitoring_summary"'),
+            supervisionScope,
+          );
+          assert.equal(
+            tools.body.includes('"name":"get_grouped_calendar"'),
+            calendarScope,
+          );
+          for (const name of ["get_watch_calendar", "get_personal_calendar"])
+            assert.equal(
+              tools.body.includes(`"name":"${name}"`),
+              calendarScope && preferencesScope,
+              name,
+            );
+          assert.equal(
+            tools.body.includes(calendarAppUri),
+            calendarScope && loadGroupedCalendarApp() !== null,
+          );
 
           for (const name of [
             "read_local_arr_quality_profiles",
@@ -970,6 +993,30 @@ test(
               qualityScope,
               name,
             );
+          if (calendarScope) {
+            const before = nativeHits.length;
+            const denied = await send("/mcp", {
+              authorization: access.access_token,
+              body: {
+                jsonrpc: "2.0",
+                id: 171,
+                method: "tools/call",
+                params: {
+                  name: "get_grouped_calendar",
+                  arguments: {
+                    sources: [{ source: foreign, kind: "radarr" }],
+                    window: { from: "2027-01-01", to: "2027-01-12" },
+                  },
+                },
+              },
+              headers: {
+                Accept: "application/json, text/event-stream",
+                "MCP-Protocol-Version": "2025-11-25",
+              },
+            });
+            assert.ok(denied.body.includes('"isError":true'), denied.body);
+            assert.equal(nativeHits.length, before);
+          }
           if (qualityScope) {
             const before = nativeHits.length;
             const callQuality = (name, args) =>
@@ -1049,6 +1096,26 @@ test(
                   "MCP-Protocol-Version": "2025-11-25",
                 },
               });
+            const beforeMonitoring = nativeHits.length;
+            const foreignSummary = await read("get_monitoring_summary", {
+              source: foreign,
+              kind: "radarr",
+            });
+            assert.ok(
+              foreignSummary.body.includes('"isError":true'),
+              foreignSummary.body,
+            );
+            if (!preferencesScope) {
+              const deniedRecommendations = await read(
+                "get_monitoring_summary",
+                { source, kind: "radarr", recommendations: true },
+              );
+              assert.ok(
+                deniedRecommendations.body.includes('"isError":true'),
+                deniedRecommendations.body,
+              );
+            }
+            assert.equal(nativeHits.length, beforeMonitoring);
             const journal = await read("read_local_arr_command_journal", {
               source,
               summaryDays: 7,
@@ -1182,6 +1249,16 @@ test(
           for (const name of [
             "get_upcoming_movies",
             "get_movie_release_dates",
+            "get_upcoming_episodes",
+            "get_calendar",
+            "get_calendar_statistics",
+          ])
+            assert.equal(
+              tools.body.includes(`"name":"${name}"`),
+              calendarScope,
+              name,
+            );
+          for (const name of [
             "get_library_statistics",
             "get_library_storage",
             "get_library_summary",
@@ -1558,6 +1635,89 @@ test(
                   download.body.includes('"history":"unavailable"'),
                 download.body,
               );
+              const calendarQuery = {
+                sources: [{ source, kind: "radarr" }],
+                window: { from: "2027-01-01", to: "2027-01-12" },
+                page: 1,
+              };
+              const groupedCalendar = await callScoped(
+                "get_grouped_calendar",
+                calendarQuery,
+              );
+              assert.ok(
+                groupedCalendar.body.includes('"state":"observed"') &&
+                  groupedCalendar.body.includes("2027-01-07") &&
+                  groupedCalendar.body.includes(
+                    '"basis":"canonical-source-declared-events-only"',
+                  ),
+                groupedCalendar.body,
+              );
+              const watchedCalendar = await callScoped("get_watch_calendar", {
+                ...calendarQuery,
+                watchStatus: "watched",
+              });
+              assert.ok(
+                watchedCalendar.body.includes('"state":"observed"') &&
+                  watchedCalendar.body.includes("2027-01-07") &&
+                  watchedCalendar.body.includes(
+                    '"basis":"account-declared-watch-status"',
+                  ),
+                watchedCalendar.body,
+              );
+              const summary = await callScoped("get_monitoring_summary", {
+                source,
+                kind: "radarr",
+              });
+              assert.ok(
+                summary.body.includes('"state":"observed"') &&
+                  summary.body.includes('"diskEvidence":"not-checked"') &&
+                  summary.body.includes('"state":"not-requested"'),
+                summary.body,
+              );
+              const suggestions = await callScoped("get_monitoring_summary", {
+                source,
+                kind: "radarr",
+                recommendations: true,
+              });
+              assert.ok(
+                suggestions.body.includes('"effect":"advisory-only"') &&
+                  suggestions.body.includes('"preferences":"checked"'),
+                suggestions.body,
+              );
+              const noForeignRead = nativeHits.length;
+              for (const [name, args] of [
+                [
+                  "get_grouped_calendar",
+                  {
+                    ...calendarQuery,
+                    sources: [
+                      { source, kind: "radarr" },
+                      { source: foreign, kind: "radarr" },
+                    ],
+                  },
+                ],
+                [
+                  "get_watch_calendar",
+                  {
+                    ...calendarQuery,
+                    sources: [{ source: foreign, kind: "radarr" }],
+                    watchStatus: "watched",
+                  },
+                ],
+                [
+                  "get_personal_calendar",
+                  {
+                    sonarrSource: foreign,
+                    radarrSource: source,
+                    window: calendarQuery.window,
+                    listId: ownList,
+                  },
+                ],
+              ]) {
+                const denied = await callScoped(name, args);
+                assert.ok(denied.body.includes('"isError":true'), denied.body);
+              }
+              assert.equal(nativeHits.length, noForeignRead);
               const profile = await callScoped(
                 "read_local_arr_quality_profiles",
                 { source, profileId: 11 },

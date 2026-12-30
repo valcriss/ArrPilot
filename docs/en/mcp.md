@@ -23,6 +23,8 @@ After bearer authentication, `arrpilot://help` provides static versioned bilingu
 
 Ten optional static read-only prompts (`weekly_media_summary`, `find_something_to_watch`, `diagnose_missing_episode`, `library_quality_review`, `check_system_health`, `complete_my_collections`, `upcoming_releases`, `review_download_queue`, `storage_review`, `discover_new_series`) take no arguments and never invoke a tool when retrieved. The assistant must still discover the actual tools and obtain the required source and scope; prompts are not authorization. Real Claude/ChatGPT rendering and MCP App UI resources remain unqualified.
 
+In the admitted production overlay, the grouped calendar requires explicit `calendar:read`; watch-filtered and personal-list calendars also require `preferences:read`. The monitoring summary requires `supervision:read`, and advisory recommendations additionally require `preferences:read`. These declarations are not playback, physical-file or broadcast evidence. This does not enable writes or calendar-subscription management via production MCP.
+
 ## MCP Apps: read-only library, calendar and source diagnostics views
 
 `get_library_summary` keeps its normal structured/text result. When the self-contained build asset is present, the tool additionally advertises `ui://arrpilot/library-overview.html` (MCP App HTML). The view displays the exact selected sources and declared work/copy coverage, including partial coverage and unknown identities. The user can filter or navigate pages only through host-proxied calls to the existing read-only tool with unchanged source IDs. Every call retains the usual OAuth and source authorization checks; a denied or mismatched response clears the old view.

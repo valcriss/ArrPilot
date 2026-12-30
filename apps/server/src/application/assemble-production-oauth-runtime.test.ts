@@ -19,6 +19,9 @@ const mock = vi.hoisted(() => ({
   preferenceWatch: vi.fn(),
   preferenceTaste: vi.fn(),
   preferenceRead: vi.fn(),
+  groupedCalendar: vi.fn(),
+  watchCalendar: vi.fn(),
+  personalCalendar: vi.fn(),
   endpoint: vi.fn(),
   bridge: vi.fn(),
   bindingStore: vi.fn(),
@@ -62,6 +65,9 @@ vi.mock("./local-mcp-private-arr.js", () => ({
   createLocalMcpLibraryWatch: mock.preferenceWatch,
   createLocalMcpLibraryTaste: mock.preferenceTaste,
   createLocalMcpPersonalPreferenceReader: mock.preferenceRead,
+  createLocalMcpGroupedCalendar: mock.groupedCalendar,
+  createLocalMcpWatchCalendar: mock.watchCalendar,
+  createLocalMcpPersonalCalendar: mock.personalCalendar,
 }));
 vi.mock("../http/local-mcp-private-catalogue-endpoint.js", () => ({
   createLocalMcpPrivateCatalogueEndpoint: mock.endpoint,
@@ -134,6 +140,7 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
     readSeasonCalendar: vi.fn(),
     readSonarrCalendar: vi.fn(),
     readMixedAgenda: vi.fn(),
+    readMonitoringSummary: vi.fn(),
     readQueue: vi.fn(),
     readHistory: vi.fn(),
     readHealthHistory: vi.fn(),
@@ -166,6 +173,12 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
     save: vi.fn(),
   });
   mock.preferenceRead.mockReturnValue(personalRead);
+  const groupedRead = vi.fn(async () => ({ visible: true }));
+  const watchRead = vi.fn(async () => ({ visible: true }));
+  const personalCalendarRead = vi.fn(async () => ({ visible: true }));
+  mock.groupedCalendar.mockReturnValue(groupedRead);
+  mock.watchCalendar.mockReturnValue(watchRead);
+  mock.personalCalendar.mockReturnValue(personalCalendarRead);
 
   mock.endpoint.mockReturnValue(endpoint);
   const options = {
@@ -248,6 +261,113 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
     expect(await surface.readCalendarPage(actor, {}, signal)).toBeNull();
     expect(await surface.readQueue(actor, {}, signal)).toBeNull();
     expect(await surface.readHistory(actor, {}, signal)).toBeNull();
+    const calendarOnly = {
+      ...actor,
+      scopes: ["library:read", "calendar:read"],
+    };
+    const preferenceOnly = {
+      ...actor,
+      scopes: ["library:read", "preferences:read"],
+    };
+    const calendarAndPreference = {
+      ...actor,
+      scopes: ["library:read", "calendar:read", "preferences:read"],
+    };
+    const supervisionOnly = {
+      ...actor,
+      scopes: ["library:read", "supervision:read"],
+    };
+    const supervisionAndPreference = {
+      ...actor,
+      scopes: ["library:read", "supervision:read", "preferences:read"],
+    };
+    const summaryQuery = {
+      source: "arr-11111111-1111-4111-8111-111111111111",
+      kind: "radarr",
+    };
+    expect(await surface.readGroupedCalendar(actor, {}, signal)).toBeNull();
+    expect(
+      await surface.readGroupedCalendar(calendarOnly, {}, signal),
+    ).toBeNull();
+    expect(await surface.readEpisodes(calendarOnly, {}, signal)).toBeNull();
+    readToken.mockResolvedValue(calendarOnly);
+    expect(await surface.readGroupedCalendar(calendarOnly, {}, signal)).toEqual(
+      { visible: true },
+    );
+    expect(groupedRead).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scopes: ["library:read"] }),
+      {},
+      signal,
+    );
+    for (const [name, reader] of [
+      ["readWatchCalendar", watchRead],
+      ["readPersonalCalendar", personalCalendarRead],
+    ] as const) {
+      expect(await surface[name](calendarOnly, {}, signal)).toBeNull();
+      readToken.mockResolvedValue(preferenceOnly);
+      expect(await surface[name](preferenceOnly, {}, signal)).toBeNull();
+      expect(await surface[name](calendarAndPreference, {}, signal)).toBeNull();
+      readToken.mockResolvedValue(calendarAndPreference);
+      expect(await surface[name](calendarAndPreference, {}, signal)).toEqual({
+        visible: true,
+      });
+      expect(reader).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          scopes: ["library:read", "preferences:read"],
+        }),
+        {},
+        signal,
+      );
+    }
+    readToken.mockResolvedValue(preferenceOnly);
+    expect(
+      await surface.readMonitoringSummary(preferenceOnly, summaryQuery, signal),
+    ).toBeNull();
+    readToken.mockResolvedValue(supervisionOnly);
+    readers.readMonitoringSummary.mockResolvedValue({ visible: true });
+    expect(
+      await surface.readMonitoringSummary(
+        supervisionOnly,
+        summaryQuery,
+        signal,
+      ),
+    ).toEqual({ visible: true });
+    expect(readers.readMonitoringSummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scopes: ["library:read"] }),
+      expect.objectContaining({ recommendations: false }),
+      signal,
+    );
+    expect(
+      await surface.readMonitoringSummary(
+        supervisionOnly,
+        { ...summaryQuery, recommendations: true },
+        signal,
+      ),
+    ).toBeNull();
+    readToken.mockResolvedValue(supervisionAndPreference);
+    expect(
+      await surface.readMonitoringSummary(
+        supervisionAndPreference,
+        { ...summaryQuery, recommendations: true },
+        signal,
+      ),
+    ).toEqual({ visible: true });
+    expect(readers.readMonitoringSummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scopes: ["library:read", "preferences:read"] }),
+      expect.objectContaining({ recommendations: true }),
+      signal,
+    );
+    // Revalidation must not retain a combined grant if the operation-specific scope disappeared.
+    const calendarOAuth = mock.watchCalendar.mock.lastCall?.[1];
+    readToken.mockResolvedValue(preferenceOnly);
+    expect(
+      await calendarOAuth.revalidate({
+        ...calendarAndPreference,
+        scopes: ["library:read", "preferences:read"],
+      }),
+    ).toBeNull();
+    readToken.mockResolvedValue(actor);
+
     for (const name of [
       "readHealthHistory",
       "readSourceDiagnostics",

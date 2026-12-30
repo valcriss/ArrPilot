@@ -2394,7 +2394,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           options.readEpisodes,
         );
       const readMonitoringSummary = options.readMonitoringSummary;
-      if (readMonitoringSummary)
+      if (readMonitoringSummary && mayScope("supervision:read"))
         server.registerTool(
           "get_monitoring_summary",
           {
@@ -2576,7 +2576,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
-      if (readSonarrCalendar)
+      if (readSonarrCalendar && mayScope("calendar:read"))
         server.registerTool(
           "get_upcoming_episodes",
           {
@@ -2619,7 +2619,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       const watchCalendar = options.readWatchCalendar;
-      if (watchCalendar && authInfo?.scopes.includes("preferences:read")) {
+      if (
+        watchCalendar &&
+        authInfo?.scopes.includes("preferences:read") &&
+        mayScope("calendar:read")
+      ) {
         server.registerTool(
           "get_watch_calendar",
           {
@@ -2659,7 +2663,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         );
       }
       const groupedCalendar = options.readGroupedCalendar;
-      if (groupedCalendar && authInfo?.scopes.includes("library:read")) {
+      if (
+        groupedCalendar &&
+        authInfo?.scopes.includes("library:read") &&
+        mayScope("calendar:read")
+      ) {
         const calendarMeta = calendarAppHtml
           ? registerGroupedCalendarApp(server, calendarAppHtml)
           : null;
@@ -2703,7 +2711,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         );
       }
       const personalCalendar = options.readPersonalCalendar;
-      if (personalCalendar && authInfo?.scopes.includes("preferences:read")) {
+      if (
+        personalCalendar &&
+        authInfo?.scopes.includes("preferences:read") &&
+        mayScope("calendar:read")
+      ) {
         server.registerTool(
           "get_personal_calendar",
           {
