@@ -1,3 +1,4 @@
+import { matchesLookupPage } from "./private-lookup-pagination.js";
 import { createActiveWatchCalendar } from "./active-watch-calendar.js";
 import { privateWatchCalendarInput } from "./private-watch-calendar.js";
 import {
@@ -1507,7 +1508,7 @@ export function createActiveArrConnections(
         const out = privateSonarrLookupOutput.safeParse(
           await activeReader.inspectSonarrLookup(actor, input.query, scoped),
         );
-        return out.success && out.data.source === input.draftId
+        return out.success && matchesLookupPage(out.data, input.query)
           ? { state: "review" as const, result: out.data }
           : denied;
       }
@@ -1528,7 +1529,7 @@ export function createActiveArrConnections(
         const out = privateRadarrLookupOutput.safeParse(
           await activeReader.inspectRadarrLookup(actor, input.query, scoped),
         );
-        return out.success && out.data.source === input.draftId
+        return out.success && matchesLookupPage(out.data, input.query)
           ? { state: "review" as const, result: out.data }
           : denied;
       }

@@ -3181,6 +3181,7 @@ async function verifyWebConsentAndCatalogue(
       );
       assert.equal(s.countReads().received, 0);
       assert.equal(r.countReads().received, 0);
+      let cachedLookup;
       for (const query of [
         { mode: "tvdb", id: 420 },
         { mode: "imdb", id: "tt0000420" },
@@ -3190,6 +3191,14 @@ async function verifyWebConsentAndCatalogue(
           name: tool,
           arguments: { source: sonarr, query },
         });
+        cachedLookup = {
+          source: sonarr,
+          query,
+          sessionId: result.structuredContent.pagination.sessionId,
+          page: 1,
+          pageSize: 10,
+          verifyPresenceId: 420,
+        };
         assert.equal(result.structuredContent.state, "observed");
         const row = result.structuredContent.candidates[0];
         assert.equal(row.tvdbId, 420);
@@ -3270,6 +3279,25 @@ async function verifyWebConsentAndCatalogue(
 
       assert.equal(r.countReads().received, 0);
       assert.equal(s.countMoviePosts(), 0);
+      assert.equal(
+        (
+          await sdk.callTool({
+            name: tool,
+            arguments: { ...cachedLookup, verifyPresenceId: 401 },
+          })
+        ).isError,
+        true,
+      );
+      assert.equal(s.countReads().received, 26);
+      const checked = (
+        await sdk.callTool({ name: tool, arguments: cachedLookup })
+      ).structuredContent;
+      assert.deepEqual(checked.presenceCheck, {
+        state: "not-observed",
+        candidateId: 420,
+        observedAtMs: checked.presenceCheck.observedAtMs,
+      });
+      assert.equal(s.countReads().received, 28);
       fixtures.get(sonarr).revision = "s2";
       await assert.rejects(
         sdk.callTool({
@@ -3278,7 +3306,7 @@ async function verifyWebConsentAndCatalogue(
         }),
         /401|unauthorized|invalid token/iu,
       );
-      assert.equal(s.countReads().received, 26);
+      assert.equal(s.countReads().received, 28);
       await sdk.close();
       return;
     }
@@ -3505,6 +3533,32 @@ async function verifyWebConsentAndCatalogue(
           }),
           /401|unauthorized|invalid token/iu,
         );
+      }
+      if (!movieAddition) {
+        const cached = {
+          source: radarr,
+          query: { mode: "tmdb", id: 420 },
+          sessionId: result.structuredContent.pagination.sessionId,
+          page: 1,
+          pageSize: 10,
+          verifyPresenceId: 420,
+        };
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: tool,
+              arguments: { ...cached, verifyPresenceId: 401 },
+            })
+          ).isError,
+          true,
+        );
+        assert.equal(r.countReads().received, expectedReads);
+        const checked = (await sdk.callTool({ name: tool, arguments: cached }))
+          .structuredContent;
+        assert.equal(checked.presenceCheck.state, "not-observed");
+        assert.equal(checked.presenceCheck.candidateId, 420);
+        expectedReads += 2;
+        assert.equal(r.countReads().received, expectedReads);
       }
       fixtures.get(radarr).revision = "r2";
       await assert.rejects(

@@ -30,6 +30,7 @@ const pageFields = {
   sessionId: z.uuidv4().optional(),
   page: z.int().min(1).max(128).optional(),
   pageSize: z.int().min(1).max(30).optional(),
+  verifyPresenceId: id.optional(),
 };
 const pagination = z.strictObject({
   sessionId: z.uuidv4(),
@@ -41,9 +42,11 @@ const pagination = z.strictObject({
 function validPageInput(input: {
   sessionId?: string | undefined;
   page?: number | undefined;
+  verifyPresenceId?: number | undefined;
 }) {
   return input.sessionId === undefined
-    ? input.page === undefined || input.page === 1
+    ? input.verifyPresenceId === undefined &&
+        (input.page === undefined || input.page === 1)
     : input.page !== undefined;
 }
 const radarrQuery = z
@@ -112,6 +115,36 @@ const series = z.strictObject({
     .refine((v) => v === null || v.every((n, i) => i === 0 || n > v[i - 1]!)),
   nextAiring: z.iso.datetime({ offset: true }).nullable(),
 });
+const presenceBase = { candidateId: id };
+const presenceObserved = {
+  ...presenceBase,
+  observedAtMs: z.int().positive().max(8640000000000000),
+};
+const presenceCheck = z.discriminatedUnion("state", [
+  z.strictObject({ ...presenceBase, state: z.literal("unavailable") }),
+  z.strictObject({ ...presenceObserved, state: z.literal("not-observed") }),
+  z
+    .strictObject({
+      ...presenceObserved,
+      state: z.literal("registered"),
+      nativeId: id,
+      profileId: id.nullable(),
+      monitored: z.boolean().nullable(),
+      fileState: z.enum(["reported", "none", "unknown"]),
+      quality: z
+        .string()
+        .trim()
+        .min(1)
+        .max(120)
+        .refine(
+          (v) =>
+            !/[\p{C}<>\\/]/u.test(v) &&
+            !/(?:api[ _-]?key|password|token)\s*[:=]/iu.test(v),
+        )
+        .nullable(),
+    })
+    .refine((v) => v.fileState === "reported" || v.quality === null),
+]);
 const observed = {
   state: z.literal("observed"),
   source,
@@ -121,6 +154,7 @@ const observed = {
   truncated: z.boolean(),
   pagination: pagination.optional(),
   presence: z.literal("not-checked"),
+  presenceCheck: presenceCheck.optional(),
 };
 const radarrResult = z.strictObject({
   ...observed,
@@ -149,7 +183,7 @@ export const emptyLookupState = (): LookupState => ({
   status: "awaiting",
   version: 0,
 });
-export type LookupAction = "previous" | "next";
+export type LookupAction = "previous" | "next" | { verifyPresenceId: number };
 export function nextLookupPage(
   state: LookupState,
   action: LookupAction,
@@ -158,6 +192,18 @@ export function nextLookupPage(
     q = state.selection,
     p = d?.pagination;
   if (state.status !== "ready" || !d || !q || !p) return null;
+  if (typeof action === "object") {
+    if (!d.candidates.some((c) => canonicalId(c) === action.verifyPresenceId))
+      return null;
+    return {
+      source: q.source,
+      query: q.query,
+      sessionId: p.sessionId,
+      page: p.page,
+      pageSize: p.pageSize,
+      verifyPresenceId: action.verifyPresenceId,
+    };
+  }
   const page =
     action === "previous"
       ? p.page > 1
@@ -178,6 +224,22 @@ export function nextLookupPage(
 }
 function matches(d: Result, q: Query) {
   const p = d.pagination;
+  if (
+    d.presenceCheck?.candidateId !== q.verifyPresenceId ||
+    (d.presenceCheck &&
+      (!p ||
+        !d.candidates.some(
+          (c) => canonicalId(c) === d.presenceCheck?.candidateId,
+        )))
+  )
+    return false;
+  if (
+    d.lookupVersion === "4.0.20.3014" &&
+    d.presenceCheck?.state === "registered" &&
+    (d.presenceCheck.fileState !== "unknown" ||
+      d.presenceCheck.quality !== null)
+  )
+    return false;
   if (p) {
     const start = (p.page - 1) * p.pageSize;
     if (

@@ -330,6 +330,34 @@ for (const kind of ["radarr", "sonarr"])
         pageSize: 10,
       });
       expect(f.providerCalls()).toBe(1);
+      const selected = frame.getByRole("listitem").filter({
+        has: frame.getByRole("heading", { name: "Fixture page 11 (2026)" }),
+      });
+      await selected
+        .getByRole("button", {
+          name: fr ? "Vérifier la présence locale" : "Check local registration",
+        })
+        .click();
+      await expect(
+        selected.getByText(
+          fr
+            ? "Inscription observée dans la source"
+            : "Registration observed in this source",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      if (kind === "radarr")
+        await expect(selected.getByText(/Bluray-1080p/)).toBeVisible();
+      expect(hostCalls.at(-1).arguments).toEqual({
+        ...f.query,
+        sessionId,
+        page: 2,
+        pageSize: 10,
+        verifyPresenceId: kind === "radarr" ? 52 : 62,
+      });
+      expect(f.providerCalls()).toBe(1);
+      expect(f.presenceCalls()).toBe(1);
+
       await previous.click();
       await expect(
         frame.getByRole("heading", { name: "Fixture page 1 (2026)" }),

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import type { LookupPresence } from "./private-lookup-presence.js";
 
 // Only interactive lookup observations, no raw provider body, path, key or
 // native write capability. Exact query, actor, token/session and source revision
@@ -9,6 +10,7 @@ export const lookupPageFields = {
   sessionId: z.uuidv4().optional(),
   page: z.int().min(1).max(128).optional(),
   pageSize: z.int().min(1).max(30).optional(),
+  verifyPresenceId: z.int().positive().max(2147483647).optional(),
 };
 export const lookupPagination = z.strictObject({
   sessionId: z.uuidv4(),
@@ -24,6 +26,7 @@ type Request = {
   sessionId?: string | undefined;
   page?: number | undefined;
   pageSize?: number | undefined;
+  verifyPresenceId?: number | undefined;
 };
 type Observation<T> = {
   state: "observed";
@@ -33,10 +36,12 @@ type Observation<T> = {
   truncated: boolean;
   candidates: T[];
   pagination?: Pagination | undefined;
+  presenceCheck?: LookupPresence | undefined;
 };
 export function validLookupPageRequest(input: Request) {
   return input.sessionId === undefined
-    ? input.page === undefined || input.page === 1
+    ? input.verifyPresenceId === undefined &&
+        (input.page === undefined || input.page === 1)
     : input.page !== undefined;
 }
 export function validLookupObservationPage<T>(value: Observation<T>) {
@@ -63,7 +68,10 @@ export function matchesLookupPage<T>(
 ) {
   if (value.source !== input.source) return false;
   if (value.state !== "observed") return input.sessionId === undefined;
-  const p = (value as Observation<T>).pagination;
+  const observation = value as Observation<T>;
+  if (observation.presenceCheck?.candidateId !== input.verifyPresenceId)
+    return false;
+  const p = observation.pagination;
   // Compatibility with a caller-provided fixture/read against the old contract
   // only for an unpaged first request. A cached page must be explicitly bound.
   if (!p)
@@ -133,6 +141,7 @@ export function createPrivateLookupPages<T, O extends Observation<T>>(
         !validLookupPageRequest(input) ||
         value.source !== input.source ||
         value.pagination !== undefined ||
+        value.presenceCheck !== undefined ||
         value.truncated ||
         value.candidates.length !== value.matching - value.conflicting ||
         value.candidates.length > 128

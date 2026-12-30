@@ -1,3 +1,7 @@
+import {
+  lookupPresence,
+  type LookupPresence,
+} from "./private-lookup-presence.js";
 import { readLibraryRowMetadata } from "./private-library-metadata.js";
 import type { ObservedReleaseTransfer } from "./private-release-evidence-observation.js";
 import {
@@ -1328,6 +1332,99 @@ export function createVerifiedRadarrMovieMonitoringEvidenceReader(
       (await permission.canContinue())
       ? observation.result
       : null;
+  };
+}
+
+/** Exact local registration verification for one cached lookup candidate. No
+ * metadata lookup, no profile/folder/tag reads, no write or release search. */
+export function createVerifiedLookupPresenceReader(options: Options) {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    candidateId: number,
+  ): Promise<LookupPresence | null> => {
+    if (
+      !Number.isSafeInteger(candidateId) ||
+      candidateId <= 0 ||
+      candidateId > 2147483647 ||
+      !permit ||
+      !(await permit.canContinue())
+    )
+      return null;
+    const unavailable = { state: "unavailable" as const, candidateId };
+    const status = await createVerifiedArrStatus(options)(input, permit);
+    if (
+      status.state !== "reachable" ||
+      status.version !==
+        (input.kind === "Radarr"
+          ? privateRadarrLookupVersion
+          : privateSonarrLookupVersion)
+    )
+      return unavailable;
+    const observation =
+      input.kind === "Radarr"
+        ? await createVerifiedRead(
+            options,
+            `/api/v3/movie?tmdbId=${candidateId}`,
+            (_k, body) => ({
+              state: "radarr-presence" as const,
+              result: readExactRadarrRegistration(candidateId, body),
+            }),
+            256 * 1024,
+          )(input, permit)
+        : await createVerifiedRead(
+            options,
+            `/api/v3/series?tvdbId=${candidateId}`,
+            (_k, body) => ({
+              state: "sonarr-presence" as const,
+              result: readExactSonarrRegistration(candidateId, body),
+            }),
+            256 * 1024,
+          )(input, permit);
+    if (permit.signal.aborted || !(await permit.canContinue())) return null;
+    const observedAtMs = Date.now();
+    if (
+      observation.state === "radarr-presence" ||
+      observation.state === "sonarr-presence"
+    ) {
+      if (observation.result?.state === "not-observed")
+        return { state: "not-observed", candidateId, observedAtMs };
+      if (
+        observation.state === "radarr-presence" &&
+        observation.result?.state === "existing"
+      ) {
+        const { nativeId, profileId, monitored, fileState, quality } =
+          observation.result.movie;
+        const parsed = lookupPresence.safeParse({
+          state: "registered",
+          candidateId,
+          observedAtMs,
+          nativeId,
+          profileId,
+          monitored,
+          fileState,
+          quality,
+        });
+        return parsed.success ? parsed.data : unavailable;
+      }
+      if (
+        observation.state === "sonarr-presence" &&
+        observation.result?.state === "existing"
+      ) {
+        const { nativeId, profileId, monitored } = observation.result.series;
+        return {
+          state: "registered",
+          candidateId,
+          observedAtMs,
+          nativeId,
+          profileId,
+          monitored,
+          fileState: "unknown",
+          quality: null,
+        };
+      }
+    }
+    return unavailable;
   };
 }
 

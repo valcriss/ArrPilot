@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lookupPresence } from "./private-lookup-presence.js";
 import {
   lookupPageFields,
   lookupPagination,
@@ -90,10 +91,19 @@ function lookupOutput(limit: number) {
         conflicting: z.int().min(0).max(maxRows),
         truncated: z.boolean(),
         presence: z.literal("not-checked"),
+        presenceCheck: lookupPresence.optional(),
       })
       .refine(
         (v) =>
           validLookupObservationPage(v) &&
+          (v.presenceCheck === undefined ||
+            (v.pagination !== undefined &&
+              v.candidates.some(
+                (c) => c.tvdbId === v.presenceCheck?.candidateId,
+              ) &&
+              (v.presenceCheck.state !== "registered" ||
+                (v.presenceCheck.fileState === "unknown" &&
+                  v.presenceCheck.quality === null)))) &&
           new Set(v.candidates.map((c) => c.tvdbId)).size ===
             v.candidates.length,
       ),

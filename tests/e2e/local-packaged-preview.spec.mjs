@@ -12749,6 +12749,20 @@ test("active metadata lookup Web navigation uses exact cached pages and fails cl
             nextPage: n === 1 ? 2 : null,
           },
           candidates,
+          ...(r.verifyPresenceId !== undefined
+            ? {
+                presenceCheck: {
+                  state: "registered",
+                  candidateId: r.verifyPresenceId,
+                  observedAtMs: Date.now(),
+                  nativeId: 7,
+                  profileId: 3,
+                  monitored: true,
+                  fileState: "unknown",
+                  quality: null,
+                },
+              }
+            : {}),
         },
       });
     });
@@ -12784,6 +12798,26 @@ test("active metadata lookup Web navigation uses exact cached pages and fails cl
       pageSize: 10,
     });
     expect(providerCalls).toBe(1);
+    const selected = page
+      .getByRole("list", { name: "Résultats de recherche Sonarr" })
+      .getByRole("listitem")
+      .filter({ hasText: "Fixture page 11 (2025) · TVDB 430" });
+    await selected
+      .getByRole("button", { name: "Vérifier la présence locale" })
+      .click();
+    await expect(
+      selected.getByText(/Inscription observée dans la source/),
+    ).toBeVisible();
+    expect(calls.at(-1).query).toEqual({
+      source: id,
+      query: { mode: "title", title: "Fixture" },
+      sessionId,
+      page: 2,
+      pageSize: 10,
+      verifyPresenceId: 430,
+    });
+    expect(providerCalls).toBe(1);
+
     await expect(
       navigation.getByRole("button", { name: "Page suivante", exact: true }),
     ).toBeDisabled();

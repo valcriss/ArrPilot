@@ -1738,6 +1738,87 @@ for (const kind of ["radarr", "sonarr"] as const)
       },
     });
     expect(f.paths).toEqual([]);
+    const request = { sessionId, page: 4, pageSize: 10, verifyPresenceId: 450 };
+    const exact = movie
+      ? "/api/v3/movie?tmdbId=450"
+      : "/api/v3/series?tvdbId=450";
+    // Only the visible selected ID can be checked; no provider request or other native read.
+    expect(await run({ ...request, verifyPresenceId: 420 })).toEqual({
+      state: "denied",
+    });
+    expect(f.paths).toEqual([]);
+    f.reviewBodies.set(exact, [
+      {
+        id: 9,
+        [movie ? "tmdbId" : "tvdbId"]: 450,
+        title: "Fixture present",
+        year: 2025,
+        monitored: true,
+        qualityProfileId: 3,
+        ...(movie
+          ? {
+              hasFile: true,
+              movieFile: {
+                quality: { quality: { name: "Bluray-1080p" } },
+                path: "/secret",
+              },
+            }
+          : {}),
+      },
+    ]);
+    const checked = await run(request);
+    expect(checked).toMatchObject({
+      state: "review",
+      result: {
+        presence: "not-checked",
+        presenceCheck: {
+          state: "registered",
+          candidateId: 450,
+          nativeId: 9,
+          profileId: 3,
+          monitored: true,
+          fileState: movie ? "reported" : "unknown",
+          quality: movie ? "Bluray-1080p" : null,
+        },
+      },
+    });
+    expect(JSON.stringify(checked)).not.toContain("/secret");
+    expect(f.paths).toEqual(["/api/v3/system/status", exact]);
+    f.paths.length = 0;
+    const again = await run({ sessionId, page: 4, pageSize: 10 });
+    expect(again).not.toMatchObject({
+      result: { presenceCheck: expect.anything() },
+    });
+    expect(f.paths).toEqual([]);
+    f.reviewBodies.set(exact, []);
+    expect(await run(request)).toMatchObject({
+      state: "review",
+      result: { presenceCheck: { state: "not-observed", candidateId: 450 } },
+    });
+    expect(f.paths).toEqual(["/api/v3/system/status", exact]);
+    f.paths.length = 0;
+    f.reviewBodies.set(exact, [
+      { id: 9, [movie ? "tmdbId" : "tvdbId"]: 451, title: "Wrong" },
+    ]);
+    expect(await run(request)).toMatchObject({
+      state: "review",
+      result: { presenceCheck: { state: "unavailable", candidateId: 450 } },
+    });
+    expect(f.paths).toEqual(["/api/v3/system/status", exact]);
+    f.paths.length = 0;
+    f.reviewBodies.set(exact, [
+      { id: 9, [movie ? "tmdbId" : "tvdbId"]: 450, title: "Fixture present" },
+    ]);
+    f.onRead.callback = () => {
+      if (f.paths.at(-1) === exact)
+        f.store.readActiveArrBinding.mockResolvedValue({
+          ...binding,
+          revision: "b".repeat(64),
+        });
+    };
+    expect(await run(request)).toEqual({ state: "denied" });
+    expect(f.paths).toEqual(["/api/v3/system/status", exact]);
+    f.paths.length = 0;
     f.store.readActiveArrBinding.mockResolvedValue({
       ...binding,
       revision: "b".repeat(64),

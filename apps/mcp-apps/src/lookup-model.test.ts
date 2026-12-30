@@ -229,3 +229,72 @@ test("lookup pagination accepts only exact session, page, size and internally co
   ])
     expect(model.accept(page2, envelope(bad, next)).status).toBe("unavailable");
 });
+
+for (const [kind, result, candidateId] of [
+  ["radarr", radarr, 42],
+  ["sonarr", sonarr, 52],
+] as const)
+  test(`${kind}: explicit selected presence is bound to the exact cached page and fresh response`, () => {
+    const model = createLookupModel(kind),
+      sessionId = "11111111-2222-4333-8444-555555555555";
+    const page = {
+      ...result,
+      pagination: {
+        sessionId,
+        page: 1,
+        pageSize: 10,
+        total: 1,
+        nextPage: null,
+      },
+    };
+    const state = model.accept(
+      model.select(emptyLookupState(), query),
+      envelope(page, query, kind),
+    );
+    expect(state.status).toBe("ready");
+    expect(nextLookupPage(state, { verifyPresenceId: 99 })).toBeNull();
+    const input = nextLookupPage(state, { verifyPresenceId: candidateId })!;
+    expect(input).toEqual({
+      ...query,
+      sessionId,
+      page: 1,
+      pageSize: 10,
+      verifyPresenceId: candidateId,
+    });
+    expect(
+      model.select(state, { ...query, verifyPresenceId: candidateId }).status,
+    ).toBe("unavailable");
+    const started = model.select(state, input);
+    const presenceCheck = {
+      state: "registered",
+      candidateId,
+      observedAtMs: 1800000000001,
+      nativeId: 7,
+      profileId: 2,
+      monitored: true,
+      fileState: kind === "radarr" ? "reported" : "unknown",
+      quality: kind === "radarr" ? "Bluray-1080p" : null,
+    };
+    expect(
+      model.accept(started, envelope({ ...page, presenceCheck }, input, kind))
+        .status,
+    ).toBe("ready");
+    for (const bad of [
+      undefined,
+      { ...presenceCheck, candidateId: 99 },
+      { ...presenceCheck, path: "/secret" },
+      { ...presenceCheck, fileState: "none", quality: "HD" },
+    ])
+      expect(
+        model.accept(
+          started,
+          envelope({ ...page, presenceCheck: bad }, input, kind),
+        ).status,
+      ).toBe("unavailable");
+    expect(
+      model.accept(
+        model.select(emptyLookupState(), query),
+        envelope({ ...page, presenceCheck }, query, kind),
+      ).status,
+    ).toBe("unavailable");
+  });

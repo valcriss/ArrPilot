@@ -2045,6 +2045,42 @@ test(
                 beforeCachedMetadata,
                 "cached metadata must not dial the native service",
               );
+              const verifyQuery = {
+                source,
+                query: { mode: "tmdb", id: 12345 },
+                sessionId: observedMetadata.pagination.sessionId,
+                page: 1,
+                pageSize: 10,
+                verifyPresenceId: 12345,
+              };
+              const wrongCandidate = await callScoped(
+                "search_local_radarr_titles",
+                { ...verifyQuery, verifyPresenceId: 12346 },
+              );
+              assert.ok(
+                /"isError":true|"error":/.test(wrongCandidate.body),
+                wrongCandidate.body,
+              );
+              assert.equal(nativeHits.length, beforeCachedMetadata);
+              const lookupPresence = readMcpResult(
+                await callScoped("search_local_radarr_titles", verifyQuery),
+              );
+              assert.deepEqual(
+                lookupPresence.candidates,
+                observedMetadata.candidates,
+              );
+              assert.equal(lookupPresence.presenceCheck.state, "registered");
+              assert.equal(lookupPresence.presenceCheck.candidateId, 12345);
+              assert.equal(lookupPresence.presenceCheck.nativeId, 42);
+              assert.equal(lookupPresence.presenceCheck.fileState, "none");
+              assert.equal(lookupPresence.presenceCheck.quality, null);
+              assert.deepEqual(
+                nativeHits.slice(beforeCachedMetadata).map((x) => x.path),
+                [
+                  "/private/api/v3/system/status",
+                  "/private/api/v3/movie?tmdbId=12345",
+                ],
+              );
               const beforeExistingLookup = nativeHits.filter((hit) =>
                 hit.path.includes("/movie/lookup?"),
               ).length;
