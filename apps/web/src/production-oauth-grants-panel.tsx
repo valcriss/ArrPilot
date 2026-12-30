@@ -4,6 +4,7 @@ type Grant = {
   id: string;
   clientKind: "chatgpt-metadata" | "registered-client" | "manual-client";
   scope: "library:read";
+  additionalScopes?: readonly string[];
   createdAtMs: number;
   refreshedAtMs: number;
   expiresAtMs: number;
@@ -33,6 +34,22 @@ export function parseProductionOAuthGrantView(raw: unknown): GrantsView {
         String(item.clientKind),
       ) ||
       item.scope !== "library:read" ||
+      (item.additionalScopes !== undefined &&
+        (!Array.isArray(item.additionalScopes) ||
+          item.additionalScopes.length < 1 ||
+          item.additionalScopes.length > 6 ||
+          new Set(item.additionalScopes).size !==
+            item.additionalScopes.length ||
+          !item.additionalScopes.every((scope) =>
+            [
+              "calendar:read",
+              "statistics:read",
+              "downloads:read",
+              "history:read",
+              "health:read",
+              "diagnostics:read",
+            ].includes(scope),
+          ))) ||
       ![item.createdAtMs, item.refreshedAtMs, item.expiresAtMs].every(
         (time) =>
           typeof time === "number" &&
@@ -162,6 +179,7 @@ export function ProductionOAuthGrantsPanel({ locale }: { locale: Locale }) {
                 </strong>{" "}
                 · {copy("Lecture seule", "Read only")} · {item.sources.length}{" "}
                 {copy("source(s)", "source(s)")} ·{" "}
+                {[item.scope, ...(item.additionalScopes ?? [])].join(", ")} ·{" "}
                 {copy("Expire le", "Expires")}{" "}
                 <time dateTime={new Date(item.expiresAtMs).toISOString()}>
                   {new Date(item.expiresAtMs).toLocaleDateString(locale)}

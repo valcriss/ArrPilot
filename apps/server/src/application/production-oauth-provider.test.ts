@@ -141,7 +141,11 @@ test("production provider admits only exact configured or validated public clien
       {},
       issuer + "/mcp",
     ),
-  ).toMatchObject({ accessTokenTTL: 900, scope: "library:read" });
+  ).toMatchObject({
+    accessTokenTTL: 900,
+    scope:
+      "library:read calendar:read statistics:read downloads:read history:read",
+  });
   await expect(
     c.features.resourceIndicators.getResourceServerInfo({}, issuer + "/wrong"),
   ).rejects.toThrow();

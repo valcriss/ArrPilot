@@ -13,13 +13,14 @@ const origin = "https://arrpilot.example.com",
   redirect = "https://claude.ai/api/mcp/auth_callback",
   source = "arr-11111111-1111-4111-8111-111111111111";
 test("same real browser actor selects only displayed current revision, one-time consent and no login bypass", async () => {
+  let requested = "library:read";
   const details = vi.fn(async () => ({
     uid,
     prompt: { name: "login" },
     params: {
       client_id: client,
       redirect_uri: redirect,
-      scope: "library:read",
+      scope: requested,
       resource: origin + "/mcp",
     },
   }));
@@ -151,6 +152,12 @@ test("same real browser actor selects only displayed current revision, one-time 
     const form = (value: string, decision = "approve") =>
       new URLSearchParams({ csrf: value, decision, source }).toString();
     expect((await send(form("b".repeat(64)))).status).toBe(403);
+    requested = "library:read calendar:read";
+    expect((await send(form(csrf))).status).toBe(403);
+    expect(activate).not.toHaveBeenCalled();
+    requested = "library:read";
+    const originalScope = await send();
+    csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(originalScope.body)![1]!;
     expect((await send(form(csrf) + "&csrf=" + csrf)).status).toBe(403);
     actor = "other";
     expect((await send(form(csrf))).status).toBe(403);
@@ -177,6 +184,17 @@ test("same real browser actor selects only displayed current revision, one-time 
       }),
     );
     expect((await send(form(csrf))).status).toBe(403);
+    requested = "library:read calendar:read history:read";
+    const expanded = await send();
+    expect(expanded.body).toContain("calendar:read");
+    expect(expanded.body).toContain("history:read");
+    expect(expanded.body).not.toContain("downloads:read");
+    csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(expanded.body)![1]!;
+    expect((await send(form(csrf))).status).toBe(204);
+    expect(activate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scope: requested }),
+    );
+    expect(scope).toHaveBeenLastCalledWith(origin + "/mcp", requested);
     const expired = await send();
     csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(expired.body)![1]!;
     time += 120001;

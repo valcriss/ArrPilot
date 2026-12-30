@@ -12,6 +12,11 @@ const item = {
 const view = { items: [item], truncated: false, csrf: "b".repeat(64) };
 test("account grant panel only accepts bounded redacted grant references, scopes, dates and source IDs", () => {
   expect(parseProductionOAuthGrantView(view)).toEqual(view);
+  const expanded = {
+    ...view,
+    items: [{ ...item, additionalScopes: ["calendar:read", "history:read"] }],
+  };
+  expect(parseProductionOAuthGrantView(expanded)).toEqual(expanded);
   for (const malformed of [
     null,
     [],
@@ -25,6 +30,10 @@ test("account grant panel only accepts bounded redacted grant references, scopes
       { id: "raw-client-id" },
       { clientKind: "Claude" },
       { scope: "library:write" },
+      { additionalScopes: [] },
+      { additionalScopes: ["library:read"] },
+      { additionalScopes: ["calendar:read", "calendar:read"] },
+      { additionalScopes: ["movie:add"] },
       { createdAtMs: 0 },
       { refreshedAtMs: 1.2 },
       { expiresAtMs: Infinity },

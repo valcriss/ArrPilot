@@ -1,0 +1,34 @@
+import { parseProductionOAuthReadScopes } from "@arrpilot/security";
+
+// Advertise only scopes with a mounted production read path. Remaining
+// specification scopes are deliberately not advertised until qualified.
+export const productionAdmittedReadScopes = Object.freeze([
+  "library:read",
+  "calendar:read",
+  "statistics:read",
+  "downloads:read",
+  "history:read",
+] as const);
+export type ProductionAdmittedReadScope =
+  (typeof productionAdmittedReadScopes)[number];
+export const productionAdmittedScopeString =
+  productionAdmittedReadScopes.join(" ");
+export function parseAdmittedProductionReadScopes(
+  value: unknown,
+): readonly ProductionAdmittedReadScope[] | null {
+  const parsed = parseProductionOAuthReadScopes(value);
+  return parsed?.every((scope) =>
+    (productionAdmittedReadScopes as readonly string[]).includes(scope),
+  )
+    ? (parsed as readonly ProductionAdmittedReadScope[])
+    : null;
+}
+export const productionReadScopeLabels: Readonly<
+  Record<ProductionAdmittedReadScope, string>
+> = Object.freeze({
+  "library:read": "Bibliothèque et instances approuvées",
+  "calendar:read": "Calendrier des sorties et épisodes",
+  "statistics:read": "Statistiques et synthèse de bibliothèque",
+  "downloads:read": "File de téléchargement et état déclaré",
+  "history:read": "Historique des transferts déclaré",
+});

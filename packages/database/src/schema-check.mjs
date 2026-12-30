@@ -2364,6 +2364,36 @@ export function assertDatabaseSchema(databasePath) {
         productionClock.t <= 253370764800000,
       "DATABASE_SCHEMA_LAYOUT",
     );
+    const scopeMigration = manifest.get(
+      "20261230020000_oauth_production_read_scope_sets",
+    );
+    requireSchema(scopeMigration, "DATABASE_SCHEMA_LAYOUT");
+    const scopeObjects = scopeMigration.sql
+      .split(/\n(?=CREATE |COMMIT;)/u)
+      .filter((part) => part.startsWith("CREATE "));
+    const storedScopeObjects = db
+      .prepare(
+        "SELECT name,sql FROM sqlite_schema WHERE name GLOB 'oauth_prod_scope_sets*' AND sql IS NOT NULL",
+      )
+      .all();
+    requireSchema(
+      scopeObjects.length === 2 && storedScopeObjects.length === 2,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const statement of scopeObjects) {
+      const name = /^CREATE (?:TABLE|TRIGGER) ([a-z0-9_]+)/u.exec(
+        statement,
+      )?.[1];
+      requireSchema(
+        name &&
+          storedScopeObjects.some(
+            (row) =>
+              row.name === name &&
+              row.sql.trim() === statement.trim().replace(/;$/u, ""),
+          ),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
     const replayNoticeMigration = manifest.get(
       "20261230001000_oauth_replay_notice",
     );

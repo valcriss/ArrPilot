@@ -1,5 +1,11 @@
 import { Buffer } from "node:buffer";
-import { createHash, createHmac, randomUUID } from "node:crypto";
+import { parseProductionOAuthReadScopes } from "@arrpilot/security";
+import {
+  createHash,
+  createHmac,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { isIP } from "node:net";
@@ -149,8 +155,47 @@ export function createProductionOAuthReadGrantStore(
       "DELETE FROM oauth_production_read_sources WHERE grant_digest=?",
     ).run(id);
   }
+  const scopeMac = (row, scope) =>
+    digest(
+      "scope-set",
+      row.grant_digest,
+      row.user_id,
+      row.client_digest,
+      row.approval_session_id,
+      scope,
+    );
+  function readScopeSet(db, row) {
+    const stored = db
+      .prepare(
+        "SELECT scope_set AS scope,scope_mac AS mac FROM oauth_prod_scope_sets WHERE grant_digest=?",
+      )
+      .get(row.grant_digest);
+    if (!stored) return Object.freeze([]);
+    const scopes = parseProductionOAuthReadScopes(stored.scope);
+    if (
+      !scopes ||
+      scopes.length < 2 ||
+      scopes.join(" ") !== stored.scope ||
+      !reference(stored.mac)
+    )
+      return null;
+    const expected = scopeMac(row, stored.scope);
+    if (
+      !timingSafeEqual(
+        Buffer.from(expected, "hex"),
+        Buffer.from(stored.mac, "hex"),
+      )
+    )
+      return null;
+    return Object.freeze(scopes.slice(1));
+  }
   function selected(db, row, now) {
     if (!row || row.revoked !== 0 || row.expires_at_ms <= now) return null;
+    const additionalScopes = readScopeSet(db, row);
+    if (!additionalScopes) {
+      revoke(db, row.grant_digest);
+      return null;
+    }
     const present = db
       .prepare(
         `SELECT 1 FROM user_accounts account JOIN roles role ON role.key=account.role_key WHERE account.id=? AND ${activeAccount}`,
@@ -180,7 +225,7 @@ export function createProductionOAuthReadGrantStore(
       revoke(db, row.grant_digest);
       return null;
     }
-    return sources;
+    return { sources, additionalScopes };
   }
   const exact = (db, clientId, id) =>
     db
@@ -188,12 +233,13 @@ export function createProductionOAuthReadGrantStore(
         "SELECT * FROM oauth_production_read_grants WHERE grant_digest=? AND issuer_digest=? AND client_digest=?",
       )
       .get(grantDigest(clientId, id), issuerDigest, clientDigest(clientId));
-  function view(row, clientId, grantId, sources) {
+  function view(row, clientId, grantId, { sources, additionalScopes }) {
     return Object.freeze({
       id: grantId,
       accountId: row.user_id,
       clientId,
       scope: "library:read",
+      ...(additionalScopes.length ? { additionalScopes } : {}),
       sources: Object.freeze(sources),
       expiresAtMs: row.expires_at_ms,
     });
@@ -207,10 +253,13 @@ export function createProductionOAuthReadGrantStore(
       sessionDigest,
       sources,
       revisions,
+      scope = "library:read",
     } = {}) {
-      const kind = clientKind(clientId);
+      const kind = clientKind(clientId),
+        scopes = parseProductionOAuthReadScopes(scope);
       if (
         !kind ||
+        !scopes ||
         !identifier(grantId) ||
         !identifier(accountId) ||
         !(sessionDigest instanceof Uint8Array) ||
@@ -283,6 +332,22 @@ export function createProductionOAuthReadGrantStore(
             now,
             now + productionOAuthGrantLifetimeMs,
           );
+          if (scopes.length > 1) {
+            const canonical = scopes.join(" ");
+            db.prepare("INSERT INTO oauth_prod_scope_sets VALUES(?,?,?)").run(
+              id,
+              canonical,
+              scopeMac(
+                {
+                  grant_digest: id,
+                  user_id: accountId,
+                  client_digest: clientDigest(clientId),
+                  approval_session_id: session.id,
+                },
+                canonical,
+              ),
+            );
+          }
           const insert = db.prepare(
             "INSERT INTO oauth_production_read_sources VALUES(?,?,?)",
           );
@@ -297,8 +362,8 @@ export function createProductionOAuthReadGrantStore(
       if (!clientKind(clientId) || !identifier(grantId)) return null;
       return operate((db, now) => {
         const row = exact(db, clientId, grantId),
-          sources = selected(db, row, now);
-        return sources ? view(row, clientId, grantId, sources) : null;
+          selection = selected(db, row, now);
+        return selection ? view(row, clientId, grantId, selection) : null;
       });
     },
     async renewVerifiedRefresh(clientId, grantId, accountId) {
@@ -408,17 +473,20 @@ export function createProductionOAuthReadGrantStore(
           )
           .all(issuerDigest, accountId);
         for (const row of rows.slice(0, 100)) {
-          const sources = selected(db, row, now);
-          if (sources)
+          const selection = selected(db, row, now);
+          if (selection)
             items.push(
               Object.freeze({
                 id: row.grant_digest,
                 clientKind: row.client_kind,
                 scope: row.scope,
+                ...(selection.additionalScopes.length
+                  ? { additionalScopes: selection.additionalScopes }
+                  : {}),
                 createdAtMs: row.created_at_ms,
                 refreshedAtMs: row.refreshed_at_ms,
                 expiresAtMs: row.expires_at_ms,
-                sources: Object.freeze(sources),
+                sources: Object.freeze(selection.sources),
               }),
             );
         }

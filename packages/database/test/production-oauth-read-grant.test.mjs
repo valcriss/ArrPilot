@@ -36,6 +36,7 @@ const baseMigrations = [
   "20261223172200_arr_account_security_notifications",
   "20261230000000_oauth_production_read_grants",
   "20261230001000_oauth_replay_notice",
+  "20261230020000_oauth_production_read_scope_sets",
 ];
 async function fixture(t, full = false) {
   const dir = mkdtempSync(join(tmpdir(), "arrpilot-production-grants-")),
@@ -161,12 +162,14 @@ async function fixture(t, full = false) {
     sources = [sourceA, sourceB],
     sessionDigest = digestA,
     accountId = "owner",
+    scope = "library:read",
   ) =>
     store.activate({
       clientId,
       grantId,
       accountId,
       sessionDigest,
+      scope,
       sources,
       revisions: Object.fromEntries(
         sources.map((id) => [
@@ -472,4 +475,86 @@ test("refresh replay records one private security notice in the same revocation 
     events.map((x) => ({ ...x })),
     [{ user_id: "owner", code: "oauth-refresh-replay" }],
   );
+});
+
+test("additional read scopes are explicit, immutable, MAC-bound and never added to an older grant", async (t) => {
+  const f = await fixture(t),
+    store = f.create();
+  assert.equal(await f.activate(store, "old", chatgpt, [sourceA]), true);
+  assert.equal((await store.read(chatgpt, "old")).additionalScopes, undefined);
+  assert.equal(
+    await f.activate(
+      store,
+      "no-write",
+      chatgpt,
+      [sourceA],
+      digestA,
+      "owner",
+      "library:read downloads:write",
+    ),
+    false,
+  );
+  assert.equal(
+    await f.activate(
+      store,
+      "old",
+      chatgpt,
+      [sourceA],
+      digestA,
+      "owner",
+      "library:read calendar:read",
+    ),
+    false,
+  );
+  assert.equal(
+    await f.activate(
+      store,
+      "new",
+      chatgpt,
+      [sourceA],
+      digestA,
+      "owner",
+      "diagnostics:read library:read calendar:read",
+    ),
+    true,
+  );
+  assert.deepEqual((await store.read(chatgpt, "new")).additionalScopes, [
+    "calendar:read",
+    "diagnostics:read",
+  ]);
+  assert.equal(await store.renewVerifiedRefresh(chatgpt, "new", "owner"), true);
+  assert.deepEqual((await store.read(chatgpt, "new")).additionalScopes, [
+    "calendar:read",
+    "diagnostics:read",
+  ]);
+  assert.equal((await store.read(chatgpt, "old")).additionalScopes, undefined);
+  const newRef = (await store.list("owner")).items.find(
+    (row) => row.additionalScopes,
+  )?.id;
+  assert.ok(newRef);
+  f.sql((db) => {
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            "UPDATE oauth_prod_scope_sets SET scope_set='library:read health:read' WHERE grant_digest=?",
+          )
+          .run(newRef),
+      /OAUTH_SCOPE_CONSENT_IMMUTABLE/,
+    );
+    db.prepare("DELETE FROM oauth_prod_scope_sets WHERE grant_digest=?").run(
+      newRef,
+    );
+    db.prepare("INSERT INTO oauth_prod_scope_sets VALUES(?,?,?)").run(
+      newRef,
+      "library:read health:read",
+      "a".repeat(64),
+    );
+  });
+  assert.equal(await store.read(chatgpt, "new"), null);
+  assert.equal(
+    await store.renewVerifiedRefresh(chatgpt, "new", "owner"),
+    false,
+  );
+  assert.equal((await store.read(chatgpt, "old")).additionalScopes, undefined);
 });
