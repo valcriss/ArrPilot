@@ -819,6 +819,27 @@ class PrivateReadLauncher(unittest.TestCase):
         self.assertNotIn("Suite :", output.getvalue())
         self.exec.assert_not_called()
 
+    def test_rotate_totp_is_offline_operator_only_with_key(self):
+        with self.assertRaisesRegex(self.launcher.Refused, "clé"):
+            self.invoke("rotate-totp")
+        self.exec.assert_not_called()
+        self.found, self.running = self.volume, "running-fixture"
+        with self.assertRaisesRegex(self.launcher.Refused, "Arrête"):
+            self.invoke("rotate-totp", key=str(self.key))
+        self.exec.assert_not_called()
+        self.running=""
+        with self.assertRaisesRegex(self.launcher.Refused, "pas utilisés"):
+            self.invoke("rotate-totp", key=str(self.key), approvals=str(self.approvals))
+        self.exec.assert_not_called()
+        with patch.object(self.launcher.sys.stdin, "isatty", return_value=True):
+            self.invoke("rotate-totp", key=str(self.key))
+        argv=self.exec.call_args.args[1]
+        self.assertEqual(argv[-2:], ["operator", "totp-rotate-terminal"])
+        self.assertIn(f"{self.key}:/run/arrpilot-key:ro",argv)
+        self.assertIn("ARRPILOT_ENCRYPTION_KEY_FILE=/run/arrpilot-key",argv)
+        self.assertIn("--no-deps",argv)
+        self.assertNotIn("--publish",argv)
+
     def test_check_mounts_uses_verified_image_and_no_network_or_project_volume(self):
         with patch.object(self.launcher.sys.stdin, "isatty", return_value=False):
             with contextlib.redirect_stdout(io.StringIO()) as output:

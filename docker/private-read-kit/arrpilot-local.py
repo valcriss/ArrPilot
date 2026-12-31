@@ -161,11 +161,11 @@ def launch(args, root):
         raise Refused("Choisis un nouveau projet nommé arrpilot-essai- suivi d’un identifiant.")
     revision = verified_revision(root)
     config, runtime, initializer = selected_images(root)
-    if args.step in ("totp", "setup", "read", "mcp") and not args.key:
+    if args.step in ("totp", "rotate-totp", "setup", "read", "mcp") and not args.key:
         raise Refused("Indique le fichier privé de la clé avec --key.")
     if args.step in ("read", "mcp") and not args.approvals:
         raise Refused("Indique le fichier privé d’approbation avec --approvals.")
-    if (args.key and args.step not in ("totp", "setup", "read", "mcp", "status", "check-mounts")) or (
+    if (args.key and args.step not in ("totp", "rotate-totp", "setup", "read", "mcp", "status", "check-mounts")) or (
         (args.approvals or args.ca) and args.step not in ("read", "mcp", "status", "check-mounts")
     ):
         raise Refused("Ces fichiers ne sont pas utilisés par cette étape.")
@@ -316,6 +316,7 @@ def launch(args, root):
         "token": ("operator", ["bootstrap-token"]),
         "admin": ("operator", ["bootstrap-terminal"]),
         "totp": ("operator", ["totp-terminal"]),
+        "rotate-totp": ("operator", ["totp-rotate-terminal"]),
         "setup": ("private-web", ["source-setup-serve"]),
         "read": ("private-web", ["source-setup-serve"]),
         "mcp": ("private-web", ["mcp-trial-serve"]),
@@ -768,7 +769,7 @@ def main():
         parser.add_argument("--count", type=int, choices=range(1, 5), default=2)
     else:
         parser.add_argument("--project", required=True)
-        parser.add_argument("step", choices=("check", "status", "check-mounts", "init", "token", "admin", "totp", "setup", "read", "mcp"))
+        parser.add_argument("step", choices=("check", "status", "check-mounts", "init", "token", "admin", "totp", "rotate-totp", "setup", "read", "mcp"))
         parser.add_argument("--key")
         parser.add_argument("--approvals")
         parser.add_argument("--ca")

@@ -35,6 +35,13 @@ export function issueOfflineBootstrapToken(
   databaseFile: string,
 ): Promise<Readonly<{ token: string; expiresAtMs: number }> | null>;
 
+export function openOfflineAdminTotpRotation(
+  databaseFile: string,
+  signal: AbortSignal,
+): Promise<
+  import("./offline-admin-totp-rotation-contract.mjs").OfflineAdminTotpRotation
+>;
+
 export type LocalInstallationInspection = Readonly<{
   database:
     | "missing"

@@ -12,6 +12,12 @@ node apps/server/dist/local-admin.js source-setup-serve
 
 Le jeton est à usage unique et expire. Saisissez jeton, courriel et mot de passe aux invites uniquement. Inscrivez l'authentificateur, puis utilisez un nouveau code TOTP sur l'écran local dont la commande affiche l'adresse. Ne publiez ni ne proxifiez ce listener.
 
+## Remplacement local de l’authentificateur administrateur
+
+Pour un compte administrateur **déjà actif et doté d’un facteur TOTP confirmé**, arrêtez le runtime et utilisez un terminal privé interactif, avec la base existante et le même fichier de clé de chiffrement privé. La commande `node apps/server/dist/local-admin.js totp-rotate-terminal` demande le courriel, le mot de passe actuel et une confirmation explicite, puis présente une seule URI de configuration et attend le code du nouvel authentificateur.
+
+L'ancien facteur reste confirmé tant que le nouveau code n'est pas accepté. En cas d'annulation ou de refus avant commit, aucun remplacement ni révocation. Le succès remplace le facteur et révoque immédiatement les sessions Web et les grants OAuth de ce compte dans une transaction ; les comptes et droits d'instance restent inchangés. Le code de confirmation est consommé : utiliser un nouveau code à la prochaine connexion. En cas d'interruption ambiguë, vérifier l'état avant de relancer. Ce parcours n'est accessible ni par Web ni par MCP, ne désactive pas le MFA et ne récupère pas un mot de passe perdu ou une clé de chiffrement perdue. N'enregistrez pas l'URI, le mot de passe ou les codes. Le journal personnel enregistre l'enrôlement confirmé du nouveau facteur.
+
 ## Sources de test
 
 Créez des brouillons Sonarr et Radarr indépendants. Enregistrez l'adresse HTTPS privée et la clé dans chaque brouillon, jamais dans la conversation ou les journaux. Arrêtez l'écran et créez le fichier d'approbation exact décrit dans le [parcours privé](https://github.com/valcriss/ArrPilot/blob/main/docs/local-private-read.md). Il ne comprend pas la clé elle-même ; son empreinte, son IP et son URL doivent correspondre. Avec une CA de test, configurez son certificat public sans désactiver TLS.

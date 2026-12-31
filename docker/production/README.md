@@ -91,6 +91,10 @@ journal Docker persistant. Le compte n'est pas créé automatiquement. Les
 instructions relatives au token, à l'authenticator et à la vérification sont
 [décrites ici](../../docs/docker-installation-preflight.md).
 
+### Remplacement local de l’authentificateur confirmé
+
+Uniquement pour un administrateur actif dont le mot de passe actuel et la clé d’installation privée restent disponibles. Arrêter le runtime et sauvegarder selon le guide opérateur. Utiliser le même Compose, le même volume de données et le même montage de clé privée que pour `totp-terminal`, avec la commande distincte `totp-rotate-terminal` dans le terminal interactif de l'opérateur (aucun argument contenant un secret). Confirmer explicitement l'opération et utiliser le nouveau code affiché par l'authentificateur. Le facteur précédent reste en place jusqu'à cette validation ; le succès révoque les sessions Web/grants OAuth concernés. Ne pas relancer l'initialiseur, supprimer la base, modifier les secrets ou réactiver une ancienne session.
+
 ### Proxy HTTPS (qualification, sans routage automatique)
 
 - **Proxy sur l'hôte** : le Compose publie uniquement `127.0.0.1:8080` par

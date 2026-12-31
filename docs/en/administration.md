@@ -12,6 +12,12 @@ node apps/server/dist/local-admin.js source-setup-serve
 
 The token is one-time and expires. Enter the token, email and password only at the prompts. Enroll the authenticator, then use a new TOTP code on the local setup page printed by the command. Do not publish or proxy that listener.
 
+## Local administrator authenticator replacement
+
+For an **existing active administrator with a confirmed TOTP factor**, stop the runtime and use a private interactive terminal with the existing database and the same private encryption key file. The command `node apps/server/dist/local-admin.js totp-rotate-terminal` requests the email, current password and explicit confirmation, then displays one setup URI and asks for a code from the new authenticator.
+
+The old factor stays confirmed until the new code is accepted. Cancellation or rejection before commit does not replace the factor or revoke access. Success atomically replaces the factor and revokes that account's Web sessions and OAuth grants; account records and instance grants remain unchanged. The confirmation code is consumed: use a fresh code on the next sign-in. If the operation is interrupted ambiguously, verify the state before retrying. This path is not available via Web or MCP, does not disable MFA, and cannot recover a lost password or encryption key. Do not record the URI, password or codes. The personal security history records enrollment of the newly confirmed factor.
+
 ## Test sources
 
 Create Sonarr and Radarr drafts independently. Save the private HTTPS address and key in each draft, not in chat or logs. Stop the listener and create the exact private approval file described in the [private source recipe](https://github.com/valcriss/ArrPilot/blob/main/docs/local-private-read.md). The actual key is not included in that file; the fingerprint, pinned address and URL must match. If using a test CA, configure its public certificate and keep TLS verification enabled.

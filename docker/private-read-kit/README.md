@@ -371,6 +371,14 @@ de montage. Pour inscrire l’authentificateur :
 arr totp --key /chemin/prive/installation.key
 ```
 
+Pour remplacer un authentificateur déjà confirmé, uniquement si le mot de passe administrateur actuel et la clé d’installation privée restent disponibles, arrête les conteneurs de ce projet puis utilise le même kit et le même volume existant :
+
+```sh
+arr rotate-totp --key /chemin/prive/installation.key
+```
+
+La confirmation explicite et le code du nouvel authentificateur sont demandés dans le terminal privé. Le facteur précédent n’est pas modifié en cas d’annulation avant commit. Le remplacement confirmé invalide les sessions Web et les grants OAuth de ce compte ; utilise un code frais à la connexion suivante. Il ne faut pas relancer `init` ni régénérer la clé. Cette opération ne récupère pas un mot de passe ou une clé perdus.
+
 ## Enregistrer deux brouillons puis autoriser leur lecture
 
 Le serveur ordinaire doit rester arrêté. Ouvre la session privée :
