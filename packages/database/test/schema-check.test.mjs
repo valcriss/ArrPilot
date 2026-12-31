@@ -91,6 +91,21 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
       "DATABASE_SCHEMA_LAYOUT",
     ],
     [
+      "missing security notification MFA trigger",
+      "DROP TRIGGER arr_account_security_mfa_confirmed",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing account administration audit table",
+      "DROP TABLE offline_account_admin_events",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing account administration audit index",
+      "DROP INDEX offline_account_admin_events_at_idx",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
       "missing download observations table",
       "DROP TABLE arr_download_observations",
       "DATABASE_SCHEMA_LAYOUT",

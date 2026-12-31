@@ -481,6 +481,9 @@ test("compiled CLI refuses piped stdout without changing the pending proof", asy
     "bootstrap-terminal",
     "totp-terminal",
     "totp-rotate-terminal",
+    "account-create-terminal",
+    "account-disable-terminal",
+    "password-reset-terminal",
   ]) {
     const result = spawnSync(process.execPath, [entry, command], {
       encoding: "utf8",
@@ -1104,4 +1107,256 @@ test("offline authenticator rotation requires confirmed account, private termina
   const probe = await acquireStartupDatabase(f.file);
   assert.equal(probe.status, "verified");
   await probe.release();
+});
+
+test("offline administrator can create a confirmed user and disable another account, never itself", async (t) => {
+  const cmd = ["account-create-terminal"],
+    f = await localPreviewFixture(t),
+    c = consoleCapture();
+  assert.equal(await runLocalAdmin(cmd, f.env, c.io), 2);
+  assert.equal(
+    await runLocalAdmin(["account-disable-terminal"], f.env, c.io),
+    2,
+  );
+  const target = "recipient@fixture.invalid",
+    pw = "An explicitly fictitious recipient passphrase";
+  let seed = null;
+  function setup(line) {
+    const uri = line.split("\n").find((v) => v.startsWith("otpauth://"));
+    if (!uri) {
+      c.out.push(line);
+      return;
+    }
+    const chars = new URL(uri).searchParams.get("secret"),
+      alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    assert.match(chars, /^[A-Z2-7]{32}$/);
+    seed?.fill(0);
+    seed = Buffer.alloc(20);
+    let carry = 0,
+      bits = 0,
+      offset = 0;
+    for (const char of chars) {
+      carry = (carry << 5) | alphabet.indexOf(char);
+      bits += 5;
+      if (bits >= 8) {
+        bits -= 8;
+        seed[offset++] = (carry >> bits) & 255;
+        carry &= (1 << bits) - 1;
+      }
+    }
+    assert.equal(offset, 20);
+  }
+  function targetCode() {
+    const counter = Buffer.alloc(8);
+    counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+    const mac = createHmac("sha1", seed).update(counter).digest();
+    try {
+      return String(
+        (mac.readUInt32BE(mac[mac.length - 1] & 15) & 0x7fffffff) % 1000000,
+      ).padStart(6, "0");
+    } finally {
+      mac.fill(0);
+    }
+  }
+  const input = (fixture, answers, output = c.io.stdout) => ({
+    ...c.io,
+    stdout: output,
+    prompt: async (label) => {
+      if (label.startsWith("Administrator email")) return fixture.email;
+      if (label.startsWith("Current administrator password"))
+        return fixture.password;
+      if (label.startsWith("Current administrator authenticator"))
+        return localPreviewFixtureCode();
+      const value = answers.shift();
+      return typeof value === "function" ? value() : (value ?? null);
+    },
+  });
+  assert.equal(
+    await runLocalAdmin(
+      cmd,
+      f.env,
+      input(f, [target, "observer", pw, pw, "CREATE", () => null], setup),
+    ),
+    1,
+  );
+  assert.equal(
+    f.withDb(
+      (db) => db.prepare("SELECT count(*) AS n FROM user_accounts").get().n,
+    ),
+    1,
+  );
+  try {
+    assert.equal(
+      await runLocalAdmin(
+        cmd,
+        f.env,
+        input(f, [target, "observer", pw, pw, "CREATE", targetCode], setup),
+      ),
+      0,
+    );
+    const created = f.withDb((db) =>
+      db
+        .prepare(
+          "SELECT id,role_key,is_active FROM user_accounts WHERE email_normalized=?",
+        )
+        .get(target),
+    );
+    assert.equal(created.role_key, "observer");
+    assert.equal(created.is_active, 1);
+    assert.ok(
+      f.withDb(
+        (db) =>
+          db
+            .prepare("SELECT confirmed_at_ms FROM totp_factors WHERE user_id=?")
+            .get(created.id).confirmed_at_ms,
+      ),
+    );
+    assert.equal(
+      f.withDb(
+        (db) =>
+          db
+            .prepare(
+              "SELECT count(*) AS n FROM arr_instance_grants WHERE user_id=?",
+            )
+            .get(created.id).n,
+      ),
+      0,
+    );
+    assert.equal(
+      f.withDb(
+        (db) =>
+          db
+            .prepare(
+              "SELECT count(*) AS n FROM offline_account_admin_events WHERE actor_id=? AND target_id=? AND action='account-created'",
+            )
+            .get(f.adminId, created.id).n,
+      ),
+      1,
+    );
+  } finally {
+    seed?.fill(0);
+  }
+  const g = await localPreviewFixture(t);
+  g.withDb((db) =>
+    db
+      .prepare(
+        "INSERT INTO user_accounts VALUES(?,?,1,'user',CURRENT_TIMESTAMP)",
+      )
+      .run("test-disable-recipient", target),
+  );
+  assert.equal(
+    await runLocalAdmin(
+      ["account-disable-terminal"],
+      g.env,
+      input(g, [g.email, "DISABLE"]),
+    ),
+    1,
+  );
+  assert.equal(
+    await runLocalAdmin(
+      ["account-disable-terminal"],
+      g.env,
+      input(g, [target, "DISABLE"]),
+    ),
+    0,
+  );
+  assert.equal(
+    g.withDb(
+      (db) =>
+        db
+          .prepare(
+            "SELECT is_active FROM user_accounts WHERE id='test-disable-recipient'",
+          )
+          .get().is_active,
+    ),
+    0,
+  );
+  assert.equal(
+    g.withDb(
+      (db) =>
+        db
+          .prepare("SELECT is_active FROM user_accounts WHERE id=?")
+          .get(g.adminId).is_active,
+    ),
+    1,
+  );
+  const transcript = c.out.join("") + c.err.join("");
+  assert.ok(!transcript.includes(pw));
+  assert.ok(!transcript.includes(f.password));
+  assert.ok(!transcript.includes("otpauth://"));
+});
+
+test("offline password recovery uses a private terminal, rejects cancellation and resets only after fresh factor proof", async (t) => {
+  const cmd = ["password-reset-terminal"],
+    f = await localPreviewFixture(t),
+    c = consoleCapture();
+  assert.equal(await runLocalAdmin(cmd, f.env, c.io), 2);
+  const replacement = "An explicitly fictitious recovered passphrase";
+  const snapshot = () =>
+    f.withDb((db) => ({
+      credential: db
+        .prepare(
+          "SELECT password_hash,updated_at_ms FROM account_password_credentials WHERE user_id=?",
+        )
+        .get(f.adminId),
+      factor: db
+        .prepare("SELECT * FROM totp_factors WHERE user_id=?")
+        .get(f.adminId),
+      session: db
+        .prepare("SELECT revoked_at_ms FROM web_sessions WHERE user_id=?")
+        .get(f.adminId),
+    }));
+  const before = snapshot();
+  const input = (confirmation, code) => ({
+    ...c.io,
+    prompt: async (label) => {
+      if (label.startsWith("Account email")) return f.email;
+      if (label.startsWith("Current account authenticator")) return code();
+      if (label.startsWith("Type RESET")) return confirmation;
+      return replacement;
+    },
+  });
+  assert.equal(
+    await runLocalAdmin(
+      cmd,
+      f.env,
+      input("RESET", () => "bad-code"),
+    ),
+    1,
+  );
+  assert.equal(
+    await runLocalAdmin(cmd, f.env, input(null, localPreviewFixtureCode)),
+    1,
+  );
+  assert.deepEqual(snapshot(), before);
+  assert.equal(
+    await runLocalAdmin(cmd, f.env, input("RESET", localPreviewFixtureCode)),
+    0,
+  );
+  const after = snapshot();
+  assert.notEqual(
+    after.credential.password_hash,
+    before.credential.password_hash,
+  );
+  assert.ok(after.factor.last_accepted_step > before.factor.last_accepted_step);
+  assert.equal(after.factor.secret_envelope, before.factor.secret_envelope);
+  assert.equal(after.factor.confirmed_at_ms, before.factor.confirmed_at_ms);
+  assert.ok(after.session.revoked_at_ms > 0);
+  assert.equal(
+    f.withDb(
+      (db) =>
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM arr_account_security_notifications WHERE user_id=? AND code='password-reset-local'",
+          )
+          .get(f.adminId).n,
+    ),
+    1,
+  );
+  const output = c.out.join("") + c.err.join("");
+  for (const secret of [replacement, f.password, f.email, f.previous])
+    assert.ok(!output.includes(secret));
+  const lease = await acquireStartupDatabase(f.file);
+  assert.equal(lease.status, "verified");
+  await lease.release();
 });

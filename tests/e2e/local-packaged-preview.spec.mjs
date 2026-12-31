@@ -2,7 +2,7 @@ import process from "node:process";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
-import { URL } from "node:url";
+import { URL, domainToASCII } from "node:url";
 import { createInterface } from "node:readline";
 import { expect, test } from "@playwright/test";
 
@@ -5786,9 +5786,10 @@ test("private interactive release search is explicit and pages reuse the scoped 
   }
 });
 
-test("the opt-in active-source UI requires a test and an explicit activation, then exposes read, journal and disable", async ({
-  page,
-}) => {
+// Five independent browser journeys, all using the same synthetic transport
+// fixture. The activation journey proves real UI admission; later journeys
+// start with an explicitly pre-activated fixture, not with a repeated setup.
+async function exerciseActiveSourceUi(page, phase) {
   const child = spawn(
     process.execPath,
     ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
@@ -5804,50 +5805,52 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await page.getByRole("button", { name: "Continuer" }).click();
     await page.getByLabel("Code de vérification").fill(demo.code);
     await page.getByRole("button", { name: "Continuer" }).click();
-    const accountSecurity = page.getByRole("region", {
-      name: "Sécurité de mon compte",
-    });
-    await expect(
-      accountSecurity.getByText(
-        "Aucun événement enregistré dans cette période.",
-      ),
-    ).toBeVisible();
-    const securityResponse = await page.request.get(
-      demo.url + "/api/v1/private/account-security",
-    );
-    expect(securityResponse.status()).toBe(200);
-    expect(await securityResponse.json()).toEqual({
-      count: 0,
-      truncated: false,
-      items: [],
-    });
-    // Synthetic projection for the rendered state only; the true transaction
-    // and scope are verified by the SQLite and auth-storage suites.
-    await page.route("**/api/v1/private/account-security", (route) =>
-      route.fulfill({
-        json: {
-          count: 1,
-          truncated: false,
-          items: [
-            {
-              id: "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1d",
-              code: "mfa-enrolled",
-              observedAtMs: Date.now(),
-            },
-          ],
-        },
-      }),
-    );
-    await accountSecurity.getByRole("button", { name: "Actualiser" }).click();
-    await expect(
-      accountSecurity.getByText("Second facteur activé"),
-    ).toBeVisible();
-    await page.unroute("**/api/v1/private/account-security");
+    if (phase === "activation-supervision") {
+      const accountSecurity = page.getByRole("region", {
+        name: "Sécurité de mon compte",
+      });
+      await expect(
+        accountSecurity.getByText(
+          "Aucun événement enregistré dans cette période.",
+        ),
+      ).toBeVisible();
+      const securityResponse = await page.request.get(
+        demo.url + "/api/v1/private/account-security",
+      );
+      expect(securityResponse.status()).toBe(200);
+      expect(await securityResponse.json()).toEqual({
+        count: 0,
+        truncated: false,
+        items: [],
+      });
+      // Synthetic projection for the rendered state only; the true transaction
+      // and scope are verified by the SQLite and auth-storage suites.
+      await page.route("**/api/v1/private/account-security", (route) =>
+        route.fulfill({
+          json: {
+            count: 1,
+            truncated: false,
+            items: [
+              {
+                id: "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1d",
+                code: "mfa-enrolled",
+                observedAtMs: Date.now(),
+              },
+            ],
+          },
+        }),
+      );
+      await accountSecurity.getByRole("button", { name: "Actualiser" }).click();
+      await expect(
+        accountSecurity.getByText("Second facteur activé"),
+      ).toBeVisible();
+      await page.unroute("**/api/v1/private/account-security");
+    }
     const id = "arr-00000000-0000-0000-0000-000000000001";
-    let active = false,
+    let active = phase !== "activation-supervision",
       writeEnabled = false,
       batchMode = false,
-      gateReviewed = false,
+      gateReviewed = phase !== "activation-supervision",
       savedScheduledDraft = false,
       savedSchedulerRule = null,
       savedMaintenance = null,
@@ -5863,7 +5866,11 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       seasonNumber: 1,
       episodeNumber: 3,
     };
-    const secondTarget = { ...selectedTarget, episodeId: 4, episodeNumber: 4 };
+    const secondTarget = {
+      ...selectedTarget,
+      episodeId: 4,
+      episodeNumber: 4,
+    };
     const listId = "11111111-1111-4111-8111-111111111111";
     let personalList = null,
       listItems = [];
@@ -6030,7 +6037,10 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
           return route.fulfill({ json: { state: "incident-acknowledged" } });
         }
         if (input.action === "source-diagnostics") {
-          expect(input).toEqual({ action: "source-diagnostics", draftId: id });
+          expect(input).toEqual({
+            action: "source-diagnostics",
+            draftId: id,
+          });
           return route.fulfill({
             json: {
               state: "source-diagnostics",
@@ -6348,7 +6358,11 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
             return route.fulfill({
               json: {
                 state: "watch-read",
-                result: { state: "visible", entry: watchEntry, canEdit: true },
+                result: {
+                  state: "visible",
+                  entry: watchEntry,
+                  canEdit: true,
+                },
               },
             });
           }
@@ -6796,7 +6810,10 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                     "91-120",
                     "121-180",
                     "181-1440",
-                  ].map((band) => ({ band, count: band === "31-60" ? 3 : 0 })),
+                  ].map((band) => ({
+                    band,
+                    count: band === "31-60" ? 3 : 0,
+                  })),
                   unknownTitles: 1,
                 },
                 seriesStructure: {
@@ -7230,7 +7247,10 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
         }
         if (input.action === "scheduled-maintenance-cancel") {
           expect(input.windowId).toBe(savedMaintenance.id);
-          savedMaintenance = { ...savedMaintenance, cancelledAtMs: Date.now() };
+          savedMaintenance = {
+            ...savedMaintenance,
+            cancelledAtMs: Date.now(),
+          };
           return route.fulfill({
             json: {
               state: "scheduled-maintenance-cancelled",
@@ -7274,7 +7294,10 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
             nextRunMs: Date.now() + 86400000,
           };
           return route.fulfill({
-            json: { state: "scheduled-rule-enabled", rule: savedSchedulerRule },
+            json: {
+              state: "scheduled-rule-enabled",
+              rule: savedSchedulerRule,
+            },
           });
         }
         if (input.action === "scheduled-rule-cancel") {
@@ -7852,975 +7875,1044 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       },
     );
     await page.getByRole("link", { name: "Configurer une instance" }).click();
-    await page
-      .getByRole("button", { name: "Vérifier le verrou de commande" })
-      .click();
-    await expect(page.getByText(/Journal de migration vide/u)).toBeVisible();
-    const gateConfirm = page.getByRole("button", {
-      name: "Confirmer la levée du verrou de migration",
-    });
-    await expect(gateConfirm).toBeHidden();
-    await page
-      .getByRole("button", { name: "Préparer la revue de migration vide" })
-      .click();
-    await expect(gateConfirm).toBeVisible();
-    expect(actions).not.toContain("command-gate-confirm");
-    await gateConfirm.click();
-    await expect(
-      page.getByText(
-        "Revue de migration enregistrée. Aucun lancement effectué.",
-      ),
-    ).toBeVisible();
     const testButton = page.getByRole("button", {
       name: "Tester pour activer en lecture seule",
     });
     const confirm = page.getByRole("button", {
       name: "Confirmer l’activation (lecture seule)",
     });
-    await expect(testButton).toBeVisible();
-    await expect(confirm).toBeHidden();
-    await testButton.click();
-    await expect(confirm).toBeVisible();
-    expect(actions).not.toContain("activate");
-    await confirm.click();
-    await expect(
-      page.getByText("Active (lecture seule)", { exact: false }),
-    ).toBeVisible();
-    await expect(testButton).toBeHidden();
-    await expect(
-      page.getByText(
-        /Dernière vérification API déclenchée par webhook : Transfert.*File : Page partielle.*Aucun lien causal ni présence sur disque établis/u,
-      ),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Lire le catalogue actif" }).click();
-    await expect(
-      page.getByText("Lecture vérifiée : 1 médias. Série de recette"),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Consulter la santé" }).click();
-    await expect(
-      page.getByText(
-        /Inconnue \(pas de mesure récente\).*Couverture 0 %.*Disponibilité observée hors maintenance Inconnue/u,
-      ),
-    ).toBeVisible();
-    await page.getByLabel("Période de supervision").selectOption("7");
-    await page.getByRole("button", { name: "Consulter la santé" }).click();
-    await expect(
-      page.getByText(
-        /Les périodes non observées ne sont pas comptées comme disponibles/u,
-      ),
-    ).toBeVisible();
-    await page.getByLabel("Période de supervision").selectOption("30");
-    await page.getByRole("button", { name: "Consulter la santé" }).click();
-    await expect(page.getByText(/Latence p95 ≈ 350 ms/u)).toBeVisible();
-    await expect(page.getByLabel("Versions et mises à jour")).toContainText(
-      "Version observée: 4.0.20.3014",
-    );
-    await expect(page.getByLabel("Versions et mises à jour")).toContainText(
-      "Mise à jour signalée 4.0.21.1",
-    );
-    await expect(
-      page.getByRole("link", { name: "Versions officielles" }),
-    ).toHaveAttribute("href", "https://github.com/Sonarr/Sonarr/releases");
-    await expect(page.getByLabel("Notifications internes")).toContainText(
-      "1 notifications non lues",
-    );
-    await expect(page.getByLabel("Notifications internes")).toContainText(
-      "Mise à jour signalée",
-    );
-    await page
-      .getByText("Notifications de téléchargement par canal", { exact: true })
-      .click();
-    for (const channel of ["Interne", "SMTP", "WEBHOOK"])
+    if (phase !== "activation-supervision") {
       await expect(
-        page.getByLabel("Notifications téléchargement " + channel, {
+        page.getByText("Active (lecture seule)", { exact: false }),
+      ).toBeVisible();
+      await expect(testButton).toBeHidden();
+    }
+    if (phase === "activation-supervision") {
+      await page
+        .getByRole("button", { name: "Vérifier le verrou de commande" })
+        .click();
+      await expect(page.getByText(/Journal de migration vide/u)).toBeVisible();
+      const gateConfirm = page.getByRole("button", {
+        name: "Confirmer la levée du verrou de migration",
+      });
+      await expect(gateConfirm).toBeHidden();
+      await page
+        .getByRole("button", { name: "Préparer la revue de migration vide" })
+        .click();
+      await expect(gateConfirm).toBeVisible();
+      expect(actions).not.toContain("command-gate-confirm");
+      await gateConfirm.click();
+      await expect(
+        page.getByText(
+          "Revue de migration enregistrée. Aucun lancement effectué.",
+        ),
+      ).toBeVisible();
+      await expect(testButton).toBeVisible();
+      await expect(confirm).toBeHidden();
+      await testButton.click();
+      await expect(confirm).toBeVisible();
+      expect(actions).not.toContain("activate");
+      await confirm.click();
+      await expect(
+        page.getByText("Active (lecture seule)", { exact: false }),
+      ).toBeVisible();
+      await expect(testButton).toBeHidden();
+      await expect(
+        page.getByText(
+          /Dernière vérification API déclenchée par webhook : Transfert.*File : Page partielle.*Aucun lien causal ni présence sur disque établis/u,
+        ),
+      ).toBeVisible();
+      await page
+        .getByRole("button", { name: "Lire le catalogue actif" })
+        .click();
+      await expect(
+        page.getByText("Lecture vérifiée : 1 médias. Série de recette"),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Consulter la santé" }).click();
+      await expect(
+        page.getByText(
+          /Inconnue \(pas de mesure récente\).*Couverture 0 %.*Disponibilité observée hors maintenance Inconnue/u,
+        ),
+      ).toBeVisible();
+      await page.getByLabel("Période de supervision").selectOption("7");
+      await page.getByRole("button", { name: "Consulter la santé" }).click();
+      await expect(
+        page.getByText(
+          /Les périodes non observées ne sont pas comptées comme disponibles/u,
+        ),
+      ).toBeVisible();
+      await page.getByLabel("Période de supervision").selectOption("30");
+      await page.getByRole("button", { name: "Consulter la santé" }).click();
+      await expect(page.getByText(/Latence p95 ≈ 350 ms/u)).toBeVisible();
+      await expect(page.getByLabel("Versions et mises à jour")).toContainText(
+        "Version observée: 4.0.20.3014",
+      );
+      await expect(page.getByLabel("Versions et mises à jour")).toContainText(
+        "Mise à jour signalée 4.0.21.1",
+      );
+      await expect(
+        page.getByRole("link", { name: "Versions officielles" }),
+      ).toHaveAttribute("href", "https://github.com/Sonarr/Sonarr/releases");
+      await expect(page.getByLabel("Notifications internes")).toContainText(
+        "1 notifications non lues",
+      );
+      await expect(page.getByLabel("Notifications internes")).toContainText(
+        "Mise à jour signalée",
+      );
+      await page
+        .getByText("Notifications de téléchargement par canal", {
+          exact: true,
+        })
+        .click();
+      for (const channel of ["Interne", "SMTP", "WEBHOOK"])
+        await expect(
+          page.getByLabel("Notifications téléchargement " + channel, {
+            exact: true,
+          }),
+        ).toHaveValue("none");
+      expect(actions).not.toContain("download-notification-preference");
+
+      await expect(
+        page
+          .getByLabel("Notifications internes")
+          .getByRole("button", { name: "Marquer lu" }),
+      ).toBeVisible();
+
+      await page.getByLabel("Période de supervision").selectOption("365");
+      await page.getByRole("button", { name: "Consulter la santé" }).click();
+      await expect(
+        page.getByRole("button", { name: "Périodes précédentes" }),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Périodes précédentes" }).click();
+      await expect(
+        page.getByRole("button", { name: "Périodes plus récentes" }),
+      ).toBeVisible();
+      await expect(page.getByLabel("Historique de supervision")).toContainText(
+        "Couverture 0 %",
+      );
+      await page
+        .getByRole("button", { name: "Consulter l’état du système" })
+        .click();
+      await expect(
+        page.getByText(
+          /Processus actif depuis 3 min.*SQLite WAL.*Sources actives 1/u,
+        ),
+      ).toBeVisible();
+      await expect(page.getByText(/Sauvegarde : état inconnu/u)).toBeVisible();
+      backupVerified = true;
+      await page
+        .getByRole("button", { name: "Consulter l’état du système" })
+        .click();
+      await expect(
+        page.getByText(
+          /Sauvegarde : Archive vérifiée.*Dernière vérification réussie/u,
+        ),
+      ).toBeVisible();
+      await page
+        .getByRole("button", { name: "Consulter les statistiques MCP" })
+        .click();
+      await expect(
+        page.getByText(/2 outils exécutés.*1 erreurs.*Latence moyenne 20 ms/u),
+      ).toBeVisible();
+      await expect(
+        page.getByText(/Outils · get_instance_health : 2 appels/u),
+      ).toBeVisible();
+      await page
+        .getByRole("button", { name: "Consulter les observations" })
+        .click();
+      await expect(
+        page.getByText(
+          /Créneaux observés : 1\/1440.*File partielle : 1.*pas de total de transferts ni preuve d’importation/u,
+        ),
+      ).toBeVisible();
+      await expect(
+        page.getByText(
+          /File : Page partielle 25\/30.*Téléchargements : 8.*Imports signalés sur la page : 1/u,
+        ),
+      ).toBeVisible();
+      await page.getByLabel("Période de téléchargement").selectOption("7");
+      await page
+        .getByRole("button", { name: "Consulter les observations" })
+        .click();
+      await expect(
+        page.getByText(/Créneaux observés : 1\/10080/u),
+      ).toBeVisible();
+      await expect(
+        page.getByText(
+          /Stagnation possible \(observations rapprochées\) : 1\/3.*Seuil : 120 min/u,
+        ),
+      ).toBeVisible();
+    } else if (phase === "library-personal") {
+      const activeStats = page.getByRole("region", {
+        name: "Statistiques de la bibliothèque",
+      });
+      await activeStats
+        .getByRole("button", {
+          name: "Consulter les statistiques de bibliothèque",
+        })
+        .click();
+      await expect(
+        activeStats.getByText("Octets déclarés connus : 90071992547409930", {
+          exact: false,
+        }),
+      ).toContainText("couverture : 3/4");
+      await expect(
+        activeStats.getByText("Genres (plusieurs par titre) :", {
+          exact: false,
+        }),
+      ).toContainText("drama : 2");
+      await expect(
+        activeStats.getByText("Fichiers épisodes déclarés connus : 123", {
+          exact: false,
+        }),
+      ).toBeVisible();
+      await expect(
+        activeStats.getByText("Saisons déclarées (sous-total par exemplaire)", {
+          exact: false,
+        }),
+      ).toContainText("9 · séries renseignées : 3/4");
+      await expect(
+        activeStats.getByText("Épisodes déclarés (sous-total par exemplaire)", {
+          exact: false,
+        }),
+      ).toContainText("250");
+      await expect(
+        activeStats.getByText("Comparaison des comptes déclarés", {
+          exact: false,
+        }),
+      ).toContainText("Ne prouve pas la complétude physique");
+      const recentAdded = activeStats.getByRole("region", {
+        name: "Ajouts récents",
+      });
+      await recentAdded
+        .getByRole("button", { name: "Consulter", exact: true })
+        .click();
+      await expect(recentAdded.getByRole("status")).toContainText(
+        "Dates inconnues : 1",
+      );
+      await expect(
+        recentAdded.getByText("Série ajoutée récemment", { exact: false }),
+      ).toBeVisible();
+      const recentImported = activeStats.getByRole("region", {
+        name: "Imports récents",
+      });
+      await recentImported
+        .getByLabel("Type d’événement")
+        .selectOption("folder-import-recorded");
+      await recentImported
+        .getByRole("button", { name: "Consulter", exact: true })
+        .click();
+      await expect(recentImported.getByRole("status")).toContainText(
+        "Fichiers non vérifiés",
+      );
+      await expect(
+        recentImported.getByText("Dossier importé", { exact: false }),
+      ).toBeVisible();
+      const taste = page.getByRole("region", {
+        name: "Préférences et recommandations",
+      });
+      await taste.getByRole("button", { name: "Lire mes préférences" }).click();
+      await expect(taste.getByRole("status").first()).toHaveText(
+        "Préférences personnelles lues.",
+      );
+      await taste.getByLabel("Genres aimés").selectOption(["drama"]);
+      await taste.getByLabel("Genres exclus").selectOption(["horror"]);
+      await taste.getByLabel("Note minimale sur 10 (facultative)").fill("7.5");
+      await taste.getByLabel("Séries terminées uniquement").check();
+      await taste
+        .getByRole("button", { name: "Enregistrer mes préférences" })
+        .click();
+      await expect(taste.getByRole("status").first()).toContainText(
+        "Aucun changement dans Arr",
+      );
+      await taste
+        .getByRole("button", { name: "Proposer des candidats locaux" })
+        .click();
+      await expect(
+        taste.getByText("1 candidats locaux / 2", { exact: false }),
+      ).toBeVisible();
+      await expect(taste.getByRole("listitem").first()).toContainText(
+        "Série terminée fictive (2026) · Fichier déclaré",
+      );
+      await expect(taste.getByRole("listitem").first()).toContainText(
+        "Note déclarée : 8.2/10",
+      );
+      const lists = page.getByRole("region", { name: "Listes personnelles" });
+      await lists.getByRole("button", { name: "Lire mes listes" }).click();
+      await expect(lists.getByRole("status").first()).toHaveText(
+        "0 listes accessibles",
+      );
+      await lists.getByLabel("Nom de la liste").fill("Ma liste");
+      page.once("dialog", (dialog) => dialog.accept());
+      await lists.getByRole("button", { name: "Créer la liste" }).click();
+      await expect(
+        lists.getByRole("heading", { name: "Ma liste · Version 1" }),
+      ).toBeVisible();
+      await lists.getByLabel("Identifiant externe (TMDB / TVDB)").fill("123");
+      await lists.getByLabel("Titre facultatif").fill("Film test");
+      page.once("dialog", (dialog) => dialog.accept());
+      await lists.getByRole("button", { name: "Ajouter la référence" }).click();
+      await expect(lists.getByText("1. Film test · TMDB 123")).toBeVisible();
+      await lists
+        .getByRole("button", { name: "Vérifier cette page dans la source" })
+        .click();
+      await expect(
+        lists.getByText("TMDB 123 · Autre type de source"),
+      ).toBeVisible();
+      const listDownload = page.waitForEvent("download");
+      await lists
+        .getByRole("button", { name: "Exporter cette page JSON" })
+        .click();
+      expect((await listDownload).suggestedFilename()).toBe(
+        "arrpilot-list-page-1.json",
+      );
+      page.once("dialog", (dialog) => dialog.dismiss());
+      await lists
+        .getByRole("button", { name: "Supprimer cette liste" })
+        .click();
+      await expect(lists.getByText("1. Film test · TMDB 123")).toBeVisible();
+      page.once("dialog", (dialog) => dialog.accept());
+      await lists
+        .getByRole("button", { name: "Supprimer cette liste" })
+        .click();
+      await expect(lists.getByRole("status").first()).toHaveText(
+        "0 listes accessibles",
+      );
+      await expect(lists.getByText("1. Film test · TMDB 123")).toHaveCount(0);
+      expect(listActions).toEqual([
+        "list",
+        "create",
+        "list",
+        "read",
+        "add-item",
+        "list",
+        "read",
+        "read",
+        "delete",
+        "list",
+      ]);
+      const watch = page.getByRole("region", { name: "Visionnage déclaré" });
+      await watch
+        .getByLabel("Type de cible de visionnage")
+        .selectOption("episode");
+      await watch.getByLabel("Identifiant externe (TMDB / TVDB)").fill("42");
+      await watch.getByLabel("Numéro de saison").fill("1");
+      await watch.getByLabel("Numéro d’épisode").fill("1");
+      await expect(
+        watch.getByRole("button", { name: "Enregistrer le statut" }),
+      ).toBeDisabled();
+      await watch.getByRole("button", { name: "Lire le statut" }).click();
+      await expect(watch.getByRole("status").first()).toContainText(
+        "Version 0",
+      );
+      await watch.getByLabel("Statut déclaré").selectOption("watched");
+      page.once("dialog", (dialog) => dialog.dismiss());
+      await watch
+        .getByRole("button", { name: "Enregistrer le statut" })
+        .click();
+      await expect(watch.getByRole("status").first()).toContainText(
+        "Version 0",
+      );
+      page.once("dialog", (dialog) => dialog.accept());
+      await watch
+        .getByRole("button", { name: "Enregistrer le statut" })
+        .click();
+      await expect(watch.getByRole("status").first()).toContainText(
+        "Statut enregistré : Vu · Version 1",
+      );
+      await watch.getByLabel("Numéro d’épisode").fill("2");
+      await expect(
+        watch.getByRole("button", { name: "Enregistrer le statut" }),
+      ).toBeDisabled();
+      await watch.getByLabel("TVDB de la série").fill("42");
+      await watch
+        .getByRole("button", { name: "Consulter la progression" })
+        .click();
+      await expect(watch.getByRole("status").last()).toContainText(
+        "Progression déclarée : 1/2 épisodes vus",
+      );
+      await expect(watch.getByRole("status").last()).toContainText(
+        "S1E2 · Second épisode · Inconnu (non déclaré) · Fichier déclaré",
+      );
+      await expect(
+        watch.getByText("S1E1 · Premier épisode · Vu · Aucun fichier déclaré", {
           exact: true,
         }),
-      ).toHaveValue("none");
-    expect(actions).not.toContain("download-notification-preference");
+      ).toBeVisible();
+      await watch.getByLabel("Filtre épisode (facultatif)").fill("2");
+      await expect(
+        watch.getByRole("button", { name: "Consulter la progression" }),
+      ).toBeDisabled();
+      await watch.getByLabel("Filtre saison (facultatif)").fill("1");
+      await watch.getByLabel("Filtre disponibilité").selectOption("reported");
+      await watch
+        .getByRole("button", { name: "Consulter la progression" })
+        .click();
+      await expect(watch.getByRole("status").last()).toContainText(
+        "Résultats filtrés (pas toute la série).",
+      );
+      await expect(watch.getByRole("status").last()).toContainText(
+        "Fichiers déclarés / absents / inconnus : 1 / 0 / 0",
+      );
+      await expect(
+        watch.getByText("S1E1 · Premier épisode · Vu · Aucun fichier déclaré", {
+          exact: true,
+        }),
+      ).toHaveCount(0);
+      expect(watchActions).toEqual([
+        "watch-read",
+        "watch-save",
+        "watch-series",
+        "watch-series",
+      ]);
+    } else if (phase === "quality-goals") {
+      const goals = page.getByRole("region", {
+        name: "Objectifs personnels de qualité",
+      });
+      await goals.getByRole("button", { name: "Lire mes objectifs" }).click();
+      await expect(goals.getByRole("status")).toHaveText(
+        "0 objectif(s) dans cette source",
+      );
+      await goals
+        .getByLabel("Critère personnel")
+        .selectOption("configured-quality-cutoff");
+      await goals.getByLabel("Identifiant natif de la série").fill("2");
+      await goals.getByLabel("Identifiant natif de l’épisode").fill("3");
+      await goals.getByLabel("Saison (0 pour les spéciaux)").fill("1");
+      await goals.getByLabel("Numéro de l’épisode").fill("3");
+      await goals
+        .getByRole("button", { name: "Ajouter la cible à la sélection" })
+        .click();
+      await expect(
+        goals.getByText("Série #2 · S1 E3 (#3)", { exact: false }),
+      ).toBeVisible();
+      page.once("dialog", (d) => d.dismiss());
+      await goals
+        .getByRole("button", { name: "Créer l’objectif personnel" })
+        .click();
+      expect(goalActions).toEqual(["quality-goal-list"]);
+      page.once("dialog", (d) => d.accept());
+      await goals
+        .getByRole("button", { name: "Créer l’objectif personnel" })
+        .click();
+      await expect(goals.getByRole("status")).toHaveText(
+        "1 objectif(s) dans cette source",
+      );
+      await expect(
+        goals.getByRole("heading", { name: "Qualité cible configurée" }),
+      ).toBeVisible();
+      page.once("dialog", (d) => d.accept());
+      await goals.getByRole("button", { name: "Évaluer cet objectif" }).click();
+      await expect(
+        goals.getByText(/Atteints : 0\/1 · Non atteints : 1 · Inconnus : 0/u),
+      ).toBeVisible();
+      await goals
+        .getByRole("button", { name: "Planification de cet objectif" })
+        .click();
+      await expect(
+        goals.getByText("Évaluation périodique désactivée", { exact: true }),
+      ).toBeVisible();
+      page.once("dialog", (d) => d.dismiss());
+      await goals.getByRole("button", { name: "Activer chaque jour" }).click();
+      expect(
+        goalActions.filter((a) => a === "quality-goal-configure-schedule"),
+      ).toHaveLength(0);
+      page.once("dialog", (d) => d.accept());
+      await goals.getByRole("button", { name: "Activer chaque jour" }).click();
+      await expect(
+        goals.getByText(/Évaluation activée · Chaque jour/u),
+      ).toBeVisible();
+      page.once("dialog", (d) => d.accept());
+      await goals
+        .getByRole("button", { name: "Désactiver l’évaluation périodique" })
+        .click();
+      await expect(
+        goals.getByText("Évaluation périodique désactivée", { exact: true }),
+      ).toBeVisible();
+      await goals
+        .getByRole("button", {
+          name: "Préférences de notification de cet objectif",
+        })
+        .click();
+      await expect(
+        goals.getByText("Notifications de résultats désactivées", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      page.once("dialog", (d) => d.accept());
+      await goals
+        .getByRole("button", {
+          name: "Activer les notifications internes",
+          exact: true,
+        })
+        .click();
+      await expect(
+        goals.getByText("Notifications de résultats activées (interne)", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      const myNotices = page.getByRole("region", {
+        name: "Notifications de mes objectifs",
+      });
+      await myNotices
+        .getByRole("button", { name: "Lire mes notifications d’objectif" })
+        .click();
+      await expect(myNotices.getByRole("status")).toHaveText(
+        "1 notification(s) · 1 non lue(s)",
+      );
+      await myNotices.getByRole("button", { name: "Marquer comme lu" }).click();
+      await expect(myNotices.getByRole("status")).toHaveText(
+        "1 notification(s) · 0 non lue(s)",
+      );
+      page.once("dialog", (d) => d.dismiss());
+      await goals.getByRole("button", { name: "Supprimer l’objectif" }).click();
+      await expect(
+        goals.getByRole("heading", { name: "Qualité cible configurée" }),
+      ).toBeVisible();
+      page.once("dialog", (d) => d.accept());
+      await goals.getByRole("button", { name: "Supprimer l’objectif" }).click();
+      await expect(goals.getByRole("status")).toHaveText(
+        "0 objectif(s) dans cette source",
+      );
+      await goals
+        .getByRole("button", { name: "Gérer mes fiches locales" })
+        .click();
+      await expect(goals.getByRole("status")).toHaveText(
+        "0 fiche(s) personnelle(s)",
+      );
+      expect(goalActions).toEqual([
+        "quality-goal-list",
+        "quality-goal-create",
+        "quality-goal-list",
+        "quality-goal-refresh",
+        "quality-goal-list",
+        "quality-goal-schedule",
+        "quality-goal-configure-schedule",
+        "quality-goal-schedule",
+        "quality-goal-configure-schedule",
+        "quality-goal-schedule",
+        "quality-goal-notice-preference",
+        "quality-goal-set-notice-preference",
+        "quality-goal-notice-preference",
+        "quality-goal-notices",
+        "quality-goal-mark-notice",
+        "quality-goal-notices",
+        "quality-goal-manage",
+        "quality-goal-list",
+        "quality-goal-headers",
+      ]);
 
-    await expect(
-      page
-        .getByLabel("Notifications internes")
-        .getByRole("button", { name: "Marquer lu" }),
-    ).toBeVisible();
+      await goals.getByRole("button", { name: "Lire mes objectifs" }).click();
+      await goals
+        .getByLabel("Type de sélection de l’objectif")
+        .selectOption("sonarr-series");
+      await goals.getByLabel("Identifiant natif du groupe").fill("2");
+      await goals.getByLabel("Identifiant fournisseur du groupe").fill("401");
+      await goals
+        .getByRole("button", { name: "Prévisualiser le groupe" })
+        .click();
+      await expect(goals.getByRole("status")).toContainText("1 cibles connues");
+      await expect(
+        goals.getByRole("button", { name: "Retirer de la sélection" }),
+      ).toHaveCount(0);
+      page.once("dialog", (d) => d.accept());
+      await goals
+        .getByRole("button", { name: "Créer l’objectif personnel" })
+        .click();
+      await expect(
+        goals.getByText(/Série entière · Composition vérifiée/),
+      ).toBeVisible();
+      page.once("dialog", (d) => d.accept());
+      await goals.getByRole("button", { name: "Évaluer cet objectif" }).click();
+      await expect(
+        goals.getByText(/Composition modifiée : progression historique/),
+      ).toBeVisible();
+      await expect(
+        goals.getByRole("button", { name: "Évaluer cet objectif" }),
+      ).toHaveCount(0);
+      page.once("dialog", (d) => d.accept());
+      await goals.getByRole("button", { name: "Supprimer l’objectif" }).click();
+      await expect(goals.getByRole("status")).toHaveText(
+        "0 objectif(s) dans cette source",
+      );
+    } else if (phase === "diagnostics-preferences") {
+      const growth = page.getByRole("region", {
+        name: "Historique de la bibliothèque",
+      });
+      await growth
+        .getByRole("button", {
+          name: "Consulter l’historique de bibliothèque",
+        })
+        .click();
+      await expect(growth.getByRole("status")).toContainText(
+        "Jours observés : 21/92 · Non observés : 71",
+      );
+      await expect(growth.getByRole("listitem")).toHaveCount(20);
+      await expect(growth.getByRole("listitem").first()).toContainText(
+        "Fichiers épisodes déclarés connus : 123",
+      );
+      await growth.getByRole("button", { name: "Jours précédents" }).click();
+      await expect(growth.getByRole("listitem")).toHaveCount(1);
+      const exportEvent = page.waitForEvent("download");
+      await growth
+        .getByRole("button", { name: "Exporter la page JSON" })
+        .click();
+      const growthDownload = await exportEvent;
+      const growthPath = await growthDownload.path();
+      if (!growthPath) throw Error("Missing export");
+      const exportedGrowth = JSON.parse(await readFile(growthPath, "utf8"));
+      expect(exportedGrowth).toMatchObject({
+        source: id,
+        page: 2,
+        months: 3,
+        recordedDays: 21,
+      });
+      expect(exportedGrowth.rows).toHaveLength(1);
+      await growth.getByLabel("Période de croissance").selectOption("1");
+      await expect(growth.getByRole("listitem")).toHaveCount(0);
+      await growth
+        .getByRole("button", {
+          name: "Consulter l’historique de bibliothèque",
+        })
+        .click();
+      await expect(growth.getByRole("status")).toHaveText(
+        "Historique de bibliothèque indisponible.",
+      );
+      await expect(growth.getByRole("listitem")).toHaveCount(0);
+      await page
+        .getByRole("button", { name: "Consulter le diagnostic" })
+        .click();
+      await expect(
+        page.getByText(
+          /Preuves partielles.*aucune preuve disque ou causalité/u,
+        ),
+      ).toBeVisible();
+      await expect(
+        page.getByText(
+          /Avertissement · Stagnation possible \(1\) \/ 120 min · Possible.*Consulter la file dans Arr/u,
+        ),
+      ).toBeVisible();
+      await page
+        .getByRole("button", { name: "Consulter les incidents" })
+        .click();
+      await expect(
+        page.getByText(/Incident de disponibilité · Ouvert/u),
+      ).toBeVisible();
+      await expect(
+        page.getByText(
+          /Condition de file : blocages observés · Condition non observée \(pas une preuve de résolution\) · Dernier compte observé : 2/u,
+        ),
+      ).toBeVisible();
 
-    await page.getByLabel("Période de supervision").selectOption("365");
-    await page.getByRole("button", { name: "Consulter la santé" }).click();
-    await expect(
-      page.getByRole("button", { name: "Périodes précédentes" }),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Périodes précédentes" }).click();
-    await expect(
-      page.getByRole("button", { name: "Périodes plus récentes" }),
-    ).toBeVisible();
-    await expect(page.getByLabel("Historique de supervision")).toContainText(
-      "Couverture 0 %",
-    );
-    await page
-      .getByRole("button", { name: "Consulter l’état du système" })
-      .click();
-    await expect(
-      page.getByText(
-        /Processus actif depuis 3 min.*SQLite WAL.*Sources actives 1/u,
-      ),
-    ).toBeVisible();
-    await expect(page.getByText(/Sauvegarde : état inconnu/u)).toBeVisible();
-    backupVerified = true;
-    await page
-      .getByRole("button", { name: "Consulter l’état du système" })
-      .click();
-    await expect(
-      page.getByText(
-        /Sauvegarde : Archive vérifiée.*Dernière vérification réussie/u,
-      ),
-    ).toBeVisible();
-    await page
-      .getByRole("button", { name: "Consulter les statistiques MCP" })
-      .click();
-    await expect(
-      page.getByText(/2 outils exécutés.*1 erreurs.*Latence moyenne 20 ms/u),
-    ).toBeVisible();
-    await expect(
-      page.getByText(/Outils · get_instance_health : 2 appels/u),
-    ).toBeVisible();
-    await page
-      .getByRole("button", { name: "Consulter les observations" })
-      .click();
-    await expect(
-      page.getByText(
-        /Créneaux observés : 1\/1440.*File partielle : 1.*pas de total de transferts ni preuve d’importation/u,
-      ),
-    ).toBeVisible();
-    await expect(
-      page.getByText(
-        /File : Page partielle 25\/30.*Téléchargements : 8.*Imports signalés sur la page : 1/u,
-      ),
-    ).toBeVisible();
-    await page.getByLabel("Période de téléchargement").selectOption("7");
-    await page
-      .getByRole("button", { name: "Consulter les observations" })
-      .click();
-    await expect(page.getByText(/Créneaux observés : 1\/10080/u)).toBeVisible();
-    await expect(
-      page.getByText(
-        /Stagnation possible \(observations rapprochées\) : 1\/3.*Seuil : 120 min/u,
-      ),
-    ).toBeVisible();
-    const activeStats = page.getByRole("region", {
-      name: "Statistiques de la bibliothèque",
-    });
-    await activeStats
-      .getByRole("button", {
-        name: "Consulter les statistiques de bibliothèque",
-      })
-      .click();
-    await expect(
-      activeStats.getByText("Octets déclarés connus : 90071992547409930", {
-        exact: false,
-      }),
-    ).toContainText("couverture : 3/4");
-    await expect(
-      activeStats.getByText("Genres (plusieurs par titre) :", { exact: false }),
-    ).toContainText("drama : 2");
-    await expect(
-      activeStats.getByText("Fichiers épisodes déclarés connus : 123", {
-        exact: false,
-      }),
-    ).toBeVisible();
-    await expect(
-      activeStats.getByText("Saisons déclarées (sous-total par exemplaire)", {
-        exact: false,
-      }),
-    ).toContainText("9 · séries renseignées : 3/4");
-    await expect(
-      activeStats.getByText("Épisodes déclarés (sous-total par exemplaire)", {
-        exact: false,
-      }),
-    ).toContainText("250");
-    await expect(
-      activeStats.getByText("Comparaison des comptes déclarés", {
-        exact: false,
-      }),
-    ).toContainText("Ne prouve pas la complétude physique");
-    const recentAdded = activeStats.getByRole("region", {
-      name: "Ajouts récents",
-    });
-    await recentAdded
-      .getByRole("button", { name: "Consulter", exact: true })
-      .click();
-    await expect(recentAdded.getByRole("status")).toContainText(
-      "Dates inconnues : 1",
-    );
-    await expect(
-      recentAdded.getByText("Série ajoutée récemment", { exact: false }),
-    ).toBeVisible();
-    const recentImported = activeStats.getByRole("region", {
-      name: "Imports récents",
-    });
-    await recentImported
-      .getByLabel("Type d’événement")
-      .selectOption("folder-import-recorded");
-    await recentImported
-      .getByRole("button", { name: "Consulter", exact: true })
-      .click();
-    await expect(recentImported.getByRole("status")).toContainText(
-      "Fichiers non vérifiés",
-    );
-    await expect(
-      recentImported.getByText("Dossier importé", { exact: false }),
-    ).toBeVisible();
-    const taste = page.getByRole("region", {
-      name: "Préférences et recommandations",
-    });
-    await taste.getByRole("button", { name: "Lire mes préférences" }).click();
-    await expect(taste.getByRole("status").first()).toHaveText(
-      "Préférences personnelles lues.",
-    );
-    await taste.getByLabel("Genres aimés").selectOption(["drama"]);
-    await taste.getByLabel("Genres exclus").selectOption(["horror"]);
-    await taste.getByLabel("Note minimale sur 10 (facultative)").fill("7.5");
-    await taste.getByLabel("Séries terminées uniquement").check();
-    await taste
-      .getByRole("button", { name: "Enregistrer mes préférences" })
-      .click();
-    await expect(taste.getByRole("status").first()).toContainText(
-      "Aucun changement dans Arr",
-    );
-    await taste
-      .getByRole("button", { name: "Proposer des candidats locaux" })
-      .click();
-    await expect(
-      taste.getByText("1 candidats locaux / 2", { exact: false }),
-    ).toBeVisible();
-    await expect(taste.getByRole("listitem").first()).toContainText(
-      "Série terminée fictive (2026) · Fichier déclaré",
-    );
-    await expect(taste.getByRole("listitem").first()).toContainText(
-      "Note déclarée : 8.2/10",
-    );
-    const lists = page.getByRole("region", { name: "Listes personnelles" });
-    await lists.getByRole("button", { name: "Lire mes listes" }).click();
-    await expect(lists.getByRole("status").first()).toHaveText(
-      "0 listes accessibles",
-    );
-    await lists.getByLabel("Nom de la liste").fill("Ma liste");
-    page.once("dialog", (dialog) => dialog.accept());
-    await lists.getByRole("button", { name: "Créer la liste" }).click();
-    await expect(
-      lists.getByRole("heading", { name: "Ma liste · Version 1" }),
-    ).toBeVisible();
-    await lists.getByLabel("Identifiant externe (TMDB / TVDB)").fill("123");
-    await lists.getByLabel("Titre facultatif").fill("Film test");
-    page.once("dialog", (dialog) => dialog.accept());
-    await lists.getByRole("button", { name: "Ajouter la référence" }).click();
-    await expect(lists.getByText("1. Film test · TMDB 123")).toBeVisible();
-    await lists
-      .getByRole("button", { name: "Vérifier cette page dans la source" })
-      .click();
-    await expect(
-      lists.getByText("TMDB 123 · Autre type de source"),
-    ).toBeVisible();
-    const listDownload = page.waitForEvent("download");
-    await lists
-      .getByRole("button", { name: "Exporter cette page JSON" })
-      .click();
-    expect((await listDownload).suggestedFilename()).toBe(
-      "arrpilot-list-page-1.json",
-    );
-    page.once("dialog", (dialog) => dialog.dismiss());
-    await lists.getByRole("button", { name: "Supprimer cette liste" }).click();
-    await expect(lists.getByText("1. Film test · TMDB 123")).toBeVisible();
-    page.once("dialog", (dialog) => dialog.accept());
-    await lists.getByRole("button", { name: "Supprimer cette liste" }).click();
-    await expect(lists.getByRole("status").first()).toHaveText(
-      "0 listes accessibles",
-    );
-    await expect(lists.getByText("1. Film test · TMDB 123")).toHaveCount(0);
-    expect(listActions).toEqual([
-      "list",
-      "create",
-      "list",
-      "read",
-      "add-item",
-      "list",
-      "read",
-      "read",
-      "delete",
-      "list",
-    ]);
-    const watch = page.getByRole("region", { name: "Visionnage déclaré" });
-    await watch
-      .getByLabel("Type de cible de visionnage")
-      .selectOption("episode");
-    await watch.getByLabel("Identifiant externe (TMDB / TVDB)").fill("42");
-    await watch.getByLabel("Numéro de saison").fill("1");
-    await watch.getByLabel("Numéro d’épisode").fill("1");
-    await expect(
-      watch.getByRole("button", { name: "Enregistrer le statut" }),
-    ).toBeDisabled();
-    await watch.getByRole("button", { name: "Lire le statut" }).click();
-    await expect(watch.getByRole("status").first()).toContainText("Version 0");
-    await watch.getByLabel("Statut déclaré").selectOption("watched");
-    page.once("dialog", (dialog) => dialog.dismiss());
-    await watch.getByRole("button", { name: "Enregistrer le statut" }).click();
-    await expect(watch.getByRole("status").first()).toContainText("Version 0");
-    page.once("dialog", (dialog) => dialog.accept());
-    await watch.getByRole("button", { name: "Enregistrer le statut" }).click();
-    await expect(watch.getByRole("status").first()).toContainText(
-      "Statut enregistré : Vu · Version 1",
-    );
-    await watch.getByLabel("Numéro d’épisode").fill("2");
-    await expect(
-      watch.getByRole("button", { name: "Enregistrer le statut" }),
-    ).toBeDisabled();
-    await watch.getByLabel("TVDB de la série").fill("42");
-    await watch
-      .getByRole("button", { name: "Consulter la progression" })
-      .click();
-    await expect(watch.getByRole("status").last()).toContainText(
-      "Progression déclarée : 1/2 épisodes vus",
-    );
-    await expect(watch.getByRole("status").last()).toContainText(
-      "S1E2 · Second épisode · Inconnu (non déclaré) · Fichier déclaré",
-    );
-    await expect(
-      watch.getByText("S1E1 · Premier épisode · Vu · Aucun fichier déclaré", {
-        exact: true,
-      }),
-    ).toBeVisible();
-    await watch.getByLabel("Filtre épisode (facultatif)").fill("2");
-    await expect(
-      watch.getByRole("button", { name: "Consulter la progression" }),
-    ).toBeDisabled();
-    await watch.getByLabel("Filtre saison (facultatif)").fill("1");
-    await watch.getByLabel("Filtre disponibilité").selectOption("reported");
-    await watch
-      .getByRole("button", { name: "Consulter la progression" })
-      .click();
-    await expect(watch.getByRole("status").last()).toContainText(
-      "Résultats filtrés (pas toute la série).",
-    );
-    await expect(watch.getByRole("status").last()).toContainText(
-      "Fichiers déclarés / absents / inconnus : 1 / 0 / 0",
-    );
-    await expect(
-      watch.getByText("S1E1 · Premier épisode · Vu · Aucun fichier déclaré", {
-        exact: true,
-      }),
-    ).toHaveCount(0);
-    expect(watchActions).toEqual([
-      "watch-read",
-      "watch-save",
-      "watch-series",
-      "watch-series",
-    ]);
-    const goals = page.getByRole("region", {
-      name: "Objectifs personnels de qualité",
-    });
-    await goals.getByRole("button", { name: "Lire mes objectifs" }).click();
-    await expect(goals.getByRole("status")).toHaveText(
-      "0 objectif(s) dans cette source",
-    );
-    await goals
-      .getByLabel("Critère personnel")
-      .selectOption("configured-quality-cutoff");
-    await goals.getByLabel("Identifiant natif de la série").fill("2");
-    await goals.getByLabel("Identifiant natif de l’épisode").fill("3");
-    await goals.getByLabel("Saison (0 pour les spéciaux)").fill("1");
-    await goals.getByLabel("Numéro de l’épisode").fill("3");
-    await goals
-      .getByRole("button", { name: "Ajouter la cible à la sélection" })
-      .click();
-    await expect(
-      goals.getByText("Série #2 · S1 E3 (#3)", { exact: false }),
-    ).toBeVisible();
-    page.once("dialog", (d) => d.dismiss());
-    await goals
-      .getByRole("button", { name: "Créer l’objectif personnel" })
-      .click();
-    expect(goalActions).toEqual(["quality-goal-list"]);
-    page.once("dialog", (d) => d.accept());
-    await goals
-      .getByRole("button", { name: "Créer l’objectif personnel" })
-      .click();
-    await expect(goals.getByRole("status")).toHaveText(
-      "1 objectif(s) dans cette source",
-    );
-    await expect(
-      goals.getByRole("heading", { name: "Qualité cible configurée" }),
-    ).toBeVisible();
-    page.once("dialog", (d) => d.accept());
-    await goals.getByRole("button", { name: "Évaluer cet objectif" }).click();
-    await expect(
-      goals.getByText(/Atteints : 0\/1 · Non atteints : 1 · Inconnus : 0/u),
-    ).toBeVisible();
-    await goals
-      .getByRole("button", { name: "Planification de cet objectif" })
-      .click();
-    await expect(
-      goals.getByText("Évaluation périodique désactivée", { exact: true }),
-    ).toBeVisible();
-    page.once("dialog", (d) => d.dismiss());
-    await goals.getByRole("button", { name: "Activer chaque jour" }).click();
-    expect(
-      goalActions.filter((a) => a === "quality-goal-configure-schedule"),
-    ).toHaveLength(0);
-    page.once("dialog", (d) => d.accept());
-    await goals.getByRole("button", { name: "Activer chaque jour" }).click();
-    await expect(
-      goals.getByText(/Évaluation activée · Chaque jour/u),
-    ).toBeVisible();
-    page.once("dialog", (d) => d.accept());
-    await goals
-      .getByRole("button", { name: "Désactiver l’évaluation périodique" })
-      .click();
-    await expect(
-      goals.getByText("Évaluation périodique désactivée", { exact: true }),
-    ).toBeVisible();
-    await goals
-      .getByRole("button", {
-        name: "Préférences de notification de cet objectif",
-      })
-      .click();
-    await expect(
-      goals.getByText("Notifications de résultats désactivées", {
-        exact: true,
-      }),
-    ).toBeVisible();
-    page.once("dialog", (d) => d.accept());
-    await goals
-      .getByRole("button", {
-        name: "Activer les notifications internes",
-        exact: true,
-      })
-      .click();
-    await expect(
-      goals.getByText("Notifications de résultats activées (interne)", {
-        exact: true,
-      }),
-    ).toBeVisible();
-    const myNotices = page.getByRole("region", {
-      name: "Notifications de mes objectifs",
-    });
-    await myNotices
-      .getByRole("button", { name: "Lire mes notifications d’objectif" })
-      .click();
-    await expect(myNotices.getByRole("status")).toHaveText(
-      "1 notification(s) · 1 non lue(s)",
-    );
-    await myNotices.getByRole("button", { name: "Marquer comme lu" }).click();
-    await expect(myNotices.getByRole("status")).toHaveText(
-      "1 notification(s) · 0 non lue(s)",
-    );
-    page.once("dialog", (d) => d.dismiss());
-    await goals.getByRole("button", { name: "Supprimer l’objectif" }).click();
-    await expect(
-      goals.getByRole("heading", { name: "Qualité cible configurée" }),
-    ).toBeVisible();
-    page.once("dialog", (d) => d.accept());
-    await goals.getByRole("button", { name: "Supprimer l’objectif" }).click();
-    await expect(goals.getByRole("status")).toHaveText(
-      "0 objectif(s) dans cette source",
-    );
-    await goals
-      .getByRole("button", { name: "Gérer mes fiches locales" })
-      .click();
-    await expect(goals.getByRole("status")).toHaveText(
-      "0 fiche(s) personnelle(s)",
-    );
-    expect(goalActions).toEqual([
-      "quality-goal-list",
-      "quality-goal-create",
-      "quality-goal-list",
-      "quality-goal-refresh",
-      "quality-goal-list",
-      "quality-goal-schedule",
-      "quality-goal-configure-schedule",
-      "quality-goal-schedule",
-      "quality-goal-configure-schedule",
-      "quality-goal-schedule",
-      "quality-goal-notice-preference",
-      "quality-goal-set-notice-preference",
-      "quality-goal-notice-preference",
-      "quality-goal-notices",
-      "quality-goal-mark-notice",
-      "quality-goal-notices",
-      "quality-goal-manage",
-      "quality-goal-list",
-      "quality-goal-headers",
-    ]);
+      await page
+        .getByRole("button", { name: "Acquitter cet incident" })
+        .click();
+      expect(actions).not.toContain("acknowledge-incident");
+      await page
+        .getByRole("button", { name: "Confirmer l’acquittement" })
+        .click();
+      await expect(
+        page.getByText(/Incident de disponibilité · Acquitté/u),
+      ).toBeVisible();
+      await expect(
+        page.getByText(/acquitter ne résout pas un incident/u),
+      ).toBeVisible();
+      expect(reviews).toEqual([]);
+      const wanted = page.locator("details").filter({
+        has: page.getByText("Manquants et qualité cible", { exact: true }),
+      });
+      await wanted
+        .getByText("Manquants et qualité cible", { exact: true })
+        .click();
+      await wanted.getByRole("button", { name: "Lire la liste" }).click();
+      await expect(wanted.getByText(/Épisode actif/u)).toBeVisible();
+      await expect(
+        wanted.getByText(/Priorité : Normale.*Aucune exclusion personnelle/u),
+      ).toBeVisible();
 
-    await goals.getByRole("button", { name: "Lire mes objectifs" }).click();
-    await goals
-      .getByLabel("Type de sélection de l’objectif")
-      .selectOption("sonarr-series");
-    await goals.getByLabel("Identifiant natif du groupe").fill("2");
-    await goals.getByLabel("Identifiant fournisseur du groupe").fill("401");
-    await goals
-      .getByRole("button", { name: "Prévisualiser le groupe" })
-      .click();
-    await expect(goals.getByRole("status")).toContainText("1 cibles connues");
-    await expect(
-      goals.getByRole("button", { name: "Retirer de la sélection" }),
-    ).toHaveCount(0);
-    page.once("dialog", (d) => d.accept());
-    await goals
-      .getByRole("button", { name: "Créer l’objectif personnel" })
-      .click();
-    await expect(
-      goals.getByText(/Série entière · Composition vérifiée/),
-    ).toBeVisible();
-    page.once("dialog", (d) => d.accept());
-    await goals.getByRole("button", { name: "Évaluer cet objectif" }).click();
-    await expect(
-      goals.getByText(/Composition modifiée : progression historique/),
-    ).toBeVisible();
-    await expect(
-      goals.getByRole("button", { name: "Évaluer cet objectif" }),
-    ).toHaveCount(0);
-    page.once("dialog", (d) => d.accept());
-    await goals.getByRole("button", { name: "Supprimer l’objectif" }).click();
-    await expect(goals.getByRole("status")).toHaveText(
-      "0 objectif(s) dans cette source",
-    );
+      await wanted.getByRole("button", { name: "Analyser la qualité" }).click();
+      await expect(
+        page.getByText("Aucun fichier déclaré", { exact: true }),
+      ).toBeVisible();
+      expect(reviews).toEqual(["wanted", "quality"]);
+      expect(fallbackReads).toBe(0);
+      expect(preferenceRequests).toEqual([]);
+      await wanted
+        .getByRole("button", { name: "Priorité et exclusion" })
+        .click();
+      const personal = page.locator("details").filter({
+        has: page.getByText("Priorités et exclusions personnelles", {
+          exact: true,
+        }),
+      });
+      await expect(
+        personal.getByText(
+          "Préférences personnelles. Aucune exclusion effective",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await personal
+        .getByRole("combobox", { name: "Priorité", exact: true })
+        .selectOption("high");
+      await personal
+        .getByRole("combobox", { name: "Exclusion locale" })
+        .selectOption("ignored");
+      await personal
+        .getByLabel("Motif personnel facultatif")
+        .fill("Motif de recette");
+      await personal
+        .getByRole("button", { name: "Enregistrer mes préférences" })
+        .click();
+      await expect(
+        personal.getByText("Préférences enregistrées. Ignoré", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(
+        wanted.getByText(/Priorité : Haute.*Ignoré personnellement/u),
+      ).toBeVisible();
+      await wanted
+        .getByRole("combobox", { name: "Préférences de cette page" })
+        .selectOption("hide");
+      await expect(wanted.getByText(/Épisode actif/u)).toHaveCount(0);
+      await expect(
+        wanted.getByText("Affichées sur cette page : 0 / 1", { exact: true }),
+      ).toBeVisible();
+      await wanted
+        .getByRole("combobox", { name: "Préférences de cette page" })
+        .selectOption("all");
+      await expect(wanted.getByText(/Épisode actif/u)).toBeVisible();
 
-    const growth = page.getByRole("region", {
-      name: "Historique de la bibliothèque",
-    });
-    await growth
-      .getByRole("button", { name: "Consulter l’historique de bibliothèque" })
-      .click();
-    await expect(growth.getByRole("status")).toContainText(
-      "Jours observés : 21/92 · Non observés : 71",
-    );
-    await expect(growth.getByRole("listitem")).toHaveCount(20);
-    await expect(growth.getByRole("listitem").first()).toContainText(
-      "Fichiers épisodes déclarés connus : 123",
-    );
-    await growth.getByRole("button", { name: "Jours précédents" }).click();
-    await expect(growth.getByRole("listitem")).toHaveCount(1);
-    const exportEvent = page.waitForEvent("download");
-    await growth.getByRole("button", { name: "Exporter la page JSON" }).click();
-    const growthDownload = await exportEvent;
-    const growthPath = await growthDownload.path();
-    if (!growthPath) throw Error("Missing export");
-    const exportedGrowth = JSON.parse(await readFile(growthPath, "utf8"));
-    expect(exportedGrowth).toMatchObject({
-      source: id,
-      page: 2,
-      months: 3,
-      recordedDays: 21,
-    });
-    expect(exportedGrowth.rows).toHaveLength(1);
-    await growth.getByLabel("Période de croissance").selectOption("1");
-    await expect(growth.getByRole("listitem")).toHaveCount(0);
-    await growth
-      .getByRole("button", { name: "Consulter l’historique de bibliothèque" })
-      .click();
-    await expect(growth.getByRole("status")).toHaveText(
-      "Historique de bibliothèque indisponible.",
-    );
-    await expect(growth.getByRole("listitem")).toHaveCount(0);
-    await page.getByRole("button", { name: "Consulter le diagnostic" }).click();
-    await expect(
-      page.getByText(/Preuves partielles.*aucune preuve disque ou causalité/u),
-    ).toBeVisible();
-    await expect(
-      page.getByText(
-        /Avertissement · Stagnation possible \(1\) \/ 120 min · Possible.*Consulter la file dans Arr/u,
-      ),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Consulter les incidents" }).click();
-    await expect(
-      page.getByText(/Incident de disponibilité · Ouvert/u),
-    ).toBeVisible();
-    await expect(
-      page.getByText(
-        /Condition de file : blocages observés · Condition non observée \(pas une preuve de résolution\) · Dernier compte observé : 2/u,
-      ),
-    ).toBeVisible();
+      await personal
+        .getByRole("combobox", { name: "Exclusion locale" })
+        .selectOption("none");
+      await personal
+        .getByRole("button", { name: "Enregistrer mes préférences" })
+        .click();
+      await expect(
+        personal.getByText(
+          "Ces préférences ont changé. Relis avant d’enregistrer.",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await expect(
+        personal.getByRole("button", { name: "Enregistrer mes préférences" }),
+      ).toBeDisabled();
+      expect(preferenceRequests).toEqual([
+        "preference-read",
+        "preference-save",
+        "preference-save",
+      ]);
 
-    await page.getByRole("button", { name: "Acquitter cet incident" }).click();
-    expect(actions).not.toContain("acknowledge-incident");
-    await page
-      .getByRole("button", { name: "Confirmer l’acquittement" })
-      .click();
-    await expect(
-      page.getByText(/Incident de disponibilité · Acquitté/u),
-    ).toBeVisible();
-    await expect(
-      page.getByText(/acquitter ne résout pas un incident/u),
-    ).toBeVisible();
-    expect(reviews).toEqual([]);
-    const wanted = page.locator("details").filter({
-      has: page.getByText("Manquants et qualité cible", { exact: true }),
-    });
-    await wanted
-      .getByText("Manquants et qualité cible", { exact: true })
-      .click();
-    await wanted.getByRole("button", { name: "Lire la liste" }).click();
-    await expect(wanted.getByText(/Épisode actif/u)).toBeVisible();
-    await expect(
-      wanted.getByText(/Priorité : Normale.*Aucune exclusion personnelle/u),
-    ).toBeVisible();
+      const queue = page.locator("details").filter({
+        has: page.getByText("File de téléchargement", { exact: true }),
+      });
+      await queue.getByText("File de téléchargement", { exact: true }).click();
+      await queue.getByRole("button", { name: "Lire la file" }).click();
+      await expect(
+        page.getByText(
+          "Lecture active indisponible ou autorisation retirée. Recharge la page.",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await expect(
+        page.getByText("Aucun fichier déclaré", { exact: true }),
+      ).toHaveCount(0);
+      expect(reviews).toEqual(["wanted", "quality", "queue"]);
+      expect(fallbackReads).toBe(0);
+    } else if (phase === "journal-dispatch-disable") {
+      await page
+        .getByRole("button", { name: "Consulter le journal des commandes" })
+        .click();
+      await expect(
+        page.getByText(
+          "État des commandes uniquement : transfert et fichier non vérifiés.",
+        ),
+      ).toBeVisible();
+      await expect(
+        page.getByText(/Série 2 S1 E3.*Acceptée par Arr/u),
+      ).toBeVisible();
+      await page.getByText("Détails et preuves du journal").click();
+      await expect(
+        page.getByText(
+          "Référence : 12345678-1234-4234-8234-123456789abc · Commande Arr : 9",
+        ),
+      ).toBeVisible();
+      await page
+        .getByRole("button", { name: "Vérifier l’état de la commande Arr" })
+        .click();
+      await expect(
+        page.getByText(
+          /État Arr : Terminée.*transfert et fichier non vérifiés/u,
+        ),
+      ).toBeVisible();
+      await page
+        .getByRole("combobox", { name: "Type d’opération" })
+        .selectOption("targeted-search");
+      await page
+        .getByRole("combobox", { name: "Statistiques du journal" })
+        .selectOption("30");
+      expect(actions.filter((a) => a === "journal")).toHaveLength(1);
+      await page
+        .getByRole("button", { name: "Consulter le journal des commandes" })
+        .click();
+      await expect(
+        page.getByText(
+          "1 intentions · 1 admissions d’envoi (pas une preuve de transport).",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await expect(page.getByText(/Acceptées par Arr : 1/u)).toBeVisible();
+      await page.getByText("Intentions par jour UTC", { exact: true }).click();
+      await expect(
+        page.getByText(
+          /2026-12-22 : 1 intentions · 1 admissions d’envoi · 1 acceptées/u,
+        ),
+      ).toBeVisible();
+      await page
+        .getByRole("button", { name: "Autoriser les recherches ciblées" })
+        .click();
+      await expect(
+        page.getByText(/Elle ne lance rien maintenant/u),
+      ).toBeVisible();
+      expect(actions).not.toContain("targeted-access-confirm");
+      await page
+        .getByRole("button", {
+          name: "Confirmer l’autorisation de recherches ciblées",
+        })
+        .click();
+      await expect(
+        page.getByText("Active (recherches ciblées autorisées)", {
+          exact: false,
+        }),
+      ).toBeVisible();
+      await page
+        .getByRole("button", { name: "Consulter le journal des commandes" })
+        .click();
+      await page.getByText("Détails et preuves du journal").click();
+      const reconcileButton = page.getByRole("button", {
+        name: "Rapprocher le reçu (preuve terminale)",
+      });
+      await expect(reconcileButton).toBeHidden();
+      await page
+        .getByRole("button", { name: "Vérifier l’état de la commande Arr" })
+        .click();
+      await expect(reconcileButton).toBeVisible();
+      expect(actions).not.toContain("command-reconcile");
+      await reconcileButton.click();
+      await expect(
+        page.getByText(
+          /Commande rapprochée sur preuve native terminale.*Aucun transfert ni fichier vérifié/u,
+        ),
+      ).toBeVisible();
+      await expect(reconcileButton).toBeHidden();
+      const dispatchPanel = page.locator("details").filter({
+        has: page.getByText("Manquants et qualité cible", { exact: true }),
+      });
+      await dispatchPanel
+        .getByText("Manquants et qualité cible", { exact: true })
+        .click();
+      await dispatchPanel
+        .getByRole("button", { name: "Lire la liste" })
+        .click();
+      await dispatchPanel
+        .getByRole("checkbox", {
+          name: /Sélectionner Série de recette S1 E3/u,
+        })
+        .check();
+      const scheduledSave = dispatchPanel.getByRole("button", {
+        name: "Enregistrer le brouillon désactivé",
+      });
+      await expect(scheduledSave).toBeHidden();
+      await dispatchPanel
+        .getByRole("button", { name: "Préparer un brouillon planifié" })
+        .click();
+      await expect(scheduledSave).toBeVisible();
+      expect(actions).not.toContain("scheduled-draft-save");
+      await scheduledSave.click();
+      await expect(
+        dispatchPanel.getByText(
+          "Brouillon enregistré et désactivé. Aucune commande envoyée.",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      expect(savedScheduledDraft).toBe(true);
+      await dispatchPanel
+        .getByRole("button", { name: "Voir le brouillon" })
+        .click();
+      await expect(
+        dispatchPanel.getByText(/Brouillon inactif : 1 élément/u),
+      ).toBeVisible();
+      await dispatchPanel
+        .getByRole("button", { name: "Annuler le brouillon", exact: true })
+        .click();
+      await expect(
+        dispatchPanel.getByText("Aucun brouillon enregistré.", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      expect(savedScheduledDraft).toBe(false);
+      await dispatchPanel
+        .getByRole("button", { name: "Préparer un brouillon planifié" })
+        .click();
+      await scheduledSave.click();
+      await dispatchPanel
+        .getByRole("button", { name: "Préparer l’activation" })
+        .click();
+      await expect(
+        dispatchPanel.getByText(
+          /Consentement distinct : autoriser des recherches récurrentes/u,
+        ),
+      ).toBeVisible();
+      expect(actions).not.toContain("scheduled-rule-confirm");
+      await dispatchPanel
+        .getByRole("button", {
+          name: "Autoriser les recherches automatiques",
+        })
+        .click();
+      await expect(
+        dispatchPanel.getByText(
+          /Règle activée\. Les recherches seront déclenchées/u,
+        ),
+      ).toBeVisible();
+      await dispatchPanel
+        .getByRole("button", { name: "Désactiver la règle" })
+        .click();
+      await expect(
+        dispatchPanel.getByText(
+          /Règle annulée\. Les commandes déjà acceptées/u,
+        ),
+      ).toBeVisible();
 
-    await wanted.getByRole("button", { name: "Analyser la qualité" }).click();
-    await expect(
-      page.getByText("Aucun fichier déclaré", { exact: true }),
-    ).toBeVisible();
-    expect(reviews).toEqual(["wanted", "quality"]);
-    expect(fallbackReads).toBe(0);
-    expect(preferenceRequests).toEqual([]);
-    await wanted.getByRole("button", { name: "Priorité et exclusion" }).click();
-    const personal = page.locator("details").filter({
-      has: page.getByText("Priorités et exclusions personnelles", {
-        exact: true,
-      }),
-    });
-    await expect(
-      personal.getByText(
-        "Préférences personnelles. Aucune exclusion effective",
-        { exact: true },
-      ),
-    ).toBeVisible();
-    await personal
-      .getByRole("combobox", { name: "Priorité", exact: true })
-      .selectOption("high");
-    await personal
-      .getByRole("combobox", { name: "Exclusion locale" })
-      .selectOption("ignored");
-    await personal
-      .getByLabel("Motif personnel facultatif")
-      .fill("Motif de recette");
-    await personal
-      .getByRole("button", { name: "Enregistrer mes préférences" })
-      .click();
-    await expect(
-      personal.getByText("Préférences enregistrées. Ignoré", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      wanted.getByText(/Priorité : Haute.*Ignoré personnellement/u),
-    ).toBeVisible();
-    await wanted
-      .getByRole("combobox", { name: "Préférences de cette page" })
-      .selectOption("hide");
-    await expect(wanted.getByText(/Épisode actif/u)).toHaveCount(0);
-    await expect(
-      wanted.getByText("Affichées sur cette page : 0 / 1", { exact: true }),
-    ).toBeVisible();
-    await wanted
-      .getByRole("combobox", { name: "Préférences de cette page" })
-      .selectOption("all");
-    await expect(wanted.getByText(/Épisode actif/u)).toBeVisible();
-
-    await personal
-      .getByRole("combobox", { name: "Exclusion locale" })
-      .selectOption("none");
-    await personal
-      .getByRole("button", { name: "Enregistrer mes préférences" })
-      .click();
-    await expect(
-      personal.getByText(
-        "Ces préférences ont changé. Relis avant d’enregistrer.",
-        { exact: true },
-      ),
-    ).toBeVisible();
-    await expect(
-      personal.getByRole("button", { name: "Enregistrer mes préférences" }),
-    ).toBeDisabled();
-    expect(preferenceRequests).toEqual([
-      "preference-read",
-      "preference-save",
-      "preference-save",
-    ]);
-
-    const queue = page.locator("details").filter({
-      has: page.getByText("File de téléchargement", { exact: true }),
-    });
-    await queue.getByText("File de téléchargement", { exact: true }).click();
-    await queue.getByRole("button", { name: "Lire la file" }).click();
-    await expect(
-      page.getByText(
-        "Lecture active indisponible ou autorisation retirée. Recharge la page.",
-        { exact: true },
-      ),
-    ).toBeVisible();
-    await expect(
-      page.getByText("Aucun fichier déclaré", { exact: true }),
-    ).toHaveCount(0);
-    expect(reviews).toEqual(["wanted", "quality", "queue"]);
-    expect(fallbackReads).toBe(0);
-    await page
-      .getByRole("button", { name: "Consulter le journal des commandes" })
-      .click();
-    await expect(
-      page.getByText(
-        "État des commandes uniquement : transfert et fichier non vérifiés.",
-      ),
-    ).toBeVisible();
-    await expect(
-      page.getByText(/Série 2 S1 E3.*Acceptée par Arr/u),
-    ).toBeVisible();
-    await page.getByText("Détails et preuves du journal").click();
-    await expect(
-      page.getByText(
-        "Référence : 12345678-1234-4234-8234-123456789abc · Commande Arr : 9",
-      ),
-    ).toBeVisible();
-    await page
-      .getByRole("button", { name: "Vérifier l’état de la commande Arr" })
-      .click();
-    await expect(
-      page.getByText(/État Arr : Terminée.*transfert et fichier non vérifiés/u),
-    ).toBeVisible();
-    await page
-      .getByRole("combobox", { name: "Type d’opération" })
-      .selectOption("targeted-search");
-    await page
-      .getByRole("combobox", { name: "Statistiques du journal" })
-      .selectOption("30");
-    expect(actions.filter((a) => a === "journal")).toHaveLength(1);
-    await page
-      .getByRole("button", { name: "Consulter le journal des commandes" })
-      .click();
-    await expect(
-      page.getByText(
-        "1 intentions · 1 admissions d’envoi (pas une preuve de transport).",
-        { exact: true },
-      ),
-    ).toBeVisible();
-    await expect(page.getByText(/Acceptées par Arr : 1/u)).toBeVisible();
-    await page.getByText("Intentions par jour UTC", { exact: true }).click();
-    await expect(
-      page.getByText(
-        /2026-12-22 : 1 intentions · 1 admissions d’envoi · 1 acceptées/u,
-      ),
-    ).toBeVisible();
-    await page
-      .getByRole("button", { name: "Autoriser les recherches ciblées" })
-      .click();
-    await expect(
-      page.getByText(/Elle ne lance rien maintenant/u),
-    ).toBeVisible();
-    expect(actions).not.toContain("targeted-access-confirm");
-    await page
-      .getByRole("button", {
-        name: "Confirmer l’autorisation de recherches ciblées",
-      })
-      .click();
-    await expect(
-      page.getByText("Active (recherches ciblées autorisées)", {
-        exact: false,
-      }),
-    ).toBeVisible();
-    await page
-      .getByRole("button", { name: "Consulter le journal des commandes" })
-      .click();
-    await page.getByText("Détails et preuves du journal").click();
-    const reconcileButton = page.getByRole("button", {
-      name: "Rapprocher le reçu (preuve terminale)",
-    });
-    await expect(reconcileButton).toBeHidden();
-    await page
-      .getByRole("button", { name: "Vérifier l’état de la commande Arr" })
-      .click();
-    await expect(reconcileButton).toBeVisible();
-    expect(actions).not.toContain("command-reconcile");
-    await reconcileButton.click();
-    await expect(
-      page.getByText(
-        /Commande rapprochée sur preuve native terminale.*Aucun transfert ni fichier vérifié/u,
-      ),
-    ).toBeVisible();
-    await expect(reconcileButton).toBeHidden();
-    const dispatchPanel = page.locator("details").filter({
-      has: page.getByText("Manquants et qualité cible", { exact: true }),
-    });
-    await dispatchPanel
-      .getByText("Manquants et qualité cible", { exact: true })
-      .click();
-    await dispatchPanel.getByRole("button", { name: "Lire la liste" }).click();
-    await dispatchPanel
-      .getByRole("checkbox", { name: /Sélectionner Série de recette S1 E3/u })
-      .check();
-    const scheduledSave = dispatchPanel.getByRole("button", {
-      name: "Enregistrer le brouillon désactivé",
-    });
-    await expect(scheduledSave).toBeHidden();
-    await dispatchPanel
-      .getByRole("button", { name: "Préparer un brouillon planifié" })
-      .click();
-    await expect(scheduledSave).toBeVisible();
-    expect(actions).not.toContain("scheduled-draft-save");
-    await scheduledSave.click();
-    await expect(
-      dispatchPanel.getByText(
-        "Brouillon enregistré et désactivé. Aucune commande envoyée.",
-        { exact: true },
-      ),
-    ).toBeVisible();
-    expect(savedScheduledDraft).toBe(true);
-    await dispatchPanel
-      .getByRole("button", { name: "Voir le brouillon" })
-      .click();
-    await expect(
-      dispatchPanel.getByText(/Brouillon inactif : 1 élément/u),
-    ).toBeVisible();
-    await dispatchPanel
-      .getByRole("button", { name: "Annuler le brouillon", exact: true })
-      .click();
-    await expect(
-      dispatchPanel.getByText("Aucun brouillon enregistré.", { exact: true }),
-    ).toBeVisible();
-    expect(savedScheduledDraft).toBe(false);
-    await dispatchPanel
-      .getByRole("button", { name: "Préparer un brouillon planifié" })
-      .click();
-    await scheduledSave.click();
-    await dispatchPanel
-      .getByRole("button", { name: "Préparer l’activation" })
-      .click();
-    await expect(
-      dispatchPanel.getByText(
-        /Consentement distinct : autoriser des recherches récurrentes/u,
-      ),
-    ).toBeVisible();
-    expect(actions).not.toContain("scheduled-rule-confirm");
-    await dispatchPanel
-      .getByRole("button", { name: "Autoriser les recherches automatiques" })
-      .click();
-    await expect(
-      dispatchPanel.getByText(
-        /Règle activée\. Les recherches seront déclenchées/u,
-      ),
-    ).toBeVisible();
-    await dispatchPanel
-      .getByRole("button", { name: "Désactiver la règle" })
-      .click();
-    await expect(
-      dispatchPanel.getByText(/Règle annulée\. Les commandes déjà acceptées/u),
-    ).toBeVisible();
-
-    await dispatchPanel
-      .getByText("Fenêtres de maintenance", { exact: true })
-      .click();
-    await dispatchPanel
-      .getByLabel("Début (heure locale)")
-      .fill("2099-12-23T12:00");
-    await dispatchPanel
-      .getByRole("button", { name: "Enregistrer la maintenance" })
-      .click();
-    await expect(
-      dispatchPanel.getByText("Maintenance enregistrée.", { exact: true }),
-    ).toBeVisible();
-    await dispatchPanel
-      .getByRole("button", { name: "Annuler la maintenance" })
-      .click();
-    await expect(
-      dispatchPanel.getByText("Maintenance annulée.", { exact: true }),
-    ).toBeVisible();
-    expect(actions).not.toContain("targeted-search-execute");
-    await dispatchPanel
-      .getByRole("button", {
-        name: "Préparer une recherche ciblée (sans lancement)",
-      })
-      .click();
-    const launch = dispatchPanel.getByRole("button", {
-      name: "Lancer maintenant la recherche ciblée",
-    });
-    await expect(launch).toHaveCount(0);
-    await dispatchPanel
-      .getByRole("button", {
-        name: "Confirmer cette préparation (sans lancer)",
-      })
-      .click();
-    await expect(launch).toBeVisible();
-    expect(actions).not.toContain("targeted-search-execute");
-    await launch.click();
-    await expect(
-      dispatchPanel.getByText(/Commande acceptée par Arr : n° 71/u),
-    ).toBeVisible();
-    expect(actions.filter((a) => a === "targeted-search-execute")).toHaveLength(
-      1,
-    );
-    batchMode = true;
-    await dispatchPanel
-      .getByRole("checkbox", {
-        name: "Analyser aussi la première page de la file",
-      })
-      .uncheck();
-    await dispatchPanel.getByRole("button", { name: "Lire la liste" }).click();
-    await dispatchPanel
-      .getByRole("checkbox", { name: /Sélectionner Série de recette S1 E3/u })
-      .check();
-    await dispatchPanel
-      .getByRole("checkbox", { name: /Sélectionner Série de recette S1 E4/u })
-      .check();
-    await dispatchPanel
-      .getByRole("button", {
-        name: "Préparer une recherche ciblée (sans lancement)",
-      })
-      .click();
-    const batchLaunch = dispatchPanel.getByRole("button", {
-      name: "Lancer la recherche groupée (2 éléments)",
-    });
-    await expect(batchLaunch).toHaveCount(0);
-    await dispatchPanel
-      .getByRole("button", {
-        name: "Confirmer cette préparation (sans lancer)",
-      })
-      .click();
-    await expect(batchLaunch).toBeVisible();
-    expect(actions).not.toContain("targeted-batch-execute");
-    await batchLaunch.click();
-    await expect(
-      dispatchPanel.getByText(
-        /Lot terminé ou arrêté.*Aucun téléchargement ni fichier confirmé/u,
-      ),
-    ).toBeVisible();
-    await expect(
-      dispatchPanel.getByText("Épisode n°4 · Non tentée", { exact: true }),
-    ).toBeVisible();
-    expect(actions.filter((a) => a === "targeted-batch-execute")).toHaveLength(
-      1,
-    );
-    await page
-      .getByRole("button", {
-        name: "Retirer l’autorisation des recherches ciblées",
-      })
-      .click();
-    await page.getByRole("button", { name: "Confirmer le retrait" }).click();
-    await expect(
-      page.getByText("Active (lecture seule)", { exact: false }),
-    ).toBeVisible();
-    const evidencePanel = page
-      .locator("details")
-      .filter({ has: page.getByText("Suivi d’un média", { exact: true }) });
-    await evidencePanel.getByText("Suivi d’un média", { exact: true }).click();
-    await evidencePanel.getByLabel("Identifiant natif de la série").fill("2");
-    await evidencePanel
-      .getByRole("button", { name: "Diagnostiquer ce média" })
-      .click();
-    await expect(
-      evidencePanel.getByText(
-        /Suivi global désactivé · Fait remonté.*Vérifier le suivi dans Arr/u,
-      ),
-    ).toBeVisible();
-    await expect(
-      evidencePanel.getByText(
-        /Preuves partielles.*aucune preuve de fichier sur disque/u,
-      ),
-    ).toBeVisible();
-    expect(reviews.at(-1)).toBe("media-diagnostics");
-    await page
-      .getByRole("button", { name: "Désactiver (retour au brouillon)" })
-      .click();
-    await expect(testButton).toBeVisible();
-    await expect(confirm).toBeHidden();
-    await expect(
-      page.getByText("Aucun fichier déclaré", { exact: true }),
-    ).toHaveCount(0);
-    expect(fallbackReads).toBe(0);
+      await dispatchPanel
+        .getByText("Fenêtres de maintenance", { exact: true })
+        .click();
+      await dispatchPanel
+        .getByLabel("Début (heure locale)")
+        .fill("2099-12-23T12:00");
+      await dispatchPanel
+        .getByRole("button", { name: "Enregistrer la maintenance" })
+        .click();
+      await expect(
+        dispatchPanel.getByText("Maintenance enregistrée.", { exact: true }),
+      ).toBeVisible();
+      await dispatchPanel
+        .getByRole("button", { name: "Annuler la maintenance" })
+        .click();
+      await expect(
+        dispatchPanel.getByText("Maintenance annulée.", { exact: true }),
+      ).toBeVisible();
+      expect(actions).not.toContain("targeted-search-execute");
+      await dispatchPanel
+        .getByRole("button", {
+          name: "Préparer une recherche ciblée (sans lancement)",
+        })
+        .click();
+      const launch = dispatchPanel.getByRole("button", {
+        name: "Lancer maintenant la recherche ciblée",
+      });
+      await expect(launch).toHaveCount(0);
+      await dispatchPanel
+        .getByRole("button", {
+          name: "Confirmer cette préparation (sans lancer)",
+        })
+        .click();
+      await expect(launch).toBeVisible();
+      expect(actions).not.toContain("targeted-search-execute");
+      await launch.click();
+      await expect(
+        dispatchPanel.getByText(/Commande acceptée par Arr : n° 71/u),
+      ).toBeVisible();
+      expect(
+        actions.filter((a) => a === "targeted-search-execute"),
+      ).toHaveLength(1);
+      batchMode = true;
+      await dispatchPanel
+        .getByRole("checkbox", {
+          name: "Analyser aussi la première page de la file",
+        })
+        .uncheck();
+      await dispatchPanel
+        .getByRole("button", { name: "Lire la liste" })
+        .click();
+      await dispatchPanel
+        .getByRole("checkbox", {
+          name: /Sélectionner Série de recette S1 E3/u,
+        })
+        .check();
+      await dispatchPanel
+        .getByRole("checkbox", {
+          name: /Sélectionner Série de recette S1 E4/u,
+        })
+        .check();
+      await dispatchPanel
+        .getByRole("button", {
+          name: "Préparer une recherche ciblée (sans lancement)",
+        })
+        .click();
+      const batchLaunch = dispatchPanel.getByRole("button", {
+        name: "Lancer la recherche groupée (2 éléments)",
+      });
+      await expect(batchLaunch).toHaveCount(0);
+      await dispatchPanel
+        .getByRole("button", {
+          name: "Confirmer cette préparation (sans lancer)",
+        })
+        .click();
+      await expect(batchLaunch).toBeVisible();
+      expect(actions).not.toContain("targeted-batch-execute");
+      await batchLaunch.click();
+      await expect(
+        dispatchPanel.getByText(
+          /Lot terminé ou arrêté.*Aucun téléchargement ni fichier confirmé/u,
+        ),
+      ).toBeVisible();
+      await expect(
+        dispatchPanel.getByText("Épisode n°4 · Non tentée", { exact: true }),
+      ).toBeVisible();
+      expect(
+        actions.filter((a) => a === "targeted-batch-execute"),
+      ).toHaveLength(1);
+      await page
+        .getByRole("button", {
+          name: "Retirer l’autorisation des recherches ciblées",
+        })
+        .click();
+      await page.getByRole("button", { name: "Confirmer le retrait" }).click();
+      await expect(
+        page.getByText("Active (lecture seule)", { exact: false }),
+      ).toBeVisible();
+      const evidencePanel = page
+        .locator("details")
+        .filter({ has: page.getByText("Suivi d’un média", { exact: true }) });
+      await evidencePanel
+        .getByText("Suivi d’un média", { exact: true })
+        .click();
+      await evidencePanel.getByLabel("Identifiant natif de la série").fill("2");
+      await evidencePanel
+        .getByRole("button", { name: "Diagnostiquer ce média" })
+        .click();
+      await expect(
+        evidencePanel.getByText(
+          /Suivi global désactivé · Fait remonté.*Vérifier le suivi dans Arr/u,
+        ),
+      ).toBeVisible();
+      await expect(
+        evidencePanel.getByText(
+          /Preuves partielles.*aucune preuve de fichier sur disque/u,
+        ),
+      ).toBeVisible();
+      expect(reviews.at(-1)).toBe("media-diagnostics");
+      await page
+        .getByRole("button", { name: "Désactiver (retour au brouillon)" })
+        .click();
+      await expect(testButton).toBeVisible();
+      await expect(confirm).toBeHidden();
+      await expect(
+        page.getByText("Aucun fichier déclaré", { exact: true }),
+      ).toHaveCount(0);
+      expect(fallbackReads).toBe(0);
+    }
     expect(
       actions.filter(
         (a) =>
@@ -8846,74 +8938,85 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
             "quality-goal-mark-notice",
           ].includes(a),
       ),
-    ).toEqual([
-      "command-gate",
-      "command-gate-prepare",
-      "command-gate-confirm",
-      "test",
-      "activate",
-      "read",
-      "health-history",
-      "health-history",
-      "health-history",
-      "health-history",
-      "health-history",
-      "system-health",
-      "system-health",
-      "system-mcp-statistics",
-      "download-observations",
-      "download-observations",
-      "library-statistics",
-      "library-recently-added",
-      "review",
-      "taste-read",
-      "taste-save",
-      "taste-candidates",
-      "library-growth",
-      "library-growth",
-      "library-growth",
-      "library-growth",
-      "source-diagnostics",
-      "source-incidents",
-      "acknowledge-incident",
-      "source-incidents",
-      "journal",
-      "command-status",
-      "journal",
-      "targeted-access-prepare",
-      "targeted-access-confirm",
-      "journal",
-      "command-status",
-      "command-reconcile",
-      "scheduled-draft-prepare",
-      "scheduled-draft-save",
-      "scheduled-draft-list",
-      "scheduled-rule-list",
-      "scheduled-draft-read",
-      "scheduled-draft-cancel",
-      "scheduled-draft-list",
-      "scheduled-rule-list",
-      "scheduled-draft-prepare",
-      "scheduled-draft-save",
-      "scheduled-draft-list",
-      "scheduled-rule-list",
-      "scheduled-rule-prepare",
-      "scheduled-rule-confirm",
-      "scheduled-draft-list",
-      "scheduled-rule-list",
-      "scheduled-rule-cancel",
-      "scheduled-draft-list",
-      "scheduled-rule-list",
-      "scheduled-maintenance-create",
-      "scheduled-maintenance-list",
-      "scheduled-maintenance-cancel",
-      "scheduled-maintenance-list",
-      "targeted-search-execute",
-      "targeted-batch-execute",
-      "targeted-access-prepare",
-      "targeted-access-confirm",
-      "disable",
-    ]);
+    ).toEqual(
+      {
+        "activation-supervision": [
+          "command-gate",
+          "command-gate-prepare",
+          "command-gate-confirm",
+          "test",
+          "activate",
+          "read",
+          "health-history",
+          "health-history",
+          "health-history",
+          "health-history",
+          "health-history",
+          "system-health",
+          "system-health",
+          "system-mcp-statistics",
+          "download-observations",
+          "download-observations",
+        ],
+        "library-personal": [
+          "library-statistics",
+          "library-recently-added",
+          "review",
+          "taste-read",
+          "taste-save",
+          "taste-candidates",
+        ],
+        "quality-goals": [],
+        "diagnostics-preferences": [
+          "library-growth",
+          "library-growth",
+          "library-growth",
+          "library-growth",
+          "source-diagnostics",
+          "source-incidents",
+          "acknowledge-incident",
+          "source-incidents",
+        ],
+        "journal-dispatch-disable": [
+          "journal",
+          "command-status",
+          "journal",
+          "targeted-access-prepare",
+          "targeted-access-confirm",
+          "journal",
+          "command-status",
+          "command-reconcile",
+          "scheduled-draft-prepare",
+          "scheduled-draft-save",
+          "scheduled-draft-list",
+          "scheduled-rule-list",
+          "scheduled-draft-read",
+          "scheduled-draft-cancel",
+          "scheduled-draft-list",
+          "scheduled-rule-list",
+          "scheduled-draft-prepare",
+          "scheduled-draft-save",
+          "scheduled-draft-list",
+          "scheduled-rule-list",
+          "scheduled-rule-prepare",
+          "scheduled-rule-confirm",
+          "scheduled-draft-list",
+          "scheduled-rule-list",
+          "scheduled-rule-cancel",
+          "scheduled-draft-list",
+          "scheduled-rule-list",
+          "scheduled-maintenance-create",
+          "scheduled-maintenance-list",
+          "scheduled-maintenance-cancel",
+          "scheduled-maintenance-list",
+          "targeted-search-execute",
+          "targeted-batch-execute",
+          "targeted-access-prepare",
+          "targeted-access-confirm",
+          "disable",
+        ],
+      }[phase],
+    );
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {
@@ -8922,7 +9025,19 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       expect((await stopped)[0]).toBe(0);
     }
   }
-});
+}
+
+for (const phase of [
+  "activation-supervision",
+  "library-personal",
+  "quality-goals",
+  "diagnostics-preferences",
+  "journal-dispatch-disable",
+]) {
+  test("active-source UI: " + phase, ({ page }) =>
+    exerciseActiveSourceUi(page, phase),
+  );
+}
 
 for (const reconcileUnknown of [false, true])
   test(
@@ -12931,6 +13046,164 @@ test("active metadata lookup Web navigation uses exact cached pages and fails cl
       page.getByText("Fixture page 11 (2025) · TVDB 430", { exact: true }),
     ).toHaveCount(0);
     expect(providerCalls).toBe(1);
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});
+
+test("account security panel renders an owner password recovery notice", async ({
+  page,
+}) => {
+  const child = spawn(
+    process.execPath,
+    ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next();
+    const demo = JSON.parse(ready.value);
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const security = page.getByRole("region", {
+      name: "Sécurité de mon compte",
+    });
+    await expect(
+      security.getByText("Aucun événement enregistré dans cette période."),
+    ).toBeVisible();
+    // Synthetic projection for rendering; an actual owner-only production API
+    // response and atomic database reset are tested separately.
+    await page.route("**/api/v1/private/account-security", (route) =>
+      route.fulfill({
+        json: {
+          count: 1,
+          truncated: false,
+          items: [
+            {
+              id: "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1d",
+              code: "password-reset-local",
+              observedAtMs: Date.now(),
+            },
+          ],
+        },
+      }),
+    );
+    await security.getByRole("button", { name: "Actualiser" }).click();
+    await expect(
+      security.getByText(
+        "Mot de passe réinitialisé localement ; sessions et autorisations MCP révoquées",
+      ),
+    ).toBeVisible();
+    await page.unroute("**/api/v1/private/account-security");
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});
+
+test("administrator account directory pages safely and clears on access loss", async ({
+  page,
+}) => {
+  const child = spawn(
+    process.execPath,
+    ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next(),
+      demo = JSON.parse(ready.value);
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByRole("button", { name: "Instances", exact: true }).click();
+    const directory = page.getByRole("region", {
+      name: "Comptes utilisateurs",
+    });
+    const [localPart, domainPart] = demo.email.trim().split("@");
+    const normalizedEmail =
+      localPart.toLowerCase() + "@" + domainToASCII(domainPart).toLowerCase();
+    await expect(
+      directory.getByText(normalizedEmail + " (vous)", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      directory.getByText("Administrateur · Actif · MFA confirmé", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      directory.getByRole("button", { name: "Page suivante" }),
+    ).toBeDisabled();
+    const fixtureRow = (index) => ({
+      email: `fixture-${index.toString().padStart(2, "0")}@fixture.invalid`,
+      role: "user",
+      builtinRole: true,
+      active: index !== 50,
+      mfa: index === 50 ? "missing" : "confirmed",
+      self: false,
+    });
+    let denied = false;
+    await page.route(/\/api\/v1\/admin\/accounts\?page=\d+$/u, (route) => {
+      if (denied) return route.fulfill({ status: 403 });
+      const p = Number(new URL(route.request().url()).searchParams.get("page"));
+      return route.fulfill({
+        json: {
+          page: p,
+          total: 51,
+          items:
+            p === 1
+              ? Array.from({ length: 50 }, (_, i) => fixtureRow(i))
+              : [fixtureRow(50)],
+        },
+      });
+    });
+    await directory
+      .getByRole("button", { name: "Actualiser les comptes" })
+      .click();
+    await expect(
+      directory.getByText("51 compte(s) · Page 1", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      directory.getByText(normalizedEmail + " (vous)", {
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await directory.getByRole("button", { name: "Page suivante" }).click();
+    await expect(
+      directory.getByText("fixture-50@fixture.invalid", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      directory.getByText("Utilisateur · Désactivé · MFA absent", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      directory.getByRole("button", { name: "Page suivante" }),
+    ).toBeDisabled();
+    denied = true;
+    await directory
+      .getByRole("button", { name: "Actualiser les comptes" })
+      .click();
+    await expect(directory).toHaveCount(0);
+    await page.unroute(/\/api\/v1\/admin\/accounts\?page=\d+$/u);
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {

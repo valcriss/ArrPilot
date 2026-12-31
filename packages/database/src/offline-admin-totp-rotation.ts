@@ -22,7 +22,7 @@ type OpenEnvelope = (
   envelope: string,
   context: SecretEnvelopeContext,
 ) => Buffer | null;
-type Snapshot = {
+export type OfflineAdminSnapshot = {
   userId: string;
   email: string;
   hash: string;
@@ -41,7 +41,7 @@ const time = (v: unknown): v is number =>
 const envelope = (v: unknown): v is string =>
   typeof v === "string" && v.length >= 67 && v.length <= 256;
 
-function existing(file: string, readonly: boolean) {
+export function openOfflineWalDatabase(file: string, readonly: boolean) {
   const uri = pathToFileURL(file);
   uri.searchParams.set("mode", readonly ? "ro" : "rw");
   const db = new DatabaseSync(uri.href, {
@@ -64,7 +64,10 @@ function existing(file: string, readonly: boolean) {
     throw error;
   }
 }
-function snapshot(db: DatabaseSync, email: string): Snapshot | null {
+export function readOfflineAdminSnapshot(
+  db: DatabaseSync,
+  email: string,
+): OfflineAdminSnapshot | null {
   const v = db
     .prepare(
       `
@@ -111,7 +114,10 @@ function snapshot(db: DatabaseSync, email: string): Snapshot | null {
   };
 }
 
-function same(a: Snapshot, b: Snapshot | null) {
+export function matchesOfflineAdminSnapshot(
+  a: OfflineAdminSnapshot,
+  b: OfflineAdminSnapshot | null,
+) {
   return (
     b !== null &&
     a.userId === b.userId &&
@@ -142,7 +148,7 @@ export async function openOfflineAdminTotpRotation(
   const lease = await acquireDatabaseMaintenance(file);
   try {
     assertDatabaseSchema(lease.database);
-    const db = existing(lease.database, true);
+    const db = openOfflineWalDatabase(lease.database, true);
     db.close();
   } catch {
     await lease.release();
@@ -152,7 +158,7 @@ export async function openOfflineAdminTotpRotation(
   let closed = false;
   let phase: "new" | "begun" | "staged" | "spent" = "new";
   let start = 0;
-  let old: Snapshot | null = null;
+  let old: OfflineAdminSnapshot | null = null;
   let pending: (PendingTotpMaterial & { createdAt: number }) | null = null;
   const fresh = () => {
     const age = monotonic() - start;
@@ -193,11 +199,11 @@ export async function openOfflineAdminTotpRotation(
         return null;
       try {
         return await scope.run(async () => {
-          let before: Snapshot | null = null;
-          const db = existing(lease.database, true);
+          let before: OfflineAdminSnapshot | null = null;
+          const db = openOfflineWalDatabase(lease.database, true);
           try {
             if (typeof email === "string" && email.length <= 254)
-              before = snapshot(db, email);
+              before = readOfflineAdminSnapshot(db, email);
           } finally {
             db.close();
           }
@@ -214,9 +220,15 @@ export async function openOfflineAdminTotpRotation(
           } finally {
             seed.fill(0);
           }
-          const current = existing(lease.database, true);
+          const current = openOfflineWalDatabase(lease.database, true);
           try {
-            if (!fresh() || !same(before, snapshot(current, before.email)))
+            if (
+              !fresh() ||
+              !matchesOfflineAdminSnapshot(
+                before,
+                readOfflineAdminSnapshot(current, before.email),
+              )
+            )
               return null;
           } finally {
             current.close();
@@ -304,9 +316,15 @@ export async function openOfflineAdminTotpRotation(
               !fresh()
             )
               return false;
-            db = existing(lease.database, false);
+            db = openOfflineWalDatabase(lease.database, false);
             db.exec("BEGIN IMMEDIATE");
-            if (!fresh() || !same(before, snapshot(db, before.email)))
+            if (
+              !fresh() ||
+              !matchesOfflineAdminSnapshot(
+                before,
+                readOfflineAdminSnapshot(db, before.email),
+              )
+            )
               return false;
             const changed = db
               .prepare(

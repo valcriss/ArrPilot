@@ -207,6 +207,10 @@ export async function assembleProductionWebRuntime(
         operations.run(null, () =>
           lease.readAccountSecurityNotifications(actor, digest),
         ),
+      readLocalAccountDirectory: (actor, digest, page) =>
+        operations.run(null, () =>
+          lease.readLocalAccountDirectory(actor, digest, page),
+        ),
       login: {
         beginBrowser: (input) =>
           operations.run(null, async () =>
@@ -254,7 +258,7 @@ export async function assembleProductionWebRuntime(
         ...page,
         html: page.html.replace(
           "data-packaged-preview>",
-          "data-packaged-preview data-private-account-security data-private-source-setup" +
+          "data-packaged-preview data-private-account-security data-private-account-directory data-private-source-setup" +
             (oauth ? " data-production-oauth-grants" : "") +
             ">",
         ),

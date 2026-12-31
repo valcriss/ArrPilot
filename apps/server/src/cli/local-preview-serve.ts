@@ -595,6 +595,8 @@ export async function runLocalPreviewServe(
             privateReadiness: () => lease.readLocalReadiness(),
             readAccountSecurityNotifications: (actor, digest) =>
               lease.readAccountSecurityNotifications(actor, digest),
+            readLocalAccountDirectory: (actor, digest, page) =>
+              lease.readLocalAccountDirectory(actor, digest, page),
             ...(metricsAuthorize
               ? {
                   privateMetrics: {
@@ -642,7 +644,7 @@ export async function runLocalPreviewServe(
               ...bundle,
               html: bundle.html.replace(
                 "data-packaged-preview>",
-                "data-packaged-preview data-private-account-security" +
+                "data-packaged-preview data-private-account-security data-private-account-directory" +
                   (sourceSetup ? " data-private-source-setup" : "") +
                   (sourceSetup && consent
                     ? " data-private-mcp-catalogue"

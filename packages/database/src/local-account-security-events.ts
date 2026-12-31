@@ -8,6 +8,7 @@ export const accountSecurityCodes = [
   "arr-write-grant-revoked",
   "arr-source-grant-revoked",
   "oauth-refresh-replay",
+  "password-reset-local",
 ] as const;
 export type AccountSecurityCode = (typeof accountSecurityCodes)[number];
 export type AccountSecurityHistory = Readonly<{

@@ -244,3 +244,91 @@ test("rejects ambiguous migration, altered layout and unavailable databases", as
     );
   });
 });
+
+test("the password recovery notice migration preserves existing personal security history", async (t) => {
+  const dir = await mkdtemp(
+    join(tmpdir(), "arrpilot-recovery-notice-upgrade-"),
+  );
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "former.db"),
+    prior = await precedingRelease(dir, migrations.length - 1);
+  applyMigrations(file, prior);
+  const before = new DatabaseSync(file);
+  try {
+    before.exec("PRAGMA foreign_keys=ON");
+    before
+      .prepare(
+        "INSERT INTO user_accounts VALUES(?,?,1,'administrator',CURRENT_TIMESTAMP)",
+      )
+      .run("fixture-owner", "owner@fixture.invalid");
+    before
+      .prepare("INSERT INTO arr_account_security_notifications VALUES(?,?,?,?)")
+      .run(
+        "11111111-1111-4111-8111-111111111111",
+        "fixture-owner",
+        "oauth-refresh-replay",
+        1800000000000,
+      );
+  } finally {
+    before.close();
+  }
+  applyMigrations(file);
+  assert.doesNotThrow(() => assertDatabaseSchema(file));
+  const after = new DatabaseSync(file);
+  try {
+    assert.deepEqual(
+      after
+        .prepare(
+          "SELECT id,user_id,code,observed_at_ms FROM arr_account_security_notifications",
+        )
+        .all()
+        .map((row) => ({ ...row })),
+      [
+        {
+          id: "11111111-1111-4111-8111-111111111111",
+          user_id: "fixture-owner",
+          code: "oauth-refresh-replay",
+          observed_at_ms: 1800000000000,
+        },
+      ],
+    );
+    after
+      .prepare("INSERT INTO arr_account_security_notifications VALUES(?,?,?,?)")
+      .run(
+        "22222222-2222-4222-8222-222222222222",
+        "fixture-owner",
+        "password-reset-local",
+        1800000001000,
+      );
+    assert.equal(
+      after
+        .prepare("SELECT count(*) AS n FROM arr_account_security_notifications")
+        .get().n,
+      2,
+    );
+    assert.throws(
+      () =>
+        after
+          .prepare(
+            "INSERT INTO arr_account_security_notifications VALUES(?,?,?,?)",
+          )
+          .run(
+            "33333333-3333-4333-8333-333333333333",
+            "fixture-owner",
+            "unrecognized",
+            1800000002000,
+          ),
+      /CHECK constraint failed/,
+    );
+    assert.equal(
+      after
+        .prepare(
+          "SELECT count(*) AS n FROM sqlite_schema WHERE name='arr_account_security_mfa_confirmed' AND type='trigger'",
+        )
+        .get().n,
+      1,
+    );
+  } finally {
+    after.close();
+  }
+});

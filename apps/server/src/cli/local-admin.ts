@@ -13,6 +13,8 @@ import { runLocalBootstrapServe } from "./local-bootstrap-serve.js";
 
 import { runLocalTerminalAdministrator } from "./local-terminal-administrator.js";
 import { runLocalTotpRotation } from "./local-totp-rotation.js";
+import { runLocalAccountAdministration } from "./local-account-admin.js";
+import { runLocalPasswordRecovery } from "./local-password-recovery.js";
 import { sealLocalNotificationCredential } from "./local-notification-envelope.js";
 import type { PrivatePrompt } from "./local-terminal-input.js";
 
@@ -25,7 +27,7 @@ type Console = Readonly<{
 }>;
 
 const usage =
-  "Usage: node apps/server/dist/local-admin.js <version|doctor|review-deployment|preflight-production|bootstrap-token|bootstrap-terminal|totp-terminal|totp-rotate-terminal|bootstrap-serve|totp-serve|preview-serve|source-setup-serve|private-service-serve|mcp-trial-serve|notification-seal>\n";
+  "Usage: node apps/server/dist/local-admin.js <version|doctor|review-deployment|preflight-production|bootstrap-token|bootstrap-terminal|totp-terminal|totp-rotate-terminal|account-create-terminal|account-disable-terminal|password-reset-terminal|bootstrap-serve|totp-serve|preview-serve|source-setup-serve|private-service-serve|mcp-trial-serve|notification-seal>\n";
 
 export async function runLocalAdmin(
   argv: readonly string[],
@@ -83,6 +85,9 @@ export async function runLocalAdmin(
       command !== "bootstrap-terminal" &&
       command !== "totp-terminal" &&
       command !== "totp-rotate-terminal" &&
+      command !== "account-create-terminal" &&
+      command !== "account-disable-terminal" &&
+      command !== "password-reset-terminal" &&
       command !== "totp-serve" &&
       command !== "preview-serve" &&
       command !== "source-setup-serve" &&
@@ -122,6 +127,46 @@ export async function runLocalAdmin(
   if (databaseFile === undefined) {
     io.stderr("Set ARRPILOT_DATABASE_FILE to an absolute local path.\n");
     return 2;
+  }
+
+  if (command === "password-reset-terminal") {
+    if (!io.prompt) {
+      io.stderr("Private terminal input is unavailable.\n");
+      return 2;
+    }
+    const result = await runLocalPasswordRecovery(
+      databaseFile,
+      env,
+      { ...io, prompt: io.prompt },
+      signal,
+    );
+    if (result !== 0)
+      io.stderr(
+        "Verify the current account state before retrying an interrupted operation.\n",
+      );
+    return result;
+  }
+
+  if (
+    command === "account-create-terminal" ||
+    command === "account-disable-terminal"
+  ) {
+    if (!io.prompt) {
+      io.stderr("Private terminal input is unavailable.\n");
+      return 2;
+    }
+    const result = await runLocalAccountAdministration(
+      command,
+      databaseFile,
+      env,
+      { ...io, prompt: io.prompt },
+      signal,
+    );
+    if (result !== 0)
+      io.stderr(
+        "Verify the current account state before retrying an interrupted operation.\n",
+      );
+    return result;
   }
 
   if (command === "totp-rotate-terminal") {

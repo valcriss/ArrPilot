@@ -20,12 +20,13 @@ import {
   request as httpsRequest,
 } from "node:https";
 import { join } from "node:path";
-import { URL } from "node:url";
+import { URL, domainToASCII } from "node:url";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { acquireStartupDatabase } from "@arrpilot/database";
+import { createSecretEnvelope, hashPassword } from "@arrpilot/security";
 import { assembleProductionWebRuntime } from "../dist/application/assemble-production-web-runtime.js";
 import {
   localPreviewFixture,
@@ -200,6 +201,22 @@ test(
         assembleProductionWebRuntime(env),
         /requires offline administrator and MFA setup/,
       );
+      const observerPassword = "An explicitly fictitious observer passphrase";
+      const observerHash = await hashPassword(observerPassword);
+      const observerKey = Buffer.alloc(32, 54),
+        observerSeed = Buffer.alloc(20, 42);
+      const observerVault = createSecretEnvelope(
+        "installation-v1",
+        new Map([["installation-v1", observerKey]]),
+      );
+      const observerEnvelope = observerVault.seal(observerSeed, {
+        purpose: "totp",
+        ownerId: "fixture-other-security-owner",
+        recordId: "fixture-observer-factor",
+      });
+      observerKey.fill(0);
+      observerSeed.fill(0);
+      assert.ok(observerEnvelope);
       const db = new DatabaseSync(file);
       try {
         db.prepare(
@@ -217,6 +234,36 @@ test(
           seed.adminId,
           source,
           "write",
+        );
+        // Synthetic owner-scoped events exercise the actual production API;
+        // the offline transaction itself is covered against migrated SQLite.
+        db.prepare(
+          "INSERT INTO user_accounts VALUES(?,?,1,'observer',CURRENT_TIMESTAMP)",
+        ).run("fixture-other-security-owner", "other@fixture.invalid");
+        db.prepare(
+          "INSERT INTO account_password_credentials VALUES(?,?,?)",
+        ).run("fixture-other-security-owner", observerHash, Date.now() - 1000);
+        db.prepare("INSERT INTO totp_factors VALUES(?,?,?,?,?,0)").run(
+          "fixture-observer-factor",
+          "fixture-other-security-owner",
+          observerEnvelope,
+          Date.now() - 2000,
+          Date.now() - 1000,
+        );
+        const insertEvent = db.prepare(
+          "INSERT INTO arr_account_security_notifications VALUES(?,?,?,?)",
+        );
+        insertEvent.run(
+          "11111111-1111-4111-8111-111111111111",
+          seed.adminId,
+          "password-reset-local",
+          Date.now(),
+        );
+        insertEvent.run(
+          "22222222-2222-4222-8222-222222222222",
+          "fixture-other-security-owner",
+          "password-reset-local",
+          Date.now(),
         );
       } finally {
         db.close();
@@ -289,6 +336,66 @@ test(
       assert.equal(
         (await send("/api/v1/demo/session", undefined, cookie)).status,
         204,
+      );
+      assert.equal((await send("/api/v1/admin/accounts?page=1")).status, 401);
+      const directory = await send(
+        "/api/v1/admin/accounts?page=1",
+        undefined,
+        cookie,
+      );
+      assert.equal(directory.status, 200, directory.body);
+      const accountDirectory = JSON.parse(directory.body);
+      const [localPart, domainPart] = seed.email.trim().split("@");
+      const normalizedEmail =
+        localPart.toLowerCase() + "@" + domainToASCII(domainPart).toLowerCase();
+      assert.equal(accountDirectory.page, 1);
+      assert.equal(accountDirectory.total, 2);
+      assert.ok(
+        accountDirectory.items.some(
+          (row) =>
+            row.email === normalizedEmail &&
+            row.self &&
+            row.role === "administrator" &&
+            row.mfa === "confirmed",
+        ),
+      );
+      assert.ok(
+        accountDirectory.items.some(
+          (row) =>
+            row.email === "other@fixture.invalid" &&
+            !row.self &&
+            row.role === "observer" &&
+            row.mfa === "confirmed",
+        ),
+      );
+      assert.ok(!directory.body.includes(observerHash));
+      assert.ok(!directory.body.includes(observerEnvelope));
+      assert.ok(!directory.body.includes(seed.adminId));
+      const observerBegin = await send("/api/v1/demo/login/password", {
+        email: "other@fixture.invalid",
+        password: observerPassword,
+      });
+      assert.equal(observerBegin.status, 204, observerBegin.body);
+      const observerConfirm = await send(
+        "/api/v1/demo/login/totp",
+        { code: localPreviewFixtureCode() },
+        observerBegin.cookies[0].split(";")[0],
+      );
+      assert.equal(observerConfirm.status, 204, observerConfirm.body);
+      const observerCookie = observerConfirm.cookies
+        .find((v) => v.startsWith("__Host-arrpilot-session="))
+        .split(";")[0];
+      const deniedDirectory = await send(
+        "/api/v1/admin/accounts?page=1",
+        undefined,
+        observerCookie,
+      );
+      assert.equal(deniedDirectory.status, 403);
+      assert.ok(!deniedDirectory.body.includes(seed.email));
+      assert.ok(!deniedDirectory.body.includes("other@fixture.invalid"));
+      assert.equal(
+        (await send("/api/v1/admin/accounts?page=0", undefined, cookie)).status,
+        400,
       );
       const drafts = await send(
         "/api/v1/demo/instance-drafts",
@@ -390,6 +497,20 @@ test(
         cookie,
       );
       assert.equal(security.status, 200);
+      const securityItems = JSON.parse(security.body).items;
+      assert.ok(
+        securityItems.some(
+          (row) =>
+            row.id === "11111111-1111-4111-8111-111111111111" &&
+            row.code === "password-reset-local",
+        ),
+      );
+      assert.ok(
+        !securityItems.some(
+          (row) => row.id === "22222222-2222-4222-8222-222222222222",
+        ),
+      );
+      assert.ok(!security.body.includes("fixture-other-security-owner"));
       assert.equal(
         (await send("/api/v1/demo/session", undefined, cookie)).status,
         204,
