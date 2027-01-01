@@ -12,6 +12,8 @@ const capabilities = {
   sources: true,
   catalogue: true,
   metadataSearch: false,
+  nativeMovieAddition: false,
+  nativeSeriesAddition: false,
   statistics: false,
   queue: false,
   history: false,

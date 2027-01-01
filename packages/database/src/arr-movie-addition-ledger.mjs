@@ -143,8 +143,10 @@ function active(
   if (requireGate && !gate(db)) return null;
   const isAdmin = admin(db, actor, token, now);
   const custom =
-    !isAdmin && grant && channel === "web"
-      ? readCustomNativeWriteAuthority(db, {
+    !isAdmin && channel === "web"
+      ? (grant
+          ? readCustomNativeWriteAuthority
+          : readCustomNativeReceiptAuthority)(db, {
           actorId: actor,
           sessionDigest: token,
           sourceId: instanceId,
@@ -596,8 +598,18 @@ export function readMovieAdditionReconciliationBindingUnderLease(
   });
   try {
     db.exec("PRAGMA trusted_schema=OFF; BEGIN");
-    const a = active(db, actor, token, q.source, Date.now(), false, false);
     const r = select(db, q.operationId);
+    // Only the original Web owner's receipt may admit a custom read.
+    const a = active(
+      db,
+      actor,
+      token,
+      q.source,
+      Date.now(),
+      false,
+      false,
+      r?.channel,
+    );
     if (
       !a ||
       !r ||
@@ -643,7 +655,7 @@ export function reconcileMovieAdditionUnderLease(file, actor, token, q) {
   return transact(file, (db) => {
     const now = Date.now(),
       r = select(db, q.operationId),
-      a = active(db, actor, token, q.source, now, false, false);
+      a = active(db, actor, token, q.source, now, false, false, r?.channel);
     if (
       !a ||
       !r ||

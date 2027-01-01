@@ -65,9 +65,46 @@ const reviews = new Set([
   "radarr-prepare-addition",
   "sonarr-prepare-addition",
 ]);
-export function admitsProductionSourceAction(input: unknown, review: boolean) {
+/** Narrow opt-in for the already isolated-qualified singleton additions.
+ * A request can neither select a different kind nor inherit batch, release,
+ * monitoring or MCP write powers. Source approval and live write proof are
+ * independently verified inside the real execution ledger. */
+const nativeAdditionActions = new Map([
+  ["movie-addition-availability", { kind: "movie", administration: false }],
+  ["movie-addition-access-status", { kind: "movie", administration: true }],
+  ["movie-addition-access-prepare", { kind: "movie", administration: true }],
+  ["movie-addition-access-confirm", { kind: "movie", administration: true }],
+  ["movie-addition-prepare", { kind: "movie", administration: false }],
+  ["movie-addition-confirm", { kind: "movie", administration: false }],
+  ["movie-addition-receipt", { kind: "movie", administration: false }],
+  ["movie-addition-reconcile", { kind: "movie", administration: false }],
+  ["series-addition-availability", { kind: "series", administration: false }],
+  ["series-addition-access-status", { kind: "series", administration: true }],
+  ["series-addition-access-prepare", { kind: "series", administration: true }],
+  ["series-addition-access-confirm", { kind: "series", administration: true }],
+  ["series-addition-prepare", { kind: "series", administration: false }],
+  ["series-addition-confirm", { kind: "series", administration: false }],
+  ["series-addition-receipt", { kind: "series", administration: false }],
+  ["series-addition-reconcile", { kind: "series", administration: false }],
+] as const);
+export function classifyProductionNativeAddition(input: unknown) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const action = (input as Record<string, unknown>).action;
+  return typeof action === "string"
+    ? (nativeAdditionActions.get(
+        action as Parameters<typeof nativeAdditionActions.get>[0],
+      ) ?? null)
+    : null;
+}
+export function admitsProductionSourceAction(
+  input: unknown,
+  review: boolean,
+  nativeAdditionsEnabled = false,
+) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   const value = input as Record<string, unknown>;
+  if (classifyProductionNativeAddition(input))
+    return !review && nativeAdditionsEnabled;
   if (!review && value.action === "lists-save") {
     const operation = value.operation;
     if (!operation || typeof operation !== "object" || Array.isArray(operation))

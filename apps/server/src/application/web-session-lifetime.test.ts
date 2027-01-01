@@ -70,3 +70,30 @@ describe("the internal web session lifetime checks", () => {
     }
   });
 });
+
+it("recent native source approval requires a recent sign-in, not merely recent activity", async () => {
+  const { hasRecentNativeApprovalSession } =
+    await import("./web-session-lifetime.js");
+  const now = 1000000n,
+    session = {
+      accountActive: true,
+      createdAtMs: now - 299999n,
+      lastActivityAtMs: now - 10n,
+      absoluteExpiresAtMs: now + 60000n,
+      revokedAtMs: null,
+    };
+  expect(hasRecentNativeApprovalSession(session, now)).toBe(true);
+  expect(
+    hasRecentNativeApprovalSession(
+      { ...session, createdAtMs: now - 300000n },
+      now,
+    ),
+  ).toBe(false);
+  expect(
+    hasRecentNativeApprovalSession({ ...session, createdAtMs: now + 1n }, now),
+  ).toBe(false);
+  expect(
+    hasRecentNativeApprovalSession({ ...session, revokedAtMs: now - 1n }, now),
+  ).toBe(false);
+  expect(hasRecentNativeApprovalSession(null, now)).toBe(false);
+});

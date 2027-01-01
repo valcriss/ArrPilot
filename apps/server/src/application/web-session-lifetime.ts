@@ -42,3 +42,18 @@ export function hasActiveWebSession(
     nowMs - lastActivityAtMs < idleMs
   );
 }
+
+/** A source write approval is a sensitive administration operation. A recent
+ * sign-in is separate from ongoing session activity; touching the session
+ * never extends this window. The actual operation ledger also checks MFA. */
+export function hasRecentNativeApprovalSession(
+  session: SessionState | null,
+  nowMs: bigint,
+) {
+  return (
+    hasActiveWebSession(session, nowMs) &&
+    session !== null &&
+    nowMs - session.createdAtMs >= 0n &&
+    nowMs - session.createdAtMs < 300000n
+  );
+}

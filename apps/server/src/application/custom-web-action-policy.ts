@@ -1,4 +1,7 @@
-import { isProductionMetadataReview } from "./production-source-action-policy.js";
+import {
+  classifyProductionNativeAddition,
+  isProductionMetadataReview,
+} from "./production-source-action-policy.js";
 import type {
   CustomSourceReadAuthorization,
   WebBusinessRoleProof,
@@ -292,11 +295,38 @@ export function productionMetadataRoleAllows(
   );
 }
 
+/** Kept distinct from the read policy: this classification is called only
+ * after explicit production opt-in. Built-in observers/users are not silently
+ * promoted to the admin-only existing ledger; custom roles require all exact
+ * permission dependencies and separate write approval. */
+export function productionNativeAdditionPermissions(
+  input: unknown,
+): readonly BusinessPermission[] | null {
+  const operation = classifyProductionNativeAddition(input);
+  if (!operation || operation.administration) return null;
+  return [
+    "library:read",
+    "media:search",
+    operation.kind === "movie" ? "media:add" : "series:add",
+  ];
+}
+export function productionNativeAdditionRoleAllows(
+  identity: WebBusinessRoleProof,
+  input: unknown,
+) {
+  const operation = classifyProductionNativeAddition(input);
+  if (!operation) return false;
+  if (identity.kind === "builtin") return identity.roleKey === "administrator";
+  const required = productionNativeAdditionPermissions(input);
+  return !!required && customWebRoleAllows(identity.permissions, required);
+}
+
 /** Only business read actions already admitted by the production source
  * policy. These flags are presentation hints; every POST still reauthorizes. */
 export function projectProductionBusinessCapabilities(
   identity: import("@arrpilot/database").WebBusinessRoleProof,
   configured: boolean,
+  nativeAdditionsEnabled = false,
 ) {
   const allows = (action: string, review?: string, category?: string) => {
     if (!configured) return false;
@@ -316,6 +346,18 @@ export function projectProductionBusinessCapabilities(
     configured,
     sources: allows("list"),
     catalogue: allows("library-search"),
+    nativeMovieAddition:
+      configured &&
+      nativeAdditionsEnabled &&
+      productionNativeAdditionRoleAllows(identity, {
+        action: "movie-addition-availability",
+      }),
+    nativeSeriesAddition:
+      configured &&
+      nativeAdditionsEnabled &&
+      productionNativeAdditionRoleAllows(identity, {
+        action: "series-addition-availability",
+      }),
     metadataSearch:
       allows("review", "radarr-lookup") &&
       (identity.kind !== "builtin" || identity.roleKey !== "observer"),

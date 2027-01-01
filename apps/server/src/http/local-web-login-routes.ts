@@ -1417,6 +1417,7 @@ export function createLocalWebLoginRoutes(
       input: z.infer<typeof fixtureAdditionBatchChoice>,
     ) => Promise<z.infer<typeof fixtureAdditionBatchResult> | null>;
     privateSourceSetup?: boolean;
+    productionNativeAdditions?: boolean;
     readBusinessCapabilities?: (
       actor: string,
       digest: Uint8Array,
@@ -1739,6 +1740,7 @@ export function createLocalWebLoginRoutes(
     fixtureHealth,
     readFixtureDestinationReferences,
     privateSourceSetup,
+    productionNativeAdditions,
     readBusinessCapabilities,
     activeConnections,
     previewPrivateDestination,
@@ -1776,6 +1778,7 @@ export function createLocalWebLoginRoutes(
       "revokeLocalWebSessions",
       "readLocalAccountDirectory",
       "privateSourceSetup",
+      "productionNativeAdditions",
       "readBusinessCapabilities",
       "activeConnections",
       "privateDraftAddition",
@@ -4402,7 +4405,11 @@ export function createLocalWebLoginRoutes(
         if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
         if (
           trustedEdge &&
-          !admitsProductionSourceAction(input.value, reviewing)
+          !admitsProductionSourceAction(
+            input.value,
+            reviewing,
+            productionNativeAdditions === true,
+          )
         )
           return reply(response, 404);
         const session = await resolveSession(token);

@@ -21,6 +21,7 @@ const supported = new Set([
   "ARRPILOT_SOURCE_APPROVAL_FILE",
   "ARRPILOT_PRODUCTION_MCP",
   "ARRPILOT_PRODUCTION_OBSERVATIONS",
+  "ARRPILOT_PRODUCTION_NATIVE_ADDITIONS",
   "ARRPILOT_OAUTH_MANUAL_CLIENT_ID",
   "ARRPILOT_OAUTH_MANUAL_REDIRECT_URI",
 ]);
@@ -48,6 +49,7 @@ export function readProductionWebRuntimeConfig(env: Env) {
   const approvalPath = env.ARRPILOT_SOURCE_APPROVAL_FILE;
   const mcp = env.ARRPILOT_PRODUCTION_MCP;
   const observations = env.ARRPILOT_PRODUCTION_OBSERVATIONS;
+  const nativeAdditions = env.ARRPILOT_PRODUCTION_NATIVE_ADDITIONS;
   const manualId = env.ARRPILOT_OAUTH_MANUAL_CLIENT_ID,
     manualRedirect = env.ARRPILOT_OAUTH_MANUAL_REDIRECT_URI;
   if (
@@ -57,6 +59,10 @@ export function readProductionWebRuntimeConfig(env: Env) {
       observations !== "0" &&
       observations !== "1") ||
     (observations === "1" && !approvalPath) ||
+    (nativeAdditions !== undefined &&
+      nativeAdditions !== "0" &&
+      nativeAdditions !== "1") ||
+    (nativeAdditions === "1" && !approvalPath) ||
     ((manualId !== undefined || manualRedirect !== undefined) &&
       (mcp !== "1" ||
         typeof manualId !== "string" ||
@@ -116,6 +122,9 @@ export function readProductionWebRuntimeConfig(env: Env) {
     metricsEnabled: false as const,
     ...(mcp === "1" ? { mcpEnabled: true as const } : {}),
     ...(observations === "1" ? { observationsEnabled: true as const } : {}),
+    ...(nativeAdditions === "1"
+      ? { nativeAdditionsEnabled: true as const }
+      : {}),
     releaseReady: false as const,
   });
 }

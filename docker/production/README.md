@@ -272,6 +272,8 @@ est inconnue, jamais équivalente à une source saine ou à une file vide. La
 qualification de réseau privé réelle est effectuée en CI avec une source
 synthétique, jamais un Arr utilisateur.
 
+L’overlay des sources conserve l’écriture désactivée par défaut. L’opérateur peut explicitement activer `ARRPILOT_PRODUCTION_NATIVE_ADDITIONS=1` pour la recette Web des ajouts unitaires sur une source HTTPS approuvée, avec une autorisation d’ajout indépendante, une session MFA et une confirmation utilisateur distincte. Radarr 7.0.3.10918 : quatre modes qualifiés ; Sonarr 4.0.20.3014 : sans surveillance et sans recherche uniquement. Aucun ajout groupé, grab, modification de surveillance ou scope MCP d’écriture n’est admis par cette option. Ne pas l’activer sur une source réelle lors des tests.
+
 ## English summary
 
 This is a candidate-only package, not a stable release. Use the root Compose

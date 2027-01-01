@@ -262,6 +262,8 @@ test("production business capability hints expose no administrator or native mut
     sources: true,
     catalogue: false,
     metadataSearch: false,
+    nativeMovieAddition: false,
+    nativeSeriesAddition: false,
     statistics: false,
     queue: false,
     history: false,
@@ -289,6 +291,8 @@ test("production business capability hints expose no administrator or native mut
     sources: true,
     catalogue: true,
     metadataSearch: false,
+    nativeMovieAddition: false,
+    nativeSeriesAddition: false,
     statistics: false,
     queue: false,
     history: false,
@@ -316,6 +320,8 @@ test("production business capability hints expose no administrator or native mut
     sources: false,
     catalogue: false,
     metadataSearch: false,
+    nativeMovieAddition: false,
+    nativeSeriesAddition: false,
     statistics: false,
     queue: false,
     history: false,
@@ -565,6 +571,8 @@ test("metadata lookup and consultative preparation require the exact verified li
   ).toBe(false);
   expect(projectProductionBusinessCapabilities(identity, true)).toMatchObject({
     metadataSearch: true,
+    nativeMovieAddition: false,
+    nativeSeriesAddition: false,
     catalogue: false,
     administrator: false,
   });
@@ -585,4 +593,57 @@ test("metadata lookup and consultative preparation require the exact verified li
     "series-addition-batch-confirm",
   ])
     expect(customWebReadPermissions({ action })).toBeNull();
+});
+
+test("production addition authorization is separate from ordinary source reads and management", async () => {
+  const {
+    productionNativeAdditionPermissions,
+    productionNativeAdditionRoleAllows,
+    projectProductionBusinessCapabilities,
+  } = await import("./custom-web-action-policy.js");
+  const role = {
+    kind: "custom" as const,
+    roleKey: "custom:film",
+    roleRevision: 2,
+    assignmentRevision: 1,
+    permissions: ["library:read", "media:search", "media:add"] as const,
+  };
+  const film = { action: "movie-addition-confirm" },
+    series = { action: "series-addition-confirm" },
+    grant = { action: "movie-addition-access-confirm" };
+  expect(customWebReadPermissions(film)).toBeNull();
+  expect(productionNativeAdditionPermissions(film)).toEqual([
+    "library:read",
+    "media:search",
+    "media:add",
+  ]);
+  expect(productionNativeAdditionPermissions(series)).toEqual([
+    "library:read",
+    "media:search",
+    "series:add",
+  ]);
+  expect(productionNativeAdditionPermissions(grant)).toBeNull();
+  expect(productionNativeAdditionRoleAllows(role, film)).toBe(true);
+  expect(productionNativeAdditionRoleAllows(role, series)).toBe(false);
+  expect(productionNativeAdditionRoleAllows(role, grant)).toBe(false);
+  expect(
+    productionNativeAdditionRoleAllows(
+      { ...role, permissions: ["library:read", "media:search"] },
+      film,
+    ),
+  ).toBe(false);
+  for (const roleKey of ["administrator", "user", "observer"] as const)
+    expect(
+      productionNativeAdditionRoleAllows({ kind: "builtin", roleKey }, film),
+    ).toBe(roleKey === "administrator");
+  expect(projectProductionBusinessCapabilities(role, true)).toMatchObject({
+    nativeMovieAddition: false,
+    nativeSeriesAddition: false,
+  });
+  expect(projectProductionBusinessCapabilities(role, true, true)).toMatchObject(
+    { nativeMovieAddition: true, nativeSeriesAddition: false },
+  );
+  expect(
+    projectProductionBusinessCapabilities(role, false, true),
+  ).toMatchObject({ nativeMovieAddition: false, nativeSeriesAddition: false });
 });

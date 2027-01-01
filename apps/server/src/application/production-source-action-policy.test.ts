@@ -213,3 +213,43 @@ test("single-film goal source pin rejects unknown nested source, group and multi
     ),
   ).toBe(false);
 });
+
+test("production singleton native addition requires an explicit opt-in and never admits batch or other writes", () => {
+  for (const kind of ["movie", "series"]) {
+    for (const action of [
+      "availability",
+      "access-status",
+      "access-prepare",
+      "access-confirm",
+      "prepare",
+      "confirm",
+      "receipt",
+      "reconcile",
+    ]) {
+      const value = { action: kind + "-addition-" + action };
+      expect(admitsProductionSourceAction(value, false)).toBe(false);
+      expect(admitsProductionSourceAction(value, false, true)).toBe(true);
+      expect(admitsProductionSourceAction(value, true, true)).toBe(false);
+    }
+    for (const suffix of [
+      "batch-confirm",
+      "batch-prepare",
+      "execute",
+      "cancel",
+    ])
+      expect(
+        admitsProductionSourceAction(
+          { action: kind + "-addition-" + suffix },
+          false,
+          true,
+        ),
+      ).toBe(false);
+  }
+  for (const action of [
+    "release-grab-execute",
+    "targeted-search-execute",
+    "movie-monitoring-confirm",
+    "episode-monitoring-confirm",
+  ])
+    expect(admitsProductionSourceAction({ action }, false, true)).toBe(false);
+});

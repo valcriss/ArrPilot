@@ -1,4 +1,7 @@
-import { isProductionMetadataReview } from "./production-source-action-policy.js";
+import {
+  classifyProductionNativeAddition,
+  isProductionMetadataReview,
+} from "./production-source-action-policy.js";
 import { productionMetadataRoleAllows } from "./custom-web-action-policy.js";
 import {
   scopedNotificationCategory,
@@ -468,6 +471,11 @@ export const targetedSearchExecuteInput = z
   })
   .refine((v) => v.draftId === v.query.source);
 export const activeArrInput = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("movie-addition-availability"), draftId }),
+  z.strictObject({
+    action: z.literal("series-addition-availability"),
+    draftId,
+  }),
   z.strictObject({ action: z.literal("calendar-subscriptions-list") }),
   z.strictObject({
     action: z.literal("calendar-subscription-issue"),
@@ -1101,6 +1109,7 @@ export function createActiveArrConnections(
     productionSingleFilmGoals?: boolean;
     productionStoredObservationProof?: boolean;
     productionMetadataReviews?: boolean;
+    productionNativeAdditions?: boolean;
     monitoringQualityCutoffAvailable?: () => boolean;
     systemHealthRuntime?: Parameters<typeof createPrivateSystemHealth>[1];
     notificationDeliveryConfig?: () => Promise<PrivateNotificationDelivery>;
@@ -1706,6 +1715,91 @@ export function createActiveArrConnections(
       !(await permission.stillSignedIn())
     )
       return { state: "denied" } as const;
+    const nativeAddition = classifyProductionNativeAddition(input);
+    if (nativeAddition && options.productionNativeAdditions === false)
+      return { state: "denied" } as const;
+    if (
+      input.action === "movie-addition-availability" ||
+      input.action === "series-addition-availability"
+    ) {
+      const denied = { state: "denied" } as const;
+      if (options.productionNativeAdditions !== true) return denied;
+      const pin = approval.find(input.draftId),
+        digest = readWebSessionDigest(sessionToken);
+      if (!pin || !digest) return denied;
+      const key = Buffer.from(pin.keySha256, "hex"),
+        movie = input.action === "movie-addition-availability";
+      try {
+        const custom = customNativeWebProof(
+          permission.customRead,
+          "web",
+          digest,
+          movie ? "media:add" : "series:add",
+        );
+        if (custom === null) return denied;
+        const status = permission.customRead
+          ? null
+          : movie
+            ? await movieAdditionAccess(
+                actor,
+                sessionToken,
+                scope,
+                {
+                  action: "movie-addition-access-status",
+                  draftId: input.draftId,
+                },
+                permission,
+              )
+            : await seriesAdditionAccess(
+                actor,
+                sessionToken,
+                scope,
+                {
+                  action: "series-addition-access-status",
+                  draftId: input.draftId,
+                },
+                permission,
+              );
+        const manageable =
+          status?.state === "movie-addition-access-status" ||
+          status?.state === "series-addition-access-status";
+        const binding = movie
+          ? await store.readActiveMovieAdditionBinding(
+              actor,
+              input.draftId,
+              pin.baseUrl,
+              pin.address,
+              key,
+              digest,
+              options.openEnvelope,
+              ...(custom ? ([custom] as const) : []),
+            )
+          : await store.readActiveSeriesAdditionBinding(
+              actor,
+              input.draftId,
+              pin.baseUrl,
+              pin.address,
+              key,
+              digest,
+              options.openEnvelope,
+              ...(custom ? ([custom] as const) : []),
+            );
+        if (permission.signal.aborted || !(await permission.stillSignedIn()))
+          return denied;
+        return {
+          state: "native-addition-availability" as const,
+          source: input.draftId,
+          kind: movie ? ("movie" as const) : ("series" as const),
+          available: !!binding,
+          canManage: manageable,
+          enabled: manageable ? status.enabled : !!binding,
+          writeHeld: manageable ? status.writeHeld : false,
+        };
+      } finally {
+        digest.fill(0);
+        key.fill(0);
+      }
+    }
     if (
       input.action === "release-grab-access-status" ||
       input.action === "release-grab-access-prepare" ||

@@ -637,6 +637,14 @@ export function createActiveSeriesAdditionExecution(
       !(await cap.permission.stillSignedIn())
     )
       return denied;
+    const customProof = customNativeWebProof(
+      cap.permission.customRead,
+      cap.channel,
+      cap.sessionDigest,
+      "series:add",
+    );
+    if (customProof === null) return denied;
+    const customRead = customProof ? cap.permission.customRead : undefined;
     const source = q.data.source,
       pin = approval.find(source);
     if (!pin) return denied;
@@ -660,7 +668,16 @@ export function createActiveSeriesAdditionExecution(
           pin.address,
           digest,
           openEnvelope,
+          ...(customRead ? ([customRead] as const) : []),
         );
+      // The ledger stamp binds receipt authority; the source stamp binds
+      // the independent, live read proof. Never use either to dispatch.
+      const initialBinding = await binding();
+      if (
+        !initialBinding ||
+        (!customRead && initialBinding.revision !== initial.revision)
+      )
+        return denied;
       const readAllowed = async () => {
         if (
           cap.permission.signal.aborted ||
@@ -677,7 +694,7 @@ export function createActiveSeriesAdditionExecution(
           b?.id === source &&
           b.kind === "sonarr" &&
           b.baseUrl === pin.baseUrl &&
-          b.revision === initial.revision &&
+          b.revision === initialBinding.revision &&
           !cap.permission.signal.aborted &&
           (await cap.permission.stillSignedIn())
         );
@@ -695,7 +712,8 @@ export function createActiveSeriesAdditionExecution(
                 pin.address,
                 digest,
                 openEnvelope,
-                initial.revision,
+                initialBinding.revision,
+                ...(customRead ? ([customRead] as const) : []),
               )
             : null,
       });

@@ -105,3 +105,36 @@ test("production observations are explicit and require a private approval file",
     }),
   ).toHaveProperty("observationsEnabled", true);
 });
+
+test("native additions are closed by default and require explicit opt-in plus pinned source approval", () => {
+  expect(readProductionWebRuntimeConfig(env)).not.toHaveProperty(
+    "nativeAdditionsEnabled",
+  );
+  expect(
+    readProductionWebRuntimeConfig({
+      ...env,
+      ARRPILOT_PRODUCTION_NATIVE_ADDITIONS: "1",
+    }),
+  ).toBeNull();
+  expect(
+    readProductionWebRuntimeConfig({
+      ...env,
+      ARRPILOT_SOURCE_APPROVAL_FILE: "/run/sources.json",
+      ARRPILOT_PRODUCTION_NATIVE_ADDITIONS: "yes",
+    }),
+  ).toBeNull();
+  expect(
+    readProductionWebRuntimeConfig({
+      ...env,
+      ARRPILOT_SOURCE_APPROVAL_FILE: "/run/sources.json",
+      ARRPILOT_PRODUCTION_NATIVE_ADDITIONS: "1",
+    }),
+  ).toMatchObject({ nativeAdditionsEnabled: true, releaseReady: false });
+  expect(
+    readProductionWebRuntimeConfig({
+      ...env,
+      ARRPILOT_SOURCE_APPROVAL_FILE: "/run/sources.json",
+      ARRPILOT_PRODUCTION_NATIVE_ADDITIONS: "0",
+    }),
+  ).not.toHaveProperty("nativeAdditionsEnabled");
+});
