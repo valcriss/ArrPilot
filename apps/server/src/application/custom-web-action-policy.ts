@@ -142,7 +142,11 @@ export function customWebOptionalReadPermissions(
     return [];
   const row = input as Record<string, unknown>;
   if (
-    (row.action === "watch-read" || row.action === "taste-read") &&
+    (row.action === "watch-read" ||
+      row.action === "taste-read" ||
+      row.action === "lists-read" ||
+      row.action === "quality-goal-list" ||
+      row.action === "quality-goal-read") &&
     customWebRoleAllows(available, ["preferences:write"])
   )
     return ["preferences:write"];
@@ -268,5 +272,10 @@ export function projectProductionBusinessCapabilities(
     calendar: allows("grouped-calendar"),
     watch: allows("watch-read"),
     taste: allows("taste-read"),
+    lists: allows("lists-read"),
+    goals: allows("quality-goal-list"),
+    goalsWrite:
+      allows("quality-goal-create") &&
+      (identity.kind !== "builtin" || identity.roleKey !== "observer"),
   };
 }

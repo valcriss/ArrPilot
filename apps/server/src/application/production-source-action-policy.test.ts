@@ -19,6 +19,12 @@ test("explicit production allowlist admits pinned connection lifecycle and bound
     "watch-save",
     "taste-read",
     "taste-save",
+    "lists-read",
+    "quality-goal-list",
+    "quality-goal-read",
+    "quality-goal-create",
+    "quality-goal-refresh",
+    "quality-goal-manage",
   ]) {
     expect(admitsProductionSourceAction({ action }, false)).toBe(true);
     expect(admitsProductionSourceAction({ action }, true)).toBe(false);
@@ -32,7 +38,6 @@ test("explicit production allowlist admits pinned connection lifecycle and bound
     "notification-delivery-test",
     "calendar-subscription-issue",
     "lists-save",
-    "quality-goal-create",
     "review",
     "unknown",
   ])
@@ -131,6 +136,80 @@ test("grouped calendar accepts only bounded unique typed approved selections", (
         query: { sources: [{ source: "first", kind: "radarr" }] },
       },
       ok,
+    ),
+  ).toBe(false);
+});
+
+test("production permits only owner-local list operations, not sharing or malformed requests", () => {
+  for (const action of [
+    "create",
+    "rename",
+    "delete",
+    "add-item",
+    "remove-item",
+    "move-item",
+  ])
+    expect(
+      admitsProductionSourceAction(
+        { action: "lists-save", operation: { action } },
+        false,
+      ),
+    ).toBe(true);
+  for (const operation of [
+    null,
+    [],
+    { action: "share" },
+    { action: "unshare" },
+    { action: "unknown" },
+  ])
+    expect(
+      admitsProductionSourceAction({ action: "lists-save", operation }, false),
+    ).toBe(false);
+});
+
+test("single-film goal source pin rejects unknown nested source, group and multi-target", () => {
+  const approved = (id: string) => id === "one";
+  const target = {
+    source: "one",
+    target: { kind: "film", movieId: 1, tmdbId: 2 },
+  };
+  const good = {
+    action: "quality-goal-create",
+    query: {
+      targets: [target],
+      criterion: "declared-file",
+      dueOn: null,
+      confirmedByUser: true,
+    },
+  };
+  expect(productionSourceSelectorsAdmitted(good, approved)).toBe(true);
+  for (const query of [
+    { ...good.query, targets: [{ ...target, source: "foreign" }] },
+    { ...good.query, targets: [target, target] },
+    { ...good.query, group: {} },
+    {
+      ...good.query,
+      targets: [
+        { ...target, target: { kind: "episode", movieId: 1, tmdbId: 2 } },
+      ],
+    },
+  ])
+    expect(
+      productionSourceSelectorsAdmitted({ ...good, query }, approved),
+    ).toBe(false);
+  expect(
+    productionSourceSelectorsAdmitted(
+      { action: "quality-goal-list", query: { sources: ["one"], page: 1 } },
+      approved,
+    ),
+  ).toBe(true);
+  expect(
+    productionSourceSelectorsAdmitted(
+      {
+        action: "quality-goal-list",
+        query: { sources: ["one", "one"], page: 1 },
+      },
+      approved,
     ),
   ).toBe(false);
 });

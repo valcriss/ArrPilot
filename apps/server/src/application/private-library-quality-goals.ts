@@ -360,9 +360,15 @@ export function createPrivateLibraryQualityGoals(
   options: ReadOptions & {
     store: ReadOptions["store"] & Store;
     qualityGoalSchedulerAvailable?: () => boolean;
+    productionSingleFilmGoals?: boolean;
   },
 ) {
   const active = createPrivateRead(options);
+  const permitted = (d: Pick<Definition, "targets" | "group">) =>
+    !options.productionSingleFilmGoals ||
+    (!d.group &&
+      d.targets.length === 1 &&
+      d.targets[0]?.target.kind === "film");
   type Entry = z.infer<typeof privateQualityGoalSelection>["targets"][number];
   async function observe(actor: string, entry: Entry, permission: Permission) {
     const value = await active(
@@ -775,7 +781,15 @@ export function createPrivateLibraryQualityGoals(
       authorization: MutationAuth,
     ) {
       const q = qualityGoalCreateInput.safeParse(input);
-      if (!q.success || activeGoalObservation || !(await live(p)))
+      if (
+        !q.success ||
+        (options.productionSingleFilmGoals &&
+          (q.data.group ||
+            q.data.targets.length !== 1 ||
+            q.data.targets[0]?.target.kind !== "film")) ||
+        activeGoalObservation ||
+        !(await live(p))
+      )
         return unavailable;
       activeGoalObservation = true;
       try {
@@ -876,6 +890,7 @@ export function createPrivateLibraryQualityGoals(
       if (
         value.state !== "loaded" ||
         value.definition.id !== q.data.goalId ||
+        !permitted(value.definition) ||
         !sameSources(value.definition, q.data.sources) ||
         !(await live(p))
       )
@@ -915,6 +930,7 @@ export function createPrivateLibraryQualityGoals(
         p.customRead
           ? { ...authorization, customRead: p.customRead }
           : authorization,
+        ...(options.productionSingleFilmGoals ? ([true] as const) : []),
       );
       if (
         value.state !== "listed" ||
@@ -922,8 +938,10 @@ export function createPrivateLibraryQualityGoals(
         value.total < 0 ||
         value.total > 100 ||
         value.definitions.length > 20 ||
-        value.definitions.some((d) =>
-          d.targets.some((t) => !q.data.sources.includes(t.source)),
+        value.definitions.some(
+          (d) =>
+            !permitted(d) ||
+            d.targets.some((t) => !q.data.sources.includes(t.source)),
         ) ||
         !(await live(p))
       )
@@ -957,6 +975,7 @@ export function createPrivateLibraryQualityGoals(
         if (
           value.state !== "loaded" ||
           value.definition.id !== q.data.goalId ||
+          !permitted(value.definition) ||
           value.definition.status !== "active" ||
           value.definition.version !== q.data.expectedVersion ||
           !sameSources(value.definition, q.data.sources) ||
@@ -1125,6 +1144,7 @@ export function createPrivateLibraryQualityGoals(
       // OAuth is source-scoped even for local management. Web owners can pause
       // or delete a previously known goal when a source becomes unavailable.
       if (
+        options.productionSingleFilmGoals ||
         !("sessionDigest" in authorization) ||
         "customRead" in authorization ||
         q.data.action === "resume"
@@ -1136,6 +1156,7 @@ export function createPrivateLibraryQualityGoals(
         );
         if (
           value.state !== "loaded" ||
+          !permitted(value.definition) ||
           !sameSources(value.definition, q.data.sources) ||
           !(await live(p))
         )

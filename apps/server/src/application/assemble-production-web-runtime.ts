@@ -269,6 +269,7 @@ export async function assembleProductionWebRuntime(
           const service = createActiveArrConnections({
             approval: pins,
             productionPlainHttpRead: true,
+            productionSingleFilmGoals: true,
             ...(dependencies.connectPrivateArrRead
               ? { connect: dependencies.connectPrivateArrRead }
               : {}),
@@ -283,6 +284,10 @@ export async function assembleProductionWebRuntime(
             },
             openEnvelope: vault.open,
           });
+          const minimizeList = (result: Awaited<ReturnType<typeof service>>) =>
+            result.state === "lists-read" && result.result.state === "visible"
+              ? { ...result, result: { ...result.result, recipients: [] } }
+              : result;
           const guarded: typeof service = async (
             actor,
             token,
@@ -311,7 +316,9 @@ export async function assembleProductionWebRuntime(
               )
                 return { state: "denied" } as const;
               if (identity.kind === "builtin")
-                return await service(actor, token, scope, input, permission);
+                return minimizeList(
+                  await service(actor, token, scope, input, permission),
+                );
               const base = customWebReadPermissions(input);
               const required = base
                 ? [
@@ -371,7 +378,7 @@ export async function assembleProductionWebRuntime(
                 )
                   return { state: "denied" } as const;
               }
-              return result;
+              return minimizeList(result);
             } finally {
               digest.fill(0);
             }

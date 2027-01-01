@@ -1094,3 +1094,28 @@ select {
   width: 100%;
   min-width: 0;
 }
+
+.business-results li:has(.business-list-control),
+.business-results li:has(.business-goal-control),
+.business-results li:has(.business-filters) {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.business-list-control,
+.business-goal-control {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.business-list-control form,
+.business-goal-control form {
+  width: 100%;
+  min-width: 0;
+}
+.business-list-control select,
+.business-goal-control select {
+  max-width: 100%;
+}
