@@ -619,8 +619,8 @@ export function CustomRoleAdminPanel({
       </p>
       <p className="notice">
         {copy(
-          "Les permissions définissent un plafond d’autorisation, pas la disponibilité d’une fonction. Dans l’espace Web métier, seuls le catalogue, les statistiques, la file, l’agenda, les statuts et préférences personnels, les listes et les objectifs qualité de films qualifiés sont proposés. Les opérations natives nécessitent encore leur propre validation ; les accès MCP restent limités aux scopes effectivement ouverts.",
-          "Permissions set an authorization ceiling, not feature availability. The business Web workspace exposes only the qualified catalogue, statistics, queue, calendar, personal watch status and preferences, lists and film quality goals. Native operations still need separate qualification; MCP access remains limited to the scopes actually enabled.",
+          "Les permissions définissent un plafond d’autorisation, pas la disponibilité d’une fonction. Dans l’espace Web métier, seuls le catalogue, les statistiques, la file, l’agenda, les statuts et préférences personnels, les listes, les objectifs qualité de films, l’historique et les diagnostics en lecture seule qualifiés sont proposés. Les opérations natives nécessitent encore leur propre validation ; les accès MCP restent limités aux scopes effectivement ouverts.",
+          "Permissions set an authorization ceiling, not feature availability. The business Web workspace exposes only the qualified catalogue, statistics, queue, calendar, personal watch status and preferences, lists, film quality goals, history and read-only diagnostics. Native operations still need separate qualification; MCP access remains limited to the scopes actually enabled.",
         )}
       </p>
       <button

@@ -2702,7 +2702,7 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
-      readSourceIncidents: (actor, source, days, filter) =>
+      readSourceIncidents: (actor, source, days, filter, customRead) =>
         scope
           .run(async () => {
             const { readSourceIncidentsUnderLease } =
@@ -2713,6 +2713,7 @@ export async function acquireStartupDatabase(databasePath) {
               source,
               days,
               filter,
+              customRead,
             );
           })
           .catch(() => null),
@@ -2755,7 +2756,7 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
-      readSourceDiagnosticEvidence: (actor, source) =>
+      readSourceDiagnosticEvidence: (actor, source, customRead) =>
         scope
           .run(async () => {
             const { readSourceDiagnosticEvidenceUnderLease } =
@@ -2764,6 +2765,7 @@ export async function acquireStartupDatabase(databasePath) {
               lease.database,
               actor,
               source,
+              customRead,
             );
           })
           .catch(() => null),

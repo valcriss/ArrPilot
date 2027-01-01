@@ -1434,6 +1434,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         source: string,
         days: 1 | 7 | 30 | 365,
         filter?: import("./arr-incident-centre-types.js").SourceIncidentFilter,
+        customRead?: import("./web-business-role-contract.mjs").CustomSourceReadAuthorization,
       ) => Promise<
         import("./arr-incident-centre-types.js").SourceIncidentReport | null
       >;
@@ -1475,6 +1476,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       readonly readSourceDiagnosticEvidence: (
         actor: string,
         source: string,
+        customRead?: import("./web-business-role-contract.mjs").CustomSourceReadAuthorization,
       ) => Promise<{
         health: import("./arr-health-types.js").HealthHistory;
         downloads: import("./arr-download-types.js").DownloadObservationReport;

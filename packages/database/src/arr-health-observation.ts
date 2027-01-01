@@ -1,3 +1,5 @@
+import { readCustomSourceProofUnderSnapshot } from "./web-business-role.js";
+import type { CustomSourceReadAuthorization } from "./web-business-role-contract.mjs";
 import { readCurrentCustomObservationAuthority } from "./custom-role-authority.mjs";
 import type { BusinessPermission } from "@arrpilot/security";
 import {
@@ -343,7 +345,22 @@ export function readVisibleActivation(
   actor: string,
   source: string,
   businessPermissions?: readonly BusinessPermission[],
+  customRead?: CustomSourceReadAuthorization,
 ) {
+  if (customRead) {
+    if (!businessPermissions) return null;
+    const proof = readCustomSourceProofUnderSnapshot(
+      db,
+      actor,
+      source,
+      customRead,
+      ["library:read", ...businessPermissions],
+    );
+    return typeof proof?.authority.activationId === "string" &&
+      activationPattern.test(proof.authority.activationId)
+      ? proof.authority.activationId
+      : null;
+  }
   const r = db
     .prepare(
       `SELECT c.activation_id AS activationId
@@ -378,6 +395,7 @@ export function readHealthHistoryUnderLease(
   source: string,
   days: HealthHistoryDays,
   trendPage?: number,
+  customRead?: CustomSourceReadAuthorization,
 ): HealthHistory | null {
   if (
     typeof actor !== "string" ||
@@ -389,7 +407,15 @@ export function readHealthHistoryUnderLease(
   )
     return null;
   return read(file, (db) =>
-    readHealthHistorySnapshot(db, actor, source, days, Date.now(), trendPage),
+    readHealthHistorySnapshot(
+      db,
+      actor,
+      source,
+      days,
+      Date.now(),
+      trendPage,
+      customRead,
+    ),
   );
 }
 /** Internal read-only projection in the caller's SQLite snapshot. */
@@ -400,6 +426,7 @@ export function readHealthHistorySnapshot(
   days: HealthHistoryDays,
   now: number,
   trendPage?: number,
+  customRead?: CustomSourceReadAuthorization,
 ): HealthHistory | null {
   if (
     typeof actor !== "string" ||
@@ -410,7 +437,13 @@ export function readHealthHistorySnapshot(
       (!Number.isSafeInteger(trendPage) || trendPage < 1 || trendPage > 13))
   )
     return null;
-  const activation = readVisibleActivation(db, actor, source, ["health:read"]);
+  const activation = readVisibleActivation(
+    db,
+    actor,
+    source,
+    ["health:read"],
+    customRead,
+  );
   if (!activation) return null;
   const long = days === 30 || days === 365;
   const statistics = long

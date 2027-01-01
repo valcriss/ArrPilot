@@ -1,5 +1,8 @@
 import { z } from "zod";
-import type { acquireStartupDatabase } from "@arrpilot/database";
+import type {
+  CustomSourceReadAuthorization,
+  acquireStartupDatabase,
+} from "@arrpilot/database";
 import {
   matchesHealthHistory,
   privateHealthHistoryOutput,
@@ -281,7 +284,11 @@ export function createPrivateSourceDiagnostics(store: Store) {
   return async (
     actor: string,
     input: unknown,
-    p: { signal: AbortSignal; stillSignedIn: () => Promise<boolean> },
+    p: {
+      signal: AbortSignal;
+      stillSignedIn: () => Promise<boolean>;
+      customRead?: CustomSourceReadAuthorization | undefined;
+    },
   ) => {
     const q = privateSourceDiagnosticsInput.safeParse(input);
     if (!q.success || p.signal.aborted) return null;
@@ -290,6 +297,7 @@ export function createPrivateSourceDiagnostics(store: Store) {
       const evidence = await store.readSourceDiagnosticEvidence(
         actor,
         q.data.source,
+        ...(p.customRead ? ([p.customRead] as const) : []),
       );
       if (p.signal.aborted || !(await p.stillSignedIn()) || p.signal.aborted)
         return null;

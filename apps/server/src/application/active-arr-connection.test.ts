@@ -4359,3 +4359,57 @@ test("active library growth is read only, requires matching source and period, a
   ).toEqual({ state: "denied" });
   expect(f.paths).toEqual([]);
 });
+
+test("production retained observation rejects a changed active binding without contacting Arr", async () => {
+  const f = fixture();
+  const binding = {
+    id: draftId,
+    kind: "sonarr" as const,
+    baseUrl,
+    revision: "a".repeat(64),
+  };
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  const at = Date.now();
+  const report = {
+    source: draftId,
+    days: 1 as const,
+    observedAtMs: at,
+    fromMs: at - 86400000,
+    total: 0,
+    truncated: false,
+    incidents: [],
+    groups: [],
+    basis: "retained-alert-episodes-current-activation" as const,
+  };
+  const readSourceIncidents = vi.fn<Options["store"]["readSourceIncidents"]>(
+    async () => report,
+  );
+  const service = createActiveArrConnections({
+    approval,
+    store: { ...f.store, readSourceIncidents } as unknown as Options["store"],
+    openEnvelope: () => null,
+    connect: f.connect,
+    productionStoredObservationProof: true,
+  });
+  const input = activeArrInput.parse({
+    action: "source-incidents",
+    draftId,
+    days: 1,
+  });
+  expect(
+    await service("admin", f.token.token, "test", input, f.permission),
+  ).toMatchObject({ state: "source-incidents", result: report });
+  readSourceIncidents.mockImplementation(async () => {
+    f.store.readActiveArrBinding.mockResolvedValue({
+      ...binding,
+      revision: "b".repeat(64),
+    });
+    return report;
+  });
+  expect(
+    await service("admin", f.token.token, "test", input, f.permission),
+  ).toEqual({ state: "denied" });
+  expect(f.paths).toEqual([]);
+  expect(f.connect).not.toHaveBeenCalled();
+  expect(f.store.readActiveArrKey).not.toHaveBeenCalled();
+});

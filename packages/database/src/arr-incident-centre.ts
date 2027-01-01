@@ -1,3 +1,4 @@
+import type { CustomSourceReadAuthorization } from "./web-business-role-contract.mjs";
 import { hasTransferConditionEpisodes } from "./arr-transfer-condition-episodes.js";
 import { downloadIncidentCodes } from "./arr-download-incidents.js";
 import type { DownloadIncidentCode } from "./arr-incident-centre-types.js";
@@ -143,6 +144,7 @@ export function readSourceIncidentsUnderLease(
   source: string,
   days: 1 | 7 | 30 | 365,
   filter?: SourceIncidentFilter,
+  customRead?: CustomSourceReadAuthorization,
 ): SourceIncidentReport | null {
   if (
     typeof actor !== "string" ||
@@ -153,7 +155,15 @@ export function readSourceIncidentsUnderLease(
   )
     return null;
   return read(file, (db) =>
-    readSourceIncidentsSnapshot(db, actor, source, days, Date.now(), filter),
+    readSourceIncidentsSnapshot(
+      db,
+      actor,
+      source,
+      days,
+      Date.now(),
+      filter,
+      customRead,
+    ),
   );
 }
 /** Read in the caller's existing snapshot. */
@@ -164,6 +174,7 @@ export function readSourceIncidentsSnapshot(
   days: 1 | 7 | 30 | 365,
   now: number,
   filter?: SourceIncidentFilter,
+  customRead?: CustomSourceReadAuthorization,
 ): SourceIncidentReport | null {
   if (
     typeof actor !== "string" ||
@@ -174,12 +185,13 @@ export function readSourceIncidentsSnapshot(
     !validFilter(filter)
   )
     return null;
-  const activation = readVisibleActivation(db, actor, source, [
-      "diagnostics:read",
-      "health:read",
-      "downloads:read",
-      "history:read",
-    ]),
+  const activation = readVisibleActivation(
+      db,
+      actor,
+      source,
+      ["diagnostics:read", "health:read", "downloads:read", "history:read"],
+      customRead,
+    ),
     from = now - days * day;
   if (!activation || !time(now) || from <= 0) return null;
   const where =

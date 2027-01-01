@@ -1119,3 +1119,17 @@ select {
 .business-goal-control select {
   max-width: 100%;
 }
+
+.business-observations li {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.business-observations li > div {
+  min-width: 0;
+}
+.business-observation-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding-left: 1.2rem;
+}

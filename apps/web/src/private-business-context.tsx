@@ -3,6 +3,9 @@ import {
   BusinessStatistics,
   BusinessQueue,
   BusinessCalendar,
+  BusinessHistory,
+  BusinessDiagnostics,
+  BusinessIncidents,
 } from "./private-business-views";
 import { BusinessGoals, BusinessGoalCreate } from "./private-business-goals";
 import { BusinessLists, BusinessListAdd } from "./private-business-lists";
@@ -26,6 +29,9 @@ type Capabilities = {
   catalogue: boolean;
   statistics: boolean;
   queue: boolean;
+  history: boolean;
+  diagnostics: boolean;
+  incidents: boolean;
   calendar: boolean;
   watch: boolean;
   taste: boolean;
@@ -69,6 +75,9 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
       "catalogue",
       "statistics",
       "queue",
+      "history",
+      "diagnostics",
+      "incidents",
       "calendar",
       "watch",
       "taste",
@@ -87,6 +96,9 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
         capabilities.catalogue ||
         capabilities.statistics ||
         capabilities.queue ||
+        capabilities.history ||
+        capabilities.diagnostics ||
+        capabilities.incidents ||
         capabilities.calendar ||
         capabilities.watch ||
         capabilities.taste ||
@@ -98,6 +110,9 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
         capabilities.catalogue ||
         capabilities.statistics ||
         capabilities.queue ||
+        capabilities.history ||
+        capabilities.diagnostics ||
+        capabilities.incidents ||
         capabilities.calendar ||
         capabilities.watch ||
         capabilities.taste ||
@@ -639,7 +654,17 @@ export function PrivateBusinessPanel({
   }
   const viewProps = { context, t, locale, onDenied: refresh, beginRead };
   if (page === "queue" && context.capabilities.queue)
-    return <BusinessQueue key={state.revision + ":queue"} {...viewProps} />;
+    return (
+      <>
+        <BusinessQueue key={state.revision + ":queue"} {...viewProps} />
+        {context.capabilities.history && (
+          <BusinessHistory
+            key={state.revision + ":history-queue"}
+            {...viewProps}
+          />
+        )}
+      </>
+    );
   if (page === "calendar" && context.capabilities.calendar)
     return (
       <BusinessCalendar key={state.revision + ":calendar"} {...viewProps} />
@@ -679,6 +704,18 @@ export function PrivateBusinessPanel({
           </p>
         )}
       </Panel>
+      {context.capabilities.diagnostics && context.items.length > 0 && (
+        <BusinessDiagnostics
+          key={state.revision + ":diagnostics"}
+          {...viewProps}
+        />
+      )}
+      {context.capabilities.incidents && context.items.length > 0 && (
+        <BusinessIncidents key={state.revision + ":incidents"} {...viewProps} />
+      )}
+      {context.capabilities.history && context.items.length > 0 && (
+        <BusinessHistory key={state.revision + ":history"} {...viewProps} />
+      )}
       {context.capabilities.goals &&
         context.items.some((s) => s.kind === "radarr") && (
           <BusinessGoals key={state.revision + ":goals"} {...viewProps} />

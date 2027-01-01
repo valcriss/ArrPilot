@@ -263,6 +263,9 @@ test("production business capability hints expose no administrator or native mut
     catalogue: false,
     statistics: false,
     queue: false,
+    history: false,
+    diagnostics: false,
+    incidents: false,
     calendar: false,
     watch: false,
     taste: false,
@@ -282,6 +285,9 @@ test("production business capability hints expose no administrator or native mut
     catalogue: true,
     statistics: false,
     queue: false,
+    history: false,
+    diagnostics: false,
+    incidents: false,
     calendar: false,
     watch: false,
     taste: false,
@@ -301,6 +307,9 @@ test("production business capability hints expose no administrator or native mut
     catalogue: false,
     statistics: false,
     queue: false,
+    history: false,
+    diagnostics: false,
+    incidents: false,
     calendar: false,
     watch: false,
     taste: false,
@@ -365,4 +374,53 @@ test("owner lists and single film goal write hints require their exact permissio
       "preferences:write",
     ]);
   }
+});
+
+test("observation panels have independent history and full diagnostic permission gates", async () => {
+  const { projectProductionBusinessCapabilities } =
+    await import("./custom-web-action-policy.js");
+  const role = {
+    kind: "custom" as const,
+    roleKey: "custom:observations",
+    roleRevision: 1,
+    assignmentRevision: 1,
+    permissions: ["library:read", "history:read"] as const,
+  };
+  expect(projectProductionBusinessCapabilities(role, true)).toMatchObject({
+    history: true,
+    diagnostics: false,
+    incidents: false,
+    queue: false,
+  });
+  const permissions = [
+    "library:read",
+    "history:read",
+    "downloads:read",
+    "health:read",
+    "diagnostics:read",
+  ] as const;
+  expect(
+    projectProductionBusinessCapabilities({ ...role, permissions }, true),
+  ).toMatchObject({
+    history: true,
+    diagnostics: true,
+    incidents: true,
+    queue: true,
+  });
+  expect(customWebReadPermissions({ action: "source-diagnostics" })).toEqual([
+    "library:read",
+    "diagnostics:read",
+    "health:read",
+    "downloads:read",
+    "history:read",
+  ]);
+  expect(customWebReadPermissions({ action: "source-incidents" })).toEqual(
+    customWebReadPermissions({ action: "source-diagnostics" }),
+  );
+  expect(
+    customWebReadPermissions({ action: "review", review: "history" }),
+  ).toEqual(["library:read", "history:read"]);
+  expect(
+    customWebReadPermissions({ action: "acknowledge-incident" }),
+  ).toBeNull();
 });
