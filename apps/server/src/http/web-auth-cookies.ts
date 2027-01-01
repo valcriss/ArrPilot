@@ -2,14 +2,20 @@ import { Buffer } from "node:buffer";
 import { createHmac, timingSafeEqual, type KeyObject } from "node:crypto";
 import { readWebSessionDigest } from "@arrpilot/security";
 import { isWebLoginChallengeToken } from "../application/web-login-challenge-token.js";
+import { isWebInvitationChallengeToken } from "../application/web-invitation-challenge-token.js";
 
 type Mode = "production" | "loopback-development";
-type Kind = "challenge" | "session";
-const maxAgeByKind = { challenge: 120, session: 86_400 } as const;
+type Kind = "challenge" | "session" | "invitation";
+const maxAgeByKind = {
+  challenge: 120,
+  session: 86_400,
+  invitation: 120,
+} as const;
 
 function validToken(kind: Kind, token: unknown): token is string {
   if (typeof token !== "string") return false;
   if (kind === "challenge") return isWebLoginChallengeToken(token);
+  if (kind === "invitation") return isWebInvitationChallengeToken(token);
   const digest = readWebSessionDigest(token);
   if (digest === null) return false;
   digest.fill(0);
@@ -75,8 +81,12 @@ export function createWebAuthCookies(
   const names = {
     challenge: prefix + "challenge",
     session: prefix + "session",
+    invitation: prefix + "invitation",
   };
-  const flags = "; Path=/; HttpOnly; SameSite=Lax" + (secure ? "; Secure" : "");
+  const flags = (kind: Kind) =>
+    "; Path=/; HttpOnly; SameSite=" +
+    (kind === "invitation" ? "Strict" : "Lax") +
+    (secure ? "; Secure" : "");
 
   function set(kind: Kind, token: string, remainingSeconds: number): string {
     if (
@@ -91,14 +101,14 @@ export function createWebAuthCookies(
       names[kind] +
       "=" +
       encode(kind, token) +
-      flags +
+      flags(kind) +
       "; Max-Age=" +
       remainingSeconds
     );
   }
 
   function expire(kind: Kind): string {
-    return names[kind] + "=" + flags + "; Max-Age=0";
+    return names[kind] + "=" + flags(kind) + "; Max-Age=0";
   }
 
   function read(kind: Kind, rawHeaders: readonly string[]): string | null {

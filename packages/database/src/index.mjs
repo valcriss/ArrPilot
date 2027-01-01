@@ -34,6 +34,13 @@ export async function openOfflinePasswordRecovery(databaseFile, signal) {
   return open(databaseFile, signal);
 }
 
+/** Local recipient enrollment; requires a pending invitation and exclusive maintenance. */
+export async function openOfflineInvitationRedemption(databaseFile, signal) {
+  const { openOfflineInvitationRedemption: open } =
+    await import("./offline-invitation-redemption.js");
+  return open(databaseFile, signal);
+}
+
 export { inspectLocalInstallation } from "./installation-inspection.mjs";
 
 export {

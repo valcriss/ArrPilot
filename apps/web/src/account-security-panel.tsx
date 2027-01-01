@@ -23,6 +23,10 @@ const labels = {
     "Mot de passe réinitialisé localement ; sessions et autorisations MCP révoquées",
     "Password reset locally; sessions and MCP grants revoked",
   ],
+  "password-reset-link": [
+    "Mot de passe réinitialisé par lien sécurisé ; sessions et autorisations MCP révoquées",
+    "Password reset by secure link; sessions and MCP grants revoked",
+  ],
   "arr-source-grant-revoked": [
     "Droit d’accès Arr retiré",
     "Arr source grant revoked",

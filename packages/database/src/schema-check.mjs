@@ -2395,7 +2395,7 @@ export function assertDatabaseSchema(databasePath) {
       );
     }
     const securityNoticeMigration = manifest.get(
-      "20261230230000_offline_password_recovery_notice",
+      "20261231004500_password_reset_links",
     );
     requireSchema(securityNoticeMigration, "DATABASE_SCHEMA_LAYOUT");
     for (const name of [
@@ -2430,6 +2430,51 @@ export function assertDatabaseSchema(databasePath) {
     }
     db.prepare(
       "SELECT id,actor_id,target_id,action,target_role,observed_at_ms FROM offline_account_admin_events LIMIT 0",
+    );
+    const invitationsMigration = manifest.get(
+      "20261231001500_offline_account_invitations",
+    );
+    requireSchema(invitationsMigration, "DATABASE_SCHEMA_LAYOUT");
+    for (const name of [
+      "offline_account_invitations",
+      "offline_account_invitations_expiry_idx",
+      "offline_account_invitations_issuer_idx",
+      "offline_invitation_events",
+      "offline_invitation_events_at_idx",
+    ]) {
+      const found = db
+        .prepare("SELECT sql FROM sqlite_schema WHERE name=?")
+        .get(name)?.sql;
+      requireSchema(
+        typeof found === "string" &&
+          invitationsMigration.sql.includes(found.trim() + ";"),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    db.prepare(
+      "SELECT id,email_normalized,token_digest,issuer_id,issuer_credential_at_ms,issuer_factor_id,role_key,created_at_ms,expires_at_ms FROM offline_account_invitations LIMIT 0",
+    );
+    for (const name of [
+      "password_reset_links",
+      "password_reset_links_expiry_idx",
+      "password_reset_links_issuer_idx",
+      "password_reset_quota",
+      "password_reset_quota_target_idx",
+      "password_reset_quota_at_idx",
+      "password_reset_events",
+      "password_reset_events_at_idx",
+    ]) {
+      const found = db
+        .prepare("SELECT sql FROM sqlite_schema WHERE name=?")
+        .get(name)?.sql;
+      requireSchema(
+        typeof found === "string" &&
+          securityNoticeMigration.sql.includes(found.trim() + ";"),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    db.prepare(
+      "SELECT id,target_id,token_digest,issuer_id,issuer_credential_at_ms,issuer_factor_id,target_credential_at_ms,target_factor_id,target_role,created_at_ms,expires_at_ms FROM password_reset_links LIMIT 0",
     );
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
     db.prepare(

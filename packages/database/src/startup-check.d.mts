@@ -1115,6 +1115,22 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         | import("./local-account-security-events.js").AccountSecurityHistory
         | null
       >;
+      readonly redeemWebPasswordReset: (
+        token: unknown,
+        password: unknown,
+        code: unknown,
+        open: (
+          envelope: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        signal: AbortSignal,
+      ) => Promise<boolean>;
+      readonly createWebInvitationRedemption: (
+        signal: AbortSignal,
+      ) => Promise<
+        | import("./offline-invitation-redemption-contract.mjs").OfflineInvitationRedemption
+        | null
+      >;
       readonly readLocalAccountDirectory: (
         actor: string,
         digest: Uint8Array,

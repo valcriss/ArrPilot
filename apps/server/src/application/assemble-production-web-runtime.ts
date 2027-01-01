@@ -13,6 +13,10 @@ import { createLocalWebLoginRoutes } from "../http/local-web-login-routes.js";
 import { loadLocalWebPreviewBundle } from "../infrastructure/local-web-preview-bundle.js";
 import { createPrivateWebLogin } from "./private-web-login.js";
 import { resolveWebSession } from "./resolve-web-session.js";
+import { createWebInvitationEnrollment } from "./web-invitation-enrollment.js";
+import { createWebInvitationRoutes } from "../http/web-invitation-routes.js";
+import { createWebPasswordReset } from "./web-password-reset.js";
+import { createWebPasswordResetRoutes } from "../http/web-password-reset-routes.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -58,6 +62,8 @@ export async function assembleProductionWebRuntime(
     throw new Error("Production Web database unavailable");
   const lease = acquired;
   let login: ReturnType<typeof createPrivateWebLogin> | undefined;
+  let invitations: ReturnType<typeof createWebInvitationEnrollment> | undefined;
+  let passwordReset: ReturnType<typeof createWebPasswordReset> | undefined;
   let oauth:
     Awaited<ReturnType<typeof assembleProductionOAuthRuntime>> | undefined;
   let observationLoop: ReturnType<typeof startSchedulerLoop> | undefined;
@@ -80,6 +86,8 @@ export async function assembleProductionWebRuntime(
       try {
         oauth?.close();
         await observationLoop?.close();
+        passwordReset?.close();
+        await invitations?.close();
         await operations.close();
         await login?.close();
       } finally {
@@ -133,6 +141,32 @@ export async function assembleProductionWebRuntime(
       throw new Error("Production Web bundle admission blocked");
     login = createPrivateWebLogin(lease, vault.open);
     const credentials = login;
+    invitations = createWebInvitationEnrollment(lease, vault, (operation) =>
+      operations.run(null, async () =>
+        (await administratorReady()) ? operation() : null,
+      ),
+    );
+    const invitationHandler = createWebInvitationRoutes(
+      {
+        origin: config.origin,
+        proxyAddresses: config.proxyAddresses,
+        cookieBindingKey: admission.browserCookieKey(),
+      },
+      invitations,
+    );
+
+    passwordReset = createWebPasswordReset(lease, vault.open, (operation) =>
+      operations.run(null, async () =>
+        (await administratorReady()) ? operation() : null,
+      ),
+    );
+    const passwordResetHandler = createWebPasswordResetRoutes(
+      {
+        origin: config.origin,
+        proxyAddresses: config.proxyAddresses,
+      },
+      passwordReset,
+    );
     const pins = approval;
     const activeConnections = pins
       ? await (async () => {
@@ -322,6 +356,8 @@ export async function assembleProductionWebRuntime(
         request: Parameters<typeof webHandler>[0],
         response: Parameters<typeof webHandler>[1],
       ) {
+        if (await invitationHandler(request, response)) return;
+        if (await passwordResetHandler(request, response)) return;
         if (oauth && (await oauth.handleRequest(request, response))) return;
         await webHandler(request, response);
       },

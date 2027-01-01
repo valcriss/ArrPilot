@@ -383,6 +383,10 @@ Pour créer ou désactiver un autre compte sur le volume existant, le même opé
 
 Pour récupérer localement le mot de passe d'un compte actif avec son authentificateur confirmé et la clé d'installation existante, arrêter le projet et utiliser `arr reset-password --key /chemin/prive/installation.key` dans le terminal privé. Le nouveau mot de passe et le code ne sont jamais fournis en argument. La confirmation consomme le code, révoque les sessions et grants OAuth de ce compte et conserve le facteur et les droits source. En cas d'authentificateur ou de clé perdus, cette voie ne suffit pas.
 
+Pour un lien de réinitialisation à usage unique (30 min), arrêter le projet et utiliser `arr issue-password-reset --key /chemin/prive/installation.key`, puis transmettre en privé `https://<hôte>/password-reset#<jeton>`. Le destinataire prouve son TOTP actuel. `arr cancel-password-reset --key /chemin/prive/installation.key` annule le lien ; aucune session créée ni envoi SMTP.
+
+Pour créer une invitation locale à usage unique (48 h), arrêter le projet et utiliser `arr issue-invitation --key /chemin/prive/installation.key` ; `arr cancel-invitation --key /chemin/prive/installation.key` l'annule et `arr accept-invitation --key /chemin/prive/installation.key` permet au destinataire de saisir le jeton dans le terminal privé. Le jeton est affiché une fois et stocké haché ; il fixe identité et rôle, sans créer de compte tant que le nouvel authentificateur n'est pas confirmé. Aucun secret en argument, aucun envoi SMTP. Pour une inscription par navigateur sur l'installation démarrée, transmettre manuellement `https://<hôte>/invitation#<jeton>` en privé. Une restauration invalide les invitations de l’archive ; l’aperçu indique le nombre de jetons invalidés.
+
 ## Enregistrer deux brouillons puis autoriser leur lecture
 
 Le serveur ordinaire doit rester arrêté. Ouvre la session privée :

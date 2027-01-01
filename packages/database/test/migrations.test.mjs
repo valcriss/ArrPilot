@@ -148,6 +148,8 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
           "20261230020000_oauth_production_read_scope_sets",
           "20261230220000_offline_account_admin_events",
           "20261230230000_offline_password_recovery_notice",
+          "20261231001500_offline_account_invitations",
+          "20261231004500_password_reset_links",
         ],
       );
       assert.deepEqual(readSettings(rerun), {

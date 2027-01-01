@@ -60,6 +60,8 @@ const lease = {
   readWebSession: vi.fn(),
   readAccountSecurityNotifications: vi.fn(),
   readLocalAccountDirectory: vi.fn(),
+  createWebInvitationRedemption: vi.fn(),
+  redeemWebPasswordReset: vi.fn(),
   revokeOwnWebSession: vi.fn(async () => true),
   listArrDrafts: vi.fn(),
   listActiveArrSources: vi.fn(),

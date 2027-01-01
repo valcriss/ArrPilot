@@ -212,7 +212,7 @@ afterAll(() => {
   if (root) rmSync(root, { recursive: true, force: true });
 });
 
-test("offline admission, explicit role and duplicate account guard, cancellation preserves all account state", async () => {
+test("offline admission refuses a competing maintenance lease without changing account state", async () => {
   const f = fixture(),
     before = snapshot(f.file);
   const lock = await acquireDatabaseMaintenance(f.file);
@@ -223,24 +223,47 @@ test("offline admission, explicit role and duplicate account guard, cancellation
   } finally {
     await lock.release();
   }
-  for (const [pass, code] of [
-    ["invalid fixture password", codeAt(42, at)],
-    [password, "bad-code"],
-  ]) {
+
+  expect(snapshot(f.file)).toEqual(before);
+});
+
+test.each([
+  { name: "password", pass: "invalid fixture password", code: codeAt(42, at) },
+  { name: "authenticator", pass: password, code: "bad-code" },
+])(
+  "offline administration rejects an invalid $name without changing accounts",
+  async ({ pass, code }) => {
+    const f = fixture(),
+      before = snapshot(f.file);
     const c = await f.open();
     try {
       expect(await c.begin(email, pass, code, vault.open)).toBe(false);
     } finally {
       await c.close();
     }
-  }
-  for (const [target, role] of [
-    [otherEmail, "observer"],
-    [newEmail, "custom"],
-    ["bad\u0000@fixture.invalid", "user"],
-    ["bad\u0001@fixture.invalid", "observer"],
-    [email, "administrator"],
-  ]) {
+    expect(snapshot(f.file)).toEqual(before);
+  },
+);
+
+test.each([
+  { name: "existing account", target: otherEmail, role: "observer" },
+  { name: "custom role", target: newEmail, role: "custom" },
+  {
+    name: "NUL in identity",
+    target: "bad\u0000@fixture.invalid",
+    role: "user",
+  },
+  {
+    name: "control character in identity",
+    target: "bad\u0001@fixture.invalid",
+    role: "observer",
+  },
+  { name: "self", target: email, role: "administrator" },
+])(
+  "offline creation refuses $name without changing account state",
+  async ({ target, role }) => {
+    const f = fixture(),
+      before = snapshot(f.file);
     const c = await f.open();
     try {
       expect(await c.begin(email, password, codeAt(42, at), vault.open)).toBe(
@@ -250,7 +273,13 @@ test("offline admission, explicit role and duplicate account guard, cancellation
     } finally {
       await c.close();
     }
-  }
+    expect(snapshot(f.file)).toEqual(before);
+  },
+);
+
+test("cancelled staged account preserves all account state", async () => {
+  const f = fixture(),
+    before = snapshot(f.file);
   const c = await f.open();
   try {
     expect(await c.begin(email, password, codeAt(42, at), vault.open)).toBe(
@@ -274,33 +303,35 @@ test("offline admission, explicit role and duplicate account guard, cancellation
   expect(snapshot(f.file)).toEqual(before);
 });
 
-test.each(["user", "observer", "administrator"] as const)(
-  "creates a confirmed %s account atomically without source grants and supports normal login",
+const roles = ["user", "observer", "administrator"] as const;
+
+async function createConfirmedAccount(selectedRole: (typeof roles)[number]) {
+  const f = fixture(),
+    before = snapshot(f.file),
+    c = await f.open();
+  try {
+    expect(await c.begin(email, password, codeAt(42, at), vault.open)).toBe(
+      true,
+    );
+    const target = await c.prepareAccount(newEmail, selectedRole, newPassword);
+    if (!target) throw Error("target missing");
+    const targetId = target.userId;
+    expect(
+      await c.stageAccount(seal(targetId, "target-factor", 47), vault.open),
+    ).toBe(true);
+    expect(snapshot(f.file)).toEqual(before);
+    expect(await c.confirmAccount(codeAt(47, at), vault.open)).toBe(true);
+    expect(await c.confirmAccount(codeAt(47, at), vault.open)).toBe(false);
+    return { f, before, targetId };
+  } finally {
+    await c.close();
+  }
+}
+
+test.each(roles)(
+  "creates a confirmed %s account atomically without source grants",
   async (selectedRole) => {
-    const f = fixture(),
-      before = snapshot(f.file),
-      c = await f.open();
-    let targetId = "";
-    try {
-      expect(await c.begin(email, password, codeAt(42, at), vault.open)).toBe(
-        true,
-      );
-      const target = await c.prepareAccount(
-        newEmail,
-        selectedRole,
-        newPassword,
-      );
-      if (!target) throw Error("target missing");
-      targetId = target.userId;
-      expect(
-        await c.stageAccount(seal(targetId, "target-factor", 47), vault.open),
-      ).toBe(true);
-      expect(snapshot(f.file)).toEqual(before);
-      expect(await c.confirmAccount(codeAt(47, at), vault.open)).toBe(true);
-      expect(await c.confirmAccount(codeAt(47, at), vault.open)).toBe(false);
-    } finally {
-      await c.close();
-    }
+    const { f, before, targetId } = await createConfirmedAccount(selectedRole);
     const after = snapshot(f.file);
     expect(after.accounts.find((v) => v.id === targetId)).toMatchObject({
       email_normalized: newEmail,
@@ -332,6 +363,12 @@ test.each(["user", "observer", "administrator"] as const)(
         observed_at_ms: at,
       },
     ]);
+  },
+);
+test.each(roles)(
+  "rejects replay of the administrator proof after creating a %s account",
+  async (selectedRole) => {
+    const { f } = await createConfirmedAccount(selectedRole);
     const replay = await f.open();
     try {
       expect(
@@ -340,6 +377,12 @@ test.each(["user", "observer", "administrator"] as const)(
     } finally {
       await replay.close();
     }
+  },
+);
+test.each(roles)(
+  "new %s account can complete normal login without source grants",
+  async (selectedRole) => {
+    const { f, targetId } = await createConfirmedAccount(selectedRole);
     const lock = await acquireDatabaseMaintenance(f.file);
     try {
       expect(
@@ -367,7 +410,6 @@ test.each(["user", "observer", "administrator"] as const)(
     }
   },
 );
-
 test("disabling another administrator revokes only its access; self/last administrator cannot be disabled", async () => {
   const f = fixture(),
     before = snapshot(f.file);

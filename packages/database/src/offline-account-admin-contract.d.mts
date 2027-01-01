@@ -24,6 +24,15 @@ export type OfflineAccountAdministration = Readonly<{
   ) => Promise<{ userId: string } | null>;
   stageAccount: (material: Material, open: OpenEnvelope) => Promise<boolean>;
   confirmAccount: (code: unknown, open: OpenEnvelope) => Promise<boolean>;
+  issueInvitation: (
+    email: string | null,
+    role: unknown,
+  ) => Promise<{ token: string; expiresAtMs: number } | null>;
+  cancelInvitation: (email: string | null) => Promise<boolean>;
+  issuePasswordReset: (
+    email: string | null,
+  ) => Promise<{ token: string; expiresAtMs: number } | null>;
+  cancelPasswordReset: (email: string | null) => Promise<boolean>;
   disableAccount: (email: string | null) => Promise<boolean>;
   close: () => Promise<void>;
 }>;

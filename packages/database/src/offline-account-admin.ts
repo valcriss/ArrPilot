@@ -20,10 +20,22 @@ import {
   type OfflineAdminSnapshot,
 } from "./offline-admin-totp-rotation.js";
 import { recordAccountSecurityNotification } from "./local-account-security-events.js";
+import {
+  invitationLifetimeMs,
+  newInvitationToken,
+} from "./local-invitation-token.js";
 import type {
   OfflineAccountAdministration,
   OfflineAccountRole,
 } from "./offline-account-admin-contract.mjs";
+
+import { recordOfflineInvitationEvent } from "./offline-invitation-audit.js";
+import {
+  generatePasswordResetToken,
+  issuePasswordResetWithinWriter,
+  cancelPasswordResetWithinWriter,
+  invalidateDisabledAccountResetLinksWithinWriter,
+} from "./password-reset-links.js";
 
 type OpenEnvelope = (
   envelope: string,
@@ -43,7 +55,7 @@ type Account = {
 type Authority = { owner: OfflineAdminSnapshot; step: bigint };
 const ttl = 120000;
 const day = 86400000;
-function validEmail(v: unknown): v is string {
+export function validAccountInvitationEmail(v: unknown): v is string {
   return (
     typeof v === "string" &&
     v.length <= 254 &&
@@ -52,7 +64,7 @@ function validEmail(v: unknown): v is string {
     /^[^\s@]+@[^\s@]+$/u.test(v)
   );
 }
-function role(v: unknown): v is OfflineAccountRole {
+export function isOfflineAccountRole(v: unknown): v is OfflineAccountRole {
   return v === "administrator" || v === "user" || v === "observer";
 }
 const clockValid = (v: number) => Number.isSafeInteger(v) && v > 0;
@@ -98,7 +110,7 @@ function consumeActor(db: DatabaseSync, a: Authority) {
       ).changes === 1
   );
 }
-function audit(
+export function auditOfflineAccountTransition(
   db: DatabaseSync,
   actor: string,
   target: string,
@@ -212,7 +224,8 @@ export async function openOfflineAccountAdministration(
           let s: OfflineAdminSnapshot | null = null;
           const db = openOfflineWalDatabase(lease.database, true);
           try {
-            if (validEmail(email)) s = readOfflineAdminSnapshot(db, email);
+            if (validAccountInvitationEmail(email))
+              s = readOfflineAdminSnapshot(db, email);
           } finally {
             db.close();
           }
@@ -256,9 +269,9 @@ export async function openOfflineAccountAdministration(
       if (phase !== "admitted" || !admin || !fresh()) return null;
       phase = "spent";
       if (
-        !validEmail(email) ||
+        !validAccountInvitationEmail(email) ||
         email === admin.owner.email ||
-        !role(selectedRole) ||
+        !isOfflineAccountRole(selectedRole) ||
         !isSupportedPassword(password)
       )
         return null;
@@ -387,13 +400,36 @@ export async function openOfflineAccountAdministration(
                 now,
                 step,
               );
+              const superseded = db
+                .prepare(
+                  "SELECT id,role_key AS role FROM offline_account_invitations WHERE email_normalized=?",
+                )
+                .get(target.email);
+              if (superseded) {
+                if (
+                  typeof superseded.id !== "string" ||
+                  !isOfflineAccountRole(superseded.role)
+                )
+                  return false;
+                recordOfflineInvitationEvent(
+                  db,
+                  superseded.id,
+                  a.owner.userId,
+                  "superseded-by-account",
+                  superseded.role,
+                  now,
+                );
+                db.prepare(
+                  "DELETE FROM offline_account_invitations WHERE email_normalized=?",
+                ).run(target.email);
+              }
               recordAccountSecurityNotification(
                 db,
                 target.userId,
                 "mfa-enrolled",
                 now,
               );
-              audit(
+              auditOfflineAccountTransition(
                 db,
                 a.owner.userId,
                 target.userId,
@@ -411,12 +447,202 @@ export async function openOfflineAccountAdministration(
         return false;
       }
     },
+    async issueInvitation(email: string | null, selectedRole: unknown) {
+      if (phase !== "admitted" || !admin || !fresh()) return null;
+      const a = admin;
+      phase = "spent";
+      admin = null;
+      if (
+        !validAccountInvitationEmail(email) ||
+        email === a.owner.email ||
+        !isOfflineAccountRole(selectedRole)
+      )
+        return null;
+      try {
+        return await scope.run(() => {
+          const now = clock();
+          if (
+            !clockValid(now) ||
+            !Number.isSafeInteger(now + invitationLifetimeMs) ||
+            !fresh()
+          )
+            return null;
+          const { token, digest } = newInvitationToken();
+          const expiresAtMs = now + invitationLifetimeMs;
+          const committed = transaction((db) => {
+            if (
+              db
+                .prepare("SELECT 1 FROM user_accounts WHERE email_normalized=?")
+                .get(email) ||
+              !db
+                .prepare("SELECT 1 FROM roles WHERE key=? AND is_builtin=1")
+                .get(selectedRole) ||
+              !consumeActor(db, a)
+            )
+              return false;
+            db.prepare(
+              "DELETE FROM offline_account_invitations WHERE expires_at_ms<=?",
+            ).run(now);
+            const existing = db
+              .prepare(
+                "SELECT id,role_key AS role FROM offline_account_invitations WHERE email_normalized=?",
+              )
+              .get(email);
+            const total = Number(
+              db
+                .prepare(
+                  "SELECT count(*) AS n FROM offline_account_invitations",
+                )
+                .get()?.n,
+            );
+            if (!Number.isSafeInteger(total) || (!existing && total >= 200))
+              return false;
+            if (existing) {
+              if (
+                typeof existing.id !== "string" ||
+                !isOfflineAccountRole(existing.role)
+              )
+                return false;
+              recordOfflineInvitationEvent(
+                db,
+                existing.id,
+                a.owner.userId,
+                "superseded",
+                existing.role,
+                now,
+              );
+            }
+            const invitationId = randomUUID();
+            db.prepare(
+              `INSERT INTO offline_account_invitations VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(email_normalized) DO UPDATE SET id=excluded.id,token_digest=excluded.token_digest,issuer_id=excluded.issuer_id,issuer_credential_at_ms=excluded.issuer_credential_at_ms,issuer_factor_id=excluded.issuer_factor_id,role_key=excluded.role_key,created_at_ms=excluded.created_at_ms,expires_at_ms=excluded.expires_at_ms`,
+            ).run(
+              invitationId,
+              email,
+              digest,
+              a.owner.userId,
+              a.owner.credentialUpdatedAt,
+              a.owner.factorId,
+              selectedRole,
+              now,
+              expiresAtMs,
+            );
+            recordOfflineInvitationEvent(
+              db,
+              invitationId,
+              a.owner.userId,
+              "issued",
+              selectedRole,
+              now,
+            );
+            return true;
+          });
+          return committed ? { token, expiresAtMs } : null;
+        });
+      } catch {
+        return null;
+      }
+    },
+    async cancelInvitation(email: string | null) {
+      if (phase !== "admitted" || !admin || !fresh()) return false;
+      const a = admin;
+      phase = "spent";
+      admin = null;
+      if (!validAccountInvitationEmail(email)) return false;
+      try {
+        return await scope.run(() =>
+          transaction((db) => {
+            const now = clock();
+            if (!clockValid(now) || !consumeActor(db, a)) return false;
+            const pending = db
+              .prepare(
+                "SELECT id,role_key AS role FROM offline_account_invitations WHERE email_normalized=?",
+              )
+              .get(email);
+            if (
+              !pending ||
+              typeof pending.id !== "string" ||
+              !isOfflineAccountRole(pending.role)
+            )
+              return false;
+            if (
+              db
+                .prepare(
+                  "DELETE FROM offline_account_invitations WHERE email_normalized=?",
+                )
+                .run(email).changes !== 1
+            )
+              return false;
+            recordOfflineInvitationEvent(
+              db,
+              pending.id,
+              a.owner.userId,
+              "cancelled",
+              pending.role,
+              now,
+            );
+            return true;
+          }),
+        );
+      } catch {
+        return false;
+      }
+    },
+    async issuePasswordReset(email: string | null) {
+      if (phase !== "admitted" || !admin || !fresh()) return null;
+      const a = admin;
+      phase = "spent";
+      admin = null;
+      if (!validAccountInvitationEmail(email)) return null;
+      try {
+        return await scope.run(() => {
+          const now = clock();
+          const material = generatePasswordResetToken();
+          let result: { token: string; expiresAtMs: number } | null = null;
+          const committed = transaction((db) => {
+            if (!clockValid(now) || !consumeActor(db, a)) return false;
+            result = issuePasswordResetWithinWriter(
+              db,
+              a.owner,
+              email,
+              now,
+              material,
+            );
+            return result !== null;
+          });
+          return committed ? result : null;
+        });
+      } catch {
+        return null;
+      }
+    },
+    async cancelPasswordReset(email: string | null) {
+      if (phase !== "admitted" || !admin || !fresh()) return false;
+      const a = admin;
+      phase = "spent";
+      admin = null;
+      if (!validAccountInvitationEmail(email)) return false;
+      try {
+        return await scope.run(() =>
+          transaction((db) => {
+            const now = clock();
+            return (
+              clockValid(now) &&
+              consumeActor(db, a) &&
+              cancelPasswordResetWithinWriter(db, a.owner.userId, email, now)
+            );
+          }),
+        );
+      } catch {
+        return false;
+      }
+    },
     async disableAccount(email: string | null) {
       if (phase !== "admitted" || !admin || !fresh()) return false;
       const a = admin;
       phase = "spent";
       admin = null;
-      if (!validEmail(email) || email === a.owner.email) return false;
+      if (!validAccountInvitationEmail(email) || email === a.owner.email)
+        return false;
       try {
         return await scope.run(() => {
           const now = clock();
@@ -432,7 +658,7 @@ export async function openOfflineAccountAdministration(
               !target ||
               !identifier(target.id) ||
               target.id === a.owner.userId ||
-              !role(target.role)
+              !isOfflineAccountRole(target.role)
             )
               return false;
             if (
@@ -453,7 +679,39 @@ export async function openOfflineAccountAdministration(
               .run(target.id, target.role);
             if (changed.changes !== 1) return false;
             revoke(db, target.id, now);
-            audit(
+            if (
+              !invalidateDisabledAccountResetLinksWithinWriter(
+                db,
+                a.owner.userId,
+                target.id,
+                now,
+              )
+            )
+              return false;
+            const issuerInvitations = db
+              .prepare(
+                "SELECT id,role_key AS role FROM offline_account_invitations WHERE issuer_id=?",
+              )
+              .all(target.id);
+            for (const pending of issuerInvitations) {
+              if (
+                typeof pending.id !== "string" ||
+                !isOfflineAccountRole(pending.role)
+              )
+                return false;
+              recordOfflineInvitationEvent(
+                db,
+                pending.id,
+                a.owner.userId,
+                "issuer-disabled",
+                pending.role,
+                now,
+              );
+            }
+            db.prepare(
+              "DELETE FROM offline_account_invitations WHERE issuer_id=?",
+            ).run(target.id);
+            auditOfflineAccountTransition(
               db,
               a.owner.userId,
               target.id,

@@ -103,6 +103,12 @@ Avec le runtime arrêté, le même montage de la clé privée et le volume exist
 
 Runtime arrêté, même montage privé de la clé et volume existant, commande opérateur `password-reset-terminal`. Le compte actif prouve son authentificateur TOTP confirmé et choisit un nouveau mot de passe en privé. Confirmation explicite, preuve locale brève, révocation des sessions et grants OAuth du compte. Aucun argument secret, aucun facteur retiré, aucune route distante, pas de réactivation d'un compte désactivé. Ne jamais régénérer la clé ni relancer l'initialiseur pour récupérer un mot de passe.
 
+### Invitations locales
+
+Runtime arrêté, `password-reset-issue-terminal` ou `password-reset-cancel-terminal` émet ou annule un lien de réinitialisation (30 min) pour un compte confirmé. Le destinataire utilise `https://<hôte>/password-reset#<jeton>` et son TOTP existant ; aucune session automatique. Aucun envoi SMTP.
+
+Runtime arrêté, même volume et montage de clé privée, commandes `invitation-issue-terminal`, `invitation-cancel-terminal` et `invitation-accept-terminal`. L'émetteur prouve mot de passe + TOTP, fixe identité et rôle et reçoit le jeton privé à usage unique haché (48 h). Le destinataire saisit le jeton, son mot de passe et confirme le nouvel authentificateur avant toute création de compte. Ne transmettez jamais de jeton dans les arguments ou logs. Aucun accès MCP ni envoi SMTP. Un lien Web peut être transmis manuellement au destinataire : `https://<hôte>/invitation#<jeton>`, avec le jeton uniquement après le fragment `#`. Une restauration supprime toutes les invitations de l’archive, sans réactiver les anciens jetons ; l’aperçu indique leur nombre.
+
 ### Proxy HTTPS (qualification, sans routage automatique)
 
 - **Proxy sur l'hôte** : le Compose publie uniquement `127.0.0.1:8080` par
