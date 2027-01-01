@@ -1463,3 +1463,121 @@ test("passkey is a real signed alternative factor bound to the exact password pr
   );
   assert.equal(counter(), 2);
 });
+test("compiled password-proof registry explicitly admits policy-compliant missing factor and restricts required enrollment", async (t) => {
+  const { file, input, withDb, vault, admin } = await enrolledFixture(t);
+  const owner = "fixture-mfa-observer",
+    email = "observer@fixture.invalid",
+    factor = "a0000000-0000-4000-8000-000000000022";
+  let at = Date.now(),
+    tick = 1;
+  withDb((db) => {
+    const hash = db
+      .prepare(
+        "SELECT password_hash FROM account_password_credentials WHERE user_id=?",
+      )
+      .get(admin.id).password_hash;
+    db.prepare(
+      "INSERT INTO user_accounts VALUES(?,?,1,'observer',CURRENT_TIMESTAMP)",
+    ).run(owner, email);
+    db.prepare("INSERT INTO account_password_credentials VALUES(?,?,?)").run(
+      owner,
+      hash,
+      at - 60000,
+    );
+  });
+  const registry = createWebLoginPasswordProofs(
+    file,
+    (op) => op(),
+    () => tick,
+    () => at,
+  );
+  async function proofFor(address = email) {
+    const a = {},
+      p = await registry.issue(a, address, input.password);
+    assert.ok(p);
+    return [a, p];
+  }
+  const a = await proofFor();
+  assert.equal(await registry.passwordOnlyAllowed({}, a[1]), false);
+  assert.equal(await registry.firstFactorDisposition({}, a[1]), null);
+  assert.equal(await registry.beginFirstFactor({}, a[1]), null);
+  assert.equal(await registry.completePasswordOnly({}, a[1]), null);
+  assert.equal(await registry.passwordOnlyAllowed(...a), true);
+  assert.equal(
+    await registry.firstFactorDisposition(...a),
+    "password-only-permitted",
+  );
+  const result = await registry.completePasswordOnly(...a);
+  assert.ok(result?.token);
+  assert.equal(await registry.completePasswordOnly(...a), null);
+  withDb((db) =>
+    db
+      .prepare("UPDATE installation_mfa_policy SET mode='all',revision=2")
+      .run(),
+  );
+  const b = await proofFor();
+  assert.equal(await registry.passwordOnlyAllowed(...b), false);
+  assert.equal(
+    await registry.firstFactorDisposition(...b),
+    "enrollment-required",
+  );
+  assert.equal(await registry.completePasswordOnly(...b), null);
+  const c = await registry.beginFirstFactor(...b);
+  assert.ok(c);
+  assert.equal(await registry.beginFirstFactor(...b), null);
+  assert.equal(await registry.passwordOnlyAllowed(...b), false);
+  assert.equal(await registry.completePasswordOnly(...b), null);
+  assert.equal(
+    await registry.completeTotp(...b, fixtureCodeAt(at), vault.open),
+    null,
+  );
+  const envelope = vault.seal(seed, {
+    purpose: "totp",
+    ownerId: owner,
+    recordId: factor,
+  });
+  assert.ok(envelope);
+  assert.equal(
+    await c.stage(
+      { ownerId: owner, factorId: factor, secretEnvelope: envelope },
+      vault.open,
+    ),
+    true,
+  );
+  assert.equal(await c.confirm(fixtureCodeAt(at), vault.open), true);
+  assert.equal(await c.confirm(fixtureCodeAt(at), vault.open), false);
+  registry.cancel(b[0]);
+  assert.equal(
+    withDb(
+      (db) =>
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM web_sessions WHERE user_id=? AND revoked_at_ms IS NULL",
+          )
+          .get(owner).n,
+    ),
+    0,
+  );
+  at += 30000;
+  const fresh = await proofFor();
+  assert.equal(await registry.firstFactorDisposition(...fresh), null);
+  assert.equal(await registry.passwordOnlyAllowed(...fresh), false);
+  assert.ok(
+    await registry.completeTotp(...fresh, fixtureCodeAt(at), vault.open),
+  );
+  const exhausted = await proofFor();
+  for (let i = 0; i < 5; i++)
+    assert.equal(await registry.completePasswordOnly(...exhausted), null);
+  assert.equal(await registry.passwordOnlyAllowed(...exhausted), false);
+  assert.equal(await registry.firstFactorDisposition(...exhausted), null);
+  assert.equal(await registry.beginFirstFactor(...exhausted), null);
+  assert.equal(await registry.completePasswordOnly(...exhausted), null);
+  const cancelled = await proofFor();
+  registry.cancel(cancelled[0]);
+  assert.equal(await registry.firstFactorDisposition(...cancelled), null);
+  assert.equal(await registry.beginFirstFactor(...cancelled), null);
+  const expired = await proofFor();
+  tick += 120000;
+  assert.equal(await registry.passwordOnlyAllowed(...expired), false);
+  assert.equal(await registry.completePasswordOnly(...expired), null);
+});

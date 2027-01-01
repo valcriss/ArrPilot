@@ -1,3 +1,7 @@
+import {
+  seedFictionalConfirmedMfa,
+  recordFictionalMfaSession,
+} from "./fictional-mfa-session.mjs";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createSecretKey } from "node:crypto";
@@ -6,7 +10,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { URL } from "node:url";
 import { createDurableOAuthReadConsent } from "../src/durable-oauth-read-consent.mjs";
 
 const sourceA = "arr-00000000-0000-0000-0000-000000000001";
@@ -19,40 +22,13 @@ const digestA = Buffer.alloc(32, 10),
   digestB = Buffer.alloc(32, 11),
   digestOther = Buffer.alloc(32, 12);
 const start = 1700000000000;
-const migrations = [
-  "20261207164000_accounts_roles",
-  "20261208044500_web_sessions",
-  "20261209021500_arr_read_grants",
-  "20261209024500_arr_instance_drafts",
-  "20261222125000_arr_active_connections",
-  "20261229224500_oauth_read_consents",
-];
-async function fixture(t, allMigrations = false) {
+async function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "arrpilot-durable-consent-"));
   const file = join(dir, "consent.sqlite");
   let time = start;
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  if (allMigrations) {
-    const { applyMigrations } = await import("./prisma-fixture.mjs");
-    applyMigrations(file);
-  } else {
-    const db = new DatabaseSync(file);
-    try {
-      db.exec("PRAGMA foreign_keys=ON");
-      for (const migration of migrations)
-        db.exec(
-          readFileSync(
-            new URL(
-              "../prisma/migrations/" + migration + "/migration.sql",
-              import.meta.url,
-            ),
-            "utf8",
-          ),
-        );
-    } finally {
-      db.close();
-    }
-  }
+  const { applyMigrations } = await import("./prisma-fixture.mjs");
+  applyMigrations(file);
   function sql(callback) {
     const db = new DatabaseSync(file, { allowExtension: false });
     try {
@@ -66,15 +42,17 @@ async function fixture(t, allMigrations = false) {
     for (const [actor, role] of [
       ["owner", "user"],
       ["other", "observer"],
-    ])
+    ]) {
       db.prepare(
         "INSERT INTO user_accounts VALUES (?,?,1,?,CURRENT_TIMESTAMP)",
       ).run(actor, actor + "@fixture.invalid", role);
+      seedFictionalConfirmedMfa(db, actor, start - 2000);
+    }
     for (const [session, actor, d] of [
       ["session-a", "owner", digestA],
       ["session-b", "owner", digestB],
       ["session-other", "other", digestOther],
-    ])
+    ]) {
       db.prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)").run(
         session,
         actor,
@@ -83,6 +61,8 @@ async function fixture(t, allMigrations = false) {
         start - 500,
         start + 86400000,
       );
+      recordFictionalMfaSession(db, actor, session);
+    }
     for (const [id, kind] of [
       [sourceA, "sonarr"],
       [sourceB, "radarr"],
@@ -303,7 +283,7 @@ test("expiry and inactivity are fail closed even after clock rollback or a subse
 });
 
 test("canonical migrated schema checks consent FKs/indexes/triggers and restoration purges all consent", async (t) => {
-  const f = await fixture(t, true);
+  const f = await fixture(t);
   const { assertDatabaseSchema } = await import("../src/schema-check.mjs");
   const { resetRestoredAccess, previewRestoreImpact } =
     await import("../src/local-recovery-impact.mjs");

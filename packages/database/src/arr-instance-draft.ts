@@ -1,3 +1,4 @@
+import { readLiveSessionAssurance } from "./mfa-policy-store.mjs";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
@@ -174,7 +175,7 @@ export function createAuthenticatedArrDraftUnderStartupLease(
       day = 86_400_000;
     const row = db
       .prepare(
-        `SELECT s.created_at_ms AS created,s.last_activity_at_ms AS last,s.absolute_expires_at_ms AS expiry
+        `SELECT s.id AS session_id,s.created_at_ms AS created,s.last_activity_at_ms AS last,s.absolute_expires_at_ms AS expiry
        FROM web_sessions s JOIN user_accounts u ON u.id=s.user_id JOIN roles r ON r.key=u.role_key
        JOIN account_password_credentials p ON p.user_id=u.id
        JOIN totp_factors f ON f.user_id=u.id AND f.confirmed_at_ms IS NOT NULL
@@ -184,6 +185,8 @@ export function createAuthenticatedArrDraftUnderStartupLease(
       .get(digest, actorId);
     if (
       !row ||
+      typeof row.session_id !== "string" ||
+      readLiveSessionAssurance(db, row.session_id, actorId, now) !== "mfa" ||
       typeof row.created !== "number" ||
       typeof row.last !== "number" ||
       typeof row.expiry !== "number" ||

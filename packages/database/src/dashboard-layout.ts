@@ -1,3 +1,4 @@
+import { readLiveSessionAssurance } from "./mfa-policy-store.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { isSupportedWalEngine } from "./wal-maintenance.mjs";
@@ -30,7 +31,7 @@ function validSession(
 ) {
   const s = db
     .prepare(
-      `SELECT s.created_at_ms AS created,s.last_activity_at_ms AS last,s.absolute_expires_at_ms AS expiry
+      `SELECT s.id AS session_id,s.created_at_ms AS created,s.last_activity_at_ms AS last,s.absolute_expires_at_ms AS expiry
  FROM web_sessions s JOIN user_accounts u ON u.id=s.user_id JOIN roles r ON r.key=u.role_key
  WHERE s.user_id=? AND s.token_digest=? AND s.revoked_at_ms IS NULL AND u.is_active=1
  AND r.is_builtin=1 AND r.key IN ('administrator','user','observer') LIMIT 1`,
@@ -38,6 +39,8 @@ function validSession(
     .get(actor, digest);
   return (
     !!s &&
+    typeof s.session_id === "string" &&
+    readLiveSessionAssurance(db, s.session_id, actor, now) !== null &&
     integer(s.created, 1, now) &&
     integer(s.last, s.created, now) &&
     integer(s.expiry, now + 1, s.created + 30 * day) &&

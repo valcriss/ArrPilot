@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import type { Locale } from "./i18n";
 
 const labels = {
+  "mfa-removed": [
+    "Seconds facteurs retirés ; accès révoqués",
+    "Second factors removed; access revoked",
+  ],
   "mfa-enrolled": ["Second facteur activé", "Second factor enrolled"],
   "arr-read-grant-activated": [
     "Droit de lecture Arr activé",

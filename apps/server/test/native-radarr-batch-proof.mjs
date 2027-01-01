@@ -1,3 +1,7 @@
+import {
+  seedFictionalPasswordCredential,
+  recordFictionalMfaSession,
+} from "../../../packages/database/test/fictional-mfa-session.mjs";
 import { Buffer } from "node:buffer";
 import process from "node:process";
 import assert from "node:assert/strict";
@@ -267,6 +271,7 @@ export async function qualifyNativeRadarrBatch({
         }),
       );
       const now = Date.now();
+      seedFictionalPasswordCredential(db, actor, now - 3000);
       db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
         actor + "-session",
         actor,
@@ -275,6 +280,7 @@ export async function qualifyNativeRadarrBatch({
         now - 1000,
         now + 600000,
       );
+      recordFictionalMfaSession(db, actor, actor + "-session");
       db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')").run(
         actor,
         source,

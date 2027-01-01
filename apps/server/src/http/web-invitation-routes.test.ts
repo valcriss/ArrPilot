@@ -195,6 +195,7 @@ test("trusted-edge routes require exact origin and separate authenticated invita
       "192.0.2.1",
       challenge,
       "fixture-long-password",
+      false,
     );
     const confirmed = await send(
       "/api/v1/invitation/confirm",

@@ -1,3 +1,5 @@
+import { readMfaPolicy } from "./mfa-policy-store.mjs";
+import { signInDisposition } from "./mfa-policy-model.mjs";
 import { Buffer } from "node:buffer";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { performance } from "node:perf_hooks";
@@ -224,6 +226,34 @@ export function createInvitationRedemptionUnderLease(
         return null;
       }
     },
+    async canSkipFactor() {
+      if (phase !== "admitted" || !invite || !account || !fresh()) return false;
+      const row = invite;
+      try {
+        return await run(() => {
+          const db = openOfflineWalDatabase(file, true);
+          try {
+            const now = clock(),
+              policy = readMfaPolicy(db);
+            return (
+              !!policy &&
+              same(row, pending(db, row.digest, now)) &&
+              fresh() &&
+              signInDisposition({
+                policy: policy.mode,
+                role: row.role,
+                factor: "missing",
+                active: true,
+              }) === "password-only-permitted"
+            );
+          } finally {
+            db.close();
+          }
+        });
+      } catch {
+        return false;
+      }
+    },
     async preparePassword(password: unknown) {
       if (phase !== "admitted" || !account || !invite || !fresh()) return false;
       phase = "spent";
@@ -235,6 +265,99 @@ export function createInvitationRedemptionUnderLease(
           account.hash = hash;
           phase = "prepared";
           return true;
+        });
+      } catch {
+        return false;
+      }
+    },
+    async completeWithoutMfa(confirmed: unknown, open: OpenEnvelope) {
+      if (
+        confirmed !== true ||
+        phase !== "prepared" ||
+        !invite ||
+        !account?.hash ||
+        !fresh()
+      )
+        return false;
+      const row = invite,
+        target = account,
+        hash = account.hash;
+      phase = "spent";
+      invite = account = staged = null;
+      try {
+        return await run(() => {
+          const seed = issuerSeed(open, row);
+          if (!seed) return false;
+          try {
+            const now = clock();
+            if (
+              seed.length !== totpSecretBytes ||
+              !timestamp(now) ||
+              now < row.createdAt ||
+              now >= row.expiresAt ||
+              !fresh()
+            )
+              return false;
+            const db = openOfflineWalDatabase(file, false);
+            try {
+              db.exec("BEGIN IMMEDIATE");
+              const policy = readMfaPolicy(db);
+              if (
+                !policy ||
+                signInDisposition({
+                  policy: policy.mode,
+                  role: row.role,
+                  factor: "missing",
+                  active: true,
+                }) !== "password-only-permitted" ||
+                !same(row, pending(db, row.digest, now)) ||
+                !fresh()
+              )
+                return false;
+              if (
+                db
+                  .prepare(
+                    "DELETE FROM offline_account_invitations WHERE email_normalized=? AND token_digest=? AND issuer_id=? AND expires_at_ms=?",
+                  )
+                  .run(row.email, row.digest, row.issuer.userId, row.expiresAt)
+                  .changes !== 1
+              )
+                return false;
+              db.prepare(
+                "INSERT INTO user_accounts(id,email_normalized,is_active,role_key,created_at) VALUES(?,?,1,?,CURRENT_TIMESTAMP)",
+              ).run(target.userId, row.email, row.role);
+              db.prepare(
+                "INSERT INTO account_password_credentials(user_id,password_hash,updated_at_ms) VALUES(?,?,?)",
+              ).run(target.userId, hash, now);
+              recordOfflineInvitationEvent(
+                db,
+                row.id,
+                target.userId,
+                "redeemed",
+                row.role,
+                now,
+              );
+              auditOfflineAccountTransition(
+                db,
+                row.issuer.userId,
+                target.userId,
+                "account-created",
+                row.role,
+                now,
+              );
+              if (!fresh()) return false;
+              db.exec("COMMIT");
+              return true;
+            } finally {
+              try {
+                if (db.isTransaction) db.exec("ROLLBACK");
+              } finally {
+                db.close();
+              }
+            }
+          } finally {
+            seed.fill(0);
+          }
         });
       } catch {
         return false;

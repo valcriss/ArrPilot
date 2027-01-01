@@ -1,44 +1,47 @@
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
 import { PrismaClient } from "./generated/prisma/client.js";
 import type { WebSessionSnapshot } from "./startup-check.mjs";
+import { withArrConnectionRead } from "./arr-active-connection.js";
+import { readSessionAssuranceForResolution } from "./mfa-policy-store.mjs";
 
 /** The caller must own the verified startup lease for this canonical file. */
 export async function readWebSessionUnderStartupLease(
   canonical: string,
   digest: Uint8Array<ArrayBuffer>,
 ): Promise<WebSessionSnapshot | null> {
-  const client = new PrismaClient({
-    adapter: new PrismaBetterSqlite3({
-      url: canonical,
-      readonly: true,
-      fileMustExist: true,
-      timeout: 2_000,
-    }),
-  });
   try {
-    const row = await client.webSession.findUnique({
-      // The owner check is part of the same read as the session lookup.
-      where: {
-        tokenDigest: digest,
+    return withArrConnectionRead(canonical, (db) => {
+      const row = db
+        .prepare(
+          "SELECT s.id,s.user_id,s.created_at_ms,s.last_activity_at_ms,s.absolute_expires_at_ms FROM web_sessions s JOIN user_accounts u ON u.id=s.user_id AND u.is_active=1 WHERE s.token_digest=? AND s.revoked_at_ms IS NULL",
+        )
+        .get(digest);
+      if (
+        !row ||
+        typeof row.id !== "string" ||
+        typeof row.user_id !== "string" ||
+        typeof row.created_at_ms !== "number" ||
+        typeof row.last_activity_at_ms !== "number" ||
+        typeof row.absolute_expires_at_ms !== "number" ||
+        ![
+          row.created_at_ms,
+          row.last_activity_at_ms,
+          row.absolute_expires_at_ms,
+        ].every(Number.isSafeInteger) ||
+        !readSessionAssuranceForResolution(db, row.id, row.user_id)
+      )
+        return null;
+      return Object.freeze({
+        userId: row.user_id,
+        createdAtMs: BigInt(row.created_at_ms),
+        lastActivityAtMs: BigInt(row.last_activity_at_ms),
+        absoluteExpiresAtMs: BigInt(row.absolute_expires_at_ms),
+        accountActive: true,
         revokedAtMs: null,
-        user: { is: { isActive: true } },
-      },
-      select: {
-        userId: true,
-        createdAtMs: true,
-        lastActivityAtMs: true,
-        absoluteExpiresAtMs: true,
-      },
+      });
     });
-    return row === null
-      ? null
-      : Object.freeze({
-          ...row,
-          accountActive: true,
-          revokedAtMs: null,
-        });
-  } finally {
-    await client.$disconnect();
+  } catch {
+    return null;
   }
 }
 

@@ -330,3 +330,122 @@ test("duration is selected at the password proof and cannot be changed by factor
   );
   await service.close();
 });
+import { Buffer } from "node:buffer";
+import { createSecretEnvelope } from "@arrpilot/security";
+const enrollmentVault = createSecretEnvelope(
+  "fixture",
+  new Map([["fixture", Buffer.alloc(32, 21)]]),
+);
+function enrollmentStore() {
+  const ceremony = {
+    ownerId: "fixture-owner",
+    email: "admin@example.test",
+    stage: vi.fn(async () => true),
+    confirm: vi.fn(async () => true),
+    close: vi.fn(),
+  };
+  const store = {
+    ...fixture(),
+    webLoginFirstFactorDisposition: vi.fn<
+      NonNullable<Store["webLoginFirstFactorDisposition"]>
+    >(async () => "enrollment-required"),
+    beginWebLoginFirstFactor: vi.fn<
+      NonNullable<Store["beginWebLoginFirstFactor"]>
+    >(async () => ceremony),
+    webLoginPasswordOnlyAllowed: vi.fn(async () => false),
+  };
+  return { store, ceremony };
+}
+test("enrollment-only browser proof accepts exact challenge and peer, seals material, never issues session, consumes confirmation", async () => {
+  const { store, ceremony } = enrollmentStore(),
+    service = createPrivateWebLogin(
+      store,
+      enrollmentVault.open,
+      { now: () => 1 },
+      enrollmentVault,
+    );
+  const challenge = await service.beginBrowser(input);
+  if (!challenge) throw Error("fixture challenge");
+  expect(challenge.enrollmentDisposition).toBe("enrollment-required");
+  expect(challenge.passwordOnlyAllowed).toBeUndefined();
+  expect(
+    await service.beginFirstFactorBrowser("192.0.2.11", challenge.token),
+  ).toBeNull();
+  expect(await service.beginFirstFactorBrowser(input.peerIp, "bad")).toBeNull();
+  expect(store.beginWebLoginFirstFactor).not.toHaveBeenCalled();
+  const setup = await service.beginFirstFactorBrowser(
+    input.peerIp,
+    challenge.token,
+  );
+  expect(setup?.setupUri).toMatch(/^otpauth:\/\/totp\//u);
+  expect(ceremony.stage).toHaveBeenCalledOnce();
+  expect(
+    await service.beginFirstFactorBrowser(input.peerIp, challenge.token),
+  ).toBeNull();
+  expect(
+    await service.completeBrowser(input.peerIp, challenge.token, "123456"),
+  ).toBeNull();
+  expect(store.completeWebLoginTotp).not.toHaveBeenCalled();
+  expect(
+    await service.confirmFirstFactorBrowser(
+      "192.0.2.11",
+      challenge.token,
+      "123456",
+    ),
+  ).toBe(false);
+  expect(
+    await service.confirmFirstFactorBrowser(
+      input.peerIp,
+      challenge.token,
+      "123456",
+    ),
+  ).toBe(true);
+  expect(ceremony.confirm).toHaveBeenCalledExactlyOnceWith(
+    "123456",
+    enrollmentVault.open,
+  );
+  expect(ceremony.close).toHaveBeenCalledOnce();
+  expect(
+    await service.confirmFirstFactorBrowser(
+      input.peerIp,
+      challenge.token,
+      "123456",
+    ),
+  ).toBe(false);
+  await service.close();
+});
+test("enrollment proof cannot be started after expired challenge or without a vault and stage failure is one-shot", async () => {
+  const { store, ceremony } = enrollmentStore();
+  let now = 1;
+  const service = createPrivateWebLogin(
+    store,
+    enrollmentVault.open,
+    { now: () => now },
+    enrollmentVault,
+  );
+  const a = await service.beginBrowser(input);
+  if (!a) throw Error("fixture challenge");
+  now = 120001;
+  expect(
+    await service.beginFirstFactorBrowser(input.peerIp, a.token),
+  ).toBeNull();
+  const b = await service.beginBrowser(input);
+  if (!b) throw Error("fixture challenge");
+  ceremony.stage.mockResolvedValueOnce(false);
+  expect(
+    await service.beginFirstFactorBrowser(input.peerIp, b.token),
+  ).toBeNull();
+  expect(ceremony.close).toHaveBeenCalledOnce();
+  expect(
+    await service.confirmFirstFactorBrowser(input.peerIp, b.token, "123456"),
+  ).toBe(false);
+  await service.close();
+  const disabled = createPrivateWebLogin(store, () => null, { now: () => 1 });
+  const c = await disabled.beginBrowser(input);
+  if (!c) throw Error("fixture challenge");
+  expect(c.enrollmentDisposition).toBeUndefined();
+  expect(
+    await disabled.beginFirstFactorBrowser(input.peerIp, c.token),
+  ).toBeNull();
+  await disabled.close();
+});

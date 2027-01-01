@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { createSecretEnvelope, readWebSessionDigest } from "@arrpilot/security";
 import { initializeOfflineAdministrator } from "../dist/infrastructure/offline-bootstrap.js";
 import { fixture } from "./bootstrap-fixture.mjs";
+import { insertSessionAssuranceWithinWriter } from "../../../packages/database/dist/mfa-policy-store.mjs";
 
 const keyId = "installation-v1";
 const stepMs = 30_000;
@@ -30,7 +31,12 @@ export function localPreviewFixtureCode(
 
 export async function localPreviewFixture(
   t,
-  { previousSessionLifetimeMs = 60_000, initializeSettings = false } = {},
+  {
+    previousSessionLifetimeMs = 60_000,
+    initializeSettings = false,
+    previousSessionId = "prior-preview-session",
+    factorAgeMs = 1000,
+  } = {},
 ) {
   assert.ok(
     Number.isSafeInteger(previousSessionLifetimeMs) &&
@@ -51,23 +57,39 @@ export async function localPreviewFixture(
   try {
     withDb((db) => {
       const now = Date.now();
+      // For the policy journey an intentionally older fictional credential
+      // permits one recovery-code issuance in the previous TOTP time step.
+      // This is before any staged session/factor evidence is inserted.
+      if (factorAgeMs > 1000)
+        db.prepare(
+          "UPDATE account_password_credentials SET updated_at_ms=? WHERE user_id=?",
+        ).run(now - factorAgeMs, admin.id);
       const recordId = "fixture-preview-factor";
       db.prepare("INSERT INTO totp_factors VALUES (?, ?, ?, ?, ?, 0)").run(
         recordId,
         admin.id,
         vault.seal(seed, { purpose: "totp", recordId, ownerId: admin.id }),
-        now - 1000,
-        now - 1000,
+        now - factorAgeMs,
+        now - factorAgeMs,
       );
       db.prepare(
         "INSERT INTO web_sessions VALUES (?, ?, ?, ?, ?, ?, NULL)",
       ).run(
-        "prior-preview-session",
+        previousSessionId,
         admin.id,
         sessionDigest,
         now,
         now,
         now + previousSessionLifetimeMs,
+      );
+      assert.equal(
+        insertSessionAssuranceWithinWriter(
+          db,
+          previousSessionId,
+          admin.id,
+          "mfa",
+        ),
+        true,
       );
     });
   } finally {

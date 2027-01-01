@@ -1,3 +1,7 @@
+import {
+  seedFictionalConfirmedMfa,
+  recordFictionalMfaSession,
+} from "../../../packages/database/test/fictional-mfa-session.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { acquireStartupDatabase } from "@arrpilot/database";
@@ -22,6 +26,7 @@ test("the verified SQLite lease resolves only active session owners without chan
       VALUES ('fixture-owner', 'owner@example.invalid', 1, 'administrator', CURRENT_TIMESTAMP)
     `,
     ).run();
+    seedFictionalConfirmedMfa(db, "fixture-owner", now - 60000);
     db.prepare(
       `
       INSERT INTO web_sessions (
@@ -29,6 +34,7 @@ test("the verified SQLite lease resolves only active session owners without chan
       ) VALUES ('fixture-session', 'fixture-owner', ?, ?, ?, ?)
     `,
     ).run(proof.digest, now, now, now + 2 * day);
+    recordFictionalMfaSession(db, "fixture-owner", "fixture-session");
   });
 
   const lease = await acquireStartupDatabase(file);
@@ -95,6 +101,7 @@ test("the verified SQLite lease resolves only active session owners without chan
         ) VALUES ('fixture-other-session', 'fixture-owner', ?, ?, ?, ?)
       `,
       ).run(activeUntilClose.digest, now, now, now + 2 * day);
+      recordFictionalMfaSession(db, "fixture-owner", "fixture-other-session");
     });
     assert.equal(
       (await lease.readWebSession(activeUntilClose.digest)).userId,

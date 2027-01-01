@@ -47,6 +47,9 @@ import { readWebSessionDigest } from "../../packages/security/src/web-session-to
 import { generateRecoveryCodesOffline } from "../../packages/database/dist/account-recovery-codes.js";
 import { createWebPasswordChange } from "../../apps/server/dist/application/web-password-change.js";
 import { createWebRecoveryCodeManagement } from "../../apps/server/dist/application/web-recovery-code-management.js";
+import { insertSessionAssuranceWithinWriter } from "../../packages/database/dist/mfa-policy-store.mjs";
+import { createFirstFactorManagement } from "../../apps/server/dist/application/first-factor-management.js";
+import { createOwnMfaLifecycle } from "../../apps/server/dist/application/own-mfa-lifecycle.js";
 import { createWebPasskeyManagement } from "../../apps/server/dist/application/web-passkey-management.js";
 import { createPasskeyRelyingParty } from "../../packages/database/dist/index.mjs";
 import { fixtureAuthenticator } from "../../packages/database/test/webauthn-test-fixture.mjs";
@@ -75,7 +78,7 @@ test.skip(
   "Production fixture requires non-root Linux",
 );
 
-function codeFor(seed) {
+function codeFor(seed, at = Date.now()) {
   const bits = Array.from(seed, (c) =>
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0"),
   ).join("");
@@ -84,7 +87,7 @@ function codeFor(seed) {
   );
   try {
     const counter = Buffer.alloc(8);
-    counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+    counter.writeBigUInt64BE(BigInt(Math.floor(at / 30000)));
     const mac = createHmac("sha1", key).update(counter).digest();
     try {
       return String(
@@ -125,7 +128,12 @@ async function startFixture(
   passwordChangeMode = false,
   passkeyMode = false,
   webRecoveryMode = false,
+  mfaPolicyMode = false,
+  missingFactorResetMode = false,
 ) {
+  // Only the production policy test performs a separate administrator
+  // recovery-code sign-in. Browser owner-only scenarios need no extra proof.
+  const adminRecoveryMode = production && mfaPolicyMode;
   const cleanup = [];
   const root = await mkdtemp(
     join(tmpdir(), "arrpilot-web-invitation-browser-"),
@@ -147,7 +155,14 @@ async function startFixture(
   try {
     const seed = await localPreviewFixture(
       { after: (work) => cleanup.push(work) },
-      { initializeSettings: true },
+      {
+        initializeSettings: true,
+        previousSessionLifetimeMs: sessionMode ? 300000 : 60000,
+        previousSessionId: sessionMode
+          ? fixtureAdminSessionId
+          : "prior-preview-session",
+        factorAgeMs: adminRecoveryMode ? 90000 : 1000,
+      },
     );
     const owner = seed.withDb(
       (db) =>
@@ -178,36 +193,52 @@ async function startFixture(
           db.prepare(
             "INSERT INTO account_password_credentials VALUES(?,?,?)",
           ).run(resetTarget, hash, now - 30000);
-          db.prepare("INSERT INTO totp_factors VALUES(?,?,?,?,?,?)").run(
-            "fixture-reset-factor",
-            resetTarget,
-            envelope,
-            now - 60000,
-            now - 30000,
-            0,
-          );
+          if (!missingFactorResetMode)
+            db.prepare("INSERT INTO totp_factors VALUES(?,?,?,?,?,?)").run(
+              "fixture-reset-factor",
+              resetTarget,
+              envelope,
+              now - 60000,
+              now - 30000,
+              0,
+            );
           db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
-            "fixture-reset-session",
+            sessionMode ? fixtureOtherSessionId : "fixture-reset-session",
             resetTarget,
             Buffer.alloc(32, 8),
             now - 1000,
             now,
-            now + 60000,
+            now + (sessionMode ? 300000 : 60000),
           );
+          if (
+            !insertSessionAssuranceWithinWriter(
+              db,
+              sessionMode ? fixtureOtherSessionId : "fixture-reset-session",
+              resetTarget,
+              missingFactorResetMode ? "password-only" : "mfa",
+            )
+          )
+            throw Error("fixture observer evidence");
         });
       } finally {
         bytes.fill(0);
       }
     }
-    if (sessionMode)
-      seed.withDb((db) => {
-        db.prepare(
-          "UPDATE web_sessions SET id=?,absolute_expires_at_ms=? WHERE id='prior-preview-session'",
-        ).run(fixtureAdminSessionId, Date.now() + 300000);
-        db.prepare(
-          "UPDATE web_sessions SET id=?,absolute_expires_at_ms=? WHERE id='fixture-reset-session'",
-        ).run(fixtureOtherSessionId, Date.now() + 300000);
-      });
+    let adminBackupCode;
+    if (adminRecoveryMode) {
+      const prior = Date.now() - 60000;
+      const codes = await generateRecoveryCodesOffline(
+        seed.file,
+        owner,
+        seed.password,
+        localPreviewFixtureCode(Math.floor(prior / 30000)),
+        vault.open,
+        new globalThis.AbortController().signal,
+        () => prior,
+      );
+      if (!codes || codes.length !== 10) throw Error("fixture admin recovery");
+      adminBackupCode = codes[0];
+    }
     let backupCode, backupCodes;
 
     if (recoveryMode) {
@@ -240,6 +271,7 @@ async function startFixture(
       : await openOfflineAccountAdministration(
           seed.file,
           new globalThis.AbortController().signal,
+          adminRecoveryMode ? () => Date.now() - 30000 : Date.now,
         );
     let invitation;
     try {
@@ -248,7 +280,11 @@ async function startFixture(
           !(await local.begin(
             owner,
             seed.password,
-            localPreviewFixtureCode(),
+            adminRecoveryMode
+              ? localPreviewFixtureCode(
+                  Math.floor((Date.now() - 30000) / 30000),
+                )
+              : localPreviewFixtureCode(),
             vault.open,
           ))
         )
@@ -352,7 +388,18 @@ async function startFixture(
       );
       const resetRoute = createWebPasswordResetRoutes(edgeOptions, reset);
 
-      const login = createPrivateWebLogin(lease, vault.open);
+      const login = createPrivateWebLogin(
+        lease,
+        vault.open,
+        {},
+        mfaPolicyMode ? vault : undefined,
+      );
+      const firstFactor = mfaPolicyMode
+        ? createFirstFactorManagement(lease, vault, (op) => queue.run(null, op))
+        : null;
+      const lifecycle = mfaPolicyMode
+        ? createOwnMfaLifecycle(lease, vault.open, (op) => queue.run(null, op))
+        : null;
       const page = sessionMode ? await loadLocalWebPreviewBundle() : null;
       const issued = new Set();
       const change = passwordChangeMode
@@ -397,6 +444,31 @@ async function startFixture(
           ? {
               isSessionIssued: (token) => issued.has(token),
               readLocalWebSessions: lease.readLocalWebSessions,
+              ...(mfaPolicyMode
+                ? {
+                    ownMfaLifecycle: {
+                      read: (actor, digest) =>
+                        lease.readOwnMfaView(actor, digest),
+                      begin: (...args) => firstFactor.begin(...args),
+                      confirm: async (...args) => {
+                        const ok = await firstFactor.confirm(...args);
+                        if (ok) issued.clear();
+                        return ok;
+                      },
+                      cancel: (...args) => firstFactor.cancel(...args),
+                      remove: async (...args) => {
+                        const ok = await lifecycle.remove(...args);
+                        if (ok) issued.clear();
+                        return ok;
+                      },
+                      changePassword: async (...args) => {
+                        const ok = await lifecycle.changePassword(...args);
+                        if (ok) issued.clear();
+                        return ok;
+                      },
+                    },
+                  }
+                : {}),
               ...(webRecoveryMode
                 ? {
                     webRecoveryCodeManagement: {
@@ -464,6 +536,7 @@ async function startFixture(
                     ? passwordChangeMode
                       ? "data-packaged-preview data-private-web-sessions data-private-web-session-activity data-private-web-password-change" +
                         (passkeyMode ? " data-private-web-passkeys" : "") +
+                        (mfaPolicyMode ? " data-private-own-mfa" : "") +
                         (webRecoveryMode
                           ? " data-private-web-recovery-codes"
                           : "") +
@@ -482,6 +555,8 @@ async function startFixture(
         },
         async close() {
           try {
+            firstFactor?.close();
+            lifecycle?.close();
             webRecovery?.close();
             passkeys?.close();
             change?.close();
@@ -566,6 +641,10 @@ async function startFixture(
     return {
       origin,
       invite: invitation?.token,
+      adminId: seed.adminId,
+      adminEmail: seed.email,
+      adminPassword: seed.password,
+      adminBackupCode,
       backupCodes,
       backupCode,
       targets,
@@ -594,6 +673,7 @@ test("production admission consumes a single-use invitation through a real certi
     expect(JSON.parse(start.body)).toEqual({
       email: address,
       role: "observer",
+      canSkipFactor: true,
     });
     const cookie = start.cookies[0].split(";")[0];
     const staged = await f.send(
@@ -1875,6 +1955,465 @@ for (const locale of ["fr-FR", "en-GB"]) {
         await context.clearCookies();
         await login(newCode);
         await expect(panel.locator("strong")).toHaveText("9");
+      } finally {
+        await f.close();
+      }
+    });
+  });
+}
+
+test("administrator policy allows an invited observer to choose password-only and tightening immediately revokes the session over verified HTTPS", async () => {
+  // The new authenticator's confirmation step is consumed. This new scenario
+  // deliberately waits for a genuinely fresh 30-second step, not a bypass.
+  test.setTimeout(65000);
+  const f = await startFixture(
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+  );
+  try {
+    const invitation = "/api/v1/invitation/",
+      login = "/api/v1/demo/login/",
+      policy = "/api/v1/private/admin/mfa-policy";
+    const admitted = await f.send(invitation + "begin", { token: f.invite });
+    expect(admitted.status).toBe(200);
+    expect(JSON.parse(admitted.body)).toEqual({
+      email: address,
+      role: "observer",
+      canSkipFactor: true,
+    });
+    const inviteCookie = admitted.cookies[0].split(";")[0];
+    const created = await f.send(
+      invitation + "password",
+      { password, withoutMfa: true },
+      inviteCookie,
+    );
+    expect(created.status).toBe(200);
+    expect(JSON.parse(created.body)).toEqual({ completed: true });
+    expect(created.cookies.every((c) => c.includes("Max-Age=0"))).toBe(true);
+    const identity = f.withDb((db) =>
+      db
+        .prepare(
+          "SELECT u.id,count(f.id) AS factors FROM user_accounts u LEFT JOIN totp_factors f ON f.user_id=u.id WHERE u.email_normalized=? GROUP BY u.id",
+        )
+        .get(address),
+    );
+    expect(identity?.factors).toBe(0);
+    expect(
+      f.withDb(
+        (db) =>
+          db
+            .prepare("SELECT count(*) AS n FROM web_sessions WHERE user_id=?")
+            .get(identity.id).n,
+      ),
+    ).toBe(0);
+    const proof = await f.send(login + "password", {
+      email: address,
+      password,
+    });
+    expect(proof.status).toBe(204);
+    expect(proof.headers["x-arrpilot-password-only"]).toBe("allowed");
+    const challenge = proof.cookies[0].split(";")[0];
+    expect(
+      (
+        await f.send(login + "password-only", {}, challenge, {
+          Origin: "https://other.invalid",
+        })
+      ).status,
+    ).toBe(403);
+    const signed = await f.send(login + "password-only", {}, challenge);
+    expect(signed.status).toBe(204);
+    const session = signed.cookies
+      .find((c) => c.startsWith("__Host-arrpilot-session="))
+      .split(";")[0];
+    expect(
+      (await f.send("/api/v1/private/web-sessions", undefined, session)).status,
+    ).toBe(200);
+    expect((await f.send(policy, undefined, session)).status).toBe(403);
+    const admin = await f.send(login + "password", {
+      email: f.adminEmail,
+      password: f.adminPassword,
+    });
+    expect(admin.status).toBe(204);
+    expect(admin.headers["x-arrpilot-password-only"]).toBeUndefined();
+    const adminChallenge = admin.cookies[0].split(";")[0];
+    expect(
+      (await f.send(login + "password-only", {}, adminChallenge)).status,
+    ).toBe(401);
+    const strong = await f.send(
+      login + "recovery",
+      { code: f.adminBackupCode },
+      adminChallenge,
+    );
+    expect(strong.status).toBe(204);
+    const adminCookie = strong.cookies
+      .find((c) => c.startsWith("__Host-arrpilot-session="))
+      .split(";")[0];
+    const read = await f.send(policy, undefined, adminCookie);
+    expect(read.status).toBe(200);
+    const current = JSON.parse(read.body);
+    expect(current.mode).toBe("administrator");
+    const changed = await f.send(
+      policy + "/change",
+      {
+        next: "all",
+        revision: current.revision,
+        password: f.adminPassword,
+        code: localPreviewFixtureCode(),
+        confirmed: true,
+      },
+      adminCookie,
+    );
+    expect(changed.status).toBe(200);
+    expect(JSON.parse(changed.body)).toMatchObject({
+      mode: "all",
+      revokedSessions: 1,
+    });
+    expect(
+      (await f.send("/api/v1/private/web-sessions", undefined, session)).status,
+    ).toBe(401);
+    const after = await f.send(login + "password", {
+      email: address,
+      password,
+    });
+    expect(after.status).toBe(204);
+    expect(after.headers["x-arrpilot-password-only"]).toBeUndefined();
+    expect(after.headers["x-arrpilot-enrollment"]).toBe("enrollment-required");
+    expect(
+      (
+        await f.send(
+          login + "password-only",
+          {},
+          after.cookies[0].split(";")[0],
+        )
+      ).status,
+    ).toBe(401);
+    const enrollmentCookie = after.cookies[0].split(";")[0];
+    expect(
+      (
+        await f.send(login + "enroll/begin", {}, enrollmentCookie, {
+          Origin: "https://other.invalid",
+        })
+      ).status,
+    ).toBe(403);
+    const begin = await f.send(login + "enroll/begin", {}, enrollmentCookie);
+    expect(begin.status).toBe(200);
+    const setup = JSON.parse(begin.body).setupUri;
+    const secret = new globalThis.URL(setup).searchParams.get("secret");
+    expect(secret).toMatch(/^[A-Z2-7]{32}$/u);
+    expect(
+      f.withDb(
+        (db) =>
+          db
+            .prepare(
+              "SELECT count(*) AS n FROM web_sessions WHERE user_id=? AND revoked_at_ms IS NULL",
+            )
+            .get(identity.id).n,
+      ),
+    ).toBe(0);
+    const confirmedAt = Date.now();
+    const completed = await f.send(
+      login + "enroll/confirm",
+      { code: codeFor(secret, confirmedAt) },
+      enrollmentCookie,
+    );
+    expect(completed.status).toBe(204);
+    expect(completed.cookies.every((c) => c.includes("Max-Age=0"))).toBe(true);
+    expect(
+      completed.cookies.some((c) => c.startsWith("__Host-arrpilot-session=")),
+    ).toBe(false);
+    expect(
+      (
+        await f.send(
+          login + "enroll/confirm",
+          { code: codeFor(secret, confirmedAt) },
+          enrollmentCookie,
+        )
+      ).status,
+    ).toBe(401);
+    expect(
+      f.withDb(
+        (db) =>
+          db
+            .prepare(
+              "SELECT count(*) AS n FROM web_sessions WHERE user_id=? AND revoked_at_ms IS NULL",
+            )
+            .get(identity.id).n,
+      ),
+    ).toBe(0);
+    const relogin = await f.send(login + "password", {
+      email: address,
+      password,
+    });
+    expect(relogin.status).toBe(204);
+    expect(relogin.headers["x-arrpilot-enrollment"]).toBeUndefined();
+    // Confirmation consumed this step. Wait for the next physical clock
+    // boundary; the production verifier still rejects future/replayed codes.
+    const remaining = Math.max(
+      0,
+      (Math.floor(confirmedAt / 30000) + 1) * 30000 - Date.now() + 350,
+    );
+    if (remaining > 0)
+      await new Promise((resolve) => globalThis.setTimeout(resolve, remaining));
+    const verified = await f.send(
+      login + "totp",
+      { code: codeFor(secret) },
+      relogin.cookies[0].split(";")[0],
+    );
+    expect(verified.status).toBe(204);
+  } finally {
+    await f.close();
+  }
+});
+
+async function openWeakMfaBrowser(locale, page) {
+  const f = await startFixture(
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true,
+    false,
+    true,
+  );
+  try {
+    const fr = locale.startsWith("fr"),
+      login = "/api/v1/demo/login/",
+      invitation = "/api/v1/invitation/",
+      password = "A fictional invited account password",
+      newPassword = "A different fictional invited account password";
+    const invitationAdmitted = await f.send(invitation + "begin", {
+      token: f.invite,
+    });
+    expect(invitationAdmitted.status).toBe(200);
+    expect(
+      (
+        await f.send(
+          invitation + "password",
+          { password, withoutMfa: true },
+          invitationAdmitted.cookies[0].split(";")[0],
+        )
+      ).status,
+    ).toBe(200);
+    const signIn = async (p) => {
+      await page.goto(f.origin + "/login");
+      await page.locator("#email").fill(address);
+      await page.locator("#password").fill(p);
+      await page.locator('button[type="submit"]').click();
+      await expect(page.locator("#password-only-choice")).toBeVisible();
+      const session = page.waitForResponse(
+        (r) => r.url() === f.origin + login + "password-only",
+      );
+      await page.locator("#password-only-choice").click();
+      expect((await session).status()).toBe(204);
+    };
+    await signIn(password);
+    const panel = page.locator('section[aria-labelledby="own-mfa-title"]'),
+      pwd = page.locator('section[aria-labelledby="own-password-title"]');
+    await expect(panel).toBeVisible();
+    await page
+      .getByRole("combobox", { name: /Langue|Language/u })
+      .selectOption(fr ? "fr" : "en");
+    await expect(panel.getByRole("heading")).toHaveText(
+      fr ? "Sécurité de mon compte" : "My account security",
+    );
+    await expect(
+      page.locator('section[aria-labelledby="own-passkeys-title"]'),
+    ).toHaveCount(0);
+    await expect(pwd.locator('[name="code"]')).toHaveCount(0);
+    return { f, fr, password, newPassword, panel, pwd, signIn };
+  } catch (e) {
+    await f.close();
+    throw e;
+  }
+}
+for (const locale of ["fr-FR", "en-GB"]) {
+  test.describe(locale + " optional MFA owner lifecycle", () => {
+    test.use({ locale });
+    test("password-only invited user changes password and signs in with the new password from the Web security panel", async ({
+      page,
+      context,
+    }) => {
+      const { f, fr, password, newPassword, panel, pwd, signIn } =
+        await openWeakMfaBrowser(locale, page);
+      try {
+        await pwd.locator('[name="current"]').fill(password);
+        await pwd.locator('[name="next"]').fill(newPassword);
+        await pwd.locator('[name="repeat"]').fill(newPassword);
+        const changed = page.waitForResponse(
+          (r) => r.url() === f.origin + "/api/v1/private/account/mfa/password",
+        );
+        await pwd
+          .getByRole("button", {
+            name: fr ? "Changer et me déconnecter" : "Change and sign out",
+          })
+          .click();
+        expect((await changed).status()).toBe(204);
+        await expect(page).toHaveURL(f.origin + "/login");
+        expect(
+          (await context.cookies(f.origin)).some(
+            (c) => c.name === "__Host-arrpilot-session",
+          ),
+        ).toBe(false);
+        await signIn(newPassword);
+        await expect(panel).toBeVisible();
+      } finally {
+        await f.close();
+      }
+    });
+    test("password-only invited user enrolls first factor from the Web security panel", async ({
+      page,
+      context,
+    }) => {
+      const { f, fr, password, panel } = await openWeakMfaBrowser(locale, page);
+      try {
+        await panel.locator('[name="password"]').fill(password);
+        await panel
+          .getByRole("button", {
+            name: fr
+              ? "Activer la double authentification"
+              : "Enable two-factor authentication",
+          })
+          .click();
+        const secretElement = panel.locator(".setup-secret");
+        await expect(secretElement).toBeVisible();
+        const secret = new globalThis.URL(
+          await secretElement.textContent(),
+        ).searchParams.get("secret");
+        expect(secret).toMatch(/^[A-Z2-7]{32}$/u);
+        await panel.locator('[name="code"]').fill(codeFor(secret));
+        const confirmed = page.waitForResponse(
+          (r) => r.url() === f.origin + "/api/v1/private/account/mfa/confirm",
+        );
+        await panel
+          .getByRole("button", {
+            name: fr
+              ? "Confirmer et me reconnecter"
+              : "Confirm and sign in again",
+          })
+          .click();
+        expect((await confirmed).status()).toBe(204);
+        await expect(page).toHaveURL(f.origin + "/login");
+        expect(
+          (await context.cookies(f.origin)).some(
+            (c) => c.name === "__Host-arrpilot-session",
+          ),
+        ).toBe(false);
+        const evidence = f.withDb(
+          (db) =>
+            db
+              .prepare(
+                "SELECT count(*) AS n FROM totp_factors f JOIN user_accounts u ON u.id=f.user_id WHERE u.email_normalized=? AND f.confirmed_at_ms IS NOT NULL",
+              )
+              .get(address).n,
+        );
+        expect(evidence).toBe(1);
+      } finally {
+        await f.close();
+      }
+    });
+  });
+}
+
+test("production password reset link for an unenrolled account is one-shot and no session is created over verified HTTPS", async () => {
+  const f = await startFixture(
+    true,
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+  );
+  try {
+    const body = { token: f.invite, password: resetPassword, code: "" };
+    expect(
+      (await f.send("/api/v1/password-reset", { ...body, code: "123456" }))
+        .status,
+    ).toBe(400);
+    const r = await f.send("/api/v1/password-reset", body);
+    expect(r.status).toBe(204);
+    expect(r.cookies).toEqual([]);
+    expect((await f.send("/api/v1/password-reset", body)).status).toBe(400);
+    const state = f.withDb((db) =>
+      db
+        .prepare(
+          "SELECT c.password_hash,s.revoked_at_ms FROM account_password_credentials c JOIN web_sessions s ON s.user_id=c.user_id WHERE c.user_id=?",
+        )
+        .get(resetTarget),
+    );
+    expect(state.revoked_at_ms).toBeGreaterThan(0);
+    expect(await verifyPassword(resetPassword, state.password_hash)).toBe(true);
+    expect(
+      f.withDb(
+        (db) =>
+          db
+            .prepare("SELECT count(*) AS n FROM totp_factors WHERE user_id=?")
+            .get(resetTarget).n,
+      ),
+    ).toBe(0);
+  } finally {
+    await f.close();
+  }
+});
+for (const locale of ["fr-FR", "en-GB"]) {
+  test.describe(locale + " reset without enrolled factor", () => {
+    test.use({ locale });
+    test("unenrolled recipient resets with an explicitly blank code from the Web form", async ({
+      page,
+      context,
+    }) => {
+      const f = await startFixture(
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+      );
+      try {
+        const fr = locale.startsWith("fr");
+        await page.goto(f.origin + "/password-reset#" + f.invite);
+        await page.locator("#password").fill(resetPassword);
+        await page.locator("#repeat").fill(resetPassword);
+        await expect(page.locator("#code")).toHaveValue("");
+        const result = page.waitForResponse(
+          (r) => r.url() === f.origin + "/api/v1/password-reset",
+        );
+        await page.locator("#confirm-label").click();
+        expect((await result).status()).toBe(204);
+        await expect(page.locator("#status")).toContainText(
+          fr
+            ? "inscris un authentificateur si nécessaire"
+            : "enroll an authenticator if required",
+        );
+        expect(
+          (await context.cookies(f.origin)).some(
+            (c) => c.name === "__Host-arrpilot-session",
+          ),
+        ).toBe(false);
+        expect(
+          f.withDb(
+            (db) =>
+              db.prepare("SELECT count(*) AS n FROM password_reset_links").get()
+                .n,
+          ),
+        ).toBe(0);
       } finally {
         await f.close();
       }

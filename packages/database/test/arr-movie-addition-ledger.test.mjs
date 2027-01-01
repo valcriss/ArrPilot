@@ -1,3 +1,7 @@
+import {
+  seedFictionalPasswordCredential,
+  recordFictionalMfaSession,
+} from "./fictional-mfa-session.mjs";
 import { createHash } from "node:crypto";
 import { Buffer } from "node:buffer";
 import assert from "node:assert/strict";
@@ -96,6 +100,7 @@ async function fixture(t) {
         a,
         factor,
       );
+      seedFictionalPasswordCredential(db, a, now - 3000);
       db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
         a + "-session",
         a,
@@ -104,6 +109,7 @@ async function fixture(t) {
         now - 1000,
         now + 120000,
       );
+      recordFictionalMfaSession(db, a, a + "-session");
       db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')").run(
         a,
         source,

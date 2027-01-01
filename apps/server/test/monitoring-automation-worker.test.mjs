@@ -1,3 +1,4 @@
+import { recordFictionalMfaSession } from "../../../packages/database/test/fictional-mfa-session.mjs";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { createActiveArrConnections } from "../dist/application/active-arr-connection.js";
@@ -472,18 +473,17 @@ test("lost native response suspends, reopen never retries, explicit fresh MFA GE
     assert.equal((await f.worker().cycle()).state, "idle");
     // A real, distinct fresh fixture session is granted solely for explicit
     // interactive GET-only reconciliation. The worker did not fabricate it.
-    f.f.withDb((db) =>
-      db
-        .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
-        .run(
-          "fresh-reconcile",
-          f.f.adminId,
-          f.token,
-          time - 2000,
-          time - 1000,
-          time + 60000,
-        ),
-    );
+    f.f.withDb((db) => {
+      db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
+        "fresh-reconcile",
+        f.f.adminId,
+        f.token,
+        time - 2000,
+        time - 1000,
+        time + 60000,
+      );
+      recordFictionalMfaSession(db, f.f.adminId, "fresh-reconcile");
+    });
     const exec = createActiveMovieMonitoringExecution({
       ...f.options(),
       monitorConnect: createLocalVerifiedMovieMonitoringChannel(f.native.ca),

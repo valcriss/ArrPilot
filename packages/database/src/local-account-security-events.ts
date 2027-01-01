@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 export const accountSecurityCodes = [
   "mfa-enrolled",
+  "mfa-removed",
   "arr-read-grant-activated",
   "arr-write-grant-activated",
   "arr-write-grant-revoked",

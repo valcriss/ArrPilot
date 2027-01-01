@@ -1,3 +1,4 @@
+import { readLiveSessionAssurance } from "./mfa-policy-store.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
@@ -315,11 +316,13 @@ function transact(file, run) {
 function admin(db, actor, token, now) {
   const r = db
     .prepare(
-      `SELECT s.created_at_ms AS created,s.last_activity_at_ms AS last,s.absolute_expires_at_ms AS expiry FROM web_sessions s JOIN user_accounts u ON u.id=s.user_id JOIN roles r ON r.key=u.role_key JOIN totp_factors f ON f.user_id=u.id AND f.confirmed_at_ms IS NOT NULL WHERE s.token_digest=? AND s.user_id=? AND s.revoked_at_ms IS NULL AND u.is_active=1 AND r.key='administrator' AND r.is_builtin=1 LIMIT 1`,
+      `SELECT s.id AS session_id,s.created_at_ms AS created,s.last_activity_at_ms AS last,s.absolute_expires_at_ms AS expiry FROM web_sessions s JOIN user_accounts u ON u.id=s.user_id JOIN roles r ON r.key=u.role_key JOIN totp_factors f ON f.user_id=u.id AND f.confirmed_at_ms IS NOT NULL WHERE s.token_digest=? AND s.user_id=? AND s.revoked_at_ms IS NULL AND u.is_active=1 AND r.key='administrator' AND r.is_builtin=1 LIMIT 1`,
     )
     .get(token, actor);
   return (
     !!r &&
+    typeof r.session_id === "string" &&
+    readLiveSessionAssurance(db, r.session_id, actor, now) === "mfa" &&
     Number.isSafeInteger(r.created) &&
     Number.isSafeInteger(r.last) &&
     Number.isSafeInteger(r.expiry) &&

@@ -1609,7 +1609,7 @@ test("private password reset issuance and cancellation never mutate credentials 
         .get(g.adminId),
       now = Date.now();
     db.prepare(
-      "INSERT INTO password_reset_links VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO password_reset_links(id,target_id,token_digest,issuer_id,issuer_credential_at_ms,issuer_factor_id,target_credential_at_ms,target_factor_id,target_role,created_at_ms,expires_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
     ).run(
       "22222222-2222-4222-8222-222222222222",
       g.adminId,

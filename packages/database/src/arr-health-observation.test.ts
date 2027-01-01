@@ -1,3 +1,7 @@
+import {
+  seedFictionalPasswordCredential,
+  recordFictionalMfaSession,
+} from "../test/fictional-mfa-session.mjs";
 import { recordAccountSecurityNotification } from "./local-account-security-events.js";
 import { maintainNotificationRetentionUnderLease } from "./local-notification-retention.js";
 import {
@@ -83,6 +87,7 @@ function fixture(beforeCalendar = false) {
   db.prepare(
     "INSERT INTO user_accounts VALUES (?,?,1,'administrator',CURRENT_TIMESTAMP)",
   ).run("admin", "admin@fixture.invalid");
+  seedFictionalPasswordCredential(db, "admin", at - 2000);
   db.prepare(
     "INSERT INTO user_accounts VALUES (?,?,1,'observer',CURRENT_TIMESTAMP)",
   ).run("observer", "observer@fixture.invalid");
@@ -613,16 +618,18 @@ test("explicit source disable terminates incident and alert evidence without cla
     ).toBe("recorded");
     f.advance(m);
     const token = Buffer.alloc(32, 7);
+    const fixtureSessionId = randomUUID();
     f.db
-      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
       .run(
-        randomUUID(),
+        fixtureSessionId,
         "admin",
         token,
         f.now() - 1000,
         f.now() - 100,
         f.now() + 60000,
       );
+    recordFictionalMfaSession(f.db, "admin", fixtureSessionId);
     expect(
       disableArrConnectionUnderLease(f.file, "admin", f.source, token),
     ).toBe(true);
@@ -654,16 +661,18 @@ test("global system health counters require an active administrator MFA browser 
       "CREATE TABLE _prisma_migrations(finished_at TEXT,rolled_back_at TEXT); INSERT INTO _prisma_migrations VALUES('now',NULL)",
     );
     const token = Buffer.alloc(32, 7);
+    const fixtureSessionId = randomUUID();
     f.db
-      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
       .run(
-        randomUUID(),
+        fixtureSessionId,
         "admin",
         token,
         f.now() - 1000,
         f.now() - 100,
         f.now() + 60000,
       );
+    recordFictionalMfaSession(f.db, "admin", fixtureSessionId);
     const r = readLocalSystemHealthUnderLease(f.file, "admin", token)!;
     expect(r.database).toMatchObject({
       journalMode: "wal",
@@ -710,16 +719,18 @@ test("MCP daily callback statistics aggregate exact counts/latency and require a
   try {
     const token = Buffer.alloc(32, 7);
     function login() {
+      const fixtureSessionId = randomUUID();
       f.db
-        .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+        .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
         .run(
-          randomUUID(),
+          fixtureSessionId,
           "admin",
           token,
           f.now() - 1000,
           f.now() - 100,
           f.now() + 60000,
         );
+      recordFictionalMfaSession(f.db, "admin", fixtureSessionId);
     }
     const tool = "get_instance_health";
     expect(
@@ -973,16 +984,18 @@ test("internal notification events deduplicate persistent alert transitions, enf
   try {
     const b = bind(f.file, f.source)!;
     const digest = Buffer.alloc(32, 7);
+    const fixtureSessionId = randomUUID();
     f.db
-      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
       .run(
-        randomUUID(),
+        fixtureSessionId,
         "admin",
         digest,
         f.now() - 1000,
         f.now() - 100,
         f.now() + 60000,
       );
+    recordFictionalMfaSession(f.db, "admin", fixtureSessionId);
     f.db
       .prepare(
         "INSERT OR REPLACE INTO installation_settings VALUES(1,'fr','Europe/Paris')",
@@ -1132,16 +1145,18 @@ test("global backup alerts preserve evidence on unknown and deduplicate failure/
       "CREATE TABLE _prisma_migrations (id TEXT PRIMARY KEY,finished_at TEXT,rolled_back_at TEXT); INSERT INTO _prisma_migrations VALUES('fixture','2026',NULL)",
     );
     const digest = Buffer.alloc(32, 7);
+    const fixtureSessionId = randomUUID();
     f.db
-      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
       .run(
-        randomUUID(),
+        fixtureSessionId,
         "admin",
         digest,
         f.now() - 1000,
         f.now() - 100,
         f.now() + 60000,
       );
+    recordFictionalMfaSession(f.db, "admin", fixtureSessionId);
     const failed = {
       enabled: true as const,
       state: "failed" as const,
@@ -1205,16 +1220,18 @@ test("delivery outbox requires exact operator binding and MFA approval, retries 
   try {
     const b = bind(f.file, f.source)!;
     const digest = Buffer.alloc(32, 7);
+    const fixtureSessionId = randomUUID();
     f.db
-      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
       .run(
-        randomUUID(),
+        fixtureSessionId,
         "admin",
         digest,
         f.now() - 1000,
         f.now() - 100,
         f.now() + 60000,
       );
+    recordFictionalMfaSession(f.db, "admin", fixtureSessionId);
     const route: DeliveryRouteBinding = {
       id: randomUUID(),
       digest: "a".repeat(64),
@@ -1407,16 +1424,18 @@ test("delivery recovery quarantines admitted claims and restoration invalidates 
   try {
     const b = bind(f.file, f.source)!;
     const digest = Buffer.alloc(32, 7);
+    const fixtureSessionId = randomUUID();
     f.db
-      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
       .run(
-        randomUUID(),
+        fixtureSessionId,
         "admin",
         digest,
         f.now() - 1000,
         f.now() - 100,
         f.now() + 60000,
       );
+    recordFictionalMfaSession(f.db, "admin", fixtureSessionId);
     const route: DeliveryRouteBinding = {
       id: randomUUID(),
       digest: "c".repeat(64),
@@ -1517,16 +1536,18 @@ test("explicit delivery test has durable synthetic receipt, no incident, cooldow
   const f = fixture();
   try {
     const digest = Buffer.alloc(32, 7);
+    const fixtureSessionId = randomUUID();
     f.db
-      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
       .run(
-        randomUUID(),
+        fixtureSessionId,
         "admin",
         digest,
         f.now() - 1000,
         f.now() - 100,
         f.now() + 30 * m,
       );
+    recordFictionalMfaSession(f.db, "admin", fixtureSessionId);
     const route: DeliveryRouteBinding = {
       id: randomUUID(),
       digest: "a".repeat(64),
@@ -1634,16 +1655,18 @@ test("calendar observations establish a quiet baseline, detect explicit date and
   try {
     const b = bind(f.file, f.source)!;
     const digest = Buffer.alloc(32, 7);
+    const fixtureSessionId = randomUUID();
     f.db
-      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
       .run(
-        randomUUID(),
+        fixtureSessionId,
         "admin",
         digest,
         f.now() - 1000,
         f.now() - 100,
         f.now() + 30 * m,
       );
+    recordFictionalMfaSession(f.db, "admin", fixtureSessionId);
     const route: DeliveryRouteBinding = {
       id: randomUUID(),
       digest: "d".repeat(64),
@@ -2104,16 +2127,18 @@ test("restoration suspends external calendar preferences and stranded scan claim
   try {
     const b = bind(f.file, f.source)!,
       digest = Buffer.alloc(32, 7);
+    const fixtureSessionId = randomUUID();
     f.db
-      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
       .run(
-        randomUUID(),
+        fixtureSessionId,
         "admin",
         digest,
         f.now() - 1000,
         f.now() - 100,
         f.now() + 30 * m,
       );
+    recordFictionalMfaSession(f.db, "admin", fixtureSessionId);
     expect(
       setCalendarNotificationPreferenceUnderLease(
         f.file,
@@ -2175,16 +2200,18 @@ test("security throttle evidence is bounded per factor/window and admin-only; ex
       "CREATE TABLE _prisma_migrations (id TEXT PRIMARY KEY,finished_at TEXT,rolled_back_at TEXT); INSERT INTO _prisma_migrations VALUES('fixture','2026',NULL)",
     );
     const digest = Buffer.alloc(32, 7);
+    const fixtureSessionId = randomUUID();
     f.db
-      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
       .run(
-        randomUUID(),
+        fixtureSessionId,
         "admin",
         digest,
         f.now() - 1000,
         f.now() - 100,
         f.now() + 60 * m,
       );
+    recordFictionalMfaSession(f.db, "admin", fixtureSessionId);
     const route: DeliveryRouteBinding = {
       id: randomUUID(),
       digest: "a".repeat(64),
@@ -2404,20 +2431,24 @@ test("account security events are retained and projected only to the exact curre
         recordId: factorId,
       }),
     );
+    seedFictionalPasswordCredential(f.db, "observer", f.now() - 2000);
     for (const [actor, d] of [
       ["admin", digest],
       ["observer", other],
-    ] as const)
+    ] as const) {
+      const fixtureSessionId = randomUUID();
       f.db
-        .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+        .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
         .run(
-          randomUUID(),
+          fixtureSessionId,
           actor,
           d,
           f.now() - 1000,
           f.now() - 100,
           f.now() + 60 * m,
         );
+      recordFictionalMfaSession(f.db, actor, fixtureSessionId);
+    }
     recordAccountSecurityNotification(
       f.db,
       "admin",
@@ -2499,16 +2530,18 @@ test("incident centre acknowledges only an exact open alert under current admini
   try {
     const b = bind(f.file, f.source)!;
     const token = Buffer.alloc(32, 7);
+    const fixtureSessionId = randomUUID();
     f.db
-      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
       .run(
-        randomUUID(),
+        fixtureSessionId,
         "admin",
         token,
         f.now() - 1000,
         f.now() - 100,
         f.now() + 30 * m,
       );
+    recordFictionalMfaSession(f.db, "admin", fixtureSessionId);
     const observe = (state: "operational" | "auth-rejected") =>
       record(f.file, b, { state, observedAtMs: f.now(), latencyMs: 20 });
     expect(observe("auth-rejected")).toBe("recorded");

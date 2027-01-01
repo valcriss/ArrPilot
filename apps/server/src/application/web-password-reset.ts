@@ -65,8 +65,7 @@ export function createWebPasswordReset(
                 !bearer(token) ||
                 !isSupportedPassword(password) ||
                 typeof code !== "string" ||
-                code.length !== 6 ||
-                !/^\d{6}$/u.test(code) ||
+                !/^(?:\d{6})?$/u.test(code) ||
                 bounded.aborted
               )
                 return null;

@@ -1,3 +1,4 @@
+import { readLiveSessionAssurance } from "./mfa-policy-store.mjs";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
@@ -284,12 +285,14 @@ export function runPersonalMediaPreferenceUnderLease(
       }
       const session = db
         .prepare(
-          `SELECT created_at_ms AS created,last_activity_at_ms AS last,absolute_expires_at_ms AS expiry
+          `SELECT id AS session_id,created_at_ms AS created,last_activity_at_ms AS last,absolute_expires_at_ms AS expiry
           FROM web_sessions WHERE user_id=? AND token_digest=? AND revoked_at_ms IS NULL LIMIT 1`,
         )
         .get(actor, digest);
       if (
         !session ||
+        typeof session.session_id !== "string" ||
+        readLiveSessionAssurance(db, session.session_id, actor, now) === null ||
         !numeric(session.created, 1, now) ||
         !numeric(session.last, session.created, now) ||
         !numeric(session.expiry, now + 1, session.created + 30 * day) ||
@@ -374,10 +377,16 @@ export function runPersonalMediaPreferenceUnderLease(
           return invisible;
         const live = db
           .prepare(
-            "SELECT 1 AS live FROM web_sessions WHERE user_id=? AND token_digest=? AND revoked_at_ms IS NULL AND absolute_expires_at_ms>? AND last_activity_at_ms>?",
+            "SELECT id AS session_id FROM web_sessions WHERE user_id=? AND token_digest=? AND revoked_at_ms IS NULL AND absolute_expires_at_ms>? AND last_activity_at_ms>?",
           )
           .get(actor, digest, Date.now(), Date.now() - day);
-        if (!live) return invisible;
+        if (
+          !live ||
+          typeof live.session_id !== "string" ||
+          readLiveSessionAssurance(db, live.session_id, actor, Date.now()) ===
+            null
+        )
+          return invisible;
       } finally {
         if (digest instanceof Uint8Array) digest.fill(0);
       }

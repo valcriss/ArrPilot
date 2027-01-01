@@ -14,7 +14,10 @@ const page = "/invitation";
 const api = "/api/v1/invitation/";
 const paths = ["begin", "password", "confirm", "cancel"] as const;
 const tokenBody = z.strictObject({ token: z.string() });
-const passwordBody = z.strictObject({ password: z.string() });
+const passwordBody = z.strictObject({
+  password: z.string(),
+  withoutMfa: z.boolean().optional(),
+});
 const codeBody = z.strictObject({ code: z.string() });
 const cancelBody = z.strictObject({});
 
@@ -129,6 +132,7 @@ export function createWebInvitationRoutes(
           {
             email: admitted.email,
             role: admitted.role,
+            ...(admitted.canSkipFactor ? { canSkipFactor: true } : {}),
           },
         );
         return true;
@@ -153,6 +157,7 @@ export function createWebInvitationRoutes(
           peer,
           challenge,
           body.value.password,
+          body.value.withoutMfa ?? false,
         );
         if (!result) {
           reply(response, 400, expire());
@@ -162,7 +167,12 @@ export function createWebInvitationRoutes(
           await enrollment.cancel(peer, challenge);
           return true;
         }
-        reply(response, 200, undefined, result);
+        reply(
+          response,
+          200,
+          "completed" in result && result.completed ? expire() : undefined,
+          result,
+        );
         return true;
       }
       if (step === "confirm") {

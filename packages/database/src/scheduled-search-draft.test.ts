@@ -1,3 +1,7 @@
+import {
+  seedFictionalPasswordCredential,
+  recordFictionalMfaSession,
+} from "../test/fictional-mfa-session.mjs";
 import { expect, test, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID, randomBytes } from "node:crypto";
@@ -139,14 +143,17 @@ test("SQLite disabled draft lifecycle: exact binding, persistence, stale cancell
         actor,
         sealed,
       );
-      db.prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)").run(
-        randomUUID(),
+      seedFictionalPasswordCredential(db, actor, now - 2000);
+      const fixtureSessionId = randomUUID();
+      db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
+        fixtureSessionId,
         actor,
         digest,
         now - 1000,
         now - 500,
         now + 60000,
       );
+      recordFictionalMfaSession(db, actor, fixtureSessionId);
     }
     for (const [id, kind] of [
       [source, "radarr"],

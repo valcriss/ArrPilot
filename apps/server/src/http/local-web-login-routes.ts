@@ -347,6 +347,8 @@ import {
   localWebLoginPage,
   localWebLoginPagePolicy,
   productionWebLoginPage,
+  productionEnrollmentWebLoginPage,
+  productionEnrollmentOAuthLoginPage,
   productionPasskeyWebLoginPage,
   productionPasskeyOAuthLoginPage,
   productionExtendedWebLoginPage,
@@ -399,7 +401,11 @@ type Login = Pick<
   Partial<
     Pick<
       ReturnType<typeof createPrivateWebLogin>,
-      "completeRecoveryBrowser" | "completePasskeyBrowser"
+      | "completeRecoveryBrowser"
+      | "completePasskeyBrowser"
+      | "beginFirstFactorBrowser"
+      | "confirmFirstFactorBrowser"
+      | "completePasswordOnlyBrowser"
     >
   > & {
     beginPasskeyBrowser?: (
@@ -519,8 +525,68 @@ const passkeyListSchema = z.strictObject({
     )
     .max(16),
 });
+const loginEnrollmentBeginPath = "/api/v1/demo/login/enroll/begin";
+const loginEnrollmentConfirmPath = "/api/v1/demo/login/enroll/confirm";
+const passwordOnlyPath = "/api/v1/demo/login/password-only";
 const passkeyOptionsPath = "/api/v1/demo/login/passkey/options";
 const passkeyLoginPath = "/api/v1/demo/login/passkey";
+const ownMfaPath = "/api/v1/private/account/mfa";
+const ownMfaMutationPaths = [
+  "/begin",
+  "/confirm",
+  "/cancel",
+  "/remove",
+  "/password",
+].map((s) => ownMfaPath + s);
+const ownMfaViewSchema = z.strictObject({
+  factor: z.enum(["missing", "pending", "confirmed"]),
+  assurance: z.enum(["password-only", "mfa"]),
+  policy: z.enum(["all", "administrator", "optional"]),
+  canEnroll: z.boolean(),
+  canRemove: z.boolean(),
+});
+const ownMfaToken = z
+  .string()
+  .regex(/^tf1_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u);
+const ownMfaCode = z.string().regex(/^\d{6}$/u);
+const ownMfaBeginBody = z.strictObject({ password: z.string().max(256) });
+const ownMfaConfirmBody = z.strictObject({
+  token: ownMfaToken,
+  code: ownMfaCode,
+});
+const ownMfaCancelBody = z.strictObject({ token: ownMfaToken });
+const ownMfaRemoveBody = z.strictObject({
+  password: z.string().max(256),
+  code: ownMfaCode,
+  confirmed: z.literal(true),
+});
+const ownMfaPasswordBody = z.strictObject({
+  current: z.string().max(256),
+  next: z.string().max(256),
+  repeat: z.string().max(256),
+});
+const ownMfaBeginResult = z.strictObject({
+  token: ownMfaToken,
+  setupUri: z.string().max(1024).startsWith("otpauth://totp/"),
+});
+const mfaPolicyPath = "/api/v1/private/admin/mfa-policy";
+const mfaPolicyMode = z.enum(["all", "administrator", "optional"]);
+const mfaPolicyViewSchema = z.strictObject({
+  mode: mfaPolicyMode,
+  revision: z.int().min(1).max(2147483647),
+  updatedAtMs: z.int().positive().nullable(),
+});
+const mfaPolicyChangeSchema = mfaPolicyViewSchema.extend({
+  revokedSessions: z.int().nonnegative(),
+  revokedGrants: z.int().nonnegative(),
+});
+const mfaPolicyProofSchema = z.strictObject({
+  next: mfaPolicyMode,
+  revision: z.int().min(1).max(2147483646),
+  password: z.string().max(256),
+  code: z.string().regex(/^\d{6}$/u),
+  confirmed: z.literal(true),
+});
 const webRecoveryCodePath = "/api/v1/private/account/recovery-codes";
 const webRecoveryCountSchema = z.strictObject({
   remaining: z.int().min(0).max(10),
@@ -931,6 +997,57 @@ export function createLocalWebLoginRoutes(
       actor: string,
       digest: Uint8Array,
     ) => Promise<unknown>;
+    ownMfaLifecycle?: Readonly<{
+      read: (actor: string, digest: Uint8Array) => Promise<unknown>;
+      begin: (
+        peer: string,
+        actor: string,
+        digest: Uint8Array,
+        password: unknown,
+        signal: AbortSignal,
+      ) => Promise<unknown>;
+      confirm: (
+        peer: string,
+        actor: string,
+        digest: Uint8Array,
+        token: unknown,
+        code: unknown,
+        signal: AbortSignal,
+      ) => Promise<boolean>;
+      cancel: (actor: string, digest: Uint8Array, token: unknown) => void;
+      remove: (
+        peer: string,
+        actor: string,
+        digest: Uint8Array,
+        password: unknown,
+        code: unknown,
+        confirmed: unknown,
+        signal: AbortSignal,
+      ) => Promise<boolean>;
+      changePassword: (
+        peer: string,
+        actor: string,
+        digest: Uint8Array,
+        current: unknown,
+        next: unknown,
+        repeat: unknown,
+        signal: AbortSignal,
+      ) => Promise<boolean>;
+    }>;
+    mfaPolicyManagement?: Readonly<{
+      read: (actor: string, digest: Uint8Array) => Promise<unknown>;
+      change: (
+        peer: string,
+        actor: string,
+        digest: Uint8Array,
+        next: unknown,
+        revision: unknown,
+        password: unknown,
+        code: unknown,
+        confirmed: unknown,
+        signal: AbortSignal,
+      ) => Promise<unknown>;
+    }>;
     webRecoveryCodeManagement?: Readonly<{
       count: (actor: string, digest: Uint8Array) => Promise<unknown>;
       generate: (
@@ -1312,6 +1429,8 @@ export function createLocalWebLoginRoutes(
     privateMetrics,
     privateReadiness,
     readAccountSecurityNotifications,
+    ownMfaLifecycle,
+    mfaPolicyManagement,
     webRecoveryCodeManagement,
     passkeyManagement,
     changeOwnWebPassword,
@@ -1401,6 +1520,8 @@ export function createLocalWebLoginRoutes(
       "isSessionIssued",
       "privateReadiness",
       "readAccountSecurityNotifications",
+      "ownMfaLifecycle",
+      "mfaPolicyManagement",
       "webRecoveryCodeManagement",
       "passkeyManagement",
       "changeOwnWebPassword",
@@ -1454,22 +1575,32 @@ export function createLocalWebLoginRoutes(
     !!passkeyManagement &&
     typeof login.beginPasskeyBrowser === "function" &&
     typeof login.completePasskeyBrowser === "function";
+  const passwordOnlyEnabled =
+    extendedEnabled && typeof login.completePasswordOnlyBrowser === "function";
+  const loginEnrollmentEnabled =
+    passkeyEnabled &&
+    typeof login.beginFirstFactorBrowser === "function" &&
+    typeof login.confirmFirstFactorBrowser === "function";
   const loginPage = trustedEdge
-    ? passkeyEnabled
+    ? loginEnrollmentEnabled
       ? options.productionOAuthLoginNavigation
-        ? productionPasskeyOAuthLoginPage
-        : productionPasskeyWebLoginPage
-      : extendedEnabled
+        ? productionEnrollmentOAuthLoginPage
+        : productionEnrollmentWebLoginPage
+      : passkeyEnabled
         ? options.productionOAuthLoginNavigation
-          ? productionExtendedOAuthLoginPage
-          : productionExtendedWebLoginPage
-        : options.productionOAuthLoginNavigation
-          ? recoveryEnabled
-            ? productionOAuthRecoveryLoginPage
-            : productionOAuthLoginPage
-          : recoveryEnabled
-            ? productionWebRecoveryLoginPage
-            : productionWebLoginPage
+          ? productionPasskeyOAuthLoginPage
+          : productionPasskeyWebLoginPage
+        : extendedEnabled
+          ? options.productionOAuthLoginNavigation
+            ? productionExtendedOAuthLoginPage
+            : productionExtendedWebLoginPage
+          : options.productionOAuthLoginNavigation
+            ? recoveryEnabled
+              ? productionOAuthRecoveryLoginPage
+              : productionOAuthLoginPage
+            : recoveryEnabled
+              ? productionWebRecoveryLoginPage
+              : productionWebLoginPage
     : { html: localWebLoginPage, policy: localWebLoginPagePolicy };
   const { origin: webOrigin, cookies } = transport;
   const memberPreviews = new Map<string, FixtureDraftPreview>();
@@ -1585,9 +1716,17 @@ export function createLocalWebLoginRoutes(
           (request.url === "/api/v1/private/web-sessions/revoke" &&
             !!revokeLocalWebSessions &&
             !!readLocalWebSessions) ||
+          (loginEnrollmentEnabled &&
+            (request.url === loginEnrollmentBeginPath ||
+              request.url === loginEnrollmentConfirmPath)) ||
+          (passwordOnlyEnabled && request.url === passwordOnlyPath) ||
           (passkeyEnabled &&
             (request.url === passkeyOptionsPath ||
               request.url === passkeyLoginPath)) ||
+          (!!ownMfaLifecycle &&
+            ownMfaMutationPaths.includes(request.url ?? "")) ||
+          (!!mfaPolicyManagement &&
+            request.url === mfaPolicyPath + "/change") ||
           (!!webRecoveryCodeManagement &&
             request.url === webRecoveryCodePath + "/generate") ||
           (!!passkeyManagement &&
@@ -2140,6 +2279,208 @@ export function createLocalWebLoginRoutes(
           digest.fill(0);
         }
       }
+      if (
+        request.url === ownMfaPath ||
+        ownMfaMutationPaths.includes(request.url ?? "")
+      ) {
+        if (!trustedEdge || !ownMfaLifecycle || !isSessionIssued)
+          return reply(response, 404);
+        const read = request.url === ownMfaPath;
+        if (
+          read
+            ? request.method !== "GET"
+            : request.method !== "POST" || !allowsMutation(request)
+        )
+          return reply(response, 403);
+        const peer = read ? null : transport.mutationClient(request);
+        if (!read && !peer) return reply(response, 403);
+        const token = cookies.read("session", request.rawHeaders);
+        if (!token) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (!session || !isSessionIssued(token)) return reply(response, 401);
+        const digest = readWebSessionDigest(token);
+        if (!digest) return reply(response, 401);
+        const controller = new AbortController(),
+          stop = () => controller.abort();
+        response.once("close", stop);
+        if (response.destroyed) stop();
+        const body = async <T>(schema: z.ZodType<T>) =>
+          readBoundedLocalJson(request.rawHeaders, request, maxBody, schema);
+        const expire = () => [
+          cookies.expire("session"),
+          cookies.expire("challenge"),
+        ];
+        try {
+          if (read) {
+            const result = await ownMfaLifecycle.read(session.userId, digest);
+            if (
+              (await resolveSession(token))?.userId !== session.userId ||
+              !isSessionIssued(token)
+            )
+              return reply(response, 401);
+            const view = ownMfaViewSchema.safeParse(result);
+            return view.success
+              ? reply(response, 200, undefined, view.data)
+              : reply(response, 403);
+          }
+          if (request.url === ownMfaPath + "/begin") {
+            const input = await body(ownMfaBeginBody);
+            if (input.kind !== "ok")
+              return reply(response, bodyStatus(input.kind));
+            if (response.destroyed) return;
+            const result = await ownMfaLifecycle.begin(
+              peer!,
+              session.userId,
+              digest,
+              input.value.password,
+              controller.signal,
+            );
+            const checked = ownMfaBeginResult.safeParse(result);
+            if (!checked.success) return reply(response, 401);
+            if (
+              (await resolveSession(token))?.userId !== session.userId ||
+              !isSessionIssued(token) ||
+              response.destroyed
+            ) {
+              ownMfaLifecycle.cancel(
+                session.userId,
+                digest,
+                checked.data.token,
+              );
+              if (response.destroyed) return;
+              return reply(response, 401);
+            }
+            return reply(response, 200, undefined, checked.data);
+          }
+          if (request.url === ownMfaPath + "/cancel") {
+            const input = await body(ownMfaCancelBody);
+            if (input.kind !== "ok")
+              return reply(response, bodyStatus(input.kind));
+            ownMfaLifecycle.cancel(session.userId, digest, input.value.token);
+            return reply(response, 204);
+          }
+          let committed = false;
+          if (request.url === ownMfaPath + "/confirm") {
+            const input = await body(ownMfaConfirmBody);
+            if (input.kind !== "ok")
+              return reply(response, bodyStatus(input.kind));
+            if (response.destroyed) return;
+            committed = await ownMfaLifecycle.confirm(
+              peer!,
+              session.userId,
+              digest,
+              input.value.token,
+              input.value.code,
+              controller.signal,
+            );
+          } else if (request.url === ownMfaPath + "/remove") {
+            const input = await body(ownMfaRemoveBody);
+            if (input.kind !== "ok")
+              return reply(response, bodyStatus(input.kind));
+            if (response.destroyed) return;
+            committed = await ownMfaLifecycle.remove(
+              peer!,
+              session.userId,
+              digest,
+              input.value.password,
+              input.value.code,
+              input.value.confirmed,
+              controller.signal,
+            );
+          } else {
+            const input = await body(ownMfaPasswordBody);
+            if (input.kind !== "ok")
+              return reply(response, bodyStatus(input.kind));
+            if (response.destroyed) return;
+            committed = await ownMfaLifecycle.changePassword(
+              peer!,
+              session.userId,
+              digest,
+              input.value.current,
+              input.value.next,
+              input.value.repeat,
+              controller.signal,
+            );
+          }
+          if (response.destroyed) return;
+          return committed
+            ? reply(response, 204, expire())
+            : reply(response, 401);
+        } finally {
+          response.off("close", stop);
+          digest.fill(0);
+        }
+      }
+      if (
+        request.url === mfaPolicyPath ||
+        request.url === mfaPolicyPath + "/change"
+      ) {
+        if (!trustedEdge || !mfaPolicyManagement || !isSessionIssued)
+          return reply(response, 404);
+        const read = request.url === mfaPolicyPath;
+        if (
+          read
+            ? request.method !== "GET"
+            : request.method !== "POST" || !allowsMutation(request)
+        )
+          return reply(response, 403);
+        const peer = read ? null : transport.mutationClient(request);
+        if (!read && !peer) return reply(response, 403);
+        const token = cookies.read("session", request.rawHeaders);
+        if (!token) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (!session || !isSessionIssued(token)) return reply(response, 401);
+        const digest = readWebSessionDigest(token);
+        if (!digest) return reply(response, 401);
+        const controller = new AbortController();
+        const stop = () => controller.abort();
+        response.once("close", stop);
+        if (response.destroyed) stop();
+        try {
+          if (read) {
+            const result = await mfaPolicyManagement.read(
+              session.userId,
+              digest,
+            );
+            if (
+              (await resolveSession(token))?.userId !== session.userId ||
+              !isSessionIssued(token)
+            )
+              return reply(response, 401);
+            const view = mfaPolicyViewSchema.safeParse(result);
+            return view.success
+              ? reply(response, 200, undefined, view.data)
+              : reply(response, 403);
+          }
+          const body = await readBoundedLocalJson(
+            request.rawHeaders,
+            request,
+            maxBody,
+            mfaPolicyProofSchema,
+          );
+          if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+          if (response.destroyed) return;
+          const result = await mfaPolicyManagement.change(
+            peer!,
+            session.userId,
+            digest,
+            body.value.next,
+            body.value.revision,
+            body.value.password,
+            body.value.code,
+            body.value.confirmed,
+            controller.signal,
+          );
+          if (!result) return reply(response, 401);
+          const changed = mfaPolicyChangeSchema.safeParse(result);
+          return changed.success
+            ? reply(response, 200, undefined, changed.data)
+            : reply(response, 503);
+        } finally {
+          response.off("close", stop);
+          digest.fill(0);
+        }
+      }
       if (request.url === "/api/v1/private/account/password") {
         if (!trustedEdge || !changeOwnWebPassword || !isSessionIssued)
           return reply(response, 404);
@@ -2236,6 +2577,7 @@ export function createLocalWebLoginRoutes(
                   id: z.uuidv4(),
                   code: z.enum([
                     "mfa-enrolled",
+                    "mfa-removed",
                     "arr-read-grant-activated",
                     "arr-write-grant-activated",
                     "arr-write-grant-revoked",
@@ -5316,6 +5658,12 @@ export function createLocalWebLoginRoutes(
           request.url !== confirm &&
           !(recoveryEnabled && request.url === recovery) &&
           !(
+            loginEnrollmentEnabled &&
+            (request.url === loginEnrollmentBeginPath ||
+              request.url === loginEnrollmentConfirmPath)
+          ) &&
+          !(passwordOnlyEnabled && request.url === passwordOnlyPath) &&
+          !(
             passkeyEnabled &&
             (request.url === passkeyOptionsPath ||
               request.url === passkeyLoginPath)
@@ -5344,6 +5692,17 @@ export function createLocalWebLoginRoutes(
           return reply(response, 401, cookies.expire("challenge"));
         if (response.destroyed)
           return void (await login.cancelBrowser(challenge.token));
+        if (
+          loginEnrollmentEnabled &&
+          (challenge.enrollmentDisposition === "enrollment-required" ||
+            challenge.enrollmentDisposition === "password-only-permitted")
+        )
+          response.setHeader(
+            "X-ArrPilot-Enrollment",
+            challenge.enrollmentDisposition,
+          );
+        if (passwordOnlyEnabled && challenge.passwordOnlyAllowed === true)
+          response.setHeader("X-ArrPilot-Password-Only", "allowed");
         return reply(
           response,
           204,
@@ -5353,6 +5712,81 @@ export function createLocalWebLoginRoutes(
 
       const token = cookies.read("challenge", request.rawHeaders);
       if (token === null) return reply(response, 401);
+      if (loginEnrollmentEnabled && request.url === loginEnrollmentBeginPath) {
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          maxBody,
+          z.strictObject({}),
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const result = await login.beginFirstFactorBrowser!(
+          admittedClient,
+          token,
+        );
+        const checked = z
+          .strictObject({
+            setupUri: z.string().max(1024).startsWith("otpauth://totp/"),
+          })
+          .safeParse(result);
+        if (!checked.success || response.destroyed) {
+          await login.cancelBrowser(token);
+          if (response.destroyed) return;
+          return reply(response, 401, cookies.expire("challenge"));
+        }
+        return reply(response, 200, undefined, checked.data);
+      }
+      if (
+        loginEnrollmentEnabled &&
+        request.url === loginEnrollmentConfirmPath
+      ) {
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          maxBody,
+          z.strictObject({ code: z.string().regex(/^\d{6}$/u) }),
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const committed = await login.confirmFirstFactorBrowser!(
+          admittedClient,
+          token,
+          body.value.code,
+        );
+        if (response.destroyed) return;
+        return reply(
+          response,
+          committed ? 204 : 401,
+          cookies.expire("challenge"),
+        );
+      }
+      if (passwordOnlyEnabled && request.url === passwordOnlyPath) {
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          maxBody,
+          z.strictObject({}),
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const session = await login.completePasswordOnlyBrowser!(
+          admittedClient,
+          token,
+        );
+        if (!session) return reply(response, 401);
+        const remaining = await options.readSessionCookieLifetime!(
+          session.token,
+        );
+        if (
+          remaining === null ||
+          !Number.isSafeInteger(remaining) ||
+          remaining < 1 ||
+          remaining > 30 * 86400
+        )
+          return reply(response, 503, cookies.expire("challenge"));
+        return reply(response, 204, cookies.promote(session.token, remaining));
+      }
       if (passkeyEnabled && request.url === passkeyOptionsPath) {
         const body = await readBoundedLocalJson(
           request.rawHeaders,

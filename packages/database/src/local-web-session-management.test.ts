@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { beforeAll, afterAll, expect, test, vi } from "vitest";
-import { createSecretEnvelope } from "@arrpilot/security";
+import { createSecretEnvelope, hashPassword } from "@arrpilot/security";
+import { insertSessionAssuranceWithinWriter } from "./mfa-policy-store.mjs";
 import { applyMigrations } from "../test/prisma-fixture.mjs";
 import {
   readLocalWebSessionsUnderLease as list,
@@ -59,6 +60,9 @@ beforeAll(async () => {
   baseline = join(dir, "baseline.sqlite");
   applyMigrations(baseline);
   await enableDatabaseWal(baseline);
+  const hash = await hashPassword(
+    "An explicitly fictitious session fixture password",
+  );
   work(baseline, (db) => {
     db.exec("PRAGMA foreign_keys=ON");
     const account = db.prepare(
@@ -68,6 +72,12 @@ beforeAll(async () => {
       session = db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)");
     account.run(admin, "admin@fixture.invalid", 1, "administrator");
     account.run(other, "observer@fixture.invalid", 1, "observer");
+    for (const id of [admin, other])
+      db.prepare("INSERT INTO account_password_credentials VALUES(?,?,?)").run(
+        id,
+        hash,
+        now - 60000,
+      );
     for (const [id, token] of [
       [admin, digest],
       [other, second],
@@ -89,7 +99,13 @@ beforeAll(async () => {
         now + 60000,
       );
     }
-    for (let i = 3; i < 38; i++)
+    for (const [id, i] of [
+      [admin, 1],
+      [other, 2],
+    ] as const)
+      if (!insertSessionAssuranceWithinWriter(db, idFor(i), id, "mfa"))
+        throw Error("fixture session evidence");
+    for (let i = 3; i < 38; i++) {
       session.run(
         idFor(i),
         admin,
@@ -98,6 +114,9 @@ beforeAll(async () => {
         now - 2000 + i,
         now + 60000,
       );
+      if (!insertSessionAssuranceWithinWriter(db, idFor(i), admin, "mfa"))
+        throw Error("fixture page evidence");
+    }
     session.run(
       idFor(38),
       admin,

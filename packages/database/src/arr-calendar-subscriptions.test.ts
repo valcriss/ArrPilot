@@ -1,3 +1,7 @@
+import {
+  seedFictionalConfirmedMfa,
+  recordFictionalMfaSession,
+} from "../test/fictional-mfa-session.mjs";
 import { expect, test, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
@@ -11,28 +15,19 @@ const sonarr = "arr-00000000-0000-0000-0000-000000000001";
 const radarr = "arr-00000000-0000-0000-0000-000000000002";
 const start = 1798502400000;
 const day = 86400000;
-const migrations = [
-  "20261207164000_accounts_roles",
-  "20261208044500_web_sessions",
-  "20261209021500_arr_read_grants",
-  "20261209024500_arr_instance_drafts",
-  "20261222125000_arr_active_connections",
-  "20261229060000_arr_calendar_subscriptions",
-];
-function fixture(allMigrations = false) {
+function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "arrpilot-calendar-subscription-"));
   const file = join(dir, "test.db");
   const db = new DatabaseSync(file, { allowExtension: false });
   const time = vi.spyOn(Date, "now").mockReturnValue(start);
   db.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL");
-  const selectedMigrations = allMigrations
-    ? readdirSync(new URL("../prisma/migrations", import.meta.url), {
-        withFileTypes: true,
-      })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => entry.name)
-        .sort()
-    : migrations;
+  const selectedMigrations = readdirSync(
+    new URL("../prisma/migrations/", import.meta.url),
+    { withFileTypes: true },
+  )
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
   for (const name of selectedMigrations)
     db.exec(
       readFileSync(
@@ -54,14 +49,17 @@ function fixture(allMigrations = false) {
     ).run(actor, actor + "@fixture.invalid", role);
     const digest = randomBytes(32);
     sessions.set(actor, digest);
-    db.prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)").run(
-      randomUUID(),
+    seedFictionalConfirmedMfa(db, actor, start - 2000);
+    const fixtureSessionId = randomUUID();
+    db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
+      fixtureSessionId,
       actor,
       digest,
       start - 1000,
       start - 500,
       start + day,
     );
+    recordFictionalMfaSession(db, actor, fixtureSessionId);
   }
   for (const [id, kind] of [
     [sonarr, "sonarr"],
@@ -376,7 +374,7 @@ test("expiry survives clock rollback, bounded quota and malformed inputs fail be
 });
 
 test("actual restored-access reset removes persisted feed capabilities before source reauthorization", () => {
-  const f = fixture(true);
+  const f = fixture();
   try {
     const first = f.create();
     expect(

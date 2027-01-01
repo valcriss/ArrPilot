@@ -1,7 +1,11 @@
+import {
+  seedFictionalConfirmedMfa,
+  recordFictionalMfaSession,
+} from "../test/fictional-mfa-session.mjs";
 import { expect, test, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runPersonalMediaPreferenceUnderLease } from "./arr-personal-media-preference.js";
@@ -23,14 +27,13 @@ const choice = {
   untilMs: now + 1000,
   reason: "Personal test",
 };
-const migrations = [
-  "20261207164000_accounts_roles",
-  "20261208044500_web_sessions",
-  "20261209021500_arr_read_grants",
-  "20261209024500_arr_instance_drafts",
-  "20261222125000_arr_active_connections",
-  "20261223071500_arr_personal_media_preferences",
-];
+const migrations = readdirSync(
+  new URL("../prisma/migrations/", import.meta.url),
+  { withFileTypes: true },
+)
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => entry.name)
+  .sort();
 test("real SQLite preference storage: validated identity, current actor and role, page summaries, expiration and compare-and-set", () => {
   const dir = mkdtempSync(join(tmpdir(), "arrpilot-pref-vt-")),
     file = join(dir, "test.db");
@@ -58,14 +61,17 @@ test("real SQLite preference storage: validated identity, current actor and role
         "INSERT INTO user_accounts VALUES (?,?,1,?,CURRENT_TIMESTAMP)",
       ).run(actor, actor + "@fixture.invalid", role);
     }
-    db.prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)").run(
-      randomUUID(),
+    seedFictionalConfirmedMfa(db, "user", now - 2000);
+    const fixtureSessionId = randomUUID();
+    db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
+      fixtureSessionId,
       "user",
       session,
       now - 1000,
       now - 500,
       now + 3600000,
     );
+    recordFictionalMfaSession(db, "user", fixtureSessionId);
     const revisions = new Map<string, string>();
     for (const [id, kind] of [
       [filmSource, "radarr"],

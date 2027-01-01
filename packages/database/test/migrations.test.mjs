@@ -155,6 +155,7 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
           "20261231011500_account_recovery_codes",
           "20261231033000_web_password_change_notice",
           "20261231044800_account_passkeys",
+          "20261231070200_mfa_policy_assurance",
         ],
       );
       assert.deepEqual(readSettings(rerun), {
@@ -376,6 +377,225 @@ test("passkey migration preserves account security events and bounds new public 
         .n,
       0,
     );
+  } finally {
+    db.close();
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+import { Buffer } from "node:buffer";
+test("MFA policy migration backfills only coherent prior proofs, preserves reset and history, permanently fences account changes", async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), "arrpilot-mfa-policy-upgrade-")),
+    file = join(sandbox, "fixture.db"),
+    root = new URL("../prisma/migrations/", import.meta.url),
+    name = "20261231070200_mfa_policy_assurance";
+  const db = new DatabaseSync(file, { allowExtension: false });
+  try {
+    db.exec("PRAGMA foreign_keys=ON;PRAGMA journal_mode=WAL");
+    for (const entry of readdirSync(root, { withFileTypes: true })
+      .filter((x) => x.isDirectory() && x.name < name)
+      .sort((a, b) => a.name.localeCompare(b.name)))
+      db.exec(
+        readFileSync(new URL(entry.name + "/migration.sql", root), "utf8"),
+      );
+    const { createSecretEnvelope } = await import("@arrpilot/security");
+    const vault = createSecretEnvelope(
+      "fixture",
+      new Map([["fixture", Buffer.alloc(32, 11)]]),
+    );
+    const hash =
+        "$argon2id$v=19$m=65536,t=3,p=1$qHm7yN+uN+qc3kf1Nm4KPg$v7lC79NHhD8EVbXXcza4c78peoBWfC0/Hot51B0DbH0",
+      time = 1800000000000;
+    for (const [id, role] of [
+      ["admin", "administrator"],
+      ["other", "observer"],
+    ]) {
+      db.prepare(
+        "INSERT INTO user_accounts VALUES(?,?,1,?,CURRENT_TIMESTAMP)",
+      ).run(id, id + "@fixture.invalid", role);
+      db.prepare("INSERT INTO account_password_credentials VALUES(?,?,?)").run(
+        id,
+        hash,
+        time - 1000,
+      );
+    }
+    db.prepare("INSERT INTO totp_factors VALUES(?,?,?,?,?,?)").run(
+      "admin-factor",
+      "admin",
+      vault.seal(Buffer.alloc(20, 12), {
+        purpose: "totp",
+        ownerId: "admin",
+        recordId: "admin-factor",
+      }),
+      time - 2000,
+      time - 1000,
+      0,
+    );
+    const insert = db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,?)");
+    insert.run(
+      "good",
+      "admin",
+      Buffer.alloc(32, 1),
+      time,
+      time,
+      time + 60000,
+      null,
+    );
+    insert.run(
+      "unknown",
+      "other",
+      Buffer.alloc(32, 2),
+      time,
+      time,
+      time + 60000,
+      null,
+    );
+    insert.run(
+      "stale",
+      "admin",
+      Buffer.alloc(32, 3),
+      time - 2000,
+      time,
+      time + 60000,
+      null,
+    );
+    insert.run(
+      "revoked",
+      "admin",
+      Buffer.alloc(32, 4),
+      time,
+      time,
+      time + 60000,
+      time,
+    );
+    const grant = db.prepare(
+      "INSERT INTO oauth_production_read_grants VALUES(?,?,?,'manual-client',?,?,'library:read',?,?,?,0)",
+    );
+    grant.run(
+      "a".repeat(64),
+      "b".repeat(64),
+      "c".repeat(64),
+      "good",
+      "admin",
+      time,
+      time,
+      time + 7776000000,
+    );
+    grant.run(
+      "d".repeat(64),
+      "b".repeat(64),
+      "c".repeat(64),
+      "unknown",
+      "other",
+      time,
+      time,
+      time + 7776000000,
+    );
+    const resetId = "a0000000-0000-4000-8000-000000000011",
+      noticeId = "a0000000-0000-4000-8000-000000000012";
+    db.prepare(
+      "INSERT INTO password_reset_links VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+    ).run(
+      resetId,
+      "admin",
+      "e".repeat(64),
+      "admin",
+      time - 1000,
+      "admin-factor",
+      time - 1000,
+      "admin-factor",
+      "administrator",
+      time,
+      time + 1800000,
+    );
+    db.prepare(
+      "INSERT INTO arr_account_security_notifications VALUES(?,?,?,?)",
+    ).run(noticeId, "admin", "passkey-used", time);
+    db.exec(readFileSync(new URL(name + "/migration.sql", root), "utf8"));
+    assert.deepEqual(
+      {
+        ...db
+          .prepare(
+            "SELECT mode,revision,updated_at_ms FROM installation_mfa_policy",
+          )
+          .get(),
+      },
+      { mode: "administrator", revision: 1, updated_at_ms: null },
+    );
+    assert.deepEqual(
+      db
+        .prepare(
+          "SELECT session_id,assurance FROM web_session_security_evidence ORDER BY session_id",
+        )
+        .all()
+        .map((row) => ({ ...row })),
+      [{ session_id: "good", assurance: "mfa" }],
+    );
+    assert.deepEqual(
+      db
+        .prepare(
+          "SELECT grant_digest,assurance FROM production_oauth_security_evidence",
+        )
+        .all()
+        .map((row) => ({ ...row })),
+      [{ grant_digest: "a".repeat(64), assurance: "mfa" }],
+    );
+    assert.deepEqual(
+      {
+        ...db
+          .prepare(
+            "SELECT id,target_assurance,target_factor_id,target_policy_revision FROM password_reset_links",
+          )
+          .get(),
+      },
+      {
+        id: resetId,
+        target_assurance: "mfa",
+        target_factor_id: "admin-factor",
+        target_policy_revision: null,
+      },
+    );
+    assert.equal(
+      db
+        .prepare(
+          "SELECT code FROM arr_account_security_notifications WHERE id=?",
+        )
+        .get(noticeId).code,
+      "passkey-used",
+    );
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            "UPDATE password_reset_links SET target_assurance='password-only',target_factor_id=NULL",
+          )
+          .run(),
+      /CHECK constraint failed/,
+    );
+    db.prepare(
+      "UPDATE totp_factors SET last_accepted_step=1 WHERE user_id='admin'",
+    ).run();
+    assert.equal(
+      db
+        .prepare("SELECT count(*) AS n FROM web_session_security_evidence")
+        .get().n,
+      1,
+    );
+    db.exec(
+      "UPDATE user_accounts SET role_key='observer' WHERE id='admin';UPDATE user_accounts SET role_key='administrator' WHERE id='admin';",
+    );
+    assert.equal(
+      db
+        .prepare("SELECT count(*) AS n FROM web_session_security_evidence")
+        .get().n,
+      0,
+    );
+    assert.equal(
+      db
+        .prepare("SELECT count(*) AS n FROM production_oauth_security_evidence")
+        .get().n,
+      0,
+    );
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   } finally {
     db.close();
     await rm(sandbox, { recursive: true, force: true });

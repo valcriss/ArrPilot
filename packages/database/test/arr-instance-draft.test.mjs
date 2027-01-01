@@ -1,3 +1,4 @@
+import { recordFictionalMfaSession } from "./fictional-mfa-session.mjs";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
@@ -461,7 +462,7 @@ test("production draft creation revalidates exact live administrator MFA session
     addPassword.run(
       actor,
       "$argon2id$v=19$m=65536,t=3,p=1$" + "a".repeat(22) + "$" + "b".repeat(43),
-      now,
+      now - 6000,
     );
     const id = "factor-" + actor;
     addFactor.run(
@@ -472,8 +473,8 @@ test("production draft creation revalidates exact live administrator MFA session
         recordId: id,
         ownerId: actor,
       }),
-      now - 3000,
-      now - 2000,
+      now - 7000,
+      now - 6000,
     );
   }
   const addSession = db.prepare(
@@ -503,6 +504,8 @@ test("production draft creation revalidates exact live administrator MFA session
     now + 60_000,
     null,
   );
+  recordFictionalMfaSession(db, "admin", "good");
+  recordFictionalMfaSession(db, "other", "foreign");
   addSession.run(
     "revoked",
     "admin",
@@ -581,11 +584,28 @@ test("production draft creation revalidates exact live administrator MFA session
     db.prepare("SELECT count(*) AS n FROM arr_instances").get().n,
     0,
   );
+  // A new factor confirmation does not resurrect older session evidence.
+  assert.equal(
+    await lease.createAuthenticatedArrDraft("admin", candidate, envelope, good),
+    null,
+  );
+  const renewed = Buffer.alloc(32, 6),
+    renewedAt = Date.now();
+  addSession.run(
+    "renewed",
+    "admin",
+    renewed,
+    renewedAt,
+    renewedAt,
+    renewedAt + 60000,
+    null,
+  );
+  recordFictionalMfaSession(db, "admin", "renewed");
   const created = await lease.createAuthenticatedArrDraft(
     "admin",
     candidate,
     envelope,
-    good,
+    renewed,
   );
   assert.equal(created?.state, "draft");
   assert.equal(
@@ -594,11 +614,16 @@ test("production draft creation revalidates exact live administrator MFA session
       .get(created.id).active,
     0,
   );
-  db.prepare("UPDATE web_sessions SET revoked_at_ms=? WHERE id='good'").run(
+  db.prepare("UPDATE web_sessions SET revoked_at_ms=? WHERE id='renewed'").run(
     Date.now(),
   );
   assert.equal(
-    await lease.createAuthenticatedArrDraft("admin", candidate, envelope, good),
+    await lease.createAuthenticatedArrDraft(
+      "admin",
+      candidate,
+      envelope,
+      renewed,
+    ),
     null,
   );
   assert.equal(

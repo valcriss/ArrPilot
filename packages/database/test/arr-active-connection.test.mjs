@@ -1,3 +1,7 @@
+import {
+  seedFictionalPasswordCredential,
+  recordFictionalMfaSession,
+} from "./fictional-mfa-session.mjs";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
@@ -51,9 +55,11 @@ test("activation requires exact draft, fresh authenticated admin session and exp
     db.prepare(
       "INSERT INTO totp_factors VALUES ('factor','admin',?,1,2,0)",
     ).run(factor);
+    seedFictionalPasswordCredential(db, "admin", now - 2000);
     db.prepare(
       "INSERT INTO web_sessions VALUES ('session','admin',?,?,?, ?,NULL)",
     ).run(sessionDigest, now - 1000, now - 500, now + 60000);
+    recordFictionalMfaSession(db, "admin", "session");
   });
   const lease = await acquireStartupDatabase(file);
   assert.equal(lease.status, "verified");
@@ -846,9 +852,11 @@ test("only an explicit fresh administrator review of a genuinely empty migration
           recordId: "factor",
         }),
       );
+      seedFictionalPasswordCredential(db, "admin", now - 2000);
       db.prepare(
-        "INSERT INTO web_sessions VALUES('session','admin',?,?,?, ?,NULL)",
+        "INSERT INTO web_sessions VALUES ('session','admin',?,?,?, ?,NULL)",
       ).run(digest, now - 1000, now - 500, now + 60000);
+      recordFictionalMfaSession(db, "admin", "session");
       db.exec(
         "INSERT INTO arr_instances(id,kind,name,is_enabled) VALUES('fixture-source','sonarr','Fixture',1); INSERT INTO arr_instance_grants VALUES('admin','fixture-source','write');",
       );
@@ -1046,9 +1054,11 @@ test("release grab grant is distinct from general/targeted access; exact epoch, 
         recordId: "factor",
       }),
     );
+    seedFictionalPasswordCredential(db, "admin", now - 2000);
     db.prepare(
       "INSERT INTO web_sessions VALUES ('session','admin',?,?,?, ?,NULL)",
     ).run(digest, now - 1000, now - 500, now + 60000);
+    recordFictionalMfaSession(db, "admin", "session");
   });
   const lease = await acquireStartupDatabase(file);
   assert.equal(lease.status, "verified");

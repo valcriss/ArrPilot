@@ -1,4 +1,6 @@
 import { ProductionOAuthGrantsPanel } from "./production-oauth-grants-panel";
+import { OwnMfaPanel, useOwnMfaView } from "./own-mfa-panel";
+import { MfaPolicyPanel } from "./mfa-policy-panel";
 import { AccountDirectoryPanel } from "./account-directory-panel";
 import { WebRecoveryCodesPanel } from "./web-recovery-codes-panel";
 import { WebPasskeyPanel } from "./web-passkey-panel";
@@ -177,6 +179,8 @@ export function App({
   privateWebSessionActivity = false,
   privateWebSessions = false,
   privateAccountSecurity = false,
+  privateOwnMfa = false,
+  privateAdminMfaPolicy = false,
   privateAccountDirectory = false,
   privateSourceSetup = false,
   privateMcpCatalogue = false,
@@ -202,12 +206,16 @@ export function App({
   privateWebSessionActivity?: boolean;
   privateWebSessions?: boolean;
   privateAccountSecurity?: boolean;
+  privateOwnMfa?: boolean;
+  privateAdminMfaPolicy?: boolean;
   privateAccountDirectory?: boolean;
   privateSourceSetup?: boolean;
   privateMcpCatalogue?: boolean;
   productionOAuthGrants?: boolean;
 }) {
   useWebSessionActivity(privateWebSessionActivity);
+  const ownMfa = useOwnMfaView(privateOwnMfa);
+  const strongMfa = !privateOwnMfa || ownMfa?.assurance === "mfa";
   const [locale, setLocale] = useState(readLocale);
   const t = copyFor(locale);
   useEffect(() => {
@@ -510,15 +518,23 @@ export function App({
               </div>
             </>
           )}
-          {page === "overview" && privateWebRecoveryCodes && (
+          {page === "overview" && privateOwnMfa && ownMfa && (
+            <OwnMfaPanel locale={locale} view={ownMfa} />
+          )}
+          {page === "overview" && privateWebRecoveryCodes && strongMfa && (
             <WebRecoveryCodesPanel locale={locale} />
           )}
-          {page === "overview" && privateWebPasskeys && (
+          {page === "overview" && privateWebPasskeys && strongMfa && (
             <WebPasskeyPanel locale={locale} />
           )}
-          {page === "overview" && privateWebPasswordChange && (
-            <WebPasswordChangePanel locale={locale} />
-          )}
+          {page === "overview" &&
+            privateWebPasswordChange &&
+            (!privateOwnMfa || ownMfa) && (
+              <WebPasswordChangePanel
+                locale={locale}
+                passwordOnly={ownMfa?.assurance === "password-only"}
+              />
+            )}
           {page === "overview" && privateWebSessions && (
             <WebSessionPanel locale={locale} />
           )}
@@ -535,6 +551,9 @@ export function App({
             <Panel title={t("imports")} note={t("noDownloads")}>
               {queueRows}
             </Panel>
+          )}
+          {page === "instances" && privateAdminMfaPolicy && (
+            <MfaPolicyPanel locale={locale} />
           )}
           {page === "instances" && privateAccountDirectory && (
             <AccountDirectoryPanel locale={locale} />

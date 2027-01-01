@@ -1,3 +1,4 @@
+import { seedFictionalPasswordCredential } from "./fictional-mfa-session.mjs";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
@@ -93,6 +94,7 @@ test("populated predecessor migration preserves HTTPS authority and grants, whil
     db.prepare(
       "INSERT INTO user_accounts (id,email_normalized,is_active,role_key,created_at) VALUES (?,?,1,?,CURRENT_TIMESTAMP)",
     ).run("admin", "admin@example.invalid", "administrator");
+    seedFictionalPasswordCredential(db, "admin", now - 2000);
     const factor = envelope.seal(Buffer.alloc(20, 12), {
       purpose: "totp",
       ownerId: "admin",

@@ -1727,6 +1727,159 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      readOwnAdminMfaPolicy: (actor, digest) => {
+        if (!(digest instanceof Uint8Array) || digest.byteLength !== 32)
+          return Promise.resolve(null);
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { readOwnAdminMfaPolicyUnderLease } =
+              await import("./mfa-policy-admin.js");
+            return readOwnAdminMfaPolicyUnderLease(lease.database, actor, key);
+          })
+          .catch(() => null)
+          .finally(() => key.fill(0));
+      },
+      changeAdminMfaPolicy: (
+        actor,
+        digest,
+        next,
+        revision,
+        password,
+        code,
+        confirmed,
+        open,
+        signal,
+      ) => {
+        if (
+          !(digest instanceof Uint8Array) ||
+          digest.byteLength !== 32 ||
+          !(signal instanceof globalThis.AbortSignal)
+        )
+          return Promise.resolve(null);
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { changeMfaPolicyUnderLease } =
+              await import("./mfa-policy-admin.js");
+            return changeMfaPolicyUnderLease(
+              lease.database,
+              actor,
+              key,
+              next,
+              revision,
+              password,
+              code,
+              confirmed,
+              open,
+              signal,
+            );
+          })
+          .catch(() => null)
+          .finally(() => key.fill(0));
+      },
+      readOwnMfaView: (actor, digest) => {
+        if (!(digest instanceof Uint8Array) || digest.byteLength !== 32)
+          return Promise.resolve(null);
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { readOwnMfaViewUnderLease } =
+              await import("./own-mfa-view.js");
+            return readOwnMfaViewUnderLease(lease.database, actor, key);
+          })
+          .catch(() => null)
+          .finally(() => key.fill(0));
+      },
+      beginOwnFirstFactorEnrollment: async (
+        actor,
+        digest,
+        password,
+        signal,
+      ) => {
+        if (
+          !(digest instanceof Uint8Array) ||
+          digest.byteLength !== 32 ||
+          !(signal instanceof globalThis.AbortSignal)
+        )
+          return null;
+        const key = new Uint8Array(digest);
+        try {
+          const { beginFirstFactorEnrollmentUnderLease } =
+            await import("./first-factor-enrollment.js");
+          return await beginFirstFactorEnrollmentUnderLease(
+            lease.database,
+            actor,
+            key,
+            password,
+            scope.run,
+            signal,
+          );
+        } catch {
+          return null;
+        } finally {
+          key.fill(0);
+        }
+      },
+      removeOwnMfa: (
+        actor,
+        digest,
+        password,
+        code,
+        confirmed,
+        open,
+        signal,
+      ) => {
+        if (
+          !(digest instanceof Uint8Array) ||
+          digest.byteLength !== 32 ||
+          !(signal instanceof globalThis.AbortSignal)
+        )
+          return Promise.resolve(false);
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { removeOwnMfaUnderLease } =
+              await import("./remove-own-mfa.js");
+            return await removeOwnMfaUnderLease(
+              lease.database,
+              actor,
+              key,
+              password,
+              code,
+              confirmed,
+              open,
+              signal,
+            );
+          })
+          .catch(() => false)
+          .finally(() => key.fill(0));
+      },
+      changeOwnPasswordOnly: (actor, digest, current, next, repeat, signal) => {
+        if (
+          !(digest instanceof Uint8Array) ||
+          digest.byteLength !== 32 ||
+          !(signal instanceof globalThis.AbortSignal)
+        )
+          return Promise.resolve(false);
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { changeOwnPasswordOnlyUnderLease } =
+              await import("./password-only-change.js");
+            return await changeOwnPasswordOnlyUnderLease(
+              lease.database,
+              actor,
+              key,
+              current,
+              next,
+              repeat,
+              signal,
+            );
+          })
+          .catch(() => false)
+          .finally(() => key.fill(0));
+      },
       countOwnWebRecoveryCodes: (actor, digest) => {
         if (!(digest instanceof Uint8Array) || digest.byteLength !== 32)
           return Promise.resolve(null);
@@ -2921,6 +3074,22 @@ export async function acquireStartupDatabase(databasePath) {
       recheckWebLoginPasswordProof: (attempt, proof) =>
         getLoginProofs()
           .then((proofs) => proofs.recheck(attempt, proof))
+          .catch(() => null),
+      webLoginFirstFactorDisposition: (attempt, proof) =>
+        getLoginProofs()
+          .then((proofs) => proofs.firstFactorDisposition(attempt, proof))
+          .catch(() => null),
+      beginWebLoginFirstFactor: (attempt, proof) =>
+        getLoginProofs()
+          .then((proofs) => proofs.beginFirstFactor(attempt, proof))
+          .catch(() => null),
+      webLoginPasswordOnlyAllowed: (attempt, proof) =>
+        getLoginProofs()
+          .then((proofs) => proofs.passwordOnlyAllowed(attempt, proof))
+          .catch(() => false),
+      completeWebLoginPasswordOnly: (attempt, proof) =>
+        getLoginProofs()
+          .then((proofs) => proofs.completePasswordOnly(attempt, proof))
           .catch(() => null),
       beginWebLoginPasskey: (attempt, proof, rp) =>
         getLoginProofs()

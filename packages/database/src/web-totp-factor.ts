@@ -362,6 +362,18 @@ export async function createWebTotpSessionUnderStartupLease(
             seed.fill(0);
           }
           if (step === null || !isLive()) return null;
+          const policy = await tx.installationMfaPolicy.findUnique({
+            where: { singleton: 1 },
+          });
+          if (
+            !policy ||
+            !["all", "administrator", "optional"].includes(policy.mode) ||
+            !Number.isSafeInteger(policy.revision) ||
+            policy.revision < 1 ||
+            !["administrator", "user", "observer"].includes(roleKey) ||
+            !isLive()
+          )
+            return null;
           const consumed = await tx.totpFactor.updateMany({
             where: {
               id: factor.id,
@@ -380,14 +392,27 @@ export async function createWebTotpSessionUnderStartupLease(
           const persistedDigest = new Uint8Array(digest);
           digest.fill(0);
           try {
+            const sessionId = randomUUID();
             await tx.webSession.create({
               data: {
-                id: randomUUID(),
+                id: sessionId,
                 userId,
                 tokenDigest: persistedDigest,
                 createdAtMs: BigInt(clock),
                 lastActivityAtMs: BigInt(clock),
                 absoluteExpiresAtMs: BigInt(clock + lifetimeMs),
+              },
+            });
+            await tx.webSessionSecurityEvidence.create({
+              data: {
+                sessionId,
+                userId,
+                roleKey,
+                credentialAtMs: updatedAtMs,
+                assurance: "mfa",
+                factorId: factor.id,
+                factorConfirmedAtMs: factor.confirmedAtMs,
+                policyRevision: policy.revision,
               },
             });
             if (!isLive()) throw new Error("Login attempt ended");
@@ -458,6 +483,18 @@ export async function createWebRecoveryCodeSessionUnderStartupLease(
             !isLive()
           )
             return null;
+          const policy = await tx.installationMfaPolicy.findUnique({
+            where: { singleton: 1 },
+          });
+          if (
+            !policy ||
+            !["all", "administrator", "optional"].includes(policy.mode) ||
+            !Number.isSafeInteger(policy.revision) ||
+            policy.revision < 1 ||
+            !["administrator", "user", "observer"].includes(roleKey) ||
+            !isLive()
+          )
+            return null;
           const used = await tx.accountRecoveryCode.deleteMany({
             where: {
               digest,
@@ -475,14 +512,27 @@ export async function createWebRecoveryCodeSessionUnderStartupLease(
             persistedDigest = new Uint8Array(session.digest);
           session.digest.fill(0);
           try {
+            const sessionId = randomUUID();
             await tx.webSession.create({
               data: {
-                id: randomUUID(),
+                id: sessionId,
                 userId,
                 tokenDigest: persistedDigest,
                 createdAtMs: BigInt(clock),
                 lastActivityAtMs: BigInt(clock),
                 absoluteExpiresAtMs: BigInt(clock + lifetimeMs),
+              },
+            });
+            await tx.webSessionSecurityEvidence.create({
+              data: {
+                sessionId,
+                userId,
+                roleKey,
+                credentialAtMs: updatedAtMs,
+                assurance: "mfa",
+                factorId: factor.id,
+                factorConfirmedAtMs: factor.confirmedAtMs,
+                policyRevision: policy.revision,
               },
             });
             for (const { sql, params } of accountSecurityStatements(

@@ -1,3 +1,7 @@
+import {
+  seedFictionalConfirmedMfa,
+  recordFictionalMfaSession,
+} from "../../../packages/database/test/fictional-mfa-session.mjs";
 /** Real loopback TLS, verified SQLite and the local HTTP entry point. */
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -285,6 +289,7 @@ test("local Web activation and current grant bind real TLS reads and separate MC
       db.prepare(
         "INSERT INTO user_accounts VALUES (?,?,1,'administrator',CURRENT_TIMESTAMP)",
       ).run(secondId, "second@example.invalid");
+      seedFictionalConfirmedMfa(db, secondId, now - 1000);
       db.prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)").run(
         "fixture-second-session",
         secondId,
@@ -293,6 +298,7 @@ test("local Web activation and current grant bind real TLS reads and separate MC
         now,
         now + 300_000,
       );
+      recordFictionalMfaSession(db, secondId, "fixture-second-session");
       db.prepare("INSERT INTO arr_instance_grants VALUES (?,?,'read')").run(
         secondId,
         radarrId,

@@ -974,3 +974,10 @@ select {
 .proxy-library-source ul {
   padding-inline-start: 1.25rem;
 }
+
+/* One-time authenticator setup URI fits the mobile panel without inline style. */
+.setup-secret {
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
