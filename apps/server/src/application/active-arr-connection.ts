@@ -1,3 +1,5 @@
+import { isProductionMetadataReview } from "./production-source-action-policy.js";
+import { productionMetadataRoleAllows } from "./custom-web-action-policy.js";
 import {
   scopedNotificationCategory,
   scopedNotificationDays,
@@ -1098,6 +1100,7 @@ export function createActiveArrConnections(
     qualityGoalSchedulerAvailable?: () => boolean;
     productionSingleFilmGoals?: boolean;
     productionStoredObservationProof?: boolean;
+    productionMetadataReviews?: boolean;
     monitoringQualityCutoffAvailable?: () => boolean;
     systemHealthRuntime?: Parameters<typeof createPrivateSystemHealth>[1];
     notificationDeliveryConfig?: () => Promise<PrivateNotificationDelivery>;
@@ -3450,6 +3453,42 @@ export function createActiveArrConnections(
         stillSignedIn: async () => {
           if (!(await permission.stillSignedIn()) || permission.signal.aborted)
             return false;
+          if (
+            options.productionMetadataReviews &&
+            isProductionMetadataReview(input.review)
+          ) {
+            const digest = readWebSessionDigest(sessionToken);
+            if (!digest) return false;
+            try {
+              const role = await store.readWebBusinessRoleProof(actor, digest);
+              if (
+                !productionMetadataRoleAllows(
+                  role,
+                  permission.customRead,
+                  digest,
+                )
+              )
+                return false;
+              if (
+                role?.kind === "builtin" &&
+                role.roleKey === "administrator"
+              ) {
+                const installation =
+                  await store.readAdministratorInstallation(actor);
+                if (
+                  installation.state !== "available" ||
+                  installation.report.administrator !== "configured" ||
+                  installation.report.secondFactor !== "confirmed"
+                )
+                  return false;
+              }
+              return (
+                !permission.signal.aborted && (await permission.stillSignedIn())
+              );
+            } finally {
+              digest.fill(0);
+            }
+          }
           if (
             input.review !== "releases" &&
             input.review !== "radarr-lookup" &&

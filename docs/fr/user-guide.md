@@ -10,6 +10,12 @@ Lisez le catalogue et les métadonnées de la source choisie, puis sélectionnez
 - Consultez les contenus manquants, la qualité, le calendrier et la bibliothèque avec source et dates d'observation.
 - Distinguez une commande ou un transfert remonté d'un fichier importé.
 
+### Rechercher et préparer un ajout sans écrire dans Arr
+
+Avec un compte administrateur, utilisateur ou rôle personnalisé autorisé (`library:read` et `media:search`), ouvrez **Films** ou **Séries**, puis **Rechercher de nouveaux médias**. Choisissez une instance active approuvée et recherchez explicitement par titre/année, TMDB (film), TVDB (série) ou IMDb. La requête peut solliciter le fournisseur de métadonnées de l’instance ; la pagination réutilise la même observation temporaire pendant 30 minutes, sans relancer le fournisseur. Les conflits et exclusions sont signalés ; un résultat vide ne prouve pas l'absence du média.
+
+Vérifiez la présence d’un résultat exact ou préparez son ajout. Un média déjà enregistré reste inchangé. Choisissez le profil, le dossier (libellé seulement), les tags et la politique de surveillance ; pour Sonarr, sélectionnez les saisons, spéciaux et futures saisons, pour Radarr la disponibilité minimale. **Vérifier le plan** relit la configuration et affiche le plan consultatif. Aucun bouton de ce parcours ne confirme l'ajout, ne surveille un média ni ne lance de téléchargement. Les résultats s’effacent lorsque l’instance, la recherche ou l’autorisation change.
+
 ## Téléchargements et diagnostic
 
 Les outils intégrés `diagnose_instance`, `diagnose_download` et `get_diagnostic_report` utilisent une source et un contexte de file autorisés. File partielle, historique inaccessible ou observation périmée ne prouvent pas un transfert réussi ; un résultat natif vide ne prouve pas l'absence universelle. Consultez le [guide des diagnostics](https://github.com/valcriss/ArrPilot/blob/main/docs/download-observation-recipe.md).

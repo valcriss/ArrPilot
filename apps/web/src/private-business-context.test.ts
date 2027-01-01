@@ -11,6 +11,7 @@ const capabilities = {
   configured: true,
   sources: true,
   catalogue: true,
+  metadataSearch: false,
   statistics: false,
   queue: false,
   history: false,

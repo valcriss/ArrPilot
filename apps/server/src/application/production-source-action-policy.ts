@@ -42,8 +42,13 @@ const actions = new Set([
   "quality-goal-refresh",
   "quality-goal-manage",
 ]);
-// Metadata reads only. Release search and preparation are intentionally not
-// included until their production-specific external request budgets qualify.
+// Consultative metadata lookup and preparation have separate role and pin
+// guards. Release searches and every native mutation remain excluded.
+export const isProductionMetadataReview = (review: unknown) =>
+  review === "radarr-lookup" ||
+  review === "sonarr-lookup" ||
+  review === "radarr-prepare-addition" ||
+  review === "sonarr-prepare-addition";
 const reviews = new Set([
   "wanted",
   "quality",
@@ -55,6 +60,10 @@ const reviews = new Set([
   "radarr-collections",
   "monitoring-summary",
   "radarr-page",
+  "radarr-lookup",
+  "sonarr-lookup",
+  "radarr-prepare-addition",
+  "sonarr-prepare-addition",
 ]);
 export function admitsProductionSourceAction(input: unknown, review: boolean) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;

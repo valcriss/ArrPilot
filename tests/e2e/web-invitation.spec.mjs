@@ -145,6 +145,145 @@ function resetCode(at = Date.now()) {
  * and never sends any request to the logical fixture IP. This qualifies the
  * production application/read pipeline, not the physical network routing.
  */
+async function openMetadataRelay(cleanup, kind) {
+  const film = kind === "radarr",
+    identity = kind + ".metadata.fixture.invalid",
+    logicalAddress = film ? "192.168.10.2" : "192.168.10.4",
+    native = film ? "movie" : "series",
+    external = film ? "tmdb" : "tvdb",
+    idKey = external + "Id",
+    keyValue = film ? "fixture-source-key" : "fixture-series-key",
+    version = film ? "7.0.3.10918" : "4.0.20.3014";
+  const { key, cert, ca } = await makeFixtureCertificate(
+    identity,
+    "ArrPilot Metadata Fixture CA",
+  );
+  const hits = [],
+    rejected = [];
+  const media = Array.from({ length: 12 }, (_, i) => ({
+    [idKey]: 42000 + i,
+    title: "Fictional metadata " + kind + " " + String(i + 1).padStart(2, "0"),
+    year: 2020,
+    originalTitle: "Original fiction",
+    overview: "Synthetic synopsis for a metadata test",
+    genres: ["Drama"],
+    runtime: 120,
+    ...(film
+      ? { ratings: { tmdb: { value: 8.2, votes: 10 } } }
+      : { ratings: { value: 7.8, votes: 10 } }),
+    imdbId: "tt" + String(1000000 + i),
+    id: 0,
+    ...(film
+      ? { status: "released", isExcluded: false }
+      : {
+          status: "continuing",
+          seriesType: "standard",
+          seasons: [
+            { seasonNumber: 0 },
+            { seasonNumber: 1 },
+            { seasonNumber: 2 },
+          ],
+        }),
+  }));
+  const relay = edgeServer({ key, cert, minVersion: "TLSv1.2" }, (req, res) => {
+    const u = new globalThis.URL(req.url, "https://" + identity);
+    let body;
+    if (u.pathname === "/api/v3/system/status" && !u.search)
+      body = { appName: film ? "Radarr" : "Sonarr", version };
+    else if (
+      u.pathname === "/api/v3/" + native + "/lookup" &&
+      u.searchParams.size === 1
+    ) {
+      const term = u.searchParams.get("term");
+      if (term === "Fictional metadata " + kind) body = media;
+      else if (term?.startsWith(external + ":"))
+        body = media.filter(
+          (x) => x[idKey] === Number(term.slice(external.length + 1)),
+        );
+    } else if (
+      u.pathname === "/api/v3/" + native &&
+      u.searchParams.size === 1 &&
+      u.searchParams.has(idKey)
+    ) {
+      const i = Number(u.searchParams.get(idKey));
+      if (media.some((x) => x[idKey] === i))
+        body =
+          i === 42000
+            ? [
+                {
+                  ...media[0],
+                  id: 7,
+                  monitored: true,
+                  qualityProfileId: 11,
+                  hasFile: true,
+                },
+              ]
+            : [];
+    } else if (u.pathname === "/api/v3/qualityprofile" && !u.search)
+      body = [{ id: 11, name: "Fixture profile" }];
+    else if (u.pathname === "/api/v3/rootfolder" && !u.search)
+      body = [{ id: 12, path: "/fixture/private/path" }];
+    else if (u.pathname === "/api/v3/tag" && !u.search)
+      body = [{ id: 13, label: "Fixture tag" }];
+    if (
+      body === undefined ||
+      req.method !== "GET" ||
+      req.headers["x-api-key"] !== keyValue ||
+      req.headers.host !== identity + ":" + relay.address().port
+    ) {
+      rejected.push(req.method);
+      res.writeHead(403, { Connection: "close" }).end();
+      return;
+    }
+    hits.push(req.url);
+    res
+      .writeHead(200, {
+        "Content-Type": "application/json",
+        Connection: "close",
+      })
+      .end(JSON.stringify(body));
+  }).listen(0, "127.0.0.1");
+  await once(relay, "listening");
+  cleanup.push(async () => {
+    relay.closeAllConnections();
+    await new Promise((resolve) => relay.close(resolve));
+  });
+  const port = relay.address().port,
+    verified = createLocalVerifiedArrChannel(ca);
+  return {
+    url: "https://" + identity + ":" + port + "/",
+    hits,
+    rejected,
+    async connect(target, signal) {
+      if (
+        target.address !== logicalAddress ||
+        target.port !== port ||
+        target.identity !== identity ||
+        !target.secure
+      )
+        throw Error("Unexpected synthetic metadata route");
+      const channel = await verified(
+        { ...target, address: "127.0.0.1" },
+        signal,
+      );
+      return {
+        ...channel,
+        peer() {
+          const observed = channel.peer();
+          if (
+            observed.address !== "127.0.0.1" ||
+            observed.port !== port ||
+            !observed.tls?.authorized ||
+            observed.tls.identity !== identity
+          )
+            throw Error("Unverified synthetic metadata TLS peer");
+          return { ...observed, address: logicalAddress };
+        },
+      };
+    },
+  };
+}
+
 async function openBusinessCatalogueRelay(cleanup) {
   const identity = "radarr.fixture.invalid",
     logicalAddress = "192.168.10.2";
@@ -364,7 +503,9 @@ async function startFixture(
 ) {
   // Only the production policy test performs a separate administrator
   // recovery-code sign-in. Browser owner-only scenarios need no extra proof.
+  const metadataMode = customRoleMode === "source-context-metadata";
   const catalogueMode =
+    metadataMode ||
     customRoleMode === "source-context-catalogue" ||
     customRoleMode === "source-context-observations" ||
     customRoleMode === "source-context-receipts";
@@ -390,7 +531,13 @@ async function startFixture(
   try {
     const catalogueRelay =
       production && catalogueMode
-        ? await openBusinessCatalogueRelay(cleanup)
+        ? metadataMode
+          ? await openMetadataRelay(cleanup, "radarr")
+          : await openBusinessCatalogueRelay(cleanup)
+        : null;
+    const seriesMetadataRelay =
+      production && metadataMode
+        ? await openMetadataRelay(cleanup, "sonarr")
         : null;
     const seed = await localPreviewFixture(
       { after: (work) => cleanup.push(work) },
@@ -552,8 +699,8 @@ async function startFixture(
             [
               "library:read",
               "media:search",
-              "media:add",
-              ...(catalogueMode
+              ...(metadataMode ? [] : ["media:add"]),
+              ...(catalogueMode && !metadataMode
                 ? [
                     "quality:read",
                     "statistics:read",
@@ -657,6 +804,37 @@ async function startFixture(
             "4.0.13.2932",
             now - 1000,
             "a0000000-0000-4000-8000-000000000002",
+          );
+        }
+        if (metadataMode && seriesMetadataRelay) {
+          const series = "arr-33333333-3333-4333-8333-333333333333";
+          db.prepare("INSERT INTO arr_instances VALUES(?,?,?,1)").run(
+            series,
+            "sonarr",
+            "Fixture Sonarr",
+          );
+          db.prepare(
+            "INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)",
+          ).run(
+            series,
+            seriesMetadataRelay.url,
+            vault.seal(Buffer.from("fixture-series-key"), {
+              purpose: "arr-api-key",
+              ownerId: "arrpilot-instance",
+              recordId: series,
+            }),
+            "192.168.10.4",
+            "4.0.20.3014",
+            now - 1000,
+            "a0000000-0000-4000-8000-000000000003",
+          );
+          db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')").run(
+            target,
+            series,
+          );
+          db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'write')").run(
+            seed.adminId,
+            series,
           );
         }
         if (customRoleMode === "source-context-receipts") {
@@ -841,6 +1019,16 @@ async function startFixture(
               "192.168.10.3",
               "fixture-foreign-key",
             ),
+            ...(seriesMetadataRelay
+              ? [
+                  pin(
+                    "arr-33333333-3333-4333-8333-333333333333",
+                    seriesMetadataRelay.url,
+                    "192.168.10.4",
+                    "fixture-series-key",
+                  ),
+                ]
+              : []),
           ],
         }),
         { mode: 0o600 },
@@ -863,7 +1051,14 @@ async function startFixture(
             : {}),
         },
         undefined,
-        catalogueRelay ? { connectPrivateArrRead: catalogueRelay.connect } : {},
+        catalogueRelay
+          ? {
+              connectPrivateArrRead: (target, signal) =>
+                target.address === "192.168.10.4" && seriesMetadataRelay
+                  ? seriesMetadataRelay.connect(target, signal)
+                  : catalogueRelay.connect(target, signal),
+            }
+          : {},
       );
     else {
       // The browser fixture uses HTTPS loopback so it never needs DNS or an
@@ -1170,7 +1365,21 @@ async function startFixture(
             );
           },
         );
-        req.setTimeout(5000, () => req.destroy(Error("Fixture deadline")));
+        // The metadata route has a bounded 12s lookup / 25s preparation
+        // budget in production. Its synthetic HTTP bridge must not cut off
+        // that already-qualified budget at the unrelated 5s fixture default.
+        const metadataReview =
+          metadataMode &&
+          path === "/api/v1/local/active-arr-review" &&
+          [
+            "radarr-lookup",
+            "sonarr-lookup",
+            "radarr-prepare-addition",
+            "sonarr-prepare-addition",
+          ].includes(body?.review);
+        req.setTimeout(metadataReview ? 30000 : 5000, () =>
+          req.destroy(Error("Fixture deadline")),
+        );
         req.on("error", reject);
         req.end(payload);
       });
@@ -1191,6 +1400,7 @@ async function startFixture(
       backupCode,
       targets,
       catalogueRelay,
+      seriesMetadataRelay,
       withDb,
       close,
       send,
@@ -3869,6 +4079,7 @@ test("production custom user obtains only business source context, never adminis
       configured: true,
       sources: true,
       catalogue: false,
+      metadataSearch: true,
       statistics: false,
       queue: false,
       history: false,
@@ -3912,7 +4123,7 @@ test("production custom user obtains only business source context, never adminis
     ).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: "Films", exact: true }),
-    ).toHaveCount(0);
+    ).toBeVisible();
     await expect(page.getByText(/Maquette P1|catalogue fictif/u)).toHaveCount(
       0,
     );
@@ -4107,6 +4318,7 @@ test("production role-approved catalogue reads synthetic TLS Arr responses and c
     expect(body.items.map((item) => item.id)).toEqual([source]);
     expect(body.capabilities).toMatchObject({
       catalogue: true,
+      metadataSearch: true,
       statistics: true,
       queue: true,
       calendar: true,
@@ -5400,6 +5612,314 @@ test("production owner command receipts and scoped internal notifications are re
     await expect(notifications).toHaveCount(0);
     expect(f.catalogueRelay.hits).toEqual([]);
     expect(f.catalogueRelay.rejected).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("production metadata review searches pinned Radarr and Sonarr and previews exact addition without native writes", async ({
+  page,
+}) => {
+  test.setTimeout(180000);
+  const f = await startFixture(
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    "source-context-metadata",
+  );
+  try {
+    const begin = await f.send("/api/v1/demo/login/password", {
+      email: "custom-family@fixture.invalid",
+      password: "A fictitious role target password",
+    });
+    const signed = await f.send(
+      "/api/v1/demo/login/password-only",
+      {},
+      begin.cookies[0].split(";")[0],
+    );
+    expect(signed.status).toBe(204);
+    const cookie = signed.cookies
+        .find((c) => c.startsWith("__Host-arrpilot-session="))
+        .split(";")[0],
+      split = cookie.indexOf("=");
+    await page.context().addCookies([
+      {
+        name: cookie.slice(0, split),
+        value: cookie.slice(split + 1),
+        url: f.origin,
+        httpOnly: true,
+        secure: true,
+        sameSite: "Lax",
+      },
+    ]);
+    const endpoint = "/api/v1/local/active-arr-connections",
+      review = "/api/v1/local/active-arr-review";
+    const source = "arr-11111111-1111-4111-8111-111111111111",
+      foreign = "arr-22222222-2222-4222-8222-222222222222",
+      series = "arr-33333333-3333-4333-8333-333333333333";
+    const context = JSON.parse(
+      (await f.send(endpoint, undefined, cookie)).body,
+    );
+    expect(context.capabilities).toMatchObject({
+      catalogue: false,
+      metadataSearch: true,
+      administrator: false,
+    });
+    expect(context.items.map((x) => x.id).sort()).toEqual([source, series]);
+    const call = (draftId, kind, query) =>
+      f.send(
+        review,
+        {
+          action: "review",
+          review: kind,
+          draftId,
+          query: { source: draftId, ...query },
+        },
+        cookie,
+        { "X-ArrPilot-Csrf": context.csrf },
+      );
+    const denied = await call(foreign, "sonarr-lookup", {
+      query: { mode: "title", title: "Fictional metadata sonarr" },
+      page: 1,
+      pageSize: 10,
+    });
+    expect(denied.status).toBe(404);
+    expect(f.catalogueRelay.hits).toEqual([]);
+    expect(f.seriesMetadataRelay.hits).toEqual([]);
+    await bridgeProductionBrowser(page, f);
+    await page.goto(f.origin + "/");
+    await page.getByRole("button", { name: "Films", exact: true }).click();
+    const meta = page.getByRole("region", {
+      name: "Rechercher de nouveaux médias",
+    });
+    await expect(meta).toBeVisible();
+    await meta
+      .getByLabel("Titre", { exact: true })
+      .fill("Fictional metadata radarr");
+    expect(f.catalogueRelay.hits).toEqual([]);
+    await meta.getByRole("button", { name: "Rechercher", exact: true }).click();
+    await expect(
+      meta.getByText("Fictional metadata radarr 01", { exact: true }),
+    ).toBeVisible({ timeout: 30000 });
+    const lookups = () =>
+      f.catalogueRelay.hits.filter((x) => x.includes("/lookup?")).length;
+    expect(lookups()).toBe(1);
+    await meta
+      .getByText("Métadonnées: Fictional metadata radarr 01", { exact: true })
+      .click();
+    await expect(
+      meta.getByText(/Synthetic synopsis for a metadata test/u).first(),
+    ).toBeVisible();
+    await meta
+      .getByText("Métadonnées: Fictional metadata radarr 01", { exact: true })
+      .click();
+    await meta
+      .getByRole("button", { name: "Page suivante", exact: true })
+      .click();
+    await expect(
+      meta.getByText("Fictional metadata radarr 11", { exact: true }),
+    ).toBeVisible({ timeout: 30000 });
+    expect(lookups()).toBe(1);
+    await meta
+      .getByRole("button", { name: "Page précédente", exact: true })
+      .click();
+    await expect(
+      meta.getByText("Fictional metadata radarr 01", { exact: true }),
+    ).toBeVisible({ timeout: 30000 });
+    await meta
+      .getByRole("button", {
+        name: "Vérifier la présence: Fictional metadata radarr 01",
+      })
+      .click();
+    await expect(meta.getByText(/Enregistré dans cette instance/u)).toBeVisible(
+      { timeout: 30000 },
+    );
+    expect(lookups()).toBe(1);
+    await meta
+      .getByRole("button", {
+        name: "Préparer l’ajout: Fictional metadata radarr 01",
+      })
+      .click();
+    await expect(
+      meta.getByText(/Déjà enregistré : aucun changement/u),
+    ).toBeVisible({ timeout: 30000 });
+    await meta
+      .getByRole("button", {
+        name: "Préparer l’ajout: Fictional metadata radarr 02",
+      })
+      .click();
+    await expect(
+      meta.getByRole("combobox", { name: "Profil qualité", exact: true }),
+    ).toBeVisible({ timeout: 30000 });
+    await meta
+      .getByRole("combobox", { name: "Profil qualité", exact: true })
+      .selectOption("11");
+    await meta
+      .getByRole("combobox", {
+        name: "Dossier (libellé uniquement)",
+        exact: true,
+      })
+      .selectOption("12");
+    await meta.getByRole("checkbox", { name: "Fixture tag" }).check();
+    await meta
+      .getByRole("combobox", { name: "Mode de surveillance", exact: true })
+      .selectOption("automatic-search");
+    await meta
+      .getByRole("button", { name: "Vérifier le plan", exact: true })
+      .click();
+    await expect(
+      meta.getByRole("heading", { name: "Plan consultatif" }),
+    ).toBeVisible({ timeout: 30000 });
+    await expect(
+      meta.getByText(/Recherche automatique prévue: Oui/u),
+    ).toBeVisible();
+    await expect(
+      meta.getByText("/fixture/private/path", { exact: true }),
+    ).toHaveCount(0);
+    await meta
+      .getByRole("combobox", { name: "Mode de surveillance", exact: true })
+      .selectOption("manual-later");
+    await expect(
+      meta.getByRole("heading", { name: "Plan consultatif" }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { name: "Séries", exact: true }).click();
+    await meta
+      .getByLabel("Titre", { exact: true })
+      .fill("Fictional metadata sonarr");
+    await meta.getByRole("button", { name: "Rechercher", exact: true }).click();
+    await expect(
+      meta.getByText("Fictional metadata sonarr 01", { exact: true }),
+    ).toBeVisible({ timeout: 30000 });
+    await meta
+      .getByRole("button", {
+        name: "Préparer l’ajout: Fictional metadata sonarr 02",
+      })
+      .click();
+    await meta
+      .getByRole("combobox", { name: "Profil qualité", exact: true })
+      .selectOption("11", { timeout: 30000 });
+    await meta
+      .getByRole("combobox", {
+        name: "Dossier (libellé uniquement)",
+        exact: true,
+      })
+      .selectOption("12");
+    await meta
+      .getByRole("combobox", { name: "Mode de surveillance", exact: true })
+      .selectOption("monitor-only");
+    await meta
+      .getByRole("combobox", { name: "Saisons à surveiller", exact: true })
+      .selectOption("all");
+    await meta
+      .getByRole("button", { name: "Vérifier le plan", exact: true })
+      .click();
+    await expect(
+      meta.getByRole("heading", { name: "Plan consultatif" }),
+    ).toBeVisible({ timeout: 30000 });
+    await expect(meta.getByText(/Saisons sélectionnées: 1, 2/u)).toBeVisible();
+    expect(f.catalogueRelay.rejected).toEqual([]);
+    expect(f.seriesMetadataRelay.rejected).toEqual([]);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth,
+      ),
+    ).toBeLessThanOrEqual(390);
+    const axe = await new AxeBuilder({ page })
+      .include(".business-metadata-results")
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    expect(axe.violations.map((v) => v.id)).toEqual([]);
+    const forbidden = await f.send(
+      endpoint,
+      { action: "movie-addition-confirm", draftId: source, query: {} },
+      cookie,
+      { "X-ArrPilot-Csrf": context.csrf },
+    );
+    expect(forbidden.status).toBeGreaterThanOrEqual(400);
+    // A cached page is useful only to the same live source and role proof.
+    const first = await call(series, "sonarr-lookup", {
+      query: { mode: "title", title: "Fictional metadata sonarr" },
+      page: 1,
+      pageSize: 10,
+    });
+    expect(first.status).toBe(200);
+    const cached = JSON.parse(first.body).pagination.sessionId;
+    const before = f.seriesMetadataRelay.hits.length;
+    expect(
+      (
+        await call(series, "sonarr-lookup", {
+          query: { mode: "title", title: "different title" },
+          page: 2,
+          pageSize: 10,
+          sessionId: cached,
+        })
+      ).status,
+    ).toBe(404);
+    expect(f.seriesMetadataRelay.hits).toHaveLength(before);
+    const adminBegin = await f.send("/api/v1/demo/login/password", {
+      email: f.adminEmail,
+      password: f.adminPassword,
+    });
+    const adminSigned = await f.send(
+      "/api/v1/demo/login/recovery",
+      { code: f.adminBackupCode },
+      adminBegin.cookies[0].split(";")[0],
+    );
+    expect(adminSigned.status).toBe(204);
+    const adminCookie = adminSigned.cookies
+      .find((c) => c.startsWith("__Host-arrpilot-session="))
+      .split(";")[0];
+    const roleEndpoint = "/api/v1/private/admin/roles",
+      view = JSON.parse(
+        (await f.send(roleEndpoint + "?page=1", undefined, adminCookie)).body,
+      );
+    const target = view.targets.find(
+        (a) => a.email === "custom-family@fixture.invalid",
+      ),
+      pinned = view.sources.find((s) => s.id === series),
+      grant = target.grants.find((g) => g.sourceId === series);
+    const revoked = await f.send(
+      roleEndpoint + "/command",
+      {
+        command: {
+          action: "source-grant",
+          email: target.email,
+          expectedRoleKey: target.roleKey,
+          expectedRoleRevision: target.roleRevision,
+          expectedAssignmentRevision: target.assignmentRevision,
+          sourceId: series,
+          sourceRevision: pinned.revision,
+          expectedLevel: grant.level,
+          expectedGrantRevision: grant.revision,
+          level: "none",
+        },
+        password: f.adminPassword,
+        code: localPreviewFixtureCode(),
+        confirmed: true,
+      },
+      adminCookie,
+    );
+    expect(revoked.status).toBe(200);
+    const after = await call(series, "sonarr-lookup", {
+      query: { mode: "title", title: "Fictional metadata sonarr" },
+      page: 2,
+      pageSize: 10,
+      sessionId: cached,
+    });
+    expect([401, 404]).toContain(after.status);
+    expect(f.seriesMetadataRelay.hits).toHaveLength(before);
+    await expect(
+      meta.getByText("Fictional metadata sonarr 01", { exact: true }),
+    ).toHaveCount(0, { timeout: 30000 });
   } finally {
     await f.close();
   }

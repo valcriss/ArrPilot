@@ -10,6 +10,12 @@ Read the selected source's library and available metadata, then choose the exact
 - Inspect missing media, quality, calendar and library data with their source and observations.
 - Treat a reported command or transfer separately from an imported file.
 
+### Search for media and prepare an addition without writing to Arr
+
+As an authorized administrator, user or custom role (`library:read` and `media:search`), open **Movies** or **Series**, then **Search for new media**. Choose an approved active instance. Explicitly search by title/year, TMDB (movie), TVDB (series) or IMDb. The instance may contact its metadata provider; pagination reuses the same temporary observation for 30 minutes without querying the provider again. Conflicts and exclusions are reported; an empty result is not proof of absence.
+
+Check one exact candidate's presence or prepare its addition. A registered item is left unchanged. Choose the quality profile, folder (display label only), tags and monitoring mode; select minimum availability for Radarr or seasons, specials and future seasons for Sonarr. **Review plan** reads the configuration again and displays a consultative plan. No button in this flow authorizes an addition, changes monitoring, or starts a download. Results disappear when the instance, search or authorization changes.
+
 ## Downloads and diagnosis
 
 The integrated `diagnose_instance`, `diagnose_download` and `get_diagnostic_report` operate on a permitted source/queue context. A partial page, inaccessible history or stale observation is not a successful transfer, and an empty native result does not prove universal absence. See the [diagnostic recipe](https://github.com/valcriss/ArrPilot/blob/main/docs/download-observation-recipe.md).
