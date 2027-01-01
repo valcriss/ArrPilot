@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { URL } from "node:url";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -151,6 +153,7 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
           "20261231001500_offline_account_invitations",
           "20261231004500_password_reset_links",
           "20261231011500_account_recovery_codes",
+          "20261231033000_web_password_change_notice",
         ],
       );
       assert.deepEqual(readSettings(rerun), {
@@ -161,6 +164,89 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
       rerun.close();
     }
   } finally {
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("Web password-change notice migration preserves existing owner history and retains the closed notice vocabulary", async () => {
+  const sandbox = await mkdtemp(
+    join(tmpdir(), "arrpilot-web-password-notice-"),
+  );
+  const file = join(sandbox, "fixture.db"),
+    root = new URL("../prisma/migrations/", import.meta.url),
+    name = "20261231033000_web_password_change_notice";
+  const db = new DatabaseSync(file, { allowExtension: false });
+  try {
+    db.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL");
+    const migrations = readdirSync(root, { withFileTypes: true })
+      .filter((x) => x.isDirectory())
+      .map((x) => x.name)
+      .sort();
+    assert.ok(migrations.includes(name));
+    for (const migration of migrations.filter((x) => x < name))
+      db.exec(
+        readFileSync(new URL(migration + "/migration.sql", root), "utf8"),
+      );
+    db.prepare(
+      "INSERT INTO user_accounts VALUES('fixture-owner','owner@fixture.invalid',1,'administrator',CURRENT_TIMESTAMP)",
+    ).run();
+    db.prepare(
+      "INSERT INTO arr_account_security_notifications VALUES(?,?,?,?)",
+    ).run(
+      "a0000000-0000-4000-8000-000000000001",
+      "fixture-owner",
+      "recovery-code-used",
+      1800000000000,
+    );
+    const before = {
+      ...db.prepare("SELECT * FROM arr_account_security_notifications").get(),
+    };
+    db.exec(readFileSync(new URL(name + "/migration.sql", root), "utf8"));
+    assert.deepEqual(
+      {
+        ...db.prepare("SELECT * FROM arr_account_security_notifications").get(),
+      },
+      before,
+    );
+    db.prepare(
+      "INSERT INTO arr_account_security_notifications VALUES(?,?,?,?)",
+    ).run(
+      "a0000000-0000-4000-8000-000000000002",
+      "fixture-owner",
+      "password-changed-web",
+      1800000000001,
+    );
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            "INSERT INTO arr_account_security_notifications VALUES(?,?,?,?)",
+          )
+          .run(
+            "a0000000-0000-4000-8000-000000000003",
+            "fixture-owner",
+            "invalid-notice",
+            1800000000002,
+          ),
+      /CHECK constraint failed/,
+    );
+    assert.equal(
+      db
+        .prepare("SELECT count(*) AS n FROM arr_account_security_notifications")
+        .get().n,
+      2,
+    );
+    assert.equal(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM sqlite_schema WHERE name IN ('arr_account_security_owner_idx','arr_account_security_retention_idx','arr_account_security_mfa_confirmed')",
+        )
+        .get().n,
+      3,
+    );
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    db.close();
     await rm(sandbox, { recursive: true, force: true });
   }
 });

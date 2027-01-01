@@ -11,6 +11,7 @@ export const accountSecurityCodes = [
   "password-reset-local",
   "password-reset-link",
   "recovery-codes-generated",
+  "password-changed-web",
   "recovery-code-used",
 ] as const;
 export type AccountSecurityCode = (typeof accountSecurityCodes)[number];

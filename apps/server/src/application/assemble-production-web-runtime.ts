@@ -16,6 +16,7 @@ import { hasActiveWebSession } from "./web-session-lifetime.js";
 import { resolveWebSession } from "./resolve-web-session.js";
 import { createWebInvitationEnrollment } from "./web-invitation-enrollment.js";
 import { createWebInvitationRoutes } from "../http/web-invitation-routes.js";
+import { createWebPasswordChange } from "./web-password-change.js";
 import { createWebPasswordReset } from "./web-password-reset.js";
 import { createWebPasswordResetRoutes } from "../http/web-password-reset-routes.js";
 
@@ -64,6 +65,7 @@ export async function assembleProductionWebRuntime(
   const lease = acquired;
   let login: ReturnType<typeof createPrivateWebLogin> | undefined;
   let invitations: ReturnType<typeof createWebInvitationEnrollment> | undefined;
+  let passwordChange: ReturnType<typeof createWebPasswordChange> | undefined;
   let passwordReset: ReturnType<typeof createWebPasswordReset> | undefined;
   let oauth:
     Awaited<ReturnType<typeof assembleProductionOAuthRuntime>> | undefined;
@@ -87,6 +89,7 @@ export async function assembleProductionWebRuntime(
       try {
         oauth?.close();
         await observationLoop?.close();
+        passwordChange?.close();
         passwordReset?.close();
         await invitations?.close();
         await operations.close();
@@ -156,6 +159,11 @@ export async function assembleProductionWebRuntime(
       invitations,
     );
 
+    passwordChange = createWebPasswordChange(lease, vault.open, (operation) =>
+      operations.run(null, async () =>
+        (await administratorReady()) ? operation() : null,
+      ),
+    );
     passwordReset = createWebPasswordReset(lease, vault.open, (operation) =>
       operations.run(null, async () =>
         (await administratorReady()) ? operation() : null,
@@ -242,6 +250,31 @@ export async function assembleProductionWebRuntime(
         operations.run(null, () =>
           lease.readAccountSecurityNotifications(actor, digest),
         ),
+      changeOwnWebPassword: async (
+        peer,
+        actor,
+        digest,
+        current,
+        next,
+        repeat,
+        code,
+        signal,
+      ) => {
+        const changed = await passwordChange!.change(
+          peer,
+          actor,
+          digest,
+          current,
+          next,
+          repeat,
+          code,
+          signal,
+        );
+        if (changed)
+          for (const [key, owner] of verifiedSessions)
+            if (owner === actor || owner === null) verifiedSessions.delete(key);
+        return changed;
+      },
       readSessionCookieLifetime: (token) =>
         operations.run(null, async () => {
           if (!(await administratorReady())) return null;
@@ -346,7 +379,7 @@ export async function assembleProductionWebRuntime(
         ...page,
         html: page.html.replace(
           "data-packaged-preview>",
-          "data-packaged-preview data-private-account-security data-private-web-sessions data-private-web-session-activity data-private-account-directory data-private-source-setup" +
+          "data-packaged-preview data-private-account-security data-private-web-sessions data-private-web-session-activity data-private-web-password-change data-private-account-directory data-private-source-setup" +
             (oauth ? " data-production-oauth-grants" : "") +
             ">",
         ),

@@ -802,6 +802,16 @@ export function createLocalWebLoginRoutes(
       actor: string,
       digest: Uint8Array,
     ) => Promise<unknown>;
+    changeOwnWebPassword?: (
+      peer: string,
+      actor: string,
+      digest: Uint8Array,
+      current: unknown,
+      next: unknown,
+      repeat: unknown,
+      code: unknown,
+      signal: AbortSignal,
+    ) => Promise<boolean>;
     readSessionCookieLifetime?: (token: string) => Promise<number | null>;
     touchLocalWebSession?: (
       actor: string,
@@ -1129,6 +1139,7 @@ export function createLocalWebLoginRoutes(
     privateMetrics,
     privateReadiness,
     readAccountSecurityNotifications,
+    changeOwnWebPassword,
     touchLocalWebSession,
     readLocalWebSessions,
     revokeLocalWebSessions,
@@ -1215,6 +1226,7 @@ export function createLocalWebLoginRoutes(
       "isSessionIssued",
       "privateReadiness",
       "readAccountSecurityNotifications",
+      "changeOwnWebPassword",
       "readSessionCookieLifetime",
       "touchLocalWebSession",
       "readLocalWebSessions",
@@ -1380,6 +1392,8 @@ export function createLocalWebLoginRoutes(
         ([start, confirm, "/api/v1/session/logout"].includes(
           request.url ?? "",
         ) ||
+          (request.url === "/api/v1/private/account/password" &&
+            !!changeOwnWebPassword) ||
           (request.url === "/api/v1/private/web-session/activity" &&
             !!touchLocalWebSession) ||
           (request.url === "/api/v1/private/web-sessions/revoke" &&
@@ -1719,6 +1733,63 @@ export function createLocalWebLoginRoutes(
           digest.fill(0);
         }
       }
+      if (request.url === "/api/v1/private/account/password") {
+        if (!trustedEdge || !changeOwnWebPassword || !isSessionIssued)
+          return reply(response, 404);
+        if (request.method !== "POST" || !allowsMutation(request))
+          return reply(response, 403);
+        const peer = transport.mutationClient(request);
+        if (!peer) return reply(response, 403);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          maxBody,
+          z.strictObject({
+            current: z.string().max(256),
+            next: z.string().max(256),
+            repeat: z.string().max(256),
+            code: z
+              .string()
+              .length(6)
+              .regex(/^\d{6}$/u),
+          }),
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const token = cookies.read("session", request.rawHeaders);
+        if (!token) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (!session || !isSessionIssued(token)) return reply(response, 401);
+        const digest = readWebSessionDigest(token);
+        if (!digest) return reply(response, 401);
+        const controller = new AbortController();
+        const stop = () => controller.abort();
+        response.once("close", stop);
+        if (response.destroyed) stop();
+        try {
+          const { current, next, repeat, code } = body.value;
+          const changed = await changeOwnWebPassword(
+            peer,
+            session.userId,
+            digest,
+            current,
+            next,
+            repeat,
+            code,
+            controller.signal,
+          );
+          if (response.destroyed) return;
+          return changed
+            ? reply(response, 204, [
+                cookies.expire("session"),
+                cookies.expire("challenge"),
+              ])
+            : reply(response, 401);
+        } finally {
+          response.off("close", stop);
+          digest.fill(0);
+        }
+      }
       if (request.url === "/api/v1/private/account-security") {
         if (
           request.method !== "GET" ||
@@ -1766,6 +1837,7 @@ export function createLocalWebLoginRoutes(
                     "password-reset-local",
                     "password-reset-link",
                     "recovery-codes-generated",
+                    "password-changed-web",
                     "recovery-code-used",
                   ]),
                   observedAtMs: z.int().positive(),

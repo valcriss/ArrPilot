@@ -2395,7 +2395,7 @@ export function assertDatabaseSchema(databasePath) {
       );
     }
     const securityNoticeMigration = manifest.get(
-      "20261231011500_account_recovery_codes",
+      "20261231033000_web_password_change_notice",
     );
     requireSchema(securityNoticeMigration, "DATABASE_SCHEMA_LAYOUT");
     for (const name of [
@@ -2480,6 +2480,10 @@ export function assertDatabaseSchema(databasePath) {
     db.prepare(
       "SELECT id,target_id,token_digest,issuer_id,issuer_credential_at_ms,issuer_factor_id,target_credential_at_ms,target_factor_id,target_role,created_at_ms,expires_at_ms FROM password_reset_links LIMIT 0",
     );
+    const recoveryCodesMigration = manifest.get(
+      "20261231011500_account_recovery_codes",
+    );
+    requireSchema(recoveryCodesMigration, "DATABASE_SCHEMA_LAYOUT");
     for (const name of [
       "account_recovery_codes",
       "account_recovery_codes_user_idx",
@@ -2489,7 +2493,7 @@ export function assertDatabaseSchema(databasePath) {
         .get(name)?.sql;
       requireSchema(
         typeof found === "string" &&
-          securityNoticeMigration.sql.includes(found.trim() + ";"),
+          recoveryCodesMigration.sql.includes(found.trim() + ";"),
         "DATABASE_SCHEMA_LAYOUT",
       );
     }

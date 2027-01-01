@@ -42,7 +42,7 @@ function valid(
     validTime(now)
   );
 }
-function currentId(
+export function authenticatingWebSessionId(
   db: DatabaseSync,
   actor: string,
   digest: Uint8Array,
@@ -77,7 +77,7 @@ export function readLocalWebSessionsUnderLease(
   )
     return null;
   return withArrConnectionRead(file, (db) => {
-    const current = currentId(db, actor, digest, now);
+    const current = authenticatingWebSessionId(db, actor, digest, now);
     if (!current) return null;
     const total = db
       .prepare(
@@ -140,7 +140,7 @@ export function revokeLocalWebSessionsUnderLease(
   const id = "id" in target && validId(target.id) ? target.id : null;
   if (!all && !id) return null;
   return withArrConnectionWrite(file, (db) => {
-    const current = currentId(db, actor, digest, now);
+    const current = authenticatingWebSessionId(db, actor, digest, now);
     if (!current) return null;
     const changed = all
       ? db
@@ -176,7 +176,7 @@ export function touchLocalWebSessionUnderLease(
 ): boolean {
   if (!valid(actor, digest, now)) return false;
   return withArrConnectionWrite(file, (db) => {
-    const current = currentId(db, actor, digest, now);
+    const current = authenticatingWebSessionId(db, actor, digest, now);
     if (!current) return false;
     const row = db
       .prepare(

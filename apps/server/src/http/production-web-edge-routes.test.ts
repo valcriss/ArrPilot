@@ -2,6 +2,7 @@ import { createSecretKey } from "node:crypto";
 import { once } from "node:events";
 import { createServer, request } from "node:http";
 import { expect, test, vi } from "vitest";
+import { createWebAuthCookies } from "./web-auth-cookies.js";
 import { createLocalWebLoginRoutes } from "./local-web-login-routes.js";
 
 const origin = "https://arrpilot.example.com";
@@ -428,6 +429,119 @@ test("production session activity is separately admitted and the cookie uses onl
       ).status,
     ).toBe(503);
     expect(touch).toHaveBeenCalledTimes(2);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("owner password change uses only admitted identity and expires both cookies after commit", async () => {
+  let routes: ReturnType<typeof createLocalWebLoginRoutes>;
+  const server = createServer((req, res) => void routes(req, res)).listen(
+    0,
+    "127.0.0.1",
+  );
+  try {
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error("fixture");
+    const port = address.port;
+    let active = true;
+    const change = vi.fn(async () => {
+      active = false;
+      return true;
+    });
+    routes = createLocalWebLoginRoutes({
+      port,
+      trustedEdge,
+      login: {
+        beginBrowser: async () => null,
+        completeBrowser: async () => null,
+        cancelBrowser: async () => {},
+      },
+      resolveSession: async (supplied) =>
+        active && supplied === token ? { userId: "owner" } : null,
+      isSessionIssued: () => true,
+      revokeSession: async () => true,
+      changeOwnWebPassword: change,
+    });
+    const cookie = createWebAuthCookies("production", secretKey)
+      .set("session", token, 900)
+      .split(";")[0]!;
+    const path = "/api/v1/private/account/password";
+    const body = {
+      current: "A fictitious current password",
+      next: "A fictitious new password",
+      repeat: "A fictitious new password",
+      code: "123456",
+    };
+    function send(payload?: unknown, c?: string, requestOrigin = origin) {
+      const encoded =
+        payload === undefined ? undefined : JSON.stringify(payload);
+      return new Promise<{ status: number; cookies: string[] }>(
+        (resolve, reject) => {
+          const req = request(
+            {
+              host: "127.0.0.1",
+              port,
+              path,
+              method: encoded === undefined ? "GET" : "POST",
+              headers: {
+                Host: "arrpilot.example.com",
+                "X-Forwarded-Proto": "https",
+                "X-Forwarded-For": "203.0.113.12",
+                ...(encoded === undefined
+                  ? {}
+                  : {
+                      "Content-Type": "application/json",
+                      "Content-Length": Buffer.byteLength(encoded),
+                      Origin: requestOrigin,
+                      "Sec-Fetch-Site": "same-origin",
+                    }),
+                ...(c ? { Cookie: c } : {}),
+              },
+            },
+            (res) => {
+              res.resume();
+              res.on("end", () =>
+                resolve({
+                  status: res.statusCode!,
+                  cookies: res.headers["set-cookie"] ?? [],
+                }),
+              );
+            },
+          );
+          req.on("error", reject);
+          req.end(encoded);
+        },
+      );
+    }
+    expect((await send(undefined, cookie)).status).toBe(403);
+    expect((await send(body, undefined)).status).toBe(401);
+    expect((await send(body, cookie, "https://wrong.invalid")).status).toBe(
+      403,
+    );
+    expect((await send({ ...body, actor: "another" }, cookie)).status).toBe(
+      400,
+    );
+    expect(change).not.toHaveBeenCalled();
+    change.mockResolvedValueOnce(false);
+    expect((await send(body, cookie)).status).toBe(401);
+    expect(change).toHaveBeenLastCalledWith(
+      "203.0.113.12",
+      "owner",
+      expect.any(Uint8Array),
+      body.current,
+      body.next,
+      body.repeat,
+      body.code,
+      expect.any(AbortSignal),
+    );
+    const result = await send(body, cookie);
+    expect(result.status).toBe(204);
+    expect(result.cookies).toHaveLength(2);
+    expect(result.cookies.every((c) => c.includes("Max-Age=0"))).toBe(true);
+    expect((await send(body, cookie)).status).toBe(401);
+    expect(change).toHaveBeenCalledTimes(2);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

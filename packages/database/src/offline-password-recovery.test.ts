@@ -31,6 +31,7 @@ import {
   recoveryCodeDigest,
 } from "./account-recovery-codes.js";
 
+import { changeOwnWebPasswordUnderLease } from "./web-password-change.js";
 const at = 1800000000000;
 const admin = "fixture-admin",
   email = "admin@fixture.invalid",
@@ -1160,4 +1161,315 @@ test("restoration previews and discards all archived recovery codes", async () =
   expect(recoveryRows(restored)).toEqual([]);
   expect(recoveryRows(archive)).toHaveLength(10);
   expect(recoveryRows(f.file)).toHaveLength(10);
+});
+
+const ownWebSessionId = "f0000000-0000-4000-8000-000000000075";
+const ownWebDigest = Buffer.alloc(32, 75);
+function addOwnWebSession(f: ReturnType<typeof fixture>, actor = admin) {
+  dbWork(f.file, (db) =>
+    db
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
+      .run(
+        ownWebSessionId,
+        actor,
+        ownWebDigest,
+        at - 2000,
+        at - 1000,
+        at + 60000,
+      ),
+  );
+}
+function changeWeb(
+  f: ReturnType<typeof fixture>,
+  changes: {
+    actor?: string;
+    digest?: Uint8Array;
+    current?: unknown;
+    next?: unknown;
+    code?: unknown;
+    open?: typeof vault.open;
+  } = {},
+) {
+  return changeOwnWebPasswordUnderLease(
+    f.file,
+    changes.actor ?? admin,
+    changes.digest ?? ownWebDigest,
+    changes.current ?? password,
+    changes.next ?? newPassword,
+    changes.code ?? codeAt(42, at),
+    changes.open ?? vault.open,
+    f.signal.signal,
+    f.now,
+    () => 1,
+  );
+}
+test("Web password change revokes exactly the current owner's access and preserves the other account", async () => {
+  const f = fixture();
+  addOwnWebSession(f);
+  const before = snapshot(f.file);
+  expect(await changeWeb(f)).toBe(true);
+  const after = snapshot(f.file);
+  expect(after.accounts).toEqual(before.accounts);
+  expect(after.rights).toEqual(before.rights);
+  for (const field of [
+    "credentials",
+    "factors",
+    "sessions",
+    "prod",
+    "legacy",
+  ] as const)
+    expect(after[field].filter((x) => x.user_id === other)).toEqual(
+      before[field].filter((x) => x.user_id === other),
+    );
+  expect(
+    after.sessions
+      .filter((x) => x.user_id === admin)
+      .every((x) => x.revoked_at_ms !== null),
+  ).toBe(true);
+  expect(after.prod.find((x) => x.user_id === admin)?.revoked).toBe(1);
+  expect(after.legacy.find((x) => x.user_id === admin)?.revoked).toBe(1);
+  const cred = after.credentials.find((x) => x.user_id === admin)!;
+  expect(await verifyPassword(newPassword, cred.password_hash)).toBe(true);
+  expect(await verifyPassword(password, cred.password_hash)).toBe(false);
+  expect(after.events).toContainEqual({
+    user_id: admin,
+    code: "password-changed-web",
+    observed_at_ms: at,
+  });
+  expect(await changeWeb(f)).toBe(false);
+});
+test("Web password change requires matching live session, current password and fresh MFA", async () => {
+  const f = fixture();
+  addOwnWebSession(f);
+  const before = snapshot(f.file);
+  expect(await changeWeb(f, { actor: other })).toBe(false);
+  expect(await changeWeb(f, { digest: Buffer.alloc(32, 99) })).toBe(false);
+  expect(await changeWeb(f, { next: password })).toBe(false);
+  expect(
+    await changeWeb(f, { current: "An incorrect fixture passphrase" }),
+  ).toBe(false);
+  expect(await changeWeb(f, { code: codeAt(42, at - 30000) })).toBe(false);
+  expect(snapshot(f.file)).toEqual(before);
+});
+test("a revoked session during password verification cannot commit a change", async () => {
+  const f = fixture();
+  addOwnWebSession(f);
+  const before = snapshot(f.file);
+  expect(
+    await changeWeb(f, {
+      open: (...args) => {
+        dbWork(f.file, (db) =>
+          db
+            .prepare("UPDATE web_sessions SET revoked_at_ms=? WHERE id=?")
+            .run(at, ownWebSessionId),
+        );
+        return vault.open(...args);
+      },
+    }),
+  ).toBe(false);
+  const after = snapshot(f.file);
+  expect(after.credentials).toEqual(before.credentials);
+  expect(after.factors).toEqual(before.factors);
+  expect(after.events).toEqual(before.events);
+  expect(after.prod).toEqual(before.prod);
+});
+test("password write failure rolls back the consumed factor and all revocations", async () => {
+  const f = fixture();
+  addOwnWebSession(f);
+  const before = snapshot(f.file);
+  dbWork(f.file, (db) =>
+    db.exec(
+      "CREATE TRIGGER fixture_abort_password BEFORE UPDATE OF password_hash ON account_password_credentials BEGIN SELECT RAISE(ABORT,'fixture');END",
+    ),
+  );
+  expect(await changeWeb(f)).toBe(false);
+  expect(snapshot(f.file)).toEqual(before);
+});
+test("cancelled request never consumes the TOTP or password", async () => {
+  const f = fixture();
+  addOwnWebSession(f);
+  const before = snapshot(f.file);
+  expect(
+    await changeWeb(f, {
+      open: (...args) => {
+        f.signal.abort();
+        return vault.open(...args);
+      },
+    }),
+  ).toBe(false);
+  expect(snapshot(f.file)).toEqual(before);
+});
+
+test("Web password change rejects malformed or expired proofs before storage mutation", async () => {
+  const f = fixture();
+  addOwnWebSession(f);
+  const before = snapshot(f.file);
+  const run = (
+    actor: string,
+    key: Uint8Array,
+    pass: unknown,
+    next: unknown,
+    code: unknown,
+    signal: AbortSignal,
+    mono: () => number,
+    clock = f.now,
+  ) =>
+    changeOwnWebPasswordUnderLease(
+      f.file,
+      actor,
+      key,
+      pass,
+      next,
+      code,
+      vault.open,
+      signal,
+      clock,
+      mono,
+    );
+  const signal = f.signal.signal;
+  for (const [actor, key, pass, next, code] of [
+    ["", ownWebDigest, password, newPassword, codeAt(42, at)],
+    [admin, Buffer.alloc(31), password, newPassword, codeAt(42, at)],
+    [admin, ownWebDigest, "short", newPassword, codeAt(42, at)],
+    [admin, ownWebDigest, password, "short", codeAt(42, at)],
+    [admin, ownWebDigest, password, newPassword, "bad"],
+  ] as const)
+    expect(await run(actor, key, pass, next, code, signal, () => 1)).toBe(
+      false,
+    );
+  for (const mono of [() => NaN, () => -1])
+    expect(
+      await run(
+        admin,
+        ownWebDigest,
+        password,
+        newPassword,
+        codeAt(42, at),
+        signal,
+        mono,
+      ),
+    ).toBe(false);
+  let reads = 0;
+  expect(
+    await run(
+      admin,
+      ownWebDigest,
+      password,
+      newPassword,
+      codeAt(42, at),
+      signal,
+      () => (++reads === 1 ? 1 : 120001),
+    ),
+  ).toBe(false);
+  expect(
+    await run(
+      admin,
+      ownWebDigest,
+      password,
+      newPassword,
+      codeAt(42, at),
+      signal,
+      () => 1,
+      () => 0,
+    ),
+  ).toBe(false);
+  expect(snapshot(f.file)).toEqual(before);
+});
+test("Web password change rejects missing or invalid factor envelope and rolled-back clock", async () => {
+  const f = fixture();
+  addOwnWebSession(f);
+  const before = snapshot(f.file);
+  expect(await changeWeb(f, { open: () => null })).toBe(false);
+  expect(await changeWeb(f, { open: () => Buffer.alloc(19) })).toBe(false);
+  let reads = 0;
+  expect(
+    await changeOwnWebPasswordUnderLease(
+      f.file,
+      admin,
+      ownWebDigest,
+      password,
+      newPassword,
+      codeAt(42, at),
+      vault.open,
+      f.signal.signal,
+      () => (++reads === 1 ? at : at - 1),
+      () => 1,
+    ),
+  ).toBe(false);
+  expect(snapshot(f.file)).toEqual(before);
+});
+test("verified startup lease captures the owner's digest and closes access after password change", async () => {
+  const f = fixture();
+  addOwnWebSession(f);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(at);
+  const lease = await acquireStartupDatabase(f.file);
+  try {
+    expect(lease.status).toBe("verified");
+    if (lease.status !== "verified") throw Error("fixture");
+    expect(
+      await lease.changeOwnWebPassword(
+        admin,
+        Buffer.alloc(31),
+        password,
+        newPassword,
+        codeAt(42, at),
+        vault.open,
+        f.signal.signal,
+      ),
+    ).toBe(false);
+    const digest = Buffer.from(ownWebDigest);
+    const change = lease.changeOwnWebPassword(
+      admin,
+      digest,
+      password,
+      newPassword,
+      codeAt(42, at),
+      vault.open,
+      f.signal.signal,
+    );
+    digest.fill(0);
+    expect(await change).toBe(true);
+    expect(
+      await lease.changeOwnWebPassword(
+        admin,
+        ownWebDigest,
+        newPassword,
+        password,
+        codeAt(42, at),
+        vault.open,
+        f.signal.signal,
+      ),
+    ).toBe(false);
+  } finally {
+    if (lease.status === "verified") await lease.release();
+    clock.mockRestore();
+  }
+});
+
+test("new password plus a genuinely fresh TOTP step creates a new Web session after the change", async () => {
+  const f = fixture();
+  addOwnWebSession(f);
+  expect(await changeWeb(f)).toBe(true);
+  const registry = createWebLoginPasswordProofs(
+    f.file,
+    async (op) => op(),
+    () => 1,
+    f.now,
+  );
+  expect(await registry.issue({}, email, password)).toBeNull();
+  const attempt = {},
+    proof = await registry.issue(attempt, email, newPassword);
+  if (!proof) throw Error("fixture new proof");
+  expect(
+    await registry.completeTotp(attempt, proof, codeAt(42, at), vault.open),
+  ).toBeNull();
+  f.advance(30000);
+  expect(
+    await registry.completeTotp(
+      attempt,
+      proof,
+      codeAt(42, f.now()),
+      vault.open,
+    ),
+  ).toEqual({ token: expect.stringMatching(/^ws1_/u) });
 });

@@ -1,5 +1,6 @@
 import { ProductionOAuthGrantsPanel } from "./production-oauth-grants-panel";
 import { AccountDirectoryPanel } from "./account-directory-panel";
+import { WebPasswordChangePanel } from "./web-password-change-panel";
 import { useWebSessionActivity } from "./session-activity";
 import { WebSessionPanel } from "./web-session-panel";
 import { AccountSecurityPanel } from "./account-security-panel";
@@ -168,6 +169,7 @@ export function App({
   instanceDraftFixture = false,
   oauthFixture = false,
   packagedPreview = false,
+  privateWebPasswordChange = false,
   privateWebSessionActivity = false,
   privateWebSessions = false,
   privateAccountSecurity = false,
@@ -190,6 +192,7 @@ export function App({
   instanceDraftFixture?: boolean;
   oauthFixture?: boolean;
   packagedPreview?: boolean;
+  privateWebPasswordChange?: boolean;
   privateWebSessionActivity?: boolean;
   privateWebSessions?: boolean;
   privateAccountSecurity?: boolean;
@@ -500,6 +503,9 @@ export function App({
                 </div>
               </div>
             </>
+          )}
+          {page === "overview" && privateWebPasswordChange && (
+            <WebPasswordChangePanel locale={locale} />
           )}
           {page === "overview" && privateWebSessions && (
             <WebSessionPanel locale={locale} />

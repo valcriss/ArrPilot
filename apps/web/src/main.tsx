@@ -35,6 +35,9 @@ createRoot(root).render(
         radarrFixture={root.hasAttribute("data-radarr-fixture")}
         oauthFixture={root.hasAttribute("data-oauth-grants-fixture")}
         packagedPreview={root.hasAttribute("data-packaged-preview")}
+        privateWebPasswordChange={root.hasAttribute(
+          "data-private-web-password-change",
+        )}
         privateWebSessionActivity={root.hasAttribute(
           "data-private-web-session-activity",
         )}

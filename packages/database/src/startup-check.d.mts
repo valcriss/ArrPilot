@@ -1131,6 +1131,18 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         | import("./offline-invitation-redemption-contract.mjs").OfflineInvitationRedemption
         | null
       >;
+      readonly changeOwnWebPassword: (
+        actor: string,
+        digest: Uint8Array,
+        current: unknown,
+        next: unknown,
+        code: unknown,
+        open: (
+          envelope: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        signal: AbortSignal,
+      ) => Promise<boolean>;
       readonly touchLocalWebSession: (
         actor: string,
         digest: Uint8Array,
