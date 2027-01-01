@@ -7,7 +7,11 @@ export function createProductionPinnedConsentReader(
     id: string,
     client?: string,
   ) => Promise<ProductionReadGrant | null>,
-  revision: (actor: string, source: string) => Promise<string | null>,
+  revision: (
+    actor: string,
+    source: string,
+    grant?: ProductionReadGrant,
+  ) => Promise<string | null>,
 ) {
   return async (
     id: string,
@@ -27,7 +31,12 @@ export function createProductionPinnedConsentReader(
         return null;
       const sources: string[] = [];
       for (const source of grant.sources)
-        if (await revision(grant.accountId, source)) sources.push(source);
+        if (
+          grant.customRole
+            ? await revision(grant.accountId, source, grant)
+            : await revision(grant.accountId, source)
+        )
+          sources.push(source);
       if (!sources.length) return null;
       const fresh = await readConsent(id, client);
       if (
@@ -39,7 +48,9 @@ export function createProductionPinnedConsentReader(
         fresh.expiresAtMs !== grant.expiresAtMs ||
         JSON.stringify(fresh.additionalScopes ?? []) !==
           JSON.stringify(grant.additionalScopes ?? []) ||
-        JSON.stringify(fresh.sources) !== JSON.stringify(grant.sources)
+        JSON.stringify(fresh.sources) !== JSON.stringify(grant.sources) ||
+        JSON.stringify(fresh.customRole ?? null) !==
+          JSON.stringify(grant.customRole ?? null)
       )
         return null;
       return { ...fresh, sources };

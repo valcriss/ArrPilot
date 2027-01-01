@@ -4,6 +4,7 @@ import type {
   CommandTarget,
   CommandLedgerResult,
   CommandBatchLink,
+  CustomCommandWebProof,
 } from "@arrpilot/database";
 import type { ReleaseEvidenceFingerprint } from "./private-release-evidence-fingerprint.js";
 
@@ -45,6 +46,7 @@ export function createCommandLedgerCoordinator(
   journal: Journal,
   stillAuthorized: () => Promise<boolean>,
   transport: (intent: Intent) => Promise<TransportResult>,
+  custom?: CustomCommandWebProof,
 ) {
   async function allowed() {
     try {
@@ -59,7 +61,12 @@ export function createCommandLedgerCoordinator(
     candidate: unknown,
   ): Promise<CommandLedgerResult> {
     try {
-      return await journal.runArrCommandLedger(actor, action, candidate);
+      return await journal.runArrCommandLedger(
+        actor,
+        action,
+        candidate,
+        ...(custom ? ([custom] as const) : []),
+      );
     } catch {
       return { state: "unavailable" };
     }
@@ -103,7 +110,13 @@ export function createCommandLedgerCoordinator(
           }
         : {}),
     });
-    if (!(await allowed())) return { state: "not-submitted" };
+    if (
+      (custom &&
+        (requested.channel !== "web" ||
+          requested.operation !== custom.operation)) ||
+      !(await allowed())
+    )
+      return { state: "not-submitted" };
     const reserved = await call(actor, "reserve", requested);
     // A replay, even of a merely reserved row, is never a new dispatch.
     if (reserved.state !== "recorded")

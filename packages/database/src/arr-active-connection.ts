@@ -1,3 +1,14 @@
+import {
+  readCustomNativeWriteAuthority,
+  readCustomCommandAuthority,
+  type CustomCommandWebProof,
+  customNativeRevisionSuffix,
+  type CustomNativeOperation,
+  type CustomNativeWebProof,
+} from "./custom-native-authority.mjs";
+import { readCustomSourceProofUnderSnapshot } from "./web-business-role.js";
+import { readCustomLibrarySourceIds } from "./custom-role-authority.mjs";
+import type { CustomSourceReadAuthorization } from "./web-business-role-contract.mjs";
 import { readLiveSessionAssurance } from "./mfa-policy-store.mjs";
 import { recordAccountSecurityNotification } from "./local-account-security-events.js";
 import { endHealthSourceObservation } from "./arr-health-alerts.js";
@@ -5,7 +16,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
-import type { SecretEnvelopeContext } from "@arrpilot/security";
+import { type SecretEnvelopeContext } from "@arrpilot/security";
 import {
   parseScheduledSearchDraft,
   type ScheduledSearchDraft,
@@ -712,6 +723,137 @@ function suspendSchedulerForSource(
   ).run(now, ...args);
 }
 
+/** Revoke only the target's execution capabilities on this source. Every
+ * read token loses that source through the grant-change triggers; read stamps
+ * contain the distinct source revision. Do not disturb unrelated sources. */
+export function revokeAccountSourceAuthoritiesWithinWriter(
+  db: DatabaseSync,
+  actor: string,
+  sourceId: string,
+  now: number,
+) {
+  if (
+    !db.isTransaction ||
+    !actor ||
+    !idPattern.test(sourceId) ||
+    !Number.isSafeInteger(now) ||
+    now < 1
+  )
+    throw Error("SOURCE_AUTHORITY_WRITER");
+  suspendSchedulerForSource(db, sourceId, now, actor);
+  db.prepare(
+    `INSERT INTO arr_command_events(command_id,observed_at_ms,state,reason,origin)
+    SELECT id,MAX(updated_at_ms,?),CASE state WHEN 'reserved' THEN 'cancelled-before-dispatch' ELSE 'outcome-unknown' END,
+      CASE state WHEN 'reserved' THEN 'actor-cancelled' ELSE 'authorization-changed' END,
+      CASE state WHEN 'reserved' THEN 'actor' ELSE 'system' END FROM arr_command_intents WHERE creator_id=? AND instance_id=? AND state IN ('reserved','dispatching')`,
+  ).run(now, actor, sourceId);
+  db.prepare(
+    `UPDATE arr_command_intents SET state=CASE state WHEN 'reserved' THEN 'cancelled-before-dispatch' ELSE 'outcome-unknown' END,
+    reason=CASE state WHEN 'reserved' THEN 'actor-cancelled' ELSE 'authorization-changed' END,updated_at_ms=MAX(updated_at_ms,?) WHERE creator_id=? AND instance_id=? AND state IN ('reserved','dispatching')`,
+  ).run(now, actor, sourceId);
+  db.prepare(
+    `UPDATE arr_monitoring_automation_runs SET state=CASE WHEN child_id IS NULL THEN 'suspended' ELSE 'unknown' END,reason='authorization-changed',finished_at_ms=MAX(claimed_at_ms,?)
+    WHERE state='claimed' AND rule_id IN (SELECT id FROM arr_monitoring_automation_rules WHERE creator_id=? AND instance_id=?)`,
+  ).run(now, actor, sourceId);
+  db.prepare(
+    `INSERT INTO arr_monitoring_automation_events(rule_id,observed_at_ms,status,reason,origin)
+    SELECT id,MAX(updated_at_ms,?),'suspended','operator-pause','system' FROM arr_monitoring_automation_rules WHERE creator_id=? AND instance_id=? AND status='scheduled'`,
+  ).run(now, actor, sourceId);
+  db.prepare(
+    "UPDATE arr_monitoring_automation_rules SET status='suspended',reason='operator-pause',next_check_ms=NULL,updated_at_ms=MAX(updated_at_ms,?) WHERE creator_id=? AND instance_id=? AND status='scheduled'",
+  ).run(now, actor, sourceId);
+  for (const table of [
+    "arr_targeted_search_grants",
+    "arr_release_grab_grants",
+    "arr_movie_addition_grants",
+    "arr_series_addition_grants",
+    "arr_episode_monitoring_grants",
+    "arr_movie_monitoring_grants",
+    "arr_series_policy_grants",
+    "arr_season_policy_grants",
+  ])
+    db.prepare(
+      "DELETE FROM " + table + " WHERE user_id=? AND instance_id=?",
+    ).run(actor, sourceId);
+  db.prepare(
+    "UPDATE library_quality_goal_schedules SET status='suspended',reason='authority-changed',version=min(2147483647,version+1),next_due_at_ms=NULL,claim_id=NULL,claimed_at_ms=NULL WHERE status='enabled' AND goal_id IN (SELECT g.id FROM library_quality_goals g JOIN library_quality_goal_targets t ON t.goal_id=g.id WHERE g.creator_id=? AND t.source_id=?)",
+  ).run(actor, sourceId);
+  db.prepare(
+    "DELETE FROM arr_calendar_subscriptions WHERE owner_id=? AND (sonarr_source_id=? OR radarr_source_id=?)",
+  ).run(actor, sourceId, sourceId);
+}
+
+/** Role transitions invalidate existing execution capabilities; do not turn
+ * a role edit into automatic native approval. Preserve ordinary source grants
+ * independently; cancel undispatched work and mark admitted outcomes unknown. */
+export function revokeAccountRoleAuthoritiesWithinWriter(
+  db: DatabaseSync,
+  actor: string,
+  now: number,
+) {
+  if (!db.isTransaction || !actor || !Number.isSafeInteger(now) || now < 1)
+    throw Error("ROLE_AUTHORITY_WRITER");
+  const sources = db
+    .prepare(
+      "SELECT instance_id AS id FROM arr_instance_grants WHERE user_id=? UNION SELECT instance_id AS id FROM arr_scheduled_search_rules WHERE creator_id=? AND instance_id IS NOT NULL",
+    )
+    .all(actor, actor);
+  for (const row of sources)
+    if (typeof row.id === "string")
+      suspendSchedulerForSource(db, row.id, now, actor);
+  db.prepare(
+    `INSERT INTO arr_command_events(command_id,observed_at_ms,state,reason,origin)
+    SELECT id,MAX(updated_at_ms,?),CASE state WHEN 'reserved' THEN 'cancelled-before-dispatch' ELSE 'outcome-unknown' END,
+      CASE state WHEN 'reserved' THEN 'actor-cancelled' ELSE 'authorization-changed' END,
+      CASE state WHEN 'reserved' THEN 'actor' ELSE 'system' END FROM arr_command_intents WHERE creator_id=? AND state IN ('reserved','dispatching')`,
+  ).run(now, actor);
+  db.prepare(
+    `UPDATE arr_command_intents SET state=CASE state WHEN 'reserved' THEN 'cancelled-before-dispatch' ELSE 'outcome-unknown' END,
+    reason=CASE state WHEN 'reserved' THEN 'actor-cancelled' ELSE 'authorization-changed' END,updated_at_ms=MAX(updated_at_ms,?) WHERE creator_id=? AND state IN ('reserved','dispatching')`,
+  ).run(now, actor);
+  db.prepare(
+    `UPDATE arr_monitoring_automation_runs SET state=CASE WHEN child_id IS NULL THEN 'suspended' ELSE 'unknown' END,reason='authorization-changed',finished_at_ms=MAX(claimed_at_ms,?)
+    WHERE state='claimed' AND rule_id IN (SELECT id FROM arr_monitoring_automation_rules WHERE creator_id=?)`,
+  ).run(now, actor);
+  db.prepare(
+    "UPDATE arr_monitoring_automation_rules SET status='suspended',reason='operator-pause',next_check_ms=NULL,updated_at_ms=MAX(updated_at_ms,?) WHERE creator_id=? AND status='scheduled'",
+  ).run(now, actor);
+  for (const table of [
+    "arr_targeted_search_grants",
+    "arr_release_grab_grants",
+    "arr_movie_addition_grants",
+    "arr_series_addition_grants",
+    "arr_episode_monitoring_grants",
+    "arr_movie_monitoring_grants",
+    "arr_series_policy_grants",
+    "arr_season_policy_grants",
+  ])
+    db.prepare("DELETE FROM " + table + " WHERE user_id=?").run(actor);
+  db.prepare(
+    "UPDATE library_quality_goal_schedules SET status='suspended',reason='authority-changed',version=min(2147483647,version+1),next_due_at_ms=NULL,claim_id=NULL,claimed_at_ms=NULL WHERE status='enabled' AND goal_id IN (SELECT id FROM library_quality_goals WHERE creator_id=?)",
+  ).run(actor);
+  db.prepare("DELETE FROM arr_calendar_subscriptions WHERE owner_id=?").run(
+    actor,
+  );
+  db.prepare(
+    "UPDATE web_sessions SET revoked_at_ms=MAX(last_activity_at_ms,?) WHERE user_id=? AND revoked_at_ms IS NULL",
+  ).run(now, actor);
+  db.prepare("UPDATE oauth_read_consents SET revoked=1 WHERE user_id=?").run(
+    actor,
+  );
+  db.prepare("DELETE FROM oauth_read_consent_sources WHERE user_id=?").run(
+    actor,
+  );
+  db.prepare(
+    "UPDATE oauth_production_read_grants SET revoked=1 WHERE user_id=?",
+  ).run(actor);
+  db.prepare("DELETE FROM oauth_production_read_sources WHERE user_id=?").run(
+    actor,
+  );
+  db.prepare(
+    "DELETE FROM password_reset_links WHERE target_id=? OR issuer_id=?",
+  ).run(actor, actor);
+}
 export function disableArrConnectionUnderLease(
   canonical: string,
   actor: string,
@@ -771,6 +913,8 @@ export function readActiveArrMaterialUnderLease(
   revision?: string,
   requireWrite = false,
   expectedWriteEpoch?: string,
+  customRead?: CustomSourceReadAuthorization,
+  customCommand?: CustomCommandWebProof,
 ): PrivateArrDraftBinding | ActiveArrWriteBinding | Buffer | null {
   if (
     typeof id !== "string" ||
@@ -792,14 +936,13 @@ export function readActiveArrMaterialUnderLease(
         .prepare(
           `
       SELECT i.id, i.kind, c.base_url AS baseUrl, c.api_key_envelope AS envelope,
-        c.activated_at_ms AS activated, c.version,c.activation_id AS activationId, g.level AS level, r.key AS role, t.write_epoch AS writeEpoch
+        c.activated_at_ms AS activated, c.version,c.activation_id AS activationId, g.level AS level, r.key AS role, r.is_builtin AS builtin, t.write_epoch AS writeEpoch
       FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id
       JOIN arr_instance_grants g ON g.instance_id=i.id
       JOIN user_accounts u ON u.id=g.user_id JOIN roles r ON r.key=u.role_key
       LEFT JOIN arr_targeted_search_grants t ON t.instance_id=i.id AND t.user_id=u.id AND t.activation_id=c.activation_id
       WHERE i.id=? AND i.is_enabled=1 AND c.base_url=? AND c.address=?
-        AND u.id=? AND u.is_active=1 AND r.is_builtin=1
-        AND r.key IN ('administrator','user','observer') AND g.level IN ('read','write')
+        AND u.id=? AND u.is_active=1 AND g.level IN ('read','write')
         AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id)
       LIMIT 1`,
         )
@@ -818,6 +961,51 @@ export function readActiveArrMaterialUnderLease(
         typeof row.envelope !== "string"
       )
         return null;
+      let roleStamp: readonly unknown[] = [];
+      if (row.builtin === 1) {
+        if (
+          !["administrator", "user", "observer"].includes(String(row.role)) ||
+          customRead ||
+          customCommand
+        )
+          return null;
+      } else if (requireWrite) {
+        if (
+          row.builtin !== 0 ||
+          customRead ||
+          customCommand?.operation !== "targeted-search"
+        )
+          return null;
+        const authority = readCustomCommandAuthority(
+          db,
+          actor,
+          id,
+          customCommand,
+          true,
+          expectedWriteEpoch,
+        );
+        if (
+          !authority ||
+          authority.activationId !== row.activationId ||
+          authority.writeEpoch !== row.writeEpoch
+        )
+          return null;
+        roleStamp = customNativeRevisionSuffix(authority);
+      } else {
+        if (row.builtin !== 0 || customCommand || !customRead) return null;
+        const authorized = readCustomSourceProofUnderSnapshot(
+          db,
+          actor,
+          id,
+          customRead,
+        );
+        if (
+          !authorized ||
+          authorized.authority.activationId !== row.activationId
+        )
+          return null;
+        roleStamp = authorized.stampSuffix;
+      }
       const stamp = hash([
         id,
         row.kind,
@@ -827,6 +1015,7 @@ export function readActiveArrMaterialUnderLease(
         String(row.activated),
         row.version,
         row.activationId,
+        ...roleStamp,
       ]);
       if (revision !== undefined && stamp !== revision) return null;
       const key = open(row.envelope, {
@@ -1045,8 +1234,21 @@ function releaseGrabAccessInSnapshot(
   id: string,
   digest: Uint8Array,
   now: number,
+  customCommand?: CustomCommandWebProof,
 ): ReleaseGrabAccess | null {
-  if (!signedInAdministrator(db, actor, digest, now)) return null;
+  const custom =
+    customCommand === undefined
+      ? null
+      : customCommand.operation === "release-grab" &&
+          customCommand.sessionDigest.every((v, i) => v === digest[i])
+        ? readCustomCommandAuthority(db, actor, id, customCommand, true)
+        : null;
+  if (
+    customCommand !== undefined
+      ? !custom
+      : !signedInAdministrator(db, actor, digest, now)
+  )
+    return null;
   const row = db
     .prepare(
       `SELECT c.base_url AS url,c.api_key_envelope AS envelope,c.address,c.version,
@@ -1075,6 +1277,12 @@ function releaseGrabAccessInSnapshot(
     )
   )
     return null;
+  if (
+    custom &&
+    (custom.activationId !== row.activationId ||
+      custom.writeEpoch !== row.epoch)
+  )
+    return null;
   return {
     id,
     revision: hash([
@@ -1086,6 +1294,7 @@ function releaseGrabAccessInSnapshot(
       String(row.activated),
       row.version,
       row.activationId,
+      ...(custom ? customNativeRevisionSuffix(custom) : []),
     ]),
     activationId: row.activationId,
     writeEpoch: row.epoch,
@@ -1101,6 +1310,7 @@ export function readReleaseGrabAccessUnderLease(
   actor: string,
   id: string,
   digest: Uint8Array,
+  customCommand?: CustomCommandWebProof,
 ): ReleaseGrabAccess | null {
   if (
     typeof id !== "string" ||
@@ -1110,7 +1320,14 @@ export function readReleaseGrabAccessUnderLease(
   )
     return null;
   return read(canonical, (db) =>
-    releaseGrabAccessInSnapshot(db, actor, id, digest, Date.now()),
+    releaseGrabAccessInSnapshot(
+      db,
+      actor,
+      id,
+      digest,
+      Date.now(),
+      customCommand,
+    ),
   );
 }
 /** Key material belongs to the exact approved actor/activation/epoch and
@@ -1127,6 +1344,7 @@ export function readActiveReleaseGrabKeyUnderLease(
   activationId: string,
   writeEpoch: string,
   sessionDigest: Uint8Array,
+  customCommand?: CustomCommandWebProof,
 ): Buffer | null {
   if (
     typeof id !== "string" ||
@@ -1152,6 +1370,7 @@ export function readActiveReleaseGrabKeyUnderLease(
         id,
         sessionDigest,
         Date.now(),
+        customCommand,
       );
       if (
         !access?.enabled ||
@@ -1272,8 +1491,36 @@ export function listActiveArrSourcesUnderLease(
   canonical: string,
   actor: string,
 ): readonly ActiveArrSource[] {
-  return read(canonical, (db) =>
-    db
+  return read(canonical, (db) => {
+    const customIds = readCustomLibrarySourceIds(db, actor);
+    if (customIds !== null) {
+      const ids = new Set(customIds);
+      // Do not advertise write/native capabilities before the corresponding
+      // operation-specific permission and write epoch gates are wired.
+      const rows = db
+        .prepare(
+          `SELECT i.id,i.kind,i.name,c.version FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id JOIN arr_instance_grants g ON g.instance_id=i.id WHERE g.user_id=? AND i.is_enabled=1 AND g.level IN ('read','write') AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id) ORDER BY i.name COLLATE NOCASE,i.id LIMIT 101`,
+        )
+        .all(actor);
+      return rows.flatMap((r) =>
+        ids.has(String(r.id)) &&
+        (r.kind === "sonarr" || r.kind === "radarr") &&
+        typeof r.id === "string" &&
+        typeof r.name === "string" &&
+        typeof r.version === "string"
+          ? [
+              {
+                id: r.id,
+                kind: r.kind,
+                name: r.name,
+                version: r.version,
+                state: "active-read-only" as const,
+              },
+            ]
+          : [],
+      );
+    }
+    return db
       .prepare(
         `
       SELECT i.id,i.kind,i.name,c.version,g.level,r.key AS role,t.write_epoch AS writeEpoch,a.write_epoch AS movieAdditionEpoch,sa.write_epoch AS seriesAdditionEpoch,em.write_epoch AS episodeMonitoringEpoch,mm.write_epoch AS movieMonitoringEpoch,sp.write_epoch AS seriesMonitoringPolicyEpoch,sep.write_epoch AS seasonMonitoringPolicyEpoch,rg.write_epoch AS releaseGrabEpoch FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id
@@ -1357,8 +1604,8 @@ export function listActiveArrSourcesUnderLease(
               },
             ]
           : [],
-      ),
-  );
+      );
+  });
 }
 
 export {
@@ -1375,6 +1622,37 @@ export type ActiveMovieAdditionBinding = Readonly<{
   activationId: string;
   writeEpoch: string;
 }>;
+function nativeMaterialRoleStamp(
+  db: DatabaseSync,
+  actor: string,
+  sourceId: string,
+  sessionDigest: Uint8Array,
+  operation: CustomNativeOperation,
+  proof: CustomNativeWebProof | undefined,
+  expectedEpoch: string | undefined,
+): readonly unknown[] | null {
+  const now = Date.now();
+  if (proof === undefined)
+    return signedInAdministrator(db, actor, sessionDigest, now) ? [] : null;
+  if (!proof || proof.channel !== "web") return null;
+  const authority = readCustomNativeWriteAuthority(db, {
+    actorId: actor,
+    sessionDigest,
+    sourceId,
+    operation,
+    channel: proof.channel,
+    expectedEpoch,
+    now,
+  });
+  if (
+    !authority ||
+    authority.roleKey !== proof.roleKey ||
+    authority.roleRevision !== proof.roleRevision ||
+    authority.assignmentRevision !== proof.assignmentRevision
+  )
+    return null;
+  return customNativeRevisionSuffix(authority);
+}
 /** Internal capability distinct from targeted search. Only an exact current
  * admin session, separate movie addition grant and pinned live connection can
  * obtain the material. The raw key is returned only to an admitted adapter. */
@@ -1390,6 +1668,7 @@ export function readActiveMovieAdditionMaterialUnderLease(
   revision?: string,
   expectedActivation?: string,
   expectedEpoch?: string,
+  customWrite?: CustomNativeWebProof,
 ): ActiveMovieAdditionBinding | Buffer | null {
   if (
     typeof actor !== "string" ||
@@ -1411,8 +1690,17 @@ export function readActiveMovieAdditionMaterialUnderLease(
   let handed: Buffer | null = null;
   try {
     return read(canonical, (db) => {
+      const roleStamp = nativeMaterialRoleStamp(
+        db,
+        actor,
+        id,
+        sessionDigest,
+        "movie-addition",
+        customWrite,
+        expectedEpoch,
+      );
       if (
-        !signedInAdministrator(db, actor, sessionDigest, Date.now()) ||
+        roleStamp === null ||
         db
           .prepare("SELECT write_hold FROM arr_command_ledger_state WHERE id=1")
           .get()?.write_hold !== 0
@@ -1443,6 +1731,7 @@ export function readActiveMovieAdditionMaterialUnderLease(
         String(row.activated),
         row.version,
         row.activationId,
+        ...roleStamp,
       ]);
       if (
         revision !== undefined &&
@@ -1510,6 +1799,7 @@ export function readActiveSeriesAdditionMaterialUnderLease(
   revision?: string,
   expectedActivation?: string,
   expectedEpoch?: string,
+  customWrite?: CustomNativeWebProof,
 ): ActiveSeriesAdditionBinding | Buffer | null {
   if (
     typeof actor !== "string" ||
@@ -1531,8 +1821,17 @@ export function readActiveSeriesAdditionMaterialUnderLease(
   let handed: Buffer | null = null;
   try {
     return read(canonical, (db) => {
+      const roleStamp = nativeMaterialRoleStamp(
+        db,
+        actor,
+        id,
+        sessionDigest,
+        "series-addition",
+        customWrite,
+        expectedEpoch,
+      );
       if (
-        !signedInAdministrator(db, actor, sessionDigest, Date.now()) ||
+        roleStamp === null ||
         db
           .prepare("SELECT write_hold FROM arr_command_ledger_state WHERE id=1")
           .get()?.write_hold !== 0
@@ -1563,6 +1862,7 @@ export function readActiveSeriesAdditionMaterialUnderLease(
         String(row.activated),
         row.version,
         row.activationId,
+        ...roleStamp,
       ]);
       if (
         revision !== undefined &&
@@ -1630,6 +1930,7 @@ export function readActiveEpisodeMonitoringMaterialUnderLease(
   revision?: string,
   expectedActivation?: string,
   expectedEpoch?: string,
+  customWrite?: CustomNativeWebProof,
 ): ActiveEpisodeMonitoringBinding | Buffer | null {
   if (
     typeof actor !== "string" ||
@@ -1651,8 +1952,17 @@ export function readActiveEpisodeMonitoringMaterialUnderLease(
   let handed: Buffer | null = null;
   try {
     return read(canonical, (db) => {
+      const roleStamp = nativeMaterialRoleStamp(
+        db,
+        actor,
+        id,
+        sessionDigest,
+        "episode-monitoring",
+        customWrite,
+        expectedEpoch,
+      );
       if (
-        !signedInAdministrator(db, actor, sessionDigest, Date.now()) ||
+        roleStamp === null ||
         db
           .prepare("SELECT write_hold FROM arr_command_ledger_state WHERE id=1")
           .get()?.write_hold !== 0
@@ -1683,6 +1993,7 @@ export function readActiveEpisodeMonitoringMaterialUnderLease(
         String(row.activated),
         row.version,
         row.activationId,
+        ...roleStamp,
       ]);
       if (
         revision !== undefined &&
@@ -1750,6 +2061,7 @@ export function readActiveMovieMonitoringMaterialUnderLease(
   revision?: string,
   expectedActivation?: string,
   expectedEpoch?: string,
+  customWrite?: CustomNativeWebProof,
 ): ActiveMovieMonitoringBinding | Buffer | null {
   if (
     typeof actor !== "string" ||
@@ -1771,8 +2083,17 @@ export function readActiveMovieMonitoringMaterialUnderLease(
   let handed: Buffer | null = null;
   try {
     return read(canonical, (db) => {
+      const roleStamp = nativeMaterialRoleStamp(
+        db,
+        actor,
+        id,
+        sessionDigest,
+        "movie-monitoring",
+        customWrite,
+        expectedEpoch,
+      );
       if (
-        !signedInAdministrator(db, actor, sessionDigest, Date.now()) ||
+        roleStamp === null ||
         db
           .prepare("SELECT write_hold FROM arr_command_ledger_state WHERE id=1")
           .get()?.write_hold !== 0
@@ -1803,6 +2124,7 @@ export function readActiveMovieMonitoringMaterialUnderLease(
         String(row.activated),
         row.version,
         row.activationId,
+        ...roleStamp,
       ]);
       if (
         revision !== undefined &&
@@ -1870,6 +2192,7 @@ export function readActiveSeriesMonitoringPolicyMaterialUnderLease(
   revision?: string,
   expectedActivation?: string,
   expectedEpoch?: string,
+  customWrite?: CustomNativeWebProof,
 ): ActiveSeriesMonitoringPolicyBinding | Buffer | null {
   if (
     typeof actor !== "string" ||
@@ -1891,8 +2214,17 @@ export function readActiveSeriesMonitoringPolicyMaterialUnderLease(
   let handed: Buffer | null = null;
   try {
     return read(canonical, (db) => {
+      const roleStamp = nativeMaterialRoleStamp(
+        db,
+        actor,
+        id,
+        sessionDigest,
+        "series-policy",
+        customWrite,
+        expectedEpoch,
+      );
       if (
-        !signedInAdministrator(db, actor, sessionDigest, Date.now()) ||
+        roleStamp === null ||
         db
           .prepare("SELECT write_hold FROM arr_command_ledger_state WHERE id=1")
           .get()?.write_hold !== 0
@@ -1923,6 +2255,7 @@ export function readActiveSeriesMonitoringPolicyMaterialUnderLease(
         String(row.activated),
         row.version,
         row.activationId,
+        ...roleStamp,
       ]);
       if (
         revision !== undefined &&
@@ -1990,6 +2323,7 @@ export function readActiveSeasonMonitoringPolicyMaterialUnderLease(
   revision?: string,
   expectedActivation?: string,
   expectedEpoch?: string,
+  customWrite?: CustomNativeWebProof,
 ): ActiveSeasonMonitoringPolicyBinding | Buffer | null {
   if (
     typeof actor !== "string" ||
@@ -2011,8 +2345,17 @@ export function readActiveSeasonMonitoringPolicyMaterialUnderLease(
   let handed: Buffer | null = null;
   try {
     return read(canonical, (db) => {
+      const roleStamp = nativeMaterialRoleStamp(
+        db,
+        actor,
+        id,
+        sessionDigest,
+        "season-policy",
+        customWrite,
+        expectedEpoch,
+      );
       if (
-        !signedInAdministrator(db, actor, sessionDigest, Date.now()) ||
+        roleStamp === null ||
         db
           .prepare("SELECT write_hold FROM arr_command_ledger_state WHERE id=1")
           .get()?.write_hold !== 0
@@ -2043,6 +2386,7 @@ export function readActiveSeasonMonitoringPolicyMaterialUnderLease(
         String(row.activated),
         row.version,
         row.activationId,
+        ...roleStamp,
       ]);
       if (
         revision !== undefined &&

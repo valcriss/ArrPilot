@@ -1,7 +1,9 @@
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
+import { readCustomLibrarySourceIds } from "./custom-role-authority.mjs";
+import { withArrConnectionRead } from "./arr-active-connection.js";
 import { PrismaClient } from "./generated/prisma/client.js";
 
-/** Only built-in roles have a defined library read policy at this stage.
+/** Library scope is the intersection of live role and source grant.
  * The caller must own the verified lease and supply an authenticated subject.
  * No write permission or OAuth scope is granted by this read. */
 export async function readArrReadScopeUnderStartupLease(
@@ -37,7 +39,9 @@ export async function readArrReadScopeUnderStartupLease(
       ORDER BY permission.instance_id
     `;
     return rows.length === 0
-      ? null
+      ? withArrConnectionRead(canonical, (db) =>
+          readCustomLibrarySourceIds(db, userId),
+        )
       : Object.freeze(
           rows.flatMap(({ sourceId }) => (sourceId === null ? [] : [sourceId])),
         );

@@ -647,15 +647,16 @@ function signedInNotificationActor(
   actor: string,
   digest: Uint8Array,
   now: number,
+  ownAccountOnly = false,
 ) {
   const row = db
     .prepare(
       `SELECT s.id AS session_id,s.created_at_ms AS created,s.last_activity_at_ms AS last,s.absolute_expires_at_ms AS expiry
-    FROM web_sessions s JOIN user_accounts u ON u.id=s.user_id JOIN roles r ON r.key=u.role_key AND r.is_builtin=1
+    FROM web_sessions s JOIN user_accounts u ON u.id=s.user_id JOIN roles r ON r.key=u.role_key
     WHERE s.token_digest=? AND s.user_id=? AND s.revoked_at_ms IS NULL AND u.is_active=1
-      AND r.key IN ('administrator','user','observer') LIMIT 1`,
+      AND ((r.is_builtin=1 AND r.key IN ('administrator','user','observer')) OR (?=1 AND r.is_builtin=0)) LIMIT 1`,
     )
-    .get(digest, actor);
+    .get(digest, actor, ownAccountOnly ? 1 : 0);
   return (
     !!row &&
     typeof row.session_id === "string" &&
@@ -688,7 +689,7 @@ export function readAccountSecurityNotificationsUnderLease(
   )
     return null;
   return read(file, (db) => {
-    if (!signedInNotificationActor(db, actor, digest, now)) return null;
+    if (!signedInNotificationActor(db, actor, digest, now, true)) return null;
     const count = Number(
       db
         .prepare(

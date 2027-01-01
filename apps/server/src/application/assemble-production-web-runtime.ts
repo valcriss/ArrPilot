@@ -2,6 +2,12 @@ import { createProductionObservationCycle } from "./production-observation-cycle
 import { startSchedulerLoop } from "./scheduled-search-loop.js";
 import { createBoundedSerialOperationQueue } from "./bounded-serial-operation-queue.js";
 import type { assembleProductionOAuthRuntime } from "./assemble-production-oauth-runtime.js";
+import {
+  customWebReadPermissions,
+  projectProductionBusinessCapabilities,
+  customWebOptionalReadPermissions,
+  customWebRoleAllows,
+} from "./custom-web-action-policy.js";
 import { productionSourceSelectorsAdmitted } from "./production-source-action-policy.js";
 import { readPrivateArrApprovalFile } from "../infrastructure/private-arr-approval-file.js";
 import { Buffer } from "node:buffer";
@@ -21,6 +27,7 @@ import { createWebInvitationEnrollment } from "./web-invitation-enrollment.js";
 import { createWebInvitationRoutes } from "../http/web-invitation-routes.js";
 import { createFirstFactorManagement } from "./first-factor-management.js";
 import { createOwnMfaLifecycle } from "./own-mfa-lifecycle.js";
+import { createWebCustomRoleAdministration } from "./web-custom-role-administration.js";
 import { createWebAccountAdministration } from "./web-account-administration.js";
 import { createMfaPolicyManagement } from "./mfa-policy-management.js";
 import { createWebRecoveryCodeManagement } from "./web-recovery-code-management.js";
@@ -40,6 +47,9 @@ export async function assembleProductionWebRuntime(
   signal?: AbortSignal,
   dependencies: Readonly<{
     scheduleObservations?: typeof startSchedulerLoop;
+    /** Internal read-transport qualification seam. Never supplied from
+     * request data or environment; normal runtime uses its verified channel. */
+    connectPrivateArrRead?: import("./verified-arr-status.js").VerifiedArrConnect;
   }> = {},
 ) {
   const config = readProductionWebRuntimeConfig(env);
@@ -78,6 +88,8 @@ export async function assembleProductionWebRuntime(
   let ownMfa: ReturnType<typeof createOwnMfaLifecycle> | undefined;
   let webAccountAdmin:
     ReturnType<typeof createWebAccountAdministration> | undefined;
+  let customRoleAdmin:
+    ReturnType<typeof createWebCustomRoleAdministration> | undefined;
   let mfaPolicy: ReturnType<typeof createMfaPolicyManagement> | undefined;
   let webRecoveryCodes:
     ReturnType<typeof createWebRecoveryCodeManagement> | undefined;
@@ -109,6 +121,7 @@ export async function assembleProductionWebRuntime(
         firstFactor?.close();
         ownMfa?.close();
         webAccountAdmin?.close();
+        customRoleAdmin?.close();
         mfaPolicy?.close();
         webRecoveryCodes?.close();
         passkeyManager?.close();
@@ -201,6 +214,14 @@ export async function assembleProductionWebRuntime(
           (await administratorReady()) ? operation() : null,
         ),
     );
+    customRoleAdmin = createWebCustomRoleAdministration(
+      lease,
+      vault.open,
+      (operation) =>
+        operations.run(null, async () =>
+          (await administratorReady()) ? operation() : null,
+        ),
+    );
     mfaPolicy = createMfaPolicyManagement(lease, vault.open, (operation) =>
       operations.run(null, async () =>
         (await administratorReady()) ? operation() : null,
@@ -248,6 +269,9 @@ export async function assembleProductionWebRuntime(
           const service = createActiveArrConnections({
             approval: pins,
             productionPlainHttpRead: true,
+            ...(dependencies.connectPrivateArrRead
+              ? { connect: dependencies.connectPrivateArrRead }
+              : {}),
             store: {
               ...lease,
               async listActiveArrSources(actor) {
@@ -273,7 +297,84 @@ export async function assembleProductionWebRuntime(
               )
             )
               return { state: "not-approved" } as const;
-            return service(actor, token, scope, input, permission);
+            const digest = readWebSessionDigest(token);
+            if (!digest) return { state: "denied" } as const;
+            try {
+              const identity = await lease.readWebBusinessRoleProof(
+                actor,
+                digest,
+              );
+              if (
+                !identity ||
+                permission.signal.aborted ||
+                !(await permission.stillSignedIn())
+              )
+                return { state: "denied" } as const;
+              if (identity.kind === "builtin")
+                return await service(actor, token, scope, input, permission);
+              const base = customWebReadPermissions(input);
+              const required = base
+                ? [
+                    ...new Set([
+                      ...base,
+                      ...customWebOptionalReadPermissions(
+                        input,
+                        identity.permissions,
+                      ),
+                    ]),
+                  ]
+                : null;
+              if (
+                !required ||
+                !customWebRoleAllows(identity.permissions, required)
+              )
+                return { state: "denied" } as const;
+              const visible = await lease.listActiveArrSources(actor);
+              const visibleIds = new Set(visible?.map((row) => row.id) ?? []);
+              if (
+                visible === null ||
+                !productionSourceSelectorsAdmitted(
+                  input,
+                  (id) => pins.find(id) !== null && visibleIds.has(id),
+                ) ||
+                !(await permission.stillSignedIn())
+              )
+                return { state: "denied" } as const;
+              const result = await service(actor, token, scope, input, {
+                ...permission,
+                customRead: {
+                  sessionDigest: digest,
+                  roleKey: identity.roleKey,
+                  roleRevision: identity.roleRevision,
+                  assignmentRevision: identity.assignmentRevision,
+                  permissions: required,
+                },
+              });
+              if (result.state === "listed") {
+                const liveIdentity = await lease.readWebBusinessRoleProof(
+                  actor,
+                  digest,
+                );
+                const liveSources = await lease.listActiveArrSources(actor);
+                if (
+                  liveIdentity?.kind !== "custom" ||
+                  liveIdentity.roleKey !== identity.roleKey ||
+                  liveIdentity.roleRevision !== identity.roleRevision ||
+                  liveIdentity.assignmentRevision !==
+                    identity.assignmentRevision ||
+                  !liveSources ||
+                  result.items.some(
+                    (item) =>
+                      !liveSources.some((source) => source.id === item.id),
+                  ) ||
+                  !(await permission.stillSignedIn())
+                )
+                  return { state: "denied" } as const;
+              }
+              return result;
+            } finally {
+              digest.fill(0);
+            }
           };
           return guarded;
         })()
@@ -343,6 +444,22 @@ export async function assembleProductionWebRuntime(
         mutate: async (...args) => {
           const result = await webAccountAdmin!.mutate(...args);
           if (result?.kind === "disabled") verifiedSessions.clear();
+          return result;
+        },
+      },
+      webCustomRoleAdministration: {
+        read: (actor, digest, page) =>
+          operations.run(null, () =>
+            lease.readWebRoleAdministrationSnapshot(actor, digest, page),
+          ),
+        mutate: async (...args) => {
+          const result = await customRoleAdmin!.mutate(...args);
+          if (
+            result?.kind === "updated" ||
+            result?.kind === "assigned" ||
+            result?.kind === "disabled"
+          )
+            verifiedSessions.clear();
           return result;
         },
       },
@@ -590,12 +707,18 @@ export async function assembleProductionWebRuntime(
         ...page,
         html: page.html.replace(
           "data-packaged-preview>",
-          "data-packaged-preview data-private-account-security data-private-web-sessions data-private-web-session-activity data-private-web-password-change data-private-web-passkeys data-private-web-recovery-codes data-private-admin-mfa-policy data-private-own-mfa data-private-account-directory data-private-source-setup" +
+          "data-packaged-preview data-private-account-security data-private-web-sessions data-private-web-session-activity data-private-web-password-change data-private-web-passkeys data-private-web-recovery-codes data-private-admin-mfa-policy data-private-own-mfa data-private-account-directory data-private-custom-role-admin data-private-source-setup data-private-business-context" +
             (oauth ? " data-production-oauth-grants" : "") +
             ">",
         ),
       },
       privateSourceSetup: true,
+      async readBusinessCapabilities(actor, digest) {
+        const identity = await lease.readWebBusinessRoleProof(actor, digest);
+        return identity
+          ? projectProductionBusinessCapabilities(identity, pins !== undefined)
+          : null;
+      },
       ...(activeConnections === undefined ? {} : { activeConnections }),
       drafts: {
         list(actor) {

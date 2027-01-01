@@ -331,3 +331,41 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
     },
   );
 });
+
+test("canonical schema refuses a missing or altered custom-role revision and revocation boundary", async () => {
+  const fixture = await mkdtemp(join(tmpdir(), "arrpilot-custom-role-schema-"));
+  const file = join(fixture, "fixture.db");
+  try {
+    applyMigrations(file);
+    assertDatabaseSchema(file);
+    const original = await readFile(file);
+    for (const sql of [
+      "DROP TRIGGER custom_role_definition_update_guard",
+      "DROP TRIGGER account_role_assignment_changed",
+      "DROP TRIGGER account_role_assignment_guard",
+      "DROP INDEX custom_role_admin_events_at_idx",
+      "DROP TRIGGER custom_source_grant_revision_insert",
+      "DROP TRIGGER custom_source_grant_revision_delete",
+      "DROP TRIGGER custom_source_grant_identity_guard; CREATE TRIGGER custom_source_grant_identity_guard BEFORE UPDATE ON arr_instance_grants BEGIN SELECT 1; END",
+      "DROP INDEX custom_native_approval_events_at_idx",
+      "ALTER TABLE custom_native_approval_revisions DROP COLUMN pin_revision",
+      "DROP TRIGGER web_session_security_evidence_custom_insert_guard",
+      "DROP TRIGGER production_oauth_security_evidence_custom_update_guard",
+      "DROP TRIGGER custom_role_definition_changed; CREATE TRIGGER custom_role_definition_changed AFTER UPDATE ON custom_role_definitions BEGIN SELECT 1; END",
+      "DROP TRIGGER custom_role_definition_insert_guard; CREATE TRIGGER custom_role_definition_insert_guard BEFORE INSERT ON custom_role_definitions BEGIN SELECT 1; END",
+    ]) {
+      await writeFile(file, original);
+      const db = new DatabaseSync(file);
+      try {
+        db.exec(sql);
+      } finally {
+        db.close();
+      }
+      assert.throws(() => assertDatabaseSchema(file), {
+        code: "DATABASE_SCHEMA_LAYOUT",
+      });
+    }
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});

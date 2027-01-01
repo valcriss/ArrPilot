@@ -2,9 +2,18 @@ import {
   seedFictionalConfirmedMfa,
   recordFictionalMfaSession,
 } from "../test/fictional-mfa-session.mjs";
+import { insertCustomRoleDefinitionWithinWriter } from "./custom-role-store.mjs";
+import { insertSessionAssuranceWithinWriter } from "./mfa-policy-store.mjs";
+import { createProductionOAuthReadGrantStore } from "./production-oauth-read-grant.mjs";
+import type { CustomMcpSourceReadAuthorization } from "./web-business-role.js";
 import { expect, test, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import {
+  createHash,
+  createSecretKey,
+  randomBytes,
+  randomUUID,
+} from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -430,6 +439,395 @@ test("draft without an activation ID obtains the exact binding under the lease, 
       )
       .run(randomUUID(), sources[0]!);
     expect(create(f.file, "owner", q, auth)).toEqual({ state: "not-visible" });
+  } finally {
+    f.close();
+  }
+});
+
+test("custom quality reader sees only own goals whose exact live source and classified permissions are all authorized", async () => {
+  const f = fixture();
+  try {
+    const original = { sessionDigest: f.sessions.get("owner") };
+    const mixed = create(f.file, "owner", f.draft, original);
+    const single = create(
+      f.file,
+      "owner",
+      { ...f.draft, targets: [f.draft.targets[0]!] },
+      original,
+    );
+    if (mixed.state !== "created" || single.state !== "created")
+      throw Error("fixture");
+    const noticeTime = Date.now();
+    f.db
+      .prepare(
+        "INSERT INTO library_quality_goal_notice_preferences VALUES(?,?,?)",
+      )
+      .run(mixed.goalId, "internal", 1);
+    f.db
+      .prepare(
+        "INSERT INTO library_quality_goal_notices VALUES(?,?,?,?,?,NULL)",
+      )
+      .run(randomUUID(), mixed.goalId, 1, "goal-met", noticeTime);
+    f.db
+      .prepare(
+        "INSERT INTO library_quality_goal_notices VALUES(?,?,?,?,?,NULL)",
+      )
+      .run(randomUUID(), single.goalId, 1, "goal-met", noticeTime);
+    const roleKey = "custom:quality-reader";
+    const permissions = [
+      "library:read",
+      "preferences:read",
+      "quality:read",
+    ] as const;
+    const sessionDigest = randomBytes(32),
+      sid = randomUUID(),
+      now = Date.now();
+    f.db.exec("BEGIN IMMEDIATE");
+    insertCustomRoleDefinitionWithinWriter(
+      f.db,
+      roleKey,
+      [...permissions],
+      now,
+    );
+    f.db
+      .prepare("UPDATE user_accounts SET role_key=? WHERE id='owner'")
+      .run(roleKey);
+    f.db
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
+      .run(sid, "owner", sessionDigest, now, now, now + 60000);
+    expect(
+      insertSessionAssuranceWithinWriter(f.db, sid, "owner", "mfa", 1),
+    ).toBe(true);
+    f.db.exec("COMMIT");
+    const customRead = {
+      sessionDigest,
+      roleKey,
+      roleRevision: 1,
+      assignmentRevision: 2,
+      permissions: [...permissions],
+    };
+    const auth = { sessionDigest, customRead };
+    const loaded = load(f.file, "owner", mixed.goalId, auth);
+    expect(loaded).toMatchObject({
+      state: "loaded",
+      definition: { id: mixed.goalId, canEdit: false },
+    });
+    if (loaded.state !== "loaded") throw Error("custom goal");
+    expect(loaded.definition.targets[0]?.sourceRevision).not.toBe(
+      f.draft.targets[0]?.sourceRevision,
+    );
+    expect(load(f.file, "owner", mixed.goalId, { sessionDigest })).toEqual({
+      state: "not-visible",
+    });
+    expect(
+      load(f.file, "owner", mixed.goalId, {
+        sessionDigest,
+        customRead: {
+          ...customRead,
+          permissions: ["library:read", "preferences:read"],
+        },
+      }),
+    ).toEqual({ state: "not-visible" });
+    expect(
+      getNoticePref(f.file, "owner", mixed.goalId, auth, sources),
+    ).toMatchObject({
+      state: "preference",
+      preference: { mode: "internal", version: 1 },
+    });
+    expect(
+      listNotices(
+        f.file,
+        "owner",
+        { sources, page: 1, unreadOnly: false },
+        auth,
+      ),
+    ).toMatchObject({ state: "notices", total: 2, unread: 2 });
+    expect(
+      listNotices(
+        f.file,
+        "owner",
+        { sources: null, page: 1, unreadOnly: false },
+        auth,
+      ),
+    ).toEqual({ state: "invalid" });
+    expect(readSchedule(f.file, "owner", mixed.goalId, auth)).toEqual({
+      state: "schedule",
+      schedule: null,
+    });
+    expect(list(f.file, "owner", { sources, page: 1 }, auth)).toMatchObject({
+      state: "listed",
+      total: 2,
+    });
+    expect(
+      list(f.file, "owner", { sources: [sources[0]], page: 1 }, auth),
+    ).toMatchObject({
+      state: "listed",
+      total: 1,
+      definitions: [{ id: single.goalId }],
+    });
+    expect(
+      manage(
+        f.file,
+        "owner",
+        { id: mixed.goalId, action: "pause", expectedVersion: 1 },
+        auth,
+      ),
+    ).not.toMatchObject({ state: "managed" });
+    const grants = createProductionOAuthReadGrantStore(f.file, {
+      issuer: "https://arrpilot.example.com",
+      grantKey: createSecretKey(Buffer.alloc(32, 12)),
+    });
+    const firstSource = sources[0]!,
+      revision = loaded.definition.targets[0]!.sourceRevision;
+    const clientId = "aprod-abcdefghijklmnop";
+    expect(
+      await grants.activate({
+        clientId,
+        grantId: "quality-goal-fixture",
+        accountId: "owner",
+        sessionDigest,
+        sources: [firstSource],
+        revisions: { [firstSource]: revision },
+        scope: "library:read preferences:read quality:read",
+      }),
+    ).toBe(true);
+    const grant = await grants.read(clientId, "quality-goal-fixture");
+    if (!grant?.customRole) throw Error("custom consent");
+    const mcpProof: CustomMcpSourceReadAuthorization = {
+      channel: "mcp",
+      ...grant.customRole,
+      permissions: [...permissions],
+      scopes: [...permissions],
+    };
+    const mcpAuth = {
+      customRead: mcpProof,
+      authorizeRead: (actor: string, source: string, stamp: string) =>
+        actor === "owner" && source === firstSource && stamp === revision,
+    };
+    expect(load(f.file, "owner", single.goalId, mcpAuth)).toMatchObject({
+      state: "loaded",
+      definition: { canEdit: false },
+    });
+    expect(
+      listNotices(
+        f.file,
+        "owner",
+        { sources, page: 1, unreadOnly: true },
+        mcpAuth,
+      ),
+    ).toMatchObject({
+      state: "notices",
+      total: 1,
+      unread: 1,
+      notices: [{ goalId: single.goalId }],
+    });
+    expect(
+      getNoticePref(f.file, "owner", mixed.goalId, mcpAuth, sources),
+    ).toEqual({ state: "not-visible" });
+    expect(load(f.file, "owner", mixed.goalId, mcpAuth)).toEqual({
+      state: "not-visible",
+    });
+    expect(list(f.file, "owner", { sources, page: 1 }, mcpAuth)).toMatchObject({
+      state: "listed",
+      total: 1,
+      definitions: [{ id: single.goalId }],
+    });
+    expect(
+      load(f.file, "owner", single.goalId, {
+        ...mcpAuth,
+        customRead: {
+          ...mcpProof,
+          scopes: ["library:read", "preferences:read"],
+        },
+      }),
+    ).toEqual({ state: "not-visible" });
+    f.db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id='owner' AND instance_id=?",
+      )
+      .run(sources[1]!);
+    expect(
+      listNotices(
+        f.file,
+        "owner",
+        { sources, page: 1, unreadOnly: true },
+        auth,
+      ),
+    ).toMatchObject({
+      state: "notices",
+      total: 1,
+      unread: 1,
+      notices: [{ goalId: single.goalId }],
+    });
+    expect(load(f.file, "owner", mixed.goalId, auth)).toEqual({
+      state: "not-visible",
+    });
+    expect(readSchedule(f.file, "owner", mixed.goalId, auth)).toEqual({
+      state: "not-visible",
+    });
+    expect(list(f.file, "owner", { sources, page: 1 }, auth)).toMatchObject({
+      state: "listed",
+      total: 1,
+      definitions: [{ id: single.goalId }],
+    });
+    expect(load(f.file, "owner", single.goalId, auth)).toMatchObject({
+      state: "loaded",
+    });
+    expect(count(f, "library_quality_goals")).toBe(2);
+  } finally {
+    f.close();
+  }
+});
+
+test("custom owner quality mutations are Web-only, CAS-bound and persist the source pin not a transient role stamp", () => {
+  const f = fixture();
+  try {
+    const known = create(f.file, "owner", f.draft, {
+      sessionDigest: f.sessions.get("owner"),
+    });
+    if (known.state !== "created") throw Error("fixture");
+    const roleKey = "custom:quality-planner",
+      permissions = [
+        "library:read",
+        "quality:read",
+        "preferences:read",
+        "preferences:write",
+      ] as const;
+    const sessionDigest = randomBytes(32),
+      sid = randomUUID(),
+      now = Date.now();
+    f.db.exec("BEGIN IMMEDIATE");
+    insertCustomRoleDefinitionWithinWriter(
+      f.db,
+      roleKey,
+      [...permissions],
+      now,
+    );
+    f.db
+      .prepare("UPDATE user_accounts SET role_key=? WHERE id='owner'")
+      .run(roleKey);
+    f.db
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
+      .run(sid, "owner", sessionDigest, now, now, now + 60000);
+    expect(
+      insertSessionAssuranceWithinWriter(f.db, sid, "owner", "mfa", 1),
+    ).toBe(true);
+    f.db.exec("COMMIT");
+    const customRead = {
+      sessionDigest,
+      roleKey,
+      roleRevision: 1,
+      assignmentRevision: 2,
+      permissions: [...permissions],
+    };
+    const auth = { sessionDigest, customRead };
+    const loaded = load(f.file, "owner", known.goalId, auth);
+    if (loaded.state !== "loaded") throw Error("custom goal");
+    const fresh = {
+      ...f.draft,
+      preparedAtMs: Date.now(),
+      targets: loaded.definition.targets,
+    };
+    expect(create(f.file, "owner", f.draft, auth)).toEqual({
+      state: "not-visible",
+    });
+    expect(
+      create(f.file, "owner", fresh, {
+        sessionDigest,
+        customRead: {
+          ...customRead,
+          permissions: ["library:read", "quality:read", "preferences:read"],
+        },
+      }),
+    ).toEqual({ state: "invalid" });
+    expect(
+      create(f.file, "owner", fresh, {
+        sessionDigest,
+        customRead: { ...customRead, sessionDigest: randomBytes(32) },
+      }),
+    ).toEqual({ state: "invalid" });
+    const created = create(f.file, "owner", fresh, auth);
+    expect(created).toMatchObject({ state: "created", version: 1 });
+    if (created.state !== "created") throw Error("custom write");
+    const stored = f.db
+      .prepare(
+        "SELECT source_revision FROM library_quality_goal_targets WHERE goal_id=? ORDER BY ordinal",
+      )
+      .all(created.goalId);
+    expect(stored.map((x) => x.source_revision)).toEqual(
+      f.draft.targets.map((x) => x.sourceRevision),
+    );
+    expect(
+      record(
+        f.file,
+        "owner",
+        created.goalId,
+        {
+          definitionVersion: 1,
+          evaluatedAtMs: Date.now(),
+          total: 2,
+          met: 1,
+          notMet: 1,
+          unknown: 0,
+          profileChanged: 0,
+        },
+        auth,
+      ),
+    ).toMatchObject({ state: "recorded" });
+    expect(
+      manage(
+        f.file,
+        "owner",
+        { id: created.goalId, action: "pause", expectedVersion: 2 },
+        auth,
+      ),
+    ).toEqual({ state: "conflict" });
+    expect(
+      manage(
+        f.file,
+        "owner",
+        { id: created.goalId, action: "pause", expectedVersion: 1 },
+        auth,
+      ),
+    ).toMatchObject({ state: "updated", version: 2 });
+    expect(
+      manage(
+        f.file,
+        "owner",
+        { id: created.goalId, action: "resume", expectedVersion: 2 },
+        auth,
+      ),
+    ).toMatchObject({ state: "updated", version: 3 });
+    // Schedule enablement remains independently denied; never implicitly
+    // grant scheduler authority based on a personal-preference permission.
+    expect(
+      configure(
+        f.file,
+        "owner",
+        {
+          goalId: created.goalId,
+          expectedVersion: 3,
+          expectedScheduleVersion: 0,
+          mode: "daily",
+          confirmedByUser: true,
+        },
+        auth,
+      ),
+    ).not.toMatchObject({ state: "configured" });
+    f.db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id='owner' AND instance_id=?",
+      )
+      .run(sources[1]!);
+    expect(
+      manage(
+        f.file,
+        "owner",
+        { id: created.goalId, action: "delete", expectedVersion: 3 },
+        auth,
+      ),
+    ).toEqual({ state: "not-visible" });
+    expect(count(f, "library_quality_goals")).toBe(2);
   } finally {
     f.close();
   }

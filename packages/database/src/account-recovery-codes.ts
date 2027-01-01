@@ -60,7 +60,7 @@ export async function generateRecoveryCodesOffline(
         email.length <= 254 &&
         email === email.toLowerCase() &&
         !/\p{C}/u.test(email)
-          ? readPasswordRecoverySnapshot(db, email)
+          ? readPasswordRecoverySnapshot(db, email, true)
           : null;
     } finally {
       db.close();
@@ -97,7 +97,7 @@ export async function generateRecoveryCodesOffline(
         !fresh() ||
         !matchesPasswordRecoverySnapshot(
           account,
-          readPasswordRecoverySnapshot(writer, account.email),
+          readPasswordRecoverySnapshot(writer, account.email, true),
         )
       )
         return null;
@@ -113,7 +113,7 @@ export async function generateRecoveryCodesOffline(
         .prepare("DELETE FROM account_recovery_codes WHERE user_id=?")
         .run(account.id);
       const insert = writer.prepare(
-        "INSERT INTO account_recovery_codes VALUES(?,?,?,?,?,?)",
+        "INSERT INTO account_recovery_codes VALUES(?,?,?,?,?,?,?,?)",
       );
       for (const row of rows)
         insert.run(
@@ -123,6 +123,8 @@ export async function generateRecoveryCodesOffline(
           account.factor,
           account.credentialAt,
           now,
+          account.roleRevision,
+          account.assignmentRevision,
         );
       recordAccountSecurityNotification(
         writer,

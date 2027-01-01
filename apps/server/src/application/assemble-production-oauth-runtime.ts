@@ -1,3 +1,10 @@
+import type { CustomSourceReadAuthorization } from "@arrpilot/database";
+import {
+  customMcpReadFromFreshToken,
+  customMcpReadFromGrant,
+  customMcpReadFromBoundAuth,
+} from "./custom-mcp-role-proof.js";
+import { customWebRoleAllows } from "./custom-web-action-policy.js";
 import { Buffer } from "node:buffer";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { readWebSessionDigest } from "@arrpilot/security";
@@ -148,7 +155,11 @@ export async function assembleProductionOAuthRuntime({
     const provider = new Provider(origin.origin, policy.configuration);
     provider.proxy = true;
     const dispatch = provider.callback();
-    const readRevision = async (actor: string, id: string) => {
+    const readRevision = async (
+      actor: string,
+      id: string,
+      customRead?: CustomSourceReadAuthorization,
+    ) => {
       const pin = approval.find(id);
       if (!pin) return null;
       const digest = Buffer.from(pin.keySha256, "hex");
@@ -162,6 +173,7 @@ export async function assembleProductionOAuthRuntime({
               pin.address,
               digest,
               vault.open,
+              ...(customRead ? ([customRead] as const) : []),
             )
           )?.revision ?? null
         );
@@ -169,6 +181,16 @@ export async function assembleProductionOAuthRuntime({
         digest.fill(0);
       }
     };
+    const pinnedRevision = (
+      actor: string,
+      id: string,
+      grant?: import("@arrpilot/database").ProductionReadGrant,
+    ) =>
+      readRevision(
+        actor,
+        id,
+        grant ? (customMcpReadFromGrant(grant) ?? undefined) : undefined,
+      );
     const interaction = createProductionOAuthInteraction({
       provider,
       browser,
@@ -178,12 +200,30 @@ export async function assembleProductionOAuthRuntime({
       resolveSession,
       csrfKey: admission.consentCsrfKey(),
       grants: consent,
-      async readSources(actor) {
+      async readSources(actor, sessionDigest, requestedScopes) {
+        const identity = await lease.readWebBusinessRoleProof(
+          actor,
+          sessionDigest,
+        );
+        if (!identity) return null;
+        let customRead: CustomSourceReadAuthorization | undefined;
+        if (identity.kind === "custom") {
+          const required =
+            requestedScopes as import("@arrpilot/security").BusinessPermission[];
+          if (!customWebRoleAllows(identity.permissions, required)) return null;
+          customRead = {
+            sessionDigest,
+            roleKey: identity.roleKey,
+            roleRevision: identity.roleRevision,
+            assignmentRevision: identity.assignmentRevision,
+            permissions: ["library:read"],
+          };
+        }
         const rows = await lease.listActiveArrSources(actor);
         if (!rows) return null;
         const allowed = [];
         for (const row of rows.slice(0, 100)) {
-          const revision = await readRevision(actor, row.id);
+          const revision = await readRevision(actor, row.id, customRead);
           if (revision) allowed.push({ id: row.id, name: row.name, revision });
         }
         return allowed.length <= 16 ? allowed : null;
@@ -219,7 +259,7 @@ export async function assembleProductionOAuthRuntime({
       stored = false,
     ) => ({
       readConsent: stored
-        ? createProductionPinnedConsentReader(readConsent, readRevision)
+        ? createProductionPinnedConsentReader(readConsent, pinnedRevision)
         : readConsent,
       async revalidate(auth: AuthInfo) {
         const fresh = await readToken(auth.token);
@@ -262,7 +302,16 @@ export async function assembleProductionOAuthRuntime({
             signal.aborted
           )
             return null;
-          return await reader(project(fresh), input, signal);
+          const customRead = customMcpReadFromFreshToken(fresh, required);
+          if (fresh.extra?.["customRole"] && !customRead) return null;
+          const projected = project(fresh);
+          return await reader(
+            customRead
+              ? { ...projected, extra: { ...projected.extra, customRead } }
+              : projected,
+            input,
+            signal,
+          );
         } finally {
           productionRequests.delete(actor);
         }
@@ -317,7 +366,7 @@ export async function assembleProductionOAuthRuntime({
         },
         readConsent: createProductionPinnedConsentReader(
           readConsent,
-          readRevision,
+          pinnedRevision,
         ),
       });
     const preferencesOAuth = preferenceOAuthFor(productionPreferenceScope);
@@ -366,15 +415,46 @@ export async function assembleProductionOAuthRuntime({
         signal: AbortSignal,
       ) => Promise<T | null>,
     ) => gate(productionPreferenceScope, reader, asProductionPreferenceRead);
+    const gateQualityPreference =
+      <I, T>(
+        reader: (
+          auth: AuthInfo,
+          input: I,
+          signal: AbortSignal,
+        ) => Promise<T | null>,
+      ) =>
+      (auth: AuthInfo, input: I, signal: AbortSignal) =>
+        gate(
+          auth.extra?.["customRole"]
+            ? ([...productionPreferenceScope, "quality:read"] as const)
+            : productionPreferenceScope,
+          reader,
+          asProductionPreferenceRead,
+        )(auth, input, signal);
+    const qualityPreferencesOAuth = createProductionPreferenceOAuthProjection({
+      async readToken(token) {
+        const fresh = await readToken(token);
+        return fresh &&
+          allows(fresh, productionPreferenceScope) &&
+          (!fresh.extra?.["customRole"] ||
+            fresh.scopes.includes("quality:read"))
+          ? fresh
+          : null;
+      },
+      readConsent: createProductionPinnedConsentReader(
+        readConsent,
+        pinnedRevision,
+      ),
+    });
     const qualityGoalReads = createProductionQualityGoalReads(sourceOptions, {
-      ...preferencesOAuth,
+      ...qualityPreferencesOAuth,
       readRevision,
     });
     const mediaOAuth = createProductionMediaSearchOAuthProjection({
       readToken,
       readConsent: createProductionPinnedConsentReader(
         readConsent,
-        readRevision,
+        pinnedRevision,
       ),
     });
     const mediaPage = createLocalMcpApprovedCataloguePage({
@@ -490,12 +570,17 @@ export async function assembleProductionOAuthRuntime({
         const read = createProductionMcpInstanceList({
           oauth,
           list: (actor) => lease.listActiveArrSources(actor),
-          revision: readRevision,
+          revision: (actor, id, auth) =>
+            readRevision(
+              actor,
+              id,
+              auth ? customMcpReadFromBoundAuth(auth) : undefined,
+            ),
         });
         return (auth, signal) =>
-          allows(auth, libraryScope)
-            ? read(asLibrary(auth), signal)
-            : Promise.resolve(null);
+          gate(libraryScope, (current, _input, permit) =>
+            read(current, permit),
+          )(auth, null, signal);
       })(),
       // Season references are bound to the same calendar-aware reader which
       // issued them. Tokens without calendar consent keep the library-only view.
@@ -586,12 +671,14 @@ export async function assembleProductionOAuthRuntime({
         mediaPage.readSonarrSeriesPreparation,
       ),
       libraryQualityGoalReads: {
-        previewGroup: gatePreference(qualityGoalReads.previewGroup),
-        list: gatePreference(qualityGoalReads.list),
-        read: gatePreference(qualityGoalReads.read),
-        schedule: gatePreference(qualityGoalReads.schedule),
-        noticePreference: gatePreference(qualityGoalReads.noticePreference),
-        notices: gatePreference(qualityGoalReads.notices),
+        previewGroup: gateQualityPreference(qualityGoalReads.previewGroup),
+        list: gateQualityPreference(qualityGoalReads.list),
+        read: gateQualityPreference(qualityGoalReads.read),
+        schedule: gateQualityPreference(qualityGoalReads.schedule),
+        noticePreference: gateQualityPreference(
+          qualityGoalReads.noticePreference,
+        ),
+        notices: gateQualityPreference(qualityGoalReads.notices),
         notificationOverview: gatePreference(
           qualityGoalReads.notificationOverview,
         ),
@@ -615,8 +702,12 @@ export async function assembleProductionOAuthRuntime({
         if (!q.success || q.data.targetedSearch !== undefined)
           return Promise.resolve(null);
         // Triage/selection reads the native queue, not merely wanted rows.
-        const required =
+        const base =
           q.data.triage === true ? qualityDownloadsScope : qualityScope;
+        const required: readonly ProductionAdmittedReadScope[] =
+          auth.scopes.includes("preferences:read")
+            ? [...base, "preferences:read"]
+            : base;
         return gate(
           required,
           (q.data.triage === true ? qualityDownloads : quality).readWanted,

@@ -981,3 +981,116 @@ select {
   overflow-wrap: anywhere;
   white-space: normal;
 }
+
+.business-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.business-filters label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+.business-filters select,
+.business-filters input {
+  width: 100%;
+  min-width: 0;
+}
+.business-results {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.business-results li {
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.business-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.business-sources {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0 0 12px;
+}
+.business-sources label,
+.business-filters .business-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.business-sources input,
+.business-filters .business-check input {
+  width: auto;
+  flex: none;
+}
+.business-statistics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin-block: 12px;
+}
+.business-statistics > div {
+  padding: 8px 0;
+}
+.business-statistics dd {
+  font-size: 1.5rem;
+  font-weight: 600;
+  margin: 2px 0;
+}
+.business-calendar-group {
+  padding-block: 10px;
+}
+
+.business-watch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.business-watch label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.business-watch select {
+  max-width: 100%;
+}
+.business-results li:has(.business-watch) {
+  flex-wrap: wrap;
+}
+
+.business-taste {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.business-taste label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.business-taste label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+}
+.business-taste select,
+.business-taste input[type="number"] {
+  width: 100%;
+  min-width: 0;
+}

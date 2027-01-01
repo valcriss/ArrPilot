@@ -1,3 +1,5 @@
+import { customNativeWebProof } from "./custom-web-action-policy.js";
+import type { CustomSourceReadAuthorization } from "@arrpilot/database";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { acquireStartupDatabase } from "@arrpilot/database";
@@ -163,6 +165,7 @@ type Store = Pick<
   | "runArrMovieAdditionLedger"
 >;
 type Permission = Readonly<{
+  customRead?: CustomSourceReadAuthorization | undefined;
   signal: AbortSignal;
   stillSignedIn: () => Promise<boolean>;
 }>;
@@ -261,6 +264,13 @@ export function createActiveMovieAdditionExecution(
       !(await cap.permission.stillSignedIn())
     )
       return denied;
+    const customWrite = customNativeWebProof(
+      cap.permission.customRead,
+      cap.channel,
+      cap.sessionDigest,
+      "media:add",
+    );
+    if (customWrite === null) return denied;
     const pin = approval.find(sourceId);
     if (!pin) return denied;
     const digest = Buffer.from(pin.keySha256, "hex"),
@@ -275,6 +285,7 @@ export function createActiveMovieAdditionExecution(
           digest,
           token,
           openEnvelope,
+          ...(customWrite ? ([customWrite] as const) : []),
         );
       const binding = await current();
       if (
@@ -317,6 +328,7 @@ export function createActiveMovieAdditionExecution(
               binding.revision,
               binding.activationId,
               binding.writeEpoch,
+              ...(customWrite ? ([customWrite] as const) : []),
             );
       const native = {
         kind: "Radarr" as const,

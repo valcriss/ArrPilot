@@ -229,7 +229,13 @@ export function readScheduledDiagnosticsSnapshot(
   source: string,
   now: number,
 ): ScheduledDiagnostics | null {
-  const activation = readVisibleActivation(db, actor, source);
+  const activation = readVisibleActivation(db, actor, source, [
+    "diagnostics:read",
+    "health:read",
+    "downloads:read",
+    "history:read",
+    "supervision:read",
+  ]);
   if (!activation) return null;
   const result = {
     hour: [],

@@ -319,7 +319,10 @@ export function readDownloadObservationsSnapshot(
     (days !== 1 && days !== 7)
   )
     return null;
-  const activation = readVisibleActivation(db, actor, source);
+  const activation = readVisibleActivation(db, actor, source, [
+    "downloads:read",
+    "history:read",
+  ]);
   if (!activation) return null;
   const to = Math.floor(now / minute) * minute,
     from = to - days * day;

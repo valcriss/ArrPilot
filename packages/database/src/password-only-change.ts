@@ -49,6 +49,8 @@ function same(a: Snapshot, b: Snapshot | null) {
     a.hash === b.hash &&
     a.account.userId === b.account.userId &&
     a.account.role === b.account.role &&
+    a.account.roleRevision === b.account.roleRevision &&
+    a.account.assignmentRevision === b.account.assignmentRevision &&
     a.account.credentialAt === b.account.credentialAt &&
     a.account.policyRevision === b.account.policyRevision &&
     a.account.factor === b.account.factor

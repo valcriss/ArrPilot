@@ -31,6 +31,9 @@ function snapshot(db: DatabaseSync, b: PasswordBinding) {
     !account ||
     account.factor !== "missing" ||
     account.role !== b.roleKey ||
+    account.roleRevision !== (b.roleRevision ?? null) ||
+    ((account.roleRevision !== null || b.assignmentRevision !== undefined) &&
+      account.assignmentRevision !== b.assignmentRevision) ||
     BigInt(account.credentialAt) !== b.updatedAtMs
   )
     return null;

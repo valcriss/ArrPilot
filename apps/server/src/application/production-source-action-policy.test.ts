@@ -13,7 +13,12 @@ test("explicit production allowlist admits pinned connection lifecycle and bound
     "library-search",
     "library-overview",
     "calendar-overview",
+    "grouped-calendar",
     "source-diagnostics",
+    "watch-read",
+    "watch-save",
+    "taste-read",
+    "taste-save",
   ]) {
     expect(admitsProductionSourceAction({ action }, false)).toBe(true);
     expect(admitsProductionSourceAction({ action }, true)).toBe(false);
@@ -26,7 +31,7 @@ test("explicit production allowlist admits pinned connection lifecycle and bound
     "command-reconcile",
     "notification-delivery-test",
     "calendar-subscription-issue",
-    "watch-save",
+    "lists-save",
     "quality-goal-create",
     "review",
     "unknown",
@@ -86,4 +91,46 @@ test("root and query selectors cannot bypass approved source pins", () => {
     { draftId: "one", query: { source: undefined } },
   ])
     expect(productionSourceSelectorsAdmitted(input, approved)).toBe(false);
+});
+
+test("grouped calendar accepts only bounded unique typed approved selections", () => {
+  const ok = (id: string) => id === "first" || id === "second";
+  const request = (sources: unknown) => ({
+    action: "grouped-calendar",
+    query: { sources, window: { from: "2027-01-01", to: "2027-01-14" } },
+  });
+  expect(
+    productionSourceSelectorsAdmitted(
+      request([
+        { source: "first", kind: "radarr" },
+        { source: "second", kind: "sonarr" },
+      ]),
+      ok,
+    ),
+  ).toBe(true);
+  for (const sources of [
+    [],
+    ["first"],
+    [{ source: "foreign", kind: "radarr" }],
+    [{ source: "first", kind: "invalid" }],
+    [{ source: "first", kind: "radarr", other: "foreign" }],
+    [
+      { source: "first", kind: "radarr" },
+      { source: "first", kind: "sonarr" },
+    ],
+    Array(5).fill({ source: "first", kind: "radarr" }),
+  ])
+    expect(productionSourceSelectorsAdmitted(request(sources), ok)).toBe(false);
+  expect(
+    productionSourceSelectorsAdmitted({ action: "grouped-calendar" }, ok),
+  ).toBe(false);
+  expect(
+    productionSourceSelectorsAdmitted(
+      {
+        action: "library-search",
+        query: { sources: [{ source: "first", kind: "radarr" }] },
+      },
+      ok,
+    ),
+  ).toBe(false);
 });

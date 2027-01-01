@@ -67,7 +67,11 @@ export function createProductionOAuthTokenReader({
         resource: new URL(resource.href),
         expiresAt: record.exp,
         scopes: [...scopes],
-        extra: { accountId: record.accountId, consentId: record.grantId },
+        extra: {
+          accountId: record.accountId,
+          consentId: record.grantId,
+          ...(consent.customRole ? { customRole: consent.customRole } : {}),
+        },
       };
     } catch {
       return null;

@@ -1,0 +1,944 @@
+import { useEffect, useRef, useState } from "react";
+import { Button, Panel } from "@arrpilot/ui";
+import type {
+  BusinessContext,
+  BusinessSource,
+} from "./private-business-context";
+import type { Copy, Locale, Message } from "./i18n";
+
+type ViewProps = {
+  context: BusinessContext;
+  t: Copy;
+  locale: Locale;
+  onDenied: () => void;
+  beginRead: () => () => void;
+};
+const connectionPath = "/api/v1/local/active-arr-connections",
+  reviewPath = "/api/v1/local/active-arr-review";
+const record = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+const count = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+const text = (v: unknown, max: number): v is string =>
+  typeof v === "string" && v.length > 0 && v.length <= max;
+const day = (v: unknown): v is string =>
+  typeof v === "string" &&
+  /^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$/u.test(v) &&
+  Number.isFinite(Date.parse(v)) &&
+  new Date(v).toISOString().slice(0, 10) === v;
+const time = (v: unknown): v is string =>
+  typeof v === "string" && v.length <= 40 && Number.isFinite(Date.parse(v));
+const pageIndex = (v: unknown): v is number => count(v) && v > 0;
+type ReadState<T> =
+  | { kind: "idle" | "loading" | "error" | "denied" | "unavailable" }
+  | { kind: "ready"; value: T };
+type Request<T> = {
+  body: Record<string, unknown>;
+  parse: (raw: unknown) => T | null;
+  review: boolean;
+};
+function useBusinessRead<T>(
+  context: BusinessContext,
+  beginRead: () => () => void,
+  onDenied: () => void,
+) {
+  const [request, setRequest] = useState<Request<T> | null>(null);
+  const [state, setState] = useState<ReadState<T>>({ kind: "idle" });
+  const denied = useRef(onDenied);
+  useEffect(() => {
+    denied.current = onDenied;
+  }, [onDenied]);
+  useEffect(() => {
+    if (!request) return;
+    const controller = new AbortController(),
+      finish = beginRead();
+    const read = async () => {
+      setState({ kind: "loading" });
+      try {
+        const response = await fetch(
+          request.review ? reviewPath : connectionPath,
+          {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            redirect: "error",
+            signal: controller.signal,
+            headers: {
+              "Content-Type": "application/json",
+              "X-ArrPilot-Csrf": context.csrf,
+            },
+            body: JSON.stringify(request.body),
+          },
+        );
+        if (controller.signal.aborted) return;
+        if (response.status === 401) {
+          setState({ kind: "denied" });
+          window.location.replace("/login");
+          return;
+        }
+        if (response.status === 403 || response.status === 404) {
+          setState({ kind: "denied" });
+          denied.current();
+          return;
+        }
+        const raw: unknown = response.ok ? await response.json() : null;
+        if (controller.signal.aborted) return;
+        if (
+          record(raw) &&
+          (raw.state === "denied" || raw.state === "not-approved")
+        ) {
+          setState({ kind: "denied" });
+          denied.current();
+          return;
+        }
+        if (record(raw) && raw.state === "unavailable") {
+          setState({ kind: "unavailable" });
+          return;
+        }
+        const value = request.parse(raw);
+        setState(value ? { kind: "ready", value } : { kind: "error" });
+      } catch {
+        if (!controller.signal.aborted) setState({ kind: "error" });
+      } finally {
+        finish();
+      }
+    };
+    void read();
+    return () => {
+      controller.abort();
+      finish();
+    };
+  }, [context, request, beginRead]);
+  return {
+    state,
+    start: (
+      body: Request<T>["body"],
+      parse: Request<T>["parse"],
+      review = false,
+    ) => {
+      setState({ kind: "loading" });
+      setRequest({ body, parse, review });
+    },
+    reset: () => {
+      setRequest(null);
+      setState({ kind: "idle" });
+    },
+  };
+}
+function ReadStatus<T>({ state, t }: { state: ReadState<T>; t: Copy }) {
+  if (state.kind === "ready") return null;
+  const message: Message =
+    state.kind === "loading"
+      ? "businessLoading"
+      : state.kind === "idle"
+        ? "businessSelectRead"
+        : state.kind === "denied"
+          ? "businessDenied"
+          : state.kind === "unavailable"
+            ? "businessSourceUnavailable"
+            : "businessError";
+  return (
+    <p
+      role={
+        state.kind === "error" || state.kind === "denied" ? "alert" : "status"
+      }
+    >
+      {t(message)}
+    </p>
+  );
+}
+function SelectedSources({
+  items,
+  selected,
+  max,
+  disabled,
+  t,
+  onChange,
+}: {
+  items: readonly BusinessSource[];
+  selected: string[];
+  max: number;
+  disabled: boolean;
+  t: Copy;
+  onChange: (ids: string[]) => void;
+}) {
+  return (
+    <fieldset className="business-sources">
+      <legend>{t("businessChooseSources", { count: max })}</legend>
+      {items.map((source) => (
+        <label key={source.id}>
+          <input
+            type="checkbox"
+            checked={selected.includes(source.id)}
+            disabled={
+              disabled ||
+              (!selected.includes(source.id) && selected.length >= max)
+            }
+            onChange={(event) =>
+              onChange(
+                event.target.checked
+                  ? [...selected, source.id]
+                  : selected.filter((id) => id !== source.id),
+              )
+            }
+          />
+          {source.name} · {source.kind === "radarr" ? "Radarr" : "Sonarr"}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+type Stats = {
+  observedAt: string;
+  partial: boolean;
+  copies: number;
+  distinct: number;
+  unknown: number;
+  sourceCounts: { id: string; copies: number | null }[];
+};
+export function parseBusinessStatistics(
+  raw: unknown,
+  selected: readonly BusinessSource[],
+): Stats | null {
+  if (!record(raw) || raw.state !== "library-overview" || !record(raw.result))
+    return null;
+  const r = raw.result;
+  if (
+    r.basis !== "selected-source-catalogues-known-external-identities-only" ||
+    !time(r.observedAt) ||
+    typeof r.partial !== "boolean" ||
+    r.physicalStorageTotal !== null ||
+    !count(r.observedCopies) ||
+    !count(r.knownIdentityCopies) ||
+    !count(r.unknownIdentityCopies) ||
+    !count(r.knownDistinctWorks) ||
+    r.knownIdentityCopies + r.unknownIdentityCopies !== r.observedCopies ||
+    r.knownDistinctWorks > r.knownIdentityCopies ||
+    !Array.isArray(r.sources) ||
+    r.sources.length !== selected.length ||
+    selected.length < 1 ||
+    selected.length > 2
+  )
+    return null;
+  const sourceCounts: Stats["sourceCounts"] = [];
+  for (let i = 0; i < selected.length; i++) {
+    const source = selected[i]!,
+      value: unknown = r.sources[i];
+    if (!record(value) || value.source !== source.id) return null;
+    if (value.state === "unavailable") {
+      sourceCounts.push({ id: source.id, copies: null });
+      continue;
+    }
+    if (
+      value.state !== "observed" ||
+      value.kind !== source.kind ||
+      !count(value.copies)
+    )
+      return null;
+    sourceCounts.push({ id: source.id, copies: value.copies });
+  }
+  const observed = sourceCounts.filter((s) => s.copies !== null);
+  if (
+    !observed.length ||
+    r.observedSources !== observed.length ||
+    r.partial !== (observed.length !== selected.length) ||
+    observed.reduce((n, s) => n + (s.copies ?? 0), 0) !== r.observedCopies
+  )
+    return null;
+  return {
+    observedAt: r.observedAt,
+    partial: r.partial,
+    copies: r.observedCopies,
+    distinct: r.knownDistinctWorks,
+    unknown: r.unknownIdentityCopies,
+    sourceCounts,
+  };
+}
+export function BusinessStatistics({
+  context,
+  t,
+  locale,
+  beginRead,
+  onDenied,
+}: ViewProps) {
+  const [selected, setSelected] = useState(
+    context.items.slice(0, 1).map((s) => s.id),
+  );
+  const read = useBusinessRead<Stats>(context, beginRead, onDenied);
+  const display = new Intl.NumberFormat(locale);
+  const exact = selected
+    .map((id) => context.items.find((s) => s.id === id))
+    .filter((s): s is BusinessSource => s !== undefined);
+  return (
+    <Panel title={t("businessStatistics")} note={t("businessStatisticsNote")}>
+      <SelectedSources
+        items={context.items}
+        selected={selected}
+        max={2}
+        disabled={read.state.kind === "loading"}
+        t={t}
+        onChange={(ids) => {
+          setSelected(ids);
+          read.reset();
+        }}
+      />
+      <Button
+        disabled={
+          !exact.length ||
+          exact.length !== selected.length ||
+          read.state.kind === "loading"
+        }
+        onClick={() =>
+          read.start(
+            {
+              action: "library-overview",
+              sources: selected,
+              page: 1,
+              filterKind: "all",
+              duplicatesOnly: false,
+            },
+            (raw) => parseBusinessStatistics(raw, exact),
+          )
+        }
+      >
+        {t("businessReadStatistics")}
+      </Button>
+      <ReadStatus state={read.state} t={t} />
+      {read.state.kind === "ready" && (
+        <>
+          {read.state.value.partial && (
+            <p role="status" className="notice">
+              {t("businessPartial")}
+            </p>
+          )}
+          <p className="sub">
+            {t("businessObservedAt")}{" "}
+            {new Intl.DateTimeFormat(locale, {
+              dateStyle: "short",
+              timeStyle: "short",
+            }).format(new Date(read.state.value.observedAt))}
+          </p>
+          <dl className="business-statistics">
+            <div>
+              <dt>{t("businessCopies")}</dt>
+              <dd>{display.format(read.state.value.copies)}</dd>
+            </div>
+            <div>
+              <dt>{t("businessDistinctWorks")}</dt>
+              <dd>{display.format(read.state.value.distinct)}</dd>
+            </div>
+            <div>
+              <dt>{t("businessUnknownIdentity")}</dt>
+              <dd>{display.format(read.state.value.unknown)}</dd>
+            </div>
+          </dl>
+          <ul className="business-results">
+            {read.state.value.sourceCounts.map((item) => (
+              <li className="line" key={item.id}>
+                <strong>
+                  {context.items.find((source) => source.id === item.id)?.name}
+                </strong>
+                <small>
+                  {item.copies === null
+                    ? t("businessSourceUnavailable")
+                    : display.format(item.copies)}
+                </small>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Panel>
+  );
+}
+
+const queueLabels = {
+  queued: "businessQueueQueued",
+  delayed: "businessQueueDelayed",
+  downloading: "businessQueueDownloading",
+  paused: "businessQueuePaused",
+  "import-blocked": "businessQueueImportBlocked",
+  "import-pending": "businessQueueImportPending",
+  importing: "businessQueueImporting",
+  "import-reported": "businessQueueImportReported",
+  "transfer-reported-complete": "businessQueueTransferReported",
+  "failure-pending": "businessQueueFailurePending",
+  failure: "businessQueueFailure",
+  ignored: "businessQueueIgnored",
+  "client-unavailable": "businessQueueClientUnavailable",
+  warning: "businessQueueWarning",
+  fallback: "businessQueueFallback",
+  unknown: "businessQueueUnknown",
+} as const satisfies Record<string, Message>;
+type QueueRow = {
+  id: number;
+  label: string | null;
+  state: keyof typeof queueLabels;
+  progress: number | null;
+};
+type QueueView = {
+  page: number;
+  total: number;
+  nextPage: number | null;
+  beyondPageLimit: boolean;
+  observedAt: string;
+  rows: QueueRow[];
+};
+export function parseBusinessQueue(
+  raw: unknown,
+  source: BusinessSource,
+  page: number,
+): QueueView | null {
+  if (
+    !record(raw) ||
+    raw.state !== "observed" ||
+    raw.kind !== source.kind ||
+    raw.page !== page ||
+    !count(raw.totalRecords) ||
+    !time(raw.observedAt) ||
+    typeof raw.beyondPageLimit !== "boolean" ||
+    !(
+      raw.nextPage === null ||
+      (pageIndex(raw.nextPage) &&
+        raw.nextPage === page + 1 &&
+        raw.nextPage <= 100)
+    ) ||
+    !Array.isArray(raw.rows) ||
+    raw.rows.length > 25
+  )
+    return null;
+  const rows: QueueRow[] = [];
+  for (const item of raw.rows as unknown[]) {
+    if (
+      !record(item) ||
+      !pageIndex(item.queueId) ||
+      rows.some((row) => row.id === item.queueId) ||
+      !(item.label === null || text(item.label, 300)) ||
+      typeof item.state !== "string" ||
+      !Object.hasOwn(queueLabels, item.state) ||
+      !(
+        item.progress === null ||
+        (count(item.progress) && item.progress <= 100)
+      )
+    )
+      return null;
+    rows.push({
+      id: item.queueId,
+      label: item.label,
+      state: item.state as keyof typeof queueLabels,
+      progress: item.progress,
+    });
+  }
+  return {
+    page,
+    total: raw.totalRecords,
+    nextPage: raw.nextPage,
+    beyondPageLimit: raw.beyondPageLimit,
+    observedAt: raw.observedAt,
+    rows,
+  };
+}
+export function BusinessQueue({
+  context,
+  t,
+  locale,
+  beginRead,
+  onDenied,
+}: ViewProps) {
+  const [selected, setSelected] = useState(context.items[0]?.id ?? "");
+  const source = context.items.find((s) => s.id === selected);
+  const read = useBusinessRead<QueueView>(context, beginRead, onDenied);
+  function load(page: number) {
+    if (source)
+      read.start(
+        {
+          action: "review",
+          review: "queue",
+          draftId: source.id,
+          query: { source: source.id, page },
+        },
+        (raw) => parseBusinessQueue(raw, source, page),
+        true,
+      );
+  }
+  if (!source)
+    return (
+      <Panel title={t("queue")} note={t("businessQueueNote")}>
+        <p role="status">{t("businessNoSources")}</p>
+      </Panel>
+    );
+  return (
+    <Panel title={t("queue")} note={t("businessQueueNote")}>
+      <div className="business-filters">
+        <label>
+          {t("instance")}
+          <select
+            value={selected}
+            onChange={(event) => {
+              setSelected(event.target.value);
+              read.reset();
+            }}
+            disabled={read.state.kind === "loading"}
+          >
+            {context.items.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Button
+          disabled={read.state.kind === "loading"}
+          onClick={() => load(1)}
+        >
+          {t("businessReadQueue")}
+        </Button>
+      </div>
+      <ReadStatus state={read.state} t={t} />
+      {read.state.kind === "ready" && (
+        <>
+          <p role="status">{t("result", { count: read.state.value.total })}</p>
+          <p className="sub">
+            {t("businessObservedAt")}{" "}
+            {new Intl.DateTimeFormat(locale, {
+              dateStyle: "short",
+              timeStyle: "short",
+            }).format(new Date(read.state.value.observedAt))}
+          </p>
+          {read.state.value.rows.length === 0 ? (
+            <p className="empty" role="status">
+              {t("businessQueueEmpty")}
+            </p>
+          ) : (
+            <ul className="business-results">
+              {read.state.value.rows.map((row) => (
+                <li className="line" key={row.id}>
+                  <div>
+                    <strong>{row.label ?? t("businessQueueUnlabelled")}</strong>
+                    <br />
+                    <small>{t(queueLabels[row.state])}</small>
+                  </div>
+                  {row.progress !== null && (
+                    <span>
+                      {new Intl.NumberFormat(locale, {
+                        style: "percent",
+                      }).format(row.progress / 100)}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {read.state.value.beyondPageLimit && (
+            <p role="status">{t("businessPageUnavailable")}</p>
+          )}
+          <div className="business-actions">
+            {read.state.value.page > 1 && (
+              <Button
+                onClick={() =>
+                  load(
+                    read.state.kind === "ready" ? read.state.value.page - 1 : 1,
+                  )
+                }
+              >
+                {t("businessPreviousPage")}
+              </Button>
+            )}
+            {read.state.value.nextPage !== null && (
+              <Button
+                onClick={() => {
+                  if (
+                    read.state.kind === "ready" &&
+                    read.state.value.nextPage !== null
+                  )
+                    load(read.state.value.nextPage);
+                }}
+              >
+                {t("businessNextPage")}
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+    </Panel>
+  );
+}
+
+type CalendarCopy = {
+  source: string;
+  title: string;
+  description: string;
+  day: string;
+  episode: boolean;
+  season?: number;
+  number?: number;
+  releaseKind?: "theatricalOn" | "digitalOn" | "physicalOn";
+};
+type CalendarGroup = {
+  day: string;
+  differentDates: boolean;
+  copies: CalendarCopy[];
+};
+type CalendarView = {
+  state: "observed" | "partial" | "unavailable";
+  groups: CalendarGroup[];
+  total: number;
+  page: number;
+  nextPage: number | null;
+  unavailable: string[];
+};
+export function parseBusinessCalendar(
+  raw: unknown,
+  selected: readonly BusinessSource[],
+  from: string,
+  to: string,
+  wantedPage: number,
+): CalendarView | null {
+  if (!record(raw) || raw.state !== "grouped-calendar" || !record(raw.result))
+    return null;
+  const r = raw.result;
+  if (
+    r.basis !== "canonical-source-declared-events-only" ||
+    (r.state !== "observed" &&
+      r.state !== "partial" &&
+      r.state !== "unavailable") ||
+    r.page !== wantedPage ||
+    !count(r.totalMatches) ||
+    !count(r.totalCopies) ||
+    !(
+      r.nextPage === null ||
+      (pageIndex(r.nextPage) && r.nextPage === wantedPage + 1)
+    ) ||
+    !Array.isArray(r.sources) ||
+    r.sources.length !== selected.length ||
+    selected.length < 1 ||
+    selected.length > 4 ||
+    !Array.isArray(r.groups) ||
+    r.groups.length > 20
+  )
+    return null;
+  const available = new Map<string, BusinessSource>(),
+    unavailable: string[] = [];
+  for (let i = 0; i < selected.length; i++) {
+    const s = selected[i]!,
+      item: unknown = r.sources[i];
+    if (!record(item) || item.source !== s.id || item.kind !== s.kind)
+      return null;
+    if (item.state === "unavailable" && item.events === null)
+      unavailable.push(s.id);
+    else if (item.state === "observed" && count(item.events))
+      available.set(s.id, s);
+    else return null;
+  }
+  if (
+    r.state !==
+    (available.size === 0
+      ? "unavailable"
+      : unavailable.length
+        ? "partial"
+        : "observed")
+  )
+    return null;
+  const groups: CalendarGroup[] = [];
+  for (const item of r.groups as unknown[]) {
+    if (
+      !record(item) ||
+      !day(item.day) ||
+      item.day < from ||
+      item.day > to ||
+      (item.kind !== "episode" && item.kind !== "movie-release") ||
+      ![
+        "single-copy",
+        "same-declared-date",
+        "different-declared-dates",
+      ].includes(String(item.dateConsistency)) ||
+      !Array.isArray(item.copies) ||
+      item.copies.length < 1 ||
+      item.copies.length > 4
+    )
+      return null;
+    const copies: CalendarCopy[] = [];
+    for (const input of item.copies as unknown[]) {
+      if (
+        !record(input) ||
+        typeof input.source !== "string" ||
+        !record(input.event)
+      )
+        return null;
+      const s = available.get(input.source),
+        e = input.event;
+      if (
+        !s ||
+        copies.some((copy) => copy.source === s.id) ||
+        e.kind !== item.kind ||
+        !day(e.day) ||
+        e.day < from ||
+        e.day > to
+      )
+        return null;
+      if (e.kind === "episode") {
+        if (
+          s.kind !== "sonarr" ||
+          !text(e.seriesTitle, 160) ||
+          !count(e.seasonNumber) ||
+          !count(e.episodeNumber) ||
+          !(e.episodeTitle === null || text(e.episodeTitle, 160)) ||
+          !time(e.airDateUtc)
+        )
+          return null;
+        copies.push({
+          source: s.id,
+          title: e.seriesTitle,
+          description: e.episodeTitle ?? "",
+          day: e.day,
+          episode: true,
+          season: e.seasonNumber,
+          number: e.episodeNumber,
+        });
+      } else {
+        if (
+          s.kind !== "radarr" ||
+          !text(e.title, 160) ||
+          (e.releaseKind !== "theatricalOn" &&
+            e.releaseKind !== "digitalOn" &&
+            e.releaseKind !== "physicalOn")
+        )
+          return null;
+        copies.push({
+          source: s.id,
+          title: e.title,
+          description: "",
+          day: e.day,
+          episode: false,
+          releaseKind: e.releaseKind,
+        });
+      }
+    }
+    groups.push({
+      day: item.day,
+      differentDates: item.dateConsistency === "different-declared-dates",
+      copies,
+    });
+  }
+  if (
+    r.state === "unavailable" &&
+    (groups.length || r.totalMatches || r.totalCopies)
+  )
+    return null;
+  return {
+    state: r.state,
+    groups,
+    total: r.totalMatches,
+    page: wantedPage,
+    nextPage: r.nextPage,
+    unavailable,
+  };
+}
+const releaseLabels = {
+  theatricalOn: "businessCinema",
+  digitalOn: "businessDigital",
+  physicalOn: "businessPhysical",
+} as const;
+export function BusinessCalendar({
+  context,
+  t,
+  locale,
+  beginRead,
+  onDenied,
+}: ViewProps) {
+  const today = new Date().toISOString().slice(0, 10),
+    last = new Date(Date.parse(today) + 13 * 86400000)
+      .toISOString()
+      .slice(0, 10);
+  const [from, setFrom] = useState(today),
+    [to, setTo] = useState(last);
+  const [unmonitored, setUnmonitored] = useState(false);
+  const [selected, setSelected] = useState(
+    context.items.slice(0, 1).map((s) => s.id),
+  );
+  const exact = selected
+    .map((id) => context.items.find((s) => s.id === id))
+    .filter((s): s is BusinessSource => s !== undefined);
+  const read = useBusinessRead<CalendarView>(context, beginRead, onDenied);
+  const valid =
+    day(from) &&
+    day(to) &&
+    from <= to &&
+    Date.parse(to) - Date.parse(from) < 31 * 86400000;
+  const dateDisplay = new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeZone: "UTC",
+  });
+  function load(page: number) {
+    if (!valid || !exact.length || exact.length !== selected.length) return;
+    read.start(
+      {
+        action: "grouped-calendar",
+        query: {
+          sources: exact.map((s) => ({ source: s.id, kind: s.kind })),
+          window: { from, to, includeUnmonitored: unmonitored },
+          page,
+        },
+      },
+      (raw) => parseBusinessCalendar(raw, exact, from, to, page),
+    );
+  }
+  if (!context.items.length)
+    return (
+      <Panel title={t("demoCalendar")} note={t("businessCalendarNote")}>
+        <p role="status">{t("businessNoSources")}</p>
+      </Panel>
+    );
+  return (
+    <Panel title={t("demoCalendar")} note={t("businessCalendarNote")}>
+      <SelectedSources
+        items={context.items}
+        selected={selected}
+        max={4}
+        disabled={read.state.kind === "loading"}
+        t={t}
+        onChange={(ids) => {
+          setSelected(ids);
+          read.reset();
+        }}
+      />
+      <div className="business-filters">
+        <label>
+          {t("businessFrom")}
+          <input
+            type="date"
+            value={from}
+            onChange={(event) => {
+              setFrom(event.target.value);
+              read.reset();
+            }}
+          />
+        </label>
+        <label>
+          {t("businessTo")}
+          <input
+            type="date"
+            value={to}
+            onChange={(event) => {
+              setTo(event.target.value);
+              read.reset();
+            }}
+          />
+        </label>
+        <label className="business-check">
+          <input
+            type="checkbox"
+            checked={unmonitored}
+            onChange={(event) => {
+              setUnmonitored(event.target.checked);
+              read.reset();
+            }}
+          />
+          {t("businessIncludeUnmonitored")}
+        </label>
+        <Button
+          disabled={!valid || !exact.length || read.state.kind === "loading"}
+          onClick={() => load(1)}
+        >
+          {t("businessReadCalendar")}
+        </Button>
+      </div>
+      {!valid && <p role="alert">{t("businessCalendarInvalid")}</p>}
+      <ReadStatus state={read.state} t={t} />
+      {read.state.kind === "ready" && (
+        <>
+          {read.state.value.state !== "observed" && (
+            <p className="notice" role="status">
+              {t(
+                read.state.value.state === "partial"
+                  ? "businessPartial"
+                  : "businessSourceUnavailable",
+              )}
+            </p>
+          )}
+          {read.state.value.unavailable.map((id) => (
+            <p key={id}>
+              {context.items.find((s) => s.id === id)?.name}:{" "}
+              {t("businessSourceUnavailable")}
+            </p>
+          ))}
+          <p role="status">{t("result", { count: read.state.value.total })}</p>
+          {read.state.value.state === "observed" &&
+            read.state.value.groups.length === 0 && (
+              <p className="empty">{t("businessCalendarEmpty")}</p>
+            )}
+          <ul className="business-results">
+            {read.state.value.groups.map((group, index) => (
+              <li
+                className="business-calendar-group"
+                key={group.day + ":" + index}
+              >
+                <strong>
+                  {dateDisplay.format(new Date(group.day + "T00:00:00Z"))}
+                </strong>
+                {group.differentDates && (
+                  <p className="notice">
+                    {t("businessCalendarDifferentDates")}
+                  </p>
+                )}
+                {group.copies.map((copy) => (
+                  <div className="line" key={copy.source}>
+                    <div>
+                      <strong>{copy.title}</strong>
+                      <br />
+                      <small>
+                        {copy.episode
+                          ? "S" +
+                            copy.season +
+                            " E" +
+                            copy.number +
+                            (copy.description ? " · " + copy.description : "")
+                          : copy.releaseKind
+                            ? t(releaseLabels[copy.releaseKind])
+                            : ""}
+                      </small>
+                    </div>
+                    <small>
+                      {context.items.find((s) => s.id === copy.source)?.name}
+                      {group.differentDates
+                        ? " · " +
+                          dateDisplay.format(new Date(copy.day + "T00:00:00Z"))
+                        : ""}
+                    </small>
+                  </div>
+                ))}
+              </li>
+            ))}
+          </ul>
+          <div className="business-actions">
+            {read.state.value.page > 1 && (
+              <Button
+                onClick={() =>
+                  load(
+                    read.state.kind === "ready" ? read.state.value.page - 1 : 1,
+                  )
+                }
+              >
+                {t("businessPreviousPage")}
+              </Button>
+            )}
+            {read.state.value.nextPage !== null && (
+              <Button
+                onClick={() => {
+                  if (
+                    read.state.kind === "ready" &&
+                    read.state.value.nextPage !== null
+                  )
+                    load(read.state.value.nextPage);
+                }}
+              >
+                {t("businessNextPage")}
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+    </Panel>
+  );
+}

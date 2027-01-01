@@ -56,11 +56,15 @@ createRoot(root).render(
         privateAccountDirectory={root.hasAttribute(
           "data-private-account-directory",
         )}
+        privateCustomRoles={root.hasAttribute("data-private-custom-role-admin")}
         privateMcpCatalogue={root.hasAttribute("data-private-mcp-catalogue")}
         productionOAuthGrants={root.hasAttribute(
           "data-production-oauth-grants",
         )}
         privateSourceSetup={root.hasAttribute("data-private-source-setup")}
+        privateBusinessContext={root.hasAttribute(
+          "data-private-business-context",
+        )}
         instanceDraftFixture={root.hasAttribute("data-instance-draft-fixture")}
       />
     )}

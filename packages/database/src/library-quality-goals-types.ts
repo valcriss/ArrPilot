@@ -67,6 +67,13 @@ export type LibraryQualityGoalAuthorization =
         revision: string,
       ) => Uint8Array | null;
     };
+/** Local Web quality-goal mutation, never a production OAuth save grant. */
+export type LibraryQualityGoalMutationAuthorization =
+  | LibraryQualityGoalAuthorization
+  | {
+      sessionDigest: Uint8Array;
+      customRead: import("./web-business-role-contract.mjs").CustomWebSourceReadAuthorization;
+    };
 export type LibraryQualityGoalReadAuthorization =
   | LibraryQualityGoalAuthorization
   | {
@@ -75,6 +82,18 @@ export type LibraryQualityGoalReadAuthorization =
         source: string,
         revision: string,
       ) => boolean;
+    }
+  | {
+      sessionDigest: Uint8Array;
+      customRead: import("./web-business-role-contract.mjs").CustomSourceReadAuthorization;
+    }
+  | {
+      authorizeRead: (
+        actor: string,
+        source: string,
+        revision: string,
+      ) => boolean;
+      customRead: import("./web-business-role-contract.mjs").CustomSourceReadAuthorization;
     };
 export type LibraryQualityGoalProgress = {
   definitionVersion: number;

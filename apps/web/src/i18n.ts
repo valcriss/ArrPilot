@@ -29,6 +29,7 @@ export type Copy = (
     unconfirmed?: number;
     value?: number;
     title?: string;
+    status?: string;
     year?: number;
     source?: string;
     number?: number;

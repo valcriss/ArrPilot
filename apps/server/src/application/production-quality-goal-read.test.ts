@@ -165,3 +165,67 @@ test("selected subset does not authorize another approved source", async () => {
     true,
   );
 });
+
+test("custom owner quality projection requires the separately bound quality consent and invalidates role revision changes", async () => {
+  const role = {
+    roleKey: "custom:quality-reader",
+    roleRevision: 1,
+    assignmentRevision: 2,
+    grantDigest: "a".repeat(64),
+  };
+  const customRead = {
+    channel: "mcp",
+    ...role,
+    permissions: ["library:read", "preferences:read", "quality:read"],
+    scopes: ["library:read", "preferences:read", "quality:read"],
+  };
+  const custom = {
+    ...actor,
+    extra: { ...actor.extra, customRole: role, customRead },
+  };
+  const f = fixture();
+  f.revalidate.mockResolvedValue({
+    ...actor,
+    extra: { ...actor.extra, customRole: role },
+  });
+  const signal = new AbortController().signal;
+  expect(
+    await f.authorize(custom, [a], signal, async (owner, p, g) => {
+      expect(p.customRead).toMatchObject(customRead);
+      expect(g.customRead).toMatchObject(customRead);
+      expect(g.authorizeRead(owner, a, "rev-a")).toBe(true);
+      return "visible";
+    }),
+  ).toBe("visible");
+  expect(f.readRevision).toHaveBeenCalledWith(
+    "owner",
+    a,
+    expect.objectContaining({ roleRevision: 1 }),
+  );
+  expect(
+    await f.authorize(
+      {
+        ...custom,
+        extra: {
+          ...custom.extra,
+          customRead: {
+            ...customRead,
+            permissions: ["library:read", "preferences:read"],
+          },
+        },
+      },
+      [a],
+      signal,
+      async () => "hidden",
+    ),
+  ).toBeNull();
+  expect(
+    await f.authorize(custom, [a], signal, async () => {
+      f.revalidate.mockResolvedValue({
+        ...actor,
+        extra: { ...actor.extra, customRole: { ...role, roleRevision: 2 } },
+      });
+      return "hidden";
+    }),
+  ).toBeNull();
+});

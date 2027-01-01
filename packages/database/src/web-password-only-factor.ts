@@ -18,6 +18,10 @@ function exactBinding(db: DatabaseSync, binding: PasswordBinding) {
   if (
     !account ||
     account.role !== binding.roleKey ||
+    account.roleRevision !== (binding.roleRevision ?? null) ||
+    ((account.roleRevision !== null ||
+      binding.assignmentRevision !== undefined) &&
+      account.assignmentRevision !== binding.assignmentRevision) ||
     BigInt(account.credentialAt) !== binding.updatedAtMs
   )
     return null;
@@ -102,6 +106,7 @@ export async function createPasswordOnlySessionUnderLease(
               id,
               binding.userId,
               "password-only",
+              binding.roleRevision ?? null,
             ) ||
             !isLive()
           )

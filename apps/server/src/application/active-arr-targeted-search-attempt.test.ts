@@ -195,3 +195,87 @@ test("trusted confirmed exact write binding passes durable reserve, claim and ad
   expect(revoked.connect).not.toHaveBeenCalled();
   expect(revoked.readKey).not.toHaveBeenCalled();
 });
+
+test("custom Web intent carries the same dedicated source and epoch proof to every journal and key admission; never MCP", async () => {
+  const f = fixture(),
+    t = new Date().toISOString();
+  f.stamp.mockResolvedValue(binding);
+  const delegated = {
+    channel: "web" as const,
+    operation: "targeted-search" as const,
+    roleKey: "custom:family",
+    roleRevision: 1,
+    assignmentRevision: 2,
+    sessionDigest: Buffer.alloc(32, 7),
+  };
+  const permission = { ...f.permission, customCommand: delegated };
+  expect(await f.run("family", { ...q, channel: "mcp" }, permission)).toEqual({
+    state: "not-submitted",
+  });
+  expect(
+    await f.run("family", q, {
+      ...permission,
+      customCommand: {
+        ...delegated,
+        expectedEpoch: "11111111-2222-4333-8444-555555555555",
+      },
+    }),
+  ).toEqual({ state: "not-submitted" });
+  expect(f.journal).not.toHaveBeenCalled();
+  const r: CommandReceipt = {
+    sourceId: id,
+    operationId,
+    channel: "web",
+    target,
+    operation: "targeted-search",
+    state: "reserved",
+    reason: "confirmed-intent",
+    createdAt: t,
+    updatedAt: t,
+    dispatchAdmittedAt: null,
+    nativeCommandId: null,
+    transfer: "not-checked",
+    file: "not-checked",
+    events: [],
+  };
+  f.journal
+    .mockResolvedValueOnce({ state: "recorded", receipt: r })
+    .mockResolvedValueOnce({
+      state: "claimed",
+      claimId: "fixture-claim",
+      receipt: { ...r, state: "dispatching" },
+    })
+    .mockResolvedValueOnce({ state: "admitted" })
+    .mockResolvedValueOnce({
+      state: "recorded",
+      receipt: { ...r, state: "accepted", nativeCommandId: 71 },
+    });
+  expect(await f.run("family", q, permission)).toMatchObject({
+    state: "journal-result",
+    result: { receipt: { state: "accepted" } },
+  });
+  const expected = { ...delegated, sourceId: id, expectedEpoch: q.writeEpoch };
+  expect(f.journal.mock.calls.map((c) => c[3])).toEqual([
+    expected,
+    expected,
+    expected,
+    expected,
+  ]);
+  expect(
+    f.stamp.mock.calls.every(
+      (c) => JSON.stringify(c[6]) === JSON.stringify(expected),
+    ),
+  ).toBe(true);
+  expect(f.readKey).toHaveBeenCalledWith(
+    "family",
+    id,
+    baseUrl,
+    address,
+    expect.any(Buffer),
+    expect.any(Function),
+    revision,
+    q.writeEpoch,
+    expected,
+  );
+  expect(f.dispatch).toHaveBeenCalledTimes(1);
+});

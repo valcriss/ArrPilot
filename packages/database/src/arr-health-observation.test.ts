@@ -1,3 +1,5 @@
+import { insertCustomRoleDefinitionWithinWriter } from "./custom-role-store.mjs";
+import { insertSessionAssuranceWithinWriter } from "./mfa-policy-store.mjs";
 import {
   seedFictionalPasswordCredential,
   recordFictionalMfaSession,
@@ -2508,6 +2510,64 @@ test("account security events are retained and projected only to the exact curre
       .run(f.now());
     expect(
       readAccountSecurityNotificationsUnderLease(f.file, "observer", other),
+    ).toBeNull();
+    const customRole = "custom:security-owner",
+      customDigest = Buffer.alloc(32, 9);
+    f.db.exec("BEGIN IMMEDIATE");
+    insertCustomRoleDefinitionWithinWriter(
+      f.db,
+      customRole,
+      ["library:read"],
+      f.now(),
+    );
+    f.db
+      .prepare("UPDATE user_accounts SET role_key=? WHERE id='observer'")
+      .run(customRole);
+    const customSession = randomUUID();
+    f.db
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
+      .run(
+        customSession,
+        "observer",
+        customDigest,
+        f.now(),
+        f.now(),
+        f.now() + 60 * m,
+      );
+    expect(
+      insertSessionAssuranceWithinWriter(
+        f.db,
+        customSession,
+        "observer",
+        "mfa",
+        1,
+      ),
+    ).toBe(true);
+    f.db.exec("COMMIT");
+    expect(
+      readAccountSecurityNotificationsUnderLease(
+        f.file,
+        "observer",
+        customDigest,
+      )?.items.map((x) => x.code),
+    ).toEqual(["arr-source-grant-revoked"]);
+    expect(
+      readAccountSecurityNotificationsUnderLease(f.file, "admin", customDigest),
+    ).toBeNull();
+    expect(
+      readAccountSecurityNotificationsUnderLease(f.file, "observer", other),
+    ).toBeNull();
+    f.db
+      .prepare(
+        "UPDATE user_accounts SET role_key='observer' WHERE id='observer'",
+      )
+      .run();
+    expect(
+      readAccountSecurityNotificationsUnderLease(
+        f.file,
+        "observer",
+        customDigest,
+      ),
     ).toBeNull();
     f.advance(366 * 86400000 + 1);
     expect(maintainNotificationRetentionUnderLease(f.file)).toBe(2);

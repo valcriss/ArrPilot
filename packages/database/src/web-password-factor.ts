@@ -6,6 +6,8 @@ import {
   type SecretEnvelopeContext,
   verifyWebLoginPassword,
 } from "@arrpilot/security";
+import { storedRoleIdentity } from "./custom-role-store.mjs";
+import { withArrConnectionRead } from "./arr-active-connection.js";
 import { PrismaClient } from "./generated/prisma/client.js";
 
 import {
@@ -111,6 +113,95 @@ async function verifiedPasswordSnapshot(
       }),
     ),
   );
+}
+
+type LoginCredentialSnapshot = CredentialSnapshot & {
+  roleKey: string;
+  roleRevision: number | null;
+  assignmentRevision: number;
+};
+async function readLoginSnapshot(
+  canonical: string,
+  readScoped: ReadScoped,
+  owner: ReturnType<typeof passwordOwner> | null,
+): Promise<LoginCredentialSnapshot | null> {
+  if (!owner) return null;
+  try {
+    return await readScoped(async () =>
+      withArrConnectionRead(canonical, (db) => {
+        // One SQLite snapshot binds password, role definition and assignment
+        // revision, so mixed pre/post-role values cannot become a proof.
+        const row = db
+          .prepare(
+            `SELECT u.id AS userId,c.password_hash AS passwordHash,c.updated_at_ms AS updatedAtMs,
+        r.key AS key,r.is_builtin AS builtin,d.revision,d.permissions_json AS permissionsJson,d.updated_at_ms AS roleUpdatedAtMs,
+        ar.revision AS assignmentRevision FROM user_accounts u
+        JOIN account_password_credentials c ON c.user_id=u.id JOIN roles r ON r.key=u.role_key
+        JOIN account_role_assignment_revisions ar ON ar.user_id=u.id LEFT JOIN custom_role_definitions d ON d.role_key=r.key
+        WHERE u.email_normalized=? AND u.is_active=1`,
+          )
+          .get(owner.is.emailNormalized);
+        if (
+          !row ||
+          typeof row.userId !== "string" ||
+          typeof row.passwordHash !== "string" ||
+          typeof row.updatedAtMs !== "number" ||
+          !Number.isSafeInteger(row.updatedAtMs) ||
+          row.updatedAtMs < 1 ||
+          typeof row.assignmentRevision !== "number" ||
+          !Number.isInteger(row.assignmentRevision) ||
+          row.assignmentRevision < 1 ||
+          row.assignmentRevision > 2147483647
+        )
+          return null;
+        const identity = storedRoleIdentity(
+          row.key,
+          row.builtin,
+          row.revision,
+          row.permissionsJson,
+          row.roleUpdatedAtMs,
+        );
+        return identity
+          ? {
+              userId: row.userId,
+              passwordHash: row.passwordHash,
+              updatedAtMs: BigInt(row.updatedAtMs),
+              ...identity,
+              assignmentRevision: row.assignmentRevision,
+            }
+          : null;
+      }),
+    );
+  } catch {
+    return null;
+  }
+}
+function sameLoginSnapshot(
+  a: LoginCredentialSnapshot,
+  b: LoginCredentialSnapshot | null,
+) {
+  return (
+    !!b &&
+    a.userId === b.userId &&
+    a.passwordHash === b.passwordHash &&
+    a.updatedAtMs === b.updatedAtMs &&
+    a.roleKey === b.roleKey &&
+    a.roleRevision === b.roleRevision &&
+    a.assignmentRevision === b.assignmentRevision
+  );
+}
+async function verifiedLoginSnapshot(
+  canonical: string,
+  readScoped: ReadScoped,
+  owner: ReturnType<typeof passwordOwner> | null,
+  password: unknown,
+) {
+  if (!isSupportedPassword(password)) return null;
+  const first = await readLoginSnapshot(canonical, readScoped, owner);
+  const verified = await verifyWebLoginPassword(password, first?.passwordHash);
+  if (!verified || !first) return null;
+  const second = await readLoginSnapshot(canonical, readScoped, owner);
+  return sameLoginSnapshot(first, second) ? first : null;
 }
 
 /** Internal password check. Both reads require the existing startup lease. */
@@ -338,6 +429,8 @@ export function createWebLoginPasswordProofs(
     owner: ReturnType<typeof passwordOwner>;
     credential: CredentialSnapshot;
     roleKey: string;
+    roleRevision: number | null;
+    assignmentRevision: number;
     prolonged: boolean;
     passkey?: NonNullable<
       Awaited<ReturnType<typeof beginPasskeyLoginUnderLease>>
@@ -381,7 +474,7 @@ export function createWebLoginPasswordProofs(
         typeof normalizedEmail === "string" && normalizedEmail.length <= 254
           ? passwordOwner(normalizedEmail, false)
           : null;
-      const credential = await verifiedPasswordSnapshot(
+      const credential = await verifiedLoginSnapshot(
         canonical,
         readScoped,
         owner,
@@ -389,22 +482,15 @@ export function createWebLoginPasswordProofs(
       );
       if (credential === null || owner === null || !active(attempt, startedAt))
         return null;
-      const account = await readScoped(() =>
-        readOnly(canonical, (db) =>
-          db.accountPasswordCredential.findFirst({
-            where: { ...credential, user: owner },
-            select: { user: { select: { roleKey: true } } },
-          }),
-        ),
-      );
-      if (account === null || !active(attempt, startedAt)) return null;
       const proof = Object.freeze(Object.create(null)) as WebLoginPasswordProof;
       entries.set(proof, {
         attempt,
         startedAt,
         owner,
         credential,
-        roleKey: account.user.roleKey,
+        roleKey: credential.roleKey,
+        roleRevision: credential.roleRevision,
+        assignmentRevision: credential.assignmentRevision,
         prolonged,
       });
       return proof;
@@ -422,23 +508,27 @@ export function createWebLoginPasswordProofs(
         entries.delete(proof);
         return null;
       }
-      return readScoped(async () => {
-        if (!live()) return null;
-        const result = await readOnly(canonical, (db) =>
-          db.accountPasswordCredential.findFirst({
-            where: {
-              ...entry.credential,
-              user: { is: { ...entry.owner.is, roleKey: entry.roleKey } },
-            },
-            select: { userId: true },
-          }),
-        );
-        if (result === null || !live()) {
-          entries.delete(proof);
-          return null;
-        }
-        return { userId: result.userId, roleKey: entry.roleKey };
-      });
+      const result = await readLoginSnapshot(
+        canonical,
+        readScoped,
+        entry.owner,
+      );
+      if (
+        !sameLoginSnapshot(
+          {
+            ...entry.credential,
+            roleKey: entry.roleKey,
+            roleRevision: entry.roleRevision,
+            assignmentRevision: entry.assignmentRevision,
+          },
+          result,
+        ) ||
+        !live()
+      ) {
+        entries.delete(proof);
+        return null;
+      }
+      return { userId: entry.credential.userId, roleKey: entry.roleKey };
     },
 
     async firstFactorDisposition(
@@ -466,6 +556,8 @@ export function createWebLoginPasswordProofs(
             ...entry.credential,
             emailNormalized: entry.owner.is.emailNormalized,
             roleKey: entry.roleKey,
+            roleRevision: entry.roleRevision,
+            assignmentRevision: entry.assignmentRevision,
           },
           live,
         );
@@ -500,6 +592,8 @@ export function createWebLoginPasswordProofs(
             ...entry.credential,
             emailNormalized: entry.owner.is.emailNormalized,
             roleKey: entry.roleKey,
+            roleRevision: entry.roleRevision,
+            assignmentRevision: entry.assignmentRevision,
           },
           live,
           wallNow,
@@ -530,6 +624,8 @@ export function createWebLoginPasswordProofs(
             ...entry.credential,
             emailNormalized: entry.owner.is.emailNormalized,
             roleKey: entry.roleKey,
+            roleRevision: entry.roleRevision,
+            assignmentRevision: entry.assignmentRevision,
           },
           live,
         );
@@ -564,6 +660,8 @@ export function createWebLoginPasswordProofs(
             ...entry.credential,
             emailNormalized: entry.owner.is.emailNormalized,
             roleKey: entry.roleKey,
+            roleRevision: entry.roleRevision,
+            assignmentRevision: entry.assignmentRevision,
           },
           entry.prolonged,
           live,
@@ -603,6 +701,8 @@ export function createWebLoginPasswordProofs(
             ...entry.credential,
             emailNormalized: entry.owner.is.emailNormalized,
             roleKey: entry.roleKey,
+            roleRevision: entry.roleRevision,
+            assignmentRevision: entry.assignmentRevision,
           },
           rp,
           entry.prolonged,
@@ -678,6 +778,8 @@ export function createWebLoginPasswordProofs(
             ...entry.credential,
             emailNormalized: entry.owner.is.emailNormalized,
             roleKey: entry.roleKey,
+            roleRevision: entry.roleRevision,
+            assignmentRevision: entry.assignmentRevision,
           },
           code,
           openEnvelope,
@@ -720,6 +822,8 @@ export function createWebLoginPasswordProofs(
             ...entry.credential,
             emailNormalized: entry.owner.is.emailNormalized,
             roleKey: entry.roleKey,
+            roleRevision: entry.roleRevision,
+            assignmentRevision: entry.assignmentRevision,
           },
           code,
           () =>

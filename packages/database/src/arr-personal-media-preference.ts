@@ -1,5 +1,7 @@
+import { readPreferenceSourceBinding } from "./web-business-role.js";
+import type { CustomSourceReadAuthorization } from "./web-business-role-contract.mjs";
 import { readLiveSessionAssurance } from "./mfa-policy-store.mjs";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { isSupportedWalEngine } from "./wal-maintenance.mjs";
@@ -171,6 +173,7 @@ export function runPersonalMediaPreferenceUnderLease(
     source: string,
     revision: string,
   ) => Uint8Array | null,
+  customRead?: CustomSourceReadAuthorization,
 ): PersonalMediaPreferenceResult {
   const write = action === "save",
     page = action === "page";
@@ -241,43 +244,27 @@ export function runPersonalMediaPreferenceUnderLease(
       db.exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE");
     } else db.exec("PRAGMA query_only=ON; BEGIN");
     const now = Date.now();
-    const row = db
-      .prepare(
-        `SELECT i.kind,c.base_url AS baseUrl,c.api_key_envelope AS envelope,c.address,
-      c.activated_at_ms AS activated,c.version,c.activation_id AS activationId,r.key AS role
-      FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id
-      JOIN arr_instance_grants g ON g.instance_id=i.id JOIN user_accounts u ON u.id=g.user_id JOIN roles r ON r.key=u.role_key
-      WHERE i.id=? AND i.is_enabled=1 AND u.id=? AND u.is_active=1 AND r.is_builtin=1
-      AND r.key IN ('administrator','user','observer') AND g.level IN ('read','write')
-      AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id) LIMIT 1`,
-      )
-      .get(source, actor);
+    const binding = readPreferenceSourceBinding(
+      db,
+      actor,
+      source,
+      revision,
+      write,
+      customRead,
+      sessionDigest,
+      authorizeOAuthWrite !== undefined,
+      now,
+    );
     if (
-      !row ||
+      !binding ||
       targets.some(
-        (t) => row.kind !== (t.target.kind === "film" ? "radarr" : "sonarr"),
+        (t) =>
+          binding.kind !== (t.target.kind === "film" ? "radarr" : "sonarr"),
       )
     )
       return invisible;
-    // Same exact stamp as readActiveArrMaterialUnderLease. A new activation
-    // or changed binding must never inherit old personal choices by numeric ID.
-    const stamp = createHash("sha256")
-      .update(
-        JSON.stringify([
-          source,
-          row.kind,
-          row.baseUrl,
-          row.envelope,
-          row.address,
-          String(row.activated),
-          row.version,
-          row.activationId,
-        ]),
-      )
-      .digest("hex");
-    if (stamp !== revision) return invisible;
     if (write) {
-      if (row.role === "observer") return invisible;
+      if (!binding.canEdit) return invisible;
       firstOAuthDigest = authorizeOAuthWrite?.(actor, source, revision) ?? null;
       const digest = authorizeOAuthWrite ? firstOAuthDigest : sessionDigest;
       if (!(digest instanceof Uint8Array) || digest.length !== 32) {
@@ -304,7 +291,7 @@ export function runPersonalMediaPreferenceUnderLease(
       db.prepare(`SELECT priority,exclusion,until_ms,reason,version,updated_at_ms
       FROM arr_personal_media_preferences WHERE user_id=? AND instance_id=? AND binding_revision=? AND target_key=?`);
     const get = (key: string) =>
-      view(lookup.get(actor, source, revision, key), now);
+      view(lookup.get(actor, source, binding.baseRevision, key), now);
     if (page) {
       const entries = [];
       for (const wanted of targets) {
@@ -327,7 +314,7 @@ export function runPersonalMediaPreferenceUnderLease(
       return {
         state: "visible",
         preference: current,
-        canEdit: row.role !== "observer",
+        canEdit: binding.canEdit,
       };
     if (current.version !== raw.expectedVersion) return { state: "conflict" };
     if (
@@ -352,7 +339,7 @@ export function runPersonalMediaPreferenceUnderLease(
     ).run(
       actor,
       source,
-      revision,
+      binding.baseRevision,
       target.key,
       preference.priority,
       preference.exclusion,

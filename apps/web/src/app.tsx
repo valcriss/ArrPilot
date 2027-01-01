@@ -1,6 +1,11 @@
+import {
+  PrivateBusinessPanel,
+  usePrivateBusinessContext,
+} from "./private-business-context";
 import { ProductionOAuthGrantsPanel } from "./production-oauth-grants-panel";
 import { OwnMfaPanel, useOwnMfaView } from "./own-mfa-panel";
 import { MfaPolicyPanel } from "./mfa-policy-panel";
+import { CustomRoleAdminPanel } from "./custom-role-admin-panel";
 import { AccountDirectoryPanel } from "./account-directory-panel";
 import { WebRecoveryCodesPanel } from "./web-recovery-codes-panel";
 import { WebPasskeyPanel } from "./web-passkey-panel";
@@ -182,7 +187,9 @@ export function App({
   privateOwnMfa = false,
   privateAdminMfaPolicy = false,
   privateAccountDirectory = false,
+  privateCustomRoles = false,
   privateSourceSetup = false,
+  privateBusinessContext = false,
   privateMcpCatalogue = false,
   productionOAuthGrants = false,
 }: {
@@ -209,7 +216,9 @@ export function App({
   privateOwnMfa?: boolean;
   privateAdminMfaPolicy?: boolean;
   privateAccountDirectory?: boolean;
+  privateCustomRoles?: boolean;
   privateSourceSetup?: boolean;
+  privateBusinessContext?: boolean;
   privateMcpCatalogue?: boolean;
   productionOAuthGrants?: boolean;
 }) {
@@ -218,6 +227,24 @@ export function App({
   const strongMfa = !privateOwnMfa || ownMfa?.assurance === "mfa";
   const [locale, setLocale] = useState(readLocale);
   const t = copyFor(locale);
+  const business = usePrivateBusinessContext(privateBusinessContext);
+  const businessAdmin =
+    !privateBusinessContext ||
+    (business.state.kind === "ready" &&
+      business.state.value.capabilities.administrator);
+  const businessCatalogue =
+    !privateBusinessContext ||
+    (business.state.kind === "ready" &&
+      business.state.value.capabilities.catalogue);
+  const businessQueue =
+    !privateBusinessContext ||
+    (business.state.kind === "ready" &&
+      business.state.value.capabilities.queue);
+  const businessCalendar =
+    privateBusinessContext &&
+    business.state.kind === "ready" &&
+    business.state.value.capabilities.calendar;
+
   useEffect(() => {
     document.documentElement.lang = locale;
     saveLocale(locale);
@@ -228,6 +255,23 @@ export function App({
   const [page, setPage] = useState<Page>(
     consent ? "mcp" : sonarrFixture ? "series" : "overview",
   );
+  useEffect(() => {
+    if (
+      privateBusinessContext &&
+      ((page === "instances" && !businessAdmin) ||
+        ((page === "movies" || page === "series") && !businessCatalogue) ||
+        (page === "queue" && !businessQueue) ||
+        (page === "calendar" && !businessCalendar))
+    )
+      setPage("overview");
+  }, [
+    privateBusinessContext,
+    businessAdmin,
+    businessCatalogue,
+    businessQueue,
+    businessCalendar,
+    page,
+  ]);
   const [agendaObservation, setAgendaObservation] = useState<string>();
   const [agendaSeries, setAgendaSeries] = useState<DemoSeriesSelection>();
   const [dark, setDark] = useState(false);
@@ -348,13 +392,22 @@ export function App({
         </div>
         {nav(t("mediaLibrary"), [
           "overview",
-          "movies",
-          "series",
-          ...(calendarFixture ? (["calendar", "inbox"] as const) : []),
-          "queue",
+          ...(businessCatalogue ? (["movies", "series"] as const) : []),
+          ...(calendarFixture && !privateBusinessContext
+            ? (["calendar", "inbox"] as const)
+            : []),
+          ...(businessCalendar ? (["calendar"] as const) : []),
+          ...(businessQueue ? (["queue"] as const) : []),
         ])}
-        {nav(t("admin"), ["instances", "mcp"])}
-        <div className="aside-foot"> {t("footer")} </div>
+        {businessAdmin
+          ? nav(t("admin"), ["instances", "mcp"])
+          : productionOAuthGrants
+            ? nav(t("businessPersonal"), ["mcp"])
+            : null}
+        <div className="aside-foot">
+          {" "}
+          {t(privateBusinessContext ? "businessFooter" : "footer")}{" "}
+        </div>
       </aside>
       <div className="wrap">
         <header className="top">
@@ -379,7 +432,7 @@ export function App({
           </div>
         </header>
         <main id="content" ref={content} tabIndex={-1}>
-          {packagedPreview && (
+          {packagedPreview && !privateBusinessContext && (
             <p className="notice" role="status">
               {t(
                 privateSourceSetup
@@ -395,15 +448,22 @@ export function App({
               <h1>{t(pages[page][0])}</h1>
               <p className="sub">
                 {t(
-                  fixtureSeriesPage
-                    ? "sonarrFixtureIntro"
-                    : fixtureMoviesPage
-                      ? "radarrFixtureIntro"
-                      : pages[page][1],
+                  privateBusinessContext
+                    ? page === "instances"
+                      ? "businessAdminNote"
+                      : page === "mcp"
+                        ? "businessMcpNote"
+                        : "businessSourcesNote"
+                    : fixtureSeriesPage
+                      ? "sonarrFixtureIntro"
+                      : fixtureMoviesPage
+                        ? "radarrFixtureIntro"
+                        : pages[page][1],
                 )}
               </p>
             </div>
-            {scenario !== "empty" &&
+            {!privateBusinessContext &&
+              scenario !== "empty" &&
               !cataloguePage &&
               page !== "mcp" &&
               page !== "calendar" &&
@@ -426,39 +486,66 @@ export function App({
                 </label>
               )}
           </div>
-          <p className="demo">
-            <strong> {t("demoTitle")} </strong> {t("demoNote")}{" "}
-            {(instanceDraftFixture || privateSourceSetup) && (
-              <a href="/configuration/instances">{t("arrDraftSettings")}</a>
-            )}
-          </p>
-          {!fixtureSeriesPage && page !== "calendar" && page !== "inbox" && (
-            <div className="scenarios">
-              <label htmlFor="scenario"> {t("scenario")} </label>
-              <select
-                id="scenario"
-                value={scenario}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  if (
-                    value === "normal" ||
-                    value === "partial" ||
-                    value === "empty"
-                  ) {
-                    setScenario(value);
-                    setInstance("all");
-                  }
-                }}
-              >
-                {Object.entries(scenarioLabels).map(([id, label]) => (
-                  <option value={id} key={id}>
-                    {t(label)}
-                  </option>
-                ))}
-              </select>
-            </div>
+          {!privateBusinessContext && (
+            <p className="demo">
+              <strong> {t("demoTitle")} </strong> {t("demoNote")}{" "}
+              {(instanceDraftFixture || privateSourceSetup) && (
+                <a href="/configuration/instances">{t("arrDraftSettings")}</a>
+              )}
+            </p>
           )}
-          {!fixtureSeriesPage &&
+          {privateBusinessContext && businessAdmin && page === "instances" && (
+            <p>
+              <a href="/configuration/instances">{t("arrDraftSettings")}</a>
+            </p>
+          )}
+          {privateBusinessContext &&
+            (page === "overview" ||
+              page === "movies" ||
+              page === "series" ||
+              page === "queue" ||
+              page === "calendar" ||
+              page === "inbox") && (
+              <PrivateBusinessPanel
+                page={page}
+                state={business.state}
+                refresh={business.refresh}
+                beginRead={business.beginRead}
+                t={t}
+                locale={locale}
+              />
+            )}
+          {!privateBusinessContext &&
+            !fixtureSeriesPage &&
+            page !== "calendar" &&
+            page !== "inbox" && (
+              <div className="scenarios">
+                <label htmlFor="scenario"> {t("scenario")} </label>
+                <select
+                  id="scenario"
+                  value={scenario}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (
+                      value === "normal" ||
+                      value === "partial" ||
+                      value === "empty"
+                    ) {
+                      setScenario(value);
+                      setInstance("all");
+                    }
+                  }}
+                >
+                  {Object.entries(scenarioLabels).map(([id, label]) => (
+                    <option value={id} key={id}>
+                      {t(label)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          {!privateBusinessContext &&
+            !fixtureSeriesPage &&
             view.partial &&
             page !== "mcp" &&
             page !== "calendar" &&
@@ -467,7 +554,7 @@ export function App({
                 <strong> {t("partialTitle")} </strong> {t("partialNote")}{" "}
               </p>
             )}
-          {page === "overview" && (
+          {!privateBusinessContext && page === "overview" && (
             <>
               {scenario === "normal" && instance === "all" && (
                 <div className="metrics" aria-label={t("metrics")}>
@@ -544,27 +631,35 @@ export function App({
           {page === "mcp" && productionOAuthGrants && (
             <ProductionOAuthGrantsPanel locale={locale} />
           )}
-          {page === "overview" && monitoringRuleReviewFixture && (
-            <DemoMonitoringRuleReview french={locale === "fr"} />
-          )}
-          {page === "queue" && (
+          {!privateBusinessContext &&
+            page === "overview" &&
+            monitoringRuleReviewFixture && (
+              <DemoMonitoringRuleReview french={locale === "fr"} />
+            )}
+          {!privateBusinessContext && page === "queue" && (
             <Panel title={t("imports")} note={t("noDownloads")}>
               {queueRows}
             </Panel>
           )}
-          {page === "instances" && privateAdminMfaPolicy && (
+          {businessAdmin && page === "instances" && privateAdminMfaPolicy && (
             <MfaPolicyPanel locale={locale} />
           )}
-          {page === "instances" && privateAccountDirectory && (
+          {businessAdmin && page === "instances" && privateAccountDirectory && (
             <AccountDirectoryPanel locale={locale} />
           )}
-          {page === "instances" && instanceDraftFixture && (
-            <DemoInstallationDiagnosticsPanel t={t} />
+          {businessAdmin && page === "instances" && privateCustomRoles && (
+            <CustomRoleAdminPanel locale={locale} />
           )}
-          {page === "instances" && arrSourceDiagnosticsFixture && (
-            <DemoArrSourceDiagnosticsPanel t={t} locale={locale} />
-          )}
-          {page === "instances" &&
+          {!privateBusinessContext &&
+            page === "instances" &&
+            instanceDraftFixture && <DemoInstallationDiagnosticsPanel t={t} />}
+          {!privateBusinessContext &&
+            page === "instances" &&
+            arrSourceDiagnosticsFixture && (
+              <DemoArrSourceDiagnosticsPanel t={t} locale={locale} />
+            )}
+          {!privateBusinessContext &&
+            page === "instances" &&
             (healthFixture ? (
               <DemoHealthPanel
                 t={t}
@@ -582,10 +677,11 @@ export function App({
                 t={t}
                 privateCatalogue
               />
-            ) : (
+            ) : !privateBusinessContext ? (
               <McpPanel t={t} oauthFixture={oauthFixture} consent={consent} />
-            ))}
-          {calendarFixture &&
+            ) : null)}
+          {!privateBusinessContext &&
+            calendarFixture &&
             page === "calendar" &&
             (agendaObservation === undefined ? (
               <DemoCalendarPanel
@@ -610,7 +706,7 @@ export function App({
                 reset={() => go("calendar")}
               />
             ))}
-          {calendarFixture && page === "inbox" && (
+          {!privateBusinessContext && calendarFixture && page === "inbox" && (
             <DemoObservationInbox
               t={t}
               locale={locale}
@@ -620,7 +716,7 @@ export function App({
               }}
             />
           )}
-          {cataloguePage && (
+          {!privateBusinessContext && cataloguePage && (
             <DemoEpisodeBatchProvider key={page} t={t}>
               <div className="search">
                 <label>

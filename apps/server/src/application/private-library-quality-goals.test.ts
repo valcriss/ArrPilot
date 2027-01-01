@@ -580,4 +580,28 @@ test("mixed group preview reauthorizes both exact sources and never samples if o
       listId,
     }),
   );
+  const customRead = {
+    sessionDigest: auth.sessionDigest,
+    roleKey: "custom:quality-reader",
+    roleRevision: 1,
+    assignmentRevision: 2,
+    permissions: ["library:read", "preferences:read", "quality:read"] as const,
+  };
+  f.personalList.mockClear();
+  expect(
+    await f.service.previewGroup(
+      "owner",
+      ref,
+      { ...f.permission, customRead },
+      scopeGuard,
+    ),
+  ).toEqual(result);
+  expect(f.personalList).toHaveBeenCalledWith(
+    "owner",
+    "read",
+    expect.objectContaining({ source: other, listId }),
+    undefined,
+    undefined,
+    customRead,
+  );
 });

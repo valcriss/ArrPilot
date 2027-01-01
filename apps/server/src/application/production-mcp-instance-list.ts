@@ -24,7 +24,11 @@ export function createProductionMcpInstanceList({
 }: Readonly<{
   oauth: Parameters<typeof createLocalMcpOAuthReadBinding>[0];
   list: (actor: string) => Promise<readonly SourceRow[] | null>;
-  revision: (actor: string, id: string) => Promise<string | null>;
+  revision: (
+    actor: string,
+    id: string,
+    auth?: AuthInfo,
+  ) => Promise<string | null>;
 }>) {
   const bind = createLocalMcpOAuthReadBinding(oauth);
   return async (auth: AuthInfo, signal: AbortSignal) => {
@@ -46,7 +50,11 @@ export function createProductionMcpInstanceList({
       const result = [];
       for (const row of matching(rows)) {
         if (signal.aborted) return null;
-        const stamp = await revision(grant.accountId, row.id);
+        const stamp = await revision(
+          grant.accountId,
+          row.id,
+          ...(auth.extra?.["customRead"] ? ([auth] as const) : []),
+        );
         if (!stamp) continue;
         const checked = source.safeParse({
           id: row.id,
@@ -79,7 +87,11 @@ export function createProductionMcpInstanceList({
           next.kind !== row.kind ||
           next.name !== row.name ||
           next.version !== row.version ||
-          (await revision(grant.accountId, row.id)) !== stamp
+          (await revision(
+            grant.accountId,
+            row.id,
+            ...(auth.extra?.["customRead"] ? ([auth] as const) : []),
+          )) !== stamp
         )
           return null;
       }

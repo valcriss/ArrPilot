@@ -75,7 +75,7 @@ async function seedRecovery() {
     assert.equal(
       db
         .prepare(
-          "INSERT INTO web_session_security_evidence VALUES (?, ?, 'administrator', 1, 'mfa', 'fixture-factor', 2, 1)",
+          "INSERT INTO web_session_security_evidence VALUES (?, ?, 'administrator', 1, 'mfa', 'fixture-factor', 2, 1, NULL)",
         )
         .run("fixture-old-session", admin).changes,
       1,

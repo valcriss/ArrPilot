@@ -1,3 +1,5 @@
+import { customMcpReadFromBoundAuth } from "./custom-mcp-role-proof.js";
+import type { CustomSourceReadAuthorization } from "@arrpilot/database";
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import type { LocalFixtureReadConsent } from "./local-mcp-oauth-account-library.js";
 import { productionPreferenceScope } from "./production-preference-oauth-projection.js";
@@ -17,11 +19,13 @@ import {
 } from "./private-notification-overview.js";
 
 type Permission = {
+  customRead?: CustomSourceReadAuthorization;
   signal: AbortSignal;
   stillSignedIn: () => Promise<boolean>;
   readRestriction: () => Promise<ReadonlySet<string> | null>;
 };
 type Guard = {
+  customRead?: CustomSourceReadAuthorization;
   authorizeRead: (actor: string, source: string, revision: string) => boolean;
 };
 type Options = Readonly<{
@@ -30,7 +34,11 @@ type Options = Readonly<{
     id: string,
     client: string,
   ) => Promise<LocalFixtureReadConsent | null>;
-  readRevision: (actor: string, source: string) => Promise<string | null>;
+  readRevision: (
+    actor: string,
+    source: string,
+    customRead?: CustomSourceReadAuthorization,
+  ) => Promise<string | null>;
   clock?: () => number;
 }>;
 const sourceId = /^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
@@ -55,6 +63,14 @@ export function createProductionQualityGoalReadAuthorization({
       guard: Guard,
     ) => Promise<T | null>,
   ): Promise<T | null> => {
+    const customRead = customMcpReadFromBoundAuth(auth);
+    if (
+      auth.extra?.["customRole"] &&
+      (!customRead ||
+        !customRead.permissions.includes("quality:read") ||
+        !customRead.permissions.includes("preferences:read"))
+    )
+      return null;
     const actor = auth.extra?.["accountId"],
       id = auth.extra?.["consentId"],
       deadline = auth.expiresAt;
@@ -97,6 +113,18 @@ export function createProductionQualityGoalReadAuthorization({
         return false;
       }
     }
+    const matchesCustom = (fresh: AuthInfo) => {
+      if (!customRead) return !fresh.extra?.["customRole"];
+      const r = fresh.extra?.["customRole"] as
+        Record<string, unknown> | undefined;
+      return (
+        !!r &&
+        r.roleKey === customRead.roleKey &&
+        r.roleRevision === customRead.roleRevision &&
+        r.assignmentRevision === customRead.assignmentRevision &&
+        r.grantDigest === customRead.grantDigest
+      );
+    };
     const matchesToken = (fresh: AuthInfo | null) =>
       !!fresh &&
       fresh.token === auth.token &&
@@ -105,6 +133,7 @@ export function createProductionQualityGoalReadAuthorization({
       fresh.expiresAt === deadline &&
       fresh.extra?.["accountId"] === actor &&
       fresh.extra?.["consentId"] === id &&
+      matchesCustom(fresh) &&
       fresh.scopes.length === productionPreferenceScope.length &&
       productionPreferenceScope.every((s) => fresh.scopes.includes(s));
     const matchesConsent = (
@@ -127,7 +156,11 @@ export function createProductionQualityGoalReadAuthorization({
       if (!matchesConsent(grant)) return null;
       const revisions = new Map<string, string>();
       for (const source of selected) {
-        const revision = await readRevision(accountId, source);
+        const revision = await readRevision(
+          accountId,
+          source,
+          ...(customRead ? ([customRead] as const) : []),
+        );
         if (!revision || !live()) return null;
         revisions.set(source, revision);
       }
@@ -164,6 +197,7 @@ export function createProductionQualityGoalReadAuthorization({
         return false;
       };
       const guard: Guard = {
+        ...(customRead ? { customRead } : {}),
         authorizeRead: (currentActor, source, revision) =>
           live() &&
           currentActor === actor &&
@@ -175,6 +209,7 @@ export function createProductionQualityGoalReadAuthorization({
         actor,
         {
           signal,
+          ...(customRead ? { customRead } : {}),
           stillSignedIn,
           readRestriction: async () =>
             (await stillSignedIn()) ? new Set(selected) : null,

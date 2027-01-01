@@ -1,3 +1,4 @@
+import { readCustomCommandAuthority } from "./custom-native-authority.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
@@ -384,6 +385,32 @@ function allowed(db, actor, sourceId, write) {
     ? row
     : null;
 }
+function customPermission(db, q, proof, write) {
+  const authority = readCustomCommandAuthority(
+    db,
+    q.actor,
+    q.sourceId,
+    proof,
+    write,
+  );
+  return authority
+    ? {
+        kind: authority.kind,
+        level: authority.instanceLevel,
+        role: authority.roleKey,
+        activationId: authority.activationId,
+        targetedEpoch:
+          proof.operation === "targeted-search" ? authority.writeEpoch : null,
+        releaseGrabEpoch:
+          proof.operation === "release-grab" ? authority.writeEpoch : null,
+        customOperation: proof.operation,
+      }
+    : null;
+}
+const releaseApproved = (p) =>
+  p?.role === "administrator" || p?.customOperation === "release-grab";
+const customRowMatches = (row, proof) =>
+  !!row && row.channel === "web" && row.operation === proof.operation;
 function gate(db) {
   const row = db
     .prepare(
@@ -584,7 +611,7 @@ function reserve(db, q, permission) {
       (q.operation === "targeted-search"
         ? !uuid(permission.targetedEpoch)
         : q.operation !== "release-grab" ||
-          permission.role !== "administrator" ||
+          !releaseApproved(permission) ||
           !uuid(permission.releaseGrabEpoch)))
   )
     return hidden;
@@ -593,7 +620,7 @@ function reserve(db, q, permission) {
     (permission.activationId === null ||
       permission.activationId !== q.releaseEvidence.activationId ||
       q.operation !== "release-grab" ||
-      permission.role !== "administrator" ||
+      !releaseApproved(permission) ||
       !uuid(permission.releaseGrabEpoch))
   )
     return hidden;
@@ -602,6 +629,14 @@ function reserve(db, q, permission) {
   const existing = get(db, q.operationId);
   if (existing) {
     if (!owns(existing, q)) return hidden;
+    if (
+      permission.customOperation &&
+      (existing.source_activation_id !== permission.activationId ||
+        (q.operation === "targeted-search"
+          ? existing.targeted_write_epoch !== permission.targetedEpoch
+          : existing.release_grab_write_epoch !== permission.releaseGrabEpoch))
+    )
+      return hidden;
     if (
       existing.operation !== q.operation ||
       JSON.stringify(storedEvidence(db, existing.id)) !==
@@ -741,6 +776,7 @@ function journalSummary(db, q, permission) {
     state,CASE WHEN source_activation_id IS NULL THEN 'unknown' WHEN source_activation_id=? THEN 'current-activation' ELSE 'changed' END AS binding,
     COUNT(*) AS n,SUM(CASE WHEN dispatch_admitted_at_ms IS NOT NULL THEN 1 ELSE 0 END) AS admitted
     FROM arr_command_intents WHERE creator_id=? AND instance_id=? AND target_kind=?
+    AND (? IS NULL OR (channel='web' AND source_activation_id=?))
     AND created_at_ms>=? AND created_at_ms<=? AND (? IS NULL OR operation=?)
     GROUP BY bucket,state,binding ORDER BY bucket,state,binding`,
     )
@@ -750,6 +786,8 @@ function journalSummary(db, q, permission) {
       q.actor,
       q.sourceId,
       permission.kind === "radarr" ? "film" : "episode",
+      permission.customOperation ? permission.activationId : null,
+      permission.customOperation ? permission.activationId : null,
       start,
       end,
       q.operation ?? null,
@@ -813,13 +851,15 @@ function list(db, q, permission) {
     after &&
     !db
       .prepare(
-        "SELECT 1 FROM arr_command_intents WHERE id=? AND creator_id=? AND instance_id=? AND target_kind=? AND (? IS NULL OR operation=?) AND (? IS NULL OR batch_ref=?) AND created_at_ms=?",
+        "SELECT 1 FROM arr_command_intents WHERE id=? AND creator_id=? AND instance_id=? AND target_kind=? AND (? IS NULL OR (channel='web' AND source_activation_id=?)) AND (? IS NULL OR operation=?) AND (? IS NULL OR batch_ref=?) AND created_at_ms=?",
       )
       .get(
         after.operationId,
         q.actor,
         q.sourceId,
         permission.kind === "radarr" ? "film" : "episode",
+        permission.customOperation ? permission.activationId : null,
+        permission.customOperation ? permission.activationId : null,
         q.operation ?? null,
         q.operation ?? null,
         q.batchRef ?? null,
@@ -831,12 +871,14 @@ function list(db, q, permission) {
   const rows = db
     .prepare(
       `SELECT * FROM arr_command_intents WHERE creator_id=? AND instance_id=? AND target_kind=?
-    AND (? IS NULL OR operation=?) AND (? IS NULL OR batch_ref=?) AND (? IS NULL OR (created_at_ms,id) > (?,?)) ORDER BY created_at_ms,id LIMIT 21`,
+    AND (? IS NULL OR (channel='web' AND source_activation_id=?)) AND (? IS NULL OR operation=?) AND (? IS NULL OR batch_ref=?) AND (? IS NULL OR (created_at_ms,id) > (?,?)) ORDER BY created_at_ms,id LIMIT 21`,
     )
     .all(
       q.actor,
       q.sourceId,
       permission.kind === "radarr" ? "film" : "episode",
+      permission.customOperation ? permission.activationId : null,
+      permission.customOperation ? permission.activationId : null,
       q.operation ?? null,
       q.operation ?? null,
       q.batchRef ?? null,
@@ -908,18 +950,36 @@ function reconcileTargeted(db, q, row, permission) {
   if (changed.changes !== 1) throw Error("COMMAND_LEDGER_RECONCILIATION");
   return recorded(db, get(db, row.id));
 }
-function mutate(db, q, scheduler) {
-  const write = allowed(db, q.actor, q.sourceId, true);
-  // A dedicated release approval can be used without broadening the base
-  // source grant. Legacy fixture rows still require the existing write access.
+function mutate(db, q, scheduler, customProof) {
   const rowForOperation =
     q.action === "reserve" ? null : get(db, q.operationId);
+  if (
+    customProof !== undefined &&
+    (!customProof ||
+      scheduler !== undefined ||
+      customProof.channel !== "web" ||
+      customProof.sourceId !== q.sourceId ||
+      !uuid(customProof.expectedEpoch) ||
+      (q.action === "reserve"
+        ? q.channel !== "web" || q.operation !== customProof.operation
+        : !customRowMatches(rowForOperation, customProof) ||
+          !owns(rowForOperation, q)))
+  )
+    return hidden;
+  const write =
+    customProof === undefined
+      ? allowed(db, q.actor, q.sourceId, true)
+      : customPermission(db, q, customProof, true);
+  // A dedicated release approval can be used without broadening the base
+  // source grant. Legacy fixture rows still require the existing write access.
   const release =
     q.action === "reserve"
       ? q.operation === "release-grab"
       : rowForOperation?.operation === "release-grab";
   const read =
-    release && !scheduler ? allowed(db, q.actor, q.sourceId, false) : null;
+    release && !scheduler && customProof === undefined
+      ? allowed(db, q.actor, q.sourceId, false)
+      : null;
   const current =
     read &&
     read.activationId !== null &&
@@ -979,7 +1039,7 @@ function mutate(db, q, scheduler) {
         ? !uuid(permission?.targetedEpoch) ||
           row.targeted_write_epoch !== permission?.targetedEpoch
         : row.operation !== "release-grab" ||
-          permission?.role !== "administrator" ||
+          !releaseApproved(permission) ||
           !uuid(permission?.releaseGrabEpoch) ||
           row.release_grab_write_epoch !== permission?.releaseGrabEpoch)) ||
     (["settle", "admit-dispatch"].includes(q.action) &&
@@ -1147,7 +1207,7 @@ export function readSchedulerReceiptInSnapshot(
     ? receipt(db, row)
     : null;
 }
-export function runCommandLedgerUnderLease(file, request) {
+export function runCommandLedgerUnderLease(file, request, customProof) {
   if (!request) return { state: "invalid" };
   if (
     ["read", "read-release-evidence", "list", "preflight"].includes(
@@ -1155,12 +1215,38 @@ export function runCommandLedgerUnderLease(file, request) {
     )
   )
     return dbRead(file, (db) => {
-      const permission = allowed(db, request.actor, request.sourceId, false);
+      if (
+        customProof !== undefined &&
+        (!customProof ||
+          customProof.channel !== "web" ||
+          (request.action === "list" &&
+            request.operation !== customProof.operation) ||
+          (request.action === "preflight" &&
+            customProof.operation !== "targeted-search") ||
+          (request.action === "read-release-evidence" &&
+            customProof.operation !== "release-grab"))
+      )
+        return hidden;
+      const permission =
+        customProof === undefined
+          ? allowed(db, request.actor, request.sourceId, false)
+          : customPermission(
+              db,
+              request,
+              customProof,
+              request.action === "preflight",
+            );
       if (!permission) return hidden;
       if (request.action === "list") return list(db, request, permission);
       if (request.action === "preflight")
         return preflight(db, request, permission);
       const row = get(db, request.operationId);
+      if (
+        customProof !== undefined &&
+        (!customRowMatches(row, customProof) ||
+          row.source_activation_id !== permission.activationId)
+      )
+        return hidden;
       if (request.action === "read-release-evidence") {
         if (
           !owns(row, request) ||
@@ -1187,7 +1273,7 @@ export function runCommandLedgerUnderLease(file, request) {
         ? recorded(db, row, "visible")
         : hidden;
     });
-  return dbWrite(file, (db) => mutate(db, request));
+  return dbWrite(file, (db) => mutate(db, request, undefined, customProof));
 }
 /** Startup never sends or retries a command. A prior reserved intent was not
  * claimed; a prior durable dispatch intent may have reached Arr. */

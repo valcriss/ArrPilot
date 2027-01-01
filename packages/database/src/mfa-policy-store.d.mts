@@ -8,6 +8,8 @@ import type {
 export type MfaAccountSnapshot = Readonly<{
   userId: string;
   role: MfaRole;
+  roleRevision: number | null;
+  assignmentRevision: number;
   credentialAt: number;
   factor: MfaFactorState;
   factorId: string | null;
@@ -28,6 +30,7 @@ export function insertSessionAssuranceWithinWriter(
   sessionId: string,
   userId: string,
   assurance: MfaAssurance,
+  expectedRoleRevision?: number | null,
 ): boolean;
 export function readSessionAssuranceForResolution(
   db: DatabaseSync,

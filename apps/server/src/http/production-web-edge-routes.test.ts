@@ -1641,3 +1641,142 @@ test("administrator account actions require trusted edge, current session, stric
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("custom role administration is edge-only, strict, and rechecks the administrator session before returning", async () => {
+  let routes: ReturnType<typeof createLocalWebLoginRoutes>;
+  const server = createServer((req, res) => void routes(req, res)).listen(
+    0,
+    "127.0.0.1",
+  );
+  try {
+    await once(server, "listening");
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw Error("fixture");
+    let active = true;
+    const snapshot = {
+      items: [
+        {
+          roleKey: "custom:family",
+          revision: 1,
+          permissions: ["library:read"],
+          inUse: 0,
+        },
+      ],
+      targets: [],
+      sources: [],
+      page: 1,
+      total: 0,
+    };
+    const read = vi.fn(async (): Promise<unknown> => snapshot),
+      mutate = vi.fn(async (): Promise<unknown> => ({ kind: "created" }));
+    routes = createLocalWebLoginRoutes({
+      port: addr.port,
+      trustedEdge,
+      login: {
+        beginBrowser: async () => null,
+        completeBrowser: async () => null,
+        cancelBrowser: async () => {},
+      },
+      resolveSession: async (supplied) =>
+        active && supplied === token ? { userId: "owner" } : null,
+      isSessionIssued: () => true,
+      revokeSession: async () => true,
+      webCustomRoleAdministration: { read, mutate },
+    });
+    const cookie = createWebAuthCookies("production", secretKey)
+      .set("session", token, 900)
+      .split(";")[0]!;
+    const path = "/api/v1/private/admin/roles";
+    function send(
+      url: string,
+      body?: unknown,
+      auth = true,
+      requestOrigin = origin,
+    ) {
+      const encoded = body === undefined ? undefined : JSON.stringify(body);
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      return new Promise<{
+        status: number;
+        body: string;
+        cache: string | undefined;
+      }>((resolve, reject) => {
+        const req = request(
+          {
+            host: "127.0.0.1",
+            port,
+            path: url,
+            method: encoded === undefined ? "GET" : "POST",
+            headers: {
+              Host: "arrpilot.example.com",
+              "X-Forwarded-Proto": "https",
+              "X-Forwarded-For": "203.0.113.12",
+              ...(auth ? { Cookie: cookie } : {}),
+              ...(encoded === undefined
+                ? {}
+                : {
+                    "Content-Type": "application/json",
+                    "Content-Length": Buffer.byteLength(encoded),
+                    Origin: requestOrigin,
+                    "Sec-Fetch-Site": "same-origin",
+                  }),
+            },
+          },
+          (res) => {
+            let body = "";
+            res.setEncoding("utf8");
+            res.on("data", (x) => (body += x));
+            res.on("end", () =>
+              resolve({
+                status: res.statusCode!,
+                body,
+                cache: res.headers["cache-control"],
+              }),
+            );
+          },
+        );
+        req.on("error", reject);
+        req.end(encoded);
+      });
+    }
+    const proof = {
+      command: {
+        action: "create",
+        roleKey: "custom:family",
+        permissions: ["library:read"],
+      },
+      password: "A fictitious role proof password",
+      code: "123456",
+      confirmed: true,
+    };
+    expect((await send(path, undefined, false)).status).toBe(401);
+    expect(
+      (await send(path + "/command", proof, true, "https://wrong.invalid"))
+        .status,
+    ).toBe(403);
+    expect(
+      (
+        await send(path + "/command", {
+          ...proof,
+          command: { ...proof.command, roleKey: "administrator" },
+        })
+      ).status,
+    ).toBe(400);
+    expect(mutate).not.toHaveBeenCalled();
+    const view = await send(path + "?page=1");
+    expect(view.status).toBe(200);
+    expect(view.cache).toBe("no-store");
+    expect(JSON.parse(view.body)).toEqual(snapshot);
+    const changed = await send(path + "/command", proof);
+    expect(changed.status).toBe(200);
+    expect(JSON.parse(changed.body)).toEqual({ kind: "created" });
+    mutate.mockResolvedValueOnce({ kind: "assigned" });
+    expect((await send(path + "/command", proof)).status).toBe(503);
+    mutate.mockImplementationOnce(async () => {
+      active = false;
+      return { kind: "created" };
+    });
+    expect((await send(path + "/command", proof)).status).toBe(401);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

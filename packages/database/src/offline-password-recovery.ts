@@ -13,6 +13,7 @@ import { acquireDatabaseMaintenance } from "./maintenance-lock.mjs";
 import { assertDatabaseSchema } from "./schema-check.mjs";
 import { createStartupLeaseScope } from "./startup-lease-scope.mjs";
 import { openOfflineWalDatabase } from "./offline-admin-totp-rotation.js";
+import { readAccountMfaState } from "./mfa-policy-store.mjs";
 import { recordAccountSecurityNotification } from "./local-account-security-events.js";
 import type { OfflinePasswordRecovery } from "./offline-password-recovery-contract.mjs";
 
@@ -20,6 +21,8 @@ export type PasswordRecoverySnapshot = Readonly<{
   id: string;
   email: string;
   role: string;
+  roleRevision: number | null;
+  assignmentRevision: number;
   hash: string;
   credentialAt: number;
   factor: string;
@@ -40,6 +43,7 @@ const identifier = (v: unknown): v is string =>
 export function readPasswordRecoverySnapshot(
   db: DatabaseSync,
   email: string,
+  allowCustom = false,
 ): PasswordRecoverySnapshot | null {
   const row = db
     .prepare(
@@ -49,17 +53,14 @@ export function readPasswordRecoverySnapshot(
     FROM user_accounts u JOIN roles r ON r.key=u.role_key
     JOIN account_password_credentials c ON c.user_id=u.id
     JOIN totp_factors f ON f.user_id=u.id
-    WHERE u.email_normalized=? AND u.is_active=1 AND r.is_builtin=1
+    WHERE u.email_normalized=? AND u.is_active=1 AND (r.is_builtin=1 OR ?=1)
       AND f.confirmed_at_ms IS NOT NULL AND f.last_accepted_step IS NOT NULL`,
     )
-    .get(email);
+    .get(email, allowCustom ? 1 : 0);
   if (
     !row ||
     !identifier(row.id) ||
     row.email !== email ||
-    (row.role !== "administrator" &&
-      row.role !== "user" &&
-      row.role !== "observer") ||
     typeof row.hash !== "string" ||
     !time(row.credentialAt) ||
     !identifier(row.factor) ||
@@ -74,10 +75,22 @@ export function readPasswordRecoverySnapshot(
     row.lastStep < 0
   )
     return null;
+  const identity = readAccountMfaState(db, row.id);
+  if (
+    !identity ||
+    identity.role !== row.role ||
+    identity.factor !== "confirmed" ||
+    identity.factorId !== row.factor ||
+    identity.credentialAt !== row.credentialAt ||
+    (!allowCustom && identity.roleRevision !== null)
+  )
+    return null;
   return {
     id: row.id,
     email,
-    role: row.role,
+    role: identity.role,
+    roleRevision: identity.roleRevision,
+    assignmentRevision: identity.assignmentRevision,
     hash: row.hash,
     credentialAt: row.credentialAt,
     factor: row.factor,
@@ -96,6 +109,8 @@ export function matchesPasswordRecoverySnapshot(
     a.id === b.id &&
     a.email === b.email &&
     a.role === b.role &&
+    a.roleRevision === b.roleRevision &&
+    a.assignmentRevision === b.assignmentRevision &&
     a.hash === b.hash &&
     a.credentialAt === b.credentialAt &&
     a.factor === b.factor &&
@@ -129,7 +144,11 @@ export function replacePasswordWithinWriter(
     !db.isTransaction ||
     !matchesPasswordRecoverySnapshot(
       account,
-      readPasswordRecoverySnapshot(db, account.email),
+      readPasswordRecoverySnapshot(
+        db,
+        account.email,
+        notice === "password-changed-web",
+      ),
     )
   )
     return false;

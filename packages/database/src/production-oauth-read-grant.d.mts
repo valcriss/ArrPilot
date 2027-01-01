@@ -14,6 +14,13 @@ export type ProductionReadGrant = Readonly<{
   additionalScopes?: readonly ProductionOAuthAdditionalReadScope[];
   sources: readonly string[];
   expiresAtMs: number;
+  /** Internal role-bound proof for production MCP reads, not grant-management output. */
+  customRole?: Readonly<{
+    roleKey: string;
+    roleRevision: number;
+    assignmentRevision: number;
+    grantDigest: string;
+  }>;
 }>;
 export type ProductionReadGrantList = Readonly<{
   items: readonly Readonly<{

@@ -614,6 +614,165 @@ const adminAccountResultSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("cancelled") }),
   z.strictObject({ kind: z.literal("disabled") }),
 ]);
+const webCustomRolesPath = "/api/v1/private/admin/roles";
+const customRoleKey = z.string().regex(/^custom:[a-z0-9][a-z0-9-]{0,47}$/u);
+const delegatedRoleKey = z.union([
+  customRoleKey,
+  z.literal("user"),
+  z.literal("observer"),
+]);
+const roleRevision = z.int().min(1).max(2147483647);
+const rolePermissions = z.array(z.string().min(1).max(80)).max(32);
+const instanceGrantSourceId = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/u);
+const instanceGrantSourceRevision = z.string().regex(/^[0-9a-f]{64}$/u);
+const instanceGrantRevision = z
+  .string()
+  .regex(/^[0-9a-f]{32}$/u)
+  .nullable();
+const instanceGrantLevel = z.enum(["none", "read", "write"]);
+const nativeRoleOperation = z.enum([
+  "targeted-search",
+  "release-grab",
+  "movie-addition",
+  "series-addition",
+  "episode-monitoring",
+  "movie-monitoring",
+  "series-policy",
+  "season-policy",
+]);
+const customRoleCommand = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("create"),
+    roleKey: customRoleKey,
+    permissions: rolePermissions,
+  }),
+  z.strictObject({
+    action: z.literal("update"),
+    roleKey: customRoleKey,
+    expectedRevision: roleRevision,
+    permissions: rolePermissions,
+  }),
+  z.strictObject({
+    action: z.literal("delete"),
+    roleKey: customRoleKey,
+    expectedRevision: roleRevision,
+  }),
+  z.strictObject({
+    action: z.literal("assign"),
+    email: adminAccountEmail,
+    expectedRoleKey: delegatedRoleKey,
+    expectedRoleRevision: roleRevision.nullable(),
+    expectedAssignmentRevision: roleRevision,
+    roleKey: delegatedRoleKey,
+    roleRevision: roleRevision.nullable(),
+  }),
+  z.strictObject({
+    action: z.literal("native-approval"),
+    email: adminAccountEmail,
+    expectedRoleKey: customRoleKey,
+    expectedRoleRevision: roleRevision,
+    expectedAssignmentRevision: roleRevision,
+    sourceId: instanceGrantSourceId,
+    sourceRevision: instanceGrantSourceRevision,
+    expectedGrantRevision: z.string().regex(/^[0-9a-f]{32}$/u),
+    operation: nativeRoleOperation,
+    expectedEpoch: z.uuid().nullable(),
+    expectedApprovalRevision: instanceGrantRevision,
+    enable: z.boolean(),
+  }),
+  z.strictObject({
+    action: z.literal("source-grant"),
+    email: adminAccountEmail,
+    expectedRoleKey: customRoleKey,
+    expectedRoleRevision: roleRevision,
+    expectedAssignmentRevision: roleRevision,
+    sourceId: instanceGrantSourceId,
+    sourceRevision: instanceGrantSourceRevision,
+    expectedLevel: instanceGrantLevel,
+    expectedGrantRevision: instanceGrantRevision,
+    level: instanceGrantLevel,
+  }),
+  z.strictObject({
+    action: z.literal("disable"),
+    email: adminAccountEmail,
+    expectedRoleKey: customRoleKey,
+    expectedRoleRevision: roleRevision,
+    expectedAssignmentRevision: roleRevision,
+  }),
+]);
+const customRoleProof = z.strictObject({
+  command: customRoleCommand,
+  password: z.string().max(256),
+  code: ownMfaCode,
+  confirmed: z.literal(true),
+});
+const customRoleSnapshot = z.strictObject({
+  items: z
+    .array(
+      z.strictObject({
+        roleKey: customRoleKey,
+        revision: roleRevision,
+        permissions: rolePermissions,
+        inUse: z.int().nonnegative(),
+      }),
+    )
+    .max(100),
+  targets: z
+    .array(
+      z.strictObject({
+        email: z.string().min(1).max(254),
+        roleKey: delegatedRoleKey,
+        roleRevision: roleRevision.nullable(),
+        assignmentRevision: roleRevision,
+        nativeApprovals: z
+          .array(
+            z.strictObject({
+              sourceId: instanceGrantSourceId,
+              operation: nativeRoleOperation,
+              epoch: z.uuid().nullable(),
+              revision: instanceGrantRevision,
+              writeHeld: z.boolean(),
+              valid: z.boolean(),
+            }),
+          )
+          .max(800),
+        grants: z
+          .array(
+            z.strictObject({
+              sourceId: instanceGrantSourceId,
+              level: instanceGrantLevel,
+              revision: instanceGrantRevision,
+            }),
+          )
+          .max(100),
+      }),
+    )
+    .max(50),
+  sources: z
+    .array(
+      z.strictObject({
+        id: instanceGrantSourceId,
+        kind: z.enum(["sonarr", "radarr"]),
+        name: z.string().min(1).max(120),
+        revision: instanceGrantSourceRevision,
+        writeSupported: z.boolean(),
+      }),
+    )
+    .max(100),
+  page: z.int().min(1).max(9999),
+  total: z.int().nonnegative(),
+});
+const customRoleResult = z.strictObject({
+  kind: z.enum([
+    "created",
+    "updated",
+    "deleted",
+    "assigned",
+    "disabled",
+    "source-grant-changed",
+    "native-approval-changed",
+  ]),
+});
 const mfaPolicyPath = "/api/v1/private/admin/mfa-policy";
 const mfaPolicyMode = z.enum(["all", "administrator", "optional"]);
 const mfaPolicyViewSchema = z.strictObject({
@@ -1092,6 +1251,23 @@ export function createLocalWebLoginRoutes(
         signal: AbortSignal,
       ) => Promise<unknown>;
     }>;
+    webCustomRoleAdministration?: Readonly<{
+      read: (
+        actor: string,
+        digest: Uint8Array,
+        page: number,
+      ) => Promise<unknown>;
+      mutate: (
+        peer: string,
+        actor: string,
+        digest: Uint8Array,
+        command: unknown,
+        password: unknown,
+        code: unknown,
+        confirmed: unknown,
+        signal: AbortSignal,
+      ) => Promise<unknown>;
+    }>;
     mfaPolicyManagement?: Readonly<{
       read: (actor: string, digest: Uint8Array) => Promise<unknown>;
       change: (
@@ -1241,6 +1417,12 @@ export function createLocalWebLoginRoutes(
       input: z.infer<typeof fixtureAdditionBatchChoice>,
     ) => Promise<z.infer<typeof fixtureAdditionBatchResult> | null>;
     privateSourceSetup?: boolean;
+    readBusinessCapabilities?: (
+      actor: string,
+      digest: Uint8Array,
+    ) => Promise<ReturnType<
+      typeof import("../application/custom-web-action-policy.js").projectProductionBusinessCapabilities
+    > | null>;
     activeConnections?: ReturnType<typeof createActiveArrConnections>;
     privateDraftAddition?: ReturnType<typeof createPrivateArrDraftAddition>;
     previewPrivateDestination?: ReturnType<
@@ -1489,6 +1671,7 @@ export function createLocalWebLoginRoutes(
     readAccountSecurityNotifications,
     ownMfaLifecycle,
     webAccountAdministration,
+    webCustomRoleAdministration,
     mfaPolicyManagement,
     webRecoveryCodeManagement,
     passkeyManagement,
@@ -1556,6 +1739,7 @@ export function createLocalWebLoginRoutes(
     fixtureHealth,
     readFixtureDestinationReferences,
     privateSourceSetup,
+    readBusinessCapabilities,
     activeConnections,
     previewPrivateDestination,
     inspectPrivateDraft,
@@ -1581,6 +1765,7 @@ export function createLocalWebLoginRoutes(
       "readAccountSecurityNotifications",
       "ownMfaLifecycle",
       "webAccountAdministration",
+      "webCustomRoleAdministration",
       "mfaPolicyManagement",
       "webRecoveryCodeManagement",
       "passkeyManagement",
@@ -1591,6 +1776,7 @@ export function createLocalWebLoginRoutes(
       "revokeLocalWebSessions",
       "readLocalAccountDirectory",
       "privateSourceSetup",
+      "readBusinessCapabilities",
       "activeConnections",
       "privateDraftAddition",
       "previewPrivateDestination",
@@ -1787,6 +1973,8 @@ export function createLocalWebLoginRoutes(
             ownMfaMutationPaths.includes(request.url ?? "")) ||
           (!!webAccountAdministration &&
             request.url === webAdminAccountsPath + "/command") ||
+          (!!webCustomRoleAdministration &&
+            request.url === webCustomRolesPath + "/command") ||
           (!!mfaPolicyManagement &&
             request.url === mfaPolicyPath + "/change") ||
           (!!webRecoveryCodeManagement &&
@@ -2550,6 +2738,93 @@ export function createLocalWebLoginRoutes(
           // The bearer is returned once only in a no-store response to the
           // authorized administrator. No query parameter or redirect.
           return reply(response, 200, undefined, changed.data);
+        } finally {
+          response.off("close", stop);
+          digest.fill(0);
+        }
+      }
+      const customRolePage =
+        /^\/api\/v1\/private\/admin\/roles(?:\?page=([1-9]\d{0,3}))?$/u.exec(
+          request.url ?? "",
+        );
+      if (customRolePage || request.url === webCustomRolesPath + "/command") {
+        if (!trustedEdge || !webCustomRoleAdministration || !isSessionIssued)
+          return reply(response, 404);
+        const read = customRolePage !== null;
+        if (
+          read
+            ? request.method !== "GET"
+            : request.method !== "POST" || !allowsMutation(request)
+        )
+          return reply(response, 403);
+        const peer = read ? null : transport.mutationClient(request);
+        if (!read && !peer) return reply(response, 403);
+        const token = cookies.read("session", request.rawHeaders);
+        if (!token) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (!session || !isSessionIssued(token)) return reply(response, 401);
+        const digest = readWebSessionDigest(token);
+        if (!digest) return reply(response, 401);
+        const controller = new AbortController(),
+          stop = () => controller.abort();
+        response.once("close", stop);
+        if (response.destroyed) stop();
+        try {
+          if (read) {
+            const page = Number(customRolePage?.[1] ?? 1);
+            const view = customRoleSnapshot.safeParse(
+              await webCustomRoleAdministration.read(
+                session.userId,
+                digest,
+                page,
+              ),
+            );
+            if (
+              (await resolveSession(token))?.userId !== session.userId ||
+              !isSessionIssued(token)
+            )
+              return reply(response, 401);
+            return view.success && view.data.page === page
+              ? reply(response, 200, undefined, view.data)
+              : reply(response, 403);
+          }
+          const body = await readBoundedLocalJson(
+            request.rawHeaders,
+            request,
+            maxBody,
+            customRoleProof,
+          );
+          if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+          if (response.destroyed) return;
+          const result = await webCustomRoleAdministration.mutate(
+            peer!,
+            session.userId,
+            digest,
+            body.value.command,
+            body.value.password,
+            body.value.code,
+            body.value.confirmed,
+            controller.signal,
+          );
+          if (
+            !result ||
+            (await resolveSession(token))?.userId !== session.userId ||
+            !isSessionIssued(token)
+          )
+            return reply(response, 401);
+          const changed = customRoleResult.safeParse(result);
+          const expected = {
+            create: "created",
+            update: "updated",
+            delete: "deleted",
+            assign: "assigned",
+            "source-grant": "source-grant-changed",
+            "native-approval": "native-approval-changed",
+            disable: "disabled",
+          }[body.value.command.action];
+          return changed.success && changed.data.kind === expected
+            ? reply(response, 200, undefined, changed.data)
+            : reply(response, 503);
         } finally {
           response.off("close", stop);
           digest.fill(0);
@@ -3999,6 +4274,89 @@ export function createLocalWebLoginRoutes(
           return result.state === "system-health"
             ? reply(response, 200, undefined, result.result)
             : reply(response, 403);
+        } finally {
+          activeEpisodeReaders.delete(session.userId);
+          response.off("close", abort);
+        }
+      }
+      // Business users must not obtain session-bound source CSRF from the
+      // administrator-only instance-draft directory. Expose a distinct
+      // read-only source context on the production route, with no draft data.
+      if (
+        trustedEdge &&
+        privateSourceSetup &&
+        readBusinessCapabilities &&
+        request.method === "GET" &&
+        request.url === activeArrConnectionsPath
+      ) {
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = csrfFor(token);
+        if (!csrf) return reply(response, 403);
+        const session = await resolveSession(token);
+        if (!session) return reply(response, 401);
+        if (
+          activeEpisodeReaders.size >= 2 ||
+          activeEpisodeReaders.has(session.userId)
+        )
+          return reply(response, 429);
+        activeEpisodeReaders.add(session.userId);
+        const stop = new AbortController();
+        const abort = () => stop.abort();
+        response.once("close", abort);
+        try {
+          const stillSignedIn = async () =>
+            !response.destroyed &&
+            (await resolveSession(token))?.userId === session.userId;
+          const digest = readWebSessionDigest(token);
+          if (!digest) return reply(response, 401);
+          try {
+            const capabilities = await readBusinessCapabilities(
+              session.userId,
+              digest,
+            );
+            if (!capabilities) return reply(response, 401);
+            const result =
+              capabilities.sources && activeConnections
+                ? await activeConnections(
+                    session.userId,
+                    token,
+                    csrf,
+                    { action: "list" },
+                    {
+                      signal: stop.signal,
+                      stillSignedIn,
+                      selectionScope: csrf,
+                    },
+                  )
+                : { state: "listed" as const, items: [], truncated: false };
+            if (response.destroyed) return;
+            if (!(await stillSignedIn())) return reply(response, 401);
+            if (result.state !== "listed") return reply(response, 403);
+            const verified = await readBusinessCapabilities(
+              session.userId,
+              digest,
+            );
+            if (
+              !verified ||
+              JSON.stringify(verified) !== JSON.stringify(capabilities) ||
+              !(await stillSignedIn())
+            )
+              return reply(response, 401);
+            return reply(response, 200, undefined, {
+              state: "listed",
+              items: result.items.map(({ id, name, kind }) => ({
+                id,
+                name,
+                kind,
+              })),
+              truncated: result.truncated,
+              csrf,
+              capabilities,
+            });
+          } finally {
+            digest.fill(0);
+          }
         } finally {
           activeEpisodeReaders.delete(session.userId);
           response.off("close", abort);

@@ -1,3 +1,4 @@
+import { customPreferenceReadArgs } from "./custom-web-action-policy.js";
 import { z } from "zod";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import { readWebSessionDigest } from "@arrpilot/security";
@@ -322,10 +323,15 @@ export function createPrivateLibraryTaste(
       permission,
       async (_r, _i, permit, revision) =>
         (await permit.canContinue())
-          ? options.store.runLibraryTastePreference(actor, "read", {
-              source: q.data.source,
-              revision,
-            })
+          ? options.store.runLibraryTastePreference(
+              actor,
+              "read",
+              {
+                source: q.data.source,
+                revision,
+              },
+              ...customPreferenceReadArgs(permission.customRead),
+            )
           : null,
     );
     if (
@@ -382,6 +388,7 @@ export function createPrivateLibraryTaste(
         },
         digest ?? undefined,
         guard,
+        ...(permission.customRead ? ([permission.customRead] as const) : []),
       );
       if (result.state === "conflict" || result.state === "invalid")
         return { state: result.state };
@@ -420,6 +427,7 @@ export function createPrivateLibraryTaste(
               source: q.data.source,
               revision,
             },
+            ...customPreferenceReadArgs(permission.customRead),
           );
           if (p.state !== "visible" || !(await permit.canContinue()))
             return null;
@@ -455,6 +463,7 @@ export function createPrivateLibraryTaste(
             actor,
             "read",
             { source: q.data.source, revision },
+            ...customPreferenceReadArgs(permission.customRead),
           );
           if (
             after.state !== "visible" ||

@@ -56,7 +56,7 @@ export function authenticatingWebSessionId(
   const row = db
     .prepare(
       `SELECT s.id FROM web_sessions s JOIN user_accounts u ON u.id=s.user_id
-    JOIN roles r ON r.key=u.role_key AND r.is_builtin=1
+    JOIN roles r ON r.key=u.role_key
     WHERE s.user_id=? AND s.token_digest=? AND u.is_active=1 AND ${live}`,
     )
     .get(actor, digest, ...times(now));
@@ -88,9 +88,10 @@ export function readLocalWebSessionsUnderLease(
     const identity = readAccountMfaState(db, actor),
       assurance = readLiveSessionAssurance(db, current, actor, now);
     if (!identity || !assurance) return null;
-    const evidence = `JOIN web_session_security_evidence e ON e.session_id=s.id AND e.user_id=s.user_id AND e.role_key=? AND e.credential_at_ms=? AND e.assurance=? AND e.factor_id IS ? AND e.factor_confirmed_at_ms IS ? AND e.policy_revision<=?`;
+    const evidence = `JOIN web_session_security_evidence e ON e.session_id=s.id AND e.user_id=s.user_id AND e.role_key=? AND e.role_revision IS ? AND e.credential_at_ms=? AND e.assurance=? AND e.factor_id IS ? AND e.factor_confirmed_at_ms IS ? AND e.policy_revision<=?`;
     const params = [
       identity.role,
+      identity.roleRevision,
       identity.credentialAt,
       assurance,
       identity.factorId,
