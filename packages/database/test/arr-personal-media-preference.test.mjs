@@ -1,3 +1,7 @@
+import {
+  seedFictionalConfirmedMfa,
+  recordFictionalMfaSession,
+} from "./fictional-mfa-session.mjs";
 import { Buffer } from "node:buffer";
 import { setTimeout } from "node:timers";
 import { URL } from "node:url";
@@ -56,14 +60,17 @@ async function fixture(t) {
     ).run(actor, actor + "@example.invalid", role);
     const digest = randomBytes(32);
     digests.set(actor, digest);
-    db.prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)").run(
-      randomUUID(),
+    seedFictionalConfirmedMfa(db, actor, now - 2000);
+    const fixtureSessionId = randomUUID();
+    db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
+      fixtureSessionId,
       actor,
       digest,
       now - 1000,
       now - 500,
       now + 3600000,
     );
+    recordFictionalMfaSession(db, actor, fixtureSessionId);
   }
   const activation = randomUUID(),
     otherActivation = randomUUID();

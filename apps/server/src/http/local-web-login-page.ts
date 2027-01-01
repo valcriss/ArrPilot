@@ -10,6 +10,7 @@ const loginScript = (
   recoveryEnabled = false,
   prolongedEnabled = false,
   passkeyEnabled = false,
+  enrollmentEnabled = false,
 ) => `
 const form = document.querySelector("form");
 const account = document.querySelector("#account");
@@ -62,7 +63,20 @@ function finishLogin(){
 let needsCode = false;
 ${
   passkeyEnabled
-    ? `const passkey = document.querySelector("#passkey-choice");
+    ? `const passwordOnly=document.querySelector("#password-only-choice");
+const passwordOnlyFrench=navigator.language.toLowerCase().startsWith("fr");
+passwordOnly.textContent=passwordOnlyFrench?"Continuer sans second facteur":"Continue without second factor";
+passwordOnly.addEventListener("click",async()=>{
+  if(!needsCode||button.disabled||passwordOnly.hidden)return;
+  button.disabled=true;passwordOnly.disabled=true;status.textContent="";
+  try{
+    const reply=await fetch("/api/v1/demo/login/password-only",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:"{}"});
+    if(reply.status!==204)throw Error("Password-only admission unavailable");
+    finishLogin();
+  }catch{status.textContent=passwordOnlyFrench?"Tentative refusée. Recharge la page.":"Attempt rejected. Reload the page.";}
+  finally{button.disabled=false;passwordOnly.disabled=false;}
+});
+const passkey = document.querySelector("#passkey-choice");
 const passkeyFrench = navigator.language.toLowerCase().startsWith("fr");
 passkey.textContent=passkeyFrench?"Utiliser une clé d’accès":"Use a passkey";
 passkey.hidden=!(window.PublicKeyCredential&&typeof PublicKeyCredential.parseRequestOptionsFromJSON==="function"&&navigator.credentials);
@@ -84,12 +98,36 @@ passkey.addEventListener("click",async()=>{
 `
     : ""
 }
+${
+  enrollmentEnabled
+    ? `const enrollChoice=document.querySelector("#enrollment-choice");
+const setup=document.querySelector("#enrollment-setup");
+const setupUri=document.querySelector("#enrollment-uri");
+const enrollFrench=navigator.language.toLowerCase().startsWith("fr");
+let enrolling=false;
+enrollChoice.textContent=enrollFrench?"Activer un authentificateur":"Set up an authenticator";
+enrollChoice.addEventListener("click",async()=>{
+  if(!needsCode||enrollChoice.hidden||enrollChoice.disabled)return;
+  enrollChoice.disabled=true;passwordOnly.disabled=true;status.textContent="";
+  try{
+    const r=await fetch("/api/v1/demo/login/enroll/begin",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:"{}"});
+    if(!r.ok)throw Error("Enrollment unavailable");
+    const data=await r.json();if(typeof data.setupUri!=="string"||!data.setupUri.startsWith("otpauth://totp/"))throw Error("Enrollment unavailable");
+    setupUri.textContent=data.setupUri;setup.hidden=false;enrollChoice.hidden=true;passwordOnly.hidden=true;enrolling=true;
+    code.hidden=false;code.disabled=false;code.required=true;code.value="";document.querySelector("#factor-label").hidden=false;button.hidden=false;button.disabled=false;
+    document.querySelector("#factor-label").textContent=enrollFrench?"Code du nouvel authentificateur":"New authenticator code";
+    code.focus();window.setTimeout(()=>{if(enrolling){setupUri.textContent="";setup.hidden=true;code.disabled=true;button.disabled=true;status.textContent=enrollFrench?"Tentative expirée. Recharge la page.":"Attempt expired. Reload the page.";}},120000);
+  }catch{status.textContent=enrollFrench?"Inscription refusée. Recharge la page.":"Enrollment rejected. Reload the page.";}
+});
+`
+    : ""
+}
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   button.disabled = true;
   status.textContent = "";
   try {
-    const method = needsCode ? (recovering ? "recovery" : "totp") : "password";
+    const method = ${enrollmentEnabled ? 'enrolling ? "enroll/confirm" : ' : ""}needsCode ? (recovering ? "recovery" : "totp") : "password";
     const body = needsCode
       ? { code: code.value }
       : { email: email.value, password: password.value ${prolongedEnabled ? ", prolonged: prolonged.checked" : ""} };
@@ -98,6 +136,7 @@ form.addEventListener("submit", async (event) => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
+    ${enrollmentEnabled ? 'if(enrolling){setupUri.textContent="";setup.hidden=true;code.value="";enrolling=false;if(response.status===204){window.location.reload();return;} code.disabled=true;button.hidden=true;status.textContent=enrollFrench?"Code refusé. Recharge la page.":"Code rejected. Reload the page.";return;}' : ""}
     if (response.status !== 204) {
       status.textContent = needsCode
         ? "Code refusé ou tentative expirée. Recharge la page pour recommencer."
@@ -109,12 +148,15 @@ form.addEventListener("submit", async (event) => {
       return;
     }
     needsCode = true;
+    ${passkeyEnabled ? 'passwordOnly.hidden=response.headers.get("X-ArrPilot-Password-Only")!=="allowed";' : ""}
     account.hidden = true;
     email.disabled = true;
     password.value = "";
     password.disabled = true;
     second.hidden = false;
     code.disabled = false;
+    ${enrollmentEnabled ? 'const disposition=response.headers.get("X-ArrPilot-Enrollment");if(disposition==="enrollment-required"||disposition==="password-only-permitted"){enrollChoice.hidden=false;code.disabled=true;code.hidden=true;document.querySelector("#factor-label").hidden=true;document.querySelector("#recovery-choice").hidden=true;passkey.hidden=true;button.hidden=true;enrollChoice.focus();return;}' : ""}
+    ${passkeyEnabled ? 'if(!passwordOnly.hidden){code.disabled=true;code.hidden=true;document.querySelector("#factor-label").hidden=true;document.querySelector("#recovery-choice").hidden=true;passkey.hidden=true;button.hidden=true;passwordOnly.focus();return;}' : ""}
     code.focus();
   } catch {
     status.textContent = "Connexion indisponible. Réessaie.";
@@ -130,6 +172,7 @@ main { width: min(26rem, calc(100% - 3rem)); }
 label, input { display: block; }
 input { font: inherit; margin: .25rem 0 1rem; width: 100%; padding: .5rem; box-sizing: border-box; }
 button { font: inherit; padding: .5rem 1rem; }
+#enrollment-uri { overflow-wrap: anywhere; }
 .prolonged { display: flex; align-items: flex-start; gap: .5rem; }
 .prolonged input { width: auto; }
 `;
@@ -143,6 +186,7 @@ function loginPage(
   recoveryEnabled = false,
   prolongedEnabled = false,
   passkeyEnabled = false,
+  enrollmentEnabled = false,
 ) {
   const fullScript = productionPwa
     ? script + productionPwaRegistration
@@ -170,6 +214,8 @@ ${prolongedEnabled ? '<label class="prolonged" for="prolonged"><input id="prolon
 <label id="factor-label" for="code">Code de vérification</label><input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required disabled>
 ${recoveryEnabled ? '<button type="button" id="recovery-choice">Utiliser un code de secours</button>' : ""}
 ${passkeyEnabled ? '<button type="button" id="passkey-choice" hidden>Utiliser une clé d’accès</button>' : ""}
+${passkeyEnabled ? '<button type="button" id="password-only-choice" hidden>Continuer sans second facteur</button>' : ""}
+${enrollmentEnabled ? '<button type="button" id="enrollment-choice" hidden>Activer un authentificateur</button><div id="enrollment-setup" hidden><p>Copiez cette adresse dans votre application d’authentification.</p><code id="enrollment-uri"></code></div>' : ""}
 </div>
 <button type="submit">Continuer</button><p id="status" role="status"></p>
 </form>
@@ -243,6 +289,32 @@ export const productionPasskeyWebLoginPage = loginPage(
 export const productionPasskeyOAuthLoginPage = loginPage(
   loginScript("/api/v1/demo/login/", "production-oauth", true, true, true),
   "Connexion sécurisée pour autoriser un client MCP.",
+  true,
+  true,
+  true,
+  true,
+);
+
+export const productionEnrollmentWebLoginPage = loginPage(
+  loginScript("/api/v1/demo/login/", true, true, true, true, true),
+  "Connexion sécurisée à votre espace ArrPilot.",
+  true,
+  true,
+  true,
+  true,
+  true,
+);
+export const productionEnrollmentOAuthLoginPage = loginPage(
+  loginScript(
+    "/api/v1/demo/login/",
+    "production-oauth",
+    true,
+    true,
+    true,
+    true,
+  ),
+  "Connexion sécurisée pour autoriser un client MCP.",
+  true,
   true,
   true,
   true,

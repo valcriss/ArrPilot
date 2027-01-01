@@ -307,14 +307,22 @@ test("private source setup persists a redacted and disabled draft, with no netwo
         "UPDATE user_accounts SET role_key = 'observer' WHERE id = ?",
       ).run(f.adminId);
     });
-    assert.equal((await draw(draftPath, { cookie })).status, 403);
+    // A role change invalidates the session assurance, not merely its scope.
+    assert.equal((await draw(draftPath, { cookie })).status, 401);
     assert.equal(
       await mutate("rename", {
         expectedName: "Sonarr local",
         name: "No access",
       }),
-      403,
+      401,
     );
+    // Restoring the previous role must not revive the stale cookie.
+    f.withDb((db) => {
+      db.prepare(
+        "UPDATE user_accounts SET role_key = 'administrator' WHERE id = ?",
+      ).run(f.adminId);
+    });
+    assert.equal((await draw(draftPath, { cookie })).status, 401);
   } finally {
     control.abort();
     assert.equal(await task, 0);

@@ -1,3 +1,4 @@
+import { recordFictionalMfaSession } from "../../../packages/database/test/fictional-mfa-session.mjs";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { createActiveArrConnections } from "../dist/application/active-arr-connection.js";
@@ -472,27 +473,41 @@ test("lost native response suspends, reopen never retries, explicit fresh MFA GE
     assert.equal((await f.worker().cycle()).state, "idle");
     // A real, distinct fresh fixture session is granted solely for explicit
     // interactive GET-only reconciliation. The worker did not fabricate it.
-    f.f.withDb((db) =>
-      db
-        .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
-        .run(
+    const freshDigest = readWebSessionDigest(
+      "ws1_" + Buffer.alloc(32, 57).toString("base64url"),
+    );
+    assert.ok(freshDigest);
+    try {
+      assert.notDeepEqual(freshDigest, f.token);
+      f.f.withDb((db) => {
+        // The simulated login occurs at this clock tick, never before the
+        // credential or factor existed, even on a fast CI runner.
+        db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
           "fresh-reconcile",
           f.f.adminId,
-          f.token,
-          time - 2000,
-          time - 1000,
+          freshDigest,
+          time,
+          time,
           time + 60000,
-        ),
-    );
-    const exec = createActiveMovieMonitoringExecution({
-      ...f.options(),
-      monitorConnect: createLocalVerifiedMovieMonitoringChannel(f.native.ca),
-    });
-    const receipt = await exec.reconcileReceipt(f.cap, {
-      source,
-      operationId: f.review.startOperationId,
-    });
-    assert.equal(receipt.receipt?.state, "change-observed");
+        );
+        recordFictionalMfaSession(db, f.f.adminId, "fresh-reconcile");
+      });
+      const exec = createActiveMovieMonitoringExecution({
+        ...f.options(),
+        monitorConnect: createLocalVerifiedMovieMonitoringChannel(f.native.ca),
+      });
+      const query = { source, operationId: f.review.startOperationId };
+      assert.deepEqual(await exec.reconcileReceipt(f.cap, query), {
+        state: "not-submitted",
+      });
+      const receipt = await exec.reconcileReceipt(
+        { ...f.cap, sessionDigest: freshDigest },
+        query,
+      );
+      assert.equal(receipt.receipt?.state, "change-observed");
+    } finally {
+      freshDigest.fill(0);
+    }
     assert.equal(f.native.countMovieMonitoringPuts(), 1);
     assert.equal(f.readRule().status, "suspended");
     assert.equal((await f.worker().cycle()).state, "idle");

@@ -49,6 +49,10 @@ createRoot(root).render(
         privateAccountSecurity={root.hasAttribute(
           "data-private-account-security",
         )}
+        privateOwnMfa={root.hasAttribute("data-private-own-mfa")}
+        privateAdminMfaPolicy={root.hasAttribute(
+          "data-private-admin-mfa-policy",
+        )}
         privateAccountDirectory={root.hasAttribute(
           "data-private-account-directory",
         )}

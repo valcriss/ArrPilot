@@ -1,3 +1,4 @@
+import { readLiveSessionAssurance } from "./mfa-policy-store.mjs";
 import type { DownloadIncidentCode } from "./arr-incident-centre-types.js";
 import {
   accountSecurityCodes,
@@ -649,15 +650,16 @@ function signedInNotificationActor(
 ) {
   const row = db
     .prepare(
-      `SELECT s.created_at_ms AS created,s.last_activity_at_ms AS last,s.absolute_expires_at_ms AS expiry
+      `SELECT s.id AS session_id,s.created_at_ms AS created,s.last_activity_at_ms AS last,s.absolute_expires_at_ms AS expiry
     FROM web_sessions s JOIN user_accounts u ON u.id=s.user_id JOIN roles r ON r.key=u.role_key AND r.is_builtin=1
-    JOIN totp_factors f ON f.user_id=u.id AND f.confirmed_at_ms IS NOT NULL
     WHERE s.token_digest=? AND s.user_id=? AND s.revoked_at_ms IS NULL AND u.is_active=1
       AND r.key IN ('administrator','user','observer') LIMIT 1`,
     )
     .get(digest, actor);
   return (
     !!row &&
+    typeof row.session_id === "string" &&
+    readLiveSessionAssurance(db, row.session_id, actor, now) !== null &&
     time(row.created) &&
     time(row.last) &&
     time(row.expiry) &&
@@ -668,7 +670,7 @@ function signedInNotificationActor(
     now - row.last < day
   );
 }
-/** Account events require the exact current MFA session, irrespective of any
+/** Account events require an exact current policy-admitted session, irrespective of any
  * source grants. The actor is never returned, nor is there an admin bypass. */
 export function readAccountSecurityNotificationsUnderLease(
   file: string,

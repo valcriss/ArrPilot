@@ -167,8 +167,17 @@ export function createWebInvitationEnrollment(
           );
           if (!recipient || !fresh(key, entry)) return null;
           entry.recipient = recipient;
+          const canSkipFactor = ceremony.canSkipFactor
+            ? await execute(() => ceremony.canSkipFactor!())
+            : false;
+          if (!fresh(key, entry)) return null;
           entry.phase = "password";
-          return { challenge, email: recipient.email, role: recipient.role };
+          return {
+            challenge,
+            email: recipient.email,
+            role: recipient.role,
+            ...(canSkipFactor ? { canSkipFactor: true as const } : {}),
+          };
         } finally {
           if (entry.phase !== "password") await remove(key);
         }
@@ -178,7 +187,12 @@ export function createWebInvitationEnrollment(
     }
   }
 
-  async function stage(peerIp: string, challenge: unknown, password: unknown) {
+  async function stage(
+    peerIp: string,
+    challenge: unknown,
+    password: unknown,
+    withoutMfa: unknown = false,
+  ) {
     try {
       const found = lookup(peerIp, challenge);
       return await guard({ peerIp, email: found?.entry.identity }, async () => {
@@ -202,6 +216,15 @@ export function createWebInvitationEnrollment(
             !fresh(key, entry)
           )
             return null;
+          if (withoutMfa === true) {
+            const committed = ceremony.completeWithoutMfa
+              ? await execute(() =>
+                  ceremony.completeWithoutMfa!(true, vault.open),
+                )
+              : false;
+            return committed ? { completed: true as const } : null;
+          }
+          if (withoutMfa !== false) return null;
           const material = prepareTotpEnrollmentMaterial(
             recipient.userId,
             recipient.email,

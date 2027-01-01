@@ -1,3 +1,7 @@
+import {
+  seedFictionalPasswordCredential,
+  recordFictionalMfaSession,
+} from "../test/fictional-mfa-session.mjs";
 import { expect, test, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID, randomBytes } from "node:crypto";
@@ -81,14 +85,17 @@ function fixture() {
       }),
     );
     // This is a fictional local MFA session, valid only during rule approval.
-    db.prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)").run(
-      randomUUID(),
+    seedFictionalPasswordCredential(db, actor, at - 2000);
+    const fixtureSessionId = randomUUID();
+    db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
+      fixtureSessionId,
       actor,
       token,
       at - 1000,
       at - 500,
       at + 60000,
     );
+    recordFictionalMfaSession(db, actor, fixtureSessionId);
     return token;
   };
   const token = admin("owner"),
@@ -194,14 +201,16 @@ function fixture() {
     at: () => at,
     refresh: (actor: string) => {
       const t = randomBytes(32);
-      db.prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)").run(
-        randomUUID(),
+      const fixtureSessionId = randomUUID();
+      db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
+        fixtureSessionId,
         actor,
         t,
         at - 1000,
         at - 500,
         at + 60000,
       );
+      recordFictionalMfaSession(db, actor, fixtureSessionId);
       return t;
     },
   };

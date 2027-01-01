@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Locale } from "./i18n";
-export function WebPasswordChangePanel({ locale }: { locale: Locale }) {
+export function WebPasswordChangePanel({
+  locale,
+  passwordOnly = false,
+}: {
+  locale: Locale;
+  passwordOnly?: boolean;
+}) {
   const [status, setStatus] = useState<"idle" | "pending" | "error">("idle");
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -19,7 +25,7 @@ export function WebPasswordChangePanel({ locale }: { locale: Locale }) {
       typeof current !== "string" ||
       typeof next !== "string" ||
       next !== repeat ||
-      typeof code !== "string" ||
+      (!passwordOnly && typeof code !== "string") ||
       current === next
     ) {
       setStatus("error");
@@ -29,16 +35,25 @@ export function WebPasswordChangePanel({ locale }: { locale: Locale }) {
     request.current = controller;
     setStatus("pending");
     try {
-      const response = await fetch("/api/v1/private/account/password", {
-        method: "POST",
-        credentials: "same-origin",
-        mode: "same-origin",
-        redirect: "error",
-        cache: "no-store",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ current, next, repeat, code }),
-        signal: controller.signal,
-      });
+      const response = await fetch(
+        passwordOnly
+          ? "/api/v1/private/account/mfa/password"
+          : "/api/v1/private/account/password",
+        {
+          method: "POST",
+          credentials: "same-origin",
+          mode: "same-origin",
+          redirect: "error",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            passwordOnly
+              ? { current, next, repeat }
+              : { current, next, repeat, code },
+          ),
+          signal: controller.signal,
+        },
+      );
       if (response.status !== 204) throw Error("Password change unavailable");
       if (!controller.signal.aborted) window.location.assign("/login");
     } catch {
@@ -55,10 +70,15 @@ export function WebPasswordChangePanel({ locale }: { locale: Locale }) {
             {copy("Changer mon mot de passe", "Change my password")}
           </h2>
           <p>
-            {copy(
-              "Une preuve récente du mot de passe et de ton authentificateur est nécessaire. Le changement ferme tes sessions Web et autorisations MCP, sans modifier tes droits Arr.",
-              "Your current password and authenticator are required. Changing the password revokes your Web sessions and MCP grants without changing your Arr permissions.",
-            )}
+            {passwordOnly
+              ? copy(
+                  "Ton mot de passe actuel est nécessaire. Le changement ferme tes sessions Web et autorisations MCP.",
+                  "Your current password is required. Changing it revokes your Web sessions and MCP grants.",
+                )
+              : copy(
+                  "Une preuve récente du mot de passe et de ton authentificateur est nécessaire. Le changement ferme tes sessions Web et autorisations MCP, sans modifier tes droits Arr.",
+                  "Your current password and authenticator are required. Changing the password revokes your Web sessions and MCP grants without changing your Arr permissions.",
+                )}
           </p>
         </div>
       </div>
@@ -99,17 +119,19 @@ export function WebPasswordChangePanel({ locale }: { locale: Locale }) {
               maxLength={256}
             />
           </label>
-          <label>
-            {copy("Code de ton authentificateur", "Authenticator code")}
-            <input
-              name="code"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              pattern="[0-9]{6}"
-              maxLength={6}
-              required
-            />
-          </label>
+          {!passwordOnly && (
+            <label>
+              {copy("Code de ton authentificateur", "Authenticator code")}
+              <input
+                name="code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                required
+              />
+            </label>
+          )}
           <button type="submit">
             {copy("Changer et me déconnecter", "Change and sign out")}
           </button>

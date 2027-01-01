@@ -1,3 +1,7 @@
+import {
+  seedFictionalPasswordCredential,
+  recordFictionalMfaSession,
+} from "../test/fictional-mfa-session.mjs";
 import { resetRestoredAccess } from "./local-recovery-impact.mjs";
 import { expect, test, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
@@ -36,6 +40,7 @@ function fixture(beforeDownloadNotifications = false) {
   db.prepare(
     "INSERT INTO user_accounts VALUES (?,?,1,'administrator',CURRENT_TIMESTAMP)",
   ).run("admin", "admin@fixture.invalid");
+  seedFictionalPasswordCredential(db, "admin", at - 2000);
   db.prepare(
     "INSERT INTO user_accounts VALUES (?,?,1,'observer',CURRENT_TIMESTAMP)",
   ).run("observer", "observer@fixture.invalid");
@@ -500,16 +505,18 @@ test("complete queue conditions become durable source episodes, deduplicated and
   try {
     const b = bind(f.file, f.source)!,
       token = Buffer.alloc(32, 7);
+    const fixtureSessionId = randomUUID();
     f.db
-      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
       .run(
-        randomUUID(),
+        fixtureSessionId,
         "admin",
         token,
         f.now() - 1000,
         f.now() - 100,
         f.now() + 30 * m,
       );
+    recordFictionalMfaSession(f.db, "admin", fixtureSessionId);
     const zero = {
       total: 0,
       rows: 0,
@@ -779,16 +786,18 @@ test("download condition notifications are opt-in independently per channel, ded
   try {
     const b = bind(f.file, f.source)!,
       token = Buffer.alloc(32, 7);
+    const fixtureSessionId = randomUUID();
     f.db
-      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
       .run(
-        randomUUID(),
+        fixtureSessionId,
         "admin",
         token,
         f.now() - 1000,
         f.now() - 100,
         f.now() + 30 * m,
       );
+    recordFictionalMfaSession(f.db, "admin", fixtureSessionId);
     const route = {
       id: randomUUID(),
       digest: "a".repeat(64),
@@ -1227,16 +1236,18 @@ test("exact masked transfer conditions deduplicate independently, distinguish ab
   try {
     const b = bind(f.file, f.source)!,
       token = Buffer.alloc(32, 7);
+    const fixtureSessionId = randomUUID();
     f.db
-      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
       .run(
-        randomUUID(),
+        fixtureSessionId,
         "admin",
         token,
         f.now() - 1000,
         f.now() - 100,
         f.now() + 30 * m,
       );
+    recordFictionalMfaSession(f.db, "admin", fixtureSessionId);
     const zero = {
       ...queue,
       total: 0,

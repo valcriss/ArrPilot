@@ -1022,3 +1022,453 @@ test("Web recovery code endpoint exposes counts only and requires explicit fresh
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+test("trusted edge gates owner MFA lifecycle and admin policy, exposes only bounded view and one-time setup URI", async () => {
+  let routes: ReturnType<typeof createLocalWebLoginRoutes>;
+  const server = createServer((req, res) => void routes(req, res)).listen(
+    0,
+    "127.0.0.1",
+  );
+  try {
+    await once(server, "listening");
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw Error("fixture");
+    const port = addr.port;
+    let active = true,
+      issued = true;
+    const view = {
+      factor: "missing",
+      assurance: "password-only",
+      policy: "administrator",
+      canEnroll: true,
+      canRemove: false,
+    };
+    const setup = {
+      token: "tf1_" + "A".repeat(43),
+      setupUri:
+        "otpauth://totp/Fixture?secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    };
+    const read = vi.fn(async (): Promise<unknown> => view),
+      begin = vi.fn(async (): Promise<unknown> => setup),
+      confirm = vi.fn(async () => true),
+      cancel = vi.fn(),
+      remove = vi.fn(async () => true),
+      changePassword = vi.fn(async () => true);
+    const policy = { mode: "administrator", revision: 1, updatedAtMs: null };
+    const readPolicy = vi.fn(async (): Promise<unknown> => policy),
+      changePolicy = vi.fn(async (): Promise<unknown> => ({
+        ...policy,
+        mode: "all",
+        revision: 2,
+        revokedSessions: 1,
+        revokedGrants: 1,
+      }));
+    routes = createLocalWebLoginRoutes({
+      port,
+      trustedEdge,
+      login: {
+        beginBrowser: async () => null,
+        completeBrowser: async () => null,
+        cancelBrowser: async () => {},
+      },
+      resolveSession: async (supplied) =>
+        active && supplied === token ? { userId: "owner" } : null,
+      isSessionIssued: () => issued,
+      revokeSession: async () => true,
+      ownMfaLifecycle: { read, begin, confirm, cancel, remove, changePassword },
+      mfaPolicyManagement: { read: readPolicy, change: changePolicy },
+    });
+    const ownerCookie = createWebAuthCookies("production", secretKey)
+      .set("session", token, 900)
+      .split(";")[0]!;
+    function send(
+      path: string,
+      body?: unknown,
+      c?: string,
+      requestOrigin = origin,
+    ) {
+      const encoded = body === undefined ? undefined : JSON.stringify(body);
+      return new Promise<{
+        status: number;
+        body: string;
+        cookies: string[];
+        cache: string | undefined;
+      }>((resolve, reject) => {
+        const req = request(
+          {
+            host: "127.0.0.1",
+            port,
+            path,
+            method: encoded === undefined ? "GET" : "POST",
+            headers: {
+              Host: "arrpilot.example.com",
+              "X-Forwarded-Proto": "https",
+              "X-Forwarded-For": "203.0.113.12",
+              ...(encoded === undefined
+                ? {}
+                : {
+                    "Content-Type": "application/json",
+                    "Content-Length": Buffer.byteLength(encoded),
+                    Origin: requestOrigin,
+                    "Sec-Fetch-Site": "same-origin",
+                  }),
+              ...(c ? { Cookie: c } : {}),
+            },
+          },
+          (res) => {
+            let body = "";
+            res.setEncoding("utf8");
+            res.on("data", (x) => (body += x));
+            res.on("end", () =>
+              resolve({
+                status: res.statusCode!,
+                body,
+                cookies: res.headers["set-cookie"] ?? [],
+                cache: res.headers["cache-control"],
+              }),
+            );
+          },
+        );
+        req.on("error", reject);
+        req.end(encoded);
+      });
+    }
+    const endpoint = "/api/v1/private/account/mfa",
+      admin = "/api/v1/private/admin/mfa-policy",
+      proof = { password: "A fictitious current password" },
+      code = "123456";
+    expect((await send(endpoint)).status).toBe(401);
+    expect((await send(endpoint, undefined, ownerCookie)).status).toBe(200);
+    read.mockResolvedValueOnce({ ...view, secret: "never" });
+    expect((await send(endpoint, undefined, ownerCookie)).status).toBe(403);
+    read.mockImplementationOnce(async () => {
+      issued = false;
+      return view;
+    });
+    expect((await send(endpoint, undefined, ownerCookie)).status).toBe(401);
+    issued = true;
+    expect(
+      (await send(endpoint + "/begin", undefined, ownerCookie)).status,
+    ).toBe(403);
+    expect(
+      (
+        await send(
+          endpoint + "/begin",
+          proof,
+          ownerCookie,
+          "https://wrong.invalid",
+        )
+      ).status,
+    ).toBe(403);
+    expect((await send(endpoint + "/begin", proof)).status).toBe(401);
+    expect(
+      (
+        await send(
+          endpoint + "/begin",
+          { ...proof, actor: "other" },
+          ownerCookie,
+        )
+      ).status,
+    ).toBe(400);
+    begin.mockResolvedValueOnce(null);
+    expect((await send(endpoint + "/begin", proof, ownerCookie)).status).toBe(
+      401,
+    );
+    begin.mockImplementationOnce(async () => {
+      active = false;
+      return setup;
+    });
+    expect((await send(endpoint + "/begin", proof, ownerCookie)).status).toBe(
+      401,
+    );
+    expect(cancel).toHaveBeenCalledOnce();
+    active = true;
+    const started = await send(endpoint + "/begin", proof, ownerCookie);
+    expect(started.status).toBe(200);
+    expect(started.cache).toBe("no-store");
+    expect(JSON.parse(started.body)).toEqual(setup);
+    expect(
+      (await send(endpoint + "/cancel", { token: "bad" }, ownerCookie)).status,
+    ).toBe(400);
+    expect(
+      (await send(endpoint + "/cancel", { token: setup.token }, ownerCookie))
+        .status,
+    ).toBe(204);
+    expect(
+      (
+        await send(
+          endpoint + "/confirm",
+          { token: setup.token, code: "bad" },
+          ownerCookie,
+        )
+      ).status,
+    ).toBe(400);
+    confirm.mockResolvedValueOnce(false);
+    expect(
+      (
+        await send(
+          endpoint + "/confirm",
+          { token: setup.token, code },
+          ownerCookie,
+        )
+      ).status,
+    ).toBe(401);
+    const completed = await send(
+      endpoint + "/confirm",
+      { token: setup.token, code },
+      ownerCookie,
+    );
+    expect(completed.status).toBe(204);
+    expect(completed.cookies.every((x) => x.includes("Max-Age=0"))).toBe(true);
+    expect(
+      (
+        await send(
+          endpoint + "/remove",
+          { ...proof, code, confirmed: false },
+          ownerCookie,
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await send(
+          endpoint + "/remove",
+          { ...proof, code, confirmed: true },
+          ownerCookie,
+        )
+      ).status,
+    ).toBe(204);
+    expect(
+      (
+        await send(
+          endpoint + "/password",
+          {
+            current: proof.password,
+            next: "another passphrase",
+            repeat: "another passphrase",
+          },
+          ownerCookie,
+        )
+      ).status,
+    ).toBe(204);
+    expect((await send(admin)).status).toBe(401);
+    expect((await send(admin, undefined, ownerCookie)).status).toBe(200);
+    readPolicy.mockResolvedValueOnce(null);
+    expect((await send(admin, undefined, ownerCookie)).status).toBe(403);
+    const changeProof = {
+      next: "all",
+      revision: 1,
+      password: proof.password,
+      code,
+      confirmed: true,
+    };
+    expect(
+      (
+        await send(
+          admin + "/change",
+          changeProof,
+          ownerCookie,
+          "https://wrong.invalid",
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await send(
+          admin + "/change",
+          { ...changeProof, confirmed: false },
+          ownerCookie,
+        )
+      ).status,
+    ).toBe(400);
+    changePolicy.mockResolvedValueOnce(null);
+    expect(
+      (await send(admin + "/change", changeProof, ownerCookie)).status,
+    ).toBe(401);
+    changePolicy.mockResolvedValueOnce({ mode: "all", revision: 2 });
+    expect(
+      (await send(admin + "/change", changeProof, ownerCookie)).status,
+    ).toBe(503);
+    expect(
+      (await send(admin + "/change", changeProof, ownerCookie)).status,
+    ).toBe(200);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    await once(server, "close");
+  }
+});
+test("enrollment-only challenge has no session promotion, rejects cross-origin and malformed body, and consumes exact challenge", async () => {
+  let routes: ReturnType<typeof createLocalWebLoginRoutes>;
+  const server = createServer((req, res) => void routes(req, res)).listen(
+    0,
+    "127.0.0.1",
+  );
+  try {
+    await once(server, "listening");
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw Error("fixture");
+    const port = addr.port;
+    const setup = {
+      setupUri:
+        "otpauth://totp/Fixture?secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    };
+    const begin = vi.fn(
+        async (): Promise<{ setupUri: string } | null> => setup,
+      ),
+      confirm = vi.fn(async () => true),
+      cancel = vi.fn(async () => {});
+    const passwordBegin = vi.fn(async () => ({
+      token: challenge,
+      remainingSeconds: 90,
+      enrollmentDisposition: "enrollment-required" as const,
+    }));
+    const passkeyManagement = {
+      list: async () => ({ items: [] }),
+      begin: async () => null,
+      cancel: async () => {},
+      complete: async () => false,
+      revoke: async () => false,
+    };
+    routes = createLocalWebLoginRoutes({
+      port,
+      trustedEdge,
+      login: {
+        beginBrowser: passwordBegin,
+        completeBrowser: async () => null,
+        cancelBrowser: cancel,
+        completeRecoveryBrowser: async () => null,
+        beginPasskeyBrowser: async () => null,
+        completePasskeyBrowser: async () => null,
+        completePasswordOnlyBrowser: async () => null,
+        beginFirstFactorBrowser: begin,
+        confirmFirstFactorBrowser: confirm,
+      },
+      resolveSession: async () => null,
+      isSessionIssued: () => false,
+      revokeSession: async () => true,
+      readSessionCookieLifetime: async () => 60,
+      passkeyManagement,
+    });
+    const cookies = createWebAuthCookies("production", secretKey),
+      challengeCookie = cookies.set("challenge", challenge, 90).split(";")[0]!,
+      sessionCookie = cookies.set("session", token, 900).split(";")[0]!;
+    function send(
+      path: string,
+      body?: unknown,
+      c?: string,
+      requestOrigin = origin,
+    ) {
+      const encoded = body === undefined ? undefined : JSON.stringify(body);
+      return new Promise<{
+        status: number;
+        body: string;
+        cookies: string[];
+        enrollment: unknown;
+        cache: unknown;
+      }>((resolve, reject) => {
+        const req = request(
+          {
+            host: "127.0.0.1",
+            port,
+            path,
+            method: encoded === undefined ? "GET" : "POST",
+            headers: {
+              Host: "arrpilot.example.com",
+              "X-Forwarded-Proto": "https",
+              "X-Forwarded-For": "203.0.113.12",
+              ...(encoded === undefined
+                ? {}
+                : {
+                    "Content-Type": "application/json",
+                    "Content-Length": Buffer.byteLength(encoded),
+                    Origin: requestOrigin,
+                    "Sec-Fetch-Site": "same-origin",
+                  }),
+              ...(c ? { Cookie: c } : {}),
+            },
+          },
+          (res) => {
+            let body = "";
+            res.setEncoding("utf8");
+            res.on("data", (x) => (body += x));
+            res.on("end", () =>
+              resolve({
+                status: res.statusCode!,
+                body,
+                cookies: res.headers["set-cookie"] ?? [],
+                enrollment: res.headers["x-arrpilot-enrollment"],
+                cache: res.headers["cache-control"],
+              }),
+            );
+          },
+        );
+        req.on("error", reject);
+        req.end(encoded);
+      });
+    }
+    const endpoint = "/api/v1/demo/login/enroll";
+    const start = await send("/api/v1/demo/login/password", {
+      email: "admin@example.invalid",
+      password: "An explicitly fictitious passphrase",
+      prolonged: false,
+    });
+    expect(start.status).toBe(204);
+    expect(start.enrollment).toBe("enrollment-required");
+    expect((await send(endpoint + "/begin", {})).status).toBe(401);
+    expect((await send(endpoint + "/begin", {}, sessionCookie)).status).toBe(
+      401,
+    );
+    expect(
+      (
+        await send(
+          endpoint + "/begin",
+          {},
+          challengeCookie,
+          "https://wrong.invalid",
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (await send(endpoint + "/begin", { actor: "other" }, challengeCookie))
+        .status,
+    ).toBe(400);
+    begin.mockResolvedValueOnce(null);
+    expect((await send(endpoint + "/begin", {}, challengeCookie)).status).toBe(
+      401,
+    );
+    expect(cancel).toHaveBeenCalled();
+    const begun = await send(endpoint + "/begin", {}, challengeCookie);
+    expect(begun.status).toBe(200);
+    expect(begun.cache).toBe("no-store");
+    expect(JSON.parse(begun.body)).toEqual(setup);
+    expect(begun.cookies).toEqual([]);
+    expect(
+      (await send(endpoint + "/confirm", { code: "bad" }, challengeCookie))
+        .status,
+    ).toBe(400);
+    confirm.mockResolvedValueOnce(false);
+    expect(
+      (await send(endpoint + "/confirm", { code: "123456" }, challengeCookie))
+        .status,
+    ).toBe(401);
+    const done = await send(
+      endpoint + "/confirm",
+      { code: "123456" },
+      challengeCookie,
+    );
+    expect(done.status).toBe(204);
+    expect(done.cookies.every((c) => c.includes("Max-Age=0"))).toBe(true);
+    expect(
+      done.cookies.some((c) => c.startsWith("__Host-arrpilot-session=")),
+    ).toBe(false);
+    expect(confirm).toHaveBeenLastCalledWith(
+      "203.0.113.12",
+      challenge,
+      "123456",
+    );
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    await once(server, "close");
+  }
+});

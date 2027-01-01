@@ -1,3 +1,7 @@
+import {
+  seedFictionalPasswordCredential,
+  recordFictionalMfaSession,
+} from "../../../packages/database/test/fictional-mfa-session.mjs";
 import { createActiveMonitoringRuleReview } from "../dist/application/active-monitoring-rule-review.js";
 import { createMonitoringAutomationWorker } from "../dist/application/monitoring-automation-worker.js";
 import assert from "node:assert/strict";
@@ -312,6 +316,7 @@ async function durable({
         }),
       );
       const now = Date.now();
+      seedFictionalPasswordCredential(db, actor, now - 3000);
       db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
         actor + "-session",
         actor,
@@ -320,6 +325,7 @@ async function durable({
         now - 1000,
         now + 600000,
       );
+      recordFictionalMfaSession(db, actor, actor + "-session");
       db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')").run(
         actor,
         sourceId,

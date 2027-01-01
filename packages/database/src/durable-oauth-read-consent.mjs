@@ -1,3 +1,4 @@
+import { readLiveSessionAssurance } from "./mfa-policy-store.mjs";
 import { Buffer } from "node:buffer";
 import { createHmac } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
@@ -224,7 +225,11 @@ export function createDurableOAuthReadConsent(
             WHERE session.user_id=? AND session.token_digest=? AND ${currentSession}`,
             )
             .get(accountId, secret, now, now, now);
-          if (!session) return false;
+          if (
+            !session ||
+            readLiveSessionAssurance(db, session.id, accountId, now) === null
+          )
+            return false;
           const permitted =
             db.prepare(`SELECT 1 FROM arr_instance_grants AS grant_row
             JOIN arr_instances AS source ON source.id=grant_row.instance_id
@@ -268,7 +273,11 @@ export function createDurableOAuthReadConsent(
           WHERE session.id=? AND session.user_id=? AND ${currentSession}`,
           )
           .get(row.session_id, row.user_id, now, now, now);
-        if (!session) {
+        if (
+          !session ||
+          readLiveSessionAssurance(db, row.session_id, row.user_id, now) ===
+            null
+        ) {
           db.prepare(
             "UPDATE oauth_read_consents SET revoked=1 WHERE grant_digest=?",
           ).run(id);

@@ -26,6 +26,7 @@ model Role {
 }
 
 model UserAccount {
+  mfaPolicyEvents MfaPolicyEvent[]
   offlineInvitations OfflineAccountInvitation[]
   receivedPasswordReset PasswordResetLink? @relation("PasswordResetTarget")
   issuedPasswordResets PasswordResetLink[] @relation("PasswordResetIssuer")
@@ -113,6 +114,7 @@ model WebSession {
   user                UserAccount @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
   oauthReadConsents OAuthReadConsent[]
+  securityEvidence WebSessionSecurityEvidence[]
 
   @@unique([id, userId])
   @@index([userId, revokedAtMs])
@@ -1682,6 +1684,7 @@ model OAuthProductionReadGrant {
   revoked Boolean @default(false)
   user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
   sources OAuthProductionReadSource[]
+  securityEvidence ProductionOAuthSecurityEvidence[]
   @@unique([grantDigest,userId], map:"oauth_production_read_grants_digest_user_key")
   @@index([issuerDigest,userId], map:"oauth_production_read_grants_issuer_user_idx")
   @@index([approvalSessionId], map:"oauth_production_read_grants_session_idx")
@@ -1748,7 +1751,9 @@ model PasswordResetLink {
   issuerCredentialAtMs BigInt @map("issuer_credential_at_ms")
   issuerFactorId String @map("issuer_factor_id")
   targetCredentialAtMs BigInt @map("target_credential_at_ms")
-  targetFactorId String @map("target_factor_id")
+  targetFactorId String? @map("target_factor_id")
+  targetAssurance String @default("mfa") @map("target_assurance")
+  targetPolicyRevision Int? @map("target_policy_revision")
   targetRole String @map("target_role")
   createdAtMs BigInt @map("created_at_ms")
   expiresAtMs BigInt @map("expires_at_ms")
@@ -1815,4 +1820,52 @@ model AccountPasskeyCredential {
   owner AccountPasskeyHandle @relation(fields:[userId],references:[userId],onDelete:Cascade,onUpdate:Restrict)
   @@index([userId,revokedAtMs,id],map:"account_passkey_credentials_owner_idx")
   @@map("account_passkey_credentials")
+}
+
+
+model InstallationMfaPolicy {
+  singleton    Int @id
+  mode         String
+  revision     Int
+  updatedAtMs  BigInt? @map("updated_at_ms")
+  @@map("installation_mfa_policy")
+}
+model WebSessionSecurityEvidence {
+  sessionId           String @id @map("session_id")
+  userId              String @map("user_id")
+  roleKey             String @map("role_key")
+  credentialAtMs      BigInt @map("credential_at_ms")
+  assurance           String
+  factorId            String? @map("factor_id")
+  factorConfirmedAtMs BigInt? @map("factor_confirmed_at_ms")
+  policyRevision      Int @map("policy_revision")
+  session WebSession @relation(fields:[sessionId,userId],references:[id,userId],onDelete:Cascade,onUpdate:Restrict)
+  @@index([userId,assurance,sessionId],map:"web_session_security_owner_idx")
+  @@map("web_session_security_evidence")
+}
+model ProductionOAuthSecurityEvidence {
+  grantDigest         String @id @map("grant_digest")
+  userId              String @map("user_id")
+  roleKey             String @map("role_key")
+  credentialAtMs      BigInt @map("credential_at_ms")
+  assurance           String
+  factorId            String? @map("factor_id")
+  factorConfirmedAtMs BigInt? @map("factor_confirmed_at_ms")
+  policyRevision      Int @map("policy_revision")
+  grant OAuthProductionReadGrant @relation(fields:[grantDigest,userId],references:[grantDigest,userId],onDelete:Cascade,onUpdate:Restrict)
+  @@index([userId,assurance,grantDigest],map:"production_oauth_security_owner_idx")
+  @@map("production_oauth_security_evidence")
+}
+
+
+model MfaPolicyEvent {
+  id           String @id
+  actorId      String @map("actor_id")
+  previousMode String @map("previous_mode")
+  nextMode     String @map("next_mode")
+  revision     Int @unique
+  observedAtMs BigInt @map("observed_at_ms")
+  actor UserAccount @relation(fields:[actorId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@index([observedAtMs(sort:Desc),id],map:"mfa_policy_events_at_idx")
+  @@map("mfa_policy_events")
 }

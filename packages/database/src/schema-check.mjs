@@ -2395,7 +2395,7 @@ export function assertDatabaseSchema(databasePath) {
       );
     }
     const securityNoticeMigration = manifest.get(
-      "20261231044800_account_passkeys",
+      "20261231070200_mfa_policy_assurance",
     );
     requireSchema(securityNoticeMigration, "DATABASE_SCHEMA_LAYOUT");
     for (const name of [
@@ -2458,6 +2458,10 @@ export function assertDatabaseSchema(databasePath) {
       "20261231004500_password_reset_links",
     );
     requireSchema(resetLinksMigration, "DATABASE_SCHEMA_LAYOUT");
+    const policyResetLinksMigration = manifest.get(
+      "20261231070200_mfa_policy_assurance",
+    );
+    requireSchema(policyResetLinksMigration, "DATABASE_SCHEMA_LAYOUT");
     for (const name of [
       "password_reset_links",
       "password_reset_links_expiry_idx",
@@ -2473,12 +2477,15 @@ export function assertDatabaseSchema(databasePath) {
         .get(name)?.sql;
       requireSchema(
         typeof found === "string" &&
-          resetLinksMigration.sql.includes(found.trim() + ";"),
+          (name.startsWith("password_reset_links")
+            ? policyResetLinksMigration
+            : resetLinksMigration
+          ).sql.includes(found.trim() + ";"),
         "DATABASE_SCHEMA_LAYOUT",
       );
     }
     db.prepare(
-      "SELECT id,target_id,token_digest,issuer_id,issuer_credential_at_ms,issuer_factor_id,target_credential_at_ms,target_factor_id,target_role,created_at_ms,expires_at_ms FROM password_reset_links LIMIT 0",
+      "SELECT id,target_id,token_digest,issuer_id,issuer_credential_at_ms,issuer_factor_id,target_credential_at_ms,target_factor_id,target_role,created_at_ms,expires_at_ms,target_assurance,target_policy_revision FROM password_reset_links LIMIT 0",
     );
     const recoveryCodesMigration = manifest.get(
       "20261231011500_account_recovery_codes",
@@ -2519,6 +2526,46 @@ export function assertDatabaseSchema(databasePath) {
     db.prepare("SELECT user_id,handle FROM account_passkey_handles LIMIT 0");
     db.prepare(
       "SELECT id,user_id,credential_id,public_key,counter,device_type,backed_up,transports_json,created_at_ms,last_used_at_ms,revoked_at_ms FROM account_passkey_credentials LIMIT 0",
+    );
+    const assuranceMigration = manifest.get(
+      "20261231070200_mfa_policy_assurance",
+    );
+    requireSchema(assuranceMigration, "DATABASE_SCHEMA_LAYOUT");
+    for (const name of [
+      "installation_mfa_policy",
+      "web_session_security_evidence",
+      "web_session_security_owner_idx",
+      "production_oauth_security_evidence",
+      "production_oauth_security_owner_idx",
+      "mfa_policy_events",
+      "mfa_policy_events_at_idx",
+      "web_mfa_evidence_account_changed",
+      "web_mfa_evidence_password_changed",
+      "web_mfa_evidence_password_removed",
+      "web_mfa_evidence_factor_added",
+      "web_mfa_evidence_factor_changed",
+      "web_mfa_evidence_factor_removed",
+    ]) {
+      const found = db
+        .prepare("SELECT sql FROM sqlite_schema WHERE name=?")
+        .get(name)?.sql;
+      requireSchema(
+        typeof found === "string" &&
+          assuranceMigration.sql.includes(found.trim() + ";"),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    const policy = db
+      .prepare(
+        "SELECT singleton,mode,revision,updated_at_ms FROM installation_mfa_policy WHERE singleton=1",
+      )
+      .get();
+    requireSchema(
+      policy &&
+        ["all", "administrator", "optional"].includes(policy.mode) &&
+        Number.isSafeInteger(policy.revision) &&
+        policy.revision >= 1,
+      "DATABASE_SCHEMA_LAYOUT",
     );
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
     db.prepare(

@@ -300,7 +300,16 @@ export function createAdminEnrollmentProofs(
   };
 }
 
+import {
+  beginLoginFirstFactor,
+  loginFirstFactorDisposition,
+} from "./login-first-factor.js";
+import type { FirstFactorEnrollment } from "./own-mfa-contract.mjs";
 import { beginPasskeyLoginUnderLease } from "./web-passkey-login.js";
+import {
+  passwordOnlyAllowedUnderLease,
+  createPasswordOnlySessionUnderLease,
+} from "./web-password-only-factor.js";
 import type {
   PasskeyRelyingParty,
   AuthenticationResponseJSON,
@@ -333,6 +342,7 @@ export function createWebLoginPasswordProofs(
     passkey?: NonNullable<
       Awaited<ReturnType<typeof beginPasskeyLoginUnderLease>>
     >;
+    enrollmentSelected?: boolean;
     passkeyUnavailable?: boolean;
     totpAttempts?: number;
     completing?: boolean;
@@ -431,6 +441,140 @@ export function createWebLoginPasswordProofs(
       });
     },
 
+    async firstFactorDisposition(
+      attempt: object,
+      proof: WebLoginPasswordProof,
+    ) {
+      const entry = entries.get(proof);
+      if (
+        !entry ||
+        entry.attempt !== attempt ||
+        entry.completing ||
+        entry.enrollmentSelected ||
+        !active(attempt, entry.startedAt) ||
+        (entry.totpAttempts ?? 0) >= maxLoginTotpAttempts
+      )
+        return null;
+      entry.completing = true;
+      try {
+        const live = () =>
+          entries.get(proof) === entry && active(attempt, entry.startedAt);
+        return await loginFirstFactorDisposition(
+          canonical,
+          readScoped,
+          {
+            ...entry.credential,
+            emailNormalized: entry.owner.is.emailNormalized,
+            roleKey: entry.roleKey,
+          },
+          live,
+        );
+      } finally {
+        entry.completing = false;
+      }
+    },
+    async beginFirstFactor(
+      attempt: object,
+      proof: WebLoginPasswordProof,
+    ): Promise<FirstFactorEnrollment | null> {
+      const entry = entries.get(proof);
+      if (
+        !entry ||
+        entry.attempt !== attempt ||
+        entry.completing ||
+        entry.enrollmentSelected ||
+        !active(attempt, entry.startedAt) ||
+        (entry.totpAttempts ?? 0) >= maxLoginTotpAttempts
+      )
+        return null;
+      entry.completing = true;
+      entry.enrollmentSelected = true;
+      entry.totpAttempts = (entry.totpAttempts ?? 0) + 1;
+      try {
+        const live = () =>
+          entries.get(proof) === entry && active(attempt, entry.startedAt);
+        return await beginLoginFirstFactor(
+          canonical,
+          readScoped,
+          {
+            ...entry.credential,
+            emailNormalized: entry.owner.is.emailNormalized,
+            roleKey: entry.roleKey,
+          },
+          live,
+          wallNow,
+        );
+      } finally {
+        entry.completing = false;
+      }
+    },
+    async passwordOnlyAllowed(attempt: object, proof: WebLoginPasswordProof) {
+      const entry = entries.get(proof);
+      if (
+        !entry ||
+        entry.attempt !== attempt ||
+        entry.completing ||
+        entry.enrollmentSelected ||
+        !active(attempt, entry.startedAt) ||
+        (entry.totpAttempts ?? 0) >= maxLoginTotpAttempts
+      )
+        return false;
+      entry.completing = true;
+      try {
+        const live = () =>
+          entries.get(proof) === entry && active(attempt, entry.startedAt);
+        return await passwordOnlyAllowedUnderLease(
+          canonical,
+          readScoped,
+          {
+            ...entry.credential,
+            emailNormalized: entry.owner.is.emailNormalized,
+            roleKey: entry.roleKey,
+          },
+          live,
+        );
+      } finally {
+        entry.completing = false;
+      }
+    },
+    async completePasswordOnly(
+      attempt: object,
+      proof: WebLoginPasswordProof,
+    ): Promise<{ token: string } | null> {
+      const entry = entries.get(proof);
+      if (
+        !entry ||
+        entry.attempt !== attempt ||
+        entry.completing ||
+        entry.enrollmentSelected ||
+        !active(attempt, entry.startedAt)
+      )
+        return null;
+      const used = entry.totpAttempts ?? 0;
+      if (used >= maxLoginTotpAttempts) return null;
+      entry.totpAttempts = used + 1;
+      entry.completing = true;
+      try {
+        const live = () =>
+          entries.get(proof) === entry && active(attempt, entry.startedAt);
+        const session = await createPasswordOnlySessionUnderLease(
+          canonical,
+          readScoped,
+          {
+            ...entry.credential,
+            emailNormalized: entry.owner.is.emailNormalized,
+            roleKey: entry.roleKey,
+          },
+          entry.prolonged,
+          live,
+          wallNow,
+        );
+        if (session) entries.delete(proof);
+        return session;
+      } finally {
+        entry.completing = false;
+      }
+    },
     async beginPasskey(
       attempt: object,
       proof: WebLoginPasswordProof,
@@ -441,6 +585,7 @@ export function createWebLoginPasswordProofs(
         !entry ||
         entry.attempt !== attempt ||
         entry.completing ||
+        entry.enrollmentSelected ||
         !active(attempt, entry.startedAt) ||
         (entry.totpAttempts ?? 0) >= maxLoginTotpAttempts ||
         entry.passkeyUnavailable
@@ -484,6 +629,7 @@ export function createWebLoginPasswordProofs(
         !entry ||
         entry.attempt !== attempt ||
         entry.completing ||
+        entry.enrollmentSelected ||
         !active(attempt, entry.startedAt)
       )
         return null;
@@ -516,6 +662,7 @@ export function createWebLoginPasswordProofs(
         entry === undefined ||
         entry.attempt !== attempt ||
         entry.completing ||
+        entry.enrollmentSelected ||
         !active(attempt, entry.startedAt)
       )
         return null;
@@ -556,6 +703,7 @@ export function createWebLoginPasswordProofs(
         !entry ||
         entry.attempt !== attempt ||
         entry.completing ||
+        entry.enrollmentSelected ||
         !active(attempt, entry.startedAt)
       )
         return null;

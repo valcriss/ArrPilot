@@ -4,6 +4,10 @@ import {
   withArrConnectionWrite,
 } from "./arr-active-connection.js";
 
+import {
+  readAccountMfaState,
+  readLiveSessionAssurance,
+} from "./mfa-policy-store.mjs";
 const day = 86_400_000;
 const maxPage = 9999;
 const pageSize = 30;
@@ -47,16 +51,18 @@ export function authenticatingWebSessionId(
   actor: string,
   digest: Uint8Array,
   now: number,
+  requireMfa = true,
 ): string | null {
   const row = db
     .prepare(
       `SELECT s.id FROM web_sessions s JOIN user_accounts u ON u.id=s.user_id
     JOIN roles r ON r.key=u.role_key AND r.is_builtin=1
-    JOIN totp_factors f ON f.user_id=u.id AND f.confirmed_at_ms IS NOT NULL AND f.last_accepted_step IS NOT NULL
     WHERE s.user_id=? AND s.token_digest=? AND u.is_active=1 AND ${live}`,
     )
     .get(actor, digest, ...times(now));
-  return validId(row?.id) ? row.id : null;
+  if (!validId(row?.id)) return null;
+  const assurance = readLiveSessionAssurance(db, row.id, actor, now);
+  return assurance && (requireMfa ? assurance === "mfa" : true) ? row.id : null;
 }
 
 /** Only the live, confirmed account can list its own Web sessions, all from a
@@ -77,22 +83,41 @@ export function readLocalWebSessionsUnderLease(
   )
     return null;
   return withArrConnectionRead(file, (db) => {
-    const current = authenticatingWebSessionId(db, actor, digest, now);
+    const current = authenticatingWebSessionId(db, actor, digest, now, false);
     if (!current) return null;
+    const identity = readAccountMfaState(db, actor),
+      assurance = readLiveSessionAssurance(db, current, actor, now);
+    if (!identity || !assurance) return null;
+    const evidence = `JOIN web_session_security_evidence e ON e.session_id=s.id AND e.user_id=s.user_id AND e.role_key=? AND e.credential_at_ms=? AND e.assurance=? AND e.factor_id IS ? AND e.factor_confirmed_at_ms IS ? AND e.policy_revision<=?`;
+    const params = [
+      identity.role,
+      identity.credentialAt,
+      assurance,
+      identity.factorId,
+      identity.factorConfirmedAt,
+      identity.policyRevision,
+    ] as const;
     const total = db
       .prepare(
-        `SELECT count(*) AS n FROM web_sessions s WHERE s.user_id=? AND ${live}`,
+        `SELECT count(*) AS n FROM web_sessions s ${evidence} WHERE s.user_id=? AND ${live}`,
       )
-      .get(actor, ...times(now))?.n;
+      .get(...params, actor, ...times(now))?.n;
     if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 1)
       throw Error("WEB_SESSION_LIST_EVIDENCE");
     const rows = db
       .prepare(
         `SELECT s.id,s.created_at_ms AS created,s.last_activity_at_ms AS last,s.absolute_expires_at_ms AS expires
-      FROM web_sessions s WHERE s.user_id=? AND ${live}
+      FROM web_sessions s ${evidence} WHERE s.user_id=? AND ${live}
       ORDER BY (s.id=?) DESC,s.last_activity_at_ms DESC,s.id COLLATE BINARY ASC LIMIT ? OFFSET ?`,
       )
-      .all(actor, ...times(now), current, pageSize, (page - 1) * pageSize);
+      .all(
+        ...params,
+        actor,
+        ...times(now),
+        current,
+        pageSize,
+        (page - 1) * pageSize,
+      );
     if (
       rows.length !==
       Math.min(pageSize, Math.max(0, total - (page - 1) * pageSize))
@@ -140,7 +165,7 @@ export function revokeLocalWebSessionsUnderLease(
   const id = "id" in target && validId(target.id) ? target.id : null;
   if (!all && !id) return null;
   return withArrConnectionWrite(file, (db) => {
-    const current = authenticatingWebSessionId(db, actor, digest, now);
+    const current = authenticatingWebSessionId(db, actor, digest, now, false);
     if (!current) return null;
     const changed = all
       ? db
@@ -176,7 +201,7 @@ export function touchLocalWebSessionUnderLease(
 ): boolean {
   if (!valid(actor, digest, now)) return false;
   return withArrConnectionWrite(file, (db) => {
-    const current = authenticatingWebSessionId(db, actor, digest, now);
+    const current = authenticatingWebSessionId(db, actor, digest, now, false);
     if (!current) return false;
     const row = db
       .prepare(

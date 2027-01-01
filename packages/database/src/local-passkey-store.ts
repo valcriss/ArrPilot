@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { createWebSessionToken } from "@arrpilot/security";
+import { insertSessionAssuranceWithinWriter } from "./mfa-policy-store.mjs";
 import {
   withArrConnectionRead,
   withArrConnectionWrite,
@@ -413,14 +414,17 @@ export function commitPasskeyWebSession(
       if (changed.changes !== 1) throw Error("PASSKEY_ROLLBACK");
       const session = createWebSessionToken();
       try {
+        const sessionId = randomUUID();
         db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
-          randomUUID(),
+          sessionId,
           a.id,
           session.digest,
           now,
           now,
           now + lifetime,
         );
+        if (!insertSessionAssuranceWithinWriter(db, sessionId, a.id, "mfa"))
+          throw Error("PASSKEY_ROLLBACK");
         recordAccountSecurityNotification(db, a.id, "passkey-used", now);
         if (!isLive()) throw Error("PASSKEY_ROLLBACK");
         return { token: session.token };

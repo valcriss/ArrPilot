@@ -1,7 +1,11 @@
+import {
+  seedFictionalConfirmedMfa,
+  recordFictionalMfaSession,
+} from "../test/fictional-mfa-session.mjs";
 import { expect, test } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runDashboardLayoutUnderLease as run } from "./dashboard-layout.js";
@@ -10,11 +14,13 @@ import {
   defaultDashboardWidgets,
   normalizeDashboardWidgets,
 } from "./dashboard-layout-types.js";
-const migrations = [
-  "20261207164000_accounts_roles",
-  "20261208044500_web_sessions",
-  "20261228144500_dashboard_layout_preferences",
-];
+const migrations = readdirSync(
+  new URL("../prisma/migrations/", import.meta.url),
+  { withFileTypes: true },
+)
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => entry.name)
+  .sort();
 test("account-bound durable widget order, visibility, reset, exact CAS and session authorization for built-in presentation roles", () => {
   const dir = mkdtempSync(join(tmpdir(), "arrpilot-dashboard-")),
     file = join(dir, "test.db"),
@@ -44,14 +50,17 @@ test("account-bound durable widget order, visibility, reset, exact CAS and sessi
       ).run(actor, actor + "@fixture.invalid", role);
       const digest = randomBytes(32);
       tokens.set(actor, digest);
+      seedFictionalConfirmedMfa(db, actor, now - 2000);
+      const fixtureSessionId = randomUUID();
       db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
-        randomUUID(),
+        fixtureSessionId,
         actor,
         digest,
         now - 1000,
         now - 500,
         now + 3600000,
       );
+      recordFictionalMfaSession(db, actor, fixtureSessionId);
     }
     const read = (actor: string) =>
         run(file, actor, "read", {}, tokens.get(actor)),

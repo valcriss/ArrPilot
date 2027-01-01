@@ -19,6 +19,9 @@ import { hasActiveWebSession } from "./web-session-lifetime.js";
 import { resolveWebSession } from "./resolve-web-session.js";
 import { createWebInvitationEnrollment } from "./web-invitation-enrollment.js";
 import { createWebInvitationRoutes } from "../http/web-invitation-routes.js";
+import { createFirstFactorManagement } from "./first-factor-management.js";
+import { createOwnMfaLifecycle } from "./own-mfa-lifecycle.js";
+import { createMfaPolicyManagement } from "./mfa-policy-management.js";
 import { createWebRecoveryCodeManagement } from "./web-recovery-code-management.js";
 import { createWebPasskeyManagement } from "./web-passkey-management.js";
 import { createWebPasswordChange } from "./web-password-change.js";
@@ -70,6 +73,9 @@ export async function assembleProductionWebRuntime(
   const lease = acquired;
   let login: ReturnType<typeof createPrivateWebLogin> | undefined;
   let invitations: ReturnType<typeof createWebInvitationEnrollment> | undefined;
+  let firstFactor: ReturnType<typeof createFirstFactorManagement> | undefined;
+  let ownMfa: ReturnType<typeof createOwnMfaLifecycle> | undefined;
+  let mfaPolicy: ReturnType<typeof createMfaPolicyManagement> | undefined;
   let webRecoveryCodes:
     ReturnType<typeof createWebRecoveryCodeManagement> | undefined;
   let passkeyManager: ReturnType<typeof createWebPasskeyManagement> | undefined;
@@ -97,6 +103,9 @@ export async function assembleProductionWebRuntime(
       try {
         oauth?.close();
         await observationLoop?.close();
+        firstFactor?.close();
+        ownMfa?.close();
+        mfaPolicy?.close();
         webRecoveryCodes?.close();
         passkeyManager?.close();
         passwordChange?.close();
@@ -153,7 +162,7 @@ export async function assembleProductionWebRuntime(
     const page = await loadLocalWebPreviewBundle();
     if (page.html.split("data-packaged-preview>").length !== 2)
       throw new Error("Production Web bundle admission blocked");
-    login = createPrivateWebLogin(lease, vault.open);
+    login = createPrivateWebLogin(lease, vault.open, {}, vault);
     const credentials = login;
     invitations = createWebInvitationEnrollment(lease, vault, (operation) =>
       operations.run(null, async () =>
@@ -170,6 +179,21 @@ export async function assembleProductionWebRuntime(
     );
 
     const rp = await createPasskeyRelyingParty(config.origin);
+    firstFactor = createFirstFactorManagement(lease, vault, (operation) =>
+      operations.run(null, async () =>
+        (await administratorReady()) ? operation() : null,
+      ),
+    );
+    ownMfa = createOwnMfaLifecycle(lease, vault.open, (operation) =>
+      operations.run(null, async () =>
+        (await administratorReady()) ? operation() : null,
+      ),
+    );
+    mfaPolicy = createMfaPolicyManagement(lease, vault.open, (operation) =>
+      operations.run(null, async () =>
+        (await administratorReady()) ? operation() : null,
+      ),
+    );
     webRecoveryCodes = createWebRecoveryCodeManagement(
       lease,
       vault.open,
@@ -278,6 +302,58 @@ export async function assembleProductionWebRuntime(
         operations.run(null, () =>
           lease.readAccountSecurityNotifications(actor, digest),
         ),
+      ownMfaLifecycle: {
+        read: (actor, digest) =>
+          operations.run(null, () => lease.readOwnMfaView(actor, digest)),
+        begin: (...args) => firstFactor!.begin(...args),
+        confirm: async (...args) => {
+          const committed = await firstFactor!.confirm(...args);
+          if (committed) verifiedSessions.clear();
+          return committed;
+        },
+        cancel: (...args) => firstFactor!.cancel(...args),
+        remove: async (...args) => {
+          const committed = await ownMfa!.remove(...args);
+          if (committed) verifiedSessions.clear();
+          return committed;
+        },
+        changePassword: async (...args) => {
+          const committed = await ownMfa!.changePassword(...args);
+          if (committed) verifiedSessions.clear();
+          return committed;
+        },
+      },
+      mfaPolicyManagement: {
+        read: (actor, digest) =>
+          operations.run(null, () =>
+            lease.readOwnAdminMfaPolicy(actor, digest),
+          ),
+        change: async (
+          peer,
+          actor,
+          digest,
+          next,
+          revision,
+          password,
+          code,
+          confirmed,
+          signal,
+        ) => {
+          const result = await mfaPolicy!.change(
+            peer,
+            actor,
+            digest,
+            next,
+            revision,
+            password,
+            code,
+            confirmed,
+            signal,
+          );
+          if (result) verifiedSessions.clear(); // policy changed; reload every hint
+          return result;
+        },
+      },
       webRecoveryCodeManagement: {
         count: (actor, digest) =>
           operations.run(null, () =>
@@ -431,6 +507,30 @@ export async function assembleProductionWebRuntime(
             );
             return session && remember(session.token) ? session : null;
           }),
+        beginFirstFactorBrowser: (peer, challenge) =>
+          operations.run(null, async () =>
+            (await administratorReady())
+              ? credentials.beginFirstFactorBrowser(peer, challenge)
+              : null,
+          ),
+        confirmFirstFactorBrowser: async (peer, challenge, code) => {
+          const committed = await operations.run(false, async () =>
+            (await administratorReady())
+              ? credentials.confirmFirstFactorBrowser(peer, challenge, code)
+              : false,
+          );
+          if (committed) verifiedSessions.clear();
+          return committed;
+        },
+        completePasswordOnlyBrowser: (peer, challenge) =>
+          operations.run(null, async () => {
+            if (!(await administratorReady())) return null;
+            const session = await credentials.completePasswordOnlyBrowser(
+              peer,
+              challenge,
+            );
+            return session && remember(session.token) ? session : null;
+          }),
         completeRecoveryBrowser: (peer, challenge, code) =>
           operations.run(null, async () => {
             if (!(await administratorReady())) return null;
@@ -467,7 +567,7 @@ export async function assembleProductionWebRuntime(
         ...page,
         html: page.html.replace(
           "data-packaged-preview>",
-          "data-packaged-preview data-private-account-security data-private-web-sessions data-private-web-session-activity data-private-web-password-change data-private-web-passkeys data-private-web-recovery-codes data-private-account-directory data-private-source-setup" +
+          "data-packaged-preview data-private-account-security data-private-web-sessions data-private-web-session-activity data-private-web-password-change data-private-web-passkeys data-private-web-recovery-codes data-private-admin-mfa-policy data-private-own-mfa data-private-account-directory data-private-source-setup" +
             (oauth ? " data-production-oauth-grants" : "") +
             ">",
         ),

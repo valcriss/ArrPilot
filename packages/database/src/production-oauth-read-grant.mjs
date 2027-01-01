@@ -11,6 +11,11 @@ import { DatabaseSync } from "node:sqlite";
 import { isIP } from "node:net";
 import { URL } from "node:url";
 import { isSupportedWalEngine } from "./wal-maintenance.mjs";
+import {
+  readLiveSessionAssurance,
+  insertGrantAssuranceWithinWriter,
+  readLiveGrantAssurance,
+} from "./mfa-policy-store.mjs";
 
 const day = 86400000;
 export const productionOAuthGrantLifetimeMs = 90 * day;
@@ -37,7 +42,7 @@ function clientKind(clientId) {
 }
 const activeAccount =
   "account.is_active=1 AND role.is_builtin=1 AND role.key IN ('administrator','user','observer') AND EXISTS(SELECT 1 FROM account_password_credentials WHERE user_id=account.id)";
-const currentSession = `session.revoked_at_ms IS NULL AND session.created_at_ms>0 AND session.last_activity_at_ms>=session.created_at_ms AND session.last_activity_at_ms<=? AND session.absolute_expires_at_ms-session.created_at_ms<=${30 * day} AND session.absolute_expires_at_ms>? AND ?-session.last_activity_at_ms<${day} AND ${activeAccount} AND EXISTS(SELECT 1 FROM totp_factors WHERE user_id=account.id AND confirmed_at_ms IS NOT NULL)`;
+const currentSession = `session.revoked_at_ms IS NULL AND session.created_at_ms>0 AND session.last_activity_at_ms>=session.created_at_ms AND session.last_activity_at_ms<=? AND session.absolute_expires_at_ms-session.created_at_ms<=${30 * day} AND session.absolute_expires_at_ms>? AND ?-session.last_activity_at_ms<${day} AND ${activeAccount}`;
 const currentSource =
   "grant_row.level IN ('read','write') AND source.is_enabled=1 AND source.kind IN ('sonarr','radarr') AND EXISTS(SELECT 1 FROM arr_instance_connections WHERE instance_id=source.id) AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts WHERE instance_id=source.id)";
 
@@ -201,7 +206,10 @@ export function createProductionOAuthReadGrantStore(
         `SELECT 1 FROM user_accounts account JOIN roles role ON role.key=account.role_key WHERE account.id=? AND ${activeAccount}`,
       )
       .get(row.user_id);
-    if (!present) {
+    if (
+      !present ||
+      !readLiveGrantAssurance(db, row.grant_digest, row.user_id, now)
+    ) {
       revoke(db, row.grant_digest);
       return null;
     }
@@ -296,7 +304,11 @@ export function createProductionOAuthReadGrantStore(
               `SELECT session.id AS id FROM web_sessions session JOIN user_accounts account ON account.id=session.user_id JOIN roles role ON role.key=account.role_key WHERE session.user_id=? AND session.token_digest=? AND ${currentSession}`,
             )
             .get(accountId, secret, now, now, now);
-          if (!session) return false;
+          if (
+            !session ||
+            !readLiveSessionAssurance(db, session.id, accountId, now)
+          )
+            return false;
           const permitted = db.prepare(
             `SELECT source.kind,c.base_url AS baseUrl,c.api_key_envelope AS envelope,c.address,c.activated_at_ms AS activated,c.version,c.activation_id AS activationId FROM arr_instance_grants grant_row JOIN arr_instances source ON source.id=grant_row.instance_id JOIN arr_instance_connections c ON c.instance_id=source.id WHERE grant_row.user_id=? AND grant_row.instance_id=? AND ${currentSource}`,
           );
@@ -332,6 +344,16 @@ export function createProductionOAuthReadGrantStore(
             now,
             now + productionOAuthGrantLifetimeMs,
           );
+          if (
+            !insertGrantAssuranceWithinWriter(
+              db,
+              id,
+              session.id,
+              accountId,
+              now,
+            )
+          )
+            throw new Error("OAuth assurance unavailable");
           if (scopes.length > 1) {
             const canonical = scopes.join(" ");
             db.prepare("INSERT INTO oauth_prod_scope_sets VALUES(?,?,?)").run(
@@ -512,7 +534,11 @@ export function createProductionOAuthReadGrantStore(
               `SELECT session.id AS id FROM web_sessions session JOIN user_accounts account ON account.id=session.user_id JOIN roles role ON role.key=account.role_key WHERE session.user_id=? AND session.token_digest=? AND ${currentSession}`,
             )
             .get(accountId, secret, now, now, now);
-          if (!session) return false;
+          if (
+            !session ||
+            !readLiveSessionAssurance(db, session.id, accountId, now)
+          )
+            return false;
           const row = db
             .prepare(
               "SELECT 1 FROM oauth_production_read_grants WHERE issuer_digest=? AND grant_digest=? AND user_id=? AND revoked=0",

@@ -1,12 +1,12 @@
+import { recordFictionalMfaSession } from "./fictional-mfa-session.mjs";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createHash, createSecretKey } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { URL } from "node:url";
 import {
   createProductionOAuthReadGrantStore,
   productionOAuthGrantLifetimeMs as lifetime,
@@ -25,20 +25,7 @@ const sourceA = "arr-00000000-0000-0000-0000-000000000001",
 const digestA = Buffer.alloc(32, 10),
   digestB = Buffer.alloc(32, 11),
   digestOther = Buffer.alloc(32, 12);
-const baseMigrations = [
-  "20261207164000_accounts_roles",
-  "20261207201500_password_credentials",
-  "20261208044500_web_sessions",
-  "20261208104500_totp_factors",
-  "20261209021500_arr_read_grants",
-  "20261209024500_arr_instance_drafts",
-  "20261222125000_arr_active_connections",
-  "20261223172200_arr_account_security_notifications",
-  "20261230000000_oauth_production_read_grants",
-  "20261230001000_oauth_replay_notice",
-  "20261230020000_oauth_production_read_scope_sets",
-];
-async function fixture(t, full = false) {
+async function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "arrpilot-production-grants-")),
     file = join(dir, "grants.sqlite");
   let time = start;
@@ -52,22 +39,8 @@ async function fixture(t, full = false) {
       db.close();
     }
   };
-  if (full) {
-    const { applyMigrations } = await import("./prisma-fixture.mjs");
-    applyMigrations(file);
-  } else
-    sql((db) => {
-      for (const migration of baseMigrations)
-        db.exec(
-          readFileSync(
-            new URL(
-              "../prisma/migrations/" + migration + "/migration.sql",
-              import.meta.url,
-            ),
-            "utf8",
-          ),
-        );
-    });
+  const { applyMigrations } = await import("./prisma-fixture.mjs");
+  applyMigrations(file);
   const envelope = createSecretEnvelope(
     "fixture",
     new Map([["fixture", Buffer.alloc(32, 33)]]),
@@ -87,7 +60,7 @@ async function fixture(t, full = false) {
           "a".repeat(22) +
           "$" +
           "b".repeat(43),
-        start,
+        start - 2000,
       );
       const id = "factor-" + actor;
       db.prepare("INSERT INTO totp_factors VALUES(?,?,?,?,?,0)").run(
@@ -98,15 +71,15 @@ async function fixture(t, full = false) {
           ownerId: actor,
           recordId: id,
         }),
-        start - 1000,
-        start - 500,
+        start - 2000,
+        start - 1500,
       );
     }
     for (const [id, actor, digest] of [
       ["session-a", "owner", digestA],
       ["session-b", "owner", digestB],
       ["session-other", "other", digestOther],
-    ])
+    ]) {
       db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
         id,
         actor,
@@ -115,6 +88,8 @@ async function fixture(t, full = false) {
         start - 500,
         start + day,
       );
+      recordFictionalMfaSession(db, actor, id);
+    }
     for (const [id, kind, index] of [
       [sourceA, "sonarr", 1],
       [sourceB, "radarr", 2],
@@ -416,7 +391,7 @@ test("source and account changes revoke affected authority without silent re-gra
   assert.equal(await store.read(registered, "source-revoke"), null);
 });
 test("canonical migrated schema verifies exact trigger bodies and backup restore clears production grants", async (t) => {
-  const f = await fixture(t, true);
+  const f = await fixture(t);
   const { assertDatabaseSchema } = await import("../src/schema-check.mjs");
   const { resetRestoredAccess, previewRestoreImpact } =
     await import("../src/local-recovery-impact.mjs");

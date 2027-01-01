@@ -41,6 +41,10 @@ import {
 import { listOwnPasskeysUnderLease } from "./local-passkey-store.js";
 import { beginPasskeyLoginUnderLease } from "./web-passkey-login.js";
 import {
+  insertSessionAssuranceWithinWriter,
+  insertGrantAssuranceWithinWriter,
+} from "./mfa-policy-store.mjs";
+import {
   generateOwnWebRecoveryCodesUnderLease,
   readOwnRecoveryCodeCountUnderLease,
 } from "./web-recovery-codes.js";
@@ -203,6 +207,8 @@ beforeAll(async () => {
         at - 1000,
         at + 60000,
       );
+      if (!insertSessionAssuranceWithinWriter(db, sid, id, "mfa"))
+        throw Error("fixture session evidence");
       db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')").run(
         id,
         source,
@@ -233,6 +239,10 @@ beforeAll(async () => {
         at - 1000,
         at - 1000 + 7776000000,
       );
+      if (
+        !insertGrantAssuranceWithinWriter(db, h.repeat(64), sid, id, at - 1000)
+      )
+        throw Error("fixture grant evidence");
       db.prepare("INSERT INTO oauth_production_read_sources VALUES(?,?,?)").run(
         h.repeat(64),
         id,
@@ -1178,18 +1188,18 @@ test("restoration previews and discards all archived recovery codes", async () =
 const ownWebSessionId = "f0000000-0000-4000-8000-000000000075";
 const ownWebDigest = Buffer.alloc(32, 75);
 function addOwnWebSession(f: ReturnType<typeof fixture>, actor = admin) {
-  dbWork(f.file, (db) =>
-    db
-      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
-      .run(
-        ownWebSessionId,
-        actor,
-        ownWebDigest,
-        at - 2000,
-        at - 1000,
-        at + 60000,
-      ),
-  );
+  dbWork(f.file, (db) => {
+    db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
+      ownWebSessionId,
+      actor,
+      ownWebDigest,
+      at - 2000,
+      at - 1000,
+      at + 60000,
+    );
+    if (!insertSessionAssuranceWithinWriter(db, ownWebSessionId, actor, "mfa"))
+      throw Error("fixture own evidence");
+  });
 }
 function changeWeb(
   f: ReturnType<typeof fixture>,
@@ -1563,6 +1573,21 @@ test("owner enrolls real verified passkey with recent password/TOTP and protecte
       at - 500,
       at + 60000,
     );
+    if (
+      !insertSessionAssuranceWithinWriter(
+        db,
+        "f0000000-0000-4000-8000-000000000076",
+        other,
+        "mfa",
+      ) ||
+      !insertSessionAssuranceWithinWriter(
+        db,
+        "f0000000-0000-4000-8000-000000000077",
+        admin,
+        "mfa",
+      )
+    )
+      throw Error("fixture passkey sessions evidence");
   });
   const list = listOwnPasskeysUnderLease(f.file, admin, newCookie, at);
   expect(list?.items).toHaveLength(1);

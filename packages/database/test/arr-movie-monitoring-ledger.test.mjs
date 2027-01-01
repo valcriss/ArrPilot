@@ -1,4 +1,8 @@
 import {
+  seedFictionalPasswordCredential,
+  recordFictionalMfaSession,
+} from "./fictional-mfa-session.mjs";
+import {
   readMonitoringRuleReviewAuthorityUnderLease,
   registerConfirmedMonitoringRuleUnderLease,
   replaceConfirmedMonitoringRuleUnderLease,
@@ -101,6 +105,7 @@ async function fixture(t) {
           recordId: a + "-factor",
         }),
       );
+      seedFictionalPasswordCredential(db, a, now - 3000);
       db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
         a + "-session",
         a,
@@ -109,6 +114,7 @@ async function fixture(t) {
         now - 1000,
         now + 120000,
       );
+      recordFictionalMfaSession(db, a, a + "-session");
       db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')").run(
         a,
         source,

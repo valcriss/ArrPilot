@@ -1,7 +1,11 @@
+import {
+  seedFictionalConfirmedMfa,
+  recordFictionalMfaSession,
+} from "../test/fictional-mfa-session.mjs";
 import { expect, test } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runLibraryPersonalListUnderLease as run } from "./library-personal-list.js";
@@ -11,16 +15,13 @@ import {
 } from "./library-taste-preference.js";
 import { runLibraryWatchStatusUnderLease as watch } from "./library-watch-status.js";
 const source = "arr-00000000-0000-0000-0000-000000000001";
-const migrations = [
-  "20261207164000_accounts_roles",
-  "20261208044500_web_sessions",
-  "20261209021500_arr_read_grants",
-  "20261209024500_arr_instance_drafts",
-  "20261222125000_arr_active_connections",
-  "20261228132000_library_taste_preferences",
-  "20261228134000_library_personal_lists",
-  "20261228140700_library_watch_status",
-];
+const migrations = readdirSync(
+  new URL("../prisma/migrations/", import.meta.url),
+  { withFileTypes: true },
+)
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => entry.name)
+  .sort();
 test("SQLite local list lifetime, owner/recipient isolation, CAS, invalid requests and revocation without native records", () => {
   const dir = mkdtempSync(join(tmpdir(), "arrpilot-list-vt-")),
     file = join(dir, "test.db"),
@@ -80,14 +81,17 @@ test("SQLite local list lifetime, owner/recipient isolation, CAS, invalid reques
         );
       const digest = randomBytes(32);
       sessions.set(actor, digest);
-      db.prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)").run(
-        randomUUID(),
+      seedFictionalConfirmedMfa(db, actor, now - 2000);
+      const fixtureSessionId = randomUUID();
+      db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
+        fixtureSessionId,
         actor,
         digest,
         now - 1000,
         now - 500,
         now + 3600000,
       );
+      recordFictionalMfaSession(db, actor, fixtureSessionId);
     }
     const q = { source, revision };
     const action = (

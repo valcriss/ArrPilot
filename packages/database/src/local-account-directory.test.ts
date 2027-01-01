@@ -1,3 +1,7 @@
+import {
+  seedFictionalPasswordCredential,
+  recordFictionalMfaSession,
+} from "../test/fictional-mfa-session.mjs";
 import { Buffer } from "node:buffer";
 import { mkdtempSync, rmSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -73,6 +77,7 @@ beforeAll(async () => {
         now - 30000,
         Math.floor((now - 30000) / 30000),
       );
+      seedFictionalPasswordCredential(db, id, now - 30000);
       session.run(
         id + "-session",
         id,
@@ -81,6 +86,7 @@ beforeAll(async () => {
         now - 1000,
         now + 60000,
       );
+      recordFictionalMfaSession(db, id, id + "-session");
     }
     for (let i = 0; i < 55; i++) {
       const id = `fixture-${i.toString().padStart(2, "0")}`;

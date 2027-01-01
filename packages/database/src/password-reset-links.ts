@@ -23,6 +23,8 @@ import {
   type PasswordRecoverySnapshot,
 } from "./offline-password-recovery.js";
 
+import { readAccountMfaState } from "./mfa-policy-store.mjs";
+import { recordAccountSecurityNotification } from "./local-account-security-events.js";
 export const passwordResetLifetimeMs = 30 * 60 * 1000;
 const quotaWindow = 60 * 60 * 1000;
 const proofLifetime = 120000;
@@ -34,11 +36,106 @@ const identifier = (v: unknown): v is string =>
 const role = (v: unknown): v is string =>
   v === "administrator" || v === "user" || v === "observer";
 
+type ResetTarget =
+  | (PasswordRecoverySnapshot &
+      Readonly<{ assurance: "mfa"; policyRevision: null }>)
+  | Readonly<{
+      assurance: "password-only";
+      policyRevision: number;
+      id: string;
+      email: string;
+      role: string;
+      hash: string;
+      credentialAt: number;
+      factor: null;
+      confirmed: null;
+    }>;
+function readResetTarget(db: DatabaseSync, email: string): ResetTarget | null {
+  const strong = readPasswordRecoverySnapshot(db, email);
+  if (strong) return { ...strong, assurance: "mfa", policyRevision: null };
+  const row = db
+    .prepare(
+      "SELECT u.id,u.email_normalized,p.password_hash FROM user_accounts u JOIN account_password_credentials p ON p.user_id=u.id WHERE u.email_normalized=? AND u.is_active=1",
+    )
+    .get(email);
+  if (
+    !identifier(row?.id) ||
+    row.email_normalized !== email ||
+    typeof row.password_hash !== "string"
+  )
+    return null;
+  const account = readAccountMfaState(db, row.id);
+  if (!account || account.factor !== "missing") return null;
+  return {
+    assurance: "password-only",
+    policyRevision: account.policyRevision,
+    id: row.id,
+    email,
+    role: account.role,
+    hash: row.password_hash,
+    credentialAt: account.credentialAt,
+    factor: null,
+    confirmed: null,
+  };
+}
+function sameTarget(a: ResetTarget, b: ResetTarget | null) {
+  if (!b || a.assurance !== b.assurance) return false;
+  if (a.assurance === "mfa" && b.assurance === "mfa")
+    return matchesPasswordRecoverySnapshot(a, b);
+  return (
+    a.assurance === "password-only" &&
+    b.assurance === "password-only" &&
+    a.id === b.id &&
+    a.email === b.email &&
+    a.role === b.role &&
+    a.hash === b.hash &&
+    a.credentialAt === b.credentialAt &&
+    a.policyRevision === b.policyRevision
+  );
+}
+function replaceMissingFactorPassword(
+  db: DatabaseSync,
+  a: Extract<ResetTarget, { assurance: "password-only" }>,
+  next: string,
+  now: number,
+) {
+  if (!db.isTransaction || !sameTarget(a, readResetTarget(db, a.email)))
+    return false;
+  if (
+    db
+      .prepare(
+        "UPDATE account_password_credentials SET password_hash=?,updated_at_ms=? WHERE user_id=? AND password_hash=? AND updated_at_ms=?",
+      )
+      .run(next, now, a.id, a.hash, a.credentialAt).changes !== 1
+  )
+    return false;
+  db.prepare(
+    "UPDATE web_sessions SET revoked_at_ms=MAX(last_activity_at_ms,?) WHERE user_id=? AND revoked_at_ms IS NULL",
+  ).run(now, a.id);
+  db.prepare("UPDATE oauth_read_consents SET revoked=1 WHERE user_id=?").run(
+    a.id,
+  );
+  db.prepare("DELETE FROM oauth_read_consent_sources WHERE user_id=?").run(
+    a.id,
+  );
+  db.prepare(
+    "UPDATE oauth_production_read_grants SET revoked=1 WHERE user_id=?",
+  ).run(a.id);
+  db.prepare("DELETE FROM oauth_production_read_sources WHERE user_id=?").run(
+    a.id,
+  );
+  recordAccountSecurityNotification(db, a.id, "password-reset-link", now);
+  db.prepare("DELETE FROM account_recovery_codes WHERE user_id=?").run(a.id);
+  db.prepare(
+    "DELETE FROM password_reset_links WHERE target_id=? OR issuer_id=?",
+  ).run(a.id, a.id);
+  return true;
+}
 type Reset = Readonly<{
   id: string;
   digest: string;
   issuer: OfflineAdminSnapshot;
-  target: PasswordRecoverySnapshot;
+  target: ResetTarget;
   created: number;
   expires: number;
 }>;
@@ -158,11 +255,11 @@ export function issuePasswordResetWithinWriter(
     passwordResetDigest(material.token) !== material.digest
   )
     return null;
-  const target = readPasswordRecoverySnapshot(db, email);
+  const target = readResetTarget(db, email);
   if (
     !target ||
     now < target.credentialAt ||
-    now < target.confirmed ||
+    (target.confirmed !== null && now < target.confirmed) ||
     now < issuer.credentialUpdatedAt ||
     now < issuer.confirmedAt
   )
@@ -189,12 +286,12 @@ export function issuePasswordResetWithinWriter(
   const id = randomUUID(),
     expiresAtMs = now + passwordResetLifetimeMs;
   db.prepare(
-    `INSERT INTO password_reset_links VALUES(?,?,?,?,?,?,?,?,?,?,?)
+    `INSERT INTO password_reset_links(id,target_id,token_digest,issuer_id,issuer_credential_at_ms,issuer_factor_id,target_credential_at_ms,target_factor_id,target_role,created_at_ms,expires_at_ms,target_assurance,target_policy_revision) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(target_id) DO UPDATE SET id=excluded.id,token_digest=excluded.token_digest,
         issuer_id=excluded.issuer_id,issuer_credential_at_ms=excluded.issuer_credential_at_ms,
         issuer_factor_id=excluded.issuer_factor_id,target_credential_at_ms=excluded.target_credential_at_ms,
         target_factor_id=excluded.target_factor_id,target_role=excluded.target_role,
-        created_at_ms=excluded.created_at_ms,expires_at_ms=excluded.expires_at_ms`,
+        created_at_ms=excluded.created_at_ms,expires_at_ms=excluded.expires_at_ms,target_assurance=excluded.target_assurance,target_policy_revision=excluded.target_policy_revision`,
   ).run(
     id,
     target.id,
@@ -207,6 +304,8 @@ export function issuePasswordResetWithinWriter(
     target.role,
     now,
     expiresAtMs,
+    target.assurance,
+    target.policyRevision,
   );
   audit(db, id, issuer.userId, target.id, "issued", now);
   return { token: material.token, expiresAtMs };
@@ -272,7 +371,7 @@ function readReset(
     .prepare(
       `SELECT l.id,l.token_digest AS digest,l.target_id AS targetId,
     l.issuer_id AS issuerId,l.issuer_credential_at_ms AS issuerCredential,l.issuer_factor_id AS issuerFactor,
-    l.target_credential_at_ms AS targetCredential,l.target_factor_id AS targetFactor,l.target_role AS targetRole,
+    l.target_credential_at_ms AS targetCredential,l.target_factor_id AS targetFactor,l.target_role AS targetRole,l.target_assurance AS targetAssurance,l.target_policy_revision AS targetPolicyRevision,
     l.created_at_ms AS created,l.expires_at_ms AS expires,i.email_normalized AS issuerEmail,u.email_normalized AS targetEmail
     FROM password_reset_links l JOIN user_accounts i ON i.id=l.issuer_id
     JOIN user_accounts u ON u.id=l.target_id WHERE l.token_digest=?`,
@@ -286,7 +385,14 @@ function readReset(
     !identifier(row.issuerId) ||
     !identifier(row.targetId) ||
     !identifier(row.issuerFactor) ||
-    !identifier(row.targetFactor) ||
+    !(
+      (row.targetAssurance === "mfa" &&
+        identifier(row.targetFactor) &&
+        row.targetPolicyRevision === null) ||
+      (row.targetAssurance === "password-only" &&
+        row.targetFactor === null &&
+        positive(row.targetPolicyRevision))
+    ) ||
     !positive(row.issuerCredential) ||
     !positive(row.targetCredential) ||
     !role(row.targetRole) ||
@@ -300,7 +406,7 @@ function readReset(
   )
     return null;
   const issuer = readOfflineAdminSnapshot(db, row.issuerEmail),
-    target = readPasswordRecoverySnapshot(db, row.targetEmail);
+    target = readResetTarget(db, row.targetEmail);
   if (
     !issuer ||
     !target ||
@@ -310,6 +416,8 @@ function readReset(
     target.id !== row.targetId ||
     target.credentialAt !== row.targetCredential ||
     target.factor !== row.targetFactor ||
+    target.assurance !== row.targetAssurance ||
+    target.policyRevision !== row.targetPolicyRevision ||
     target.role !== row.targetRole
   )
     return null;
@@ -330,7 +438,7 @@ function sameReset(a: Reset, b: Reset | null) {
     a.created === b.created &&
     a.expires === b.expires &&
     matchesOfflineAdminSnapshot(a.issuer, b.issuer) &&
-    matchesPasswordRecoverySnapshot(a.target, b.target)
+    sameTarget(a.target, b.target)
   );
 }
 
@@ -360,8 +468,7 @@ export async function redeemPasswordResetUnderLease(
     !digest ||
     !isSupportedPassword(password) ||
     typeof code !== "string" ||
-    code.length !== 6 ||
-    !/^\d{6}$/u.test(code) ||
+    !/^(?:\d{6})?$/u.test(code) ||
     !fresh()
   )
     return false;
@@ -392,26 +499,29 @@ export async function redeemPasswordResetUnderLease(
       }
     }
     const target = reset.target;
-    const seed = open(target.envelope, {
-      purpose: "totp",
-      ownerId: target.id,
-      recordId: target.factor,
-    });
-    if (!seed) return false;
-    let step: bigint | null;
-    try {
-      if (
-        seed.length !== totpSecretBytes ||
-        !fresh() ||
-        now < target.confirmed ||
-        now < target.credentialAt
-      )
-        return false;
-      step = matchTotpStep(seed, code, now, BigInt(target.lastStep));
-      if (step === null) return false;
-    } finally {
-      seed.fill(0);
-    }
+    let step: bigint | null = null;
+    if (target.assurance === "mfa") {
+      if (!/^\d{6}$/u.test(code)) return false;
+      const seed = open(target.envelope, {
+        purpose: "totp",
+        ownerId: target.id,
+        recordId: target.factor,
+      });
+      if (!seed) return false;
+      try {
+        if (
+          seed.length !== totpSecretBytes ||
+          !fresh() ||
+          now < target.confirmed ||
+          now < target.credentialAt
+        )
+          return false;
+        step = matchTotpStep(seed, code, now, BigInt(target.lastStep));
+        if (step === null) return false;
+      } finally {
+        seed.fill(0);
+      }
+    } else if (code !== "") return false;
     if ((await verifyWebLoginPassword(password, target.hash)) || !fresh())
       return false;
     const hash = await hashPassword(password);
@@ -437,14 +547,17 @@ export async function redeemPasswordResetUnderLease(
       )
         return false;
       if (
-        !replacePasswordWithinWriter(
-          writer,
-          target,
-          step,
-          hash,
-          committedAt,
-          "password-reset-link",
-        )
+        !(target.assurance === "mfa"
+          ? step !== null &&
+            replacePasswordWithinWriter(
+              writer,
+              target,
+              step,
+              hash,
+              committedAt,
+              "password-reset-link",
+            )
+          : replaceMissingFactorPassword(writer, target, hash, committedAt))
       )
         return false;
       audit(writer, reset.id, target.id, target.id, "redeemed", committedAt);

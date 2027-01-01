@@ -19,7 +19,12 @@ export type OfflineInvitationRedemption = Readonly<{
     email: string;
     role: OfflineAccountRole;
   } | null>;
+  canSkipFactor?: () => Promise<boolean>;
   preparePassword: (password: unknown) => Promise<boolean>;
+  completeWithoutMfa?: (
+    confirmed: unknown,
+    open: OpenEnvelope,
+  ) => Promise<boolean>;
   stageAccount: (material: Material, open: OpenEnvelope) => Promise<boolean>;
   confirmAccount: (code: unknown, open: OpenEnvelope) => Promise<boolean>;
   close: () => Promise<void>;

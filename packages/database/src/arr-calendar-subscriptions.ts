@@ -1,3 +1,4 @@
+import { readLiveSessionAssurance } from "./mfa-policy-store.mjs";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
@@ -208,12 +209,14 @@ function liveSession(
   if (!(digest instanceof Uint8Array) || digest.length !== 32) return false;
   const session = db
     .prepare(
-      `SELECT created_at_ms AS created,last_activity_at_ms AS last,absolute_expires_at_ms AS expiry
+      `SELECT id AS session_id,created_at_ms AS created,last_activity_at_ms AS last,absolute_expires_at_ms AS expiry
     FROM web_sessions WHERE user_id=? AND token_digest=? AND revoked_at_ms IS NULL LIMIT 1`,
     )
     .get(actor, digest);
   return (
     !!session &&
+    typeof session.session_id === "string" &&
+    readLiveSessionAssurance(db, session.session_id, actor, now) !== null &&
     int(session.created, 1, now) &&
     int(session.last, session.created, now) &&
     int(session.expiry, now + 1, session.created + 30 * day) &&

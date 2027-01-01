@@ -1131,6 +1131,56 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         | import("./offline-invitation-redemption-contract.mjs").OfflineInvitationRedemption
         | null
       >;
+      readonly readOwnAdminMfaPolicy: (
+        actor: string,
+        digest: Uint8Array,
+      ) => Promise<import("./mfa-policy-contract.mjs").MfaPolicyView | null>;
+      readonly changeAdminMfaPolicy: (
+        actor: string,
+        digest: Uint8Array,
+        next: unknown,
+        revision: unknown,
+        password: unknown,
+        code: unknown,
+        confirmed: unknown,
+        open: (
+          envelope: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        signal: AbortSignal,
+      ) => Promise<import("./mfa-policy-contract.mjs").MfaPolicyChange | null>;
+      readonly readOwnMfaView: (
+        actor: string,
+        digest: Uint8Array,
+      ) => Promise<import("./own-mfa-contract.mjs").OwnMfaView | null>;
+      readonly beginOwnFirstFactorEnrollment: (
+        actor: string,
+        digest: Uint8Array,
+        password: unknown,
+        signal: AbortSignal,
+      ) => Promise<
+        import("./own-mfa-contract.mjs").FirstFactorEnrollment | null
+      >;
+      readonly removeOwnMfa: (
+        actor: string,
+        digest: Uint8Array,
+        password: unknown,
+        code: unknown,
+        confirmed: unknown,
+        open: (
+          envelope: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        signal: AbortSignal,
+      ) => Promise<boolean>;
+      readonly changeOwnPasswordOnly: (
+        actor: string,
+        digest: Uint8Array,
+        current: unknown,
+        next: unknown,
+        repeat: unknown,
+        signal: AbortSignal,
+      ) => Promise<boolean>;
       readonly countOwnWebRecoveryCodes: (
         actor: string,
         digest: Uint8Array,
@@ -2088,6 +2138,24 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         proof: WebLoginPasswordProof,
       ) => Promise<{ userId: string; roleKey: string } | null>;
       /** Atomically consumes an accepted TOTP step and creates one default session. */
+      readonly webLoginFirstFactorDisposition: (
+        attempt: object,
+        proof: import("./web-password-factor-contract.mjs").WebLoginPasswordProof,
+      ) => Promise<"enrollment-required" | "password-only-permitted" | null>;
+      readonly beginWebLoginFirstFactor: (
+        attempt: object,
+        proof: import("./web-password-factor-contract.mjs").WebLoginPasswordProof,
+      ) => Promise<
+        import("./own-mfa-contract.mjs").FirstFactorEnrollment | null
+      >;
+      readonly webLoginPasswordOnlyAllowed: (
+        attempt: object,
+        proof: WebLoginPasswordProof,
+      ) => Promise<boolean>;
+      readonly completeWebLoginPasswordOnly: (
+        attempt: object,
+        proof: WebLoginPasswordProof,
+      ) => Promise<{ token: string } | null>;
       readonly beginWebLoginPasskey: (
         attempt: object,
         proof: WebLoginPasswordProof,

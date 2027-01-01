@@ -1,3 +1,4 @@
+import { readLiveSessionAssurance } from "./mfa-policy-store.mjs";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { isIP } from "node:net";
@@ -415,11 +416,13 @@ function validSession(
 ) {
   const row = db
     .prepare(
-      "SELECT created_at_ms AS created,last_activity_at_ms AS last,absolute_expires_at_ms AS expiry FROM web_sessions WHERE user_id=? AND token_digest=? AND revoked_at_ms IS NULL LIMIT 1",
+      "SELECT id AS session_id,created_at_ms AS created,last_activity_at_ms AS last,absolute_expires_at_ms AS expiry FROM web_sessions WHERE user_id=? AND token_digest=? AND revoked_at_ms IS NULL LIMIT 1",
     )
     .get(actor, digest);
   return (
     !!row &&
+    typeof row.session_id === "string" &&
+    readLiveSessionAssurance(db, row.session_id, actor, now) !== null &&
     int(row.created, 1, now) &&
     int(row.last, row.created, now) &&
     int(row.expiry, now + 1, row.created + 30 * dayMs) &&

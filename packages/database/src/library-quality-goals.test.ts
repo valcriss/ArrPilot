@@ -1,3 +1,7 @@
+import {
+  seedFictionalConfirmedMfa,
+  recordFictionalMfaSession,
+} from "../test/fictional-mfa-session.mjs";
 import { expect, test, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -53,20 +57,22 @@ function fixture(
     file = join(dir, "fixture.db"),
     db = new DatabaseSync(file, { allowExtension: false });
   db.exec("PRAGMA foreign_keys=ON;PRAGMA journal_mode=WAL");
-  for (const name of allMigrations
-    ? readdirSync(new URL("../prisma/migrations/", import.meta.url), {
-        withFileTypes: true,
-      })
-        .filter((e) => e.isDirectory())
-        .map((e) => e.name)
-        .sort()
-    : includeGroup
-      ? includeList
-        ? includeMixed
-          ? migrations
-          : migrations.slice(0, -1)
-        : migrations.slice(0, -3)
-      : migrations.slice(0, -4))
+  const omitted =
+    allMigrations || (includeGroup && includeList && includeMixed)
+      ? []
+      : !includeGroup
+        ? migrations.slice(-4)
+        : !includeList
+          ? migrations.slice(-3)
+          : migrations.slice(-1);
+  for (const name of readdirSync(
+    new URL("../prisma/migrations/", import.meta.url),
+    { withFileTypes: true },
+  )
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort()
+    .filter((name) => !omitted.includes(name)))
     db.exec(
       readFileSync(
         new URL(
@@ -88,14 +94,17 @@ function fixture(
     ).run(actor, actor + "@fixture.invalid", role);
     const digest = randomBytes(32);
     sessions.set(actor, digest);
+    seedFictionalConfirmedMfa(db, actor, now - 2000);
+    const fixtureSessionId = randomUUID();
     db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
-      randomUUID(),
+      fixtureSessionId,
       actor,
       digest,
       now - 1000,
       now - 500,
       now + 3600000,
     );
+    recordFictionalMfaSession(db, actor, fixtureSessionId);
   }
   const targets: LibraryQualityGoalDraft["targets"] = [];
   for (const [i, source] of sources.entries()) {
@@ -1026,7 +1035,28 @@ test("brief source revision change and account role downgrade permanently suspen
     f.db.exec(
       "UPDATE user_accounts SET role_key='observer' WHERE id='owner'; UPDATE user_accounts SET role_key='user' WHERE id='owner';",
     );
-    expect(readSchedule(f.file, "owner", a.id, a.auth)).toMatchObject({
+    // Restoring the previous role must not revive the original authentication
+    // evidence. A newly proven owner can inspect the still-suspended rule.
+    expect(readSchedule(f.file, "owner", a.id, a.auth).state).toBe(
+      "not-visible",
+    );
+    const renewed = randomBytes(32),
+      renewedId = randomUUID(),
+      renewedAt = Date.now();
+    f.db
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
+      .run(
+        renewedId,
+        "owner",
+        renewed,
+        renewedAt,
+        renewedAt,
+        renewedAt + 60000,
+      );
+    recordFictionalMfaSession(f.db, "owner", renewedId);
+    expect(
+      readSchedule(f.file, "owner", a.id, { sessionDigest: renewed }),
+    ).toMatchObject({
       state: "schedule",
       schedule: {
         status: "suspended",
