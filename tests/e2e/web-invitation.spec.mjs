@@ -50,6 +50,7 @@ import { createWebRecoveryCodeManagement } from "../../apps/server/dist/applicat
 import { insertSessionAssuranceWithinWriter } from "../../packages/database/dist/mfa-policy-store.mjs";
 import { createFirstFactorManagement } from "../../apps/server/dist/application/first-factor-management.js";
 import { createOwnMfaLifecycle } from "../../apps/server/dist/application/own-mfa-lifecycle.js";
+import { createWebAccountAdministration } from "../../apps/server/dist/application/web-account-administration.js";
 import { createWebPasskeyManagement } from "../../apps/server/dist/application/web-passkey-management.js";
 import { createPasskeyRelyingParty } from "../../packages/database/dist/index.mjs";
 import { fixtureAuthenticator } from "../../packages/database/test/webauthn-test-fixture.mjs";
@@ -130,10 +131,11 @@ async function startFixture(
   webRecoveryMode = false,
   mfaPolicyMode = false,
   missingFactorResetMode = false,
+  adminWebMode = false,
 ) {
   // Only the production policy test performs a separate administrator
   // recovery-code sign-in. Browser owner-only scenarios need no extra proof.
-  const adminRecoveryMode = production && mfaPolicyMode;
+  const adminRecoveryMode = (production && mfaPolicyMode) || adminWebMode;
   const cleanup = [];
   const root = await mkdtemp(
     join(tmpdir(), "arrpilot-web-invitation-browser-"),
@@ -394,6 +396,11 @@ async function startFixture(
         {},
         mfaPolicyMode ? vault : undefined,
       );
+      const accountAdmin = adminWebMode
+        ? createWebAccountAdministration(lease, vault.open, (op) =>
+            queue.run(null, op),
+          )
+        : null;
       const firstFactor = mfaPolicyMode
         ? createFirstFactorManagement(lease, vault, (op) => queue.run(null, op))
         : null;
@@ -444,6 +451,16 @@ async function startFixture(
           ? {
               isSessionIssued: (token) => issued.has(token),
               readLocalWebSessions: lease.readLocalWebSessions,
+              ...(adminWebMode
+                ? {
+                    readLocalAccountDirectory: lease.readLocalAccountDirectory,
+                    webAccountAdministration: {
+                      read: (actor, digest) =>
+                        lease.readWebAdminInvitations(actor, digest),
+                      mutate: (...args) => accountAdmin.mutate(...args),
+                    },
+                  }
+                : {}),
               ...(mfaPolicyMode
                 ? {
                     ownMfaLifecycle: {
@@ -540,6 +557,9 @@ async function startFixture(
                         (webRecoveryMode
                           ? " data-private-web-recovery-codes"
                           : "") +
+                        (adminWebMode
+                          ? " data-private-account-directory"
+                          : "") +
                         ">"
                       : "data-packaged-preview data-private-web-sessions data-private-web-session-activity>"
                     : "data-packaged-preview data-private-web-sessions>",
@@ -555,6 +575,7 @@ async function startFixture(
         },
         async close() {
           try {
+            accountAdmin?.close();
             firstFactor?.close();
             lifecycle?.close();
             webRecovery?.close();
@@ -2420,3 +2441,464 @@ for (const locale of ["fr-FR", "en-GB"]) {
     });
   });
 }
+
+async function openProductionAdminAccountFixture() {
+  const f = await startFixture(
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+  );
+  try {
+    const login = "/api/v1/demo/login/";
+    const admin = await f.send(login + "password", {
+      email: f.adminEmail,
+      password: f.adminPassword,
+    });
+    expect(admin.status).toBe(204);
+    const signed = await f.send(
+      login + "recovery",
+      { code: f.adminBackupCode },
+      admin.cookies[0].split(";")[0],
+    );
+    expect(signed.status).toBe(204);
+    const cookie = signed.cookies
+      .find((c) => c.startsWith("__Host-arrpilot-session="))
+      .split(";")[0];
+    const endpoint = "/api/v1/private/admin/accounts";
+    const command = (command, overrides) => ({
+      command,
+      password: f.adminPassword,
+      code: localPreviewFixtureCode(),
+      confirmed: true,
+      ...overrides,
+    });
+    return { f, login, cookie, endpoint, command };
+  } catch (e) {
+    await f.close();
+    throw e;
+  }
+}
+test("production Web administrator issues a private invitation once and recipient redeems it through HTTPS", async () => {
+  const { f, cookie, endpoint, command } =
+    await openProductionAdminAccountFixture();
+  try {
+    const email = "web-invited@fixture.invalid",
+      mutation = command({ action: "invite", email, role: "observer" });
+    expect((await f.send(endpoint + "/invitations")).status).toBe(401);
+    expect(
+      (
+        await f.send(endpoint + "/command", mutation, cookie, {
+          Origin: "https://other.invalid",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await f.send(
+          endpoint + "/command",
+          { ...mutation, actor: "foreign" },
+          cookie,
+        )
+      ).status,
+    ).toBe(400);
+    const issued = await f.send(endpoint + "/command", mutation, cookie);
+    expect(issued.status).toBe(200);
+    expect(issued.headers["cache-control"]).toBe("no-store");
+    const result = JSON.parse(issued.body);
+    expect(result.kind).toBe("issued");
+    expect(result.token).toMatch(/^ari1_/u);
+    const listed = await f.send(endpoint + "/invitations", undefined, cookie);
+    expect(listed.status).toBe(200);
+    expect(listed.body).not.toContain(result.token);
+    expect(JSON.parse(listed.body).items).toContainEqual({
+      invitationId: expect.any(String),
+      email,
+      role: "observer",
+      expiresAtMs: result.expiresAtMs,
+    });
+    expect((await f.send(endpoint + "/command", mutation, cookie)).status).toBe(
+      401,
+    );
+    const admitted = await f.send("/api/v1/invitation/begin", {
+      token: result.token,
+    });
+    expect(admitted.status).toBe(200);
+    expect(JSON.parse(admitted.body)).toEqual({
+      email,
+      role: "observer",
+      canSkipFactor: true,
+    });
+    const redeemed = await f.send(
+      "/api/v1/invitation/password",
+      { password, withoutMfa: true },
+      admitted.cookies[0].split(";")[0],
+    );
+    expect(redeemed.status).toBe(200);
+    expect(
+      (await f.send("/api/v1/invitation/begin", { token: result.token }))
+        .status,
+    ).toBe(400);
+  } finally {
+    await f.close();
+  }
+});
+test("production Web administrator cancels only the exact pending invitation", async () => {
+  const { f, cookie, endpoint, command } =
+    await openProductionAdminAccountFixture();
+  try {
+    const list = JSON.parse(
+      (await f.send(endpoint + "/invitations", undefined, cookie)).body,
+    ).items;
+    const pending = list.find((row) => row.email === address);
+    expect(pending).toBeTruthy();
+    expect(
+      (
+        await f.send(
+          endpoint + "/command",
+          command({
+            action: "cancel-invitation",
+            email: address,
+            invitationId: "a0000000-0000-4000-8000-000000000001",
+          }),
+          cookie,
+        )
+      ).status,
+    ).toBe(401);
+    const result = await f.send(
+      endpoint + "/command",
+      command({
+        action: "cancel-invitation",
+        email: address,
+        invitationId: pending.invitationId,
+      }),
+      cookie,
+    );
+    expect(result.status).toBe(200);
+    expect(JSON.parse(result.body)).toEqual({ kind: "cancelled" });
+    expect(
+      JSON.parse(
+        (await f.send(endpoint + "/invitations", undefined, cookie)).body,
+      ).items,
+    ).toEqual([]);
+    expect(
+      (await f.send("/api/v1/invitation/begin", { token: f.invite })).status,
+    ).toBe(400);
+  } finally {
+    await f.close();
+  }
+});
+test("production Web administrator deactivates an invited observer and revokes its live session", async () => {
+  const { f, login, cookie, endpoint, command } =
+    await openProductionAdminAccountFixture();
+  try {
+    const first = await f.send("/api/v1/invitation/begin", { token: f.invite });
+    expect(first.status).toBe(200);
+    expect(
+      (
+        await f.send(
+          "/api/v1/invitation/password",
+          { password, withoutMfa: true },
+          first.cookies[0].split(";")[0],
+        )
+      ).status,
+    ).toBe(200);
+    const start = await f.send(login + "password", {
+      email: address,
+      password,
+    });
+    expect(start.status).toBe(204);
+    const session = await f.send(
+      login + "password-only",
+      {},
+      start.cookies[0].split(";")[0],
+    );
+    expect(session.status).toBe(204);
+    const observer = session.cookies
+      .find((c) => c.startsWith("__Host-arrpilot-session="))
+      .split(";")[0];
+    expect(
+      (await f.send(endpoint + "/invitations", undefined, observer)).status,
+    ).toBe(403);
+    expect(
+      (
+        await f.send(
+          endpoint + "/command",
+          command({
+            action: "disable",
+            email: f.adminEmail,
+            role: "administrator",
+          }),
+          observer,
+        )
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await f.send(
+          endpoint + "/command",
+          command({
+            action: "disable",
+            email: f.adminEmail,
+            role: "administrator",
+          }),
+          cookie,
+        )
+      ).status,
+    ).toBe(401);
+    expect(
+      (await f.send("/api/v1/private/web-sessions", undefined, observer))
+        .status,
+    ).toBe(200);
+    const result = await f.send(
+      endpoint + "/command",
+      command({ action: "disable", email: address, role: "observer" }),
+      cookie,
+    );
+    expect(result.status).toBe(200);
+    expect(JSON.parse(result.body)).toEqual({ kind: "disabled" });
+    expect(
+      (await f.send("/api/v1/private/web-sessions", undefined, observer))
+        .status,
+    ).toBe(401);
+    expect(
+      (await f.send(endpoint + "/invitations", undefined, cookie)).status,
+    ).toBe(200);
+    expect(
+      f.withDb((db) =>
+        db
+          .prepare(
+            "SELECT is_active AS active FROM user_accounts WHERE email_normalized=?",
+          )
+          .get(address),
+      ).active,
+    ).toBe(0);
+  } finally {
+    await f.close();
+  }
+});
+
+for (const locale of ["fr-FR", "en-GB"]) {
+  test.describe(locale + " Web administrator invitation", () => {
+    test.use({ locale });
+    test("actual Web panel issues and hides a private invitation over HTTPS loopback", async ({
+      page,
+    }) => {
+      const f = await startFixture(
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        false,
+        true,
+        false,
+        true,
+      );
+      try {
+        const fr = locale.startsWith("fr");
+        await page.goto(f.origin + "/login");
+        await page.locator("#email").fill(f.adminEmail);
+        await page.locator("#password").fill(f.adminPassword);
+        await page.locator('button[type="submit"]').click();
+        await page.locator("#recovery-choice").click();
+        await page.locator("#code").fill(f.adminBackupCode);
+        const signed = page.waitForResponse(
+          (r) => r.url() === f.origin + "/api/v1/demo/login/recovery",
+        );
+        await page.locator('button[type="submit"]').click();
+        expect((await signed).status()).toBe(204);
+        await page
+          .getByRole("combobox", { name: /Langue|Language/u })
+          .selectOption(fr ? "fr" : "en");
+        await page
+          .getByRole("button", { name: "Instances", exact: true })
+          .click();
+        const panel = page.getByRole("region", {
+          name: fr ? "Actions administrateur" : "Administrator actions",
+        });
+        await expect(panel).toBeVisible();
+        const email = "ui-invited@fixture.invalid";
+        await panel
+          .getByLabel(fr ? "Adresse e-mail à inviter" : "Email to invite")
+          .fill(email);
+        await panel
+          .getByLabel(fr ? "Rôle à attribuer" : "Role to assign")
+          .selectOption("observer");
+        await panel
+          .getByRole("button", {
+            name: fr ? "Préparer l’action" : "Review action",
+          })
+          .click();
+        await expect(panel.getByText(email, { exact: true })).toBeVisible();
+        await panel
+          .getByLabel(
+            fr ? "Mot de passe administrateur" : "Administrator password",
+          )
+          .fill(f.adminPassword);
+        await panel
+          .getByLabel(fr ? "Code MFA actuel" : "Current MFA code")
+          .fill(localPreviewFixtureCode());
+        await panel
+          .getByLabel(
+            fr
+              ? "Je confirme cette action précise."
+              : "I confirm this exact action.",
+          )
+          .check();
+        const issued = page.waitForResponse(
+          (r) =>
+            r.url() === f.origin + "/api/v1/private/admin/accounts/command",
+        );
+        await panel
+          .getByRole("button", {
+            name: fr ? "Confirmer l’action" : "Confirm action",
+          })
+          .click();
+        expect((await issued).status()).toBe(200);
+        const link = panel.getByLabel(
+          fr ? "Lien d’invitation" : "Invitation link",
+        );
+        await expect(link).toBeVisible();
+        const value = await link.inputValue();
+        expect(value).toMatch(/\/invitation#ari1_/u);
+        expect(
+          await page.evaluate(() => JSON.stringify(globalThis.localStorage)),
+        ).not.toContain(value);
+        expect(
+          await page.evaluate(() => JSON.stringify(globalThis.sessionStorage)),
+        ).not.toContain(value);
+        await panel
+          .getByRole("button", { name: fr ? "Masquer le lien" : "Hide link" })
+          .click();
+        await expect(link).toHaveCount(0);
+        const admitted = await f.send("/api/v1/invitation/begin", {
+          token: new globalThis.URL(value).hash.slice(1),
+        });
+        expect(admitted.status).toBe(200);
+        expect(JSON.parse(admitted.body).email).toBe(email);
+      } finally {
+        await f.close();
+      }
+    });
+  });
+}
+
+test.describe("Web administrator lifecycle controls", () => {
+  async function activePanel(f, page) {
+    await page.goto(f.origin + "/login");
+    await page.locator("#email").fill(f.adminEmail);
+    await page.locator("#password").fill(f.adminPassword);
+    await page.locator('button[type="submit"]').click();
+    await page.locator("#recovery-choice").click();
+    await page.locator("#code").fill(f.adminBackupCode);
+    const signed = page.waitForResponse(
+      (r) => r.url() === f.origin + "/api/v1/demo/login/recovery",
+    );
+    await page.locator('button[type="submit"]').click();
+    expect((await signed).status()).toBe(204);
+    await page.getByRole("button", { name: "Instances", exact: true }).click();
+    const panel = page.getByRole("region", { name: "Actions administrateur" });
+    await expect(panel).toBeVisible();
+    return panel;
+  }
+  async function confirmAction(f, panel, page) {
+    await panel.getByLabel("Mot de passe administrateur").fill(f.adminPassword);
+    await panel.getByLabel("Code MFA actuel").fill(localPreviewFixtureCode());
+    await panel.getByLabel("Je confirme cette action précise.").check();
+    const committed = page.waitForResponse(
+      (r) => r.url() === f.origin + "/api/v1/private/admin/accounts/command",
+    );
+    await panel.getByRole("button", { name: "Confirmer l’action" }).click();
+    expect((await committed).status()).toBe(200);
+  }
+  test("actual Web panel cancels an exact invitation after confirmation", async ({
+    page,
+  }) => {
+    const f = await startFixture(
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      true,
+    );
+    try {
+      const panel = await activePanel(f, page);
+      await panel
+        .getByLabel("Action sur les comptes")
+        .selectOption("cancel-invitation");
+      await panel
+        .getByLabel("Invitation à annuler")
+        .selectOption({ label: address + " · Observateur" });
+      await panel.getByRole("button", { name: "Préparer l’action" }).click();
+      await confirmAction(f, panel, page);
+      await expect(panel.getByText("Invitation annulée.")).toBeVisible();
+      expect(
+        (await f.send("/api/v1/invitation/begin", { token: f.invite })).status,
+      ).toBe(400);
+    } finally {
+      await f.close();
+    }
+  });
+  test("actual Web panel disables another account and refreshes the directory", async ({
+    page,
+  }) => {
+    const f = await startFixture(
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      true,
+    );
+    try {
+      const start = await f.send("/api/v1/invitation/begin", {
+        token: f.invite,
+      });
+      expect(start.status).toBe(200);
+      expect(
+        (
+          await f.send(
+            "/api/v1/invitation/password",
+            { password, withoutMfa: true },
+            start.cookies[0].split(";")[0],
+          )
+        ).status,
+      ).toBe(200);
+      const panel = await activePanel(f, page);
+      await panel.getByLabel("Action sur les comptes").selectOption("disable");
+      const target = panel.getByLabel("Compte à désactiver");
+      expect(await target.locator("option").allTextContents()).not.toContain(
+        f.adminEmail,
+      );
+      await target.selectOption(address);
+      await panel.getByRole("button", { name: "Préparer l’action" }).click();
+      await confirmAction(f, panel, page);
+      const row = page
+        .getByRole("region", { name: "Comptes utilisateurs" })
+        .getByRole("listitem")
+        .filter({ hasText: address });
+      await expect(row.getByText(/Désactivé/u)).toBeVisible();
+    } finally {
+      await f.close();
+    }
+  });
+});

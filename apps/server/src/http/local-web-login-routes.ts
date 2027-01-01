@@ -569,6 +569,51 @@ const ownMfaBeginResult = z.strictObject({
   token: ownMfaToken,
   setupUri: z.string().max(1024).startsWith("otpauth://totp/"),
 });
+const webAdminAccountsPath = "/api/v1/private/admin/accounts";
+const adminAccountRole = z.enum(["administrator", "user", "observer"]);
+const adminAccountEmail = z.string().min(1).max(1024);
+const adminAccountCommandSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("invite"),
+    email: adminAccountEmail,
+    role: adminAccountRole,
+  }),
+  z.strictObject({
+    action: z.literal("cancel-invitation"),
+    email: adminAccountEmail,
+    invitationId: z.uuid(),
+  }),
+  z.strictObject({
+    action: z.literal("disable"),
+    email: adminAccountEmail,
+    role: adminAccountRole,
+  }),
+]);
+const adminAccountProofSchema = z.strictObject({
+  command: adminAccountCommandSchema,
+  password: z.string().max(256),
+  code: ownMfaCode,
+  confirmed: z.literal(true),
+});
+const adminAccountInvitationsSchema = z
+  .array(
+    z.strictObject({
+      invitationId: z.uuid(),
+      email: z.string().min(1).max(254),
+      role: adminAccountRole,
+      expiresAtMs: z.int().positive(),
+    }),
+  )
+  .max(200);
+const adminAccountResultSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("issued"),
+    token: z.string().regex(/^ari1_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u),
+    expiresAtMs: z.int().positive(),
+  }),
+  z.strictObject({ kind: z.literal("cancelled") }),
+  z.strictObject({ kind: z.literal("disabled") }),
+]);
 const mfaPolicyPath = "/api/v1/private/admin/mfa-policy";
 const mfaPolicyMode = z.enum(["all", "administrator", "optional"]);
 const mfaPolicyViewSchema = z.strictObject({
@@ -1034,6 +1079,19 @@ export function createLocalWebLoginRoutes(
         signal: AbortSignal,
       ) => Promise<boolean>;
     }>;
+    webAccountAdministration?: Readonly<{
+      read: (actor: string, digest: Uint8Array) => Promise<unknown>;
+      mutate: (
+        peer: string,
+        actor: string,
+        digest: Uint8Array,
+        command: unknown,
+        password: unknown,
+        code: unknown,
+        confirmed: unknown,
+        signal: AbortSignal,
+      ) => Promise<unknown>;
+    }>;
     mfaPolicyManagement?: Readonly<{
       read: (actor: string, digest: Uint8Array) => Promise<unknown>;
       change: (
@@ -1430,6 +1488,7 @@ export function createLocalWebLoginRoutes(
     privateReadiness,
     readAccountSecurityNotifications,
     ownMfaLifecycle,
+    webAccountAdministration,
     mfaPolicyManagement,
     webRecoveryCodeManagement,
     passkeyManagement,
@@ -1521,6 +1580,7 @@ export function createLocalWebLoginRoutes(
       "privateReadiness",
       "readAccountSecurityNotifications",
       "ownMfaLifecycle",
+      "webAccountAdministration",
       "mfaPolicyManagement",
       "webRecoveryCodeManagement",
       "passkeyManagement",
@@ -1725,6 +1785,8 @@ export function createLocalWebLoginRoutes(
               request.url === passkeyLoginPath)) ||
           (!!ownMfaLifecycle &&
             ownMfaMutationPaths.includes(request.url ?? "")) ||
+          (!!webAccountAdministration &&
+            request.url === webAdminAccountsPath + "/command") ||
           (!!mfaPolicyManagement &&
             request.url === mfaPolicyPath + "/change") ||
           (!!webRecoveryCodeManagement &&
@@ -2406,6 +2468,88 @@ export function createLocalWebLoginRoutes(
           return committed
             ? reply(response, 204, expire())
             : reply(response, 401);
+        } finally {
+          response.off("close", stop);
+          digest.fill(0);
+        }
+      }
+      if (
+        request.url === webAdminAccountsPath + "/invitations" ||
+        request.url === webAdminAccountsPath + "/command"
+      ) {
+        if (!trustedEdge || !webAccountAdministration || !isSessionIssued)
+          return reply(response, 404);
+        const read = request.url === webAdminAccountsPath + "/invitations";
+        if (
+          read
+            ? request.method !== "GET"
+            : request.method !== "POST" || !allowsMutation(request)
+        )
+          return reply(response, 403);
+        const peer = read ? null : transport.mutationClient(request);
+        if (!read && !peer) return reply(response, 403);
+        const token = cookies.read("session", request.rawHeaders);
+        if (!token) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (!session || !isSessionIssued(token)) return reply(response, 401);
+        const digest = readWebSessionDigest(token);
+        if (!digest) return reply(response, 401);
+        const controller = new AbortController();
+        const stop = () => controller.abort();
+        response.once("close", stop);
+        if (response.destroyed) stop();
+        try {
+          if (read) {
+            const result = await webAccountAdministration.read(
+              session.userId,
+              digest,
+            );
+            if (
+              (await resolveSession(token))?.userId !== session.userId ||
+              !isSessionIssued(token)
+            )
+              return reply(response, 401);
+            const view = adminAccountInvitationsSchema.safeParse(result);
+            return view.success
+              ? reply(response, 200, undefined, { items: view.data })
+              : reply(response, 403);
+          }
+          const body = await readBoundedLocalJson(
+            request.rawHeaders,
+            request,
+            maxBody,
+            adminAccountProofSchema,
+          );
+          if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+          if (response.destroyed) return;
+          const result = await webAccountAdministration.mutate(
+            peer!,
+            session.userId,
+            digest,
+            body.value.command,
+            body.value.password,
+            body.value.code,
+            body.value.confirmed,
+            controller.signal,
+          );
+          if (
+            !result ||
+            (await resolveSession(token))?.userId !== session.userId ||
+            !isSessionIssued(token)
+          )
+            return reply(response, 401);
+          const changed = adminAccountResultSchema.safeParse(result);
+          const expected =
+            body.value.command.action === "invite"
+              ? "issued"
+              : body.value.command.action === "cancel-invitation"
+                ? "cancelled"
+                : "disabled";
+          if (!changed.success || changed.data.kind !== expected)
+            return reply(response, 503);
+          // The bearer is returned once only in a no-store response to the
+          // authorized administrator. No query parameter or redirect.
+          return reply(response, 200, undefined, changed.data);
         } finally {
           response.off("close", stop);
           digest.fill(0);
