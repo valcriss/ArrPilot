@@ -497,12 +497,16 @@ async function startFixture(
       backupCode = codes[0];
       backupCodes = codes;
     }
+    // The setup-only operator proof uses the same fixed clock as its TOTP.
+    // Password verification can otherwise straddle the synthetic prior slot.
+    // Production browser/session clocks are unchanged.
+    const operatorNow = Date.now() - 30000;
     const local = recoveryMode
       ? null
       : await openOfflineAccountAdministration(
           seed.file,
           new globalThis.AbortController().signal,
-          adminRecoveryMode ? () => Date.now() - 30000 : Date.now,
+          adminRecoveryMode ? () => operatorNow : Date.now,
         );
     let invitation;
     try {
@@ -512,9 +516,7 @@ async function startFixture(
             owner,
             seed.password,
             adminRecoveryMode
-              ? localPreviewFixtureCode(
-                  Math.floor((Date.now() - 30000) / 30000),
-                )
+              ? localPreviewFixtureCode(Math.floor(operatorNow / 30000))
               : localPreviewFixtureCode(),
             vault.open,
           ))
