@@ -188,3 +188,7 @@ export type {
   ProductionReadGrant,
   ProductionReadGrantList,
 } from "./production-oauth-read-grant.mjs";
+
+export function createPasskeyRelyingParty(
+  origin: string,
+): Promise<import("./web-passkey-contract.mjs").PasskeyRelyingParty>;

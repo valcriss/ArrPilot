@@ -2,6 +2,7 @@ import { performance } from "node:perf_hooks";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import { isSupportedPassword } from "@arrpilot/security";
 import { normalizeAccountEmail } from "./account-email.js";
+import { canonicalIp } from "../network/canonical-ip.js";
 import { createLoginAttemptGuard } from "./login-attempt-guard.js";
 import {
   createWebLoginChallengeToken,
@@ -23,7 +24,10 @@ type Store = Pick<
         Awaited<ReturnType<typeof acquireStartupDatabase>>,
         { status: "verified" }
       >,
-      "recordSecurityNotification" | "completeWebLoginRecoveryCode"
+      | "recordSecurityNotification"
+      | "completeWebLoginRecoveryCode"
+      | "beginWebLoginPasskey"
+      | "completeWebLoginPasskey"
     >
   >;
 type Proof = NonNullable<
@@ -149,7 +153,7 @@ export function createPrivateWebLogin(
     peerIp: string,
     challenge: LoginChallenge,
     code: unknown,
-    kind: "totp" | "recovery" = "totp",
+    kind: "totp" | "recovery" | "passkey" = "totp",
   ) {
     if (closed) return null;
     try {
@@ -163,18 +167,26 @@ export function createPrivateWebLogin(
           if (pending.get(challenge) !== entry || time() >= entry.deadline)
             return null;
           const session =
-            kind === "recovery"
-              ? ((await store.completeWebLoginRecoveryCode?.(
+            kind === "passkey"
+              ? ((await store.completeWebLoginPasskey?.(
                   challenge,
                   proof,
-                  code,
+                  code as Parameters<
+                    NonNullable<Store["completeWebLoginPasskey"]>
+                  >[2],
                 )) ?? null)
-              : await store.completeWebLoginTotp(
-                  challenge,
-                  proof,
-                  code,
-                  openEnvelope,
-                );
+              : kind === "recovery"
+                ? ((await store.completeWebLoginRecoveryCode?.(
+                    challenge,
+                    proof,
+                    code,
+                  )) ?? null)
+                : await store.completeWebLoginTotp(
+                    challenge,
+                    proof,
+                    code,
+                    openEnvelope,
+                  );
           if (session === null) return null;
           // The database has committed and invalidated this proof. Consume the
           // application handle before its single successful return.
@@ -226,6 +238,40 @@ export function createPrivateWebLogin(
     return challenge === undefined ? null : complete(peerIp, challenge, code);
   }
 
+  async function beginPasskeyBrowser(
+    peerIp: string,
+    token: unknown,
+    rp: Parameters<NonNullable<Store["beginWebLoginPasskey"]>>[2],
+  ) {
+    const challenge = browserChallenge(token);
+    if (!challenge || closed || canonicalIp(peerIp) === null) return null;
+    try {
+      sweep(time());
+      const entry = pending.get(challenge),
+        proof = entry?.proof;
+      if (!entry || !proof || entry.checking) return null;
+      entry.checking = true;
+      try {
+        return (
+          (await store.beginWebLoginPasskey?.(challenge, proof, rp)) ?? null
+        );
+      } finally {
+        entry.checking = false;
+      }
+    } catch {
+      return null;
+    }
+  }
+  async function completePasskeyBrowser(
+    peerIp: string,
+    token: unknown,
+    response: Parameters<NonNullable<Store["completeWebLoginPasskey"]>>[2],
+  ) {
+    const challenge = browserChallenge(token);
+    return challenge === undefined
+      ? null
+      : complete(peerIp, challenge, response, "passkey");
+  }
   async function completeRecoveryBrowser(
     peerIp: string,
     token: unknown,
@@ -253,6 +299,8 @@ export function createPrivateWebLogin(
     cancel,
     beginBrowser,
     completeBrowser,
+    beginPasskeyBrowser,
+    completePasskeyBrowser,
     completeRecoveryBrowser,
     cancelBrowser,
     close,

@@ -266,6 +266,21 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
       "DATABASE_SCHEMA_LAYOUT",
     ],
     [
+      "missing passkey owner index",
+      "DROP INDEX account_passkey_credentials_owner_idx",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "altered passkey owner index",
+      "DROP INDEX account_passkey_credentials_owner_idx; CREATE INDEX account_passkey_credentials_owner_idx ON account_passkey_credentials(user_id)",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing passkey credentials table",
+      "DROP TABLE account_passkey_credentials",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
       "missing accounts table",
       "DROP TABLE user_accounts",
       "DATABASE_SCHEMA_LAYOUT",

@@ -46,6 +46,10 @@ const fixtureOtherSessionId = "f0000000-0000-4000-8000-000000000002";
 import { readWebSessionDigest } from "../../packages/security/src/web-session-token.mjs";
 import { generateRecoveryCodesOffline } from "../../packages/database/dist/account-recovery-codes.js";
 import { createWebPasswordChange } from "../../apps/server/dist/application/web-password-change.js";
+import { createWebRecoveryCodeManagement } from "../../apps/server/dist/application/web-recovery-code-management.js";
+import { createWebPasskeyManagement } from "../../apps/server/dist/application/web-passkey-management.js";
+import { createPasskeyRelyingParty } from "../../packages/database/dist/index.mjs";
+import { fixtureAuthenticator } from "../../packages/database/test/webauthn-test-fixture.mjs";
 const hostname = "invitation.arrpilot.example.com";
 const address = "recipient@fixture.invalid";
 const password = "An explicitly fictitious invitation passphrase";
@@ -119,6 +123,8 @@ async function startFixture(
   sessionMode = false,
   extendedMode = false,
   passwordChangeMode = false,
+  passkeyMode = false,
+  webRecoveryMode = false,
 ) {
   const cleanup = [];
   const root = await mkdtemp(
@@ -265,7 +271,9 @@ async function startFixture(
     await chmod(file, 0o600);
     const { key, cert, ca } = production
       ? await makeFixtureCertificate(hostname)
-      : await makeLoopbackMcpFixtureCertificate();
+      : passkeyMode
+        ? await makeFixtureCertificate("localhost")
+        : await makeLoopbackMcpFixtureCertificate();
     const targets = [];
     edge = edgeServer({ key, cert }, (req, res) => {
       if (!backend) return res.writeHead(503).end();
@@ -304,7 +312,7 @@ async function startFixture(
     await once(edge, "listening");
     const origin =
       "https://" +
-      (production ? hostname : "127.0.0.1") +
+      (production ? hostname : passkeyMode ? "localhost" : "127.0.0.1") +
       ":" +
       edge.address().port;
     if (production)
@@ -352,10 +360,27 @@ async function startFixture(
             queue.run(null, operation),
           )
         : null;
+      const webRecovery = webRecoveryMode
+        ? createWebRecoveryCodeManagement(lease, vault.open, (op) =>
+            queue.run(null, op),
+          )
+        : null;
+      const rp = passkeyMode ? await createPasskeyRelyingParty(origin) : null;
+      const passkeys = rp
+        ? createWebPasskeyManagement(lease, vault.open, rp, (operation) =>
+            queue.run(null, operation),
+          )
+        : null;
       const web = createLocalWebLoginRoutes({
         port: 8080,
         trustedEdge: edgeOptions,
-        login,
+        login: passkeys
+          ? {
+              ...login,
+              beginPasskeyBrowser: (peer, token) =>
+                login.beginPasskeyBrowser(peer, token, rp),
+            }
+          : login,
         resolveSession: sessionMode
           ? async (token) => {
               const session = await resolveWebSession(
@@ -372,6 +397,35 @@ async function startFixture(
           ? {
               isSessionIssued: (token) => issued.has(token),
               readLocalWebSessions: lease.readLocalWebSessions,
+              ...(webRecoveryMode
+                ? {
+                    webRecoveryCodeManagement: {
+                      count: (actor, digest) =>
+                        lease.countOwnWebRecoveryCodes(actor, digest),
+                      generate: (...args) => webRecovery.generate(...args),
+                    },
+                  }
+                : {}),
+              ...(passkeyMode
+                ? {
+                    passkeyManagement: {
+                      list: (actor, digest) =>
+                        lease.listOwnWebPasskeys(actor, digest),
+                      begin: (...args) => passkeys.begin(...args),
+                      cancel: (...args) => passkeys.cancel(...args),
+                      complete: async (...args) => {
+                        const accepted = await passkeys.complete(...args);
+                        if (accepted) issued.clear();
+                        return accepted;
+                      },
+                      revoke: async (...args) => {
+                        const accepted = await passkeys.revoke(...args);
+                        if (accepted) issued.clear();
+                        return accepted;
+                      },
+                    },
+                  }
+                : {}),
               ...(passwordChangeMode
                 ? { changeOwnWebPassword: (...args) => change.change(...args) }
                 : {}),
@@ -408,7 +462,12 @@ async function startFixture(
                   "data-packaged-preview>",
                   extendedMode
                     ? passwordChangeMode
-                      ? "data-packaged-preview data-private-web-sessions data-private-web-session-activity data-private-web-password-change>"
+                      ? "data-packaged-preview data-private-web-sessions data-private-web-session-activity data-private-web-password-change" +
+                        (passkeyMode ? " data-private-web-passkeys" : "") +
+                        (webRecoveryMode
+                          ? " data-private-web-recovery-codes"
+                          : "") +
+                        ">"
                       : "data-packaged-preview data-private-web-sessions data-private-web-session-activity>"
                     : "data-packaged-preview data-private-web-sessions>",
                 ),
@@ -423,6 +482,8 @@ async function startFixture(
         },
         async close() {
           try {
+            webRecovery?.close();
+            passkeys?.close();
             change?.close();
             reset.close();
             await enrollment.close();
@@ -454,7 +515,11 @@ async function startFixture(
           {
             host: "127.0.0.1",
             port: edge.address().port,
-            ...(production ? { servername: hostname } : {}),
+            ...(production
+              ? { servername: hostname }
+              : passkeyMode
+                ? { servername: "localhost" }
+                : {}),
             ca,
             headers: {
               Host: new globalThis.URL(origin).host,
@@ -1451,6 +1516,365 @@ for (const locale of ["fr-FR", "en-GB"]) {
         expect(await verifyPassword(oldPassword, row.password_hash)).toBe(
           false,
         );
+      } finally {
+        await f.close();
+      }
+    });
+  });
+}
+
+test("production owner enrolls a passkey after fresh password and TOTP and signs in with a real signed assertion over HTTPS", async () => {
+  const f = await startFixture(true, false, true, true, true, true, true);
+  try {
+    const path = "/api/v1/demo/login/",
+      endpoint = "/api/v1/private/account/passkeys";
+    const authenticator = fixtureAuthenticator(
+      f.origin,
+      new globalThis.URL(f.origin).hostname,
+    );
+    const p = await f.send(path + "password", {
+      email: address,
+      password: oldPassword,
+    });
+    const challenge = p.cookies[0].split(";")[0];
+    const r = await f.send(
+      path + "recovery",
+      { code: f.backupCode },
+      challenge,
+    );
+    expect(r.status).toBe(204);
+    const session = r.cookies
+      .find((c) => c.startsWith("__Host-arrpilot-session="))
+      .split(";")[0];
+    const proof = { password: oldPassword, code: resetCode() };
+    expect((await f.send(endpoint + "/begin", proof)).status).toBe(401);
+    expect(
+      (
+        await f.send(endpoint + "/begin", proof, session, {
+          Origin: "https://wrong.invalid",
+        })
+      ).status,
+    ).toBe(403);
+    const prepared = await f.send(endpoint + "/begin", proof, session);
+    expect(prepared.status).toBe(200);
+    const { token, options } = JSON.parse(prepared.body);
+    expect(options.rp.id).toBe(new globalThis.URL(f.origin).hostname);
+    const reg = authenticator.registration(options.challenge);
+    const done = await f.send(
+      endpoint + "/complete",
+      { token, response: reg },
+      session,
+    );
+    expect(done.status).toBe(204);
+    expect(done.cookies.every((c) => c.includes("Max-Age=0"))).toBe(true);
+    expect((await f.send(endpoint, undefined, session)).status).toBe(401);
+    expect((await f.send(path + "passkey/options", {})).status).toBe(401);
+    const next = await f.send(path + "password", {
+      email: address,
+      password: oldPassword,
+    });
+    const cookie = next.cookies[0].split(";")[0];
+    const begin = await f.send(path + "passkey/options", {}, cookie);
+    expect(begin.status).toBe(200);
+    const opts = JSON.parse(begin.body);
+    const assertion = authenticator.assertion(opts.challenge, 1);
+    const login = await f.send(path + "passkey", assertion, cookie);
+    expect(login.status).toBe(204);
+    expect((await f.send(path + "passkey", assertion, cookie)).status).toBe(
+      401,
+    );
+    const fresh = login.cookies
+      .find((c) => c.startsWith("__Host-arrpilot-session="))
+      .split(";")[0];
+    const list = await f.send(endpoint, undefined, fresh);
+    expect(list.status).toBe(200);
+    const listed = JSON.parse(list.body).items;
+    expect(listed).toHaveLength(1);
+    expect(listed[0].lastUsedAtMs).toBeGreaterThan(0);
+    expect(list.body).not.toContain(authenticator.id);
+    expect(
+      f.withDb(
+        (db) =>
+          db
+            .prepare(
+              "SELECT count(*) AS n FROM account_passkey_credentials WHERE user_id=?",
+            )
+            .get(resetTarget).n,
+      ),
+    ).toBe(1);
+    expect(
+      f.withDb(
+        (db) =>
+          db
+            .prepare("SELECT revoked_at_ms FROM web_sessions WHERE id=?")
+            .get(fixtureAdminSessionId).revoked_at_ms,
+      ),
+    ).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+for (const locale of ["fr-FR", "en-GB"]) {
+  test.describe(locale + " Web passkeys", () => {
+    test.use({ locale });
+    test("virtual authenticator registers and signs in through the real Web UI", async ({
+      page,
+      context,
+    }) => {
+      const f = await startFixture(false, false, true, true, true, true, true);
+      const cdp = await context.newCDPSession(page);
+      let authenticatorId;
+      try {
+        await cdp.send("WebAuthn.enable");
+        ({ authenticatorId } = await cdp.send(
+          "WebAuthn.addVirtualAuthenticator",
+          {
+            options: {
+              protocol: "ctap2",
+              transport: "usb",
+              hasResidentKey: true,
+              hasUserVerification: true,
+              isUserVerified: true,
+              automaticPresenceSimulation: true,
+            },
+          },
+        ));
+        const fr = locale.startsWith("fr");
+        await page.goto(f.origin + "/login");
+        await page.locator("#email").fill(address);
+        await page.locator("#password").fill(oldPassword);
+        await page.locator('button[type="submit"]').click();
+        await page.locator("#recovery-choice").click();
+        await page.locator("#code").fill(f.backupCode);
+        await page.locator('button[type="submit"]').click();
+        const panel = page.locator(
+          'section[aria-labelledby="own-passkeys-title"]',
+        );
+        await expect(panel).toBeVisible();
+        await page
+          .getByRole("combobox", { name: /Langue|Language/u })
+          .selectOption(fr ? "fr" : "en");
+        await panel
+          .getByRole("button", {
+            name: fr ? "Ajouter une clé d’accès" : "Add a passkey",
+          })
+          .click();
+        await panel.locator('[name="password"]').fill(oldPassword);
+        await panel.locator('[name="code"]').fill(resetCode());
+        const registered = page.waitForResponse(
+          (r) =>
+            r.url() === f.origin + "/api/v1/private/account/passkeys/complete",
+        );
+        await panel
+          .getByRole("button", {
+            name: fr ? "Enregistrer la clé" : "Register passkey",
+          })
+          .click();
+        expect((await registered).status()).toBe(204);
+        await expect(page).toHaveURL(f.origin + "/login");
+        expect(
+          (await context.cookies(f.origin)).some(
+            (c) => c.name === "__Host-arrpilot-session",
+          ),
+        ).toBe(false);
+        await page.locator("#email").fill(address);
+        await page.locator("#password").fill(oldPassword);
+        await page.locator('button[type="submit"]').click();
+        await expect(page.locator("#code")).toBeVisible();
+        const authenticated = page.waitForResponse(
+          (r) => r.url() === f.origin + "/api/v1/demo/login/passkey",
+        );
+        await page.locator("#passkey-choice").click();
+        expect((await authenticated).status()).toBe(204);
+        await expect(panel).toBeVisible();
+        await expect(
+          panel.getByRole("button", {
+            name: /Révoquer cette clé|Revoke this passkey/u,
+          }),
+        ).toHaveCount(1);
+        expect(
+          (await cdp.send("WebAuthn.getCredentials", { authenticatorId }))
+            .credentials,
+        ).toHaveLength(1);
+      } finally {
+        if (authenticatorId)
+          await cdp.send("WebAuthn.removeVirtualAuthenticator", {
+            authenticatorId,
+          });
+        await cdp.detach();
+        await f.close();
+      }
+    });
+  });
+}
+test("production owner regenerates one-time recovery codes over verified HTTPS and old set cannot sign in", async () => {
+  const f = await startFixture(
+    true,
+    false,
+    true,
+    true,
+    true,
+    true,
+    false,
+    true,
+  );
+  try {
+    const path = "/api/v1/demo/login/",
+      endpoint = "/api/v1/private/account/recovery-codes";
+    const p = await f.send(path + "password", {
+      email: address,
+      password: oldPassword,
+    });
+    const oldChallenge = p.cookies[0].split(";")[0];
+    const logged = await f.send(
+      path + "recovery",
+      { code: f.backupCode },
+      oldChallenge,
+    );
+    expect(logged.status).toBe(204);
+    const session = logged.cookies
+      .find((c) => c.startsWith("__Host-arrpilot-session="))
+      .split(";")[0];
+    const before = await f.send(endpoint, undefined, session);
+    expect(JSON.parse(before.body)).toEqual({ remaining: 9 });
+    expect(before.body).not.toContain(f.backupCodes[1]);
+    const proof = { password: oldPassword, code: resetCode(), confirmed: true };
+    expect((await f.send(endpoint + "/generate", proof)).status).toBe(401);
+    expect(
+      (
+        await f.send(
+          endpoint + "/generate",
+          { ...proof, confirmed: false },
+          session,
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await f.send(endpoint + "/generate", proof, session, {
+          Origin: "https://wrong.invalid",
+        })
+      ).status,
+    ).toBe(403);
+    const generated = await f.send(endpoint + "/generate", proof, session);
+    expect(generated.status).toBe(200);
+    expect(generated.headers["cache-control"]).toBe("no-store");
+    const { codes } = JSON.parse(generated.body);
+    expect(codes).toHaveLength(10);
+    expect(codes.every((c) => !f.backupCodes.includes(c))).toBe(true);
+    expect((await f.send(endpoint + "/generate", proof, session)).status).toBe(
+      401,
+    );
+    const after = await f.send(endpoint, undefined, session);
+    expect(after.status).toBe(200);
+    expect(JSON.parse(after.body)).toEqual({ remaining: 10 });
+    expect(after.body).not.toContain(codes[0]);
+    const fresh = await f.send(path + "password", {
+      email: address,
+      password: oldPassword,
+    });
+    const challenge = fresh.cookies[0].split(";")[0];
+    expect(
+      (await f.send(path + "recovery", { code: f.backupCodes[1] }, challenge))
+        .status,
+    ).toBe(401);
+    const accepted = await f.send(
+      path + "recovery",
+      { code: codes[0] },
+      challenge,
+    );
+    expect(accepted.status).toBe(204);
+    expect(
+      JSON.parse((await f.send(endpoint, undefined, session)).body),
+    ).toEqual({ remaining: 9 });
+    expect(
+      f.withDb(
+        (db) =>
+          db
+            .prepare("SELECT revoked_at_ms FROM web_sessions WHERE id=?")
+            .get(fixtureAdminSessionId).revoked_at_ms,
+      ),
+    ).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+for (const locale of ["fr-FR", "en-GB"]) {
+  test.describe(locale + " Web recovery code management", () => {
+    test.use({ locale });
+    test("owner regenerates recovery codes once through Web UI and uses a new code in another session", async ({
+      page,
+      context,
+    }) => {
+      const f = await startFixture(
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        false,
+        true,
+      );
+      try {
+        const fr = locale.startsWith("fr");
+        const login = async (code) => {
+          await page.goto(f.origin + "/login");
+          await page.locator("#email").fill(address);
+          await page.locator("#password").fill(oldPassword);
+          await page.locator('button[type="submit"]').click();
+          await page.locator("#recovery-choice").click();
+          await page.locator("#code").fill(code);
+          await page.locator('button[type="submit"]').click();
+        };
+        await login(f.backupCode);
+        const panel = page.locator(
+          'section[aria-labelledby="own-recovery-codes-title"]',
+        );
+        await expect(panel).toBeVisible();
+        await page
+          .getByRole("combobox", { name: /Langue|Language/u })
+          .selectOption(fr ? "fr" : "en");
+        await expect(panel.locator("strong")).toHaveText("9");
+        await panel
+          .getByRole("button", {
+            name: fr ? "Générer dix nouveaux codes" : "Generate ten new codes",
+          })
+          .click();
+        await panel.locator('[name="password"]').fill(oldPassword);
+        await panel.locator('[name="code"]').fill(resetCode());
+        await panel.locator('[name="confirmed"]').check();
+        const generation = page.waitForResponse(
+          (r) =>
+            r.url() ===
+            f.origin + "/api/v1/private/account/recovery-codes/generate",
+        );
+        await panel
+          .getByRole("button", {
+            name: fr ? "Confirmer le renouvellement" : "Confirm regeneration",
+          })
+          .click();
+        expect((await generation).status()).toBe(200);
+        const list = panel.locator("ol code");
+        await expect(list).toHaveCount(10);
+        const newCode = await list.first().textContent();
+        expect(newCode).toMatch(/^arc1_/u);
+        await panel
+          .getByRole("button", {
+            name: fr
+              ? "J’ai conservé mes codes, masquer"
+              : "I have saved my codes, hide them",
+          })
+          .click();
+        await expect(list).toHaveCount(0);
+        await page.reload();
+        await expect(panel.locator("strong")).toHaveText("10");
+        await expect(list).toHaveCount(0);
+        // Independent browser authentication, without logging any code or
+        // using it as a locator in snapshots.
+        await context.clearCookies();
+        await login(newCode);
+        await expect(panel.locator("strong")).toHaveText("9");
       } finally {
         await f.close();
       }

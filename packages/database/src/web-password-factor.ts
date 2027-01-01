@@ -40,10 +40,14 @@ async function readOnly<T>(
 const adminProofTtlMs = 120_000;
 const maxEnrollmentCodeAttempts = 5;
 
-declare const proofBrand: unique symbol;
-export type AdminEnrollmentPasswordProof = Readonly<{
-  [proofBrand]: true;
-}>;
+import type {
+  AdminEnrollmentPasswordProof,
+  WebLoginPasswordProof,
+} from "./web-password-factor-contract.mjs";
+export type {
+  AdminEnrollmentPasswordProof,
+  WebLoginPasswordProof,
+} from "./web-password-factor-contract.mjs";
 
 function passwordOwner(normalizedEmail: string, adminOnly: boolean) {
   return {
@@ -296,8 +300,12 @@ export function createAdminEnrollmentProofs(
   };
 }
 
-declare const webLoginProofBrand: unique symbol;
-export type WebLoginPasswordProof = Readonly<{ [webLoginProofBrand]: true }>;
+import { beginPasskeyLoginUnderLease } from "./web-passkey-login.js";
+import type {
+  PasskeyRelyingParty,
+  AuthenticationResponseJSON,
+} from "./web-passkey-contract.mjs";
+
 const webLoginProofTtlMs = 120_000;
 const maxLoginTotpAttempts = 5;
 
@@ -322,6 +330,10 @@ export function createWebLoginPasswordProofs(
     credential: CredentialSnapshot;
     roleKey: string;
     prolonged: boolean;
+    passkey?: NonNullable<
+      Awaited<ReturnType<typeof beginPasskeyLoginUnderLease>>
+    >;
+    passkeyUnavailable?: boolean;
     totpAttempts?: number;
     completing?: boolean;
   };
@@ -419,6 +431,77 @@ export function createWebLoginPasswordProofs(
       });
     },
 
+    async beginPasskey(
+      attempt: object,
+      proof: WebLoginPasswordProof,
+      rp: PasskeyRelyingParty,
+    ) {
+      const entry = entries.get(proof);
+      if (
+        !entry ||
+        entry.attempt !== attempt ||
+        entry.completing ||
+        !active(attempt, entry.startedAt) ||
+        (entry.totpAttempts ?? 0) >= maxLoginTotpAttempts ||
+        entry.passkeyUnavailable
+      )
+        return null;
+      if (entry.passkey) return entry.passkey.options;
+      entry.completing = true;
+      try {
+        const live = () =>
+          entries.get(proof) === entry && active(attempt, entry.startedAt);
+        const ceremony = await beginPasskeyLoginUnderLease(
+          canonical,
+          readScoped,
+          {
+            ...entry.credential,
+            emailNormalized: entry.owner.is.emailNormalized,
+            roleKey: entry.roleKey,
+          },
+          rp,
+          entry.prolonged,
+          live,
+          wallNow,
+        );
+        if (!ceremony || !live()) {
+          entry.passkeyUnavailable = true;
+          return null;
+        }
+        entry.passkey = ceremony;
+        return ceremony.options;
+      } finally {
+        entry.completing = false;
+      }
+    },
+    async completePasskey(
+      attempt: object,
+      proof: WebLoginPasswordProof,
+      response: AuthenticationResponseJSON,
+    ): Promise<{ token: string } | null> {
+      const entry = entries.get(proof);
+      if (
+        !entry ||
+        entry.attempt !== attempt ||
+        entry.completing ||
+        !active(attempt, entry.startedAt)
+      )
+        return null;
+      const used = entry.totpAttempts ?? 0;
+      if (used >= maxLoginTotpAttempts) return null;
+      entry.totpAttempts = used + 1;
+      const ceremony = entry.passkey;
+      delete entry.passkey;
+      if (!ceremony) return null;
+      entry.completing = true;
+      try {
+        const session = await ceremony.complete(response);
+        if (session) entries.delete(proof);
+        return session;
+      } finally {
+        entry.completing = false;
+      }
+    },
     async completeTotp(
       attempt: object,
       proof: WebLoginPasswordProof,

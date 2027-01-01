@@ -30,6 +30,7 @@ model UserAccount {
   receivedPasswordReset PasswordResetLink? @relation("PasswordResetTarget")
   issuedPasswordResets PasswordResetLink[] @relation("PasswordResetIssuer")
   passwordResetQuota PasswordResetQuota[]
+  passkeyHandle AccountPasskeyHandle?
   recoveryCodes AccountRecoveryCode[]
   incidentAcknowledgements ArrHealthAlertAcknowledgement[]
   downloadIncidentAcknowledgements ArrDownloadIncident[]
@@ -1790,4 +1791,28 @@ model AccountRecoveryCode {
   user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
   @@index([userId],map:"account_recovery_codes_user_idx")
   @@map("account_recovery_codes")
+}
+
+model AccountPasskeyHandle {
+  userId String @id @map("user_id")
+  handle String @unique
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  credentials AccountPasskeyCredential[]
+  @@map("account_passkey_handles")
+}
+model AccountPasskeyCredential {
+  id String @id
+  userId String @map("user_id")
+  credentialId String @unique @map("credential_id")
+  publicKey Bytes @map("public_key")
+  counter BigInt
+  deviceType String @map("device_type")
+  backedUp Boolean @map("backed_up")
+  transportsJson String @map("transports_json")
+  createdAtMs BigInt @map("created_at_ms")
+  lastUsedAtMs BigInt? @map("last_used_at_ms")
+  revokedAtMs BigInt? @map("revoked_at_ms")
+  owner AccountPasskeyHandle @relation(fields:[userId],references:[userId],onDelete:Cascade,onUpdate:Restrict)
+  @@index([userId,revokedAtMs,id],map:"account_passkey_credentials_owner_idx")
+  @@map("account_passkey_credentials")
 }

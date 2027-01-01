@@ -1309,3 +1309,157 @@ test("only an explicit password proof option grants a thirty-day Web session wit
   }
   assert.deepEqual(rows(), [day, 30 * day, 30 * day]);
 });
+
+test("passkey is a real signed alternative factor bound to the exact password proof, counter and lifetime", async (t) => {
+  const { lease, file, withDb, admin, input, vault } = await enrolledFixture(t);
+  const { fixtureAuthenticator } =
+    await import("../../../packages/database/test/webauthn-test-fixture.mjs");
+  const {
+    relyingParty,
+    newWebAuthnChallenge,
+    newWebAuthnUserHandle,
+    verifyPasskeyRegistration,
+  } = await import("../../../packages/database/dist/webauthn-proof.js");
+  const rp = relyingParty("https://arrpilot.example.com"),
+    handle = newWebAuthnUserHandle(),
+    f = fixtureAuthenticator(rp.origin, rp.rpID),
+    reg = newWebAuthnChallenge();
+  const key = await verifyPasskeyRegistration(rp, reg, f.registration(reg));
+  assert.ok(key);
+  const a = {},
+    unavailable = await lease.issueWebLoginPasswordProof(
+      a,
+      loginEmail,
+      input.password,
+    );
+  assert.ok(unavailable);
+  assert.equal(await lease.beginWebLoginPasskey(a, unavailable, rp), null);
+  assert.equal(await lease.beginWebLoginPasskey(a, unavailable, rp), null);
+  const id = "90000000-0000-4000-8000-000000000001",
+    clock = Date.now();
+  withDb((db) => {
+    db.prepare("INSERT INTO account_passkey_handles VALUES(?,?)").run(
+      admin.id,
+      handle,
+    );
+    db.prepare(
+      "INSERT INTO account_passkey_credentials VALUES(?,?,?,?,?,?,?,?,?,NULL,NULL)",
+    ).run(
+      id,
+      admin.id,
+      key.id,
+      key.publicKey,
+      0,
+      key.deviceType,
+      0,
+      JSON.stringify(key.transports),
+      clock - 1000,
+    );
+  });
+  const b = {},
+    proof = await lease.issueWebLoginPasswordProof(
+      b,
+      loginEmail,
+      input.password,
+      true,
+    );
+  assert.ok(proof);
+  assert.equal(await lease.beginWebLoginPasskey(a, proof, rp), null);
+  assert.equal(await lease.completeWebLoginPasskey(a, proof, {}), null);
+  assert.equal(await lease.completeWebLoginPasskey(b, proof, {}), null);
+  const options = await lease.beginWebLoginPasskey(b, proof, rp);
+  assert.ok(options);
+  assert.deepEqual(await lease.beginWebLoginPasskey(b, proof, rp), options);
+  assert.equal(options.allowCredentials[0].id, key.id);
+  const assertion = f.assertion(options.challenge, 1, { handle });
+  const results = await Promise.all([
+    lease.completeWebLoginPasskey(b, proof, assertion),
+    lease.completeWebLoginPasskey(b, proof, assertion),
+  ]);
+  assert.equal(results.filter(Boolean).length, 1);
+  assert.equal(await lease.completeWebLoginPasskey(b, proof, assertion), null);
+  const snapshot = await lease.readWebSession(
+    readWebSessionDigest(results.find(Boolean).token),
+  );
+  assert.equal(
+    snapshot.absoluteExpiresAtMs - snapshot.createdAtMs,
+    2592000000n,
+  );
+  assert.equal(snapshot.userId, admin.id);
+  const counter = () =>
+    withDb(
+      (db) =>
+        db
+          .prepare("SELECT counter FROM account_passkey_credentials WHERE id=?")
+          .get(id).counter,
+    );
+  assert.equal(counter(), 1);
+  const registry = createWebLoginPasswordProofs(
+    file,
+    (op) => op(),
+    () => 1,
+    Date.now,
+  );
+  const next = async () => {
+    const attempt = {},
+      p = await registry.issue(attempt, loginEmail, input.password);
+    assert.ok(p);
+    return [attempt, p];
+  };
+  const exhausted = await next();
+  for (let i = 0; i < 5; i++)
+    assert.equal(
+      await registry.completeTotp(...exhausted, "not-a-code", vault.open),
+      null,
+    );
+  assert.equal(await registry.beginPasskey(...exhausted, rp), null);
+  assert.equal(await registry.completePasskey(...exhausted, assertion), null);
+  const second = await next(),
+    opts = await registry.beginPasskey(...second, rp);
+  assert.ok(opts);
+  assert.equal(
+    await registry.completePasskey(
+      ...second,
+      f.assertion(opts.challenge, 1, { handle }),
+    ),
+    null,
+  );
+  assert.equal(counter(), 1);
+  const fresh = await registry.beginPasskey(...second, rp);
+  assert.ok(fresh);
+  withDb((db) =>
+    db.exec(
+      "CREATE TRIGGER fixture_fail_passkey_session BEFORE INSERT ON web_sessions BEGIN SELECT RAISE(ABORT,'fixture');END",
+    ),
+  );
+  assert.equal(
+    await registry.completePasskey(
+      ...second,
+      f.assertion(fresh.challenge, 2, { handle }),
+    ),
+    null,
+  );
+  assert.equal(counter(), 1);
+  withDb((db) => db.exec("DROP TRIGGER fixture_fail_passkey_session"));
+  const afterRollback = await registry.beginPasskey(...second, rp);
+  assert.ok(afterRollback);
+  assert.ok(
+    await registry.completePasskey(
+      ...second,
+      f.assertion(afterRollback.challenge, 2, { handle }),
+    ),
+  );
+  assert.equal(counter(), 2);
+  const cancelled = await next(),
+    cancelOptions = await registry.beginPasskey(...cancelled, rp);
+  assert.ok(cancelOptions);
+  registry.cancel(cancelled[0]);
+  assert.equal(
+    await registry.completePasskey(
+      ...cancelled,
+      f.assertion(cancelOptions.challenge, 3, { handle }),
+    ),
+    null,
+  );
+  assert.equal(counter(), 2);
+});

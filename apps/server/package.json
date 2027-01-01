@@ -28,6 +28,7 @@
     "@arrpilot/database": "workspace:*",
     "@arrpilot/security": "workspace:*",
     "@modelcontextprotocol/server": "2.6.0",
+    "@simplewebauthn/server": "14.2.1",
     "fastify": "5.12.10",
     "oidc-provider": "9.16.3",
     "zod": "4.6.7"

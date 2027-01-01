@@ -546,3 +546,479 @@ test("owner password change uses only admitted identity and expires both cookies
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("passkey Web routes require an admitted owner, strict proof and committed result", async () => {
+  let routes: ReturnType<typeof createLocalWebLoginRoutes>;
+  const server = createServer((req, res) => void routes(req, res)).listen(
+    0,
+    "127.0.0.1",
+  );
+  try {
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error("fixture");
+    const port = address.port;
+    const passkeyToken = "pk1_" + "A".repeat(43),
+      id = "a0000000-0000-4000-8000-000000000001";
+    const options = {
+      challenge: "AA",
+      rp: { name: "ArrPilot", id: "arrpilot.example.com" },
+      user: { id: "AA", name: "owner@fixture.invalid", displayName: "Fixture" },
+      pubKeyCredParams: [{ type: "public-key" as const, alg: -7 }],
+    };
+    const requestOptions = {
+      challenge: "AA",
+      rpId: "arrpilot.example.com",
+      allowCredentials: [{ type: "public-key" as const, id: "AA" }],
+      userVerification: "required" as const,
+    };
+    const registration = {
+      id: "AA",
+      rawId: "AA",
+      type: "public-key",
+      response: { clientDataJSON: "AA", attestationObject: "AA" },
+      clientExtensionResults: {},
+    };
+    const assertion = {
+      id: "AA",
+      rawId: "AA",
+      type: "public-key",
+      response: {
+        clientDataJSON: "AA",
+        authenticatorData: "AA",
+        signature: "AA",
+        userHandle: null,
+      },
+      clientExtensionResults: {},
+    };
+    let active = true,
+      issued = true,
+      remaining: number | null = 86400;
+    const list = vi.fn(async (): Promise<unknown> => ({ items: [] }));
+    const begin = vi.fn(
+      async (): Promise<{ token: string; options: typeof options } | null> => ({
+        token: passkeyToken,
+        options,
+      }),
+    );
+    const cancel = vi.fn();
+    const complete = vi.fn(async () => true);
+    const revoke = vi.fn(async () => true);
+    const beginLogin = vi.fn(
+      async (): Promise<typeof requestOptions | null> => requestOptions,
+    );
+    const completeLogin = vi.fn(
+      async (): Promise<{ token: string } | null> => ({ token }),
+    );
+    routes = createLocalWebLoginRoutes({
+      port,
+      trustedEdge,
+      login: {
+        beginBrowser: async () => null,
+        completeBrowser: async () => null,
+        cancelBrowser: async () => {},
+        completeRecoveryBrowser: async () => null,
+        beginPasskeyBrowser: beginLogin,
+        completePasskeyBrowser: completeLogin,
+      },
+      resolveSession: async (supplied) =>
+        active && supplied === token ? { userId: "owner" } : null,
+      isSessionIssued: () => issued,
+      revokeSession: async () => true,
+      readSessionCookieLifetime: async () => remaining,
+      passkeyManagement: { list, begin, cancel, complete, revoke },
+    });
+    const cookies = createWebAuthCookies("production", secretKey);
+    const ownerCookie = cookies.set("session", token, 900).split(";")[0]!;
+    const challengeCookie = cookies
+      .set("challenge", challenge, 90)
+      .split(";")[0]!;
+    const endpoint = "/api/v1/private/account/passkeys",
+      loginEndpoint = "/api/v1/demo/login/passkey";
+    const proof = { password: "A fictitious current password", code: "123456" };
+    function send(
+      path: string,
+      body?: unknown,
+      c?: string,
+      requestOrigin = origin,
+    ) {
+      const encoded = body === undefined ? undefined : JSON.stringify(body);
+      return new Promise<{ status: number; cookies: string[]; body: string }>(
+        (resolve, reject) => {
+          const req = request(
+            {
+              host: "127.0.0.1",
+              port,
+              path,
+              method: encoded === undefined ? "GET" : "POST",
+              headers: {
+                Host: "arrpilot.example.com",
+                "X-Forwarded-Proto": "https",
+                "X-Forwarded-For": "203.0.113.12",
+                ...(encoded === undefined
+                  ? {}
+                  : {
+                      "Content-Type": "application/json",
+                      "Content-Length": Buffer.byteLength(encoded),
+                      Origin: requestOrigin,
+                      "Sec-Fetch-Site": "same-origin",
+                    }),
+                ...(c ? { Cookie: c } : {}),
+              },
+            },
+            (res) => {
+              let body = "";
+              res.setEncoding("utf8");
+              res.on("data", (chunk) => (body += chunk));
+              res.on("end", () =>
+                resolve({
+                  status: res.statusCode!,
+                  cookies: res.headers["set-cookie"] ?? [],
+                  body,
+                }),
+              );
+            },
+          );
+          req.on("error", reject);
+          req.end(encoded);
+        },
+      );
+    }
+    expect((await send(endpoint, undefined)).status).toBe(401);
+    expect((await send(endpoint, {}, ownerCookie)).status).toBe(404);
+    issued = false;
+    expect((await send(endpoint, undefined, ownerCookie)).status).toBe(401);
+    issued = true;
+    active = false;
+    expect((await send(endpoint, undefined, ownerCookie)).status).toBe(401);
+    active = true;
+    expect((await send(endpoint, undefined, ownerCookie)).status).toBe(200);
+    list.mockResolvedValueOnce({
+      items: [{ id, credentialId: "not-exposed" }],
+    });
+    expect((await send(endpoint, undefined, ownerCookie)).status).toBe(503);
+    list.mockImplementationOnce(async () => {
+      active = false;
+      return { items: [] };
+    });
+    expect((await send(endpoint, undefined, ownerCookie)).status).toBe(401);
+    active = true;
+    expect(
+      (await send(endpoint + "/begin", undefined, ownerCookie)).status,
+    ).toBe(403);
+    expect(
+      (
+        await send(
+          endpoint + "/begin",
+          proof,
+          ownerCookie,
+          "https://wrong.invalid",
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await send(
+          endpoint + "/begin",
+          { ...proof, actor: "another" },
+          ownerCookie,
+        )
+      ).status,
+    ).toBe(400);
+    expect(begin).not.toHaveBeenCalled();
+    begin.mockResolvedValueOnce(null);
+    expect((await send(endpoint + "/begin", proof, ownerCookie)).status).toBe(
+      401,
+    );
+    const prepared = await send(endpoint + "/begin", proof, ownerCookie);
+    expect(prepared.status).toBe(200);
+    expect(JSON.parse(prepared.body)).toEqual({ token: passkeyToken, options });
+    expect(begin).toHaveBeenLastCalledWith(
+      "203.0.113.12",
+      "owner",
+      expect.any(Uint8Array),
+      proof.password,
+      proof.code,
+      expect.any(AbortSignal),
+    );
+    expect(
+      (await send(endpoint + "/cancel", { token: "bad" }, ownerCookie)).status,
+    ).toBe(400);
+    expect(
+      (await send(endpoint + "/cancel", { token: passkeyToken }, ownerCookie))
+        .status,
+    ).toBe(204);
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(
+      "owner",
+      expect.any(Uint8Array),
+      passkeyToken,
+    );
+    expect(
+      (
+        await send(
+          endpoint + "/complete",
+          {
+            token: passkeyToken,
+            response: { ...registration, actor: "other" },
+          },
+          ownerCookie,
+        )
+      ).status,
+    ).toBe(400);
+    complete.mockResolvedValueOnce(false);
+    expect(
+      (
+        await send(
+          endpoint + "/complete",
+          { token: passkeyToken, response: registration },
+          ownerCookie,
+        )
+      ).status,
+    ).toBe(401);
+    const done = await send(
+      endpoint + "/complete",
+      { token: passkeyToken, response: registration },
+      ownerCookie,
+    );
+    expect(done.status).toBe(204);
+    expect(done.cookies.every((c) => c.includes("Max-Age=0"))).toBe(true);
+    expect(
+      (await send(endpoint + "/revoke", { ...proof, id: "bad" }, ownerCookie))
+        .status,
+    ).toBe(400);
+    revoke.mockResolvedValueOnce(false);
+    expect(
+      (await send(endpoint + "/revoke", { ...proof, id }, ownerCookie)).status,
+    ).toBe(401);
+    const removed = await send(
+      endpoint + "/revoke",
+      { ...proof, id },
+      ownerCookie,
+    );
+    expect(removed.status).toBe(204);
+    expect(removed.cookies.every((c) => c.includes("Max-Age=0"))).toBe(true);
+    expect(revoke).toHaveBeenLastCalledWith(
+      "203.0.113.12",
+      "owner",
+      expect.any(Uint8Array),
+      id,
+      proof.password,
+      proof.code,
+      expect.any(AbortSignal),
+    );
+    expect((await send(loginEndpoint + "/options", {})).status).toBe(401);
+    expect(
+      (
+        await send(
+          loginEndpoint + "/options",
+          { actor: "owner" },
+          challengeCookie,
+        )
+      ).status,
+    ).toBe(400);
+    beginLogin.mockResolvedValueOnce(null);
+    expect(
+      (await send(loginEndpoint + "/options", {}, challengeCookie)).status,
+    ).toBe(401);
+    expect(
+      (await send(loginEndpoint + "/options", {}, challengeCookie)).status,
+    ).toBe(200);
+    expect(beginLogin).toHaveBeenLastCalledWith("203.0.113.12", challenge);
+    expect(
+      (
+        await send(
+          loginEndpoint,
+          { ...assertion, actor: "owner" },
+          challengeCookie,
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await send(
+          loginEndpoint,
+          assertion,
+          challengeCookie,
+          "https://wrong.invalid",
+        )
+      ).status,
+    ).toBe(403);
+    completeLogin.mockResolvedValueOnce(null);
+    expect((await send(loginEndpoint, assertion, challengeCookie)).status).toBe(
+      401,
+    );
+    remaining = null;
+    expect((await send(loginEndpoint, assertion, challengeCookie)).status).toBe(
+      503,
+    );
+    remaining = 86400;
+    const logged = await send(loginEndpoint, assertion, challengeCookie);
+    expect(logged.status).toBe(204);
+    expect(logged.cookies.some((c) => c.includes("Max-Age=86400"))).toBe(true);
+    expect(completeLogin).toHaveBeenLastCalledWith("203.0.113.12", challenge, {
+      ...assertion,
+      response: {
+        clientDataJSON: "AA",
+        authenticatorData: "AA",
+        signature: "AA",
+      },
+    });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("Web recovery code endpoint exposes counts only and requires explicit fresh-proof regeneration", async () => {
+  let routes: ReturnType<typeof createLocalWebLoginRoutes>;
+  const server = createServer((req, res) => void routes(req, res)).listen(
+    0,
+    "127.0.0.1",
+  );
+  try {
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error("fixture");
+    const port = address.port;
+    let active = true,
+      issued = true;
+    const generated = Array.from(
+      { length: 10 },
+      (_, i) => "arc1_" + Buffer.alloc(16, i + 1).toString("base64url"),
+    );
+    const count = vi.fn(async (): Promise<unknown> => ({ remaining: 9 }));
+    const generate = vi.fn(
+      async (): Promise<readonly string[] | null> => generated,
+    );
+    routes = createLocalWebLoginRoutes({
+      port,
+      trustedEdge,
+      login: {
+        beginBrowser: async () => null,
+        completeBrowser: async () => null,
+        cancelBrowser: async () => {},
+      },
+      resolveSession: async (supplied) =>
+        active && supplied === token ? { userId: "owner" } : null,
+      isSessionIssued: () => issued,
+      revokeSession: async () => true,
+      webRecoveryCodeManagement: { count, generate },
+    });
+    const ownerCookie = createWebAuthCookies("production", secretKey)
+      .set("session", token, 900)
+      .split(";")[0]!;
+    const endpoint = "/api/v1/private/account/recovery-codes",
+      proof = {
+        password: "A fictitious current password",
+        code: "123456",
+        confirmed: true,
+      };
+    function send(
+      path: string,
+      body?: unknown,
+      c?: string,
+      requestOrigin = origin,
+    ) {
+      const encoded = body === undefined ? undefined : JSON.stringify(body);
+      return new Promise<{
+        status: number;
+        body: string;
+        cache: string | undefined;
+      }>((resolve, reject) => {
+        const req = request(
+          {
+            host: "127.0.0.1",
+            port,
+            path,
+            method: encoded === undefined ? "GET" : "POST",
+            headers: {
+              Host: "arrpilot.example.com",
+              "X-Forwarded-Proto": "https",
+              "X-Forwarded-For": "203.0.113.12",
+              ...(encoded === undefined
+                ? {}
+                : {
+                    "Content-Type": "application/json",
+                    "Content-Length": Buffer.byteLength(encoded),
+                    Origin: requestOrigin,
+                    "Sec-Fetch-Site": "same-origin",
+                  }),
+              ...(c ? { Cookie: c } : {}),
+            },
+          },
+          (res) => {
+            let body = "";
+            res.setEncoding("utf8");
+            res.on("data", (chunk) => (body += chunk));
+            res.on("end", () =>
+              resolve({
+                status: res.statusCode!,
+                body,
+                cache: res.headers["cache-control"],
+              }),
+            );
+          },
+        );
+        req.on("error", reject);
+        req.end(encoded);
+      });
+    }
+    expect((await send(endpoint)).status).toBe(401);
+    expect((await send(endpoint, undefined, ownerCookie)).body).toBe(
+      '{"remaining":9}',
+    );
+    count.mockResolvedValueOnce({ remaining: 9, codes: generated });
+    expect((await send(endpoint, undefined, ownerCookie)).status).toBe(503);
+    count.mockResolvedValueOnce({ remaining: 11 });
+    expect((await send(endpoint, undefined, ownerCookie)).status).toBe(503);
+    count.mockImplementationOnce(async () => {
+      issued = false;
+      return { remaining: 9 };
+    });
+    expect((await send(endpoint, undefined, ownerCookie)).status).toBe(401);
+    issued = true;
+    const mutation = endpoint + "/generate";
+    expect((await send(mutation, proof)).status).toBe(401);
+    expect((await send(mutation, undefined, ownerCookie)).status).toBe(403);
+    expect(
+      (await send(mutation, proof, ownerCookie, "https://wrong.invalid"))
+        .status,
+    ).toBe(403);
+    expect(
+      (await send(mutation, { ...proof, actor: "another" }, ownerCookie))
+        .status,
+    ).toBe(400);
+    expect(
+      (await send(mutation, { ...proof, confirmed: false }, ownerCookie))
+        .status,
+    ).toBe(400);
+    expect(generate).not.toHaveBeenCalled();
+    generate.mockResolvedValueOnce(null);
+    expect((await send(mutation, proof, ownerCookie)).status).toBe(401);
+    generate.mockResolvedValueOnce([generated[0]!]);
+    expect((await send(mutation, proof, ownerCookie)).status).toBe(503);
+    generate.mockImplementationOnce(async () => {
+      active = false;
+      return generated;
+    });
+    expect((await send(mutation, proof, ownerCookie)).status).toBe(401);
+    active = true;
+    const final = await send(mutation, proof, ownerCookie);
+    expect(final.status).toBe(200);
+    expect(final.cache).toBe("no-store");
+    expect(JSON.parse(final.body)).toEqual({ codes: generated });
+    expect(generate).toHaveBeenLastCalledWith(
+      "203.0.113.12",
+      "owner",
+      expect.any(Uint8Array),
+      proof.password,
+      proof.code,
+      true,
+      expect.any(AbortSignal),
+    );
+    expect((await send(endpoint, undefined, ownerCookie)).body).toBe(
+      '{"remaining":9}',
+    );
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

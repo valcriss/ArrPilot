@@ -216,7 +216,7 @@ import type {
 import type {
   AdminEnrollmentPasswordProof,
   WebLoginPasswordProof,
-} from "./web-password-factor.js";
+} from "./web-password-factor-contract.mjs";
 import type { PendingTotpMaterial } from "./web-totp-factor.js";
 
 export type InstallationSettings = Readonly<{
@@ -1131,6 +1131,54 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         | import("./offline-invitation-redemption-contract.mjs").OfflineInvitationRedemption
         | null
       >;
+      readonly countOwnWebRecoveryCodes: (
+        actor: string,
+        digest: Uint8Array,
+      ) => Promise<
+        import("./web-recovery-code-contract.mjs").OwnRecoveryCodeCount | null
+      >;
+      readonly generateOwnWebRecoveryCodes: (
+        actor: string,
+        digest: Uint8Array,
+        password: unknown,
+        code: unknown,
+        confirmed: unknown,
+        open: (
+          envelope: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        signal: AbortSignal,
+      ) => Promise<readonly string[] | null>;
+      readonly prepareOwnWebPasskeyEnrollment: (
+        actor: string,
+        digest: Uint8Array,
+        password: unknown,
+        code: unknown,
+        open: (
+          envelope: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        rp: import("./web-passkey-contract.mjs").PasskeyRelyingParty,
+        signal: AbortSignal,
+      ) => Promise<
+        import("./web-passkey-contract.mjs").WebPasskeyEnrollment | null
+      >;
+      readonly revokeOwnWebPasskey: (
+        actor: string,
+        digest: Uint8Array,
+        recordId: string,
+        password: unknown,
+        code: unknown,
+        open: (
+          envelope: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        signal: AbortSignal,
+      ) => Promise<boolean>;
+      readonly listOwnWebPasskeys: (
+        actor: string,
+        digest: Uint8Array,
+      ) => Promise<import("./web-passkey-contract.mjs").WebPasskeyList | null>;
       readonly changeOwnWebPassword: (
         actor: string,
         digest: Uint8Array,
@@ -2040,6 +2088,19 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         proof: WebLoginPasswordProof,
       ) => Promise<{ userId: string; roleKey: string } | null>;
       /** Atomically consumes an accepted TOTP step and creates one default session. */
+      readonly beginWebLoginPasskey: (
+        attempt: object,
+        proof: WebLoginPasswordProof,
+        rp: import("./web-passkey-contract.mjs").PasskeyRelyingParty,
+      ) => Promise<
+        | import("./web-passkey-contract.mjs").PublicKeyCredentialRequestOptionsJSON
+        | null
+      >;
+      readonly completeWebLoginPasskey: (
+        attempt: object,
+        proof: WebLoginPasswordProof,
+        response: import("./web-passkey-contract.mjs").AuthenticationResponseJSON,
+      ) => Promise<{ token: string } | null>;
       readonly completeWebLoginTotp: (
         attempt: object,
         proof: WebLoginPasswordProof,

@@ -14,6 +14,7 @@
   "dependencies": {
     "@arrpilot/core": "workspace:*",
     "@arrpilot/ui": "workspace:*",
+    "@simplewebauthn/browser": "14.2.0",
     "i18next": "27.2.16",
     "react": "19.3.1",
     "react-dom": "19.3.1"

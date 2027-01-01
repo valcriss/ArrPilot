@@ -680,6 +680,9 @@ export async function openOfflineAccountAdministration(
             if (changed.changes !== 1) return false;
             revoke(db, target.id, now);
             db.prepare(
+              "UPDATE account_passkey_credentials SET revoked_at_ms=MAX(?,created_at_ms,COALESCE(last_used_at_ms,created_at_ms)) WHERE user_id=? AND revoked_at_ms IS NULL",
+            ).run(now, target.id);
+            db.prepare(
               "DELETE FROM account_recovery_codes WHERE user_id=?",
             ).run(target.id);
             if (

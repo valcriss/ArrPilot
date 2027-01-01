@@ -9,6 +9,7 @@ const loginScript = (
   preserveLocalConsent: boolean | "production-oauth",
   recoveryEnabled = false,
   prolongedEnabled = false,
+  passkeyEnabled = false,
 ) => `
 const form = document.querySelector("form");
 const account = document.querySelector("#account");
@@ -47,7 +48,42 @@ document.querySelector("#prolonged-label").textContent=navigator.language.toLowe
 `
     : ""
 }
+function finishLogin(){
+      ${
+        preserveLocalConsent === "production-oauth"
+          ? `const resume = /^#oauth-resume=([A-Za-z0-9_-]{1,128})$/.exec(window.location.hash);
+      window.location.replace(resume ? "/private-interaction/" + resume[1] : "/");`
+          : preserveLocalConsent
+            ? `const handle = window.location.hash;
+      window.location.replace("/" + (/^#oauth-consent=[a-f0-9]{32}$/.test(handle) ? handle : ""));`
+            : 'window.location.replace("/");'
+      }
+}
 let needsCode = false;
+${
+  passkeyEnabled
+    ? `const passkey = document.querySelector("#passkey-choice");
+const passkeyFrench = navigator.language.toLowerCase().startsWith("fr");
+passkey.textContent=passkeyFrench?"Utiliser une clé d’accès":"Use a passkey";
+passkey.hidden=!(window.PublicKeyCredential&&typeof PublicKeyCredential.parseRequestOptionsFromJSON==="function"&&navigator.credentials);
+passkey.addEventListener("click",async()=>{
+  if(!needsCode||button.disabled)return;
+  button.disabled=true;passkey.disabled=true;status.textContent="";
+  try{
+    const request=await fetch("/api/v1/demo/login/passkey/options",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:"{}"});
+    if(!request.ok)throw Error("Passkey unavailable");
+    const publicKey=PublicKeyCredential.parseRequestOptionsFromJSON(await request.json());
+    const credential=await navigator.credentials.get({publicKey});
+    if(!credential||typeof credential.toJSON!=="function")throw Error("Passkey unavailable");
+    const result=await fetch("/api/v1/demo/login/passkey",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(credential.toJSON())});
+    if(result.status!==204)throw Error("Passkey rejected");
+    finishLogin();
+  }catch{status.textContent=passkeyFrench?"Clé indisponible ou refusée. Utilise ton authentificateur ou un code de secours.":"Passkey unavailable or rejected. Use your authenticator or a recovery code.";}
+  finally{button.disabled=false;passkey.disabled=false;}
+});
+`
+    : ""
+}
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   button.disabled = true;
@@ -69,15 +105,7 @@ form.addEventListener("submit", async (event) => {
       return;
     }
     if (needsCode) {
-      ${
-        preserveLocalConsent === "production-oauth"
-          ? `const resume = /^#oauth-resume=([A-Za-z0-9_-]{1,128})$/.exec(window.location.hash);
-      window.location.replace(resume ? "/private-interaction/" + resume[1] : "/");`
-          : preserveLocalConsent
-            ? `const handle = window.location.hash;
-      window.location.replace("/" + (/^#oauth-consent=[a-f0-9]{32}$/.test(handle) ? handle : ""));`
-            : 'window.location.replace("/");'
-      }
+      finishLogin();
       return;
     }
     needsCode = true;
@@ -114,6 +142,7 @@ function loginPage(
   productionPwa = false,
   recoveryEnabled = false,
   prolongedEnabled = false,
+  passkeyEnabled = false,
 ) {
   const fullScript = productionPwa
     ? script + productionPwaRegistration
@@ -140,6 +169,7 @@ ${prolongedEnabled ? '<label class="prolonged" for="prolonged"><input id="prolon
 <div id="second" hidden>
 <label id="factor-label" for="code">Code de vérification</label><input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required disabled>
 ${recoveryEnabled ? '<button type="button" id="recovery-choice">Utiliser un code de secours</button>' : ""}
+${passkeyEnabled ? '<button type="button" id="passkey-choice" hidden>Utiliser une clé d’accès</button>' : ""}
 </div>
 <button type="submit">Continuer</button><p id="status" role="status"></p>
 </form>
@@ -197,6 +227,23 @@ export const productionExtendedWebLoginPage = loginPage(
 export const productionExtendedOAuthLoginPage = loginPage(
   loginScript("/api/v1/demo/login/", "production-oauth", true, true),
   "Connexion sécurisée pour autoriser un client MCP.",
+  true,
+  true,
+  true,
+);
+
+export const productionPasskeyWebLoginPage = loginPage(
+  loginScript("/api/v1/demo/login/", true, true, true, true),
+  "Connexion sécurisée à votre espace ArrPilot.",
+  true,
+  true,
+  true,
+  true,
+);
+export const productionPasskeyOAuthLoginPage = loginPage(
+  loginScript("/api/v1/demo/login/", "production-oauth", true, true, true),
+  "Connexion sécurisée pour autoriser un client MCP.",
+  true,
   true,
   true,
   true,

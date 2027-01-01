@@ -332,6 +332,11 @@ import {
   demoReleasePageInput,
 } from "./demo-release-page-schema.js";
 import { demoLibraryQuerySchema } from "./demo-library-query-schema.js";
+import type {
+  RegistrationResponseJSON,
+  AuthenticationResponseJSON,
+  PublicKeyCredentialCreationOptionsJSON,
+} from "@simplewebauthn/server";
 import type { createPrivateWebLogin } from "../application/private-web-login.js";
 import {
   inspectArrDefaults,
@@ -342,6 +347,8 @@ import {
   localWebLoginPage,
   localWebLoginPagePolicy,
   productionWebLoginPage,
+  productionPasskeyWebLoginPage,
+  productionPasskeyOAuthLoginPage,
   productionExtendedWebLoginPage,
   productionExtendedOAuthLoginPage,
   productionWebRecoveryLoginPage,
@@ -390,8 +397,18 @@ type Login = Pick<
   "beginBrowser" | "completeBrowser" | "cancelBrowser"
 > &
   Partial<
-    Pick<ReturnType<typeof createPrivateWebLogin>, "completeRecoveryBrowser">
-  >;
+    Pick<
+      ReturnType<typeof createPrivateWebLogin>,
+      "completeRecoveryBrowser" | "completePasskeyBrowser"
+    >
+  > & {
+    beginPasskeyBrowser?: (
+      peer: string,
+      token: unknown,
+    ) => ReturnType<
+      ReturnType<typeof createPrivateWebLogin>["beginPasskeyBrowser"]
+    >;
+  };
 
 type PrivateDraftInspection = ReturnType<
   typeof createPrivateArrDraftInspection
@@ -417,6 +434,118 @@ type LocalPrivateDraftInspection = ((
   > &
   Partial<Pick<PrivateDraftInspection, "inspectReleases">>;
 
+const base64Proof = z
+  .string()
+  .min(1)
+  .max(8192)
+  .regex(/^[A-Za-z0-9_-]+$/u);
+const passkeyId = z
+  .string()
+  .min(1)
+  .max(1024)
+  .regex(/^[A-Za-z0-9_-]+$/u);
+const passkeyTransport = z.enum([
+  "usb",
+  "nfc",
+  "ble",
+  "internal",
+  "hybrid",
+  "smart-card",
+]);
+const authenticatorAttachment = z
+  .enum(["platform", "cross-platform"])
+  .optional();
+const passkeyAssertionInput = z.strictObject({
+  id: passkeyId,
+  rawId: passkeyId,
+  type: z.literal("public-key"),
+  authenticatorAttachment,
+  clientExtensionResults: z.strictObject({}),
+  response: z.strictObject({
+    clientDataJSON: base64Proof,
+    authenticatorData: base64Proof,
+    signature: base64Proof,
+    userHandle: z
+      .string()
+      .min(1)
+      .max(128)
+      .regex(/^[A-Za-z0-9_-]+$/u)
+      .nullish(),
+  }),
+});
+const passkeyRegistrationInput = z.strictObject({
+  id: passkeyId,
+  rawId: passkeyId,
+  type: z.literal("public-key"),
+  authenticatorAttachment,
+  clientExtensionResults: z.strictObject({
+    credProps: z.strictObject({ rk: z.boolean().optional() }).optional(),
+  }),
+  response: z.strictObject({
+    clientDataJSON: base64Proof,
+    attestationObject: z
+      .string()
+      .min(1)
+      .max(48000)
+      .regex(/^[A-Za-z0-9_-]+$/u),
+    authenticatorData: base64Proof.optional(),
+    transports: z.array(passkeyTransport).max(6).optional(),
+    publicKeyAlgorithm: z.int().optional(),
+    publicKey: base64Proof.optional(),
+  }),
+});
+const passkeyMgmtToken = z
+  .string()
+  .length(47)
+  .regex(/^pk1_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u);
+const passkeyProofInput = z.strictObject({
+  password: z.string().max(256),
+  code: z
+    .string()
+    .length(6)
+    .regex(/^\d{6}$/u),
+});
+const passkeyListSchema = z.strictObject({
+  items: z
+    .array(
+      z.strictObject({
+        id: z.uuid(),
+        createdAtMs: z.int().positive(),
+        lastUsedAtMs: z.int().positive().nullable(),
+        deviceType: z.enum(["singleDevice", "multiDevice"]),
+        backedUp: z.boolean(),
+        transports: z.array(passkeyTransport).max(6),
+      }),
+    )
+    .max(16),
+});
+const passkeyOptionsPath = "/api/v1/demo/login/passkey/options";
+const passkeyLoginPath = "/api/v1/demo/login/passkey";
+const webRecoveryCodePath = "/api/v1/private/account/recovery-codes";
+const webRecoveryCountSchema = z.strictObject({
+  remaining: z.int().min(0).max(10),
+});
+const webRecoveryCodeProofSchema = z.strictObject({
+  password: z.string().max(256),
+  code: z
+    .string()
+    .length(6)
+    .regex(/^\d{6}$/u),
+  confirmed: z.literal(true),
+});
+const webRecoveryCodeResultSchema = z.strictObject({
+  codes: z
+    .array(z.string().regex(/^arc1_[A-Za-z0-9_-]{21}[AQgw]$/u))
+    .length(10)
+    .refine((codes) => new Set(codes).size === 10),
+});
+const passkeyManagementPath = "/api/v1/private/account/passkeys";
+const passkeyMutationPaths = [
+  passkeyManagementPath + "/begin",
+  passkeyManagementPath + "/complete",
+  passkeyManagementPath + "/cancel",
+  passkeyManagementPath + "/revoke",
+];
 const start = "/api/v1/demo/login/password";
 const confirm = "/api/v1/demo/login/totp";
 const recovery = "/api/v1/demo/login/recovery";
@@ -802,6 +931,50 @@ export function createLocalWebLoginRoutes(
       actor: string,
       digest: Uint8Array,
     ) => Promise<unknown>;
+    webRecoveryCodeManagement?: Readonly<{
+      count: (actor: string, digest: Uint8Array) => Promise<unknown>;
+      generate: (
+        peer: string,
+        actor: string,
+        digest: Uint8Array,
+        password: unknown,
+        code: unknown,
+        confirmed: unknown,
+        signal: AbortSignal,
+      ) => Promise<readonly string[] | null>;
+    }>;
+    passkeyManagement?: Readonly<{
+      list: (actor: string, digest: Uint8Array) => Promise<unknown>;
+      begin: (
+        peer: string,
+        actor: string,
+        digest: Uint8Array,
+        password: unknown,
+        code: unknown,
+        signal: AbortSignal,
+      ) => Promise<{
+        token: string;
+        options: PublicKeyCredentialCreationOptionsJSON;
+      } | null>;
+      complete: (
+        peer: string,
+        actor: string,
+        digest: Uint8Array,
+        token: string,
+        response: RegistrationResponseJSON,
+        signal: AbortSignal,
+      ) => Promise<boolean>;
+      revoke: (
+        peer: string,
+        actor: string,
+        digest: Uint8Array,
+        id: string,
+        password: unknown,
+        code: unknown,
+        signal: AbortSignal,
+      ) => Promise<boolean>;
+      cancel: (actor: string, digest: Uint8Array, token: string) => void;
+    }>;
     changeOwnWebPassword?: (
       peer: string,
       actor: string,
@@ -1139,6 +1312,8 @@ export function createLocalWebLoginRoutes(
     privateMetrics,
     privateReadiness,
     readAccountSecurityNotifications,
+    webRecoveryCodeManagement,
+    passkeyManagement,
     changeOwnWebPassword,
     touchLocalWebSession,
     readLocalWebSessions,
@@ -1226,6 +1401,8 @@ export function createLocalWebLoginRoutes(
       "isSessionIssued",
       "privateReadiness",
       "readAccountSecurityNotifications",
+      "webRecoveryCodeManagement",
+      "passkeyManagement",
       "changeOwnWebPassword",
       "readSessionCookieLifetime",
       "touchLocalWebSession",
@@ -1272,18 +1449,27 @@ export function createLocalWebLoginRoutes(
     !!trustedEdge &&
     recoveryEnabled &&
     typeof options.readSessionCookieLifetime === "function";
+  const passkeyEnabled =
+    extendedEnabled &&
+    !!passkeyManagement &&
+    typeof login.beginPasskeyBrowser === "function" &&
+    typeof login.completePasskeyBrowser === "function";
   const loginPage = trustedEdge
-    ? extendedEnabled
+    ? passkeyEnabled
       ? options.productionOAuthLoginNavigation
-        ? productionExtendedOAuthLoginPage
-        : productionExtendedWebLoginPage
-      : options.productionOAuthLoginNavigation
-        ? recoveryEnabled
-          ? productionOAuthRecoveryLoginPage
-          : productionOAuthLoginPage
-        : recoveryEnabled
-          ? productionWebRecoveryLoginPage
-          : productionWebLoginPage
+        ? productionPasskeyOAuthLoginPage
+        : productionPasskeyWebLoginPage
+      : extendedEnabled
+        ? options.productionOAuthLoginNavigation
+          ? productionExtendedOAuthLoginPage
+          : productionExtendedWebLoginPage
+        : options.productionOAuthLoginNavigation
+          ? recoveryEnabled
+            ? productionOAuthRecoveryLoginPage
+            : productionOAuthLoginPage
+          : recoveryEnabled
+            ? productionWebRecoveryLoginPage
+            : productionWebLoginPage
     : { html: localWebLoginPage, policy: localWebLoginPagePolicy };
   const { origin: webOrigin, cookies } = transport;
   const memberPreviews = new Map<string, FixtureDraftPreview>();
@@ -1399,6 +1585,13 @@ export function createLocalWebLoginRoutes(
           (request.url === "/api/v1/private/web-sessions/revoke" &&
             !!revokeLocalWebSessions &&
             !!readLocalWebSessions) ||
+          (passkeyEnabled &&
+            (request.url === passkeyOptionsPath ||
+              request.url === passkeyLoginPath)) ||
+          (!!webRecoveryCodeManagement &&
+            request.url === webRecoveryCodePath + "/generate") ||
+          (!!passkeyManagement &&
+            passkeyMutationPaths.includes(request.url ?? "")) ||
           (recoveryEnabled && request.url === recovery) ||
           (request.url === localArrDraftApiPath &&
             drafts?.createBound !== undefined) ||
@@ -1733,6 +1926,220 @@ export function createLocalWebLoginRoutes(
           digest.fill(0);
         }
       }
+      if (
+        request.url === passkeyManagementPath ||
+        passkeyMutationPaths.includes(request.url ?? "")
+      ) {
+        if (!trustedEdge || !passkeyManagement || !isSessionIssued)
+          return reply(response, 404);
+        const read = request.url === passkeyManagementPath;
+        if (
+          read
+            ? request.method !== "GET"
+            : request.method !== "POST" || !allowsMutation(request)
+        )
+          return reply(response, 403);
+        const peer = read ? null : transport.mutationClient(request);
+        if (!read && !peer) return reply(response, 403);
+        const token = cookies.read("session", request.rawHeaders);
+        if (!token) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (!session || !isSessionIssued(token)) return reply(response, 401);
+        const digest = readWebSessionDigest(token);
+        if (!digest) return reply(response, 401);
+        const controller = new AbortController();
+        const stop = () => controller.abort();
+        response.once("close", stop);
+        if (response.destroyed) stop();
+        try {
+          if (read) {
+            const result = await passkeyManagement.list(session.userId, digest);
+            if (
+              (await resolveSession(token))?.userId !== session.userId ||
+              !isSessionIssued(token)
+            )
+              return reply(response, 401);
+            const checked = passkeyListSchema.safeParse(result);
+            return checked.success
+              ? reply(response, 200, undefined, checked.data)
+              : reply(response, 503);
+          }
+          if (request.url === passkeyManagementPath + "/begin") {
+            const body = await readBoundedLocalJson(
+              request.rawHeaders,
+              request,
+              maxBody,
+              passkeyProofInput,
+            );
+            if (body.kind !== "ok")
+              return reply(response, bodyStatus(body.kind));
+            if (response.destroyed) return;
+            const prepared = await passkeyManagement.begin(
+              peer!,
+              session.userId,
+              digest,
+              body.value.password,
+              body.value.code,
+              controller.signal,
+            );
+            if (response.destroyed) {
+              if (prepared)
+                passkeyManagement.cancel(
+                  session.userId,
+                  digest,
+                  prepared.token,
+                );
+              return;
+            }
+            return prepared
+              ? reply(response, 200, undefined, prepared)
+              : reply(response, 401);
+          }
+          if (request.url === passkeyManagementPath + "/cancel") {
+            const body = await readBoundedLocalJson(
+              request.rawHeaders,
+              request,
+              maxBody,
+              z.strictObject({ token: passkeyMgmtToken }),
+            );
+            if (body.kind !== "ok")
+              return reply(response, bodyStatus(body.kind));
+            passkeyManagement.cancel(session.userId, digest, body.value.token);
+            return reply(response, 204);
+          }
+          if (request.url === passkeyManagementPath + "/complete") {
+            const body = await readBoundedLocalJson(
+              request.rawHeaders,
+              request,
+              65536,
+              z.strictObject({
+                token: passkeyMgmtToken,
+                response: passkeyRegistrationInput,
+              }),
+            );
+            if (body.kind !== "ok")
+              return reply(response, bodyStatus(body.kind));
+            if (response.destroyed) return;
+            const accepted = await passkeyManagement.complete(
+              peer!,
+              session.userId,
+              digest,
+              body.value.token,
+              body.value.response as RegistrationResponseJSON,
+              controller.signal,
+            );
+            return accepted
+              ? reply(response, 204, [
+                  cookies.expire("session"),
+                  cookies.expire("challenge"),
+                ])
+              : reply(response, 401);
+          }
+          const body = await readBoundedLocalJson(
+            request.rawHeaders,
+            request,
+            maxBody,
+            passkeyProofInput.extend({ id: z.uuid() }),
+          );
+          if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+          if (response.destroyed) return;
+          const accepted = await passkeyManagement.revoke(
+            peer!,
+            session.userId,
+            digest,
+            body.value.id,
+            body.value.password,
+            body.value.code,
+            controller.signal,
+          );
+          return accepted
+            ? reply(response, 204, [
+                cookies.expire("session"),
+                cookies.expire("challenge"),
+              ])
+            : reply(response, 401);
+        } finally {
+          response.off("close", stop);
+          digest.fill(0);
+        }
+      }
+      if (
+        request.url === webRecoveryCodePath ||
+        request.url === webRecoveryCodePath + "/generate"
+      ) {
+        if (!trustedEdge || !webRecoveryCodeManagement || !isSessionIssued)
+          return reply(response, 404);
+        const read = request.url === webRecoveryCodePath;
+        if (
+          read
+            ? request.method !== "GET"
+            : request.method !== "POST" || !allowsMutation(request)
+        )
+          return reply(response, 403);
+        const peer = read ? null : transport.mutationClient(request);
+        if (!read && !peer) return reply(response, 403);
+        const token = cookies.read("session", request.rawHeaders);
+        if (!token) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (!session || !isSessionIssued(token)) return reply(response, 401);
+        const digest = readWebSessionDigest(token);
+        if (!digest) return reply(response, 401);
+        const controller = new AbortController();
+        const stop = () => controller.abort();
+        response.once("close", stop);
+        if (response.destroyed) stop();
+        try {
+          if (read) {
+            const result = await webRecoveryCodeManagement.count(
+              session.userId,
+              digest,
+            );
+            if (
+              (await resolveSession(token))?.userId !== session.userId ||
+              !isSessionIssued(token)
+            )
+              return reply(response, 401);
+            const checked = webRecoveryCountSchema.safeParse(result);
+            return checked.success
+              ? reply(response, 200, undefined, checked.data)
+              : reply(response, 503);
+          }
+          const body = await readBoundedLocalJson(
+            request.rawHeaders,
+            request,
+            maxBody,
+            webRecoveryCodeProofSchema,
+          );
+          if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+          if (response.destroyed) return;
+          const generated = await webRecoveryCodeManagement.generate(
+            peer!,
+            session.userId,
+            digest,
+            body.value.password,
+            body.value.code,
+            body.value.confirmed,
+            controller.signal,
+          );
+          if (!generated) return reply(response, 401);
+          // The generated set is never exposed after a concurrent session
+          // revocation. A committed-but-lost response requires regeneration.
+          if (
+            (await resolveSession(token))?.userId !== session.userId ||
+            !isSessionIssued(token)
+          )
+            return reply(response, 401);
+          const checked = webRecoveryCodeResultSchema.safeParse({
+            codes: generated,
+          });
+          return checked.success
+            ? reply(response, 200, undefined, checked.data)
+            : reply(response, 503);
+        } finally {
+          response.off("close", stop);
+          digest.fill(0);
+        }
+      }
       if (request.url === "/api/v1/private/account/password") {
         if (!trustedEdge || !changeOwnWebPassword || !isSessionIssued)
           return reply(response, 404);
@@ -1837,6 +2244,9 @@ export function createLocalWebLoginRoutes(
                     "password-reset-local",
                     "password-reset-link",
                     "recovery-codes-generated",
+                    "passkey-enrolled",
+                    "passkey-revoked",
+                    "passkey-used",
                     "password-changed-web",
                     "recovery-code-used",
                   ]),
@@ -4904,7 +5314,12 @@ export function createLocalWebLoginRoutes(
         request.method !== "POST" ||
         (request.url !== start &&
           request.url !== confirm &&
-          !(recoveryEnabled && request.url === recovery))
+          !(recoveryEnabled && request.url === recovery) &&
+          !(
+            passkeyEnabled &&
+            (request.url === passkeyOptionsPath ||
+              request.url === passkeyLoginPath)
+          ))
       )
         return reply(response, 404);
       const admittedClient = transport.mutationClient(request);
@@ -4938,6 +5353,52 @@ export function createLocalWebLoginRoutes(
 
       const token = cookies.read("challenge", request.rawHeaders);
       if (token === null) return reply(response, 401);
+      if (passkeyEnabled && request.url === passkeyOptionsPath) {
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          maxBody,
+          z.strictObject({}),
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const options = await login.beginPasskeyBrowser!(admittedClient, token);
+        return options
+          ? reply(response, 200, undefined, options)
+          : reply(response, 401);
+      }
+      if (passkeyEnabled && request.url === passkeyLoginPath) {
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          32768,
+          passkeyAssertionInput,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const { userHandle, ...authenticator } = body.value.response;
+        const credential = {
+          ...body.value,
+          response: { ...authenticator, ...(userHandle ? { userHandle } : {}) },
+        } as AuthenticationResponseJSON;
+        const session = await login.completePasskeyBrowser!(
+          admittedClient,
+          token,
+          credential,
+        );
+        if (!session) return reply(response, 401);
+        const remaining = await options.readSessionCookieLifetime!(
+          session.token,
+        );
+        if (
+          remaining === null ||
+          !Number.isSafeInteger(remaining) ||
+          remaining < 1 ||
+          remaining > 30 * 86400
+        )
+          return reply(response, 503, cookies.expire("challenge"));
+        return reply(response, 204, cookies.promote(session.token, remaining));
+      }
       const body = await readBoundedLocalJson(
         request.rawHeaders,
         request,
