@@ -41,6 +41,26 @@ export async function openOfflineInvitationRedemption(databaseFile, signal) {
   return open(databaseFile, signal);
 }
 
+export async function generateOfflineRecoveryCodes(
+  databaseFile,
+  email,
+  password,
+  code,
+  open,
+  signal,
+) {
+  const { generateRecoveryCodesOffline } =
+    await import("./account-recovery-codes.js");
+  return generateRecoveryCodesOffline(
+    databaseFile,
+    email,
+    password,
+    code,
+    open,
+    signal,
+  );
+}
+
 export { inspectLocalInstallation } from "./installation-inspection.mjs";
 
 export {

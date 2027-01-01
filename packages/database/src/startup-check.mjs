@@ -1727,6 +1727,68 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      touchLocalWebSession: (actor, digest) => {
+        if (!(digest instanceof Uint8Array) || digest.byteLength !== 32)
+          return Promise.resolve(false);
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { touchLocalWebSessionUnderLease } =
+              await import("./local-web-session-management.js");
+            return touchLocalWebSessionUnderLease(lease.database, actor, key);
+          })
+          .catch(() => false)
+          .finally(() => key.fill(0));
+      },
+      readLocalWebSessions: (actor, digest, page) => {
+        if (!(digest instanceof Uint8Array) || digest.byteLength !== 32)
+          return Promise.resolve(null);
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { readLocalWebSessionsUnderLease } =
+              await import("./local-web-session-management.js");
+            return readLocalWebSessionsUnderLease(
+              lease.database,
+              actor,
+              key,
+              page,
+            );
+          })
+          .catch(() => null)
+          .finally(() => key.fill(0));
+      },
+      revokeLocalWebSessions: (actor, digest, target) => {
+        if (
+          !(digest instanceof Uint8Array) ||
+          digest.byteLength !== 32 ||
+          !target ||
+          typeof target !== "object" ||
+          Object.keys(target).length !== 1
+        )
+          return Promise.resolve(null);
+        const captured =
+          target.all === true
+            ? { all: true }
+            : typeof target.id === "string"
+              ? { id: target.id }
+              : null;
+        if (!captured) return Promise.resolve(null);
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { revokeLocalWebSessionsUnderLease } =
+              await import("./local-web-session-management.js");
+            return revokeLocalWebSessionsUnderLease(
+              lease.database,
+              actor,
+              key,
+              captured,
+            );
+          })
+          .catch(() => null)
+          .finally(() => key.fill(0));
+      },
       readLocalAccountDirectory: (actor, digest, page) =>
         scope
           .run(async () => {
@@ -2684,9 +2746,9 @@ export async function acquireStartupDatabase(databasePath) {
           return null;
         }
       },
-      issueWebLoginPasswordProof: (attempt, email, password) =>
+      issueWebLoginPasswordProof: (attempt, email, password, prolonged) =>
         getLoginProofs()
-          .then((proofs) => proofs.issue(attempt, email, password))
+          .then((proofs) => proofs.issue(attempt, email, password, prolonged))
           .catch(() => null),
       recheckWebLoginPasswordProof: (attempt, proof) =>
         getLoginProofs()
@@ -2697,6 +2759,10 @@ export async function acquireStartupDatabase(databasePath) {
           .then((proofs) =>
             proofs.completeTotp(attempt, proof, code, openEnvelope),
           )
+          .catch(() => null),
+      completeWebLoginRecoveryCode: (attempt, proof, code) =>
+        getLoginProofs()
+          .then((proofs) => proofs.completeRecovery(attempt, proof, code))
           .catch(() => null),
       cancelWebLoginPasswordProof: (attempt) =>
         getLoginProofs()

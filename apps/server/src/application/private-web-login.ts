@@ -23,7 +23,7 @@ type Store = Pick<
         Awaited<ReturnType<typeof acquireStartupDatabase>>,
         { status: "verified" }
       >,
-      "recordSecurityNotification"
+      "recordSecurityNotification" | "completeWebLoginRecoveryCode"
     >
   >;
 type Proof = NonNullable<
@@ -101,9 +101,11 @@ export function createPrivateWebLogin(
     peerIp: string;
     email: unknown;
     password: unknown;
+    prolonged?: boolean;
   }) {
     if (closed) return null;
-    const { peerIp, email, password } = input;
+    const { peerIp, email, password, prolonged } = input;
+    if (prolonged !== undefined && typeof prolonged !== "boolean") return null;
     try {
       return await passwordGuard({ peerIp, email }, async () => {
         const at = time();
@@ -123,6 +125,7 @@ export function createPrivateWebLogin(
             challenge,
             identity,
             password,
+            ...(prolonged === undefined ? [] : ([prolonged] as const)),
           );
           if (
             !proof ||
@@ -146,6 +149,7 @@ export function createPrivateWebLogin(
     peerIp: string,
     challenge: LoginChallenge,
     code: unknown,
+    kind: "totp" | "recovery" = "totp",
   ) {
     if (closed) return null;
     try {
@@ -158,12 +162,19 @@ export function createPrivateWebLogin(
         return await totpGuard({ peerIp, email: entry.identity }, async () => {
           if (pending.get(challenge) !== entry || time() >= entry.deadline)
             return null;
-          const session = await store.completeWebLoginTotp(
-            challenge,
-            proof,
-            code,
-            openEnvelope,
-          );
+          const session =
+            kind === "recovery"
+              ? ((await store.completeWebLoginRecoveryCode?.(
+                  challenge,
+                  proof,
+                  code,
+                )) ?? null)
+              : await store.completeWebLoginTotp(
+                  challenge,
+                  proof,
+                  code,
+                  openEnvelope,
+                );
           if (session === null) return null;
           // The database has committed and invalidated this proof. Consume the
           // application handle before its single successful return.
@@ -215,6 +226,17 @@ export function createPrivateWebLogin(
     return challenge === undefined ? null : complete(peerIp, challenge, code);
   }
 
+  async function completeRecoveryBrowser(
+    peerIp: string,
+    token: unknown,
+    code: unknown,
+  ) {
+    const challenge = browserChallenge(token);
+    return challenge === undefined
+      ? null
+      : complete(peerIp, challenge, code, "recovery");
+  }
+
   async function cancelBrowser(token: unknown) {
     const challenge = browserChallenge(token);
     if (challenge !== undefined) await cancel(challenge);
@@ -231,6 +253,7 @@ export function createPrivateWebLogin(
     cancel,
     beginBrowser,
     completeBrowser,
+    completeRecoveryBrowser,
     cancelBrowser,
     close,
   });

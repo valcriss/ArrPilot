@@ -364,6 +364,12 @@ export async function openOfflineAdminTotpRotation(
             db.prepare(
               "DELETE FROM oauth_production_read_sources WHERE user_id=?",
             ).run(before.userId);
+            db.prepare(
+              "DELETE FROM account_recovery_codes WHERE user_id=?",
+            ).run(before.userId);
+            db.prepare(
+              "DELETE FROM password_reset_links WHERE target_id=? OR issuer_id=?",
+            ).run(before.userId, before.userId);
             // Existing owner-only code truthfully records enrollment of the new
             // confirmed method. No new schema or secret-bearing audit record.
             recordAccountSecurityNotification(

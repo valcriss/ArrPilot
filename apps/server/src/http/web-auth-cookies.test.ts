@@ -168,3 +168,20 @@ test("invitation cookie uses Strict and cannot be promoted or decoded as a login
     "Invalid web authentication cookie",
   );
 });
+
+test("only explicitly admitted bound production sessions may use the thirty-day cookie ceiling", () => {
+  const key = createSecretKey(Buffer.alloc(32, 42));
+  expect(() => createWebAuthCookies("production", undefined, true)).toThrow();
+  expect(() =>
+    createWebAuthCookies("loopback-development", undefined, true),
+  ).toThrow();
+  const bound = createWebAuthCookies("production", key, true);
+  expect(bound.set("session", session, 30 * 86400)).toContain(
+    "Max-Age=2592000",
+  );
+  expect(() => bound.set("session", session, 30 * 86400 + 1)).toThrow();
+  expect(() => bound.set("challenge", challenge, 121)).toThrow();
+  expect(() =>
+    createWebAuthCookies("production", key).set("session", session, 86401),
+  ).toThrow();
+});

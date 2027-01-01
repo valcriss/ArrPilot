@@ -12,6 +12,7 @@ import { admitProductionInstallation } from "../cli/production-installation-pref
 import { createLocalWebLoginRoutes } from "../http/local-web-login-routes.js";
 import { loadLocalWebPreviewBundle } from "../infrastructure/local-web-preview-bundle.js";
 import { createPrivateWebLogin } from "./private-web-login.js";
+import { hasActiveWebSession } from "./web-session-lifetime.js";
 import { resolveWebSession } from "./resolve-web-session.js";
 import { createWebInvitationEnrollment } from "./web-invitation-enrollment.js";
 import { createWebInvitationRoutes } from "../http/web-invitation-routes.js";
@@ -68,7 +69,7 @@ export async function assembleProductionWebRuntime(
     Awaited<ReturnType<typeof assembleProductionOAuthRuntime>> | undefined;
   let observationLoop: ReturnType<typeof startSchedulerLoop> | undefined;
   let closing: Promise<void> | undefined;
-  const verifiedSessions = new Map<string, true>();
+  const verifiedSessions = new Map<string, string | null>();
   const operations = createBoundedSerialOperationQueue();
   const sessionKey = (token: string) => {
     const digest = readWebSessionDigest(token);
@@ -108,7 +109,7 @@ export async function assembleProductionWebRuntime(
       (await lease.readLocalReadiness())
     );
   }
-  function remember(token: string) {
+  function remember(token: string, owner: string | null = null) {
     const key = sessionKey(token);
     if (!key || closing || signal?.aborted) return false;
     verifiedSessions.delete(key);
@@ -116,7 +117,7 @@ export async function assembleProductionWebRuntime(
       const oldest = verifiedSessions.keys().next().value;
       if (oldest !== undefined) verifiedSessions.delete(oldest);
     }
-    verifiedSessions.set(key, true);
+    verifiedSessions.set(key, owner);
     return true;
   }
   function resolveAuthenticatedSession(token: string) {
@@ -128,7 +129,7 @@ export async function assembleProductionWebRuntime(
         if (key) verifiedSessions.delete(key);
         return null;
       }
-      return remember(token) ? session : null;
+      return remember(token, session.userId) ? session : null;
     });
   }
   try {
@@ -241,6 +242,49 @@ export async function assembleProductionWebRuntime(
         operations.run(null, () =>
           lease.readAccountSecurityNotifications(actor, digest),
         ),
+      readSessionCookieLifetime: (token) =>
+        operations.run(null, async () => {
+          if (!(await administratorReady())) return null;
+          const digest = readWebSessionDigest(token);
+          if (!digest) return null;
+          try {
+            const state = await lease.readWebSession(digest);
+            const time = Date.now();
+            if (
+              !state ||
+              !Number.isSafeInteger(time) ||
+              !hasActiveWebSession(state, BigInt(time))
+            )
+              return null;
+            const remaining = Number(
+              (state.absoluteExpiresAtMs - BigInt(time)) / 1000n,
+            );
+            return remaining > 0 && remaining <= 30 * 86400 ? remaining : null;
+          } finally {
+            digest.fill(0);
+          }
+        }),
+      touchLocalWebSession: (actor, digest) =>
+        operations.run(false, () => lease.touchLocalWebSession(actor, digest)),
+      readLocalWebSessions: (actor, digest, page) =>
+        operations.run(null, () =>
+          lease.readLocalWebSessions(actor, digest, page),
+        ),
+      revokeLocalWebSessions: (actor, digest, target) =>
+        operations.run(null, async () => {
+          const result = await lease.revokeLocalWebSessions(
+            actor,
+            digest,
+            target,
+          );
+          // Invalidate only this owner's hints (and still-unresolved login hints).
+          // Other accounts' established admission hints are not affected.
+          if (result && result.changed > 0)
+            for (const [key, owner] of verifiedSessions)
+              if (owner === actor || owner === null)
+                verifiedSessions.delete(key);
+          return result;
+        }),
       readLocalAccountDirectory: (actor, digest, page) =>
         operations.run(null, () =>
           lease.readLocalAccountDirectory(actor, digest, page),
@@ -260,6 +304,16 @@ export async function assembleProductionWebRuntime(
           operations.run(null, async () => {
             if (!(await administratorReady())) return null;
             const session = await credentials.completeBrowser(
+              peer,
+              challenge,
+              code,
+            );
+            return session && remember(session.token) ? session : null;
+          }),
+        completeRecoveryBrowser: (peer, challenge, code) =>
+          operations.run(null, async () => {
+            if (!(await administratorReady())) return null;
+            const session = await credentials.completeRecoveryBrowser(
               peer,
               challenge,
               code,
@@ -292,7 +346,7 @@ export async function assembleProductionWebRuntime(
         ...page,
         html: page.html.replace(
           "data-packaged-preview>",
-          "data-packaged-preview data-private-account-security data-private-account-directory data-private-source-setup" +
+          "data-packaged-preview data-private-account-security data-private-web-sessions data-private-web-session-activity data-private-account-directory data-private-source-setup" +
             (oauth ? " data-production-oauth-grants" : "") +
             ">",
         ),

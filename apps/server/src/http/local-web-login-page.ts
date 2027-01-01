@@ -7,6 +7,8 @@ import {
 const loginScript = (
   path: "/api/v1/demo/login/" | "/api/v1/session/",
   preserveLocalConsent: boolean | "production-oauth",
+  recoveryEnabled = false,
+  prolongedEnabled = false,
 ) => `
 const form = document.querySelector("form");
 const account = document.querySelector("#account");
@@ -15,17 +17,46 @@ const status = document.querySelector("#status");
 const email = document.querySelector("#email");
 const password = document.querySelector("#password");
 const code = document.querySelector("#code");
-const button = document.querySelector("button");
+const button = document.querySelector('button[type="submit"]');
+let recovering = false;
+${
+  recoveryEnabled
+    ? `
+const recoveryToggle = document.querySelector("#recovery-choice");
+const recoveryFrench = navigator.language.toLowerCase().startsWith("fr");
+recoveryToggle.textContent = recoveryFrench ? "Utiliser un code de secours" : "Use a recovery code";
+recoveryToggle.addEventListener("click", () => {
+  recovering = !recovering;
+  code.value = "";
+  code.inputMode = recovering ? "text" : "numeric";
+  code.autocomplete = recovering ? "off" : "one-time-code";
+  code.maxLength = recovering ? 27 : 6;
+  if (recovering) code.removeAttribute("pattern"); else code.pattern = "[0-9]{6}";
+  document.querySelector("#factor-label").textContent = recoveryFrench ? (recovering ? "Code de secours à usage unique" : "Code de vérification") : (recovering ? "Single-use recovery code" : "Verification code");
+  recoveryToggle.textContent = recoveryFrench ? (recovering ? "Utiliser mon authentificateur" : "Utiliser un code de secours") : (recovering ? "Use my authenticator" : "Use a recovery code");
+  code.focus();
+});
+`
+    : ""
+}
+${
+  prolongedEnabled
+    ? `
+const prolonged = document.querySelector("#prolonged");
+document.querySelector("#prolonged-label").textContent=navigator.language.toLowerCase().startsWith("fr")?"Rester connecté (30 jours maximum, déconnexion après 24 h d’inactivité)":"Stay signed in (30 days maximum, sign out after 24 hours of inactivity)";
+`
+    : ""
+}
 let needsCode = false;
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   button.disabled = true;
   status.textContent = "";
   try {
-    const method = needsCode ? "totp" : "password";
+    const method = needsCode ? (recovering ? "recovery" : "totp") : "password";
     const body = needsCode
       ? { code: code.value }
-      : { email: email.value, password: password.value };
+      : { email: email.value, password: password.value ${prolongedEnabled ? ", prolonged: prolonged.checked" : ""} };
     const response = await fetch(${JSON.stringify(path)} + method, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -71,11 +102,19 @@ main { width: min(26rem, calc(100% - 3rem)); }
 label, input { display: block; }
 input { font: inherit; margin: .25rem 0 1rem; width: 100%; padding: .5rem; box-sizing: border-box; }
 button { font: inherit; padding: .5rem 1rem; }
+.prolonged { display: flex; align-items: flex-start; gap: .5rem; }
+.prolonged input { width: auto; }
 `;
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("base64");
 
-function loginPage(script: string, notice: string, productionPwa = false) {
+function loginPage(
+  script: string,
+  notice: string,
+  productionPwa = false,
+  recoveryEnabled = false,
+  prolongedEnabled = false,
+) {
   const fullScript = productionPwa
     ? script + productionPwaRegistration
     : script;
@@ -96,9 +135,11 @@ function loginPage(script: string, notice: string, productionPwa = false) {
 <div id="account">
 <label for="email">Adresse e-mail</label><input id="email" type="text" inputmode="email" maxlength="1024" autocomplete="username" spellcheck="false" required>
 <label for="password">Mot de passe</label><input id="password" type="password" autocomplete="current-password" required>
+${prolongedEnabled ? '<label class="prolonged" for="prolonged"><input id="prolonged" type="checkbox" autocomplete="off"><span id="prolonged-label">Rester connecté (30 jours maximum)</span></label>' : ""}
 </div>
 <div id="second" hidden>
-<label for="code">Code de vérification</label><input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required disabled>
+<label id="factor-label" for="code">Code de vérification</label><input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required disabled>
+${recoveryEnabled ? '<button type="button" id="recovery-choice">Utiliser un code de secours</button>' : ""}
 </div>
 <button type="submit">Continuer</button><p id="status" role="status"></p>
 </form>
@@ -130,5 +171,33 @@ export const productionWebLoginPage = loginPage(
 export const productionOAuthLoginPage = loginPage(
   loginScript("/api/v1/demo/login/", "production-oauth"),
   "Connexion sécurisée pour autoriser un client MCP.",
+  true,
+);
+
+export const productionWebRecoveryLoginPage = loginPage(
+  loginScript("/api/v1/demo/login/", true, true),
+  "Connexion sécurisée à votre espace ArrPilot.",
+  true,
+  true,
+);
+export const productionOAuthRecoveryLoginPage = loginPage(
+  loginScript("/api/v1/demo/login/", "production-oauth", true),
+  "Connexion sécurisée pour autoriser un client MCP.",
+  true,
+  true,
+);
+
+export const productionExtendedWebLoginPage = loginPage(
+  loginScript("/api/v1/demo/login/", true, true, true),
+  "Connexion sécurisée à votre espace ArrPilot.",
+  true,
+  true,
+  true,
+);
+export const productionExtendedOAuthLoginPage = loginPage(
+  loginScript("/api/v1/demo/login/", "production-oauth", true, true),
+  "Connexion sécurisée pour autoriser un client MCP.",
+  true,
+  true,
   true,
 );

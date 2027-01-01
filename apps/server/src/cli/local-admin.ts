@@ -14,6 +14,7 @@ import { runLocalBootstrapServe } from "./local-bootstrap-serve.js";
 import { runLocalTerminalAdministrator } from "./local-terminal-administrator.js";
 import { runLocalTotpRotation } from "./local-totp-rotation.js";
 import { runLocalAccountAdministration } from "./local-account-admin.js";
+import { runLocalRecoveryCodeGeneration } from "./local-recovery-codes.js";
 import { runLocalInvitationRedemption } from "./local-invitation-redemption.js";
 import { runLocalPasswordRecovery } from "./local-password-recovery.js";
 import { sealLocalNotificationCredential } from "./local-notification-envelope.js";
@@ -28,7 +29,7 @@ type Console = Readonly<{
 }>;
 
 const usage =
-  "Usage: node apps/server/dist/local-admin.js <version|doctor|review-deployment|preflight-production|bootstrap-token|bootstrap-terminal|totp-terminal|totp-rotate-terminal|account-create-terminal|account-disable-terminal|password-reset-terminal|invitation-issue-terminal|invitation-cancel-terminal|invitation-accept-terminal|password-reset-issue-terminal|password-reset-cancel-terminal|bootstrap-serve|totp-serve|preview-serve|source-setup-serve|private-service-serve|mcp-trial-serve|notification-seal>\n";
+  "Usage: node apps/server/dist/local-admin.js <version|doctor|review-deployment|preflight-production|bootstrap-token|bootstrap-terminal|totp-terminal|totp-rotate-terminal|account-create-terminal|account-disable-terminal|password-reset-terminal|invitation-issue-terminal|invitation-cancel-terminal|invitation-accept-terminal|password-reset-issue-terminal|password-reset-cancel-terminal|recovery-codes-terminal|bootstrap-serve|totp-serve|preview-serve|source-setup-serve|private-service-serve|mcp-trial-serve|notification-seal>\n";
 
 export async function runLocalAdmin(
   argv: readonly string[],
@@ -93,6 +94,7 @@ export async function runLocalAdmin(
       command !== "invitation-cancel-terminal" &&
       command !== "password-reset-issue-terminal" &&
       command !== "password-reset-cancel-terminal" &&
+      command !== "recovery-codes-terminal" &&
       command !== "invitation-accept-terminal" &&
       command !== "totp-serve" &&
       command !== "preview-serve" &&
@@ -141,6 +143,24 @@ export async function runLocalAdmin(
       return 2;
     }
     const result = await runLocalPasswordRecovery(
+      databaseFile,
+      env,
+      { ...io, prompt: io.prompt },
+      signal,
+    );
+    if (result !== 0)
+      io.stderr(
+        "Verify the current account state before retrying an interrupted operation.\n",
+      );
+    return result;
+  }
+
+  if (command === "recovery-codes-terminal") {
+    if (!io.prompt) {
+      io.stderr("Private terminal input is unavailable.\n");
+      return 2;
+    }
+    const result = await runLocalRecoveryCodeGeneration(
       databaseFile,
       env,
       { ...io, prompt: io.prompt },

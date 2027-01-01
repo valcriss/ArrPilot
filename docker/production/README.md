@@ -105,6 +105,8 @@ Runtime arrêté, même montage privé de la clé et volume existant, commande o
 
 ### Invitations locales
 
+Runtime arrêté, `recovery-codes-terminal` crée dix codes de secours pour le compte authentifié par mot de passe et TOTP actuels. Chaque code est haché et utilisé une fois comme deuxième facteur de connexion Web. Aucun changement de MFA ou des droits.
+
 Runtime arrêté, `password-reset-issue-terminal` ou `password-reset-cancel-terminal` émet ou annule un lien de réinitialisation (30 min) pour un compte confirmé. Le destinataire utilise `https://<hôte>/password-reset#<jeton>` et son TOTP existant ; aucune session automatique. Aucun envoi SMTP.
 
 Runtime arrêté, même volume et montage de clé privée, commandes `invitation-issue-terminal`, `invitation-cancel-terminal` et `invitation-accept-terminal`. L'émetteur prouve mot de passe + TOTP, fixe identité et rôle et reçoit le jeton privé à usage unique haché (48 h). Le destinataire saisit le jeton, son mot de passe et confirme le nouvel authentificateur avant toute création de compte. Ne transmettez jamais de jeton dans les arguments ou logs. Aucun accès MCP ni envoi SMTP. Un lien Web peut être transmis manuellement au destinataire : `https://<hôte>/invitation#<jeton>`, avec le jeton uniquement après le fragment `#`. Une restauration supprime toutes les invitations de l’archive, sans réactiver les anciens jetons ; l’aperçu indique leur nombre.

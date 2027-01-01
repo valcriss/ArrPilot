@@ -1131,6 +1131,26 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         | import("./offline-invitation-redemption-contract.mjs").OfflineInvitationRedemption
         | null
       >;
+      readonly touchLocalWebSession: (
+        actor: string,
+        digest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly readLocalWebSessions: (
+        actor: string,
+        digest: Uint8Array,
+        page: number,
+      ) => Promise<
+        | import("./local-web-session-management-contract.mjs").LocalWebSessionList
+        | null
+      >;
+      readonly revokeLocalWebSessions: (
+        actor: string,
+        digest: Uint8Array,
+        target: import("./local-web-session-management-contract.mjs").LocalWebSessionTarget,
+      ) => Promise<
+        | import("./local-web-session-management-contract.mjs").LocalWebSessionRevocation
+        | null
+      >;
       readonly readLocalAccountDirectory: (
         actor: string,
         digest: Uint8Array,
@@ -2001,6 +2021,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         attempt: object,
         normalizedEmail: string | null,
         password: unknown,
+        prolonged?: boolean,
       ) => Promise<WebLoginPasswordProof | null>;
       readonly recheckWebLoginPasswordProof: (
         attempt: object,
@@ -2015,6 +2036,11 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           envelope: string,
           context: SecretEnvelopeContext,
         ) => Buffer | null,
+      ) => Promise<{ token: string } | null>;
+      readonly completeWebLoginRecoveryCode: (
+        attempt: object,
+        proof: WebLoginPasswordProof,
+        code: unknown,
       ) => Promise<{ token: string } | null>;
       readonly cancelWebLoginPasswordProof: (attempt: object) => Promise<void>;
       /** Private lease-scoped proof, never an HTTP credential. */

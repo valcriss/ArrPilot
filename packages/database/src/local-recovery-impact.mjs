@@ -315,6 +315,14 @@ export function resetRestoredAccess(file, now = Date.now) {
         .get()
     )
       db.exec("DELETE FROM password_reset_links");
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='account_recovery_codes' AND type='table'",
+        )
+        .get()
+    )
+      db.exec("DELETE FROM account_recovery_codes");
 
     // Restoring a backup is never allowed to resurrect OAuth credentials,
     // authorization codes, client registrations or the old binding epoch.
@@ -597,6 +605,13 @@ export function previewRestoreImpact(file, archive, format, installationKey) {
           : {}),
         ...(oauthReadCount > 0
           ? { oauthReadConsentRecordsInvalidated: oauthReadCount }
+          : {}),
+        ...(db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='account_recovery_codes' AND type='table'",
+          )
+          .get() && count("account_recovery_codes") > 0
+          ? { recoveryCodesInvalidated: count("account_recovery_codes") }
           : {}),
         ...(db
           .prepare(

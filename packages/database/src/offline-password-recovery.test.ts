@@ -26,6 +26,10 @@ import {
   restoreLocalInstallation,
 } from "./local-recovery.mjs";
 import { previewRestoreImpact } from "./local-recovery-impact.mjs";
+import {
+  generateRecoveryCodesOffline,
+  recoveryCodeDigest,
+} from "./account-recovery-codes.js";
 
 const at = 1800000000000;
 const admin = "fixture-admin",
@@ -847,4 +851,313 @@ test("a failed security notice rolls back consumption and credential change, kee
     "issued",
     "attempted",
   ]);
+});
+
+async function generateCodes(
+  f: ReturnType<typeof fixture>,
+  address = otherEmail,
+  byte = 43,
+  pass = password,
+) {
+  return generateRecoveryCodesOffline(
+    f.file,
+    address,
+    pass,
+    codeAt(byte, f.now()),
+    vault.open,
+    f.signal.signal,
+    f.now,
+    () => 100,
+  );
+}
+function recoveryRows(file: string) {
+  return dbWork(file, (db) =>
+    db.prepare("SELECT * FROM account_recovery_codes ORDER BY digest").all(),
+  );
+}
+test("a confirmed account receives ten distinct high-entropy private recovery codes, with only bound hashes stored", async () => {
+  const f = fixture(),
+    before = snapshot(f.file);
+  const codes = await generateCodes(f);
+  if (!codes) throw Error("fixture generation");
+  expect(codes).toHaveLength(10);
+  expect(new Set(codes).size).toBe(10);
+  for (const code of codes) {
+    expect(code).toMatch(/^arc1_[A-Za-z0-9_-]{22}$/u);
+    expect(code.length).toBe(27);
+    expect(recoveryCodeDigest(code)).toMatch(/^[a-f0-9]{64}$/u);
+    expect(recoveryCodeDigest(code + "\n")).toBeNull();
+  }
+  const rows = recoveryRows(f.file);
+  expect(rows).toHaveLength(10);
+  const digests = new Set(codes.map(recoveryCodeDigest));
+  for (const row of rows) {
+    expect(digests.has(String(row.digest))).toBe(true);
+    expect(row).toMatchObject({
+      user_id: other,
+      role_key: "observer",
+      factor_id: "other-factor",
+      credential_at_ms: at - 60000,
+      created_at_ms: at,
+    });
+  }
+  const after = snapshot(f.file);
+  for (const key of [
+    "accounts",
+    "credentials",
+    "sessions",
+    "prod",
+    "legacy",
+    "rights",
+  ] as const)
+    expect(after[key]).toEqual(before[key]);
+  expect(after.factors.find((x) => x.user_id === other)).toEqual({
+    ...before.factors.find((x) => x.user_id === other),
+    last_accepted_step: Math.floor(at / 30000),
+  });
+  expect(after.factors.find((x) => x.user_id === admin)).toEqual(
+    before.factors.find((x) => x.user_id === admin),
+  );
+  expect(after.events).toEqual([
+    { user_id: other, code: "recovery-codes-generated", observed_at_ms: at },
+  ]);
+  for (const code of codes)
+    expect(JSON.stringify(rows) + JSON.stringify(after.events)).not.toContain(
+      code,
+    );
+});
+test("regeneration revokes all old recovery codes and requires a fresh unconsumed authenticator code", async () => {
+  const f = fixture(),
+    first = await generateCodes(f);
+  if (!first) throw Error("fixture generation");
+  const prior = recoveryRows(f.file);
+  expect(await generateCodes(f)).toBeNull();
+  expect(recoveryRows(f.file)).toEqual(prior);
+  f.advance(30000);
+  const second = await generateCodes(f);
+  if (!second) throw Error("fixture regeneration");
+  expect(second).toHaveLength(10);
+  expect(second.every((code) => !first.includes(code))).toBe(true);
+  expect(recoveryRows(f.file).map((row) => row.digest)).not.toContain(
+    recoveryCodeDigest(first[0]),
+  );
+});
+test.each([
+  "wrong password",
+  "wrong factor",
+  "aborted",
+  "missing identity",
+] as const)("recovery code management refuses %s", async (reason) => {
+  const f = fixture(),
+    before = snapshot(f.file);
+  if (reason === "aborted") f.signal.abort();
+  expect(
+    await generateCodes(
+      f,
+      reason === "missing identity" ? "missing@fixture.invalid" : otherEmail,
+      reason === "wrong factor" ? 42 : 43,
+      reason === "wrong password" ? "Fictitious wrong password" : password,
+    ),
+  ).toBeNull();
+  expect(recoveryRows(f.file)).toEqual([]);
+  expect(snapshot(f.file)).toEqual(before);
+});
+test("password plus a single recovery code creates one session, consumes exactly that code, and preserves the existing TOTP", async () => {
+  const f = fixture(),
+    codes = await generateCodes(f);
+  if (!codes) throw Error("fixture codes");
+  const before = snapshot(f.file),
+    beforeCodes = recoveryRows(f.file);
+  await withOnlineReset(f, async (lease) => {
+    const attempt = {};
+    const proof = await lease.issueWebLoginPasswordProof(
+      attempt,
+      otherEmail,
+      password,
+    );
+    if (!proof) throw Error("fixture password proof");
+    expect(
+      await lease.completeWebLoginRecoveryCode(attempt, proof, codes[0]),
+    ).toEqual({ token: expect.stringMatching(/^ws1_/u) });
+    expect(
+      await lease.completeWebLoginRecoveryCode(attempt, proof, codes[1]),
+    ).toBeNull();
+  });
+  const after = snapshot(f.file);
+  expect(after.factors).toEqual(before.factors);
+  expect(after.credentials).toEqual(before.credentials);
+  expect(after.sessions).toHaveLength(before.sessions.length + 1);
+  expect(after.rights).toEqual(before.rights);
+  expect(after.events).toHaveLength(before.events.length + 1);
+  expect(after.events).toEqual(
+    expect.arrayContaining([
+      ...before.events,
+      { user_id: other, code: "recovery-code-used", observed_at_ms: at },
+    ]),
+  );
+  expect(recoveryRows(f.file)).toEqual(
+    beforeCodes.filter((row) => row.digest !== recoveryCodeDigest(codes[0])),
+  );
+});
+test("one password proof shares the five-attempt budget between TOTP and recovery code", async () => {
+  const f = fixture(),
+    codes = await generateCodes(f);
+  if (!codes) throw Error("fixture codes");
+  const before = recoveryRows(f.file);
+  await withOnlineReset(f, async (lease) => {
+    const attempt = {};
+    const proof = await lease.issueWebLoginPasswordProof(
+      attempt,
+      otherEmail,
+      password,
+    );
+    if (!proof) throw Error("fixture proof");
+    for (let i = 0; i < 4; i++)
+      expect(
+        await lease.completeWebLoginTotp(
+          attempt,
+          proof,
+          codeAt(43, at - 30000),
+          vault.open,
+        ),
+      ).toBeNull();
+    expect(
+      await lease.completeWebLoginRecoveryCode(
+        attempt,
+        proof,
+        "arc1_" + "A".repeat(22),
+      ),
+    ).toBeNull();
+    expect(
+      await lease.completeWebLoginRecoveryCode(attempt, proof, codes[0]),
+    ).toBeNull();
+    expect(
+      await lease.completeWebLoginTotp(
+        attempt,
+        proof,
+        codeAt(43, at + 30000),
+        vault.open,
+      ),
+    ).toBeNull();
+  });
+  expect(recoveryRows(f.file)).toEqual(before);
+});
+test("a recovery code cannot be replayed across two password proofs even when requests are concurrent", async () => {
+  const f = fixture(),
+    codes = await generateCodes(f);
+  if (!codes) throw Error("fixture codes");
+  await withOnlineReset(f, async (lease) => {
+    const first = {},
+      second = {};
+    const a = await lease.issueWebLoginPasswordProof(
+      first,
+      otherEmail,
+      password,
+    );
+    const b = await lease.issueWebLoginPasswordProof(
+      second,
+      otherEmail,
+      password,
+    );
+    if (!a || !b) throw Error("fixture proofs");
+    const result = await Promise.all([
+      lease.completeWebLoginRecoveryCode(first, a, codes[0]),
+      lease.completeWebLoginRecoveryCode(second, b, codes[0]),
+    ]);
+    expect(result.filter(Boolean)).toHaveLength(1);
+    expect(
+      await lease.completeWebLoginRecoveryCode(first, a, codes[0]),
+    ).toBeNull();
+  });
+  expect(recoveryRows(f.file)).toHaveLength(9);
+});
+test("wrong account cannot use another account's code", async () => {
+  const f = fixture(),
+    codes = await generateCodes(f);
+  if (!codes) throw Error("fixture codes");
+  await withOnlineReset(f, async (lease) => {
+    const attempt = {},
+      proof = await lease.issueWebLoginPasswordProof(attempt, email, password);
+    if (!proof) throw Error("fixture proof");
+    expect(
+      await lease.completeWebLoginRecoveryCode(attempt, proof, codes[0]),
+    ).toBeNull();
+  });
+  expect(recoveryRows(f.file)).toHaveLength(10);
+});
+test.each([
+  [
+    "credential changed",
+    "UPDATE account_password_credentials SET updated_at_ms=updated_at_ms+1 WHERE user_id='fixture-other'",
+  ],
+  [
+    "factor changed",
+    "UPDATE totp_factors SET id='changed-factor' WHERE user_id='fixture-other'",
+  ],
+  [
+    "role changed",
+    "UPDATE user_accounts SET role_key='user' WHERE id='fixture-other'",
+  ],
+] as const)(
+  "old recovery code cannot be used after %s",
+  async (_label, sql) => {
+    const f = fixture(),
+      codes = await generateCodes(f);
+    if (!codes) throw Error("fixture codes");
+    dbWork(f.file, (db) => db.exec(sql));
+    await withOnlineReset(f, async (lease) => {
+      const attempt = {},
+        proof = await lease.issueWebLoginPasswordProof(
+          attempt,
+          otherEmail,
+          password,
+        );
+      if (!proof) throw Error("fixture proof");
+      expect(
+        await lease.completeWebLoginRecoveryCode(attempt, proof, codes[0]),
+      ).toBeNull();
+    });
+    expect(recoveryRows(f.file)).toHaveLength(10);
+  },
+);
+test("a rejected audit event rolls back code consumption and new session", async () => {
+  const f = fixture(),
+    codes = await generateCodes(f);
+  if (!codes) throw Error("fixture codes");
+  const before = snapshot(f.file),
+    beforeCodes = recoveryRows(f.file);
+  dbWork(f.file, (db) =>
+    db.exec(
+      "CREATE TRIGGER fixture_abort_recovery_code BEFORE INSERT ON arr_account_security_notifications WHEN NEW.code='recovery-code-used' BEGIN SELECT RAISE(ABORT,'fixture rollback'); END",
+    ),
+  );
+  await withOnlineReset(f, async (lease) => {
+    const attempt = {},
+      proof = await lease.issueWebLoginPasswordProof(
+        attempt,
+        otherEmail,
+        password,
+      );
+    if (!proof) throw Error("fixture proof");
+    expect(
+      await lease.completeWebLoginRecoveryCode(attempt, proof, codes[0]),
+    ).toBeNull();
+  });
+  expect(snapshot(f.file)).toEqual(before);
+  expect(recoveryRows(f.file)).toEqual(beforeCodes);
+});
+test("restoration previews and discards all archived recovery codes", async () => {
+  const f = fixture(),
+    codes = await generateCodes(f);
+  if (!codes) throw Error("fixture codes");
+  const archive = join(root, "codes-archive-" + n + ".db"),
+    restored = join(root, "codes-restored-" + n + ".db");
+  await backupLocalInstallation(f.file, archive);
+  expect(
+    previewRestoreImpact(archive, "fixture", "plain", "keys-verified").reset,
+  ).toMatchObject({ recoveryCodesInvalidated: 10 });
+  await restoreLocalInstallation(archive, restored, { now: f.now });
+  expect(recoveryRows(restored)).toEqual([]);
+  expect(recoveryRows(archive)).toHaveLength(10);
+  expect(recoveryRows(f.file)).toHaveLength(10);
 });

@@ -167,6 +167,9 @@ export function replacePasswordWithinWriter(
     account.id,
   );
   recordAccountSecurityNotification(db, account.id, notice, now);
+  db.prepare("DELETE FROM account_recovery_codes WHERE user_id=?").run(
+    account.id,
+  );
 
   // A new credential invalidates every pending reset issued by or to this account.
   db.prepare(

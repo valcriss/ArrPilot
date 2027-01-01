@@ -60,6 +60,9 @@ const lease = {
   readWebSession: vi.fn(),
   readAccountSecurityNotifications: vi.fn(),
   readLocalAccountDirectory: vi.fn(),
+  readLocalWebSessions: vi.fn(),
+  touchLocalWebSession: vi.fn(),
+  revokeLocalWebSessions: vi.fn(),
   createWebInvitationRedemption: vi.fn(),
   redeemWebPasswordReset: vi.fn(),
   revokeOwnWebSession: vi.fn(async () => true),
@@ -363,6 +366,101 @@ test("operator approval is separate and fail-closed; active source wrapper filte
     ).toEqual({ state: "listed", items: [] });
     expect(action).toHaveBeenCalledOnce();
   } finally {
+    await runtime.close();
+  }
+});
+
+test("session revocation drops only the targeted owner's admission hints", async () => {
+  const runtime = await assembleProductionWebRuntime(env);
+  try {
+    const options = mock.routes.mock.calls[0]![0] as Parameters<
+      typeof createLocalWebLoginRoutes
+    >[0];
+    const other = "ws1_" + Buffer.alloc(32, 10).toString("base64url");
+    mock.resolve
+      .mockResolvedValueOnce({ userId: "admin" })
+      .mockResolvedValueOnce({ userId: "other" });
+    expect(await options.resolveSession(token)).toEqual({ userId: "admin" });
+    expect(await options.resolveSession(other)).toEqual({ userId: "other" });
+    expect(options.isSessionIssued!(token)).toBe(true);
+    expect(options.isSessionIssued!(other)).toBe(true);
+    const digest = Buffer.alloc(32, 2);
+    lease.readLocalWebSessions.mockResolvedValueOnce({
+      page: 1,
+      total: 1,
+      items: [],
+    });
+    expect(await options.readLocalWebSessions!("admin", digest, 1)).toEqual({
+      page: 1,
+      total: 1,
+      items: [],
+    });
+    expect(lease.readLocalWebSessions).toHaveBeenCalledWith("admin", digest, 1);
+    lease.revokeLocalWebSessions.mockResolvedValueOnce({
+      current: false,
+      changed: 0,
+    });
+    expect(
+      await options.revokeLocalWebSessions!("admin", digest, {
+        id: "fixture-id",
+      }),
+    ).toEqual({ current: false, changed: 0 });
+    expect(options.isSessionIssued!(token)).toBe(true);
+    lease.revokeLocalWebSessions.mockResolvedValueOnce({
+      current: true,
+      changed: 1,
+    });
+    expect(
+      await options.revokeLocalWebSessions!("admin", digest, { all: true }),
+    ).toEqual({ current: true, changed: 1 });
+    expect(options.isSessionIssued!(token)).toBe(false);
+    expect(options.isSessionIssued!(other)).toBe(true);
+  } finally {
+    await runtime.close();
+  }
+});
+
+test("production cookie lifetime comes only from the actual live persisted session", async () => {
+  const runtime = await assembleProductionWebRuntime(env);
+  const at = 1800000000000;
+  const wall = vi.spyOn(Date, "now").mockReturnValue(at);
+  try {
+    const options = mock.routes.mock.calls[0]![0] as Parameters<
+      typeof createLocalWebLoginRoutes
+    >[0];
+    const state = {
+      accountActive: true,
+      userId: "admin",
+      createdAtMs: BigInt(at),
+      lastActivityAtMs: BigInt(at),
+      absoluteExpiresAtMs: BigInt(at + 30 * 86400000),
+      revokedAtMs: null,
+    };
+    lease.readWebSession.mockResolvedValueOnce(state);
+    expect(await options.readSessionCookieLifetime!(token)).toBe(30 * 86400);
+    lease.readWebSession.mockResolvedValueOnce({
+      ...state,
+      absoluteExpiresAtMs: BigInt(at + 86400000 - 1),
+    });
+    expect(await options.readSessionCookieLifetime!(token)).toBe(86399);
+    for (const invalid of [
+      null,
+      { ...state, accountActive: false },
+      { ...state, absoluteExpiresAtMs: BigInt(at + 31 * 86400000) },
+      { ...state, revokedAtMs: BigInt(at) },
+    ]) {
+      lease.readWebSession.mockResolvedValueOnce(invalid);
+      expect(await options.readSessionCookieLifetime!(token)).toBeNull();
+    }
+    expect(await options.readSessionCookieLifetime!("invalid")).toBeNull();
+    lease.readLocalReadiness.mockResolvedValueOnce(false);
+    expect(await options.readSessionCookieLifetime!(token)).toBeNull();
+    lease.touchLocalWebSession.mockResolvedValueOnce(true);
+    expect(
+      await options.touchLocalWebSession!("admin", Buffer.alloc(32, 2)),
+    ).toBe(true);
+  } finally {
+    wall.mockRestore();
     await runtime.close();
   }
 });

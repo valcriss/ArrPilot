@@ -96,6 +96,16 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
       "DATABASE_SCHEMA_LAYOUT",
     ],
     [
+      "missing recovery code digest table",
+      "DROP TABLE account_recovery_codes",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing recovery code owner index",
+      "DROP INDEX account_recovery_codes_user_idx",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
       "missing pending password reset links table",
       "DROP TABLE password_reset_links",
       "DATABASE_SCHEMA_LAYOUT",

@@ -110,6 +110,7 @@ function requireNoRestoredAccess(file) {
       "oauth_provider_binding",
       "offline_account_invitations",
       "password_reset_links",
+      "account_recovery_codes",
     ]) {
       if (
         db
