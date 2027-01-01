@@ -1131,6 +1131,29 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         | import("./offline-invitation-redemption-contract.mjs").OfflineInvitationRedemption
         | null
       >;
+      readonly readWebAdminInvitations: (
+        actor: string,
+        digest: Uint8Array,
+      ) => Promise<
+        | import("./web-account-administration-contract.mjs").PendingAccountInvitation[]
+        | null
+      >;
+      readonly administerWebAccount: (
+        actor: string,
+        digest: Uint8Array,
+        command: unknown,
+        password: unknown,
+        code: unknown,
+        confirmed: unknown,
+        open: (
+          envelope: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        signal: AbortSignal,
+      ) => Promise<
+        | import("./web-account-administration-contract.mjs").AdminAccountResult
+        | null
+      >;
       readonly readOwnAdminMfaPolicy: (
         actor: string,
         digest: Uint8Array,

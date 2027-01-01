@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { AdminAccountActions } from "./admin-account-actions";
 import type { Locale } from "./i18n";
 type Item = {
   email: string;
@@ -152,8 +153,8 @@ export function AccountDirectoryPanel({ locale }: { locale: Locale }) {
           <h2>{copy("Comptes utilisateurs", "User accounts")}</h2>
           <p>
             {copy(
-              "Vue administrateur en lecture seule. La création et la désactivation restent disponibles via le terminal opérateur privé.",
-              "Read-only administrator view. Creation and deactivation remain available through the private operator terminal.",
+              "Annuaire administrateur. Les actions disponibles dépendent du mode d’installation.",
+              "Administrator directory. Available actions depend on the installation mode.",
             )}
           </p>
         </div>
@@ -208,6 +209,11 @@ export function AccountDirectoryPanel({ locale }: { locale: Locale }) {
               </li>
             ))}
           </ul>
+          <AdminAccountActions
+            locale={locale}
+            accounts={directory.items}
+            onChanged={() => read(directory.page, true)}
+          />
           <div>
             <button
               type="button"

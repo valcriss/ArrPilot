@@ -23,6 +23,7 @@
     "src/web-totp-factor.ts",
     "src/offline-admin-totp-rotation.ts",
     "src/offline-account-admin.ts",
+    "src/web-account-administration.ts",
     "src/offline-password-recovery.ts",
     "src/webauthn-proof.ts",
     "src/local-passkey-store.ts",

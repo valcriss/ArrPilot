@@ -21,6 +21,7 @@ import { createWebInvitationEnrollment } from "./web-invitation-enrollment.js";
 import { createWebInvitationRoutes } from "../http/web-invitation-routes.js";
 import { createFirstFactorManagement } from "./first-factor-management.js";
 import { createOwnMfaLifecycle } from "./own-mfa-lifecycle.js";
+import { createWebAccountAdministration } from "./web-account-administration.js";
 import { createMfaPolicyManagement } from "./mfa-policy-management.js";
 import { createWebRecoveryCodeManagement } from "./web-recovery-code-management.js";
 import { createWebPasskeyManagement } from "./web-passkey-management.js";
@@ -75,6 +76,8 @@ export async function assembleProductionWebRuntime(
   let invitations: ReturnType<typeof createWebInvitationEnrollment> | undefined;
   let firstFactor: ReturnType<typeof createFirstFactorManagement> | undefined;
   let ownMfa: ReturnType<typeof createOwnMfaLifecycle> | undefined;
+  let webAccountAdmin:
+    ReturnType<typeof createWebAccountAdministration> | undefined;
   let mfaPolicy: ReturnType<typeof createMfaPolicyManagement> | undefined;
   let webRecoveryCodes:
     ReturnType<typeof createWebRecoveryCodeManagement> | undefined;
@@ -105,6 +108,7 @@ export async function assembleProductionWebRuntime(
         await observationLoop?.close();
         firstFactor?.close();
         ownMfa?.close();
+        webAccountAdmin?.close();
         mfaPolicy?.close();
         webRecoveryCodes?.close();
         passkeyManager?.close();
@@ -188,6 +192,14 @@ export async function assembleProductionWebRuntime(
       operations.run(null, async () =>
         (await administratorReady()) ? operation() : null,
       ),
+    );
+    webAccountAdmin = createWebAccountAdministration(
+      lease,
+      vault.open,
+      (operation) =>
+        operations.run(null, async () =>
+          (await administratorReady()) ? operation() : null,
+        ),
     );
     mfaPolicy = createMfaPolicyManagement(lease, vault.open, (operation) =>
       operations.run(null, async () =>
@@ -321,6 +333,17 @@ export async function assembleProductionWebRuntime(
           const committed = await ownMfa!.changePassword(...args);
           if (committed) verifiedSessions.clear();
           return committed;
+        },
+      },
+      webAccountAdministration: {
+        read: (actor, digest) =>
+          operations.run(null, () =>
+            lease.readWebAdminInvitations(actor, digest),
+          ),
+        mutate: async (...args) => {
+          const result = await webAccountAdmin!.mutate(...args);
+          if (result?.kind === "disabled") verifiedSessions.clear();
+          return result;
         },
       },
       mfaPolicyManagement: {

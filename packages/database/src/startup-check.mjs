@@ -1727,6 +1727,59 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      readWebAdminInvitations: (actor, digest) => {
+        if (!(digest instanceof Uint8Array) || digest.byteLength !== 32)
+          return Promise.resolve(null);
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { readWebAdminInvitationsUnderLease } =
+              await import("./web-account-administration.js");
+            return readWebAdminInvitationsUnderLease(
+              lease.database,
+              actor,
+              key,
+            );
+          })
+          .catch(() => null)
+          .finally(() => key.fill(0));
+      },
+      administerWebAccount: (
+        actor,
+        digest,
+        command,
+        password,
+        code,
+        confirmed,
+        open,
+        signal,
+      ) => {
+        if (
+          !(digest instanceof Uint8Array) ||
+          digest.byteLength !== 32 ||
+          !(signal instanceof globalThis.AbortSignal)
+        )
+          return Promise.resolve(null);
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { administerWebAccountUnderLease } =
+              await import("./web-account-administration.js");
+            return administerWebAccountUnderLease(
+              lease.database,
+              actor,
+              key,
+              command,
+              password,
+              code,
+              confirmed,
+              open,
+              signal,
+            );
+          })
+          .catch(() => null)
+          .finally(() => key.fill(0));
+      },
       readOwnAdminMfaPolicy: (actor, digest) => {
         if (!(digest instanceof Uint8Array) || digest.byteLength !== 32)
           return Promise.resolve(null);

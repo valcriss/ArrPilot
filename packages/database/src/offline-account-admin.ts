@@ -86,8 +86,12 @@ function targetSeed(open: OpenEnvelope, m: Material) {
 }
 /** Verify same authority within the writer and consume the already-proved
  * actor step in the same transaction as the account transition. */
-function consumeActor(db: DatabaseSync, a: Authority) {
+export function consumeAccountAdminActorWithinWriter(
+  db: DatabaseSync,
+  a: Authority,
+) {
   if (
+    !db.isTransaction ||
     !matchesOfflineAdminSnapshot(
       a.owner,
       readOfflineAdminSnapshot(db, a.owner.email),
@@ -146,9 +150,222 @@ function revoke(db: DatabaseSync, user: string, now: number) {
   );
 }
 
+/** Shared, caller-owned account lifecycle writes. The caller must prove a
+ * current administrator and consume its factor step in this same transaction.
+ * A false result must cause rollback; never publish partial transitions. */
+export function issueAccountInvitationWithinWriter(
+  db: DatabaseSync,
+  actor: OfflineAdminSnapshot,
+  email: string,
+  selectedRole: OfflineAccountRole,
+  digest: string,
+  now: number,
+  expiresAtMs: number,
+) {
+  if (
+    !db.isTransaction ||
+    !validAccountInvitationEmail(email) ||
+    email === actor.email ||
+    !isOfflineAccountRole(selectedRole) ||
+    !clockValid(now) ||
+    expiresAtMs !== now + invitationLifetimeMs ||
+    !Number.isSafeInteger(expiresAtMs) ||
+    !/^[0-9a-f]{64}$/u.test(digest)
+  )
+    return false;
+  if (
+    db
+      .prepare("SELECT 1 FROM user_accounts WHERE email_normalized=?")
+      .get(email) ||
+    !db
+      .prepare("SELECT 1 FROM roles WHERE key=? AND is_builtin=1")
+      .get(selectedRole)
+  )
+    return false;
+  db.prepare(
+    "DELETE FROM offline_account_invitations WHERE expires_at_ms<=?",
+  ).run(now);
+  const existing = db
+    .prepare(
+      "SELECT id,role_key AS role FROM offline_account_invitations WHERE email_normalized=?",
+    )
+    .get(email);
+  const total = Number(
+    db.prepare("SELECT count(*) AS n FROM offline_account_invitations").get()
+      ?.n,
+  );
+  if (!Number.isSafeInteger(total) || (!existing && total >= 200)) return false;
+  if (existing) {
+    if (typeof existing.id !== "string" || !isOfflineAccountRole(existing.role))
+      return false;
+    recordOfflineInvitationEvent(
+      db,
+      existing.id,
+      actor.userId,
+      "superseded",
+      existing.role,
+      now,
+    );
+  }
+  const invitationId = randomUUID();
+  db.prepare(
+    `INSERT INTO offline_account_invitations VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(email_normalized) DO UPDATE SET id=excluded.id,token_digest=excluded.token_digest,issuer_id=excluded.issuer_id,issuer_credential_at_ms=excluded.issuer_credential_at_ms,issuer_factor_id=excluded.issuer_factor_id,role_key=excluded.role_key,created_at_ms=excluded.created_at_ms,expires_at_ms=excluded.expires_at_ms`,
+  ).run(
+    invitationId,
+    email,
+    digest,
+    actor.userId,
+    actor.credentialUpdatedAt,
+    actor.factorId,
+    selectedRole,
+    now,
+    expiresAtMs,
+  );
+  recordOfflineInvitationEvent(
+    db,
+    invitationId,
+    actor.userId,
+    "issued",
+    selectedRole,
+    now,
+  );
+  return true;
+}
+
+export function cancelAccountInvitationWithinWriter(
+  db: DatabaseSync,
+  actor: OfflineAdminSnapshot,
+  email: string,
+  now: number,
+) {
+  if (
+    !db.isTransaction ||
+    !validAccountInvitationEmail(email) ||
+    !clockValid(now)
+  )
+    return false;
+  const pending = db
+    .prepare(
+      "SELECT id,role_key AS role FROM offline_account_invitations WHERE email_normalized=?",
+    )
+    .get(email);
+  if (
+    !pending ||
+    typeof pending.id !== "string" ||
+    !isOfflineAccountRole(pending.role)
+  )
+    return false;
+  if (
+    db
+      .prepare(
+        "DELETE FROM offline_account_invitations WHERE email_normalized=?",
+      )
+      .run(email).changes !== 1
+  )
+    return false;
+  recordOfflineInvitationEvent(
+    db,
+    pending.id,
+    actor.userId,
+    "cancelled",
+    pending.role,
+    now,
+  );
+  return true;
+}
+
+export function disableAccountWithinWriter(
+  db: DatabaseSync,
+  actor: OfflineAdminSnapshot,
+  email: string,
+  now: number,
+) {
+  if (
+    !db.isTransaction ||
+    !validAccountInvitationEmail(email) ||
+    email === actor.email ||
+    !clockValid(now)
+  )
+    return false;
+  const target = db
+    .prepare(
+      `SELECT u.id,u.role_key AS role FROM user_accounts u
+  JOIN roles r ON r.key=u.role_key WHERE u.email_normalized=? AND u.is_active=1 AND r.is_builtin=1`,
+    )
+    .get(email);
+  if (
+    !target ||
+    !identifier(target.id) ||
+    target.id === actor.userId ||
+    !isOfflineAccountRole(target.role)
+  )
+    return false;
+  if (
+    target.role === "administrator" &&
+    !db
+      .prepare(
+        `SELECT 1 FROM user_accounts u JOIN roles r ON r.key=u.role_key
+  WHERE u.id<>? AND u.is_active=1 AND u.role_key='administrator' AND r.is_builtin=1 LIMIT 1`,
+      )
+      .get(target.id)
+  )
+    return false;
+  const changed = db
+    .prepare(
+      "UPDATE user_accounts SET is_active=0 WHERE id=? AND is_active=1 AND role_key=?",
+    )
+    .run(target.id, target.role);
+  if (changed.changes !== 1) return false;
+  revoke(db, target.id, now);
+  db.prepare(
+    "UPDATE account_passkey_credentials SET revoked_at_ms=MAX(?,created_at_ms,COALESCE(last_used_at_ms,created_at_ms)) WHERE user_id=? AND revoked_at_ms IS NULL",
+  ).run(now, target.id);
+  db.prepare("DELETE FROM account_recovery_codes WHERE user_id=?").run(
+    target.id,
+  );
+  if (
+    !invalidateDisabledAccountResetLinksWithinWriter(
+      db,
+      actor.userId,
+      target.id,
+      now,
+    )
+  )
+    return false;
+  const issuerInvitations = db
+    .prepare(
+      "SELECT id,role_key AS role FROM offline_account_invitations WHERE issuer_id=?",
+    )
+    .all(target.id);
+  for (const pending of issuerInvitations) {
+    if (typeof pending.id !== "string" || !isOfflineAccountRole(pending.role))
+      return false;
+    recordOfflineInvitationEvent(
+      db,
+      pending.id,
+      actor.userId,
+      "issuer-disabled",
+      pending.role,
+      now,
+    );
+  }
+  db.prepare("DELETE FROM offline_account_invitations WHERE issuer_id=?").run(
+    target.id,
+  );
+  auditOfflineAccountTransition(
+    db,
+    actor.userId,
+    target.id,
+    "account-disabled",
+    target.role,
+    now,
+  );
+  return true;
+}
+
 /** Host-only administration. Bind a confirmed administrator's password and
- * current TOTP, then allow one explicit action. Neither creation nor
- * disabling can be obtained from an ordinary server lease or Web/MCP route.
+ * current TOTP, then allow one explicit action. No host-only ceremony is
+ * accessible through a Web/MCP route.
  * All new accounts enroll TOTP before publication; no pending account or
  * default access grant is inserted. */
 export async function openOfflineAccountAdministration(
@@ -381,7 +598,7 @@ export async function openOfflineAccountAdministration(
                 !db
                   .prepare("SELECT 1 FROM roles WHERE key=? AND is_builtin=1")
                   .get(target.role) ||
-                !consumeActor(db, a)
+                !consumeAccountAdminActorWithinWriter(db, a)
               )
                 return false;
               db.prepare(
@@ -470,71 +687,18 @@ export async function openOfflineAccountAdministration(
           const { token, digest } = newInvitationToken();
           const expiresAtMs = now + invitationLifetimeMs;
           const committed = transaction((db) => {
-            if (
-              db
-                .prepare("SELECT 1 FROM user_accounts WHERE email_normalized=?")
-                .get(email) ||
-              !db
-                .prepare("SELECT 1 FROM roles WHERE key=? AND is_builtin=1")
-                .get(selectedRole) ||
-              !consumeActor(db, a)
-            )
-              return false;
-            db.prepare(
-              "DELETE FROM offline_account_invitations WHERE expires_at_ms<=?",
-            ).run(now);
-            const existing = db
-              .prepare(
-                "SELECT id,role_key AS role FROM offline_account_invitations WHERE email_normalized=?",
-              )
-              .get(email);
-            const total = Number(
-              db
-                .prepare(
-                  "SELECT count(*) AS n FROM offline_account_invitations",
-                )
-                .get()?.n,
-            );
-            if (!Number.isSafeInteger(total) || (!existing && total >= 200))
-              return false;
-            if (existing) {
-              if (
-                typeof existing.id !== "string" ||
-                !isOfflineAccountRole(existing.role)
-              )
-                return false;
-              recordOfflineInvitationEvent(
+            return (
+              consumeAccountAdminActorWithinWriter(db, a) &&
+              issueAccountInvitationWithinWriter(
                 db,
-                existing.id,
-                a.owner.userId,
-                "superseded",
-                existing.role,
+                a.owner,
+                email,
+                selectedRole,
+                digest,
                 now,
-              );
-            }
-            const invitationId = randomUUID();
-            db.prepare(
-              `INSERT INTO offline_account_invitations VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(email_normalized) DO UPDATE SET id=excluded.id,token_digest=excluded.token_digest,issuer_id=excluded.issuer_id,issuer_credential_at_ms=excluded.issuer_credential_at_ms,issuer_factor_id=excluded.issuer_factor_id,role_key=excluded.role_key,created_at_ms=excluded.created_at_ms,expires_at_ms=excluded.expires_at_ms`,
-            ).run(
-              invitationId,
-              email,
-              digest,
-              a.owner.userId,
-              a.owner.credentialUpdatedAt,
-              a.owner.factorId,
-              selectedRole,
-              now,
-              expiresAtMs,
+                expiresAtMs,
+              )
             );
-            recordOfflineInvitationEvent(
-              db,
-              invitationId,
-              a.owner.userId,
-              "issued",
-              selectedRole,
-              now,
-            );
-            return true;
           });
           return committed ? { token, expiresAtMs } : null;
         });
@@ -552,35 +716,12 @@ export async function openOfflineAccountAdministration(
         return await scope.run(() =>
           transaction((db) => {
             const now = clock();
-            if (!clockValid(now) || !consumeActor(db, a)) return false;
-            const pending = db
-              .prepare(
-                "SELECT id,role_key AS role FROM offline_account_invitations WHERE email_normalized=?",
-              )
-              .get(email);
             if (
-              !pending ||
-              typeof pending.id !== "string" ||
-              !isOfflineAccountRole(pending.role)
+              !clockValid(now) ||
+              !consumeAccountAdminActorWithinWriter(db, a)
             )
               return false;
-            if (
-              db
-                .prepare(
-                  "DELETE FROM offline_account_invitations WHERE email_normalized=?",
-                )
-                .run(email).changes !== 1
-            )
-              return false;
-            recordOfflineInvitationEvent(
-              db,
-              pending.id,
-              a.owner.userId,
-              "cancelled",
-              pending.role,
-              now,
-            );
-            return true;
+            return cancelAccountInvitationWithinWriter(db, a.owner, email, now);
           }),
         );
       } catch {
@@ -599,7 +740,11 @@ export async function openOfflineAccountAdministration(
           const material = generatePasswordResetToken();
           let result: { token: string; expiresAtMs: number } | null = null;
           const committed = transaction((db) => {
-            if (!clockValid(now) || !consumeActor(db, a)) return false;
+            if (
+              !clockValid(now) ||
+              !consumeAccountAdminActorWithinWriter(db, a)
+            )
+              return false;
             result = issuePasswordResetWithinWriter(
               db,
               a.owner,
@@ -627,7 +772,7 @@ export async function openOfflineAccountAdministration(
             const now = clock();
             return (
               clockValid(now) &&
-              consumeActor(db, a) &&
+              consumeAccountAdminActorWithinWriter(db, a) &&
               cancelPasswordResetWithinWriter(db, a.owner.userId, email, now)
             );
           }),
@@ -648,84 +793,10 @@ export async function openOfflineAccountAdministration(
           const now = clock();
           if (!clockValid(now) || !fresh()) return false;
           return transaction((db) => {
-            const target = db
-              .prepare(
-                `SELECT u.id,u.role_key AS role FROM user_accounts u
-              JOIN roles r ON r.key=u.role_key WHERE u.email_normalized=? AND u.is_active=1 AND r.is_builtin=1`,
-              )
-              .get(email);
-            if (
-              !target ||
-              !identifier(target.id) ||
-              target.id === a.owner.userId ||
-              !isOfflineAccountRole(target.role)
-            )
-              return false;
-            if (
-              target.role === "administrator" &&
-              !db
-                .prepare(
-                  `SELECT 1 FROM user_accounts u JOIN roles r ON r.key=u.role_key
-              WHERE u.id<>? AND u.is_active=1 AND u.role_key='administrator' AND r.is_builtin=1 LIMIT 1`,
-                )
-                .get(target.id)
-            )
-              return false;
-            if (!consumeActor(db, a)) return false;
-            const changed = db
-              .prepare(
-                "UPDATE user_accounts SET is_active=0 WHERE id=? AND is_active=1 AND role_key=?",
-              )
-              .run(target.id, target.role);
-            if (changed.changes !== 1) return false;
-            revoke(db, target.id, now);
-            db.prepare(
-              "UPDATE account_passkey_credentials SET revoked_at_ms=MAX(?,created_at_ms,COALESCE(last_used_at_ms,created_at_ms)) WHERE user_id=? AND revoked_at_ms IS NULL",
-            ).run(now, target.id);
-            db.prepare(
-              "DELETE FROM account_recovery_codes WHERE user_id=?",
-            ).run(target.id);
-            if (
-              !invalidateDisabledAccountResetLinksWithinWriter(
-                db,
-                a.owner.userId,
-                target.id,
-                now,
-              )
-            )
-              return false;
-            const issuerInvitations = db
-              .prepare(
-                "SELECT id,role_key AS role FROM offline_account_invitations WHERE issuer_id=?",
-              )
-              .all(target.id);
-            for (const pending of issuerInvitations) {
-              if (
-                typeof pending.id !== "string" ||
-                !isOfflineAccountRole(pending.role)
-              )
-                return false;
-              recordOfflineInvitationEvent(
-                db,
-                pending.id,
-                a.owner.userId,
-                "issuer-disabled",
-                pending.role,
-                now,
-              );
-            }
-            db.prepare(
-              "DELETE FROM offline_account_invitations WHERE issuer_id=?",
-            ).run(target.id);
-            auditOfflineAccountTransition(
-              db,
-              a.owner.userId,
-              target.id,
-              "account-disabled",
-              target.role,
-              now,
+            return (
+              consumeAccountAdminActorWithinWriter(db, a) &&
+              disableAccountWithinWriter(db, a.owner, email, now)
             );
-            return true;
           });
         });
       } catch {
