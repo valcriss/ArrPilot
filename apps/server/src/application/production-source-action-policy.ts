@@ -33,6 +33,12 @@ const actions = new Set([
   "watch-save",
   "taste-read",
   "taste-save",
+  "lists-read",
+  "quality-goal-list",
+  "quality-goal-read",
+  "quality-goal-create",
+  "quality-goal-refresh",
+  "quality-goal-manage",
 ]);
 // Metadata reads only. Release search and preparation are intentionally not
 // included until their production-specific external request budgets qualify.
@@ -51,6 +57,23 @@ const reviews = new Set([
 export function admitsProductionSourceAction(input: unknown, review: boolean) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   const value = input as Record<string, unknown>;
+  if (!review && value.action === "lists-save") {
+    const operation = value.operation;
+    if (!operation || typeof operation !== "object" || Array.isArray(operation))
+      return false;
+    const action = (operation as Record<string, unknown>).action;
+    return (
+      typeof action === "string" &&
+      [
+        "create",
+        "rename",
+        "delete",
+        "add-item",
+        "remove-item",
+        "move-item",
+      ].includes(action)
+    );
+  }
   return review
     ? value.action === "review" &&
         typeof value.review === "string" &&
@@ -82,7 +105,14 @@ export function productionSourceSelectorsAdmitted(
     );
   }
   if (!selectors(root)) return false;
-  if (!Object.hasOwn(root, "query")) return root.action !== "grouped-calendar";
+  if (!Object.hasOwn(root, "query"))
+    return (
+      root.action !== "grouped-calendar" &&
+      !(
+        typeof root.action === "string" &&
+        root.action.startsWith("quality-goal-")
+      )
+    );
   if (
     !root.query ||
     typeof root.query !== "object" ||
@@ -90,6 +120,50 @@ export function productionSourceSelectorsAdmitted(
   )
     return false;
   const query = root.query as Record<string, unknown>;
+  if (root.action === "quality-goal-create") {
+    if (
+      Object.hasOwn(query, "group") ||
+      !Array.isArray(query.targets) ||
+      query.targets.length !== 1
+    )
+      return false;
+    const row = query.targets[0];
+    if (
+      !row ||
+      typeof row !== "object" ||
+      Array.isArray(row) ||
+      Object.keys(row).length !== 2 ||
+      !allowed(row.source)
+    )
+      return false;
+    const target = row.target;
+    return (
+      !!target &&
+      typeof target === "object" &&
+      !Array.isArray(target) &&
+      Object.keys(target).length === 3 &&
+      target.kind === "film" &&
+      Number.isSafeInteger(target.movieId) &&
+      target.movieId > 0 &&
+      Number.isSafeInteger(target.tmdbId) &&
+      target.tmdbId > 0 &&
+      selectors(query)
+    );
+  }
+  if (
+    [
+      "quality-goal-list",
+      "quality-goal-read",
+      "quality-goal-refresh",
+      "quality-goal-manage",
+    ].includes(String(root.action))
+  ) {
+    return (
+      Array.isArray(query.sources) &&
+      query.sources.length === 1 &&
+      selectors(query)
+    );
+  }
   if (root.action === "grouped-calendar") {
     // This one qualified read accepts typed selections, not bare IDs. Do
     // not broaden the legacy generic selector or admit nested unpinned IDs.

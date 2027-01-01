@@ -901,8 +901,26 @@ function readOwnedDefinition(
     ...(group ? { group } : {}),
     id,
     status: row.status,
-    canEdit:
-      !customRead && (row.role === "administrator" || row.role === "user"),
+    canEdit: customRead
+      ? "sessionDigest" in customRead &&
+        !("channel" in customRead) &&
+        visibleTargets.every(
+          (t) =>
+            !!readCustomSourceProofUnderSnapshot(
+              db,
+              actor,
+              t.source,
+              customRead,
+              [
+                "library:read",
+                "preferences:read",
+                "preferences:write",
+                "quality:read",
+              ],
+              now,
+            ),
+        )
+      : row.role === "administrator" || row.role === "user",
     version: row.version,
     createdAtMs: row.createdAtMs,
     updatedAtMs: row.updatedAtMs,
@@ -1162,6 +1180,7 @@ export function listLibraryQualityGoalsUnderLease(
   actor: unknown,
   raw: unknown,
   auth: unknown,
+  singleFilmOnly = false,
 ): LibraryQualityGoalListedResult {
   if (
     !validActor(actor) ||
@@ -1249,7 +1268,14 @@ export function listLibraryQualityGoalsUnderLease(
         if (custom) continue;
         return unavailable;
       }
-      if (checked(value)) visible.push(value);
+      if (
+        (!singleFilmOnly ||
+          (!value.group &&
+            value.targets.length === 1 &&
+            value.targets[0]?.target.kind === "film")) &&
+        checked(value)
+      )
+        visible.push(value);
     }
     if (!visible.every(checked)) return denied;
     if (
@@ -1262,7 +1288,25 @@ export function listLibraryQualityGoalsUnderLease(
       state: "listed" as const,
       page,
       total: visible.length,
-      canEdit: !custom && role.key !== "observer",
+      canEdit: custom
+        ? isCustomGoalWriteAuth(auth) &&
+          [...sources].every(
+            (source) =>
+              !!readCustomSourceProofUnderSnapshot(
+                db!,
+                actor,
+                source,
+                custom.customRead,
+                [
+                  "library:read",
+                  "preferences:read",
+                  "preferences:write",
+                  "quality:read",
+                ],
+                now,
+              ),
+          )
+        : role.key !== "observer",
       definitions: visible.slice((page - 1) * 20, page * 20),
     };
   } catch {

@@ -1083,6 +1083,7 @@ export function createActiveArrConnections(
     schedulerAvailable?: () => boolean;
     monitoringAutomationAvailable?: () => boolean;
     qualityGoalSchedulerAvailable?: () => boolean;
+    productionSingleFilmGoals?: boolean;
     monitoringQualityCutoffAvailable?: () => boolean;
     systemHealthRuntime?: Parameters<typeof createPrivateSystemHealth>[1];
     notificationDeliveryConfig?: () => Promise<PrivateNotificationDelivery>;

@@ -266,6 +266,9 @@ test("production business capability hints expose no administrator or native mut
     calendar: false,
     watch: false,
     taste: false,
+    lists: false,
+    goals: false,
+    goalsWrite: false,
   });
   expect(
     projectProductionBusinessCapabilities(
@@ -282,6 +285,9 @@ test("production business capability hints expose no administrator or native mut
     calendar: false,
     watch: false,
     taste: false,
+    lists: false,
+    goals: false,
+    goalsWrite: false,
   });
   expect(
     projectProductionBusinessCapabilities(
@@ -298,6 +304,9 @@ test("production business capability hints expose no administrator or native mut
     calendar: false,
     watch: false,
     taste: false,
+    lists: false,
+    goals: false,
+    goalsWrite: false,
   });
   expect(
     projectProductionBusinessCapabilities(
@@ -315,4 +324,45 @@ test("queue and grouped calendar are independently classified for business reade
     "library:read",
     "calendar:read",
   ]);
+});
+
+test("owner lists and single film goal write hints require their exact permissions", async () => {
+  const {
+    projectProductionBusinessCapabilities,
+    customWebOptionalReadPermissions,
+  } = await import("./custom-web-action-policy.js");
+  const role = {
+    kind: "custom" as const,
+    roleKey: "custom:reader",
+    roleRevision: 1,
+    assignmentRevision: 1,
+    permissions: ["library:read", "preferences:read", "quality:read"] as const,
+  };
+  expect(projectProductionBusinessCapabilities(role, true)).toMatchObject({
+    lists: true,
+    goals: true,
+    goalsWrite: false,
+  });
+  const permissions = [...role.permissions, "preferences:write" as const];
+  expect(
+    projectProductionBusinessCapabilities({ ...role, permissions }, true),
+  ).toMatchObject({ lists: true, goals: true, goalsWrite: true });
+  expect(
+    projectProductionBusinessCapabilities(
+      { kind: "builtin", roleKey: "observer" },
+      true,
+    ),
+  ).toMatchObject({ goals: true, goalsWrite: false });
+  for (const action of [
+    "lists-read",
+    "quality-goal-list",
+    "quality-goal-read",
+  ]) {
+    expect(
+      customWebOptionalReadPermissions({ action }, role.permissions),
+    ).toEqual([]);
+    expect(customWebOptionalReadPermissions({ action }, permissions)).toEqual([
+      "preferences:write",
+    ]);
+  }
 });

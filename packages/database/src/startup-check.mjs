@@ -596,7 +596,7 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => ({ state: "unavailable" })),
-      listLibraryQualityGoals: (actor, input, authorization) =>
+      listLibraryQualityGoals: (actor, input, authorization, singleFilmOnly) =>
         runQualityGoal(authorization, async (captured) => {
           const { listLibraryQualityGoalsUnderLease } =
             await import("./library-quality-goals.js");
@@ -605,6 +605,7 @@ export async function acquireStartupDatabase(databasePath) {
             actor,
             input,
             captured,
+            singleFilmOnly,
           );
         }),
       manageLibraryQualityGoal: (actor, input, authorization) =>

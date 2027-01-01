@@ -559,6 +559,13 @@ test("custom quality reader sees only own goals whose exact live source and clas
       total: 2,
     });
     expect(
+      list(f.file, "owner", { sources, page: 1 }, auth, true),
+    ).toMatchObject({
+      state: "listed",
+      total: 1,
+      definitions: [{ id: single.goalId }],
+    });
+    expect(
       list(f.file, "owner", { sources: [sources[0]], page: 1 }, auth),
     ).toMatchObject({
       state: "listed",
@@ -723,6 +730,25 @@ test("custom owner quality mutations are Web-only, CAS-bound and persist the sou
     const auth = { sessionDigest, customRead };
     const loaded = load(f.file, "owner", known.goalId, auth);
     if (loaded.state !== "loaded") throw Error("custom goal");
+    expect(loaded.definition.canEdit).toBe(true);
+    expect(list(f.file, "owner", { sources, page: 1 }, auth)).toMatchObject({
+      state: "listed",
+      canEdit: true,
+    });
+    const readOnly = {
+      sessionDigest,
+      customRead: {
+        ...customRead,
+        permissions: ["library:read", "quality:read", "preferences:read"],
+      },
+    };
+    expect(load(f.file, "owner", known.goalId, readOnly)).toMatchObject({
+      state: "loaded",
+      definition: { canEdit: false },
+    });
+    expect(list(f.file, "owner", { sources, page: 1 }, readOnly)).toMatchObject(
+      { state: "listed", canEdit: false },
+    );
     const fresh = {
       ...f.draft,
       preparedAtMs: Date.now(),

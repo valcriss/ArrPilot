@@ -4,6 +4,8 @@ import {
   BusinessQueue,
   BusinessCalendar,
 } from "./private-business-views";
+import { BusinessGoals, BusinessGoalCreate } from "./private-business-goals";
+import { BusinessLists, BusinessListAdd } from "./private-business-lists";
 import { BusinessTaste } from "./private-business-taste";
 import { BusinessWatch } from "./private-business-watch";
 import { Button, Panel } from "@arrpilot/ui";
@@ -27,6 +29,9 @@ type Capabilities = {
   calendar: boolean;
   watch: boolean;
   taste: boolean;
+  lists: boolean;
+  goals: boolean;
+  goalsWrite: boolean;
 };
 export type BusinessContext = {
   items: Source[];
@@ -67,12 +72,16 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
       "calendar",
       "watch",
       "taste",
+      "lists",
+      "goals",
+      "goalsWrite",
     ]) ||
     !Object.values(raw.capabilities).every((v) => typeof v === "boolean")
   )
     return null;
   const capabilities = raw.capabilities as Capabilities;
   if (
+    (capabilities.goalsWrite && !capabilities.goals) ||
     (!capabilities.configured &&
       (capabilities.sources ||
         capabilities.catalogue ||
@@ -80,7 +89,10 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
         capabilities.queue ||
         capabilities.calendar ||
         capabilities.watch ||
-        capabilities.taste)) ||
+        capabilities.taste ||
+        capabilities.lists ||
+        capabilities.goals ||
+        capabilities.goalsWrite)) ||
     (!capabilities.sources &&
       (raw.items.length ||
         capabilities.catalogue ||
@@ -88,7 +100,10 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
         capabilities.queue ||
         capabilities.calendar ||
         capabilities.watch ||
-        capabilities.taste))
+        capabilities.taste ||
+        capabilities.lists ||
+        capabilities.goals ||
+        capabilities.goalsWrite))
   )
     return null;
   const items: Source[] = [];
@@ -492,6 +507,32 @@ function CataloguePanel({
                           : "businessUnknownFile",
                     )}
                   </small>
+                  {context.capabilities.goalsWrite &&
+                    kind === "film" &&
+                    row.canonicalId !== null && (
+                      <BusinessGoalCreate
+                        context={context}
+                        source={row.source}
+                        movieId={row.nativeId}
+                        tmdbId={row.canonicalId}
+                        title={row.title}
+                        t={t}
+                        onDenied={onDenied}
+                        beginRead={beginRead}
+                      />
+                    )}
+                  {context.capabilities.lists && row.canonicalId !== null && (
+                    <BusinessListAdd
+                      context={context}
+                      source={row.source}
+                      kind={kind}
+                      canonicalId={row.canonicalId}
+                      title={row.title}
+                      t={t}
+                      onDenied={onDenied}
+                      beginRead={beginRead}
+                    />
+                  )}
                   {context.capabilities.watch && row.canonicalId !== null && (
                     <BusinessWatch
                       context={context}
@@ -638,6 +679,13 @@ export function PrivateBusinessPanel({
           </p>
         )}
       </Panel>
+      {context.capabilities.goals &&
+        context.items.some((s) => s.kind === "radarr") && (
+          <BusinessGoals key={state.revision + ":goals"} {...viewProps} />
+        )}
+      {context.capabilities.lists && context.items.length > 0 && (
+        <BusinessLists key={state.revision + ":lists"} {...viewProps} />
+      )}
       {context.capabilities.taste && context.items.length > 0 && (
         <BusinessTaste key={state.revision + ":taste"} {...viewProps} />
       )}

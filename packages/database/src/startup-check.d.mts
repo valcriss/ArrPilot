@@ -678,6 +678,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         actor: unknown,
         input: unknown,
         authorization: import("./library-quality-goals-types.js").LibraryQualityGoalReadAuthorization,
+        singleFilmOnly?: boolean,
       ) => Promise<
         import("./library-quality-goals-types.js").LibraryQualityGoalListedResult
       >;

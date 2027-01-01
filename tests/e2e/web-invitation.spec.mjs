@@ -145,7 +145,8 @@ async function openBusinessCatalogueRelay(cleanup) {
     identity,
     "ArrPilot Business Catalogue Fixture CA",
   );
-  const hits = [];
+  const hits = [],
+    rejected = [];
   let failed = false;
   const movies = Array.from({ length: 21 }, (_, i) => ({
     id: 7 + i,
@@ -153,13 +154,15 @@ async function openBusinessCatalogueRelay(cleanup) {
     title: "Fictional film " + String(i + 1).padStart(2, "0"),
     year: 2020 + (i % 5),
     monitored: true,
+    qualityProfileId: 11,
     hasFile: true,
     movieFileId: 700 + i,
     movieFile: {
       id: 700 + i,
       movieId: 7 + i,
       size: 1024 * (i + 1),
-      quality: { quality: { resolution: 1080 } },
+      quality: { quality: { id: 5, name: "Fixture HD", resolution: 1080 } },
+      customFormatScore: 20,
     },
     path: "/fixture/private/path",
     ...(i === 0 ? { digitalRelease: "2027-01-02T00:00:00Z" } : {}),
@@ -167,14 +170,21 @@ async function openBusinessCatalogueRelay(cleanup) {
   const relay = edgeServer({ key, cert, minVersion: "TLSv1.2" }, (req, res) => {
     const allowed =
       req.method === "GET" &&
-      [
+      ([
         "/api/v3/system/status",
         "/api/v3/movie",
+        "/api/v3/qualityprofile",
         "/api/v3/queue?page=1&pageSize=25",
-      ].includes(req.url) &&
+      ].includes(req.url) ||
+        movies.some(
+          (m) =>
+            req.url === `/api/v3/movie/${m.id}` ||
+            req.url === `/api/v3/moviefile/${m.movieFileId}`,
+        )) &&
       req.headers["x-api-key"] === "fixture-source-key" &&
       req.headers.host === identity + ":" + relay.address().port;
     if (!allowed) {
+      rejected.push(req.method);
       res.writeHead(403, { Connection: "close" }).end();
       return;
     }
@@ -203,7 +213,33 @@ async function openBusinessCatalogueRelay(cleanup) {
                 },
               ],
             }
-          : movies;
+          : req.url === "/api/v3/qualityprofile"
+            ? [
+                {
+                  id: 11,
+                  name: "Fixture profile",
+                  cutoff: 5,
+                  upgradeAllowed: true,
+                  items: [
+                    {
+                      id: 0,
+                      name: null,
+                      quality: { id: 5, name: "Fixture HD" },
+                      allowed: true,
+                      items: [],
+                    },
+                  ],
+                  minFormatScore: -10,
+                  cutoffFormatScore: 0,
+                  minUpgradeFormatScore: 0,
+                  formatItems: [],
+                },
+              ]
+            : (movies.find((m) => req.url === `/api/v3/movie/${m.id}`) ??
+              movies.find(
+                (m) => req.url === `/api/v3/moviefile/${m.movieFileId}`,
+              )?.movieFile ??
+              movies);
     res
       .writeHead(200, {
         "Content-Type": "application/json",
@@ -221,6 +257,7 @@ async function openBusinessCatalogueRelay(cleanup) {
   return {
     url: "https://" + identity + ":" + port + "/",
     hits,
+    rejected,
     failCatalogue() {
       failed = true;
     },
@@ -3656,6 +3693,9 @@ test("production custom user obtains only business source context, never adminis
       calendar: false,
       watch: false,
       taste: false,
+      lists: false,
+      goals: false,
+      goalsWrite: false,
     });
     const split = cookie.indexOf("=");
     await page.context().addCookies([
@@ -3884,6 +3924,9 @@ test("production role-approved catalogue reads synthetic TLS Arr responses and c
       calendar: true,
       watch: true,
       taste: true,
+      lists: true,
+      goals: true,
+      goalsWrite: true,
       administrator: false,
     });
     const call = (input) =>
@@ -4202,6 +4245,416 @@ test("production role-approved catalogue reads synthetic TLS Arr responses and c
     await expect(
       page.getByText("Fictional film 21", { exact: true }),
     ).toHaveCount(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test("production personal lists and film quality goals are source-gated and locally versioned", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const f = await startFixture(
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    "source-context-catalogue",
+  );
+  try {
+    const begin = await f.send("/api/v1/demo/login/password", {
+      email: "custom-family@fixture.invalid",
+      password: "A fictitious role target password",
+    });
+    const signed = await f.send(
+      "/api/v1/demo/login/password-only",
+      {},
+      begin.cookies[0].split(";")[0],
+    );
+    expect(signed.status).toBe(204);
+    const cookie = signed.cookies
+        .find((c) => c.startsWith("__Host-arrpilot-session="))
+        .split(";")[0],
+      split = cookie.indexOf("=");
+    const endpoint = "/api/v1/local/active-arr-connections",
+      source = "arr-11111111-1111-4111-8111-111111111111",
+      foreign = "arr-22222222-2222-4222-8222-222222222222";
+    const context = JSON.parse(
+      (await f.send(endpoint, undefined, cookie)).body,
+    );
+    expect(context.capabilities).toMatchObject({
+      lists: true,
+      goals: true,
+      goalsWrite: true,
+    });
+    const call = async (input) => {
+      const r = await f
+        .send(endpoint, input, cookie, {
+          "X-ArrPilot-Csrf": context.csrf,
+        })
+        .catch((error) => {
+          throw new Error(`Fixture call ${input.action} failed`, {
+            cause: error,
+          });
+        });
+      return { status: r.status, body: r.body ? JSON.parse(r.body) : null };
+    };
+    const listRead = (operation) =>
+      call({ action: "lists-read", draftId: source, operation });
+    const listWrite = (operation) =>
+      call({
+        action: "lists-save",
+        draftId: source,
+        confirmedByUser: true,
+        operation,
+      });
+    expect(
+      (await listRead({ action: "list", page: 1 })).body.result,
+    ).toMatchObject({ canCreate: true, total: 0 });
+    expect(
+      (
+        await call({
+          action: "lists-read",
+          draftId: foreign,
+          operation: { action: "list", page: 1 },
+        })
+      ).body,
+    ).toEqual({ state: "denied" });
+    const created = (
+      await listWrite({
+        action: "create",
+        name: "Fixture lists",
+        kind: "custom",
+      })
+    ).body.result;
+    expect(created.state).toBe("saved");
+    const listId = created.list.id;
+    const item = { kind: "film", canonicalId: 42000 };
+    expect(
+      (
+        await listWrite({
+          action: "add-item",
+          listId,
+          expectedVersion: 1,
+          reference: item,
+          title: "Fictional film 01",
+        })
+      ).body.result,
+    ).toMatchObject({ state: "saved", list: { version: 2 } });
+    expect(
+      (
+        await listWrite({
+          action: "rename",
+          listId,
+          expectedVersion: 1,
+          name: "Stale",
+        })
+      ).body.result.state,
+    ).toBe("conflict");
+    expect(
+      (await listRead({ action: "read", listId, page: 1 })).body.result,
+    ).toMatchObject({
+      state: "visible",
+      list: { version: 2 },
+      items: [{ ...item, title: "Fictional film 01", position: 1 }],
+      recipients: [],
+    });
+    expect(
+      (
+        await listWrite({
+          action: "share",
+          listId,
+          expectedVersion: 2,
+          recipientId: "admin",
+        })
+      ).status,
+    ).toBe(404);
+    const goalTarget = {
+      source,
+      target: { kind: "film", movieId: 7, tmdbId: 42000 },
+    };
+    const goal = (action, query) =>
+      call({ action: `quality-goal-${action}`, query });
+    expect(
+      (await goal("list", { sources: [source], page: 1 })).body.result,
+    ).toMatchObject({ state: "listed", canEdit: true, total: 0 });
+    expect(
+      (
+        await goal("create", {
+          criterion: "configured-quality-cutoff",
+          dueOn: null,
+          targets: [{ ...goalTarget, source: foreign }],
+          confirmedByUser: true,
+        })
+      ).body,
+    ).toEqual({ state: "denied" });
+    const g = (
+      await goal("create", {
+        criterion: "configured-quality-and-format-target",
+        dueOn: null,
+        targets: [goalTarget],
+        confirmedByUser: true,
+      })
+    ).body.result;
+    expect(g.state).toBe("created");
+    expect(
+      (await goal("read", { goalId: g.goalId, sources: [source] })).body.result,
+    ).toMatchObject({
+      state: "visible",
+      goal: {
+        canEdit: true,
+        version: 1,
+        criterion: "configured-quality-and-format-target",
+        targets: [goalTarget],
+      },
+    });
+    expect(
+      (
+        await goal("refresh", {
+          goalId: g.goalId,
+          sources: [source],
+          expectedVersion: 1,
+          confirmedByUser: true,
+        })
+      ).body.result,
+    ).toMatchObject({
+      state: "visible",
+      goal: { progress: { met: 1, total: 1 }, recommendation: "observed-met" },
+    });
+    expect(
+      (
+        await goal("manage", {
+          goalId: g.goalId,
+          sources: [source],
+          expectedVersion: 1,
+          action: "pause",
+          confirmedByUser: true,
+        })
+      ).body.result,
+    ).toMatchObject({ state: "updated", version: 2 });
+    expect(
+      (
+        await goal("manage", {
+          goalId: g.goalId,
+          sources: [source],
+          expectedVersion: 2,
+          action: "resume",
+          confirmedByUser: true,
+        })
+      ).body.result,
+    ).toMatchObject({ state: "updated", version: 3 });
+    await page.context().addCookies([
+      {
+        name: cookie.slice(0, split),
+        value: cookie.slice(split + 1),
+        url: f.origin,
+        httpOnly: true,
+        secure: true,
+        sameSite: "Lax",
+      },
+    ]);
+    await bridgeProductionBrowser(page, f);
+    await page.goto(f.origin + "/");
+    page.on("dialog", (d) => d.accept());
+    const lists = page.getByRole("region", { name: "Listes personnelles" });
+    await lists.getByRole("button", { name: "Consulter mes listes" }).click();
+    await lists.getByRole("button", { name: "Ouvrir: Fixture lists" }).click();
+    await expect(
+      lists.getByText("1. Fictional film 01", { exact: true }),
+    ).toBeVisible();
+    await lists.getByRole("button", { name: "Retirer de la liste" }).click();
+    await expect(
+      lists.getByText("Aucune liste ou référence à afficher.", { exact: true }),
+    ).toBeVisible();
+    const goals = page.getByRole("region", {
+      name: "Objectifs qualité personnels",
+    });
+    await goals
+      .getByRole("button", { name: "Consulter mes objectifs" })
+      .click();
+    await expect(
+      goals.getByText("Film (TMDb 42000)", { exact: true }),
+    ).toBeVisible();
+    await goals.getByRole("button", { name: "Supprimer l’objectif" }).click();
+    await expect(
+      goals.getByText("Aucun objectif de film pour cette instance.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Films", exact: true }).click();
+    await page.getByRole("button", { name: "Consulter", exact: true }).click();
+    const add = page.getByRole("group", {
+      name: "Ajouter à une liste: Fictional film 01",
+    });
+    await add
+      .getByRole("button", { name: "Ajouter à une liste", exact: true })
+      .click();
+    await add.getByLabel("Choisir une liste").selectOption(listId);
+    await add
+      .getByRole("button", { name: "Ajouter à une liste", exact: true })
+      .last()
+      .click();
+    await expect(add.getByText("Modification enregistrée.")).toBeVisible();
+    const create = page.getByRole("group", {
+      name: "Créer un objectif qualité: Fictional film 01",
+    });
+    await create
+      .getByRole("button", { name: "Créer un objectif qualité", exact: true })
+      .click();
+    await create
+      .getByLabel("Critère qualité")
+      .selectOption("configured-quality-cutoff");
+    await create
+      .getByRole("button", { name: "Créer un objectif qualité", exact: true })
+      .last()
+      .click();
+    await expect(
+      create.getByText("Objectif de film créé et vérifié."),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth,
+      ),
+    ).toBeLessThanOrEqual(390);
+    const audit = await new AxeBuilder({ page })
+      .include(".business-list-control")
+      .include(".business-goal-control")
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    expect(audit.violations.map((v) => v.id)).toEqual([]);
+    const otherItem = { kind: "film", canonicalId: 42001 };
+    const added = (
+      await listWrite({
+        action: "add-item",
+        listId,
+        expectedVersion: 4,
+        reference: otherItem,
+        title: "Fictional film 02",
+      })
+    ).body.result;
+    expect(added).toMatchObject({ state: "saved", list: { version: 5 } });
+    expect(
+      (
+        await listWrite({
+          action: "move-item",
+          listId,
+          expectedVersion: 5,
+          reference: otherItem,
+          position: 1,
+        })
+      ).body.result,
+    ).toMatchObject({ state: "saved", list: { version: 6 } });
+    expect(
+      (
+        await listWrite({
+          action: "rename",
+          listId,
+          expectedVersion: 6,
+          name: "Renamed fixture",
+        })
+      ).body.result,
+    ).toMatchObject({ state: "saved", list: { version: 7 } });
+    expect(
+      (await listRead({ action: "read", listId, page: 1 })).body.result,
+    ).toMatchObject({
+      state: "visible",
+      list: { name: "Renamed fixture", version: 7 },
+      items: [
+        { ...otherItem, position: 1 },
+        { ...item, position: 2 },
+      ],
+    });
+    const adminBegin = await f.send("/api/v1/demo/login/password", {
+      email: f.adminEmail,
+      password: f.adminPassword,
+    });
+    const adminSigned = await f.send(
+      "/api/v1/demo/login/recovery",
+      { code: f.adminBackupCode },
+      adminBegin.cookies[0].split(";")[0],
+    );
+    const adminCookie = adminSigned.cookies
+      .find((c) => c.startsWith("__Host-arrpilot-session="))
+      .split(";")[0];
+    const adminContext = JSON.parse(
+      (await f.send(endpoint, undefined, adminCookie)).body,
+    );
+    const ownerList = await f.send(
+      endpoint,
+      {
+        action: "lists-read",
+        draftId: source,
+        operation: { action: "list", page: 1 },
+      },
+      adminCookie,
+      { "X-ArrPilot-Csrf": adminContext.csrf },
+    );
+    expect(JSON.parse(ownerList.body)).toMatchObject({
+      state: "lists-read",
+      result: { total: 0 },
+    });
+    const ownerGoal = await f.send(
+      endpoint,
+      { action: "quality-goal-list", query: { sources: [source], page: 1 } },
+      adminCookie,
+      { "X-ArrPilot-Csrf": adminContext.csrf },
+    );
+    expect(JSON.parse(ownerGoal.body)).toMatchObject({
+      state: "quality-goal",
+      result: { total: 0 },
+    });
+    expect(
+      (await listWrite({ action: "delete", listId, expectedVersion: 7 })).body
+        .result,
+    ).toMatchObject({ state: "deleted", listId });
+    const roleEndpoint = "/api/v1/private/admin/roles";
+    const view = JSON.parse(
+        (await f.send(roleEndpoint + "?page=1", undefined, adminCookie)).body,
+      ),
+      target = view.targets.find(
+        (a) => a.email === "custom-family@fixture.invalid",
+      ),
+      pinned = view.sources.find((s) => s.id === source),
+      grant = target.grants.find((g) => g.sourceId === source);
+    const revoked = await f.send(
+      roleEndpoint + "/command",
+      {
+        command: {
+          action: "source-grant",
+          email: target.email,
+          expectedRoleKey: target.roleKey,
+          expectedRoleRevision: target.roleRevision,
+          expectedAssignmentRevision: target.assignmentRevision,
+          sourceId: source,
+          sourceRevision: pinned.revision,
+          expectedLevel: grant.level,
+          expectedGrantRevision: grant.revision,
+          level: "none",
+        },
+        password: f.adminPassword,
+        code: localPreviewFixtureCode(),
+        confirmed: true,
+      },
+      adminCookie,
+    );
+    expect(revoked.status).toBe(200);
+    const before = f.catalogueRelay.hits.length;
+    expect((await listRead({ action: "list", page: 1 })).body).toEqual({
+      state: "denied",
+    });
+    expect((await goal("list", { sources: [source], page: 1 })).body).toEqual({
+      state: "denied",
+    });
+    expect(f.catalogueRelay.hits).toHaveLength(before);
+    expect(f.catalogueRelay.rejected).toEqual([]);
   } finally {
     await f.close();
   }
