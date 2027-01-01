@@ -1,4 +1,50 @@
 export default {
+  businessHistory: "Historique des téléchargements",
+  businessHistoryNote:
+    "Événements déclarés par une instance Arr autorisée. Un événement n’est ni une preuve de fichier actuel ni la confirmation d’une commande ArrPilot.",
+  businessHistoryRead: "Consulter l’historique",
+  businessHistoryFilter: "Filtrer par événement",
+  businessHistoryAll: "Tous les événements",
+  businessHistoryNoEvents: "Aucun événement signalé sur cette page.",
+  businessHistoryPageCount: "Événements sur cette page : {{count}}",
+  businessHistoryUnknownMedia: "Média non identifié",
+  businessHistoryNativeId: "Identifiant natif : {{number}}",
+  businessHistoryNoDate: "Date non signalée",
+  businessHistoryPageLimit:
+    "Les résultats au-delà de 100 pages ne sont pas consultables ici.",
+  businessDiagnostics: "Diagnostic de l’instance",
+  businessDiagnosticsNote:
+    "Analyse en lecture seule des observations conservées. Pas d’accès direct au disque, indexeur ou client de téléchargement ; aucune preuve causale ni correction automatique.",
+  businessDiagnosticsRead: "Consulter le diagnostic",
+  businessDiagnosticsPartial:
+    "Observations partielles ou anciennes : conclusions limitées.",
+  businessDiagnosticsEmpty:
+    "Aucun constat produit. Cela ne prouve pas l’absence de problème.",
+  businessDiagnosticsEvidence: "Source du constat",
+  businessDiagnosticsCertainty: "Certitude",
+  businessDiagnosticsRecommendation: "Recommandation",
+  businessDiagnosticsCount: "Nombre observé : {{count}}",
+  businessDiagnosticsThreshold: "Seuil : {{number}} minutes",
+  businessIncidents: "Incidents de l’instance",
+  businessIncidentsNote:
+    "Épisodes conservés pour l’activation actuelle uniquement. Une condition non observée n’est pas un rétablissement prouvé. Aucun acquittement ni correction depuis cette vue.",
+  businessIncidentsRead: "Consulter les incidents",
+  businessIncidentsPeriod: "Période observée",
+  businessDay1: "1 jour",
+  businessDay7: "7 jours",
+  businessDay30: "30 jours",
+  businessDay365: "365 jours",
+  businessIncidentsOpen: "Ouverts : {{count}}",
+  businessIncidentsAcknowledged: "Dont acquittés : {{count}}",
+  businessIncidentsOpened: "Première observation",
+  businessIncidentsLast: "Dernière observation",
+  businessIncidentsClosed: "Clôture observée",
+  businessIncidentsStale: "Observation ancienne",
+  businessIncidentsTransfer: "Transfert individuel",
+  businessIncidentsSource: "Instance",
+  businessIncidentsEmpty: "Aucun épisode conservé sur cette période.",
+  businessIncidentsTruncated:
+    "100 épisodes maximum affichés ; le total comprend les autres épisodes.",
   businessGoals: "Objectifs qualité personnels",
   businessGoalsNote:
     "Objectifs de films exacts, évalués manuellement à partir des informations déclarées par Radarr. Aucun contrôle du disque, téléchargement ni action sur Radarr.",

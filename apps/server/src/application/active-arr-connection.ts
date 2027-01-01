@@ -1084,6 +1084,7 @@ export function createActiveArrConnections(
     monitoringAutomationAvailable?: () => boolean;
     qualityGoalSchedulerAvailable?: () => boolean;
     productionSingleFilmGoals?: boolean;
+    productionStoredObservationProof?: boolean;
     monitoringQualityCutoffAvailable?: () => boolean;
     systemHealthRuntime?: Parameters<typeof createPrivateSystemHealth>[1];
     notificationDeliveryConfig?: () => Promise<PrivateNotificationDelivery>;
@@ -1145,6 +1146,28 @@ export function createActiveArrConnections(
   const diagnosticReport = createPrivateDiagnosticReport(store);
   const sourceDiagnosticsGroup = createPrivateSourceDiagnosticsGroup(store);
   const sourceIncidents = createPrivateSourceIncidents(store);
+  const withActiveObservation = createPrivateRead({
+    ...options,
+    store: activeArrBindingStore(options),
+  });
+  const readStoredObservation = async <T>(
+    actor: string,
+    source: string,
+    p: Permission,
+    observe: () => Promise<T | null>,
+  ): Promise<T | null> => {
+    if (!options.productionStoredObservationProof) return observe();
+    // Capture the active pin, role/assignment and grant revision before and after the
+    // stored projection. No native read or credential transmission is performed.
+    const result = await withActiveObservation(
+      actor,
+      source,
+      p,
+      async (_read, _target, permit) =>
+        (await permit.canContinue()) ? observe() : null,
+    );
+    return result.state === "available" ? result.value : null;
+  };
   const targetedAccess = createActiveTargetedAccess(options);
   const movieAdditionAccess = createActiveMovieAdditionAccess(options);
   const movieAddition = createActiveMovieAdditionExecution(options);
@@ -1867,14 +1890,20 @@ export function createActiveArrConnections(
       }
     }
     if (input.action === "source-incidents") {
-      const result = await sourceIncidents(
+      const result = await readStoredObservation(
         actor,
-        {
-          source: input.draftId,
-          days: input.days,
-          ...(input.filter ? { filter: input.filter } : {}),
-        },
+        input.draftId,
         permission,
+        () =>
+          sourceIncidents(
+            actor,
+            {
+              source: input.draftId,
+              days: input.days,
+              ...(input.filter ? { filter: input.filter } : {}),
+            },
+            permission,
+          ),
       );
       return result
         ? { state: "source-incidents" as const, result }
@@ -1986,10 +2015,11 @@ export function createActiveArrConnections(
         : { state: "denied" as const };
     }
     if (input.action === "source-diagnostics") {
-      const result = await sourceDiagnostics(
+      const result = await readStoredObservation(
         actor,
-        { source: input.draftId },
+        input.draftId,
         permission,
+        () => sourceDiagnostics(actor, { source: input.draftId }, permission),
       );
       return result
         ? { state: "source-diagnostics" as const, result }

@@ -167,15 +167,36 @@ async function openBusinessCatalogueRelay(cleanup) {
     path: "/fixture/private/path",
     ...(i === 0 ? { digitalRelease: "2027-01-02T00:00:00Z" } : {}),
   }));
+  const history = Array.from({ length: 26 }, (_, i) => ({
+    id: 900 + i,
+    eventType:
+      i % 3 === 0
+        ? "downloadFailed"
+        : i % 3 === 1
+          ? "downloadFolderImported"
+          : "grabbed",
+    date: new Date(Date.UTC(2027, 0, 1, 1, 0) - i * 60000).toISOString(),
+    movieId: movies[i % movies.length].id,
+    movie: {
+      id: movies[i % movies.length].id,
+      title: movies[i % movies.length].title,
+    },
+    quality: { quality: { resolution: 1080 } },
+    sourceTitle: "/fixture/private/history/path",
+    downloadId: "fixture-private-transfer-" + i,
+  }));
+  const historyPath =
+    /^\/api\/v3\/history\?page=(1|2)&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true(?:&eventType=(1|3|4|6|7|8|9))?$/u;
   const relay = edgeServer({ key, cert, minVersion: "TLSv1.2" }, (req, res) => {
     const allowed =
       req.method === "GET" &&
-      ([
-        "/api/v3/system/status",
-        "/api/v3/movie",
-        "/api/v3/qualityprofile",
-        "/api/v3/queue?page=1&pageSize=25",
-      ].includes(req.url) ||
+      (historyPath.test(req.url) ||
+        [
+          "/api/v3/system/status",
+          "/api/v3/movie",
+          "/api/v3/qualityprofile",
+          "/api/v3/queue?page=1&pageSize=25",
+        ].includes(req.url) ||
         movies.some(
           (m) =>
             req.url === `/api/v3/movie/${m.id}` ||
@@ -193,8 +214,34 @@ async function openBusinessCatalogueRelay(cleanup) {
       res.writeHead(503, { Connection: "close" }).end();
       return;
     }
-    const body =
-      req.url === "/api/v3/system/status"
+    const historyRequest = historyPath.exec(req.url);
+    const historyRows = historyRequest
+      ? history.filter(
+          (row) =>
+            !historyRequest[2] ||
+            row.eventType ===
+              {
+                1: "grabbed",
+                3: "downloadFolderImported",
+                4: "downloadFailed",
+                6: "movieFileDeleted",
+                7: "movieFolderImported",
+                8: "movieFileRenamed",
+                9: "downloadIgnored",
+              }[historyRequest[2]],
+        )
+      : [];
+    const body = historyRequest
+      ? {
+          page: Number(historyRequest[1]),
+          pageSize: 25,
+          totalRecords: historyRows.length,
+          records: historyRows.slice(
+            (Number(historyRequest[1]) - 1) * 25,
+            Number(historyRequest[1]) * 25,
+          ),
+        }
+      : req.url === "/api/v3/system/status"
         ? { appName: "Radarr", version: "7.0.3.10918" }
         : req.url === "/api/v3/queue?page=1&pageSize=25"
           ? {
@@ -310,6 +357,9 @@ async function startFixture(
 ) {
   // Only the production policy test performs a separate administrator
   // recovery-code sign-in. Browser owner-only scenarios need no extra proof.
+  const catalogueMode =
+    customRoleMode === "source-context-catalogue" ||
+    customRoleMode === "source-context-observations";
   const adminRecoveryMode = (production && mfaPolicyMode) || adminWebMode;
   const cleanup = [];
   const root = await mkdtemp(
@@ -331,7 +381,7 @@ async function startFixture(
   };
   try {
     const catalogueRelay =
-      production && customRoleMode === "source-context-catalogue"
+      production && catalogueMode
         ? await openBusinessCatalogueRelay(cleanup)
         : null;
     const seed = await localPreviewFixture(
@@ -493,7 +543,7 @@ async function startFixture(
               "library:read",
               "media:search",
               "media:add",
-              ...(customRoleMode === "source-context-catalogue"
+              ...(catalogueMode
                 ? [
                     "quality:read",
                     "statistics:read",
@@ -501,6 +551,9 @@ async function startFixture(
                     "calendar:read",
                     "preferences:read",
                     "preferences:write",
+                    ...(customRoleMode === "source-context-observations"
+                      ? ["health:read", "history:read", "diagnostics:read"]
+                      : []),
                   ]
                 : []),
             ],
@@ -534,6 +587,29 @@ async function startFixture(
           now - 1000,
           "a0000000-0000-4000-8000-000000000001",
         );
+        if (customRoleMode === "source-context-observations") {
+          const activation = "a0000000-0000-4000-8000-000000000001";
+          db.prepare(
+            "INSERT INTO arr_health_observations(instance_id,activation_id,observed_at_ms,slot,state,latency_ms) VALUES(?,?,?,?,?,?)",
+          ).run(
+            source,
+            activation,
+            now,
+            Math.floor(now / 60000),
+            "degraded",
+            250,
+          );
+          db.prepare(
+            "INSERT INTO arr_health_alerts(id,instance_id,activation_id,code,opened_at_ms,last_seen_ms,closed_at_ms,resolution) VALUES(?,?,?,?,?,?,NULL,NULL)",
+          ).run(
+            "a4444444-4444-4444-8444-444444444444",
+            source,
+            activation,
+            "native-health-warning",
+            now,
+            now,
+          );
+        }
         db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')").run(
           seed.adminId,
           source,
@@ -543,10 +619,7 @@ async function startFixture(
             target,
             source,
           );
-        if (
-          customRoleMode === "source-context" ||
-          customRoleMode === "source-context-catalogue"
-        ) {
+        if (customRoleMode === "source-context" || catalogueMode) {
           db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')").run(
             target,
             source,
@@ -631,11 +704,7 @@ async function startFixture(
       ":" +
       edge.address().port;
     const contextApproval = join(root, "fixture-source-context.json");
-    if (
-      production &&
-      (customRoleMode === "source-context" ||
-        customRoleMode === "source-context-catalogue")
-    ) {
+    if (production && (customRoleMode === "source-context" || catalogueMode)) {
       const pin = (draftId, baseUrl, address, key) => ({
         draftId,
         baseUrl,
@@ -676,8 +745,7 @@ async function startFixture(
           ARRPILOT_BACKUP_PATH: backups,
           ARRPILOT_ENCRYPTION_KEY_FILE: seed.env.ARRPILOT_ENCRYPTION_KEY_FILE,
           ARRPILOT_SESSION_SECRET: "cd".repeat(32),
-          ...(customRoleMode === "source-context" ||
-          customRoleMode === "source-context-catalogue"
+          ...(customRoleMode === "source-context" || catalogueMode
             ? { ARRPILOT_SOURCE_APPROVAL_FILE: contextApproval }
             : {}),
         },
@@ -3690,6 +3758,9 @@ test("production custom user obtains only business source context, never adminis
       catalogue: false,
       statistics: false,
       queue: false,
+      history: false,
+      diagnostics: false,
+      incidents: false,
       calendar: false,
       watch: false,
       taste: false,
@@ -4655,6 +4726,270 @@ test("production personal lists and film quality goals are source-gated and loca
     });
     expect(f.catalogueRelay.hits).toHaveLength(before);
     expect(f.catalogueRelay.rejected).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("production history and stored diagnostics respect current source proof and explain uncertainty", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  const f = await startFixture(
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    "source-context-observations",
+  );
+  try {
+    const begin = await f.send("/api/v1/demo/login/password", {
+      email: "custom-family@fixture.invalid",
+      password: "A fictitious role target password",
+    });
+    const signed = await f.send(
+      "/api/v1/demo/login/password-only",
+      {},
+      begin.cookies[0].split(";")[0],
+    );
+    expect(signed.status).toBe(204);
+    const cookie = signed.cookies
+        .find((c) => c.startsWith("__Host-arrpilot-session="))
+        .split(";")[0],
+      split = cookie.indexOf("="),
+      source = "arr-11111111-1111-4111-8111-111111111111",
+      foreign = "arr-22222222-2222-4222-8222-222222222222",
+      endpoint = "/api/v1/local/active-arr-connections",
+      review = "/api/v1/local/active-arr-review";
+    const context = JSON.parse(
+      (await f.send(endpoint, undefined, cookie)).body,
+    );
+    expect(context.capabilities).toMatchObject({
+      history: true,
+      diagnostics: true,
+      incidents: true,
+      administrator: false,
+    });
+    const call = (path, input) =>
+      f.send(path, input, cookie, { "X-ArrPilot-Csrf": context.csrf });
+    const relay = f.catalogueRelay;
+    const diag = await call(endpoint, {
+      action: "source-diagnostics",
+      draftId: source,
+    });
+    expect(diag.status).toBe(200);
+    const findings = JSON.parse(diag.body).result;
+    expect(findings).toMatchObject({
+      source,
+      evidenceState: "partial",
+      basis: "stored-observations-only",
+    });
+    expect(findings.findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "source-degraded",
+          certainty: "reported",
+        }),
+        expect.objectContaining({
+          code: "native-health-warning",
+          severity: "warning",
+        }),
+        expect.objectContaining({
+          code: "downloads-missing",
+          certainty: "unknown",
+        }),
+      ]),
+    );
+    const incidents = await call(endpoint, {
+      action: "source-incidents",
+      draftId: source,
+      days: 30,
+    });
+    expect(JSON.parse(incidents.body).result).toMatchObject({
+      source,
+      total: 1,
+      incidents: [{ code: "native-health-warning", status: "open" }],
+    });
+    expect(relay.hits).toEqual([]);
+    for (const action of ["source-diagnostics", "source-incidents"])
+      expect(
+        JSON.parse((await call(endpoint, { action, draftId: foreign })).body),
+      ).toEqual({ state: "denied" });
+    const deniedHistory = await call(review, {
+      action: "review",
+      review: "history",
+      draftId: foreign,
+      query: { source: foreign, page: 1 },
+    });
+    expect(deniedHistory.status).toBe(404);
+    expect(relay.hits).toEqual([]);
+    const observed = await call(review, {
+      action: "review",
+      review: "history",
+      draftId: source,
+      query: { source, page: 1 },
+    });
+    const data = JSON.parse(observed.body);
+    expect(data).toMatchObject({
+      state: "observed",
+      kind: "radarr",
+      page: 1,
+      totalRecords: 26,
+      nextPage: 2,
+      fileEvidence: "not-checked",
+      receiptCorrelation: "not-established",
+    });
+    expect(data.rows).toHaveLength(25);
+    expect(observed.body).not.toContain("/fixture/private/history/path");
+    expect(observed.body).not.toContain("fixture-private-transfer-");
+    await page.context().addCookies([
+      {
+        name: cookie.slice(0, split),
+        value: cookie.slice(split + 1),
+        url: f.origin,
+        httpOnly: true,
+        secure: true,
+        sameSite: "Lax",
+      },
+    ]);
+    await bridgeProductionBrowser(page, f);
+    await page.goto(f.origin + "/");
+    const diagPanel = page.getByRole("region", {
+      name: "Diagnostic de l’instance",
+    });
+    await diagPanel
+      .getByRole("button", { name: "Consulter le diagnostic" })
+      .click();
+    await expect(
+      diagPanel.getByText("Avertissement natif Arr", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      diagPanel.getByText(
+        "Observations partielles ou anciennes : conclusions limitées.",
+      ),
+    ).toBeVisible();
+    const incidentPanel = page.getByRole("region", {
+      name: "Incidents de l’instance",
+    });
+    await incidentPanel.getByLabel("Période observée").selectOption("7");
+    await incidentPanel
+      .getByRole("button", { name: "Consulter les incidents" })
+      .click();
+    await expect(
+      incidentPanel.getByText("Avertissement natif Arr", { exact: true }),
+    ).toBeVisible();
+    await expect(incidentPanel.getByText(/Ouverts : 1/u)).toBeVisible();
+    const historyPanel = page.getByRole("region", {
+      name: "Historique des téléchargements",
+    });
+    await historyPanel
+      .getByRole("button", { name: "Consulter l’historique" })
+      .click();
+    await expect(
+      historyPanel.getByText("Événements sur cette page : 25"),
+    ).toBeVisible();
+    await historyPanel.getByRole("button", { name: "Page suivante" }).click();
+    await expect(
+      historyPanel.getByText("Événements sur cette page : 1"),
+    ).toBeVisible();
+    await historyPanel
+      .getByLabel("Filtrer par événement")
+      .selectOption("failure-recorded");
+    await historyPanel
+      .getByRole("button", { name: "Consulter l’historique" })
+      .click();
+    await expect(
+      historyPanel.getByText("Événements sur cette page : 9"),
+    ).toBeVisible();
+    await expect(
+      historyPanel.getByText("Échec signalé · 1080p", { exact: true }),
+    ).toHaveCount(9);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth,
+      ),
+    ).toBeLessThanOrEqual(390);
+    const audit = await new AxeBuilder({ page })
+      .include(".business-observations")
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    expect(audit.violations.map((v) => v.id)).toEqual([]);
+    const adminBegin = await f.send("/api/v1/demo/login/password", {
+      email: f.adminEmail,
+      password: f.adminPassword,
+    });
+    const adminSigned = await f.send(
+      "/api/v1/demo/login/recovery",
+      { code: f.adminBackupCode },
+      adminBegin.cookies[0].split(";")[0],
+    );
+    const adminCookie = adminSigned.cookies
+      .find((c) => c.startsWith("__Host-arrpilot-session="))
+      .split(";")[0];
+    const roleEndpoint = "/api/v1/private/admin/roles",
+      view = JSON.parse(
+        (await f.send(roleEndpoint + "?page=1", undefined, adminCookie)).body,
+      ),
+      target = view.targets.find(
+        (a) => a.email === "custom-family@fixture.invalid",
+      ),
+      pinned = view.sources.find((s) => s.id === source),
+      grant = target.grants.find((g) => g.sourceId === source);
+    const revoked = await f.send(
+      roleEndpoint + "/command",
+      {
+        command: {
+          action: "source-grant",
+          email: target.email,
+          expectedRoleKey: target.roleKey,
+          expectedRoleRevision: target.roleRevision,
+          expectedAssignmentRevision: target.assignmentRevision,
+          sourceId: source,
+          sourceRevision: pinned.revision,
+          expectedLevel: grant.level,
+          expectedGrantRevision: grant.revision,
+          level: "none",
+        },
+        password: f.adminPassword,
+        code: localPreviewFixtureCode(),
+        confirmed: true,
+      },
+      adminCookie,
+    );
+    expect(revoked.status).toBe(200);
+    const before = relay.hits.length;
+    for (const action of ["source-diagnostics", "source-incidents"])
+      expect(
+        JSON.parse((await call(endpoint, { action, draftId: source })).body),
+      ).toEqual({ state: "denied" });
+    expect(
+      (
+        await call(review, {
+          action: "review",
+          review: "history",
+          draftId: source,
+          query: { source, page: 1 },
+        })
+      ).status,
+    ).toBe(404);
+    expect(relay.hits).toHaveLength(before);
+    expect(relay.rejected).toEqual([]);
+    await page
+      .getByRole("region", { name: "Instances autorisées" })
+      .getByRole("button", { name: "Actualiser" })
+      .click();
+    await expect(page.getByText("Aucune instance accessible.")).toBeVisible();
+    await expect(historyPanel).toHaveCount(0);
+    await expect(diagPanel).toHaveCount(0);
+    await expect(incidentPanel).toHaveCount(0);
   } finally {
     await f.close();
   }

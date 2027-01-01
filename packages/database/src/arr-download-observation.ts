@@ -1,3 +1,4 @@
+import type { CustomSourceReadAuthorization } from "./web-business-role-contract.mjs";
 import {
   updateTransferConditionEpisodes,
   validTransferTracking,
@@ -292,6 +293,7 @@ export function readDownloadObservationsUnderLease(
   actor: string,
   source: string,
   days: 1 | 7,
+  customRead?: CustomSourceReadAuthorization,
 ): DownloadObservationReport | null {
   if (
     typeof actor !== "string" ||
@@ -301,7 +303,14 @@ export function readDownloadObservationsUnderLease(
   )
     return null;
   return read(file, (db) =>
-    readDownloadObservationsSnapshot(db, actor, source, days, Date.now()),
+    readDownloadObservationsSnapshot(
+      db,
+      actor,
+      source,
+      days,
+      Date.now(),
+      customRead,
+    ),
   );
 }
 /** Internal read-only projection in the caller's SQLite snapshot. */
@@ -311,6 +320,7 @@ export function readDownloadObservationsSnapshot(
   source: string,
   days: 1 | 7,
   now: number,
+  customRead?: CustomSourceReadAuthorization,
 ): DownloadObservationReport | null {
   if (
     typeof actor !== "string" ||
@@ -319,10 +329,13 @@ export function readDownloadObservationsSnapshot(
     (days !== 1 && days !== 7)
   )
     return null;
-  const activation = readVisibleActivation(db, actor, source, [
-    "downloads:read",
-    "history:read",
-  ]);
+  const activation = readVisibleActivation(
+    db,
+    actor,
+    source,
+    ["downloads:read", "history:read"],
+    customRead,
+  );
   if (!activation) return null;
   const to = Math.floor(now / minute) * minute,
     from = to - days * day;

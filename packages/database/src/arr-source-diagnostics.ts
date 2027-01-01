@@ -1,3 +1,4 @@
+import type { CustomSourceReadAuthorization } from "./web-business-role-contract.mjs";
 import { readScheduledDiagnosticsSnapshot } from "./arr-scheduled-diagnostics.js";
 import type { ScheduledDiagnostics } from "./arr-scheduled-diagnostics-types.js";
 import { readSourceIncidentsSnapshot } from "./arr-incident-centre.js";
@@ -24,23 +25,34 @@ function evidenceSnapshot(
   source: string,
   now: number,
   days: 1 | 7 = 1,
+  customRead?: CustomSourceReadAuthorization,
 ): SourceDiagnosticEvidence | null {
   if (
-    !readVisibleActivation(db, actor, source, [
-      "diagnostics:read",
-      "health:read",
-      "downloads:read",
-      "history:read",
-    ])
+    !readVisibleActivation(
+      db,
+      actor,
+      source,
+      ["diagnostics:read", "health:read", "downloads:read", "history:read"],
+      customRead,
+    )
   )
     return null;
-  const health = readHealthHistorySnapshot(db, actor, source, days, now);
+  const health = readHealthHistorySnapshot(
+    db,
+    actor,
+    source,
+    days,
+    now,
+    undefined,
+    customRead,
+  );
   const downloads = readDownloadObservationsSnapshot(
     db,
     actor,
     source,
     days,
     now,
+    customRead,
   );
   return health && downloads ? { health, downloads } : null;
 }
@@ -75,6 +87,7 @@ export function readSourceDiagnosticEvidenceUnderLease(
   file: string,
   actor: string,
   source: string,
+  customRead?: CustomSourceReadAuthorization,
 ): SourceDiagnosticEvidence | null {
   if (
     typeof actor !== "string" ||
@@ -82,7 +95,9 @@ export function readSourceDiagnosticEvidenceUnderLease(
     !/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(source)
   )
     return null;
-  return read(file, (db) => evidenceSnapshot(db, actor, source, Date.now()));
+  return read(file, (db) =>
+    evidenceSnapshot(db, actor, source, Date.now(), 1, customRead),
+  );
 }
 
 export type SourceDiagnosticReportEvidence = {

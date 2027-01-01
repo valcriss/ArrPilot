@@ -270,6 +270,7 @@ export async function assembleProductionWebRuntime(
             approval: pins,
             productionPlainHttpRead: true,
             productionSingleFilmGoals: true,
+            productionStoredObservationProof: true,
             ...(dependencies.connectPrivateArrRead
               ? { connect: dependencies.connectPrivateArrRead }
               : {}),
@@ -357,7 +358,15 @@ export async function assembleProductionWebRuntime(
                   permissions: required,
                 },
               });
-              if (result.state === "listed") {
+              if (
+                result.state === "listed" ||
+                result.state === "source-diagnostics" ||
+                result.state === "source-incidents"
+              ) {
+                const resultSourceIds =
+                  result.state === "listed"
+                    ? result.items.map((item) => item.id)
+                    : [result.result.source];
                 const liveIdentity = await lease.readWebBusinessRoleProof(
                   actor,
                   digest,
@@ -370,9 +379,8 @@ export async function assembleProductionWebRuntime(
                   liveIdentity.assignmentRevision !==
                     identity.assignmentRevision ||
                   !liveSources ||
-                  result.items.some(
-                    (item) =>
-                      !liveSources.some((source) => source.id === item.id),
+                  resultSourceIds.some(
+                    (id) => !liveSources.some((source) => source.id === id),
                   ) ||
                   !(await permission.stillSignedIn())
                 )

@@ -1,5 +1,8 @@
 import { z } from "zod";
-import type { acquireStartupDatabase } from "@arrpilot/database";
+import type {
+  CustomSourceReadAuthorization,
+  acquireStartupDatabase,
+} from "@arrpilot/database";
 type Store = Pick<
   Extract<
     Awaited<ReturnType<typeof acquireStartupDatabase>>,
@@ -200,7 +203,11 @@ export function createPrivateSourceIncidents(store: Store) {
   return async (
     actor: string,
     input: unknown,
-    p: { signal: AbortSignal; stillSignedIn: () => Promise<boolean> },
+    p: {
+      signal: AbortSignal;
+      stillSignedIn: () => Promise<boolean>;
+      customRead?: CustomSourceReadAuthorization | undefined;
+    },
   ) => {
     const q = privateSourceIncidentsInput.safeParse(input);
     if (!q.success || p.signal.aborted) return null;
@@ -212,6 +219,7 @@ export function createPrivateSourceIncidents(store: Store) {
           q.data.source,
           q.data.days,
           q.data.filter,
+          ...(p.customRead ? ([p.customRead] as const) : []),
         ),
       );
       return out.success &&

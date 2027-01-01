@@ -1,3 +1,14 @@
+import {
+  parseBusinessHistory,
+  parseBusinessDiagnostics,
+  parseBusinessIncidents,
+  historyEvents,
+  type HistoryFilter,
+  type HistoryView,
+  type DiagnosticsView,
+  type IncidentsView,
+} from "./private-business-observations-contract";
+import { observationLabel } from "./private-business-observation-copy";
 import { useEffect, useRef, useState } from "react";
 import { Button, Panel } from "@arrpilot/ui";
 import type {
@@ -937,6 +948,415 @@ export function BusinessCalendar({
               </Button>
             )}
           </div>
+        </>
+      )}
+    </Panel>
+  );
+}
+
+function ObservationSource({
+  context,
+  source,
+  loading,
+  t,
+  change,
+}: {
+  context: BusinessContext;
+  source: string;
+  loading: boolean;
+  t: Copy;
+  change: (id: string) => void;
+}) {
+  return (
+    <label>
+      {t("instance")}
+      <select
+        disabled={loading}
+        value={source}
+        onChange={(e) => change(e.target.value)}
+      >
+        {context.items.map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+const observedTime = (value: string | number, locale: Locale) =>
+  new Intl.DateTimeFormat(locale, {
+    dateStyle: "short",
+    timeStyle: "short",
+  }).format(new Date(value));
+export function BusinessHistory({
+  context,
+  t,
+  locale,
+  beginRead,
+  onDenied,
+}: ViewProps) {
+  const [selected, setSelected] = useState(context.items[0]?.id ?? ""),
+    [filter, setFilter] = useState<HistoryFilter | null>(null);
+  const source = context.items.find((s) => s.id === selected),
+    read = useBusinessRead<HistoryView>(context, beginRead, onDenied),
+    loading = read.state.kind === "loading";
+  function load(page: number) {
+    if (source)
+      read.start(
+        {
+          action: "review",
+          review: "history",
+          draftId: source.id,
+          query: {
+            source: source.id,
+            page,
+            ...(filter ? { filters: { event: filter } } : {}),
+          },
+        },
+        (raw) => parseBusinessHistory(raw, source, page, filter),
+        true,
+      );
+  }
+  return (
+    <Panel title={t("businessHistory")} note={t("businessHistoryNote")}>
+      <div className="business-filters">
+        <ObservationSource
+          context={context}
+          source={selected}
+          loading={loading}
+          t={t}
+          change={(id) => {
+            setSelected(id);
+            read.reset();
+          }}
+        />
+        <label>
+          {t("businessHistoryFilter")}
+          <select
+            disabled={loading}
+            value={filter ?? ""}
+            onChange={(e) => {
+              setFilter(
+                e.target.value ? (e.target.value as HistoryFilter) : null,
+              );
+              read.reset();
+            }}
+          >
+            <option value="">{t("businessHistoryAll")}</option>
+            {historyEvents
+              .filter((e) => e !== "unknown")
+              .map((e) => (
+                <option key={e} value={e}>
+                  {observationLabel(e, locale)}
+                </option>
+              ))}
+          </select>
+        </label>
+        <Button disabled={!source || loading} onClick={() => load(1)}>
+          {t("businessHistoryRead")}
+        </Button>
+      </div>
+      <ReadStatus state={read.state} t={t} />
+      {read.state.kind === "ready" && (
+        <>
+          <p role="status">{t("result", { count: read.state.value.total })}</p>
+          <p className="sub">
+            {t("businessObservedAt")}{" "}
+            {observedTime(read.state.value.observedAt, locale)}
+          </p>
+          <p>
+            {t("businessHistoryPageCount", {
+              count: read.state.value.rows.length,
+            })}
+          </p>
+          <ul className="business-observation-summary">
+            {historyEvents
+              .filter(
+                (e) =>
+                  read.state.kind === "ready" && read.state.value.counts[e] > 0,
+              )
+              .map((e) => (
+                <li key={e}>
+                  {observationLabel(e, locale)} :{" "}
+                  {read.state.kind === "ready" && read.state.value.counts[e]}
+                </li>
+              ))}
+          </ul>
+          {!read.state.value.rows.length && (
+            <p role="status">{t("businessHistoryNoEvents")}</p>
+          )}
+          <ul className="business-results business-observations">
+            {read.state.value.rows.map((row) => (
+              <li key={row.eventId} className="line">
+                <div>
+                  <strong>
+                    {row.title ?? t("businessHistoryUnknownMedia")}
+                  </strong>
+                  {row.episode && <p>{row.episode}</p>}
+                  {row.nativeId !== null && (
+                    <small>
+                      {t("businessHistoryNativeId", { number: row.nativeId })}
+                    </small>
+                  )}
+                  <p>
+                    {observationLabel(row.event, locale)}
+                    {row.reportedResolution !== null &&
+                      ` · ${row.reportedResolution}p`}
+                  </p>
+                </div>
+                <small>
+                  {row.occurredAt
+                    ? observedTime(row.occurredAt, locale)
+                    : t("businessHistoryNoDate")}
+                </small>
+              </li>
+            ))}
+          </ul>
+          {read.state.value.beyondPageLimit && (
+            <p className="notice" role="status">
+              {t("businessHistoryPageLimit")}
+            </p>
+          )}
+          <div className="business-filters">
+            {read.state.value.page > 1 && (
+              <Button
+                onClick={() => {
+                  if (read.state.kind === "ready")
+                    load(read.state.value.page - 1);
+                }}
+              >
+                {t("businessPreviousPage")}
+              </Button>
+            )}
+            {read.state.value.nextPage !== null && (
+              <Button
+                onClick={() => {
+                  if (
+                    read.state.kind === "ready" &&
+                    read.state.value.nextPage !== null
+                  )
+                    load(read.state.value.nextPage);
+                }}
+              >
+                {t("businessNextPage")}
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+    </Panel>
+  );
+}
+export function BusinessDiagnostics({
+  context,
+  t,
+  locale,
+  beginRead,
+  onDenied,
+}: ViewProps) {
+  const [selected, setSelected] = useState(context.items[0]?.id ?? ""),
+    read = useBusinessRead<DiagnosticsView>(context, beginRead, onDenied),
+    loading = read.state.kind === "loading",
+    source = context.items.find((s) => s.id === selected);
+  function load() {
+    if (source)
+      read.start({ action: "source-diagnostics", draftId: source.id }, (raw) =>
+        parseBusinessDiagnostics(raw, source.id),
+      );
+  }
+  return (
+    <Panel title={t("businessDiagnostics")} note={t("businessDiagnosticsNote")}>
+      <div className="business-filters">
+        <ObservationSource
+          context={context}
+          source={selected}
+          loading={loading}
+          t={t}
+          change={(id) => {
+            setSelected(id);
+            read.reset();
+          }}
+        />
+        <Button disabled={!source || loading} onClick={load}>
+          {t("businessDiagnosticsRead")}
+        </Button>
+      </div>
+      <ReadStatus state={read.state} t={t} />
+      {read.state.kind === "ready" && (
+        <>
+          <p className="sub">
+            {t("businessObservedAt")}{" "}
+            {observedTime(read.state.value.observedAtMs, locale)}
+          </p>
+          {read.state.value.partial && (
+            <p className="notice" role="status">
+              {t("businessDiagnosticsPartial")}
+            </p>
+          )}
+          {read.state.value.findings.length === 0 && (
+            <p role="status">{t("businessDiagnosticsEmpty")}</p>
+          )}
+          <ul className="business-results business-observations">
+            {read.state.value.findings.map((f, index) => (
+              <li className="line" key={`${f.code}:${index}`}>
+                <div>
+                  <strong>{observationLabel(f.code, locale)}</strong>
+                  <p>
+                    {observationLabel(f.severity, locale)} ·{" "}
+                    {t("businessDiagnosticsCertainty")}:{" "}
+                    {observationLabel(f.certainty, locale)}
+                  </p>
+                  <small>
+                    {t("businessDiagnosticsEvidence")}:{" "}
+                    {observationLabel(f.evidence, locale)} ·{" "}
+                    {f.observedAtMs === null
+                      ? t("businessHistoryNoDate")
+                      : observedTime(f.observedAtMs, locale)}
+                  </small>
+                  {f.count !== undefined && (
+                    <p>{t("businessDiagnosticsCount", { count: f.count })}</p>
+                  )}
+                  {f.thresholdMinutes !== undefined && (
+                    <p>
+                      {t("businessDiagnosticsThreshold", {
+                        number: f.thresholdMinutes,
+                      })}
+                    </p>
+                  )}
+                  <p>
+                    {t("businessDiagnosticsRecommendation")}:{" "}
+                    {observationLabel(f.recommendation, locale)}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Panel>
+  );
+}
+const periodLabels = {
+  1: "businessDay1",
+  7: "businessDay7",
+  30: "businessDay30",
+  365: "businessDay365",
+} as const;
+export function BusinessIncidents({
+  context,
+  t,
+  locale,
+  beginRead,
+  onDenied,
+}: ViewProps) {
+  const [selected, setSelected] = useState(context.items[0]?.id ?? ""),
+    [days, setDays] = useState<1 | 7 | 30 | 365>(30),
+    read = useBusinessRead<IncidentsView>(context, beginRead, onDenied),
+    loading = read.state.kind === "loading",
+    source = context.items.find((s) => s.id === selected);
+  function load() {
+    if (source)
+      read.start(
+        { action: "source-incidents", draftId: source.id, days },
+        (raw) => parseBusinessIncidents(raw, source.id, days),
+      );
+  }
+  return (
+    <Panel title={t("businessIncidents")} note={t("businessIncidentsNote")}>
+      <div className="business-filters">
+        <ObservationSource
+          context={context}
+          source={selected}
+          loading={loading}
+          t={t}
+          change={(id) => {
+            setSelected(id);
+            read.reset();
+          }}
+        />
+        <label>
+          {t("businessIncidentsPeriod")}
+          <select
+            disabled={loading}
+            value={days}
+            onChange={(e) => {
+              const value = Number(e.target.value);
+              if (value === 1 || value === 7 || value === 30 || value === 365) {
+                setDays(value);
+                read.reset();
+              }
+            }}
+          >
+            {([1, 7, 30, 365] as const).map((d) => (
+              <option key={d} value={d}>
+                {t(periodLabels[d])}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Button disabled={!source || loading} onClick={load}>
+          {t("businessIncidentsRead")}
+        </Button>
+      </div>
+      <ReadStatus state={read.state} t={t} />
+      {read.state.kind === "ready" && (
+        <>
+          <p role="status">
+            {t("result", { count: read.state.value.total })} ·{" "}
+            {t("businessIncidentsOpen", { count: read.state.value.open })} ·{" "}
+            {t("businessIncidentsAcknowledged", {
+              count: read.state.value.acknowledged,
+            })}
+          </p>
+          <p className="sub">
+            {t("businessObservedAt")}{" "}
+            {observedTime(read.state.value.observedAtMs, locale)}
+          </p>
+          {read.state.value.truncated && (
+            <p className="notice" role="status">
+              {t("businessIncidentsTruncated")}
+            </p>
+          )}
+          {!read.state.value.incidents.length && (
+            <p role="status">{t("businessIncidentsEmpty")}</p>
+          )}
+          <ul className="business-results business-observations">
+            {read.state.value.incidents.map((i) => (
+              <li className="line" key={i.id}>
+                <div>
+                  <strong>{observationLabel(i.code, locale)}</strong>
+                  <p>
+                    {observationLabel(i.severity, locale)} ·{" "}
+                    {observationLabel(i.status, locale)} ·{" "}
+                    {t(
+                      i.transfer
+                        ? "businessIncidentsTransfer"
+                        : "businessIncidentsSource",
+                    )}
+                  </p>
+                  {i.stale && (
+                    <p className="notice">{t("businessIncidentsStale")}</p>
+                  )}
+                  <small>
+                    {t("businessIncidentsOpened")}:{" "}
+                    {observedTime(i.openedAtMs, locale)} ·{" "}
+                    {t("businessIncidentsLast")}:{" "}
+                    {observedTime(i.lastSeenMs, locale)}
+                  </small>
+                  {i.closedAtMs !== null && (
+                    <p>
+                      {t("businessIncidentsClosed")}:{" "}
+                      {observedTime(i.closedAtMs, locale)}
+                    </p>
+                  )}
+                  {i.count !== null && (
+                    <p>{t("businessDiagnosticsCount", { count: i.count })}</p>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
         </>
       )}
     </Panel>
