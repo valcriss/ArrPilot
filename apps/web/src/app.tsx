@@ -235,7 +235,8 @@ export function App({
   const businessCatalogue =
     !privateBusinessContext ||
     (business.state.kind === "ready" &&
-      business.state.value.capabilities.catalogue);
+      (business.state.value.capabilities.catalogue ||
+        business.state.value.capabilities.metadataSearch));
   const businessQueue =
     !privateBusinessContext ||
     (business.state.kind === "ready" &&

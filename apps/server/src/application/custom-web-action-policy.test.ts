@@ -261,6 +261,7 @@ test("production business capability hints expose no administrator or native mut
     configured: true,
     sources: true,
     catalogue: false,
+    metadataSearch: false,
     statistics: false,
     queue: false,
     history: false,
@@ -287,6 +288,7 @@ test("production business capability hints expose no administrator or native mut
     configured: true,
     sources: true,
     catalogue: true,
+    metadataSearch: false,
     statistics: false,
     queue: false,
     history: false,
@@ -313,6 +315,7 @@ test("production business capability hints expose no administrator or native mut
     configured: false,
     sources: false,
     catalogue: false,
+    metadataSearch: false,
     statistics: false,
     queue: false,
     history: false,
@@ -496,4 +499,90 @@ test("owner receipt and notification reads require their independent dependencie
       true,
     ),
   ).toMatchObject({ journal: true });
+});
+
+test("metadata lookup and consultative preparation require the exact verified live role and never confer write authority", async () => {
+  const {
+    productionMetadataRoleAllows,
+    projectProductionBusinessCapabilities,
+  } = await import("./custom-web-action-policy.js");
+  const digest = Buffer.alloc(32, 7),
+    identity = {
+      kind: "custom" as const,
+      roleKey: "custom:metadata",
+      roleRevision: 2,
+      assignmentRevision: 3,
+      permissions: ["library:read", "media:search"] as const,
+    };
+  const proof = {
+    sessionDigest: digest,
+    roleKey: identity.roleKey,
+    roleRevision: 2,
+    assignmentRevision: 3,
+    permissions: identity.permissions,
+  };
+  expect(productionMetadataRoleAllows(identity, proof, digest)).toBe(true);
+  for (const role of ["administrator", "user", "observer"] as const) {
+    expect(
+      productionMetadataRoleAllows(
+        { kind: "builtin", roleKey: role },
+        undefined,
+        digest,
+      ),
+    ).toBe(role !== "observer");
+    expect(
+      projectProductionBusinessCapabilities(
+        { kind: "builtin", roleKey: role },
+        true,
+      ).metadataSearch,
+    ).toBe(role !== "observer");
+  }
+  expect(productionMetadataRoleAllows(null, proof, digest)).toBe(false);
+  expect(productionMetadataRoleAllows(identity, undefined, digest)).toBe(false);
+  expect(
+    productionMetadataRoleAllows(
+      { ...identity, roleRevision: 3 },
+      proof,
+      digest,
+    ),
+  ).toBe(false);
+  expect(
+    productionMetadataRoleAllows(
+      { ...identity, assignmentRevision: 4 },
+      proof,
+      digest,
+    ),
+  ).toBe(false);
+  expect(
+    productionMetadataRoleAllows(identity, proof, Buffer.alloc(32, 8)),
+  ).toBe(false);
+  expect(
+    productionMetadataRoleAllows(
+      { ...identity, permissions: ["library:read"] },
+      proof,
+      digest,
+    ),
+  ).toBe(false);
+  expect(projectProductionBusinessCapabilities(identity, true)).toMatchObject({
+    metadataSearch: true,
+    catalogue: false,
+    administrator: false,
+  });
+  for (const review of [
+    "radarr-lookup",
+    "sonarr-lookup",
+    "radarr-prepare-addition",
+    "sonarr-prepare-addition",
+  ])
+    expect(customWebReadPermissions({ action: "review", review })).toEqual([
+      "library:read",
+      "media:search",
+    ]);
+  for (const action of [
+    "movie-addition-confirm",
+    "series-addition-confirm",
+    "movie-addition-batch-confirm",
+    "series-addition-batch-confirm",
+  ])
+    expect(customWebReadPermissions({ action })).toBeNull();
 });

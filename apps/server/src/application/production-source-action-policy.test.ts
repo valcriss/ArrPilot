@@ -53,19 +53,15 @@ test("explicit production allowlist admits pinned connection lifecycle and bound
     "history",
     "media-evidence",
     "radarr-page",
-  ])
-    expect(
-      admitsProductionSourceAction({ action: "review", review }, true),
-    ).toBe(true);
-  for (const review of [
-    "releases",
     "radarr-lookup",
     "sonarr-lookup",
     "radarr-prepare-addition",
     "sonarr-prepare-addition",
-    "unknown",
-    null,
   ])
+    expect(
+      admitsProductionSourceAction({ action: "review", review }, true),
+    ).toBe(true);
+  for (const review of ["releases", "unknown", null])
     expect(
       admitsProductionSourceAction({ action: "review", review }, true),
     ).toBe(false);

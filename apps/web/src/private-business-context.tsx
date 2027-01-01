@@ -9,6 +9,7 @@ import {
   BusinessScopedNotifications,
   BusinessIncidents,
 } from "./private-business-views";
+import { BusinessMetadata } from "./private-business-metadata";
 import { BusinessGoals, BusinessGoalCreate } from "./private-business-goals";
 import { BusinessLists, BusinessListAdd } from "./private-business-lists";
 import { BusinessTaste } from "./private-business-taste";
@@ -29,6 +30,7 @@ type Capabilities = {
   configured: boolean;
   sources: boolean;
   catalogue: boolean;
+  metadataSearch: boolean;
   statistics: boolean;
   queue: boolean;
   history: boolean;
@@ -79,6 +81,7 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
       "configured",
       "sources",
       "catalogue",
+      "metadataSearch",
       "statistics",
       "queue",
       "history",
@@ -104,6 +107,7 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
     (!capabilities.configured &&
       (capabilities.sources ||
         capabilities.catalogue ||
+        capabilities.metadataSearch ||
         capabilities.statistics ||
         capabilities.queue ||
         capabilities.history ||
@@ -122,6 +126,7 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
     (!capabilities.sources &&
       (raw.items.length ||
         capabilities.catalogue ||
+        capabilities.metadataSearch ||
         capabilities.statistics ||
         capabilities.queue ||
         capabilities.history ||
@@ -656,18 +661,28 @@ export function PrivateBusinessPanel({
     );
   const context = state.value;
   if (page === "movies" || page === "series") {
-    if (!context.capabilities.catalogue)
+    if (!context.capabilities.catalogue && !context.capabilities.metadataSearch)
       return <p role="status">{t("businessDenied")}</p>;
+    const props = {
+      context,
+      t,
+      locale,
+      kind: page === "movies" ? ("film" as const) : ("series" as const),
+      onDenied: refresh,
+      beginRead,
+    };
     return (
-      <CataloguePanel
-        key={state.revision + ":" + page}
-        context={context}
-        t={t}
-        locale={locale}
-        kind={page === "movies" ? "film" : "series"}
-        onDenied={refresh}
-        beginRead={beginRead}
-      />
+      <>
+        {context.capabilities.catalogue && (
+          <CataloguePanel key={state.revision + ":" + page} {...props} />
+        )}
+        {context.capabilities.metadataSearch && (
+          <BusinessMetadata
+            key={state.revision + ":metadata:" + page}
+            {...props}
+          />
+        )}
+      </>
     );
   }
   const viewProps = { context, t, locale, onDenied: refresh, beginRead };

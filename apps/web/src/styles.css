@@ -1133,3 +1133,25 @@ select {
   gap: 8px 18px;
   padding-left: 1.2rem;
 }
+
+.business-metadata-results li {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.business-metadata-results li > div {
+  min-width: 0;
+  flex: 1 1 200px;
+}
+.business-metadata-results li > button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.business-metadata-filters fieldset {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.business-metadata-filters input[type="checkbox"] {
+  width: auto;
+}

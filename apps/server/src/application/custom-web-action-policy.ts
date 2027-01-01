@@ -1,4 +1,8 @@
-import type { CustomSourceReadAuthorization } from "@arrpilot/database";
+import { isProductionMetadataReview } from "./production-source-action-policy.js";
+import type {
+  CustomSourceReadAuthorization,
+  WebBusinessRoleProof,
+} from "@arrpilot/database";
 import {
   requiredBusinessPermissions,
   type BusinessPermission,
@@ -101,6 +105,8 @@ export function customWebReadPermissions(
     case "calendar-export":
       return ["library:read", "calendar:read"];
     case "review":
+      if (isProductionMetadataReview(row.review))
+        return ["library:read", "media:search"];
       switch (row.review) {
         case "wanted": {
           const q = row.query as Record<string, unknown> | null;
@@ -257,6 +263,35 @@ export function customPreferenceWriteArgs(
   return proof ? [guard, proof] : guard ? [guard] : [];
 }
 
+/** Exact verified Web identity for consultative metadata access. The caller
+ * re-reads this proof during each phase and the source binding independently
+ * validates its revision and grant. Built-in observers remain read-only
+ * catalogue readers, not interactive metadata-search operators. */
+export function productionMetadataRoleAllows(
+  identity: WebBusinessRoleProof | null,
+  proof: CustomSourceReadAuthorization | undefined,
+  digest: Uint8Array,
+) {
+  if (!identity || digest.length !== 32) return false;
+  if (identity.kind === "builtin")
+    return (
+      proof === undefined &&
+      (identity.roleKey === "administrator" || identity.roleKey === "user")
+    );
+  return (
+    !!proof &&
+    !("channel" in proof) &&
+    proof.sessionDigest.length === 32 &&
+    proof.sessionDigest.every((value, index) => value === digest[index]) &&
+    proof.roleKey === identity.roleKey &&
+    proof.roleRevision === identity.roleRevision &&
+    proof.assignmentRevision === identity.assignmentRevision &&
+    proof.permissions.includes("library:read") &&
+    proof.permissions.includes("media:search") &&
+    customWebRoleAllows(identity.permissions, ["library:read", "media:search"])
+  );
+}
+
 /** Only business read actions already admitted by the production source
  * policy. These flags are presentation hints; every POST still reauthorizes. */
 export function projectProductionBusinessCapabilities(
@@ -281,6 +316,9 @@ export function projectProductionBusinessCapabilities(
     configured,
     sources: allows("list"),
     catalogue: allows("library-search"),
+    metadataSearch:
+      allows("review", "radarr-lookup") &&
+      (identity.kind !== "builtin" || identity.roleKey !== "observer"),
     statistics: allows("library-overview"),
     queue: allows("review", "queue"),
     history: allows("review", "history"),
