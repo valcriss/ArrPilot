@@ -1,5 +1,8 @@
 import { z } from "zod";
-import type { acquireStartupDatabase } from "@arrpilot/database";
+import type {
+  acquireStartupDatabase,
+  CustomSourceReadAuthorization,
+} from "@arrpilot/database";
 
 type Store = Pick<
   Extract<
@@ -7,7 +10,16 @@ type Store = Pick<
     { status: "verified" }
   >,
   "runArrCommandLedger"
->;
+> &
+  Partial<
+    Pick<
+      Extract<
+        Awaited<ReturnType<typeof acquireStartupDatabase>>,
+        { status: "verified" }
+      >,
+      "readOwnedCommandJournal"
+    >
+  >;
 const source = z
   .string()
   .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u);
@@ -297,13 +309,14 @@ export function createPrivateCommandJournal(store: Store) {
     actor: string,
     input: unknown,
     permission: Permission,
+    production?: { digest: Uint8Array; custom?: CustomSourceReadAuthorization },
   ): Promise<Output | null> => {
     const query = privateCommandJournalInput.safeParse(input);
     if (!query.success || permission.signal.aborted) return null;
     try {
       if (!(await permission.stillSignedIn()) || permission.signal.aborted)
         return null;
-      const result = await store.runArrCommandLedger(actor, "list", {
+      const candidate = {
         sourceId: query.data.source,
         ...(query.data.after ? { after: query.data.after } : {}),
         ...(query.data.operation ? { operation: query.data.operation } : {}),
@@ -311,11 +324,28 @@ export function createPrivateCommandJournal(store: Store) {
         ...(query.data.summaryDays !== undefined
           ? { summaryDays: query.data.summaryDays }
           : {}),
-      });
+      };
+      const result = production
+        ? await store.readOwnedCommandJournal?.(
+            actor,
+            candidate,
+            production.digest,
+            production.custom,
+          )
+        : await store.runArrCommandLedger(actor, "list", candidate);
       const output = privateCommandJournalOutput.safeParse(result);
       if (
         !output.success ||
         !matchesCommandJournal(output.data, query.data) ||
+        (production &&
+          (output.data.receipts.some(
+            (r) => r.sourceBinding !== "current-activation",
+          ) ||
+            (output.data.summary !== undefined &&
+              (output.data.summary.sourceBindings["current-activation"] !==
+                output.data.summary.total ||
+                output.data.summary.sourceBindings.changed !== 0 ||
+                output.data.summary.sourceBindings.unknown !== 0)))) ||
         permission.signal.aborted ||
         !(await permission.stillSignedIn()) ||
         permission.signal.aborted

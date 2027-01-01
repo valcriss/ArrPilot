@@ -1,4 +1,24 @@
 export default {
+  businessReceipts: "My command receipts",
+  businessReceiptsNote:
+    "ArrPilot receipts for your account and the current activation only. Acceptance does not prove a download or file. No retry or command is available here.",
+  businessReceiptOperation: "Command type",
+  businessReceiptsRead: "View my commands",
+  businessReceiptSummary:
+    "Last 30 days: {{count}} receipts · {{accepted}} accepted · {{unknown}} unknown outcomes",
+  businessReceiptsEmpty: "No receipts on this page.",
+  businessNotifications: "Internal notifications",
+  businessNotificationsNote:
+    "Retained notifications for this instance, category and account’s internal preferences. No external delivery, marking or changes.",
+  businessNotificationCategory: "Category",
+  businessNotificationsRead: "View notifications",
+  businessNotificationUnread: "Unread in period: {{count}}",
+  businessNotificationsEmpty:
+    "No visible notification. This does not prove the absence of incidents.",
+  businessNotificationNew: "Unread",
+  businessNotificationSeen: "Read",
+  businessNotificationLimit: "Notifications beyond ten pages are not shown.",
+
   businessHistory: "Download history",
   businessHistoryNote:
     "Events declared by an authorized Arr instance. An event is not evidence of a current file or confirmation of an ArrPilot command.",

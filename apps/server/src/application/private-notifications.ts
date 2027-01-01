@@ -259,3 +259,47 @@ export function matchesNotificationEvents(
     )
   );
 }
+
+export const scopedNotificationCategory = z.enum([
+  "health",
+  "download",
+  "calendar",
+]);
+export const scopedNotificationDays = z.literal([1, 7, 30, 365]);
+export const scopedNotificationPage = z.int().min(1).max(10);
+export const scopedNotificationInbox = z
+  .strictObject({
+    source,
+    category: scopedNotificationCategory,
+    days: scopedNotificationDays,
+    page: scopedNotificationPage,
+    observedAtMs: time,
+    unread: count,
+    items: z.array(notificationEvent).max(30),
+    nextPage: scopedNotificationPage.nullable(),
+    truncated: z.boolean(),
+  })
+  .refine(
+    (v) =>
+      (v.nextPage === null ||
+        (v.page < 10 && v.nextPage === v.page + 1 && v.items.length === 30)) &&
+      (!v.truncated ||
+        (v.page === 10 && v.nextPage === null && v.items.length === 30)) &&
+      matchesNotificationEvents(v.items, v.source, v.observedAtMs) &&
+      v.items.every(
+        (i, index) =>
+          i.category === v.category &&
+          i.observedAtMs >= v.observedAtMs - v.days * 86400000 &&
+          (index === 0 || v.items[index - 1]!.observedAtMs >= i.observedAtMs) &&
+          (v.category !== "health" ||
+            [
+              "source-incident",
+              "native-health-warning",
+              "native-health-error",
+              "storage-warning",
+              "storage-critical",
+              "latency-warning",
+            ].includes(i.code)),
+      ) &&
+      v.items.filter((i) => i.readAtMs === null).length <= v.unread,
+  );

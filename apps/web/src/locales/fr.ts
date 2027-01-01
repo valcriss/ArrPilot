@@ -1,4 +1,25 @@
 export default {
+  businessReceipts: "Journal de mes commandes",
+  businessReceiptsNote:
+    "Reçus ArrPilot de ton compte et de l’activation actuelle uniquement. Une acceptation n’est pas une preuve de téléchargement ni de fichier. Aucune relance ou commande depuis cette vue.",
+  businessReceiptOperation: "Type de commande",
+  businessReceiptsRead: "Consulter mes commandes",
+  businessReceiptSummary:
+    "30 derniers jours : {{count}} reçus · {{accepted}} acceptés · {{unknown}} résultats incertains",
+  businessReceiptsEmpty: "Aucun reçu sur cette page.",
+  businessNotifications: "Notifications internes",
+  businessNotificationsNote:
+    "Notifications conservées pour l’instance, la catégorie et les préférences internes du compte. Aucun envoi externe, marquage ni modification.",
+  businessNotificationCategory: "Catégorie",
+  businessNotificationsRead: "Consulter les notifications",
+  businessNotificationUnread: "Non lues sur la période : {{count}}",
+  businessNotificationsEmpty:
+    "Aucune notification visible. Cela ne prouve pas l’absence d’incidents.",
+  businessNotificationNew: "Non lue",
+  businessNotificationSeen: "Lue",
+  businessNotificationLimit:
+    "Les notifications au-delà de dix pages ne sont pas affichées.",
+
   businessHistory: "Historique des téléchargements",
   businessHistoryNote:
     "Événements déclarés par une instance Arr autorisée. Un événement n’est ni une preuve de fichier actuel ni la confirmation d’une commande ArrPilot.",

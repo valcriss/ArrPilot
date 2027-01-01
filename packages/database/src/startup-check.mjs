@@ -2702,6 +2702,31 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      readScopedSourceNotifications: (
+        actor,
+        source,
+        category,
+        days,
+        page,
+        digest,
+        custom,
+      ) =>
+        scope
+          .run(async () => {
+            const { readScopedSourceNotificationsUnderLease } =
+              await import("./local-notifications.js");
+            return readScopedSourceNotificationsUnderLease(
+              lease.database,
+              actor,
+              source,
+              category,
+              days,
+              page,
+              digest,
+              custom,
+            );
+          })
+          .catch(() => null),
       readSourceIncidents: (actor, source, days, filter, customRead) =>
         scope
           .run(async () => {
@@ -3223,6 +3248,20 @@ export async function acquireStartupDatabase(databasePath) {
           })
           .catch(() => ({ state: "unavailable" }));
       },
+      readOwnedCommandJournal: (actor, candidate, digest, custom) =>
+        scope
+          .run(async () => {
+            const { readOwnedCommandJournalUnderLease } =
+              await import("./arr-command-ledger.mjs");
+            return readOwnedCommandJournalUnderLease(
+              lease.database,
+              actor,
+              candidate,
+              digest,
+              custom,
+            );
+          })
+          .catch(() => ({ state: "unavailable" })),
       runArrCommandLedger: (actorId, action, candidate, custom) => {
         const captured = parseCommandLedgerRequest(action, actorId, candidate);
         if (!captured) return Promise.resolve({ state: "invalid" });

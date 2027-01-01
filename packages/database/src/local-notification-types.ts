@@ -99,3 +99,15 @@ export type NotificationDigest = Readonly<{
   items: readonly NotificationEvent[];
   truncated: boolean;
 }>;
+
+export type ScopedSourceNotificationInbox = Readonly<{
+  source: string;
+  category: "health" | "download" | "calendar";
+  days: 1 | 7 | 30 | 365;
+  observedAtMs: number;
+  page: number;
+  unread: number;
+  items: readonly NotificationEvent[];
+  nextPage: number | null;
+  truncated: boolean;
+}>;

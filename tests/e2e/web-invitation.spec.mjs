@@ -1,6 +1,11 @@
 import { createLocalVerifiedArrChannel } from "../../apps/server/dist/network/local-verified-arr-channel.js";
 import { Buffer } from "node:buffer";
-import { createHash, createHmac, createSecretKey } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  createSecretKey,
+  randomUUID,
+} from "node:crypto";
 import { once } from "node:events";
 import {
   chmod,
@@ -359,7 +364,8 @@ async function startFixture(
   // recovery-code sign-in. Browser owner-only scenarios need no extra proof.
   const catalogueMode =
     customRoleMode === "source-context-catalogue" ||
-    customRoleMode === "source-context-observations";
+    customRoleMode === "source-context-observations" ||
+    customRoleMode === "source-context-receipts";
   const adminRecoveryMode = (production && mfaPolicyMode) || adminWebMode;
   const cleanup = [];
   const root = await mkdtemp(
@@ -556,6 +562,9 @@ async function startFixture(
                     ...(customRoleMode === "source-context-observations"
                       ? ["health:read", "history:read", "diagnostics:read"]
                       : []),
+                    ...(customRoleMode === "source-context-receipts"
+                      ? ["health:read", "history:read", "supervision:read"]
+                      : []),
                   ]
                 : []),
             ],
@@ -647,6 +656,106 @@ async function startFixture(
             now - 1000,
             "a0000000-0000-4000-8000-000000000002",
           );
+        }
+        if (customRoleMode === "source-context-receipts") {
+          const activation = "a0000000-0000-4000-8000-000000000001";
+          for (const [owner, num] of [
+            [target, 22],
+            [seed.adminId, 1],
+          ]) {
+            const epoch = randomUUID();
+            db.prepare(
+              "INSERT INTO arr_release_grab_grants VALUES(?,?,?,?,?)",
+            ).run(owner, source, activation, epoch, now - 3000);
+            for (let i = 1; i <= num; i++) {
+              const id = randomUUID(),
+                at = now - 2000 + i,
+                movie = owner === target ? i : 999;
+              db.prepare(
+                "INSERT INTO arr_command_intents(id,creator_id,instance_id,operation,channel,target_kind,media_id,item_id,tmdb_id,state,reason,created_at_ms,updated_at_ms,source_activation_id,release_grab_write_epoch) VALUES(?,?,?,'release-grab',?,'film',?,?,?,'cancelled-before-dispatch','actor-cancelled',?,?,?,?)",
+              ).run(
+                id,
+                owner,
+                source,
+                i % 2 ? "web" : "mcp",
+                movie,
+                movie,
+                movie + 100,
+                at,
+                at + 1,
+                activation,
+                epoch,
+              );
+              db.prepare(
+                "INSERT INTO arr_command_events(command_id,observed_at_ms,state,reason,origin) VALUES(?,?,'reserved','confirmed-intent','actor'),(?,?,'cancelled-before-dispatch','actor-cancelled','actor')",
+              ).run(id, at, id, at + 1);
+            }
+            db.prepare(
+              "DELETE FROM arr_release_grab_grants WHERE user_id=? AND instance_id=?",
+            ).run(owner, source);
+          }
+          db.prepare(
+            "INSERT INTO arr_notification_preferences VALUES(?,?,'health','individual')",
+          ).run(target, source);
+          for (let i = 0; i < 31; i++) {
+            const id = randomUUID();
+            db.prepare(
+              "INSERT INTO arr_notification_events VALUES(?,?,?,?,?,?,?,?,?,?)",
+            ).run(
+              id,
+              "fixture-notice-" + i,
+              source,
+              activation,
+              "health",
+              "native-health-warning",
+              "opened",
+              "warning",
+              now - 1000 + i,
+              null,
+            );
+            if (i === 0)
+              db.prepare(
+                "INSERT INTO arr_notification_reads VALUES(?,?,?)",
+              ).run(target, id, now);
+          }
+          db.prepare(
+            "INSERT INTO arr_download_notification_preferences VALUES(?,?,'internal','individual',?)",
+          ).run(target, source, now - 3000);
+          db.prepare(
+            "INSERT INTO arr_notification_events VALUES(?,?,?,?,?,?,?,?,?,?)",
+          ).run(
+            randomUUID(),
+            "fixture-download",
+            source,
+            activation,
+            "download",
+            "download-queue-blocked",
+            "opened",
+            "warning",
+            now - 500,
+            null,
+          );
+          const calendarId = randomUUID();
+          db.prepare(
+            "INSERT INTO arr_calendar_notification_preferences VALUES(?,?,'calendar-date-changed','internal','individual',?)",
+          ).run(target, source, now - 3000);
+          db.prepare(
+            "INSERT INTO arr_notification_events VALUES(?,?,?,?,?,?,?,?,?,?)",
+          ).run(
+            calendarId,
+            "fixture-calendar",
+            source,
+            activation,
+            "calendar",
+            "calendar-date-changed",
+            "available",
+            "info",
+            now - 400,
+            null,
+          );
+          db.prepare(
+            "INSERT INTO arr_calendar_notification_details VALUES(?,'movie',1,NULL,NULL,NULL,'Film de démonstration','digital','2027-01-08','2027-01-12')",
+          ).run(calendarId);
         }
         db.exec("COMMIT");
       });
@@ -3761,6 +3870,10 @@ test("production custom user obtains only business source context, never adminis
       statistics: false,
       queue: false,
       history: false,
+      journal: false,
+      notificationsHealth: false,
+      notificationsDownload: false,
+      notificationsCalendar: false,
       diagnostics: false,
       incidents: false,
       calendar: false,
@@ -4992,6 +5105,299 @@ test("production history and stored diagnostics respect current source proof and
     await expect(historyPanel).toHaveCount(0);
     await expect(diagPanel).toHaveCount(0);
     await expect(incidentPanel).toHaveCount(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test("production owner command receipts and scoped internal notifications are read only and private", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  const f = await startFixture(
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    "source-context-receipts",
+  );
+  try {
+    const begin = await f.send("/api/v1/demo/login/password", {
+      email: "custom-family@fixture.invalid",
+      password: "A fictitious role target password",
+    });
+    const signed = await f.send(
+      "/api/v1/demo/login/password-only",
+      {},
+      begin.cookies[0].split(";")[0],
+    );
+    expect(signed.status).toBe(204);
+    const cookie = signed.cookies
+        .find((c) => c.startsWith("__Host-arrpilot-session="))
+        .split(";")[0],
+      split = cookie.indexOf("=");
+    const source = "arr-11111111-1111-4111-8111-111111111111",
+      foreign = "arr-22222222-2222-4222-8222-222222222222";
+    const endpoint = "/api/v1/local/active-arr-connections";
+    const context = JSON.parse(
+      (await f.send(endpoint, undefined, cookie)).body,
+    );
+    expect(context.capabilities).toMatchObject({
+      journal: true,
+      notificationsHealth: true,
+      notificationsDownload: true,
+      notificationsCalendar: true,
+      administrator: false,
+    });
+    const call = (input) =>
+      f.send(endpoint, input, cookie, { "X-ArrPilot-Csrf": context.csrf });
+    const ledger = JSON.parse(
+      (await call({ action: "journal", draftId: source, summaryDays: 30 }))
+        .body,
+    );
+    expect(ledger).toMatchObject({
+      state: "journal",
+      summary: {
+        total: 22,
+        sourceBindings: { "current-activation": 22, changed: 0, unknown: 0 },
+      },
+    });
+    expect(ledger.receipts).toHaveLength(20);
+    expect(ledger.receipts.map((r) => r.target.movieId)).not.toContain(999);
+    expect(
+      ledger.receipts.every(
+        (r) =>
+          r.transfer === "not-checked" &&
+          r.file === "not-checked" &&
+          r.state === "cancelled-before-dispatch",
+      ),
+    ).toBe(true);
+    expect(
+      JSON.parse(
+        (await call({ action: "journal", draftId: source, after: ledger.next }))
+          .body,
+      ).receipts,
+    ).toHaveLength(2);
+    expect(
+      JSON.parse((await call({ action: "journal", draftId: foreign })).body),
+    ).toEqual({ state: "denied" });
+    const notice = JSON.parse(
+      (
+        await call({
+          action: "source-notification-inbox",
+          draftId: source,
+          category: "health",
+          days: 7,
+          page: 1,
+        })
+      ).body,
+    );
+    expect(notice.result).toMatchObject({
+      category: "health",
+      unread: 30,
+      nextPage: 2,
+    });
+    expect(notice.result.items).toHaveLength(30);
+    expect(
+      JSON.parse(
+        (
+          await call({
+            action: "source-notification-inbox",
+            draftId: foreign,
+            category: "health",
+            days: 7,
+            page: 1,
+          })
+        ).body,
+      ),
+    ).toEqual({ state: "denied" });
+    const invalidCategory = await call({
+      action: "source-notification-inbox",
+      draftId: source,
+      category: "system",
+      days: 7,
+      page: 1,
+    });
+    expect(invalidCategory.status).toBe(400);
+    expect(invalidCategory.body).toBe("");
+    expect(f.catalogueRelay.hits).toEqual([]);
+    await page.context().addCookies([
+      {
+        name: cookie.slice(0, split),
+        value: cookie.slice(split + 1),
+        url: f.origin,
+        httpOnly: true,
+        secure: true,
+        sameSite: "Lax",
+      },
+    ]);
+    await bridgeProductionBrowser(page, f);
+    await page.goto(f.origin + "/");
+    const journal = page.getByRole("region", {
+      name: "Journal de mes commandes",
+    });
+    await journal
+      .getByRole("button", { name: "Consulter mes commandes" })
+      .click();
+    await expect(
+      journal
+        .getByRole("listitem")
+        .getByText("Demande de téléchargement", { exact: true }),
+    ).toHaveCount(20);
+    await expect(
+      journal.getByText(/30 derniers jours : 22 reçus/u),
+    ).toBeVisible();
+    await journal.getByRole("button", { name: "Page suivante" }).click();
+    await expect(
+      journal
+        .getByRole("listitem")
+        .getByText("Demande de téléchargement", { exact: true }),
+    ).toHaveCount(2);
+    await journal
+      .getByLabel("Type de commande")
+      .selectOption("targeted-search");
+    await journal
+      .getByRole("button", { name: "Consulter mes commandes" })
+      .click();
+    await expect(journal.getByText("Aucun reçu sur cette page.")).toBeVisible();
+    const notifications = page.getByRole("region", {
+      name: "Notifications internes",
+    });
+    await notifications
+      .getByRole("button", { name: "Consulter les notifications" })
+      .click();
+    await expect(
+      notifications.getByText("Avertissement natif Arr", { exact: true }),
+    ).toHaveCount(30);
+    await expect(
+      notifications.getByText("Non lues sur la période : 30"),
+    ).toBeVisible();
+    await notifications.getByRole("button", { name: "Page suivante" }).click();
+    await expect(
+      notifications.getByText("Avertissement natif Arr", { exact: true }),
+    ).toHaveCount(1);
+    await expect(notifications.getByText(/· Lue/u)).toBeVisible();
+    await notifications.getByLabel("Catégorie").selectOption("download");
+    await notifications
+      .getByRole("button", { name: "Consulter les notifications" })
+      .click();
+    await expect(
+      notifications.getByText("Transfert bloqué signalé", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      notifications.getByText("Non lues sur la période : 1"),
+    ).toBeVisible();
+    await expect(
+      notifications.getByText("Avertissement natif Arr", { exact: true }),
+    ).toHaveCount(0);
+    await notifications.getByLabel("Catégorie").selectOption("calendar");
+    await notifications
+      .getByRole("button", { name: "Consulter les notifications" })
+      .click();
+    await expect(
+      notifications.getByText("Date modifiée", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      notifications.getByText("Film de démonstration", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      notifications.getByText("2027-01-08 → 2027-01-12", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      notifications.getByText("Transfert bloqué signalé", { exact: true }),
+    ).toHaveCount(0);
+    await journal.getByLabel("Type de commande").selectOption("");
+    await journal
+      .getByRole("button", { name: "Consulter mes commandes" })
+      .click();
+    await expect(journal.getByRole("listitem")).toHaveCount(20);
+    expect(f.catalogueRelay.hits).toEqual([]);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth,
+      ),
+    ).toBeLessThanOrEqual(390);
+    const audit = await new AxeBuilder({ page })
+      .include(".business-observations")
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    expect(audit.violations.map((v) => v.id)).toEqual([]);
+    const adminBegin = await f.send("/api/v1/demo/login/password", {
+      email: f.adminEmail,
+      password: f.adminPassword,
+    });
+    const adminSigned = await f.send(
+      "/api/v1/demo/login/recovery",
+      { code: f.adminBackupCode },
+      adminBegin.cookies[0].split(";")[0],
+    );
+    const adminCookie = adminSigned.cookies
+      .find((c) => c.startsWith("__Host-arrpilot-session="))
+      .split(";")[0];
+    const roleEndpoint = "/api/v1/private/admin/roles",
+      view = JSON.parse(
+        (await f.send(roleEndpoint + "?page=1", undefined, adminCookie)).body,
+      );
+    const target = view.targets.find(
+        (a) => a.email === "custom-family@fixture.invalid",
+      ),
+      pinned = view.sources.find((s) => s.id === source),
+      grant = target.grants.find((g) => g.sourceId === source);
+    const revoked = await f.send(
+      roleEndpoint + "/command",
+      {
+        command: {
+          action: "source-grant",
+          email: target.email,
+          expectedRoleKey: target.roleKey,
+          expectedRoleRevision: target.roleRevision,
+          expectedAssignmentRevision: target.assignmentRevision,
+          sourceId: source,
+          sourceRevision: pinned.revision,
+          expectedLevel: grant.level,
+          expectedGrantRevision: grant.revision,
+          level: "none",
+        },
+        password: f.adminPassword,
+        code: localPreviewFixtureCode(),
+        confirmed: true,
+      },
+      adminCookie,
+    );
+    expect(revoked.status).toBe(200);
+    expect(
+      JSON.parse((await call({ action: "journal", draftId: source })).body),
+    ).toEqual({ state: "denied" });
+    expect(
+      JSON.parse(
+        (
+          await call({
+            action: "source-notification-inbox",
+            draftId: source,
+            category: "health",
+            days: 7,
+            page: 1,
+          })
+        ).body,
+      ),
+    ).toEqual({ state: "denied" });
+    await page
+      .getByRole("region", { name: "Instances autorisées" })
+      .getByRole("button", { name: "Actualiser" })
+      .click();
+    await expect(page.getByText("Aucune instance accessible.")).toBeVisible();
+    await expect(journal).toHaveCount(0);
+    await expect(notifications).toHaveCount(0);
+    expect(f.catalogueRelay.hits).toEqual([]);
+    expect(f.catalogueRelay.rejected).toEqual([]);
   } finally {
     await f.close();
   }

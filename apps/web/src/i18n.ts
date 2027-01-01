@@ -25,6 +25,7 @@ export type Copy = (
     count?: number;
     compatible?: number;
     rejected?: number;
+    accepted?: number;
     broader?: number;
     unconfirmed?: number;
     value?: number;

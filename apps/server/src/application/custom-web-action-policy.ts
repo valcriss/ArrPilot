@@ -21,6 +21,19 @@ export function customWebReadPermissions(
       return ["library:read", "statistics:read", "health:read"];
     case "library-growth":
       return ["library:read", "statistics:read"];
+    case "source-notification-inbox":
+      switch (row.category) {
+        case "health":
+          return ["library:read", "health:read"];
+        case "download":
+          return ["library:read", "downloads:read", "history:read"];
+        case "calendar":
+          return ["library:read", "calendar:read"];
+        default:
+          return null;
+      }
+    case "journal":
+      return ["library:read", "history:read", "supervision:read"];
     case "health-history":
       return ["library:read", "health:read"];
     case "download-observations":
@@ -250,12 +263,13 @@ export function projectProductionBusinessCapabilities(
   identity: import("@arrpilot/database").WebBusinessRoleProof,
   configured: boolean,
 ) {
-  const allows = (action: string, review?: string) => {
+  const allows = (action: string, review?: string, category?: string) => {
     if (!configured) return false;
     if (identity.kind === "builtin") return true;
     const required = customWebReadPermissions({
       action,
       ...(review ? { review } : {}),
+      ...(category ? { category } : {}),
     });
     return (
       required !== null && customWebRoleAllows(identity.permissions, required)
@@ -270,6 +284,23 @@ export function projectProductionBusinessCapabilities(
     statistics: allows("library-overview"),
     queue: allows("review", "queue"),
     history: allows("review", "history"),
+    journal: allows("journal"),
+    notificationsHealth: allows(
+      "source-notification-inbox",
+      undefined,
+      "health",
+    ),
+    notificationsDownload: allows(
+      "source-notification-inbox",
+      undefined,
+      "download",
+    ),
+    notificationsCalendar: allows(
+      "source-notification-inbox",
+      undefined,
+      "calendar",
+    ),
+
     diagnostics: allows("source-diagnostics"),
     incidents: allows("source-incidents"),
     calendar: allows("grouped-calendar"),

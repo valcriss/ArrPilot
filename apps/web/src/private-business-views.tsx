@@ -1,4 +1,15 @@
 import {
+  parseBusinessReceipts,
+  parseScopedNotifications,
+  receiptOperations,
+  notificationCategories,
+  type ReceiptOperation,
+  type ReceiptCursor,
+  type ReceiptView,
+  type NotificationCategory,
+  type NotificationsView,
+} from "./private-business-receipts-contract";
+import {
   parseBusinessHistory,
   parseBusinessDiagnostics,
   parseBusinessIncidents,
@@ -1357,6 +1368,341 @@ export function BusinessIncidents({
               </li>
             ))}
           </ul>
+        </>
+      )}
+    </Panel>
+  );
+}
+
+const receiptLabels: Record<string, [string, string]> = {
+  "release-grab": ["Demande de téléchargement", "Release grab"],
+  "targeted-search": ["Recherche ciblée", "Targeted search"],
+  reserved: ["Réservée", "Reserved"],
+  dispatching: ["Envoi engagé", "Dispatch admitted"],
+  accepted: ["Acceptée par l’adaptateur", "Accepted by adapter"],
+  rejected: ["Refusée par l’adaptateur", "Rejected by adapter"],
+  "outcome-unknown": ["Résultat incertain", "Outcome unknown"],
+  "cancelled-before-dispatch": [
+    "Annulée avant envoi",
+    "Cancelled before dispatch",
+  ],
+  completed: ["Terminée selon Arr", "Completed per Arr"],
+  failed: ["Échouée selon Arr", "Failed per Arr"],
+  aborted: ["Interrompue selon Arr", "Aborted per Arr"],
+  cancelled: ["Annulée selon Arr", "Cancelled per Arr"],
+  health: ["Santé", "Health"],
+  download: ["Téléchargement", "Downloads"],
+  calendar: ["Agenda", "Calendar"],
+  "calendar-date-changed": ["Date modifiée", "Date changed"],
+  "episode-file-available": [
+    "Fichier épisode signalé",
+    "Episode file reported",
+  ],
+  "movie-file-available": ["Fichier film signalé", "Movie file reported"],
+  "digital-date-declared": ["Date numérique déclarée", "Digital date declared"],
+  "finale-declared": ["Finale déclaré", "Finale declared"],
+  opened: ["Ouvert", "Opened"],
+  closed: ["Clôturé", "Closed"],
+  interrupted: ["Interrompu", "Interrupted"],
+  available: ["Disponible", "Available"],
+  "condition-ended": ["Condition non observée", "Condition no longer observed"],
+  info: ["Information", "Information"],
+};
+const sharedReceiptLabels = [
+  "source-incident",
+  "native-health-warning",
+  "native-health-error",
+  "storage-warning",
+  "storage-critical",
+  "latency-warning",
+  "download-queue-blocked",
+  "download-queue-failed",
+  "download-possible-stagnation",
+] as const;
+const receiptLabel = (v: string, locale: Locale) =>
+  receiptLabels[v]?.[locale === "fr" ? 0 : 1] ??
+  observationLabel(
+    sharedReceiptLabels.find((x) => x === v) ?? "unknown",
+    locale,
+  );
+export function BusinessReceipts({
+  context,
+  t,
+  locale,
+  beginRead,
+  onDenied,
+}: ViewProps) {
+  const [selected, setSelected] = useState(context.items[0]?.id ?? ""),
+    [operation, setOperation] = useState<ReceiptOperation | null>(null),
+    [pages, setPages] = useState<(ReceiptCursor | null)[]>([null]);
+  const source = context.items.find((s) => s.id === selected),
+    read = useBusinessRead<ReceiptView>(context, beginRead, onDenied),
+    loading = read.state.kind === "loading";
+  function load(cursor: ReceiptCursor | null) {
+    if (source)
+      read.start(
+        {
+          action: "journal",
+          draftId: source.id,
+          summaryDays: 30,
+          ...(cursor ? { after: cursor } : {}),
+          ...(operation ? { operation } : {}),
+        },
+        (raw) => parseBusinessReceipts(raw, source.id, operation, cursor),
+      );
+  }
+  function reset() {
+    setPages([null]);
+    read.reset();
+  }
+  const view = read.state.kind === "ready" ? read.state.value : null;
+  return (
+    <Panel title={t("businessReceipts")} note={t("businessReceiptsNote")}>
+      <div className="business-filters">
+        <ObservationSource
+          context={context}
+          source={selected}
+          loading={loading}
+          t={t}
+          change={(id) => {
+            setSelected(id);
+            reset();
+          }}
+        />
+        <label>
+          {t("businessReceiptOperation")}
+          <select
+            disabled={loading}
+            value={operation ?? ""}
+            onChange={(e) => {
+              setOperation((e.target.value as ReceiptOperation) || null);
+              reset();
+            }}
+          >
+            <option value="">{t("businessHistoryAll")}</option>
+            {receiptOperations.map((o) => (
+              <option key={o} value={o}>
+                {receiptLabel(o, locale)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Button
+          disabled={!source || loading}
+          onClick={() => {
+            setPages([null]);
+            load(null);
+          }}
+        >
+          {t("businessReceiptsRead")}
+        </Button>
+      </div>
+      <ReadStatus state={read.state} t={t} />
+      {view && (
+        <>
+          <p role="status">
+            {t("businessReceiptSummary", {
+              count: view.total,
+              accepted: view.accepted,
+              unknown: view.unknown,
+            })}
+          </p>
+          {!view.rows.length && (
+            <p role="status">{t("businessReceiptsEmpty")}</p>
+          )}
+          <ul className="business-results business-observations">
+            {view.rows.map((r) => (
+              <li className="line" key={r.operationId}>
+                <div>
+                  <strong>{receiptLabel(r.operation, locale)}</strong>
+                  <p>{r.target}</p>
+                  <p>
+                    {receiptLabel(r.state, locale)} · {r.channel.toUpperCase()}
+                  </p>
+                  {r.reconciliation && (
+                    <p>{receiptLabel(r.reconciliation, locale)}</p>
+                  )}
+                  <small>{r.operationId}</small>
+                </div>
+                <small>{observedTime(r.createdAt, locale)}</small>
+              </li>
+            ))}
+          </ul>
+          <div className="business-filters">
+            {pages.length > 1 && (
+              <Button
+                onClick={() => {
+                  const p = pages.slice(0, -1);
+                  setPages(p);
+                  load(p[p.length - 1] ?? null);
+                }}
+              >
+                {t("businessPreviousPage")}
+              </Button>
+            )}
+            {view.next && (
+              <Button
+                onClick={() => {
+                  setPages([...pages, view.next]);
+                  load(view.next);
+                }}
+              >
+                {t("businessNextPage")}
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+    </Panel>
+  );
+}
+export function BusinessScopedNotifications({
+  context,
+  t,
+  locale,
+  beginRead,
+  onDenied,
+}: ViewProps) {
+  const categories = notificationCategories.filter((c) =>
+    c === "health"
+      ? context.capabilities.notificationsHealth
+      : c === "download"
+        ? context.capabilities.notificationsDownload
+        : context.capabilities.notificationsCalendar,
+  );
+  const [selected, setSelected] = useState(context.items[0]?.id ?? ""),
+    [category, setCategory] = useState<NotificationCategory>(
+      categories[0] ?? "health",
+    ),
+    [days, setDays] = useState(7);
+  const source = context.items.find((s) => s.id === selected),
+    read = useBusinessRead<NotificationsView>(context, beginRead, onDenied),
+    loading = read.state.kind === "loading";
+  const view = read.state.kind === "ready" ? read.state.value : null;
+  function load(page: number) {
+    if (source && categories.includes(category))
+      read.start(
+        {
+          action: "source-notification-inbox",
+          draftId: source.id,
+          category,
+          days,
+          page,
+        },
+        (raw) => parseScopedNotifications(raw, source.id, category, days, page),
+      );
+  }
+  return (
+    <Panel
+      title={t("businessNotifications")}
+      note={t("businessNotificationsNote")}
+    >
+      <div className="business-filters">
+        <ObservationSource
+          context={context}
+          source={selected}
+          loading={loading}
+          t={t}
+          change={(id) => {
+            setSelected(id);
+            read.reset();
+          }}
+        />
+        <label>
+          {t("businessNotificationCategory")}
+          <select
+            disabled={loading}
+            value={category}
+            onChange={(e) => {
+              setCategory(e.target.value as NotificationCategory);
+              read.reset();
+            }}
+          >
+            {categories.map((c) => (
+              <option key={c} value={c}>
+                {receiptLabel(c, locale)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {t("businessIncidentsPeriod")}
+          <select
+            disabled={loading}
+            value={days}
+            onChange={(e) => {
+              setDays(Number(e.target.value));
+              read.reset();
+            }}
+          >
+            {[1, 7, 30, 365].map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Button
+          disabled={!source || loading || !categories.length}
+          onClick={() => load(1)}
+        >
+          {t("businessNotificationsRead")}
+        </Button>
+      </div>
+      <ReadStatus state={read.state} t={t} />
+      {view && (
+        <>
+          <p role="status">
+            {t("businessNotificationUnread", { count: view.unread })}
+          </p>
+          <p className="sub">
+            {t("businessObservedAt")} {observedTime(view.observedAtMs, locale)}
+          </p>
+          {!view.rows.length && (
+            <p role="status">{t("businessNotificationsEmpty")}</p>
+          )}
+          <ul className="business-results business-observations">
+            {view.rows.map((n) => (
+              <li key={n.id} className="line">
+                <div>
+                  <strong>{receiptLabel(n.code, locale)}</strong>
+                  <p>
+                    {receiptLabel(n.severity, locale)} ·{" "}
+                    {receiptLabel(n.transition, locale)} ·{" "}
+                    {t(
+                      n.unread
+                        ? "businessNotificationNew"
+                        : "businessNotificationSeen",
+                    )}
+                  </p>
+                  {n.label && <p>{n.label}</p>}
+                  {(n.before || n.after) && (
+                    <p>
+                      {n.before ?? "—"} → {n.after ?? "—"}
+                    </p>
+                  )}
+                </div>
+                <small>{observedTime(n.observedAtMs, locale)}</small>
+              </li>
+            ))}
+          </ul>
+          {view.truncated && (
+            <p className="notice" role="status">
+              {t("businessNotificationLimit")}
+            </p>
+          )}
+          <div className="business-filters">
+            {view.page > 1 && (
+              <Button onClick={() => load(view.page - 1)}>
+                {t("businessPreviousPage")}
+              </Button>
+            )}
+            {view.nextPage !== null && (
+              <Button onClick={() => load(view.nextPage!)}>
+                {t("businessNextPage")}
+              </Button>
+            )}
+          </div>
         </>
       )}
     </Panel>

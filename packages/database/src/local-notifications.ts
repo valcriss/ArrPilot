@@ -1,3 +1,8 @@
+import {
+  readWebBusinessRoleProof,
+  readCustomSourceProofUnderSnapshot,
+} from "./web-business-role.js";
+import type { CustomSourceReadAuthorization } from "./web-business-role-contract.mjs";
 import { readLiveSessionAssurance } from "./mfa-policy-store.mjs";
 import type { DownloadIncidentCode } from "./arr-incident-centre-types.js";
 import {
@@ -29,6 +34,7 @@ import type {
   NotificationDigest,
   NotificationEvent,
   NotificationInbox,
+  ScopedSourceNotificationInbox,
   NotificationMode,
   NotificationQuery,
   NotificationSeverity,
@@ -561,6 +567,98 @@ export function readSourceNotifications(
     preferences: prefs,
     calendarCollection: collectionSummary(db, q.source, v.activation, now),
   };
+}
+/** Category-scoped internal inbox. Counts and pagination are computed inside
+ * the same source/session snapshot, before any projection. No delivery
+ * configuration, account events, read markers or unrelated categories leak. */
+export function readScopedSourceNotificationsUnderLease(
+  file: string,
+  actor: string,
+  source: string,
+  category: "health" | "download" | "calendar",
+  days: 1 | 7 | 30 | 365,
+  page: number,
+  digest: Uint8Array,
+  custom?: CustomSourceReadAuthorization,
+): ScopedSourceNotificationInbox | null {
+  if (
+    !sourcePattern.test(source) ||
+    !["health", "download", "calendar"].includes(category) ||
+    ![1, 7, 30, 365].includes(days) ||
+    !Number.isSafeInteger(page) ||
+    page < 1 ||
+    page > 10 ||
+    !(digest instanceof Uint8Array) ||
+    digest.length !== 32
+  )
+    return null;
+  return read(file, (db) => {
+    const identity = readWebBusinessRoleProof(db, actor, digest, Date.now());
+    if (!identity) return null;
+    let v: { activation: string; role: string } | null = null;
+    if (identity.kind === "builtin" && custom === undefined)
+      v = visible(db, actor, source);
+    else if (
+      identity.kind === "custom" &&
+      custom &&
+      !("channel" in custom) &&
+      custom.sessionDigest instanceof Uint8Array &&
+      custom.sessionDigest.length === 32 &&
+      custom.sessionDigest.every((n, i) => n === digest[i])
+    ) {
+      const required =
+        category === "health"
+          ? (["library:read", "health:read"] as const)
+          : category === "download"
+            ? (["library:read", "downloads:read", "history:read"] as const)
+            : (["library:read", "calendar:read"] as const);
+      const proof = readCustomSourceProofUnderSnapshot(
+        db,
+        actor,
+        source,
+        custom,
+        required,
+      );
+      if (
+        typeof proof?.authority.activationId === "string" &&
+        uuid.test(proof.authority.activationId)
+      )
+        v = {
+          activation: proof.authority.activationId,
+          role: identity.roleKey,
+        };
+    }
+    if (!v) return null;
+    const now = Date.now(),
+      prefs = preferences(db, actor, source, v.role);
+    const filter = sourceFilter(
+      actor,
+      source,
+      v.activation,
+      now - days * day,
+      now,
+      prefs,
+      category,
+    );
+    // Keep every category restricted to its own safe code family before counts/page.
+    if (category === "health") {
+      filter.where +=
+        " AND e.code IN (" + healthCodes.map(() => "?").join(",") + ")";
+      filter.params.push(...healthCodes);
+    }
+    const items = rows(db, filter, 31, (page - 1) * 30);
+    return {
+      source,
+      category,
+      days,
+      observedAtMs: now,
+      page,
+      unread: counts(db, filter).unread,
+      items: items.slice(0, 30),
+      nextPage: items.length > 30 && page < 10 ? page + 1 : null,
+      truncated: items.length > 30 && page === 10,
+    };
+  });
 }
 function dateFormatter(zone: string) {
   try {
