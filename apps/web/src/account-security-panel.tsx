@@ -31,6 +31,10 @@ const labels = {
     "Codes de secours renouvelés",
     "Recovery codes regenerated",
   ],
+  "password-changed-web": [
+    "Mot de passe modifié ; sessions et autorisations MCP révoquées",
+    "Password changed; sessions and MCP grants revoked",
+  ],
   "recovery-code-used": [
     "Connexion avec un code de secours à usage unique",
     "Signed in with a single-use recovery code",

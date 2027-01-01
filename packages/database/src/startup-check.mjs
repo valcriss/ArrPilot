@@ -1727,6 +1727,40 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      changeOwnWebPassword: (
+        actor,
+        digest,
+        current,
+        next,
+        code,
+        open,
+        signal,
+      ) => {
+        if (
+          !(digest instanceof Uint8Array) ||
+          digest.byteLength !== 32 ||
+          !(signal instanceof globalThis.AbortSignal)
+        )
+          return Promise.resolve(false);
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { changeOwnWebPasswordUnderLease } =
+              await import("./web-password-change.js");
+            return changeOwnWebPasswordUnderLease(
+              lease.database,
+              actor,
+              key,
+              current,
+              next,
+              code,
+              open,
+              signal,
+            );
+          })
+          .catch(() => false)
+          .finally(() => key.fill(0));
+      },
       touchLocalWebSession: (actor, digest) => {
         if (!(digest instanceof Uint8Array) || digest.byteLength !== 32)
           return Promise.resolve(false);

@@ -122,7 +122,8 @@ export function replacePasswordWithinWriter(
   step: bigint,
   next: string,
   now: number,
-  notice: "password-reset-local" | "password-reset-link",
+  notice:
+    "password-reset-local" | "password-reset-link" | "password-changed-web",
 ) {
   if (
     !db.isTransaction ||

@@ -44,6 +44,8 @@ import { loadLocalWebPreviewBundle } from "../../apps/server/dist/infrastructure
 const fixtureAdminSessionId = "f0000000-0000-4000-8000-000000000001";
 const fixtureOtherSessionId = "f0000000-0000-4000-8000-000000000002";
 import { readWebSessionDigest } from "../../packages/security/src/web-session-token.mjs";
+import { generateRecoveryCodesOffline } from "../../packages/database/dist/account-recovery-codes.js";
+import { createWebPasswordChange } from "../../apps/server/dist/application/web-password-change.js";
 const hostname = "invitation.arrpilot.example.com";
 const address = "recipient@fixture.invalid";
 const password = "An explicitly fictitious invitation passphrase";
@@ -92,11 +94,11 @@ function codeFor(seed) {
   }
 }
 
-function resetCode() {
+function resetCode(at = Date.now()) {
   const secret = Buffer.alloc(20, 43),
     counter = Buffer.alloc(8);
   try {
-    counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+    counter.writeBigUInt64BE(BigInt(Math.floor(at / 30000)));
     const mac = createHmac("sha1", secret).update(counter).digest();
     try {
       return String(
@@ -116,6 +118,7 @@ async function startFixture(
   recoveryMode = false,
   sessionMode = false,
   extendedMode = false,
+  passwordChangeMode = false,
 ) {
   const cleanup = [];
   const root = await mkdtemp(
@@ -202,14 +205,25 @@ async function startFixture(
     let backupCode, backupCodes;
 
     if (recoveryMode) {
-      const codes = await generateOfflineRecoveryCodes(
-        seed.file,
-        address,
-        oldPassword,
-        resetCode(),
-        vault.open,
-        new globalThis.AbortController().signal,
-      );
+      const prior = Date.now() - 30000;
+      const codes = passwordChangeMode
+        ? await generateRecoveryCodesOffline(
+            seed.file,
+            address,
+            oldPassword,
+            resetCode(prior),
+            vault.open,
+            new globalThis.AbortController().signal,
+            () => prior,
+          )
+        : await generateOfflineRecoveryCodes(
+            seed.file,
+            address,
+            oldPassword,
+            resetCode(),
+            vault.open,
+            new globalThis.AbortController().signal,
+          );
       if (!codes || codes.length !== 10)
         throw Error("fixture recovery codes unavailable");
       backupCode = codes[0];
@@ -333,6 +347,11 @@ async function startFixture(
       const login = createPrivateWebLogin(lease, vault.open);
       const page = sessionMode ? await loadLocalWebPreviewBundle() : null;
       const issued = new Set();
+      const change = passwordChangeMode
+        ? createWebPasswordChange(lease, vault.open, (operation) =>
+            queue.run(null, operation),
+          )
+        : null;
       const web = createLocalWebLoginRoutes({
         port: 8080,
         trustedEdge: edgeOptions,
@@ -353,6 +372,9 @@ async function startFixture(
           ? {
               isSessionIssued: (token) => issued.has(token),
               readLocalWebSessions: lease.readLocalWebSessions,
+              ...(passwordChangeMode
+                ? { changeOwnWebPassword: (...args) => change.change(...args) }
+                : {}),
               ...(extendedMode
                 ? {
                     touchLocalWebSession: lease.touchLocalWebSession,
@@ -385,7 +407,9 @@ async function startFixture(
                 html: page.html.replace(
                   "data-packaged-preview>",
                   extendedMode
-                    ? "data-packaged-preview data-private-web-sessions data-private-web-session-activity>"
+                    ? passwordChangeMode
+                      ? "data-packaged-preview data-private-web-sessions data-private-web-session-activity data-private-web-password-change>"
+                      : "data-packaged-preview data-private-web-sessions data-private-web-session-activity>"
                     : "data-packaged-preview data-private-web-sessions>",
                 ),
               },
@@ -399,6 +423,7 @@ async function startFixture(
         },
         async close() {
           try {
+            change?.close();
             reset.close();
             await enrollment.close();
             await queue.close();
@@ -1250,6 +1275,182 @@ for (const locale of ["fr-FR", "en-GB"]) {
         expect(
           f.targets.filter((t) => t === "/api/v1/private/web-session/activity"),
         ).toHaveLength(1);
+      } finally {
+        await f.close();
+      }
+    });
+  });
+}
+
+test("production owner changes password only with current password and fresh MFA over verified HTTPS", async () => {
+  const f = await startFixture(true, false, true, true, true, true);
+  try {
+    const path = "/api/v1/demo/login/";
+    const p = await f.send(path + "password", {
+      email: address,
+      password: oldPassword,
+    });
+    const r = await f.send(
+      path + "recovery",
+      { code: f.backupCode },
+      p.cookies[0].split(";")[0],
+    );
+    expect(r.status).toBe(204);
+    const session = r.cookies
+      .find((c) => c.startsWith("__Host-arrpilot-session="))
+      .split(";")[0];
+    const endpoint = "/api/v1/private/account/password";
+    const change = {
+      current: oldPassword,
+      next: resetPassword,
+      repeat: resetPassword,
+      code: resetCode(),
+    };
+    expect((await f.send(endpoint, change)).status).toBe(401);
+    expect(
+      (
+        await f.send(endpoint, change, session, {
+          Origin: "https://wrong.invalid",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await f.send(
+          endpoint,
+          { ...change, current: "Incorrect fixture password" },
+          session,
+        )
+      ).status,
+    ).toBe(401);
+    const consumedCode = resetCode();
+    const result = await f.send(
+      endpoint,
+      { ...change, code: consumedCode },
+      session,
+    );
+    expect(result.status).toBe(204);
+    expect(result.cookies.every((c) => c.includes("Max-Age=0"))).toBe(true);
+    expect(
+      (await f.send("/api/v1/private/web-sessions", undefined, session)).status,
+    ).toBe(401);
+    expect(
+      (
+        await f.send(path + "password", {
+          email: address,
+          password: oldPassword,
+        })
+      ).status,
+    ).toBe(401);
+    const next = await f.send(path + "password", {
+      email: address,
+      password: resetPassword,
+    });
+    expect(next.status).toBe(204);
+    // The consumed step cannot authenticate the newly accepted password.
+    // The following fresh step is tested deterministically in the DB proof registry;
+    // the production clock must not accept a future TOTP step.
+    const logged = await f.send(
+      path + "totp",
+      { code: consumedCode },
+      next.cookies[0].split(";")[0],
+    );
+    expect(logged.status).toBe(401);
+    expect(
+      f.withDb(
+        (db) =>
+          db
+            .prepare(
+              "SELECT count(*) AS n FROM arr_account_security_notifications WHERE user_id=? AND code='password-changed-web'",
+            )
+            .get(resetTarget).n,
+      ),
+    ).toBe(1);
+    expect(
+      f.withDb(
+        (db) =>
+          db
+            .prepare(
+              "SELECT count(*) AS n FROM account_recovery_codes WHERE user_id=?",
+            )
+            .get(resetTarget).n,
+      ),
+    ).toBe(0);
+    expect(
+      f.withDb(
+        (db) =>
+          db
+            .prepare("SELECT revoked_at_ms FROM web_sessions WHERE id=?")
+            .get(fixtureAdminSessionId).revoked_at_ms,
+      ),
+    ).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+for (const locale of ["fr-FR", "en-GB"]) {
+  test.describe(locale + " Web password change", () => {
+    test.use({ locale });
+    test("account holder changes password through real Web security form and is signed out", async ({
+      page,
+      context,
+    }) => {
+      const f = await startFixture(false, false, true, true, true, true);
+      try {
+        const fr = locale.startsWith("fr");
+        await page.goto(f.origin + "/login");
+        await page.locator("#email").fill(address);
+        await page.locator("#password").fill(oldPassword);
+        await page.locator('button[type="submit"]').click();
+        await page.locator("#recovery-choice").click();
+        await page.locator("#code").fill(f.backupCode);
+        const login = page.waitForResponse(
+          (r) => r.url() === f.origin + "/api/v1/demo/login/recovery",
+        );
+        await page.locator('button[type="submit"]').click();
+        expect((await login).status()).toBe(204);
+        const panel = page.locator(
+          'section[aria-labelledby="own-password-title"]',
+        );
+        await expect(panel).toBeVisible();
+        await page
+          .getByRole("combobox", { name: /Langue|Language/u })
+          .selectOption(fr ? "fr" : "en");
+        await expect(panel.getByRole("heading")).toHaveText(
+          fr ? "Changer mon mot de passe" : "Change my password",
+        );
+        await panel.locator('[name="current"]').fill(oldPassword);
+        await panel.locator('[name="next"]').fill(resetPassword);
+        await panel.locator('[name="repeat"]').fill(resetPassword);
+        await panel.locator('[name="code"]').fill(resetCode());
+        const changed = page.waitForResponse(
+          (r) => r.url() === f.origin + "/api/v1/private/account/password",
+        );
+        await panel
+          .getByRole("button", {
+            name: fr ? "Changer et me déconnecter" : "Change and sign out",
+          })
+          .click();
+        expect((await changed).status()).toBe(204);
+        await expect(page).toHaveURL(f.origin + "/login");
+        expect(
+          (await context.cookies(f.origin)).some(
+            (c) => c.name === "__Host-arrpilot-session",
+          ),
+        ).toBe(false);
+        const row = f.withDb((db) =>
+          db
+            .prepare(
+              "SELECT password_hash FROM account_password_credentials WHERE user_id=?",
+            )
+            .get(resetTarget),
+        );
+        expect(await verifyPassword(resetPassword, row.password_hash)).toBe(
+          true,
+        );
+        expect(await verifyPassword(oldPassword, row.password_hash)).toBe(
+          false,
+        );
       } finally {
         await f.close();
       }
