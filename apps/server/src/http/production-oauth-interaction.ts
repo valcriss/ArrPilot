@@ -144,7 +144,11 @@ export function createProductionOAuthInteraction({
   resource: URL;
   callbackFor: (id: unknown) => Promise<string | null>;
   resolveSession: (token: string) => Promise<{ userId: string } | null>;
-  readSources: (actor: string) => Promise<readonly Source[] | null>;
+  readSources: (
+    actor: string,
+    digest: Uint8Array,
+    scopes: readonly string[],
+  ) => Promise<readonly Source[] | null>;
   grants: Grants;
   csrfKey: KeyObject;
   now?: () => number;
@@ -266,7 +270,9 @@ export function createProductionOAuthInteraction({
       for (const [id, value] of pending)
         if (value.expires <= at) pending.delete(id);
       if (request.method === "GET") {
-        const visible = safeSources(await readSources(session.userId));
+        const visible = safeSources(
+          await readSources(session.userId, digest, requestedScopes),
+        );
         if (!visible) return reply(response, 403);
         if (!pending.has(uid) && pending.size >= 32)
           return reply(response, 429);
@@ -358,7 +364,9 @@ export function createProductionOAuthInteraction({
         await denied(request, response);
         return;
       }
-      const current = safeSources(await readSources(session.userId));
+      const current = safeSources(
+        await readSources(session.userId, digest, requestedScopes),
+      );
       if (
         !current ||
         form.sources.some(

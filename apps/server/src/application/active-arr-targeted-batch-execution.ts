@@ -1,3 +1,4 @@
+import { customCommandWebProof } from "./custom-web-action-policy.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { CommandTarget } from "@arrpilot/database";
@@ -117,6 +118,12 @@ export function createTargetedSearchBatchExecution(
     const query = parsed.data,
       targets = parsed.data.selection,
       ref = parsed.data.targetedSearch.preparationRef;
+    const custom = customCommandWebProof(
+      permission.customRead,
+      channel,
+      "targeted-search",
+    );
+    if (custom === null) return denied;
     const pin = approval.find(query.source);
     if (!pin) return denied;
     const digest = Buffer.from(pin.keySha256, "hex");
@@ -148,6 +155,7 @@ export function createTargetedSearchBatchExecution(
           pin.address,
           digest,
           openEnvelope,
+          ...(custom ? ([custom] as const) : []),
         );
       if (signal.aborted || !(await permission.stillSignedIn())) return denied;
       const binding = await currentBinding();
@@ -253,6 +261,7 @@ export function createTargetedSearchBatchExecution(
           {
             signal,
             stillAuthorized: guard,
+            ...(custom ? { customCommand: custom } : {}),
             beforeDispatch: async () => {
               if (!(await guard())) return false;
               const p = await readPlan(q),

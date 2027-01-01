@@ -1,3 +1,4 @@
+import { customMcpReadFromBoundAuth } from "./custom-mcp-role-proof.js";
 import { matchesLookupPage } from "./private-lookup-pagination.js";
 import { createActiveWatchCalendar } from "./active-watch-calendar.js";
 import { privateWatchCalendarMcpInput } from "./private-watch-calendar.js";
@@ -529,6 +530,9 @@ export function createLocalMcpPersonalCalendar(
     if (!(await allowed())) return null;
     const result = await calendar(binding.accountId, q.data, {
       signal,
+      ...(customMcpReadFromBoundAuth(auth)
+        ? { customRead: customMcpReadFromBoundAuth(auth) }
+        : {}),
       stillSignedIn: allowed,
     });
     return (await allowed()) ? result : null;
@@ -895,6 +899,9 @@ function withPrivateGroupConsent(oauth: FixtureReadOptions["oauth"]) {
       if (!(await recheck())) return null;
       const result = await read(current.accountId, {
         signal,
+        ...(customMcpReadFromBoundAuth(auth)
+          ? { customRead: customMcpReadFromBoundAuth(auth) }
+          : {}),
         stillSignedIn: recheck,
         readRestriction: restricted,
       });
@@ -1009,6 +1016,9 @@ function withPrivateConsent(oauth: FixtureReadOptions["oauth"]) {
       if (current === null || !(await permitted())) return null;
       const result = await read(current.accountId, {
         signal,
+        ...(customMcpReadFromBoundAuth(auth)
+          ? { customRead: customMcpReadFromBoundAuth(auth) }
+          : {}),
         stillSignedIn: permitted,
       });
       return (await permitted()) ? result : null;
@@ -1743,6 +1753,9 @@ export function createLocalMcpApprovedCataloguePage(
     if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
     const permission = (source: string) => ({
       signal,
+      ...(customMcpReadFromBoundAuth(auth)
+        ? { customRead: customMcpReadFromBoundAuth(auth) }
+        : {}),
       stillSignedIn: async () =>
         !signal.aborted &&
         (await binding.readRestriction())?.has(source) === true &&
@@ -1786,6 +1799,9 @@ export function createLocalMcpApprovedCataloguePage(
     if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
     const permission = (source: string) => ({
       signal,
+      ...(customMcpReadFromBoundAuth(auth)
+        ? { customRead: customMcpReadFromBoundAuth(auth) }
+        : {}),
       stillSignedIn: async () =>
         !signal.aborted &&
         (await binding.readRestriction())?.has(source) === true &&
@@ -1942,6 +1958,9 @@ export function createLocalMcpApprovedCataloguePage(
     try {
       const permission = (source: string) => ({
         signal,
+        ...(customMcpReadFromBoundAuth(auth)
+          ? { customRead: customMcpReadFromBoundAuth(auth) }
+          : {}),
         stillSignedIn: async () =>
           !signal.aborted &&
           (await binding.readRestriction())?.has(source) === true &&
@@ -2124,6 +2143,9 @@ export function createLocalMcpApprovedCataloguePage(
     try {
       return await read(actor, q.data, {
         signal,
+        ...(customMcpReadFromBoundAuth(auth)
+          ? { customRead: customMcpReadFromBoundAuth(auth) }
+          : {}),
         stillSignedIn: async () =>
           !signal.aborted &&
           (await binding.readRestriction()) !== null &&

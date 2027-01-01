@@ -62,6 +62,7 @@ const lease = {
   readInstallationAdmission: vi.fn(async () => ready),
   readLocalReadiness: vi.fn(async () => true),
   readWebSession: vi.fn(),
+  readWebBusinessRoleProof: vi.fn(),
   readAccountSecurityNotifications: vi.fn(),
   readLocalAccountDirectory: vi.fn(),
   readLocalWebSessions: vi.fn(),
@@ -88,6 +89,10 @@ const login = {
 beforeEach(() => {
   vi.resetAllMocks();
   mock.acquire.mockResolvedValue(lease);
+  lease.readWebBusinessRoleProof.mockResolvedValue({
+    kind: "builtin",
+    roleKey: "administrator",
+  });
   mock.rp.mockResolvedValue({ origin, rpID: "arrpilot.example.com" });
   mock.preflight.mockResolvedValue({
     origin,
@@ -375,6 +380,50 @@ test("operator approval is separate and fail-closed; active source wrapper filte
       ),
     ).toEqual({ state: "listed", items: [] });
     expect(action).toHaveBeenCalledOnce();
+    lease.readWebBusinessRoleProof.mockResolvedValue({
+      kind: "custom",
+      roleKey: "custom:family",
+      roleRevision: 1,
+      assignmentRevision: 1,
+      permissions: ["library:read"],
+    });
+    lease.listActiveArrSources.mockResolvedValue([]);
+    expect(
+      await options.activeConnections!(
+        "family",
+        token,
+        "scope",
+        { action: "test", draftId: pinned },
+        permit,
+      ),
+    ).toEqual({ state: "denied" });
+    expect(
+      await options.activeConnections!(
+        "family",
+        token,
+        "scope",
+        { action: "read", draftId: pinned },
+        permit,
+      ),
+    ).toEqual({ state: "denied" });
+    expect(
+      await options.activeConnections!(
+        "family",
+        token,
+        "scope",
+        { action: "list" },
+        permit,
+      ),
+    ).toEqual({ state: "listed", items: [] });
+    expect(action).toHaveBeenCalledTimes(2);
+    expect((action.mock.lastCall as unknown[] | undefined)?.[4]).toMatchObject({
+      customRead: {
+        roleKey: "custom:family",
+        roleRevision: 1,
+        assignmentRevision: 1,
+        permissions: ["library:read"],
+      },
+    });
   } finally {
     await runtime.close();
   }

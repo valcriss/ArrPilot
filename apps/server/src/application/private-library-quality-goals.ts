@@ -1,3 +1,4 @@
+import { customPreferenceReadArgs } from "./custom-web-action-policy.js";
 import {
   qualityGoalGroupReference,
   qualityGoalGroupPreviewOutput,
@@ -48,7 +49,8 @@ type Store = Pick<
 type ReadOptions = Parameters<typeof createPrivateRead>[0];
 type Permission = Parameters<ReturnType<typeof createPrivateRead>>[2];
 type ReadAuth = Parameters<Store["loadLibraryQualityGoal"]>[2];
-type WriteAuth = Parameters<Store["createLibraryQualityGoal"]>[2];
+type WriteAuth = Parameters<Store["configureLibraryQualityGoalSchedule"]>[2];
+type MutationAuth = Parameters<Store["createLibraryQualityGoal"]>[2];
 type Definition = Extract<
   Awaited<ReturnType<Store["loadLibraryQualityGoal"]>>,
   { state: "loaded" }
@@ -415,12 +417,17 @@ export function createPrivateLibraryQualityGoals(
                 const snapshot = await readOwnedQualityGoalMembership(
                   async (page) =>
                     (await permit.canContinue())
-                      ? options.store.runLibraryPersonalList(actor, "read", {
-                          source: sourceId,
-                          revision,
-                          listId,
-                          page,
-                        })
+                      ? options.store.runLibraryPersonalList(
+                          actor,
+                          "read",
+                          {
+                            source: sourceId,
+                            revision,
+                            listId,
+                            page,
+                          },
+                          ...customPreferenceReadArgs(permission.customRead),
+                        )
                       : null,
                   listId,
                 );
@@ -497,12 +504,17 @@ export function createPrivateLibraryQualityGoals(
                 readOwnedGoalList(
                   async (page) =>
                     (await permit.canContinue())
-                      ? options.store.runLibraryPersonalList(actor, "read", {
-                          source: reference.source,
-                          revision,
-                          listId: reference.listId,
-                          page,
-                        })
+                      ? options.store.runLibraryPersonalList(
+                          actor,
+                          "read",
+                          {
+                            source: reference.source,
+                            revision,
+                            listId: reference.listId,
+                            page,
+                          },
+                          ...customPreferenceReadArgs(permission.customRead),
+                        )
                       : null,
                   reference.listId,
                   reference.kind === "sonarr-personal-list" ? "series" : "film",
@@ -555,14 +567,18 @@ export function createPrivateLibraryQualityGoals(
         const d = await options.store.loadLibraryQualityGoal(
           actor,
           q.data.goalId,
-          authorization,
+          p.customRead
+            ? { ...authorization, customRead: p.customRead }
+            : authorization,
         );
         if (d.state !== "loaded" || !sameSources(d.definition, q.data.sources))
           return unavailable;
         const r = await options.store.readLibraryQualityGoalNoticePreference(
           actor,
           q.data.goalId,
-          authorization,
+          p.customRead
+            ? { ...authorization, customRead: p.customRead }
+            : authorization,
           q.data.sources,
         );
         if (r.state !== "preference" || !(await live(p))) return unavailable;
@@ -627,7 +643,9 @@ export function createPrivateLibraryQualityGoals(
         const r = await options.store.listLibraryQualityGoalNotices(
           actor,
           q.data,
-          authorization,
+          p.customRead
+            ? { ...authorization, customRead: p.customRead }
+            : authorization,
         );
         if (!(await live(p))) return unavailable;
         const parsed = qualityGoalNoticeListOutput.safeParse(r);
@@ -676,14 +694,18 @@ export function createPrivateLibraryQualityGoals(
         const d = await options.store.loadLibraryQualityGoal(
           actor,
           q.data.goalId,
-          authorization,
+          p.customRead
+            ? { ...authorization, customRead: p.customRead }
+            : authorization,
         );
         if (d.state !== "loaded" || !sameSources(d.definition, q.data.sources))
           return unavailable;
         const r = await options.store.readLibraryQualityGoalSchedule(
           actor,
           q.data.goalId,
-          authorization,
+          p.customRead
+            ? { ...authorization, customRead: p.customRead }
+            : authorization,
         );
         if (r.state !== "schedule" || !(await live(p))) return unavailable;
         const parsed = qualityGoalScheduleOutput.safeParse({
@@ -750,7 +772,7 @@ export function createPrivateLibraryQualityGoals(
       actor: string,
       input: unknown,
       p: Permission,
-      authorization: WriteAuth,
+      authorization: MutationAuth,
     ) {
       const q = qualityGoalCreateInput.safeParse(input);
       if (!q.success || activeGoalObservation || !(await live(p)))
@@ -847,7 +869,9 @@ export function createPrivateLibraryQualityGoals(
       const value = await options.store.loadLibraryQualityGoal(
         actor,
         q.data.goalId,
-        authorization,
+        p.customRead
+          ? { ...authorization, customRead: p.customRead }
+          : authorization,
       );
       if (
         value.state !== "loaded" ||
@@ -888,7 +912,9 @@ export function createPrivateLibraryQualityGoals(
       const value = await options.store.listLibraryQualityGoals(
         actor,
         q.data,
-        authorization,
+        p.customRead
+          ? { ...authorization, customRead: p.customRead }
+          : authorization,
       );
       if (
         value.state !== "listed" ||
@@ -916,7 +942,7 @@ export function createPrivateLibraryQualityGoals(
       actor: string,
       input: unknown,
       p: Permission,
-      authorization: WriteAuth,
+      authorization: MutationAuth,
     ) {
       const q = qualityGoalRefreshInput.safeParse(input);
       if (!q.success || activeGoalObservation || !(await live(p)))
@@ -1092,13 +1118,17 @@ export function createPrivateLibraryQualityGoals(
       actor: string,
       input: unknown,
       p: Permission,
-      authorization: WriteAuth,
+      authorization: MutationAuth,
     ) {
       const q = qualityGoalManageInput.safeParse(input);
       if (!q.success || !(await live(p))) return unavailable;
       // OAuth is source-scoped even for local management. Web owners can pause
       // or delete a previously known goal when a source becomes unavailable.
-      if (!("sessionDigest" in authorization) || q.data.action === "resume") {
+      if (
+        !("sessionDigest" in authorization) ||
+        "customRead" in authorization ||
+        q.data.action === "resume"
+      ) {
         const value = await options.store.loadLibraryQualityGoal(
           actor,
           q.data.goalId,

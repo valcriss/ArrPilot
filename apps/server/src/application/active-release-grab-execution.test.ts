@@ -310,3 +310,64 @@ test("durable fingerprint is reserved before transport; missing confirmation of 
   ]);
   expect(f.dispatch).toHaveBeenCalledTimes(1);
 });
+
+test("delegated release execution passes exact Web proof and epoch separately from the native candidate", async () => {
+  const f = fixture();
+  const customRead = {
+    sessionDigest: f.cap.sessionDigest,
+    roleKey: "custom:family",
+    roleRevision: 1,
+    assignmentRevision: 2,
+    permissions: ["library:read", "releases:search", "release:grab"] as const,
+  };
+  await withTransientNativeReleaseGrab(id, native, async (selection) => {
+    expect(
+      await f.execute(
+        { ...f.cap, channel: "mcp", customRead },
+        selection,
+        () => true,
+      ),
+    ).toEqual({ state: "not-submitted" });
+    expect(f.ledger).not.toHaveBeenCalled();
+    expect(
+      await f.execute({ ...f.cap, customRead }, selection, () => true),
+    ).toMatchObject({
+      state: "journal-result",
+      result: { receipt: { state: "accepted" } },
+    });
+    const expected = {
+      channel: "web",
+      operation: "release-grab",
+      roleKey: customRead.roleKey,
+      roleRevision: 1,
+      assignmentRevision: 2,
+      sessionDigest: customRead.sessionDigest,
+      sourceId,
+      expectedEpoch: writeEpoch,
+    };
+    expect(f.ledger.mock.calls.map((c) => c[3])).toEqual([
+      expected,
+      expected,
+      expected,
+      expected,
+    ]);
+    expect(
+      f.ledger.mock.calls.every((c) => !Object.hasOwn(c[2], "sessionDigest")),
+    ).toBe(true);
+    expect(f.store.readActiveReleaseGrabKey).toHaveBeenCalledWith(
+      "owner",
+      sourceId,
+      baseUrl,
+      address,
+      expect.any(Buffer),
+      expect.any(Function),
+      revision,
+      activationId,
+      writeEpoch,
+      expect.any(Uint8Array),
+      expected,
+    );
+    expect(f.dispatch).toHaveBeenCalledTimes(1);
+    return true;
+  });
+});

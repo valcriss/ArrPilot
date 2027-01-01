@@ -1,3 +1,4 @@
+import { customPreferenceReadArgs } from "./custom-web-action-policy.js";
 import { z } from "zod";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import { readWebSessionDigest } from "@arrpilot/security";
@@ -274,11 +275,16 @@ export function createPrivateLibraryLists(
         permission,
         async (_read, _target, permit, revision) =>
           (await permit.canContinue())
-            ? options.store.runLibraryPersonalList(actor, action, {
-                ...params,
-                source: q.data.source,
-                revision,
-              })
+            ? options.store.runLibraryPersonalList(
+                actor,
+                action,
+                {
+                  ...params,
+                  source: q.data.source,
+                  revision,
+                },
+                ...customPreferenceReadArgs(permission.customRead),
+              )
             : null,
       );
       if (
@@ -313,6 +319,7 @@ export function createPrivateLibraryLists(
               actor,
               "read",
               args,
+              ...customPreferenceReadArgs(permission.customRead),
             );
             const query = {
               source: q.data.source,
@@ -359,7 +366,12 @@ export function createPrivateLibraryLists(
             )
               return null;
             const after = libraryListOutput.safeParse(
-              await options.store.runLibraryPersonalList(actor, "read", args),
+              await options.store.runLibraryPersonalList(
+                actor,
+                "read",
+                args,
+                ...customPreferenceReadArgs(permission.customRead),
+              ),
             );
             if (
               !after.success ||
@@ -436,6 +448,9 @@ export function createPrivateLibraryLists(
             },
             digest ?? undefined,
             guard,
+            ...(permission.customRead
+              ? ([permission.customRead] as const)
+              : []),
           ),
         );
         return result.success && matchesLibraryList(result.data, q.data)

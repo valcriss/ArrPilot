@@ -1,3 +1,4 @@
+import { captureCustomCommandWebProof } from "./custom-native-authority.mjs";
 import {
   captureMonitoringAutomationWorkerRequest,
   runMonitoringAutomationWorkerUnderLease,
@@ -102,6 +103,48 @@ export async function acquireStartupDatabase(databasePath) {
       return block("DATABASE_COMMAND_RECOVERY_UNAVAILABLE");
     }
     const scope = createStartupLeaseScope(lease.release);
+    // Capture trusted role/session evidence before the async lease queue. A
+    // malformed custom context must never be treated as legacy authorization.
+    const runQualityGoal = (authorization, operation) => {
+      let captured = authorization;
+      if (authorization && Object.hasOwn(authorization, "customRead")) {
+        try {
+          const proof = authorization.customRead;
+          captured = {
+            ...authorization,
+            ...(authorization.sessionDigest instanceof Uint8Array
+              ? { sessionDigest: Uint8Array.from(authorization.sessionDigest) }
+              : {}),
+            customRead: {
+              ...proof,
+              permissions: [...proof.permissions],
+              ...("channel" in proof ? { scopes: [...proof.scopes] } : {}),
+              ...("sessionDigest" in proof
+                ? {
+                    sessionDigest:
+                      proof.sessionDigest instanceof Uint8Array
+                        ? Uint8Array.from(proof.sessionDigest)
+                        : null,
+                  }
+                : {}),
+            },
+          };
+        } catch {
+          return Promise.resolve({ state: "unavailable" });
+        }
+      }
+      return scope
+        .run(() => operation(captured))
+        .catch(() => ({ state: "unavailable" }))
+        .finally(() => {
+          if (captured !== authorization) {
+            if (captured.sessionDigest instanceof Uint8Array)
+              captured.sessionDigest.fill(0);
+            if (captured.customRead.sessionDigest instanceof Uint8Array)
+              captured.customRead.sessionDigest.fill(0);
+          }
+        });
+    };
     let enrollmentProofs;
     const getEnrollmentProofs = () =>
       (enrollmentProofs ??= import("./web-password-factor.js").then(
@@ -403,19 +446,17 @@ export async function acquireStartupDatabase(databasePath) {
         authorization,
         sources,
       ) =>
-        scope
-          .run(async () => {
-            const { readLibraryQualityGoalNoticePreferenceUnderLease } =
-              await import("./library-quality-goals.js");
-            return readLibraryQualityGoalNoticePreferenceUnderLease(
-              lease.database,
-              actor,
-              id,
-              authorization,
-              sources,
-            );
-          })
-          .catch(() => ({ state: "unavailable" })),
+        runQualityGoal(authorization, async (captured) => {
+          const { readLibraryQualityGoalNoticePreferenceUnderLease } =
+            await import("./library-quality-goals.js");
+          return readLibraryQualityGoalNoticePreferenceUnderLease(
+            lease.database,
+            actor,
+            id,
+            captured,
+            sources,
+          );
+        }),
       readNotificationOverview: (actor, input, authorization) =>
         scope
           .run(async () => {
@@ -430,18 +471,16 @@ export async function acquireStartupDatabase(databasePath) {
           })
           .catch(() => ({ state: "unavailable" })),
       listLibraryQualityGoalNotices: (actor, input, authorization) =>
-        scope
-          .run(async () => {
-            const { listLibraryQualityGoalNoticesUnderLease } =
-              await import("./library-quality-goals.js");
-            return listLibraryQualityGoalNoticesUnderLease(
-              lease.database,
-              actor,
-              input,
-              authorization,
-            );
-          })
-          .catch(() => ({ state: "unavailable" })),
+        runQualityGoal(authorization, async (captured) => {
+          const { listLibraryQualityGoalNoticesUnderLease } =
+            await import("./library-quality-goals.js");
+          return listLibraryQualityGoalNoticesUnderLease(
+            lease.database,
+            actor,
+            input,
+            captured,
+          );
+        }),
       markLibraryQualityGoalNotice: (actor, input, authorization) =>
         scope
           .run(async () => {
@@ -469,18 +508,16 @@ export async function acquireStartupDatabase(databasePath) {
           })
           .catch(() => ({ state: "unavailable" })),
       readLibraryQualityGoalSchedule: (actor, id, authorization) =>
-        scope
-          .run(async () => {
-            const { readLibraryQualityGoalScheduleUnderLease } =
-              await import("./library-quality-goals.js");
-            return readLibraryQualityGoalScheduleUnderLease(
-              lease.database,
-              actor,
-              id,
-              authorization,
-            );
-          })
-          .catch(() => ({ state: "unavailable" })),
+        runQualityGoal(authorization, async (captured) => {
+          const { readLibraryQualityGoalScheduleUnderLease } =
+            await import("./library-quality-goals.js");
+          return readLibraryQualityGoalScheduleUnderLease(
+            lease.database,
+            actor,
+            id,
+            captured,
+          );
+        }),
       claimLibraryQualityGoalSchedule: () =>
         scope
           .run(async () => {
@@ -560,79 +597,79 @@ export async function acquireStartupDatabase(databasePath) {
           })
           .catch(() => ({ state: "unavailable" })),
       listLibraryQualityGoals: (actor, input, authorization) =>
-        scope
-          .run(async () => {
-            const { listLibraryQualityGoalsUnderLease } =
-              await import("./library-quality-goals.js");
-            return listLibraryQualityGoalsUnderLease(
-              lease.database,
-              actor,
-              input,
-              authorization,
-            );
-          })
-          .catch(() => ({ state: "unavailable" })),
+        runQualityGoal(authorization, async (captured) => {
+          const { listLibraryQualityGoalsUnderLease } =
+            await import("./library-quality-goals.js");
+          return listLibraryQualityGoalsUnderLease(
+            lease.database,
+            actor,
+            input,
+            captured,
+          );
+        }),
       manageLibraryQualityGoal: (actor, input, authorization) =>
-        scope
-          .run(async () => {
-            const { manageLibraryQualityGoalUnderLease } =
-              await import("./library-quality-goals.js");
-            return manageLibraryQualityGoalUnderLease(
-              lease.database,
-              actor,
-              input,
-              authorization,
-            );
-          })
-          .catch(() => ({ state: "unavailable" })),
+        runQualityGoal(authorization, async (captured) => {
+          const { manageLibraryQualityGoalUnderLease } =
+            await import("./library-quality-goals.js");
+          return manageLibraryQualityGoalUnderLease(
+            lease.database,
+            actor,
+            input,
+            captured,
+          );
+        }),
       createLibraryQualityGoal: (actor, input, authorization) =>
-        scope
-          .run(async () => {
-            const { createLibraryQualityGoalUnderLease } =
-              await import("./library-quality-goals.js");
-            return createLibraryQualityGoalUnderLease(
-              lease.database,
-              actor,
-              input,
-              authorization,
-            );
-          })
-          .catch(() => ({ state: "unavailable" })),
+        runQualityGoal(authorization, async (captured) => {
+          const { createLibraryQualityGoalUnderLease } =
+            await import("./library-quality-goals.js");
+          return createLibraryQualityGoalUnderLease(
+            lease.database,
+            actor,
+            input,
+            captured,
+          );
+        }),
       loadLibraryQualityGoal: (actor, id, authorization) =>
-        scope
-          .run(async () => {
-            const { loadLibraryQualityGoalUnderLease } =
-              await import("./library-quality-goals.js");
-            return loadLibraryQualityGoalUnderLease(
-              lease.database,
-              actor,
-              id,
-              authorization,
-            );
-          })
-          .catch(() => ({ state: "unavailable" })),
+        runQualityGoal(authorization, async (captured) => {
+          const { loadLibraryQualityGoalUnderLease } =
+            await import("./library-quality-goals.js");
+          return loadLibraryQualityGoalUnderLease(
+            lease.database,
+            actor,
+            id,
+            captured,
+          );
+        }),
       recordLibraryQualityGoalProgress: (actor, id, input, authorization) =>
-        scope
-          .run(async () => {
-            const { recordLibraryQualityGoalProgressUnderLease } =
-              await import("./library-quality-goals.js");
-            return recordLibraryQualityGoalProgressUnderLease(
-              lease.database,
-              actor,
-              id,
-              input,
-              authorization,
-            );
-          })
-          .catch(() => ({ state: "unavailable" })),
+        runQualityGoal(authorization, async (captured) => {
+          const { recordLibraryQualityGoalProgressUnderLease } =
+            await import("./library-quality-goals.js");
+          return recordLibraryQualityGoalProgressUnderLease(
+            lease.database,
+            actor,
+            id,
+            input,
+            captured,
+          );
+        }),
       runLibraryWatchStatus: (
         actor,
         action,
         input,
         sessionDigest,
         authorizeOAuthWrite,
-      ) =>
-        scope
+        customRead,
+      ) => {
+        const authorization = customRead
+          ? {
+              ...customRead,
+              permissions: [...customRead.permissions],
+              ...("channel" in customRead
+                ? { scopes: [...customRead.scopes] }
+                : { sessionDigest: new Uint8Array(customRead.sessionDigest) }),
+            }
+          : undefined;
+        return scope
           .run(async () => {
             const { runLibraryWatchStatusUnderLease } =
               await import("./library-watch-status.js");
@@ -643,17 +680,30 @@ export async function acquireStartupDatabase(databasePath) {
               input,
               sessionDigest,
               authorizeOAuthWrite,
+              authorization,
             );
           })
-          .catch(() => ({ state: "unavailable" })),
+          .catch(() => ({ state: "unavailable" }))
+          .finally(() => authorization?.sessionDigest?.fill(0));
+      },
       runLibraryPersonalList: (
         actor,
         action,
         input,
         sessionDigest,
         authorizeOAuthWrite,
-      ) =>
-        scope
+        customRead,
+      ) => {
+        const authorization = customRead
+          ? {
+              ...customRead,
+              permissions: [...customRead.permissions],
+              ...("channel" in customRead
+                ? { scopes: [...customRead.scopes] }
+                : { sessionDigest: new Uint8Array(customRead.sessionDigest) }),
+            }
+          : undefined;
+        return scope
           .run(async () => {
             const { runLibraryPersonalListUnderLease } =
               await import("./library-personal-list.js");
@@ -664,17 +714,30 @@ export async function acquireStartupDatabase(databasePath) {
               input,
               sessionDigest,
               authorizeOAuthWrite,
+              authorization,
             );
           })
-          .catch(() => ({ state: "unavailable" })),
+          .catch(() => ({ state: "unavailable" }))
+          .finally(() => authorization?.sessionDigest?.fill(0));
+      },
       runLibraryTastePreference: (
         actor,
         action,
         input,
         sessionDigest,
         authorizeOAuthWrite,
-      ) =>
-        scope
+        customRead,
+      ) => {
+        const authorization = customRead
+          ? {
+              ...customRead,
+              permissions: [...customRead.permissions],
+              ...("channel" in customRead
+                ? { scopes: [...customRead.scopes] }
+                : { sessionDigest: new Uint8Array(customRead.sessionDigest) }),
+            }
+          : undefined;
+        return scope
           .run(async () => {
             const { runLibraryTastePreferenceUnderLease } =
               await import("./library-taste-preference.js");
@@ -685,9 +748,12 @@ export async function acquireStartupDatabase(databasePath) {
               input,
               sessionDigest,
               authorizeOAuthWrite,
+              authorization,
             );
           })
-          .catch(() => ({ state: "unavailable" })),
+          .catch(() => ({ state: "unavailable" }))
+          .finally(() => authorization?.sessionDigest?.fill(0));
+      },
       runCalendarSubscription: (actor, action, input, authorization) =>
         scope
           .run(async () => {
@@ -708,8 +774,18 @@ export async function acquireStartupDatabase(databasePath) {
         input,
         sessionDigest,
         authorizeOAuthWrite,
-      ) =>
-        scope
+        customRead,
+      ) => {
+        const authorization = customRead
+          ? {
+              ...customRead,
+              permissions: [...customRead.permissions],
+              ...("channel" in customRead
+                ? { scopes: [...customRead.scopes] }
+                : { sessionDigest: new Uint8Array(customRead.sessionDigest) }),
+            }
+          : undefined;
+        return scope
           .run(async () => {
             const { runPersonalMediaPreferenceUnderLease } =
               await import("./arr-personal-media-preference.js");
@@ -720,9 +796,12 @@ export async function acquireStartupDatabase(databasePath) {
               input,
               sessionDigest,
               authorizeOAuthWrite,
+              authorization,
             );
           })
-          .catch(() => ({ state: "unavailable" })),
+          .catch(() => ({ state: "unavailable" }))
+          .finally(() => authorization?.sessionDigest?.fill(0));
+      },
       activateArrConnection: (actor, input, sessionDigest) =>
         scope
           .run(async () => {
@@ -757,8 +836,25 @@ export async function acquireStartupDatabase(databasePath) {
             return listActiveArrSourcesUnderLease(lease.database, actor);
           })
           .catch(() => null),
-      readActiveArrBinding: (actor, id, url, address, digest, open) =>
-        scope
+      readActiveArrBinding: (
+        actor,
+        id,
+        url,
+        address,
+        digest,
+        open,
+        customRead,
+      ) => {
+        const authorization = customRead
+          ? {
+              ...customRead,
+              ...(customRead.channel === "mcp"
+                ? { scopes: [...customRead.scopes] }
+                : { sessionDigest: new Uint8Array(customRead.sessionDigest) }),
+              permissions: [...customRead.permissions],
+            }
+          : undefined;
+        return scope
           .run(async () => {
             const { readActiveArrMaterialUnderLease } =
               await import("./arr-active-connection.js");
@@ -770,30 +866,68 @@ export async function acquireStartupDatabase(databasePath) {
               address,
               digest,
               open,
+              undefined,
+              false,
+              undefined,
+              authorization,
             );
           })
-          .catch(() => null),
-      readActiveArrKey: (actor, id, url, address, digest, open, revision) =>
-        typeof revision !== "string"
-          ? Promise.resolve(null)
-          : scope
-              .run(async () => {
-                const { readActiveArrMaterialUnderLease } =
-                  await import("./arr-active-connection.js");
-                return readActiveArrMaterialUnderLease(
-                  lease.database,
-                  actor,
-                  id,
-                  url,
-                  address,
-                  digest,
-                  open,
-                  revision,
-                );
-              })
-              .catch(() => null),
-      readActiveArrWriteBinding: (actor, id, url, address, digest, open) =>
-        scope
+          .catch(() => null)
+          .finally(() => authorization?.sessionDigest?.fill(0));
+      },
+      readActiveArrKey: (
+        actor,
+        id,
+        url,
+        address,
+        digest,
+        open,
+        revision,
+        customRead,
+      ) => {
+        if (typeof revision !== "string") return Promise.resolve(null);
+        const authorization = customRead
+          ? {
+              ...customRead,
+              ...(customRead.channel === "mcp"
+                ? { scopes: [...customRead.scopes] }
+                : { sessionDigest: new Uint8Array(customRead.sessionDigest) }),
+              permissions: [...customRead.permissions],
+            }
+          : undefined;
+        return scope
+          .run(async () => {
+            const { readActiveArrMaterialUnderLease } =
+              await import("./arr-active-connection.js");
+            return readActiveArrMaterialUnderLease(
+              lease.database,
+              actor,
+              id,
+              url,
+              address,
+              digest,
+              open,
+              revision,
+              false,
+              undefined,
+              authorization,
+            );
+          })
+          .catch(() => null)
+          .finally(() => authorization?.sessionDigest?.fill(0));
+      },
+      readActiveArrWriteBinding: (
+        actor,
+        id,
+        url,
+        address,
+        digest,
+        open,
+        custom,
+      ) => {
+        const proof = captureCustomCommandWebProof(custom);
+        if (proof === null) return Promise.resolve(null);
+        return scope
           .run(async () => {
             const { readActiveArrMaterialUnderLease } =
               await import("./arr-active-connection.js");
@@ -807,9 +941,14 @@ export async function acquireStartupDatabase(databasePath) {
               open,
               undefined,
               true,
+              undefined,
+              undefined,
+              proof,
             );
           })
-          .catch(() => null),
+          .catch(() => null)
+          .finally(() => proof?.sessionDigest.fill(0));
+      },
       readActiveArrWriteKey: (
         actor,
         id,
@@ -819,27 +958,34 @@ export async function acquireStartupDatabase(databasePath) {
         open,
         revision,
         writeEpoch,
-      ) =>
-        typeof revision !== "string" || typeof writeEpoch !== "string"
-          ? Promise.resolve(null)
-          : scope
-              .run(async () => {
-                const { readActiveArrMaterialUnderLease } =
-                  await import("./arr-active-connection.js");
-                return readActiveArrMaterialUnderLease(
-                  lease.database,
-                  actor,
-                  id,
-                  url,
-                  address,
-                  digest,
-                  open,
-                  revision,
-                  true,
-                  writeEpoch,
-                );
-              })
-              .catch(() => null),
+        custom,
+      ) => {
+        if (typeof revision !== "string" || typeof writeEpoch !== "string")
+          return Promise.resolve(null);
+        const proof = captureCustomCommandWebProof(custom);
+        if (proof === null) return Promise.resolve(null);
+        return scope
+          .run(async () => {
+            const { readActiveArrMaterialUnderLease } =
+              await import("./arr-active-connection.js");
+            return readActiveArrMaterialUnderLease(
+              lease.database,
+              actor,
+              id,
+              url,
+              address,
+              digest,
+              open,
+              revision,
+              true,
+              writeEpoch,
+              undefined,
+              proof,
+            );
+          })
+          .catch(() => null)
+          .finally(() => proof?.sessionDigest.fill(0));
+      },
       readActiveMovieAdditionBinding: (
         actor,
         id,
@@ -848,6 +994,7 @@ export async function acquireStartupDatabase(databasePath) {
         keyDigest,
         sessionDigest,
         open,
+        customWrite,
       ) => {
         if (
           typeof actor !== "string" ||
@@ -862,7 +1009,11 @@ export async function acquireStartupDatabase(databasePath) {
         )
           return Promise.resolve(null);
         const key = new Uint8Array(keyDigest),
-          session = new Uint8Array(sessionDigest);
+          session = new Uint8Array(sessionDigest),
+          proof =
+            customWrite === undefined
+              ? undefined
+              : Object.freeze({ ...customWrite });
         return scope
           .run(async () => {
             const { readActiveMovieAdditionMaterialUnderLease } =
@@ -876,6 +1027,10 @@ export async function acquireStartupDatabase(databasePath) {
               key,
               session,
               open,
+              undefined,
+              undefined,
+              undefined,
+              proof,
             );
           })
           .catch(() => null)
@@ -895,6 +1050,7 @@ export async function acquireStartupDatabase(databasePath) {
         revision,
         activationId,
         writeEpoch,
+        customWrite,
       ) => {
         if (
           typeof actor !== "string" ||
@@ -912,7 +1068,11 @@ export async function acquireStartupDatabase(databasePath) {
         )
           return Promise.resolve(null);
         const key = new Uint8Array(keyDigest),
-          session = new Uint8Array(sessionDigest);
+          session = new Uint8Array(sessionDigest),
+          proof =
+            customWrite === undefined
+              ? undefined
+              : Object.freeze({ ...customWrite });
         return scope
           .run(async () => {
             const { readActiveMovieAdditionMaterialUnderLease } =
@@ -929,6 +1089,7 @@ export async function acquireStartupDatabase(databasePath) {
               revision,
               activationId,
               writeEpoch,
+              proof,
             );
           })
           .catch(() => null)
@@ -945,6 +1106,7 @@ export async function acquireStartupDatabase(databasePath) {
         keyDigest,
         sessionDigest,
         open,
+        customWrite,
       ) => {
         if (
           typeof actor !== "string" ||
@@ -959,7 +1121,11 @@ export async function acquireStartupDatabase(databasePath) {
         )
           return Promise.resolve(null);
         const key = new Uint8Array(keyDigest),
-          session = new Uint8Array(sessionDigest);
+          session = new Uint8Array(sessionDigest),
+          proof =
+            customWrite === undefined
+              ? undefined
+              : Object.freeze({ ...customWrite });
         return scope
           .run(async () => {
             const { readActiveSeriesAdditionMaterialUnderLease } =
@@ -973,6 +1139,10 @@ export async function acquireStartupDatabase(databasePath) {
               key,
               session,
               open,
+              undefined,
+              undefined,
+              undefined,
+              proof,
             );
           })
           .catch(() => null)
@@ -992,6 +1162,7 @@ export async function acquireStartupDatabase(databasePath) {
         revision,
         activationId,
         writeEpoch,
+        customWrite,
       ) => {
         if (
           typeof actor !== "string" ||
@@ -1009,7 +1180,11 @@ export async function acquireStartupDatabase(databasePath) {
         )
           return Promise.resolve(null);
         const key = new Uint8Array(keyDigest),
-          session = new Uint8Array(sessionDigest);
+          session = new Uint8Array(sessionDigest),
+          proof =
+            customWrite === undefined
+              ? undefined
+              : Object.freeze({ ...customWrite });
         return scope
           .run(async () => {
             const { readActiveSeriesAdditionMaterialUnderLease } =
@@ -1026,6 +1201,7 @@ export async function acquireStartupDatabase(databasePath) {
               revision,
               activationId,
               writeEpoch,
+              proof,
             );
           })
           .catch(() => null)
@@ -1042,6 +1218,7 @@ export async function acquireStartupDatabase(databasePath) {
         keyDigest,
         sessionDigest,
         open,
+        customWrite,
       ) => {
         if (
           typeof actor !== "string" ||
@@ -1056,7 +1233,11 @@ export async function acquireStartupDatabase(databasePath) {
         )
           return Promise.resolve(null);
         const key = new Uint8Array(keyDigest),
-          session = new Uint8Array(sessionDigest);
+          session = new Uint8Array(sessionDigest),
+          proof =
+            customWrite === undefined
+              ? undefined
+              : Object.freeze({ ...customWrite });
         return scope
           .run(async () => {
             const { readActiveEpisodeMonitoringMaterialUnderLease } =
@@ -1070,6 +1251,10 @@ export async function acquireStartupDatabase(databasePath) {
               key,
               session,
               open,
+              undefined,
+              undefined,
+              undefined,
+              proof,
             );
           })
           .catch(() => null)
@@ -1089,6 +1274,7 @@ export async function acquireStartupDatabase(databasePath) {
         revision,
         activationId,
         writeEpoch,
+        customWrite,
       ) => {
         if (
           typeof actor !== "string" ||
@@ -1106,7 +1292,11 @@ export async function acquireStartupDatabase(databasePath) {
         )
           return Promise.resolve(null);
         const key = new Uint8Array(keyDigest),
-          session = new Uint8Array(sessionDigest);
+          session = new Uint8Array(sessionDigest),
+          proof =
+            customWrite === undefined
+              ? undefined
+              : Object.freeze({ ...customWrite });
         return scope
           .run(async () => {
             const { readActiveEpisodeMonitoringMaterialUnderLease } =
@@ -1123,6 +1313,7 @@ export async function acquireStartupDatabase(databasePath) {
               revision,
               activationId,
               writeEpoch,
+              proof,
             );
           })
           .catch(() => null)
@@ -1139,6 +1330,7 @@ export async function acquireStartupDatabase(databasePath) {
         keyDigest,
         sessionDigest,
         open,
+        customWrite,
       ) => {
         if (
           typeof actor !== "string" ||
@@ -1153,7 +1345,11 @@ export async function acquireStartupDatabase(databasePath) {
         )
           return Promise.resolve(null);
         const key = new Uint8Array(keyDigest),
-          session = new Uint8Array(sessionDigest);
+          session = new Uint8Array(sessionDigest),
+          proof =
+            customWrite === undefined
+              ? undefined
+              : Object.freeze({ ...customWrite });
         return scope
           .run(async () => {
             const { readActiveMovieMonitoringMaterialUnderLease } =
@@ -1167,6 +1363,10 @@ export async function acquireStartupDatabase(databasePath) {
               key,
               session,
               open,
+              undefined,
+              undefined,
+              undefined,
+              proof,
             );
           })
           .catch(() => null)
@@ -1186,6 +1386,7 @@ export async function acquireStartupDatabase(databasePath) {
         revision,
         activationId,
         writeEpoch,
+        customWrite,
       ) => {
         if (
           typeof actor !== "string" ||
@@ -1203,7 +1404,11 @@ export async function acquireStartupDatabase(databasePath) {
         )
           return Promise.resolve(null);
         const key = new Uint8Array(keyDigest),
-          session = new Uint8Array(sessionDigest);
+          session = new Uint8Array(sessionDigest),
+          proof =
+            customWrite === undefined
+              ? undefined
+              : Object.freeze({ ...customWrite });
         return scope
           .run(async () => {
             const { readActiveMovieMonitoringMaterialUnderLease } =
@@ -1220,6 +1425,7 @@ export async function acquireStartupDatabase(databasePath) {
               revision,
               activationId,
               writeEpoch,
+              proof,
             );
           })
           .catch(() => null)
@@ -1236,6 +1442,7 @@ export async function acquireStartupDatabase(databasePath) {
         keyDigest,
         sessionDigest,
         open,
+        customWrite,
       ) => {
         if (
           typeof actor !== "string" ||
@@ -1250,7 +1457,11 @@ export async function acquireStartupDatabase(databasePath) {
         )
           return Promise.resolve(null);
         const key = new Uint8Array(keyDigest),
-          session = new Uint8Array(sessionDigest);
+          session = new Uint8Array(sessionDigest),
+          proof =
+            customWrite === undefined
+              ? undefined
+              : Object.freeze({ ...customWrite });
         return scope
           .run(async () => {
             const { readActiveSeriesMonitoringPolicyMaterialUnderLease } =
@@ -1264,6 +1475,10 @@ export async function acquireStartupDatabase(databasePath) {
               key,
               session,
               open,
+              undefined,
+              undefined,
+              undefined,
+              proof,
             );
           })
           .catch(() => null)
@@ -1283,6 +1498,7 @@ export async function acquireStartupDatabase(databasePath) {
         revision,
         activationId,
         writeEpoch,
+        customWrite,
       ) => {
         if (
           typeof actor !== "string" ||
@@ -1300,7 +1516,11 @@ export async function acquireStartupDatabase(databasePath) {
         )
           return Promise.resolve(null);
         const key = new Uint8Array(keyDigest),
-          session = new Uint8Array(sessionDigest);
+          session = new Uint8Array(sessionDigest),
+          proof =
+            customWrite === undefined
+              ? undefined
+              : Object.freeze({ ...customWrite });
         return scope
           .run(async () => {
             const { readActiveSeriesMonitoringPolicyMaterialUnderLease } =
@@ -1317,6 +1537,7 @@ export async function acquireStartupDatabase(databasePath) {
               revision,
               activationId,
               writeEpoch,
+              proof,
             );
           })
           .catch(() => null)
@@ -1333,6 +1554,7 @@ export async function acquireStartupDatabase(databasePath) {
         keyDigest,
         sessionDigest,
         open,
+        customWrite,
       ) => {
         if (
           typeof actor !== "string" ||
@@ -1347,7 +1569,11 @@ export async function acquireStartupDatabase(databasePath) {
         )
           return Promise.resolve(null);
         const key = new Uint8Array(keyDigest),
-          session = new Uint8Array(sessionDigest);
+          session = new Uint8Array(sessionDigest),
+          proof =
+            customWrite === undefined
+              ? undefined
+              : Object.freeze({ ...customWrite });
         return scope
           .run(async () => {
             const { readActiveSeasonMonitoringPolicyMaterialUnderLease } =
@@ -1361,6 +1587,10 @@ export async function acquireStartupDatabase(databasePath) {
               key,
               session,
               open,
+              undefined,
+              undefined,
+              undefined,
+              proof,
             );
           })
           .catch(() => null)
@@ -1380,6 +1610,7 @@ export async function acquireStartupDatabase(databasePath) {
         revision,
         activationId,
         writeEpoch,
+        customWrite,
       ) => {
         if (
           typeof actor !== "string" ||
@@ -1397,7 +1628,11 @@ export async function acquireStartupDatabase(databasePath) {
         )
           return Promise.resolve(null);
         const key = new Uint8Array(keyDigest),
-          session = new Uint8Array(sessionDigest);
+          session = new Uint8Array(sessionDigest),
+          proof =
+            customWrite === undefined
+              ? undefined
+              : Object.freeze({ ...customWrite });
         return scope
           .run(async () => {
             const { readActiveSeasonMonitoringPolicyMaterialUnderLease } =
@@ -1414,6 +1649,7 @@ export async function acquireStartupDatabase(databasePath) {
               revision,
               activationId,
               writeEpoch,
+              proof,
             );
           })
           .catch(() => null)
@@ -1727,6 +1963,60 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      readWebRoleAdministrationSnapshot: (actor, digest, page) => {
+        if (!(digest instanceof Uint8Array) || digest.byteLength !== 32)
+          return Promise.resolve(null);
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { readWebRoleAdministrationSnapshotUnderLease } =
+              await import("./web-custom-role-admin.js");
+            return readWebRoleAdministrationSnapshotUnderLease(
+              lease.database,
+              actor,
+              key,
+              page,
+            );
+          })
+          .catch(() => null)
+          .finally(() => key.fill(0));
+      },
+      administerWebCustomRole: (
+        actor,
+        digest,
+        command,
+        password,
+        code,
+        confirmed,
+        open,
+        signal,
+      ) => {
+        if (
+          !(digest instanceof Uint8Array) ||
+          digest.byteLength !== 32 ||
+          !(signal instanceof globalThis.AbortSignal)
+        )
+          return Promise.resolve(null);
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { administerWebCustomRoleUnderLease } =
+              await import("./web-custom-role-admin.js");
+            return administerWebCustomRoleUnderLease(
+              lease.database,
+              actor,
+              key,
+              command,
+              password,
+              code,
+              confirmed,
+              open,
+              signal,
+            );
+          })
+          .catch(() => null)
+          .finally(() => key.fill(0));
+      },
       readWebAdminInvitations: (actor, digest) => {
         if (!(digest instanceof Uint8Array) || digest.byteLength !== 32)
           return Promise.resolve(null);
@@ -1826,6 +2116,23 @@ export async function acquireStartupDatabase(databasePath) {
               confirmed,
               open,
               signal,
+            );
+          })
+          .catch(() => null)
+          .finally(() => key.fill(0));
+      },
+      readWebBusinessRoleProof: (actor, digest) => {
+        if (!(digest instanceof Uint8Array) || digest.byteLength !== 32)
+          return Promise.resolve(null);
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { readWebBusinessRoleProofUnderLease } =
+              await import("./web-business-role.js");
+            return readWebBusinessRoleProofUnderLease(
+              lease.database,
+              actor,
+              key,
             );
           })
           .catch(() => null)
@@ -2692,12 +2999,14 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => false),
-      readReleaseGrabAccess: (actor, id, sessionDigest) => {
+      readReleaseGrabAccess: (actor, id, sessionDigest, custom) => {
         if (
           !(sessionDigest instanceof Uint8Array) ||
           sessionDigest.length !== 32
         )
           return Promise.resolve(null);
+        const proof = captureCustomCommandWebProof(custom);
+        if (proof === null) return Promise.resolve(null);
         const token = new Uint8Array(sessionDigest);
         return scope
           .run(async () => {
@@ -2708,10 +3017,14 @@ export async function acquireStartupDatabase(databasePath) {
               actor,
               id,
               token,
+              proof,
             );
           })
           .catch(() => null)
-          .finally(() => token.fill(0));
+          .finally(() => {
+            token.fill(0);
+            proof?.sessionDigest.fill(0);
+          });
       },
       changeReleaseGrabAccess: (actor, input, sessionDigest) => {
         if (
@@ -2748,6 +3061,7 @@ export async function acquireStartupDatabase(databasePath) {
         activationId,
         writeEpoch,
         sessionDigest,
+        custom,
       ) => {
         if (
           !(sessionDigest instanceof Uint8Array) ||
@@ -2756,6 +3070,8 @@ export async function acquireStartupDatabase(databasePath) {
           keyDigest.length !== 32
         )
           return Promise.resolve(null);
+        const proof = captureCustomCommandWebProof(custom);
+        if (proof === null) return Promise.resolve(null);
         const token = new Uint8Array(sessionDigest),
           pin = new Uint8Array(keyDigest);
         return scope
@@ -2774,12 +3090,14 @@ export async function acquireStartupDatabase(databasePath) {
               activationId,
               writeEpoch,
               token,
+              proof,
             );
           })
           .catch(() => null)
           .finally(() => {
             token.fill(0);
             pin.fill(0);
+            proof?.sessionDigest.fill(0);
           });
       },
       readTargetedSearchAccess: (actor, id) =>
@@ -2902,12 +3220,17 @@ export async function acquireStartupDatabase(databasePath) {
           })
           .catch(() => ({ state: "unavailable" }));
       },
-      runArrCommandLedger: (actorId, action, candidate) => {
+      runArrCommandLedger: (actorId, action, candidate, custom) => {
         const captured = parseCommandLedgerRequest(action, actorId, candidate);
         if (!captured) return Promise.resolve({ state: "invalid" });
+        const proof = captureCustomCommandWebProof(custom);
+        if (proof === null) return Promise.resolve({ state: "invalid" });
         return scope
-          .run(() => runCommandLedgerUnderLease(lease.database, captured))
-          .catch(() => ({ state: "unavailable" }));
+          .run(() =>
+            runCommandLedgerUnderLease(lease.database, captured, proof),
+          )
+          .catch(() => ({ state: "unavailable" }))
+          .finally(() => proof?.sessionDigest.fill(0));
       },
       runArrMovieAdditionLedger: (actor, action, value, token) => {
         const request = captureMovieAdditionRequest(

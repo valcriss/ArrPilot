@@ -481,7 +481,9 @@ test("optional owner first-factor enrollment is exact, private, revokes old acce
       null,
       null,
     );
-    db.prepare("INSERT INTO account_recovery_codes VALUES(?,?,?,?,?,?)").run(
+    db.prepare(
+      "INSERT INTO account_recovery_codes(digest,user_id,role_key,factor_id,credential_at_ms,created_at_ms) VALUES(?,?,?,?,?,?)",
+    ).run(
       "1".repeat(64),
       observer,
       "observer",
@@ -1005,7 +1007,7 @@ test("orphaned second-factor material never authorizes a password-only downgrade
     dbWork(f.file, (db) => {
       if (kind === "recovery")
         db.prepare(
-          "INSERT INTO account_recovery_codes VALUES(?,?,?,?,?,?)",
+          "INSERT INTO account_recovery_codes(digest,user_id,role_key,factor_id,credential_at_ms,created_at_ms) VALUES(?,?,?,?,?,?)",
         ).run(
           "1".repeat(64),
           observer,
@@ -1069,4 +1071,337 @@ test("orphaned second-factor material never authorizes a password-only downgrade
     expect(await registry.firstFactorDisposition(attempt, proof)).toBeNull();
     expect(await registry.beginFirstFactor(attempt, proof)).toBeNull();
   }
+});
+
+test("custom role password proofs and sessions bind the exact live stored definition revision", async () => {
+  const f = fixture(),
+    key = "custom:family";
+  const {
+    insertCustomRoleDefinitionWithinWriter,
+    updateCustomRoleDefinitionWithinWriter,
+  } = await import("./custom-role-store.mjs");
+  const { readAccountMfaState } = await import("./mfa-policy-store.mjs");
+  const { protectSensitiveAction } = await import("./mfa-policy-model.mjs");
+  dbWork(f.file, (db) => {
+    db.exec("BEGIN IMMEDIATE");
+    expect(
+      insertCustomRoleDefinitionWithinWriter(
+        db,
+        key,
+        ["library:read", "calendar:read"],
+        at - 2000,
+      )?.revision,
+    ).toBe(1);
+    db.prepare("UPDATE user_accounts SET role_key=? WHERE id=?").run(
+      key,
+      observer,
+    );
+    db.exec("COMMIT");
+  });
+  const a = {},
+    b = {},
+    registry = createWebLoginPasswordProofs(f.file, scoped, () => 1, f.clock);
+  const proof = await registry.issue(a, observerEmail, password);
+  const stale = await registry.issue(b, observerEmail, password);
+  if (!proof || !stale) throw Error("fixture custom proof");
+  expect(await registry.passwordOnlyAllowed(a, proof)).toBe(true);
+  const weak = await registry.completePasswordOnly(a, proof);
+  const digest = weak && readWebSessionDigest(weak.token);
+  if (!digest) throw Error("fixture custom weak session");
+  expect(await readWebSessionUnderStartupLease(f.file, digest)).not.toBeNull();
+  const identity = dbWork(f.file, (db) => readAccountMfaState(db, observer));
+  expect(identity).toMatchObject({ role: key, roleRevision: 1 });
+  if (!identity) throw Error("fixture custom role identity");
+  expect(
+    protectSensitiveAction(
+      { ...identity, factor: "confirmed", assurance: "mfa" },
+      "installation-administration",
+      { recentPassword: true, recentMfa: true },
+    ),
+  ).toBe(false);
+  dbWork(f.file, (db) => {
+    db.exec("BEGIN IMMEDIATE");
+    expect(
+      updateCustomRoleDefinitionWithinWriter(
+        db,
+        key,
+        1,
+        ["library:read"],
+        at - 1000,
+      )?.revision,
+    ).toBe(2);
+    db.exec("COMMIT");
+  });
+  expect(await registry.passwordOnlyAllowed(b, stale)).toBe(false);
+  expect(await registry.completePasswordOnly(b, stale)).toBeNull();
+  expect(await readWebSessionUnderStartupLease(f.file, digest)).toBeNull();
+  const c = {},
+    fresh = await registry.issue(c, observerEmail, password);
+  if (!fresh) throw Error("fixture new proof");
+  const result = await registry.completePasswordOnly(c, fresh);
+  expect(result?.token).toMatch(/^ws1_/u);
+  expect(
+    dbWork(
+      f.file,
+      (db) =>
+        db
+          .prepare(
+            "SELECT role_revision AS r FROM web_session_security_evidence WHERE user_id=?",
+          )
+          .get(observer)?.r,
+    ),
+  ).toBe(2);
+});
+
+test("custom TOTP session consumes the factor only for the current role revision", async () => {
+  const f = fixture(),
+    key = "custom:family",
+    factorId = "custom-factor";
+  const {
+    insertCustomRoleDefinitionWithinWriter,
+    updateCustomRoleDefinitionWithinWriter,
+  } = await import("./custom-role-store.mjs");
+  dbWork(f.file, (db) => {
+    db.exec("BEGIN IMMEDIATE");
+    insertCustomRoleDefinitionWithinWriter(
+      db,
+      key,
+      ["library:read", "calendar:read"],
+      at - 2000,
+    );
+    db.prepare("UPDATE user_accounts SET role_key=? WHERE id=?").run(
+      key,
+      observer,
+    );
+    db.prepare("INSERT INTO totp_factors VALUES(?,?,?,?,?,?)").run(
+      factorId,
+      observer,
+      vault.seal(seed, {
+        purpose: "totp",
+        ownerId: observer,
+        recordId: factorId,
+      }),
+      at - 60000,
+      at - 30000,
+      Math.floor((at - 30000) / 30000),
+    );
+    db.exec("COMMIT");
+  });
+  const registry = createWebLoginPasswordProofs(
+      f.file,
+      scoped,
+      () => 1,
+      f.clock,
+    ),
+    a = {};
+  const old = await registry.issue(a, observerEmail, password);
+  if (!old) throw Error("fixture old TOTP proof");
+  dbWork(f.file, (db) => {
+    db.exec("BEGIN IMMEDIATE");
+    updateCustomRoleDefinitionWithinWriter(
+      db,
+      key,
+      1,
+      ["library:read"],
+      at - 1000,
+    );
+    db.exec("COMMIT");
+  });
+  expect(
+    await registry.completeTotp(a, old, codeNow(at), vault.open),
+  ).toBeNull();
+  expect(
+    dbWork(
+      f.file,
+      (db) =>
+        db
+          .prepare(
+            "SELECT last_accepted_step AS s FROM totp_factors WHERE user_id=?",
+          )
+          .get(observer)?.s,
+    ),
+  ).toBe(Math.floor((at - 30000) / 30000));
+  const b = {},
+    proof = await registry.issue(b, observerEmail, password);
+  if (!proof) throw Error("fixture fresh TOTP proof");
+  expect(await registry.passwordOnlyAllowed(b, proof)).toBe(false);
+  const logged = await registry.completeTotp(b, proof, codeNow(at), vault.open);
+  expect(logged?.token).toMatch(/^ws1_/u);
+  const digest = logged && readWebSessionDigest(logged.token);
+  if (!digest) throw Error("fixture custom TOTP session");
+  expect(await readWebSessionUnderStartupLease(f.file, digest)).not.toBeNull();
+  expect(
+    dbWork(
+      f.file,
+      (db) =>
+        db
+          .prepare(
+            "SELECT role_revision AS r FROM web_session_security_evidence WHERE user_id=?",
+          )
+          .get(observer)?.r,
+    ),
+  ).toBe(2);
+});
+
+test("role assignment or disable/re-enable cannot resurrect a previously proved password", async () => {
+  const f = fixture(),
+    key = "custom:family";
+  const { insertCustomRoleDefinitionWithinWriter } =
+    await import("./custom-role-store.mjs");
+  const registry = createWebLoginPasswordProofs(
+    f.file,
+    scoped,
+    () => 1,
+    f.clock,
+  );
+  dbWork(f.file, (db) => {
+    db.exec("BEGIN IMMEDIATE");
+    insertCustomRoleDefinitionWithinWriter(
+      db,
+      key,
+      ["library:read"],
+      at - 2000,
+    );
+    db.prepare("UPDATE user_accounts SET role_key=? WHERE id=?").run(
+      key,
+      observer,
+    );
+    db.exec("COMMIT");
+  });
+  const a = {},
+    proof = await registry.issue(a, observerEmail, password);
+  if (!proof) throw Error("fixture custom proof");
+  dbWork(f.file, (db) => {
+    db.exec("BEGIN IMMEDIATE");
+    db.prepare("UPDATE user_accounts SET role_key='observer' WHERE id=?").run(
+      observer,
+    );
+    db.prepare("UPDATE user_accounts SET role_key=? WHERE id=?").run(
+      key,
+      observer,
+    );
+    db.exec("COMMIT");
+  });
+  expect(await registry.completePasswordOnly(a, proof)).toBeNull();
+  const b = {},
+    beforeDisable = await registry.issue(b, observerEmail, password);
+  if (!beforeDisable) throw Error("fixture second proof");
+  dbWork(f.file, (db) => {
+    db.prepare("UPDATE user_accounts SET is_active=0 WHERE id=?").run(observer);
+    db.prepare("UPDATE user_accounts SET is_active=1 WHERE id=?").run(observer);
+  });
+  expect(await registry.recheck(b, beforeDisable)).toBeNull();
+  const fresh = {},
+    newProof = await registry.issue(fresh, observerEmail, password);
+  if (!newProof) throw Error("fixture new proof");
+  expect((await registry.completePasswordOnly(fresh, newProof))?.token).toMatch(
+    /^ws1_/u,
+  );
+});
+
+test("custom recovery codes are exact-role one-use factors and lose authority on role revision change", async () => {
+  const f = fixture(),
+    key = "custom:family",
+    factorId = "custom-recovery-factor";
+  const {
+    insertCustomRoleDefinitionWithinWriter,
+    updateCustomRoleDefinitionWithinWriter,
+  } = await import("./custom-role-store.mjs");
+  const { generateRecoveryCodeSet } =
+    await import("./account-recovery-code-token.js");
+  const [old, newCode] = generateRecoveryCodeSet();
+  if (!old || !newCode) throw Error("fixture codes");
+  const insertCode = (db: DatabaseSync, digest: string, revision: number) => {
+    const epoch = db
+      .prepare(
+        "SELECT revision FROM account_role_assignment_revisions WHERE user_id=?",
+      )
+      .get(observer)?.revision;
+    db.prepare(
+      "INSERT INTO account_recovery_codes VALUES(?,?,?,?,?,?,?,?)",
+    ).run(
+      digest,
+      observer,
+      key,
+      factorId,
+      at - 60000,
+      at - 1000,
+      revision,
+      epoch!,
+    );
+  };
+  dbWork(f.file, (db) => {
+    db.exec("BEGIN IMMEDIATE");
+    insertCustomRoleDefinitionWithinWriter(
+      db,
+      key,
+      ["library:read", "calendar:read"],
+      at - 2000,
+    );
+    db.prepare("UPDATE user_accounts SET role_key=? WHERE id=?").run(
+      key,
+      observer,
+    );
+    db.prepare("INSERT INTO totp_factors VALUES(?,?,?,?,?,?)").run(
+      factorId,
+      observer,
+      vault.seal(seed, {
+        purpose: "totp",
+        ownerId: observer,
+        recordId: factorId,
+      }),
+      at - 60000,
+      at - 30000,
+      Math.floor((at - 30000) / 30000),
+    );
+    insertCode(db, old.digest, 1);
+    db.exec("COMMIT");
+  });
+  const registry = createWebLoginPasswordProofs(
+      f.file,
+      scoped,
+      () => 1,
+      f.clock,
+    ),
+    a = {};
+  const before = await registry.issue(a, observerEmail, password);
+  if (!before) throw Error("fixture proof");
+  dbWork(f.file, (db) => {
+    db.exec("BEGIN IMMEDIATE");
+    updateCustomRoleDefinitionWithinWriter(
+      db,
+      key,
+      1,
+      ["library:read"],
+      at - 500,
+    );
+    expect(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM account_recovery_codes WHERE user_id=? AND role_revision=2",
+        )
+        .get(observer)?.n,
+    ).toBe(0);
+    insertCode(db, newCode.digest, 2);
+    db.exec("COMMIT");
+  });
+  expect(await registry.completeRecovery(a, before, newCode.code)).toBeNull();
+  const b = {},
+    fresh = await registry.issue(b, observerEmail, password);
+  if (!fresh) throw Error("fixture fresh proof");
+  expect(await registry.completeRecovery(b, fresh, old.code)).toBeNull();
+  const result = await registry.completeRecovery(b, fresh, newCode.code);
+  expect(result?.token).toMatch(/^ws1_/u);
+  expect(await registry.completeRecovery(b, fresh, newCode.code)).toBeNull();
+  expect(
+    dbWork(
+      f.file,
+      (db) =>
+        db
+          .prepare(
+            "SELECT role_revision AS r FROM web_session_security_evidence WHERE user_id=?",
+          )
+          .get(observer)?.r,
+    ),
+  ).toBe(2);
 });

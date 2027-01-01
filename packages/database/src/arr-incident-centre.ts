@@ -174,7 +174,12 @@ export function readSourceIncidentsSnapshot(
     !validFilter(filter)
   )
     return null;
-  const activation = readVisibleActivation(db, actor, source),
+  const activation = readVisibleActivation(db, actor, source, [
+      "diagnostics:read",
+      "health:read",
+      "downloads:read",
+      "history:read",
+    ]),
     from = now - days * day;
   if (!activation || !time(now) || from <= 0) return null;
   const where =

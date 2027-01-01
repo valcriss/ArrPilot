@@ -1,3 +1,4 @@
+import { customPreferenceReadArgs } from "./custom-web-action-policy.js";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import { z } from "zod";
 import {
@@ -78,11 +79,16 @@ export function createActiveWatchCalendar(
             if (revision !== expectedRevision || !(await p.canContinue()))
               return null;
             const out = watchCalendarBatchOutput.safeParse(
-              await options.store.runLibraryWatchStatus(actor, "read-batch", {
-                source: m.source,
-                revision,
-                targets: m.targets,
-              }),
+              await options.store.runLibraryWatchStatus(
+                actor,
+                "read-batch",
+                {
+                  source: m.source,
+                  revision,
+                  targets: m.targets,
+                },
+                ...customPreferenceReadArgs(permit.customRead),
+              ),
             );
             return out.success &&
               matchesWatchCalendarBatch(out.data.entries, m) &&

@@ -25,7 +25,15 @@ function evidenceSnapshot(
   now: number,
   days: 1 | 7 = 1,
 ): SourceDiagnosticEvidence | null {
-  if (!readVisibleActivation(db, actor, source)) return null;
+  if (
+    !readVisibleActivation(db, actor, source, [
+      "diagnostics:read",
+      "health:read",
+      "downloads:read",
+      "history:read",
+    ])
+  )
+    return null;
   const health = readHealthHistorySnapshot(db, actor, source, days, now);
   const downloads = readDownloadObservationsSnapshot(
     db,

@@ -1,4 +1,9 @@
-import { admitSession, signInDisposition } from "./mfa-policy-model.mjs";
+import { readCustomRoleDefinition } from "./custom-role-store.mjs";
+import {
+  admitSession,
+  signInDisposition,
+  validMfaRoleBinding,
+} from "./mfa-policy-model.mjs";
 const validTime = (v) =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 const isPolicy = (v) =>
@@ -30,20 +35,23 @@ export function readAccountMfaState(db, userId) {
   if (!policy) return null;
   const row = db
     .prepare(
-      `SELECT u.id,u.role_key AS role,p.updated_at_ms AS credential_at,
+      `SELECT u.id,u.role_key AS role,r.is_builtin AS builtin,ar.revision AS assignment_revision,p.updated_at_ms AS credential_at,
     f.id AS factor_id,f.confirmed_at_ms AS confirmed_at,f.last_accepted_step AS last_step
-    FROM user_accounts u JOIN roles r ON r.key=u.role_key AND r.is_builtin=1
+    FROM user_accounts u JOIN roles r ON r.key=u.role_key
+    JOIN account_role_assignment_revisions ar ON ar.user_id=u.id
     JOIN account_password_credentials p ON p.user_id=u.id
     LEFT JOIN totp_factors f ON f.user_id=u.id
     WHERE u.id=? AND u.is_active=1`,
     )
     .get(userId);
-  if (
-    !row ||
-    row.id !== userId ||
-    !isRole(row.role) ||
-    !validTime(row.credential_at)
-  )
+  if (!row || row.id !== userId || !validTime(row.credential_at)) return null;
+  const revision =
+    row.builtin === 1 && isRole(row.role)
+      ? null
+      : row.builtin === 0
+        ? readCustomRoleDefinition(db, row.role)?.revision
+        : undefined;
+  if (revision === undefined || !validMfaRoleBinding(row.role, revision))
     return null;
   let factor;
   let factorId = null,
@@ -86,6 +94,8 @@ export function readAccountMfaState(db, userId) {
   return {
     userId,
     role: row.role,
+    roleRevision: revision,
+    assignmentRevision: row.assignment_revision,
     credentialAt: row.credential_at,
     factor,
     factorId,
@@ -99,6 +109,7 @@ function exactEvidence(row, account) {
   return (
     row.user_id === account.userId &&
     row.role_key === account.role &&
+    row.role_revision === account.roleRevision &&
     row.credential_at_ms === account.credentialAt &&
     isAssurance(row.assurance) &&
     row.factor_id === account.factorId &&
@@ -116,9 +127,15 @@ export function insertSessionAssuranceWithinWriter(
   sessionId,
   userId,
   assurance,
+  expectedRoleRevision = null,
 ) {
   const account = readAccountMfaState(db, userId);
-  if (!account || !admitSession({ ...account, assurance })) return false;
+  if (
+    !account ||
+    account.roleRevision !== expectedRoleRevision ||
+    !admitSession({ ...account, assurance })
+  )
+    return false;
   const session = db
     .prepare(
       "SELECT user_id,created_at_ms,revoked_at_ms FROM web_sessions WHERE id=?",
@@ -137,7 +154,7 @@ export function insertSessionAssuranceWithinWriter(
   return (
     db
       .prepare(
-        "INSERT INTO web_session_security_evidence VALUES(?,?,?,?,?,?,?,?)",
+        "INSERT INTO web_session_security_evidence(session_id,user_id,role_key,credential_at_ms,assurance,factor_id,factor_confirmed_at_ms,policy_revision,role_revision) VALUES(?,?,?,?,?,?,?,?,?)",
       )
       .run(
         sessionId,
@@ -148,6 +165,7 @@ export function insertSessionAssuranceWithinWriter(
         account.factorId,
         account.factorConfirmedAt,
         account.policyRevision,
+        account.roleRevision,
       ).changes === 1
   );
 }
@@ -209,7 +227,7 @@ export function insertGrantAssuranceWithinWriter(
   return (
     db
       .prepare(
-        "INSERT INTO production_oauth_security_evidence VALUES(?,?,?,?,?,?,?,?)",
+        "INSERT INTO production_oauth_security_evidence(grant_digest,user_id,role_key,credential_at_ms,assurance,factor_id,factor_confirmed_at_ms,policy_revision,role_revision) VALUES(?,?,?,?,?,?,?,?,?)",
       )
       .run(
         grantDigest,
@@ -220,6 +238,7 @@ export function insertGrantAssuranceWithinWriter(
         account.factorId,
         account.factorConfirmedAt,
         account.policyRevision,
+        account.roleRevision,
       ).changes === 1
   );
 }

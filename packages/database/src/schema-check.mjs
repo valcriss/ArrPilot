@@ -2488,7 +2488,7 @@ export function assertDatabaseSchema(databasePath) {
       "SELECT id,target_id,token_digest,issuer_id,issuer_credential_at_ms,issuer_factor_id,target_credential_at_ms,target_factor_id,target_role,created_at_ms,expires_at_ms,target_assurance,target_policy_revision FROM password_reset_links LIMIT 0",
     );
     const recoveryCodesMigration = manifest.get(
-      "20261231011500_account_recovery_codes",
+      "20270101085500_custom_role_recovery_codes",
     );
     requireSchema(recoveryCodesMigration, "DATABASE_SCHEMA_LAYOUT");
     for (const name of [
@@ -2505,7 +2505,7 @@ export function assertDatabaseSchema(databasePath) {
       );
     }
     db.prepare(
-      "SELECT digest,user_id,role_key,factor_id,credential_at_ms,created_at_ms FROM account_recovery_codes LIMIT 0",
+      "SELECT digest,user_id,role_key,factor_id,credential_at_ms,created_at_ms,role_revision,assignment_revision FROM account_recovery_codes LIMIT 0",
     );
     const passkeyMigration = manifest.get("20261231044800_account_passkeys");
     requireSchema(passkeyMigration, "DATABASE_SCHEMA_LAYOUT");
@@ -2527,16 +2527,113 @@ export function assertDatabaseSchema(databasePath) {
     db.prepare(
       "SELECT id,user_id,credential_id,public_key,counter,device_type,backed_up,transports_json,created_at_ms,last_used_at_ms,revoked_at_ms FROM account_passkey_credentials LIMIT 0",
     );
+    const roleAdminMigration = manifest.get(
+      "20270101090500_custom_role_admin_events",
+    );
+    requireSchema(roleAdminMigration, "DATABASE_SCHEMA_LAYOUT");
+    for (const name of [
+      "custom_role_admin_events",
+      "custom_role_admin_events_at_idx",
+      "custom_source_grant_revisions",
+      "custom_source_grant_revision_insert",
+      "custom_source_grant_revision_update",
+      "custom_source_grant_identity_guard",
+      "custom_source_grant_revision_delete",
+      "custom_source_grant_events",
+      "custom_source_grant_events_at_idx",
+      "custom_native_approval_revisions",
+      "custom_native_approval_events",
+      "custom_native_approval_events_at_idx",
+    ]) {
+      const found = db
+        .prepare("SELECT sql FROM sqlite_schema WHERE name=?")
+        .get(name)?.sql;
+      requireSchema(
+        typeof found === "string" &&
+          roleAdminMigration.sql.includes(found.trim() + ";"),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    const customRoleMigration = manifest.get(
+      "20270101082000_custom_role_definitions",
+    );
+    requireSchema(customRoleMigration, "DATABASE_SCHEMA_LAYOUT");
+    for (const name of [
+      "custom_role_definitions",
+      "custom_role_definition_insert_guard",
+      "custom_role_definition_update_guard",
+      "custom_role_definition_delete_guard",
+      "custom_role_definition_changed",
+    ]) {
+      const found = db
+        .prepare("SELECT sql FROM sqlite_schema WHERE name=?")
+        .get(name)?.sql;
+      requireSchema(
+        typeof found === "string" &&
+          customRoleMigration.sql.includes(found.trim() + ";"),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    db.prepare(
+      "SELECT role_key,revision,permissions_json,updated_at_ms FROM custom_role_definitions LIMIT 0",
+    );
     const assuranceMigration = manifest.get(
       "20261231070200_mfa_policy_assurance",
     );
     requireSchema(assuranceMigration, "DATABASE_SCHEMA_LAYOUT");
+    const assignmentRevisionMigration = manifest.get(
+      "20270101085000_account_role_assignment_revision",
+    );
+    requireSchema(assignmentRevisionMigration, "DATABASE_SCHEMA_LAYOUT");
     for (const name of [
-      "installation_mfa_policy",
+      "account_role_assignment_revisions",
+      "account_role_assignment_created",
+      "account_role_assignment_changed",
+      "account_role_assignment_guard",
+    ]) {
+      const found = db
+        .prepare("SELECT sql FROM sqlite_schema WHERE name=?")
+        .get(name)?.sql;
+      requireSchema(
+        typeof found === "string" &&
+          assignmentRevisionMigration.sql.includes(found.trim() + ";"),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM user_accounts u LEFT JOIN account_role_assignment_revisions ar ON ar.user_id=u.id WHERE ar.user_id IS NULL",
+        )
+        .get()?.n === 0,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    const roleAssuranceMigration = manifest.get(
+      "20270101082500_custom_role_assurance",
+    );
+    requireSchema(roleAssuranceMigration, "DATABASE_SCHEMA_LAYOUT");
+    const customEvidenceObjects = [
       "web_session_security_evidence",
       "web_session_security_owner_idx",
       "production_oauth_security_evidence",
       "production_oauth_security_owner_idx",
+      "web_session_security_evidence_custom_insert_guard",
+      "web_session_security_evidence_custom_update_guard",
+      "production_oauth_security_evidence_custom_insert_guard",
+      "production_oauth_security_evidence_custom_update_guard",
+    ];
+    for (const name of customEvidenceObjects) {
+      const found = db
+        .prepare("SELECT sql FROM sqlite_schema WHERE name=?")
+        .get(name)?.sql;
+      requireSchema(
+        typeof found === "string" &&
+          roleAssuranceMigration.sql.includes(found.trim() + ";"),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    for (const name of [
+      "installation_mfa_policy",
       "mfa_policy_events",
       "mfa_policy_events_at_idx",
       "web_mfa_evidence_account_changed",

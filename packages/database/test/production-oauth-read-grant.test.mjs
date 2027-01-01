@@ -543,3 +543,138 @@ test("additional read scopes are explicit, immutable, MAC-bound and never added 
   );
   assert.equal((await store.read(chatgpt, "old")).additionalScopes, undefined);
 });
+
+test("production grant for a custom role can never exceed its exact persisted scope, source or revision", async (t) => {
+  const f = await fixture(t),
+    store = f.create(),
+    role = "custom:family",
+    customDigest = Buffer.alloc(32, 99);
+  const {
+    insertCustomRoleDefinitionWithinWriter,
+    updateCustomRoleDefinitionWithinWriter,
+  } = await import("../src/custom-role-store.mjs");
+  const { insertSessionAssuranceWithinWriter } =
+    await import("../src/mfa-policy-store.mjs");
+  f.sql((db) => {
+    db.exec("BEGIN IMMEDIATE");
+    insertCustomRoleDefinitionWithinWriter(
+      db,
+      role,
+      ["library:read", "calendar:read"],
+      start - 1500,
+    );
+    db.prepare("UPDATE user_accounts SET role_key=? WHERE id='other'").run(
+      role,
+    );
+    db.prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)").run(
+      "session-custom",
+      "other",
+      customDigest,
+      start - 1000,
+      start - 500,
+      start + day,
+    );
+    assert.equal(
+      insertSessionAssuranceWithinWriter(
+        db,
+        "session-custom",
+        "other",
+        "mfa",
+        1,
+      ),
+      true,
+    );
+    db.exec("COMMIT");
+  });
+  const revision = (id, rev = 1) =>
+    f.sql((db) => {
+      const r = db
+        .prepare(
+          "SELECT i.kind,c.base_url AS baseUrl,c.api_key_envelope AS envelope,c.address,c.activated_at_ms AS activated,c.version,c.activation_id AS activationId FROM arr_instances i JOIN arr_instance_connections c ON c.instance_id=i.id WHERE i.id=?",
+        )
+        .get(id);
+      return createHash("sha256")
+        .update(
+          JSON.stringify([
+            id,
+            r.kind,
+            r.baseUrl,
+            r.envelope,
+            r.address,
+            String(r.activated),
+            r.version,
+            r.activationId,
+            role,
+            rev,
+            2,
+            db
+              .prepare(
+                "SELECT revision FROM custom_source_grant_revisions WHERE user_id='other' AND instance_id=?",
+              )
+              .get(id)?.revision ?? null,
+          ]),
+        )
+        .digest("hex");
+    });
+  const activate = (id, source, scope, stamp = revision(source)) =>
+    store.activate({
+      clientId: registered,
+      grantId: id,
+      accountId: "other",
+      sessionDigest: customDigest,
+      scope,
+      sources: [source],
+      revisions: { [source]: stamp },
+    });
+  assert.equal(
+    await activate("custom-overbroad", sourceA, "library:read downloads:read"),
+    false,
+  );
+  assert.equal(
+    await activate("custom-foreign", sourceB, "library:read"),
+    false,
+  );
+  assert.equal(
+    await activate(
+      "custom-stale",
+      sourceA,
+      "library:read",
+      revision(sourceA, 2),
+    ),
+    false,
+  );
+  assert.equal(
+    await activate("custom-ok", sourceA, "library:read calendar:read"),
+    true,
+  );
+  const grant = await store.read(registered, "custom-ok");
+  assert.deepEqual(grant?.sources, [sourceA]);
+  assert.deepEqual(grant?.additionalScopes, ["calendar:read"]);
+  f.sql((db) => {
+    db.exec("BEGIN IMMEDIATE");
+    updateCustomRoleDefinitionWithinWriter(
+      db,
+      role,
+      1,
+      ["library:read"],
+      start,
+    );
+    db.exec("COMMIT");
+  });
+  assert.equal(await store.read(registered, "custom-ok"), null);
+  assert.equal(
+    await store.renewVerifiedRefresh(registered, "custom-ok", "other"),
+    false,
+  );
+  assert.equal(
+    await activate(
+      "custom-after-revocation",
+      sourceA,
+      "library:read",
+      revision(sourceA, 2),
+    ),
+    false,
+  );
+  assert.equal((await store.list("owner"))?.items.length, 0);
+  store.close();
+});

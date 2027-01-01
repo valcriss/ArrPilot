@@ -1,7 +1,15 @@
+import { createLocalVerifiedArrChannel } from "../../apps/server/dist/network/local-verified-arr-channel.js";
 import { Buffer } from "node:buffer";
-import { createHmac, createSecretKey } from "node:crypto";
+import { createHash, createHmac, createSecretKey } from "node:crypto";
 import { once } from "node:events";
-import { chmod, copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import {
   createServer as backendServer,
   request as backendRequest,
@@ -12,6 +20,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import {
   localPreviewFixture,
   localPreviewFixtureCode,
@@ -50,6 +59,8 @@ import { createWebRecoveryCodeManagement } from "../../apps/server/dist/applicat
 import { insertSessionAssuranceWithinWriter } from "../../packages/database/dist/mfa-policy-store.mjs";
 import { createFirstFactorManagement } from "../../apps/server/dist/application/first-factor-management.js";
 import { createOwnMfaLifecycle } from "../../apps/server/dist/application/own-mfa-lifecycle.js";
+import { createWebCustomRoleAdministration } from "../../apps/server/dist/application/web-custom-role-administration.js";
+import { insertCustomRoleDefinitionWithinWriter } from "../../packages/database/dist/custom-role-store.mjs";
 import { createWebAccountAdministration } from "../../apps/server/dist/application/web-account-administration.js";
 import { createWebPasskeyManagement } from "../../apps/server/dist/application/web-passkey-management.js";
 import { createPasskeyRelyingParty } from "../../packages/database/dist/index.mjs";
@@ -120,6 +131,132 @@ function resetCode(at = Date.now()) {
   }
 }
 
+/**
+ * Synthetic, local-only TLS Radarr fixture. The injected connector maps one
+ * exact logical RFC1918 pin to the actual ephemeral loopback socket. It still
+ * verifies the TLS certificate and identity, streams the real HTTP response,
+ * and never sends any request to the logical fixture IP. This qualifies the
+ * production application/read pipeline, not the physical network routing.
+ */
+async function openBusinessCatalogueRelay(cleanup) {
+  const identity = "radarr.fixture.invalid",
+    logicalAddress = "192.168.10.2";
+  const { key, cert, ca } = await makeFixtureCertificate(
+    identity,
+    "ArrPilot Business Catalogue Fixture CA",
+  );
+  const hits = [];
+  let failed = false;
+  const movies = Array.from({ length: 21 }, (_, i) => ({
+    id: 7 + i,
+    tmdbId: 42000 + i,
+    title: "Fictional film " + String(i + 1).padStart(2, "0"),
+    year: 2020 + (i % 5),
+    monitored: true,
+    hasFile: true,
+    movieFileId: 700 + i,
+    movieFile: {
+      id: 700 + i,
+      movieId: 7 + i,
+      size: 1024 * (i + 1),
+      quality: { quality: { resolution: 1080 } },
+    },
+    path: "/fixture/private/path",
+    ...(i === 0 ? { digitalRelease: "2027-01-02T00:00:00Z" } : {}),
+  }));
+  const relay = edgeServer({ key, cert, minVersion: "TLSv1.2" }, (req, res) => {
+    const allowed =
+      req.method === "GET" &&
+      [
+        "/api/v3/system/status",
+        "/api/v3/movie",
+        "/api/v3/queue?page=1&pageSize=25",
+      ].includes(req.url) &&
+      req.headers["x-api-key"] === "fixture-source-key" &&
+      req.headers.host === identity + ":" + relay.address().port;
+    if (!allowed) {
+      res.writeHead(403, { Connection: "close" }).end();
+      return;
+    }
+    hits.push(req.url);
+    if (failed && req.url === "/api/v3/movie") {
+      res.writeHead(503, { Connection: "close" }).end();
+      return;
+    }
+    const body =
+      req.url === "/api/v3/system/status"
+        ? { appName: "Radarr", version: "7.0.3.10918" }
+        : req.url === "/api/v3/queue?page=1&pageSize=25"
+          ? {
+              page: 1,
+              pageSize: 25,
+              totalRecords: 1,
+              records: [
+                {
+                  id: 100,
+                  title: "Fictional transfer",
+                  status: "downloading",
+                  trackedDownloadState: "downloading",
+                  size: 1000,
+                  sizeleft: 250,
+                  protocol: "torrent",
+                },
+              ],
+            }
+          : movies;
+    res
+      .writeHead(200, {
+        "Content-Type": "application/json",
+        Connection: "close",
+      })
+      .end(JSON.stringify(body));
+  }).listen(0, "127.0.0.1");
+  await once(relay, "listening");
+  cleanup.push(async () => {
+    relay.closeAllConnections();
+    await new Promise((resolve) => relay.close(resolve));
+  });
+  const port = relay.address().port,
+    verified = createLocalVerifiedArrChannel(ca);
+  return {
+    url: "https://" + identity + ":" + port + "/",
+    hits,
+    failCatalogue() {
+      failed = true;
+    },
+    restoreCatalogue() {
+      failed = false;
+    },
+    async connect(target, signal) {
+      if (
+        target.address !== logicalAddress ||
+        target.port !== port ||
+        target.identity !== identity ||
+        !target.secure
+      )
+        throw Error("Unexpected synthetic Arr route");
+      const channel = await verified(
+        { ...target, address: "127.0.0.1" },
+        signal,
+      );
+      return {
+        ...channel,
+        peer() {
+          const observed = channel.peer();
+          if (
+            observed.address !== "127.0.0.1" ||
+            observed.port !== port ||
+            !observed.tls?.authorized ||
+            observed.tls.identity !== identity
+          )
+            throw Error("Unverified synthetic TLS peer");
+          return { ...observed, address: logicalAddress };
+        },
+      };
+    },
+  };
+}
+
 async function startFixture(
   production = false,
   resetMode = false,
@@ -132,6 +269,7 @@ async function startFixture(
   mfaPolicyMode = false,
   missingFactorResetMode = false,
   adminWebMode = false,
+  customRoleMode = false,
 ) {
   // Only the production policy test performs a separate administrator
   // recovery-code sign-in. Browser owner-only scenarios need no extra proof.
@@ -155,6 +293,10 @@ async function startFixture(
     for (const action of cleanup.reverse()) await action();
   };
   try {
+    const catalogueRelay =
+      production && customRoleMode === "source-context-catalogue"
+        ? await openBusinessCatalogueRelay(cleanup)
+        : null;
     const seed = await localPreviewFixture(
       { after: (work) => cleanup.push(work) },
       {
@@ -299,6 +441,104 @@ async function startFixture(
     } finally {
       await local?.close();
     }
+    if (customRoleMode) {
+      const target = "fixture-custom-role-target",
+        source = "arr-11111111-1111-4111-8111-111111111111",
+        hash = await hashPassword("A fictitious role target password");
+      seed.withDb((db) => {
+        db.exec("BEGIN IMMEDIATE");
+        const now = Date.now();
+        if (
+          !insertCustomRoleDefinitionWithinWriter(
+            db,
+            "custom:family",
+            [
+              "library:read",
+              "media:search",
+              "media:add",
+              ...(customRoleMode === "source-context-catalogue"
+                ? [
+                    "quality:read",
+                    "statistics:read",
+                    "downloads:read",
+                    "calendar:read",
+                    "preferences:read",
+                    "preferences:write",
+                  ]
+                : []),
+            ],
+            now - 1000,
+          )
+        )
+          throw Error("custom role fixture");
+        db.prepare(
+          "INSERT INTO user_accounts VALUES(?,?,1,'custom:family',CURRENT_TIMESTAMP)",
+        ).run(target, "custom-family@fixture.invalid");
+        db.prepare(
+          "INSERT INTO account_password_credentials VALUES(?,?,?)",
+        ).run(target, hash, now - 1000);
+        db.prepare("INSERT INTO arr_instances VALUES(?,?,?,1)").run(
+          source,
+          "radarr",
+          "Fixture Radarr",
+        );
+        db.prepare(
+          "INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)",
+        ).run(
+          source,
+          catalogueRelay?.url ?? "https://radarr.fixture.invalid/",
+          vault.seal(Buffer.from("fixture-source-key"), {
+            purpose: "arr-api-key",
+            ownerId: "arrpilot-instance",
+            recordId: source,
+          }),
+          "192.168.10.2",
+          "7.0.3.10918",
+          now - 1000,
+          "a0000000-0000-4000-8000-000000000001",
+        );
+        db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')").run(
+          seed.adminId,
+          source,
+        );
+        if (customRoleMode === "native")
+          db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'write')").run(
+            target,
+            source,
+          );
+        if (
+          customRoleMode === "source-context" ||
+          customRoleMode === "source-context-catalogue"
+        ) {
+          db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')").run(
+            target,
+            source,
+          );
+          const foreign = "arr-22222222-2222-4222-8222-222222222222";
+          db.prepare("INSERT INTO arr_instances VALUES(?,?,?,1)").run(
+            foreign,
+            "sonarr",
+            "Hidden Fixture Sonarr",
+          );
+          db.prepare(
+            "INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)",
+          ).run(
+            foreign,
+            "https://sonarr.fixture.invalid/",
+            vault.seal(Buffer.from("fixture-foreign-key"), {
+              purpose: "arr-api-key",
+              ownerId: "arrpilot-instance",
+              recordId: foreign,
+            }),
+            "192.168.10.3",
+            "4.0.13.2932",
+            now - 1000,
+            "a0000000-0000-4000-8000-000000000002",
+          );
+        }
+        db.exec("COMMIT");
+      });
+    }
     const data = join(root, "data"),
       backups = join(root, "backups"),
       file = join(data, "arrpilot.sqlite");
@@ -353,18 +593,60 @@ async function startFixture(
       (production ? hostname : passkeyMode ? "localhost" : "127.0.0.1") +
       ":" +
       edge.address().port;
-    if (production)
-      admitted = await assembleProductionWebRuntime({
-        ARRPILOT_RUNTIME_MODE: "production",
-        ARRPILOT_PUBLIC_URL: origin,
-        ARRPILOT_BIND_IP: "127.0.0.1",
-        ARRPILOT_PORT: "8080",
-        ARRPILOT_TRUST_PROXY: "127.0.0.1",
-        ARRPILOT_DATA_PATH: data,
-        ARRPILOT_BACKUP_PATH: backups,
-        ARRPILOT_ENCRYPTION_KEY_FILE: seed.env.ARRPILOT_ENCRYPTION_KEY_FILE,
-        ARRPILOT_SESSION_SECRET: "cd".repeat(32),
+    const contextApproval = join(root, "fixture-source-context.json");
+    if (
+      production &&
+      (customRoleMode === "source-context" ||
+        customRoleMode === "source-context-catalogue")
+    ) {
+      const pin = (draftId, baseUrl, address, key) => ({
+        draftId,
+        baseUrl,
+        address,
+        keySha256: createHash("sha256").update(key).digest("hex"),
       });
+      await writeFile(
+        contextApproval,
+        JSON.stringify({
+          version: 1,
+          sources: [
+            pin(
+              "arr-11111111-1111-4111-8111-111111111111",
+              catalogueRelay?.url ?? "https://radarr.fixture.invalid/",
+              "192.168.10.2",
+              "fixture-source-key",
+            ),
+            pin(
+              "arr-22222222-2222-4222-8222-222222222222",
+              "https://sonarr.fixture.invalid/",
+              "192.168.10.3",
+              "fixture-foreign-key",
+            ),
+          ],
+        }),
+        { mode: 0o600 },
+      );
+    }
+    if (production)
+      admitted = await assembleProductionWebRuntime(
+        {
+          ARRPILOT_RUNTIME_MODE: "production",
+          ARRPILOT_PUBLIC_URL: origin,
+          ARRPILOT_BIND_IP: "127.0.0.1",
+          ARRPILOT_PORT: "8080",
+          ARRPILOT_TRUST_PROXY: "127.0.0.1",
+          ARRPILOT_DATA_PATH: data,
+          ARRPILOT_BACKUP_PATH: backups,
+          ARRPILOT_ENCRYPTION_KEY_FILE: seed.env.ARRPILOT_ENCRYPTION_KEY_FILE,
+          ARRPILOT_SESSION_SECRET: "cd".repeat(32),
+          ...(customRoleMode === "source-context" ||
+          customRoleMode === "source-context-catalogue"
+            ? { ARRPILOT_SOURCE_APPROVAL_FILE: contextApproval }
+            : {}),
+        },
+        undefined,
+        catalogueRelay ? { connectPrivateArrRead: catalogueRelay.connect } : {},
+      );
     else {
       // The browser fixture uses HTTPS loopback so it never needs DNS or an
       // external proxy. The production-only DNS/installation admission is
@@ -398,6 +680,11 @@ async function startFixture(
       );
       const accountAdmin = adminWebMode
         ? createWebAccountAdministration(lease, vault.open, (op) =>
+            queue.run(null, op),
+          )
+        : null;
+      const roleAdmin = customRoleMode
+        ? createWebCustomRoleAdministration(lease, vault.open, (op) =>
             queue.run(null, op),
           )
         : null;
@@ -458,6 +745,19 @@ async function startFixture(
                       read: (actor, digest) =>
                         lease.readWebAdminInvitations(actor, digest),
                       mutate: (...args) => accountAdmin.mutate(...args),
+                    },
+                  }
+                : {}),
+              ...(customRoleMode
+                ? {
+                    webCustomRoleAdministration: {
+                      read: (actor, digest, page) =>
+                        lease.readWebRoleAdministrationSnapshot(
+                          actor,
+                          digest,
+                          page,
+                        ),
+                      mutate: (...args) => roleAdmin.mutate(...args),
                     },
                   }
                 : {}),
@@ -559,6 +859,9 @@ async function startFixture(
                           : "") +
                         (adminWebMode
                           ? " data-private-account-directory"
+                          : "") +
+                        (customRoleMode
+                          ? " data-private-custom-role-admin"
                           : "") +
                         ">"
                       : "data-packaged-preview data-private-web-sessions data-private-web-session-activity>"
@@ -669,6 +972,7 @@ async function startFixture(
       backupCodes,
       backupCode,
       targets,
+      catalogueRelay,
       withDb,
       close,
       send,
@@ -2901,4 +3205,1004 @@ test.describe("Web administrator lifecycle controls", () => {
       await f.close();
     }
   });
+});
+
+for (const locale of ["fr-FR", "en-GB"]) {
+  test.describe(locale + " custom source role administration", () => {
+    test.use({ locale });
+    test("custom role source grant review and fresh administrator proof", async ({
+      page,
+    }) => {
+      const f = await startFixture(
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        false,
+        true,
+        false,
+        true,
+        true,
+      );
+      try {
+        const fr = locale.startsWith("fr");
+        await page.goto(f.origin + "/login");
+        await page.locator("#email").fill(f.adminEmail);
+        await page.locator("#password").fill(f.adminPassword);
+        await page.locator('button[type="submit"]').click();
+        await page.locator("#recovery-choice").click();
+        await page.locator("#code").fill(f.adminBackupCode);
+        const signed = page.waitForResponse(
+          (r) => r.url() === f.origin + "/api/v1/demo/login/recovery",
+        );
+        await page.locator('button[type="submit"]').click();
+        expect((await signed).status()).toBe(204);
+        await page
+          .getByRole("combobox", { name: /Langue|Language/u })
+          .selectOption(fr ? "fr" : "en");
+        await page
+          .getByRole("button", { name: "Instances", exact: true })
+          .click();
+        const panel = page.getByRole("region", {
+          name: fr ? "Rôles personnalisés" : "Custom roles",
+        });
+        await expect(panel).toBeVisible();
+        await panel
+          .getByLabel(fr ? "Compte concerné" : "Target account")
+          .selectOption("custom-family@fixture.invalid");
+        await panel
+          .getByLabel(fr ? "Instance concernée" : "Target instance")
+          .selectOption("arr-11111111-1111-4111-8111-111111111111");
+        await expect(
+          panel.getByText(
+            fr ? "Accès actuel : Aucun accès" : "Current access: No access",
+          ),
+        ).toBeVisible();
+        await panel
+          .getByLabel(fr ? "Nouvel accès" : "New access")
+          .selectOption("read");
+        await panel
+          .getByRole("button", {
+            name: fr
+              ? "Préparer le changement d’accès"
+              : "Review access change",
+          })
+          .click();
+        await expect(
+          panel.getByText(/custom-family@fixture.invalid · Fixture Radarr/u),
+        ).toBeVisible();
+        await panel
+          .getByLabel(fr ? "Mot de passe actuel" : "Current password")
+          .fill(f.adminPassword);
+        await panel
+          .getByLabel(fr ? "Code TOTP" : "TOTP code")
+          .fill(localPreviewFixtureCode());
+        await panel
+          .getByLabel(fr ? "Je confirme cette action" : "I confirm this action")
+          .check();
+        const changed = page.waitForResponse(
+          (r) => r.url() === f.origin + "/api/v1/private/admin/roles/command",
+        );
+        await panel
+          .getByRole("button", {
+            name: fr ? "Confirmer" : "Confirm",
+            exact: true,
+          })
+          .click();
+        expect((await changed).status()).toBe(200);
+        await expect(
+          panel.getByText(
+            fr ? "Accès actuel : Lecture" : "Current access: Read",
+          ),
+        ).toBeVisible();
+        expect(
+          f.withDb(
+            (db) =>
+              db
+                .prepare(
+                  "SELECT level FROM arr_instance_grants WHERE user_id='fixture-custom-role-target'",
+                )
+                .get()?.level,
+          ),
+        ).toBe("read");
+        expect(
+          f.withDb((db) =>
+            db
+              .prepare(
+                "SELECT before_level,after_level FROM custom_source_grant_events",
+              )
+              .get(),
+          ),
+        ).toEqual({ before_level: "none", after_level: "read" });
+        expect(
+          await page.evaluate(() => JSON.stringify(globalThis.sessionStorage)),
+        ).not.toContain(f.adminPassword);
+      } finally {
+        await f.close();
+      }
+    });
+  });
+}
+
+for (const locale of ["fr-FR", "en-GB"]) {
+  test.describe(locale + " custom native approval administration", () => {
+    test.use({ locale });
+    test("custom native approval uses a separate exact administrator review", async ({
+      page,
+    }) => {
+      const f = await startFixture(
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        false,
+        true,
+        false,
+        true,
+        "native",
+      );
+      try {
+        const fr = locale.startsWith("fr");
+        await page.goto(f.origin + "/login");
+        await page.locator("#email").fill(f.adminEmail);
+        await page.locator("#password").fill(f.adminPassword);
+        await page.locator('button[type="submit"]').click();
+        await page.locator("#recovery-choice").click();
+        await page.locator("#code").fill(f.adminBackupCode);
+        const signed = page.waitForResponse(
+          (r) => r.url() === f.origin + "/api/v1/demo/login/recovery",
+        );
+        await page.locator('button[type="submit"]').click();
+        expect((await signed).status()).toBe(204);
+        await page
+          .getByRole("combobox", { name: /Langue|Language/u })
+          .selectOption(fr ? "fr" : "en");
+        await page
+          .getByRole("button", { name: "Instances", exact: true })
+          .click();
+        const panel = page.getByRole("region", {
+          name: fr ? "Rôles personnalisés" : "Custom roles",
+        });
+        await expect(panel).toBeVisible();
+        await panel
+          .getByLabel(fr ? "Compte concerné" : "Target account")
+          .selectOption("custom-family@fixture.invalid");
+        await panel
+          .getByLabel(fr ? "Instance concernée" : "Target instance")
+          .selectOption("arr-11111111-1111-4111-8111-111111111111");
+        const approvals = panel.getByRole("region", {
+          name: fr ? "Approbations natives" : "Native approvals",
+        });
+        await expect(
+          approvals.getByText(
+            fr ? "Ajout de films · Non approuvé" : "Add movies · Not approved",
+          ),
+        ).toBeVisible();
+        await approvals
+          .getByRole("button", {
+            name: fr ? "Préparer l’approbation" : "Review approval",
+          })
+          .click();
+        await expect(
+          panel.getByText(/custom-family@fixture.invalid · Fixture Radarr/u),
+        ).toBeVisible();
+        await panel
+          .getByLabel(fr ? "Mot de passe actuel" : "Current password")
+          .fill(f.adminPassword);
+        await panel
+          .getByLabel(fr ? "Code TOTP" : "TOTP code")
+          .fill(localPreviewFixtureCode());
+        await panel
+          .getByLabel(fr ? "Je confirme cette action" : "I confirm this action")
+          .check();
+        const changed = page.waitForResponse(
+          (r) => r.url() === f.origin + "/api/v1/private/admin/roles/command",
+        );
+        await panel
+          .getByRole("button", {
+            name: fr ? "Confirmer" : "Confirm",
+            exact: true,
+          })
+          .click();
+        expect((await changed).status()).toBe(200);
+        await expect(
+          approvals.getByText(
+            fr ? "Ajout de films · Approuvé" : "Add movies · Approved",
+          ),
+        ).toBeVisible();
+        expect(
+          f.withDb((db) =>
+            db
+              .prepare(
+                "SELECT operation,enabled FROM custom_native_approval_events",
+              )
+              .get(),
+          ),
+        ).toEqual({ operation: "movie-addition", enabled: 1 });
+        expect(
+          f.withDb(
+            (db) =>
+              db
+                .prepare("SELECT count(*) AS n FROM arr_movie_addition_intents")
+                .get()?.n,
+          ),
+        ).toBe(0);
+      } finally {
+        await f.close();
+      }
+    });
+  });
+}
+
+test("production verified HTTPS admits only the reviewed custom native approval, without dispatch", async () => {
+  const f = await startFixture(
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    "native",
+  );
+  try {
+    const begin = await f.send("/api/v1/demo/login/password", {
+      email: f.adminEmail,
+      password: f.adminPassword,
+    });
+    expect(begin.status).toBe(204);
+    const signed = await f.send(
+      "/api/v1/demo/login/recovery",
+      { code: f.adminBackupCode },
+      begin.cookies[0].split(";")[0],
+    );
+    expect(signed.status).toBe(204);
+    const cookie = signed.cookies
+      .find((c) => c.startsWith("__Host-arrpilot-session="))
+      .split(";")[0];
+    const endpoint = "/api/v1/private/admin/roles";
+    expect((await f.send(endpoint + "?page=1")).status).toBe(401);
+    const view = await f.send(endpoint + "?page=1", undefined, cookie);
+    expect(view.status).toBe(200);
+    const data = JSON.parse(view.body),
+      target = data.targets.find(
+        (a) => a.email === "custom-family@fixture.invalid",
+      ),
+      source = data.sources.find(
+        (s) => s.id === "arr-11111111-1111-4111-8111-111111111111",
+      ),
+      grant = target.grants.find((g) => g.sourceId === source.id),
+      native = target.nativeApprovals.find(
+        (n) => n.sourceId === source.id && n.operation === "movie-addition",
+      );
+    const command = {
+      action: "native-approval",
+      email: target.email,
+      expectedRoleKey: target.roleKey,
+      expectedRoleRevision: target.roleRevision,
+      expectedAssignmentRevision: target.assignmentRevision,
+      sourceId: source.id,
+      sourceRevision: source.revision,
+      expectedGrantRevision: grant.revision,
+      operation: native.operation,
+      expectedEpoch: native.epoch,
+      expectedApprovalRevision: native.revision,
+      enable: true,
+    };
+    const proof = {
+      command,
+      password: f.adminPassword,
+      code: localPreviewFixtureCode(),
+      confirmed: true,
+    };
+    expect(
+      (
+        await f.send(endpoint + "/command", proof, cookie, {
+          Origin: "https://other.invalid",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await f.send(
+          endpoint + "/command",
+          { ...proof, command: { ...command, expectedAssignmentRevision: 99 } },
+          cookie,
+        )
+      ).status,
+    ).toBe(401);
+    const changed = await f.send(endpoint + "/command", proof, cookie);
+    expect(changed.status).toBe(200);
+    expect(JSON.parse(changed.body)).toEqual({
+      kind: "native-approval-changed",
+    });
+    expect(
+      f.withDb((db) =>
+        db
+          .prepare(
+            "SELECT operation,enabled FROM custom_native_approval_events",
+          )
+          .get(),
+      ),
+    ).toEqual({ operation: "movie-addition", enabled: 1 });
+    expect(
+      f.withDb(
+        (db) =>
+          db
+            .prepare("SELECT count(*) AS n FROM arr_movie_addition_intents")
+            .get()?.n,
+      ),
+    ).toBe(0);
+  } finally {
+    await f.close();
+  }
+});
+
+// The synthetic production hostname cannot be directly resolved from every
+// managed Chromium namespace. Route only its exact origin through the existing
+// certificate-verified loopback HTTPS fixture, preserving status/body/headers
+// and the browser's actual cookie, Origin and CSRF. Do not mock server responses.
+async function bridgeProductionBrowser(page, f) {
+  await page.route(f.origin + "/**", async (route) => {
+    const request = route.request(),
+      url = new globalThis.URL(request.url());
+    if (url.origin !== f.origin || !["GET", "POST"].includes(request.method()))
+      return route.abort();
+    try {
+      const browserHeaders = await request.allHeaders();
+      const overrides = {};
+      for (const key of [
+        "origin",
+        "sec-fetch-site",
+        "x-arrpilot-csrf",
+        "accept-language",
+        "referer",
+      ])
+        if (browserHeaders[key]) overrides[key] = browserHeaders[key];
+      const r = await f.send(
+        url.pathname + url.search,
+        request.method() === "POST" ? request.postDataJSON() : undefined,
+        browserHeaders.cookie,
+        overrides,
+      );
+      const headers = {};
+      for (const [key, value] of Object.entries(r.headers))
+        if (
+          typeof value === "string" &&
+          ![
+            "content-length",
+            "transfer-encoding",
+            "connection",
+            "content-encoding",
+          ].includes(key)
+        )
+          headers[key] = value;
+      await route.fulfill({ status: r.status, headers, body: r.body });
+    } catch {
+      // An aborted StrictMode request may disconnect while the TLS fixture
+      // is responding. Propagate a network failure to the page, not an
+      // unhandled route exception. The visible-flow assertions remain strict.
+      await route.abort().catch(() => {});
+    }
+  });
+}
+
+test("production custom user obtains only business source context, never administrator drafts or foreign source", async ({
+  page,
+}) => {
+  const f = await startFixture(
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    "source-context",
+  );
+  try {
+    const endpoint = "/api/v1/local/active-arr-connections";
+    const source = "arr-11111111-1111-4111-8111-111111111111",
+      foreign = "arr-22222222-2222-4222-8222-222222222222";
+    expect((await f.send(endpoint)).status).toBe(401);
+    const begin = await f.send("/api/v1/demo/login/password", {
+      email: "custom-family@fixture.invalid",
+      password: "A fictitious role target password",
+    });
+    expect(begin.status).toBe(204);
+    expect(begin.headers["x-arrpilot-password-only"]).toBe("allowed");
+    const signed = await f.send(
+      "/api/v1/demo/login/password-only",
+      {},
+      begin.cookies[0].split(";")[0],
+    );
+    expect(signed.status).toBe(204);
+    const cookie = signed.cookies
+      .find((c) => c.startsWith("__Host-arrpilot-session="))
+      .split(";")[0];
+    const context = await f.send(endpoint, undefined, cookie);
+    expect(context.status).toBe(200);
+    const result = JSON.parse(context.body);
+    expect(result.items.map((item) => item.id)).toEqual([source]);
+    expect(context.body).not.toContain(foreign);
+    expect(context.body).not.toContain("fixture-source-key");
+    expect(typeof result.csrf).toBe("string");
+    expect(
+      (await f.send("/api/v1/private/account-security", undefined, cookie))
+        .status,
+    ).toBe(200);
+
+    expect(result.capabilities).toEqual({
+      administrator: false,
+      configured: true,
+      sources: true,
+      catalogue: false,
+      statistics: false,
+      queue: false,
+      calendar: false,
+      watch: false,
+      taste: false,
+    });
+    const split = cookie.indexOf("=");
+    await page.context().addCookies([
+      {
+        name: cookie.slice(0, split),
+        value: cookie.slice(split + 1),
+        url: f.origin,
+        httpOnly: true,
+        secure: true,
+        sameSite: "Lax",
+      },
+    ]);
+    await bridgeProductionBrowser(page, f);
+    await page.goto(f.origin + "/");
+    await expect(
+      page.getByRole("region", { name: "Instances autorisées" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Fixture Radarr", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Hidden Fixture Sonarr", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Instances", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Films", exact: true }),
+    ).toHaveCount(0);
+    await expect(page.getByText(/Maquette P1|catalogue fictif/u)).toHaveCount(
+      0,
+    );
+    await page
+      .getByRole("combobox", { name: /Langue|Language/u })
+      .selectOption("en");
+    await expect(
+      page.getByRole("region", { name: "Authorized instances" }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth,
+      ),
+    ).toBeLessThanOrEqual(390);
+
+    expect(
+      (await f.send("/api/v1/demo/instance-drafts", undefined, cookie)).status,
+    ).toBe(403);
+    expect(
+      (await f.send("/api/v1/private/admin/roles?page=1", undefined, cookie))
+        .status,
+    ).toBe(403);
+    const call = (input) =>
+      f.send(endpoint, input, cookie, { "X-ArrPilot-Csrf": result.csrf });
+    expect(
+      JSON.parse(
+        (
+          await call({
+            action: "watch-read",
+            draftId: source,
+            target: { kind: "film", canonicalId: 1 },
+          })
+        ).body,
+      ),
+    ).toEqual({ state: "denied" });
+    expect(
+      JSON.parse((await call({ action: "read", draftId: source })).body),
+    ).toEqual({ state: "denied" });
+    expect(
+      JSON.parse((await call({ action: "read", draftId: foreign })).body),
+    ).toEqual({ state: "denied" });
+    expect((await f.send(endpoint, { action: "list" }, cookie)).status).toBe(
+      403,
+    );
+    expect(
+      JSON.parse(
+        (
+          await call({
+            action: "grouped-calendar",
+            query: {
+              sources: [{ source, kind: "radarr" }],
+              window: { from: "2027-01-01", to: "2027-01-14" },
+            },
+          })
+        ).body,
+      ),
+    ).toEqual({ state: "denied" });
+    expect(
+      (
+        await f.send(
+          "/api/v1/local/active-arr-review",
+          {
+            action: "review",
+            review: "queue",
+            draftId: source,
+            query: { source, page: 1 },
+          },
+          cookie,
+          { "X-ArrPilot-Csrf": result.csrf },
+        )
+      ).status,
+    ).toBe(404);
+
+    const adminBegin = await f.send("/api/v1/demo/login/password", {
+      email: f.adminEmail,
+      password: f.adminPassword,
+    });
+    const adminSigned = await f.send(
+      "/api/v1/demo/login/recovery",
+      { code: f.adminBackupCode },
+      adminBegin.cookies[0].split(";")[0],
+    );
+    expect(adminSigned.status).toBe(204);
+    const adminCookie = adminSigned.cookies
+      .find((c) => c.startsWith("__Host-arrpilot-session="))
+      .split(";")[0];
+    const roleEndpoint = "/api/v1/private/admin/roles";
+    const view = await f.send(roleEndpoint + "?page=1", undefined, adminCookie);
+    expect(view.status).toBe(200);
+    const data = JSON.parse(view.body),
+      target = data.targets.find(
+        (a) => a.email === "custom-family@fixture.invalid",
+      ),
+      pinned = data.sources.find((s) => s.id === source),
+      grant = target.grants.find((g) => g.sourceId === source);
+    const revoked = await f.send(
+      roleEndpoint + "/command",
+      {
+        command: {
+          action: "source-grant",
+          email: target.email,
+          expectedRoleKey: target.roleKey,
+          expectedRoleRevision: target.roleRevision,
+          expectedAssignmentRevision: target.assignmentRevision,
+          sourceId: source,
+          sourceRevision: pinned.revision,
+          expectedLevel: grant.level,
+          expectedGrantRevision: grant.revision,
+          level: "none",
+        },
+        password: f.adminPassword,
+        code: localPreviewFixtureCode(),
+        confirmed: true,
+      },
+      adminCookie,
+    );
+    expect(revoked.status).toBe(200);
+    const after = await f.send(endpoint, undefined, cookie);
+    expect(after.status).toBe(200);
+    expect(JSON.parse(after.body).items).toEqual([]);
+    const personal = await f.send(
+      "/api/v1/private/account-security",
+      undefined,
+      cookie,
+    );
+    expect(personal.status).toBe(200);
+    expect(Array.isArray(JSON.parse(personal.body).items)).toBe(true);
+    expect(personal.body).not.toContain("custom-family@fixture.invalid");
+
+    await page
+      .getByRole("region", { name: "Authorized instances" })
+      .getByRole("button", { name: "Refresh" })
+      .click();
+    await expect(page.getByText("No accessible instances.")).toBeVisible();
+    await expect(page.getByText("Fixture Radarr", { exact: true })).toHaveCount(
+      0,
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test("production role-approved catalogue reads synthetic TLS Arr responses and clears results after permission revocation", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const f = await startFixture(
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    "source-context-catalogue",
+  );
+  try {
+    const begin = await f.send("/api/v1/demo/login/password", {
+      email: "custom-family@fixture.invalid",
+      password: "A fictitious role target password",
+    });
+    const signed = await f.send(
+      "/api/v1/demo/login/password-only",
+      {},
+      begin.cookies[0].split(";")[0],
+    );
+    expect(signed.status).toBe(204);
+    const cookie = signed.cookies
+        .find((c) => c.startsWith("__Host-arrpilot-session="))
+        .split(";")[0],
+      split = cookie.indexOf("=");
+    await page.context().addCookies([
+      {
+        name: cookie.slice(0, split),
+        value: cookie.slice(split + 1),
+        url: f.origin,
+        httpOnly: true,
+        secure: true,
+        sameSite: "Lax",
+      },
+    ]);
+    const endpoint = "/api/v1/local/active-arr-connections",
+      source = "arr-11111111-1111-4111-8111-111111111111",
+      foreign = "arr-22222222-2222-4222-8222-222222222222";
+    const context = await f.send(endpoint, undefined, cookie);
+    const body = JSON.parse(context.body);
+    expect(body.items.map((item) => item.id)).toEqual([source]);
+    expect(body.capabilities).toMatchObject({
+      catalogue: true,
+      statistics: true,
+      queue: true,
+      calendar: true,
+      watch: true,
+      taste: true,
+      administrator: false,
+    });
+    const call = (input) =>
+      f.send(endpoint, input, cookie, { "X-ArrPilot-Csrf": body.csrf });
+    const relay = f.catalogueRelay;
+    expect(relay.hits).toEqual([]);
+    const forbidden = await call({
+      action: "library-search",
+      query: { sources: [foreign], kind: "series", pageSize: 20 },
+    });
+    expect(JSON.parse(forbidden.body)).toEqual({ state: "denied" });
+    expect(relay.hits).toEqual([]);
+    for (const selection of [
+      { source: foreign, kind: "sonarr" },
+      { source, kind: "sonarr" },
+    ]) {
+      const bad = await call({
+        action: "grouped-calendar",
+        query: {
+          sources: [selection],
+          window: { from: "2027-01-01", to: "2027-01-14" },
+          page: 1,
+        },
+      });
+      expect(JSON.parse(bad.body)).toEqual({ state: "denied" });
+    }
+    expect(relay.hits).toEqual([]);
+
+    await bridgeProductionBrowser(page, f);
+    await page.goto(f.origin + "/");
+    await expect(
+      page
+        .getByRole("region", { name: "Instances autorisées" })
+        .getByText("Fixture Radarr", { exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+    await page.getByRole("button", { name: "Films", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Films" })).toBeVisible();
+    await page.getByRole("button", { name: "Consulter", exact: true }).click();
+    await expect(
+      page.getByText("Fictional film 01", { exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+    await expect(
+      page.getByText("Fictional film 21", { exact: true }),
+    ).toHaveCount(0);
+    expect(relay.hits).toEqual(["/api/v3/system/status", "/api/v3/movie"]);
+    await page
+      .getByRole("button", { name: "Page suivante", exact: true })
+      .click();
+    await expect(
+      page.getByText("Fictional film 21", { exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+    await expect(
+      page.getByText("Fictional film 01", { exact: true }),
+    ).toHaveCount(0);
+    expect(relay.hits).toEqual([
+      "/api/v3/system/status",
+      "/api/v3/movie",
+      "/api/v3/system/status",
+      "/api/v3/movie",
+    ]);
+    expect(await page.locator("body").innerText()).not.toContain(
+      "/fixture/private/path",
+    );
+    const watch = page.getByRole("group", {
+      name: "Statut personnel de Fictional film 21",
+    });
+    await watch
+      .getByRole("button", { name: "Statut personnel", exact: true })
+      .click();
+    await expect(watch.getByText("Statut actuel: Non renseigné")).toBeVisible({
+      timeout: 15000,
+    });
+    await watch.getByLabel("Nouveau statut").selectOption("watched");
+    page.once("dialog", (dialog) => dialog.accept());
+    await watch.getByRole("button", { name: "Enregistrer le statut" }).click();
+    await expect(watch.getByText("Statut personnel enregistré.")).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(watch.getByText("Statut actuel: Vu")).toBeVisible();
+    const watchTarget = { kind: "film", canonicalId: 42020 };
+    const stale = await call({
+      action: "watch-save",
+      draftId: source,
+      target: watchTarget,
+      status: "abandoned",
+      expectedVersion: 0,
+      confirmedByUser: true,
+    });
+    expect(JSON.parse(stale.body)).toEqual({
+      state: "watch-save",
+      result: { state: "conflict" },
+    });
+    const deniedWatch = await call({
+      action: "watch-read",
+      draftId: foreign,
+      target: watchTarget,
+    });
+    expect(JSON.parse(deniedWatch.body)).toEqual({ state: "denied" });
+    // Owner declarations never dispatch a native Arr mutation.
+    expect(
+      relay.hits.every(
+        (hit) => hit === "/api/v3/system/status" || hit === "/api/v3/movie",
+      ),
+    ).toBe(true);
+
+    await page
+      .getByRole("button", { name: "Vue d’ensemble", exact: true })
+      .click();
+    const taste = page.getByRole("region", {
+      name: "Préférences personnelles",
+    });
+    const beforeTaste = relay.hits.length;
+    await taste
+      .getByRole("button", { name: "Consulter mes préférences" })
+      .click();
+    await expect(taste.getByLabel("Genres favoris")).toBeEnabled({
+      timeout: 15000,
+    });
+    await taste
+      .getByLabel("Genres favoris")
+      .selectOption(["fantasy", "science-fiction"]);
+    await taste.getByLabel("Genres exclus").selectOption(["horror"]);
+    await taste.getByLabel("Note minimale sur 10 (facultative)").fill("7.5");
+    await taste.getByLabel("Séries terminées uniquement").check();
+    page.once("dialog", (dialog) => dialog.accept());
+    await taste
+      .getByRole("button", { name: "Enregistrer mes préférences" })
+      .click();
+    await expect(taste.getByText("Préférences enregistrées.")).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(taste.getByLabel("Genres favoris")).toHaveValues([
+      "fantasy",
+      "science-fiction",
+    ]);
+    expect(relay.hits).toHaveLength(beforeTaste);
+    const originalViewport = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth,
+      ),
+    ).toBeLessThanOrEqual(390);
+    const tasteAudit = await new AxeBuilder({ page })
+      .include(".business-taste")
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    expect(tasteAudit.violations.map((v) => v.id)).toEqual([]);
+    if (originalViewport) await page.setViewportSize(originalViewport);
+    const oldTaste = await call({
+      action: "taste-save",
+      draftId: source,
+      expectedVersion: 0,
+      preference: {
+        likedGenres: [],
+        excludedGenres: [],
+        minimumRatingTenths: null,
+        endedSeriesOnly: false,
+      },
+      confirmedByUser: true,
+    });
+    expect(JSON.parse(oldTaste.body)).toEqual({
+      state: "taste-save",
+      result: { state: "conflict" },
+    });
+    const statistics = page.getByRole("region", {
+      name: "Statistiques de la médiathèque",
+    });
+    await statistics
+      .getByRole("button", { name: "Consulter les statistiques" })
+      .click();
+    await expect(statistics.locator("dl")).toContainText("21", {
+      timeout: 15000,
+    });
+    await expect(
+      statistics.getByText("Copies signalées", { exact: true }),
+    ).toBeVisible();
+
+    await page
+      .getByRole("button", { name: "File d’attente", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "Consulter la file", exact: true })
+      .click();
+    await expect(
+      page.getByText("Fictional transfer", { exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+    expect(relay.hits).toContain("/api/v3/queue?page=1&pageSize=25");
+
+    await page.getByRole("button", { name: "Agenda", exact: true }).click();
+    const calendar = page.getByRole("region", { name: "Agenda" });
+    await calendar.getByLabel("Du", { exact: true }).fill("2027-01-01");
+    await calendar.getByLabel("Au", { exact: true }).fill("2027-01-14");
+    await calendar
+      .getByRole("button", { name: "Consulter le calendrier", exact: true })
+      .click();
+    await expect(
+      calendar.getByText("Fictional film 01", { exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+    await expect(
+      calendar.getByText("Sortie numérique", { exact: true }),
+    ).toBeVisible();
+    relay.failCatalogue();
+    const unavailable = await call({
+      action: "grouped-calendar",
+      query: {
+        sources: [{ source, kind: "radarr" }],
+        window: { from: "2027-01-01", to: "2027-01-14" },
+        page: 1,
+      },
+    });
+    expect(JSON.parse(unavailable.body)).toMatchObject({
+      state: "grouped-calendar",
+      result: { state: "unavailable", groups: [], totalMatches: 0 },
+    });
+    relay.restoreCatalogue();
+    const beforeRevoke = relay.hits.length;
+    expect(beforeRevoke).toBeGreaterThan(4);
+
+    // Revoke the actual account/source grant while the agenda is displayed.
+    const adminBegin = await f.send("/api/v1/demo/login/password", {
+      email: f.adminEmail,
+      password: f.adminPassword,
+    });
+    const adminSigned = await f.send(
+      "/api/v1/demo/login/recovery",
+      { code: f.adminBackupCode },
+      adminBegin.cookies[0].split(";")[0],
+    );
+    const adminCookie = adminSigned.cookies
+      .find((c) => c.startsWith("__Host-arrpilot-session="))
+      .split(";")[0];
+    const ownerContext = JSON.parse(
+      (await f.send(endpoint, undefined, adminCookie)).body,
+    );
+    const ownerRead = await f.send(
+      endpoint,
+      { action: "watch-read", draftId: source, target: watchTarget },
+      adminCookie,
+      { "X-ArrPilot-Csrf": ownerContext.csrf },
+    );
+    expect(JSON.parse(ownerRead.body)).toMatchObject({
+      state: "watch-read",
+      result: { state: "visible", entry: { status: "unknown", version: 0 } },
+    });
+    const ownerTaste = await f.send(
+      endpoint,
+      { action: "taste-read", draftId: source },
+      adminCookie,
+      { "X-ArrPilot-Csrf": ownerContext.csrf },
+    );
+    expect(JSON.parse(ownerTaste.body)).toMatchObject({
+      state: "taste-read",
+      result: {
+        state: "visible",
+        preference: { version: 0, likedGenres: [], excludedGenres: [] },
+      },
+    });
+    const roleEndpoint = "/api/v1/private/admin/roles";
+    const view = JSON.parse(
+      (await f.send(roleEndpoint + "?page=1", undefined, adminCookie)).body,
+    );
+    const target = view.targets.find(
+        (a) => a.email === "custom-family@fixture.invalid",
+      ),
+      pinned = view.sources.find((s) => s.id === source),
+      grant = target.grants.find((g) => g.sourceId === source);
+    const revoked = await f.send(
+      roleEndpoint + "/command",
+      {
+        command: {
+          action: "source-grant",
+          email: target.email,
+          expectedRoleKey: target.roleKey,
+          expectedRoleRevision: target.roleRevision,
+          expectedAssignmentRevision: target.assignmentRevision,
+          sourceId: source,
+          sourceRevision: pinned.revision,
+          expectedLevel: grant.level,
+          expectedGrantRevision: grant.revision,
+          level: "none",
+        },
+        password: f.adminPassword,
+        code: localPreviewFixtureCode(),
+        confirmed: true,
+      },
+      adminCookie,
+    );
+    expect(revoked.status).toBe(200);
+    const deny = await call({
+      action: "library-search",
+      query: { sources: [source], kind: "film", pageSize: 20 },
+    });
+    expect(JSON.parse(deny.body)).toEqual({ state: "denied" });
+    const grouped = await call({
+      action: "grouped-calendar",
+      query: {
+        sources: [{ source, kind: "radarr" }],
+        window: { from: "2027-01-01", to: "2027-01-14" },
+        page: 1,
+      },
+    });
+    expect(JSON.parse(grouped.body)).toEqual({ state: "denied" });
+    const tasteDenied = await call({ action: "taste-read", draftId: source });
+    expect(JSON.parse(tasteDenied.body)).toEqual({ state: "denied" });
+    expect(relay.hits).toHaveLength(beforeRevoke);
+    // Session still has catalogue capability, but its source selection is gone.
+    await page
+      .getByRole("button", { name: "Vue d’ensemble", exact: true })
+      .click();
+    await page
+      .getByRole("region", { name: "Instances autorisées" })
+      .getByRole("button", { name: "Actualiser" })
+      .click();
+    await expect(page.getByText("Aucune instance accessible.")).toBeVisible();
+    await expect(
+      page.getByText("Fictional film 21", { exact: true }),
+    ).toHaveCount(0);
+  } finally {
+    await f.close();
+  }
 });

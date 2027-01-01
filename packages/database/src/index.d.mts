@@ -192,3 +192,11 @@ export type {
 export function createPasskeyRelyingParty(
   origin: string,
 ): Promise<import("./web-passkey-contract.mjs").PasskeyRelyingParty>;
+export type {
+  CustomSourceReadAuthorization,
+  CustomMcpSourceReadAuthorization,
+  CustomWebSourceReadAuthorization,
+  WebBusinessRoleProof,
+} from "./web-business-role-contract.mjs";
+
+export type { CustomCommandWebProof } from "./custom-native-authority.mjs";

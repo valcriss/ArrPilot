@@ -37,7 +37,7 @@ function ownerSnapshot(
     )
     .get(actor);
   if (typeof row?.email !== "string") return null;
-  const account = readPasswordRecoverySnapshot(db, row.email);
+  const account = readPasswordRecoverySnapshot(db, row.email, true);
   return account?.id === actor ? { session, account } : null;
 }
 function validOwner(actor: unknown, digest: unknown): digest is Uint8Array {
@@ -65,9 +65,16 @@ export function readOwnRecoveryCodeCountUnderLease(
       const a = snapshot.account;
       const count = db
         .prepare(
-          "SELECT count(*) AS n FROM account_recovery_codes WHERE user_id=? AND role_key=? AND factor_id=? AND credential_at_ms=?",
+          "SELECT count(*) AS n FROM account_recovery_codes WHERE user_id=? AND role_key=? AND factor_id=? AND credential_at_ms=? AND role_revision IS ? AND assignment_revision=?",
         )
-        .get(actor, a.role, a.factor, a.credentialAt)?.n;
+        .get(
+          actor,
+          a.role,
+          a.factor,
+          a.credentialAt,
+          a.roleRevision,
+          a.assignmentRevision,
+        )?.n;
       return typeof count === "number" &&
         Number.isInteger(count) &&
         count >= 0 &&
@@ -168,7 +175,7 @@ export async function generateOwnWebRecoveryCodesUnderLease(
         actor,
       );
       const insert = db.prepare(
-        "INSERT INTO account_recovery_codes VALUES(?,?,?,?,?,?)",
+        "INSERT INTO account_recovery_codes VALUES(?,?,?,?,?,?,?,?)",
       );
       for (const row of rows)
         insert.run(
@@ -178,6 +185,8 @@ export async function generateOwnWebRecoveryCodesUnderLease(
           account.factor,
           account.credentialAt,
           now,
+          account.roleRevision,
+          account.assignmentRevision,
         );
       recordAccountSecurityNotification(
         db,

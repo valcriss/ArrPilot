@@ -65,7 +65,8 @@ function readResetTarget(db: DatabaseSync, email: string): ResetTarget | null {
   )
     return null;
   const account = readAccountMfaState(db, row.id);
-  if (!account || account.factor !== "missing") return null;
+  if (!account || account.factor !== "missing" || account.roleRevision !== null)
+    return null;
   return {
     assurance: "password-only",
     policyRevision: account.policyRevision,

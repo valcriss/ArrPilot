@@ -4,11 +4,30 @@ const policies = new Set(["all", "administrator", "optional"]);
 const roles = new Set(["administrator", "user", "observer"]);
 const states = new Set(["missing", "pending", "confirmed"]);
 const levels = new Set(["password-only", "mfa"]);
-export function signInDisposition({ policy, role, factor, active }) {
+// This is an internal identity shape, not an assertion that the role exists.
+// The database must independently validate the exact stored definition.
+export function validMfaRoleBinding(role, roleRevision) {
+  if (roles.has(role))
+    return roleRevision === null || roleRevision === undefined;
+  return (
+    typeof role === "string" &&
+    /^custom:[a-z0-9][a-z0-9-]{0,47}$/u.test(role) &&
+    Number.isInteger(roleRevision) &&
+    roleRevision >= 1 &&
+    roleRevision <= 2147483647
+  );
+}
+export function signInDisposition({
+  policy,
+  role,
+  roleRevision,
+  factor,
+  active,
+}) {
   if (
     active !== true ||
     !policies.has(policy) ||
-    !roles.has(role) ||
+    !validMfaRoleBinding(role, roleRevision) ||
     !states.has(factor)
   )
     return "blocked";

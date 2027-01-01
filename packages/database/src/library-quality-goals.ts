@@ -1,3 +1,8 @@
+import { readCustomSourceProofUnderSnapshot } from "./web-business-role.js";
+import type {
+  CustomSourceReadAuthorization,
+  CustomWebSourceReadAuthorization,
+} from "./web-business-role-contract.mjs";
 import { readLiveSessionAssurance } from "./mfa-policy-store.mjs";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -14,6 +19,7 @@ import type {
   LibraryQualityGoalBinding,
   LibraryQualityGoalDraft,
   LibraryQualityGoalAuthorization,
+  LibraryQualityGoalMutationAuthorization,
   LibraryQualityGoalReadAuthorization,
   LibraryQualityGoalProgress,
   LibraryQualityGoalDefinition,
@@ -55,6 +61,64 @@ function isReadAuthorization(a: unknown): a is {
   authorizeRead: (actor: string, source: string, revision: string) => boolean;
 } {
   return exact(a, ["authorizeRead"]) && typeof a.authorizeRead === "function";
+}
+type CustomGoalReadAuth = { customRead: CustomSourceReadAuthorization } & (
+  | { sessionDigest: Uint8Array }
+  | {
+      authorizeRead: (
+        actor: string,
+        source: string,
+        revision: string,
+      ) => boolean;
+    }
+);
+function isCustomGoalReadAuth(a: unknown): a is CustomGoalReadAuth {
+  if (!a || typeof a !== "object") return false;
+  const r = a as Record<string, unknown>,
+    proof = r.customRead as CustomSourceReadAuthorization | undefined;
+  if (!proof || typeof proof !== "object" || !Array.isArray(proof.permissions))
+    return false;
+  if (exact(a, ["sessionDigest", "customRead"]))
+    return (
+      "sessionDigest" in proof &&
+      !("channel" in proof) &&
+      a.sessionDigest instanceof Uint8Array &&
+      proof.sessionDigest instanceof Uint8Array &&
+      a.sessionDigest.length === 32 &&
+      proof.sessionDigest.length === 32 &&
+      timingSafeEqual(a.sessionDigest, proof.sessionDigest)
+    );
+  return (
+    exact(a, ["authorizeRead", "customRead"]) &&
+    typeof a.authorizeRead === "function" &&
+    "channel" in proof &&
+    proof.channel === "mcp"
+  );
+}
+type CustomGoalWriteAuth = {
+  sessionDigest: Uint8Array;
+  customRead: CustomWebSourceReadAuthorization;
+};
+function isCustomGoalWriteAuth(a: unknown): a is CustomGoalWriteAuth {
+  return (
+    isCustomGoalReadAuth(a) &&
+    "sessionDigest" in a &&
+    "sessionDigest" in a.customRead &&
+    !("channel" in a.customRead) &&
+    [
+      "library:read",
+      "preferences:read",
+      "preferences:write",
+      "quality:read",
+    ].every((permission) =>
+      a.customRead.permissions.some((p) => p === permission),
+    )
+  );
+}
+function validMutationAuthorization(
+  a: unknown,
+): a is LibraryQualityGoalMutationAuthorization {
+  return validAuthorization(a) || isCustomGoalWriteAuth(a);
 }
 const denied = { state: "not-visible" as const },
   invalid = { state: "invalid" as const },
@@ -429,43 +493,72 @@ function validSession(
     now - row.last < dayMs
   );
 }
-function currentGoalSource(db: DatabaseSync, actor: string, source: string) {
+function currentGoalSource(
+  db: DatabaseSync,
+  actor: string,
+  source: string,
+  customRead?: CustomSourceReadAuthorization,
+) {
   const current = db
     .prepare(
-      `SELECT i.kind,c.base_url AS baseUrl,c.api_key_envelope AS envelope,c.address,c.activated_at_ms AS activated,c.version,c.activation_id AS activationId,r.key AS role
+      `SELECT i.kind,c.base_url AS baseUrl,c.api_key_envelope AS envelope,c.address,c.activated_at_ms AS activated,c.version,c.activation_id AS activationId,r.key AS role,r.is_builtin AS builtin
     FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id JOIN arr_instance_grants g ON g.instance_id=i.id JOIN user_accounts u ON u.id=g.user_id JOIN roles r ON r.key=u.role_key
-    WHERE i.id=? AND i.is_enabled=1 AND u.id=? AND u.is_active=1 AND r.is_builtin=1 AND r.key IN ('administrator','user','observer') AND g.level IN ('read','write') AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id) LIMIT 1`,
+    WHERE i.id=? AND i.is_enabled=1 AND u.id=? AND u.is_active=1 AND g.level IN ('read','write') AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id) LIMIT 1`,
     )
     .get(source, actor);
   if (!current || !text(current.activationId, uuid)) return null;
-  const revision = createHash("sha256")
-    .update(
-      JSON.stringify([
-        source,
-        current.kind,
-        current.baseUrl,
-        current.envelope,
-        current.address,
-        String(current.activated),
-        current.version,
-        current.activationId,
-      ]),
+  let suffix: readonly unknown[] = [];
+  if (current.builtin === 1) {
+    if (
+      customRead ||
+      !["administrator", "user", "observer"].includes(String(current.role))
     )
-    .digest("hex");
+      return null;
+  } else if (current.builtin === 0 && customRead) {
+    const proof = readCustomSourceProofUnderSnapshot(
+      db,
+      actor,
+      source,
+      customRead,
+      ["preferences:read", "quality:read"],
+    );
+    if (!proof || proof.authority.activationId !== current.activationId)
+      return null;
+    suffix = proof.stampSuffix;
+  } else return null;
+  const pin = [
+    source,
+    current.kind,
+    current.baseUrl,
+    current.envelope,
+    current.address,
+    String(current.activated),
+    current.version,
+    current.activationId,
+  ];
+  const baseRevision = createHash("sha256")
+      .update(JSON.stringify(pin))
+      .digest("hex"),
+    revision = createHash("sha256")
+      .update(JSON.stringify([...pin, ...suffix]))
+      .digest("hex");
   return {
     kind: current.kind,
     role: current.role,
     activationId: current.activationId,
     revision,
+    baseRevision,
   };
 }
+
 function binding(
   db: DatabaseSync,
   actor: string,
   row: Bound,
   editing: boolean,
+  customRead?: CustomSourceReadAuthorization,
 ) {
-  const current = currentGoalSource(db, actor, row.source);
+  const current = currentGoalSource(db, actor, row.source, customRead);
   if (
     !current ||
     current.kind !== (row.target.kind === "film" ? "radarr" : "sonarr") ||
@@ -493,14 +586,23 @@ function authorizeAll(
   db: DatabaseSync,
   actor: string,
   targets: Bound[],
-  auth: LibraryQualityGoalAuthorization,
+  auth: LibraryQualityGoalMutationAuthorization,
   editing: boolean,
   previous?: Uint8Array,
 ) {
   let first: Uint8Array | null = null;
   try {
     for (const row of targets) {
-      if (!binding(db, actor, row, editing)) return null;
+      if (
+        !binding(
+          db,
+          actor,
+          row,
+          editing,
+          isCustomGoalWriteAuth(auth) ? auth.customRead : undefined,
+        )
+      )
+        return null;
       if ("sessionDigest" in auth) {
         if (!validSession(db, actor, auth.sessionDigest, Date.now()))
           return null;
@@ -539,7 +641,8 @@ export function createLibraryQualityGoalUnderLease(
   auth: unknown,
 ): LibraryQualityGoalCreatedResult {
   const draft = parseDraft(raw, Date.now());
-  if (!draft || !validActor(actor) || !validAuthorization(auth)) return invalid;
+  if (!draft || !validActor(actor) || !validMutationAuthorization(auth))
+    return invalid;
   let db: DatabaseSync | null = null;
   let first: Uint8Array | null = null;
   try {
@@ -573,15 +676,19 @@ export function createLibraryQualityGoalUnderLease(
       "INSERT INTO library_quality_goal_targets VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
     );
     for (const [ordinal, row] of draft.targets.entries()) {
-      const activation = binding(db, actor, row, true);
-      if (!activation) return denied;
+      const custom = isCustomGoalWriteAuth(auth) ? auth.customRead : undefined;
+      const activation = binding(db, actor, row, true, custom);
+      const persistedRevision = custom
+        ? currentGoalSource(db, actor, row.source, custom)?.baseRevision
+        : row.sourceRevision;
+      if (!activation || !persistedRevision) return denied;
       const t = row.target;
       insert.run(
         id,
         ordinal,
         row.source,
         activation,
-        row.sourceRevision,
+        persistedRevision,
         t.kind,
         t.kind === "film" ? t.movieId : t.episodeId,
         t.kind === "film" ? t.tmdbId : null,
@@ -690,14 +797,19 @@ function readOwnedDefinition(
   actor: string,
   id: string,
   now: number,
+  customRead?: CustomSourceReadAuthorization,
 ): LibraryQualityGoalDefinition | null {
   const row = db
     .prepare(
-      "SELECT g.criterion,g.due_on AS dueOn,g.status,g.version,g.created_at_ms AS createdAtMs,g.updated_at_ms AS updatedAtMs,r.key AS role FROM library_quality_goals g JOIN user_accounts u ON u.id=g.creator_id JOIN roles r ON r.key=u.role_key WHERE g.id=? AND g.creator_id=? AND u.is_active=1 AND r.is_builtin=1 AND r.key IN ('administrator','user','observer')",
+      "SELECT g.criterion,g.due_on AS dueOn,g.status,g.version,g.created_at_ms AS createdAtMs,g.updated_at_ms AS updatedAtMs,r.key AS role,r.is_builtin AS builtin FROM library_quality_goals g JOIN user_accounts u ON u.id=g.creator_id JOIN roles r ON r.key=u.role_key WHERE g.id=? AND g.creator_id=? AND u.is_active=1",
     )
     .get(id, actor);
   if (
     !row ||
+    (customRead
+      ? row.builtin !== 0
+      : row.builtin !== 1 ||
+        !["administrator", "user", "observer"].includes(String(row.role))) ||
     !criteria.includes(row.criterion as Criterion) ||
     !validDate(row.dueOn) ||
     (row.status !== "active" && row.status !== "paused") ||
@@ -769,19 +881,50 @@ function readOwnedDefinition(
       )
     : null;
   const group = readGroup(db, id, checked.targets, row.createdAtMs, now);
+  let visibleTargets = checked.targets;
+  if (customRead) {
+    const projected: Bound[] = [];
+    for (const target of checked.targets) {
+      const source = currentGoalSource(db, actor, target.source, customRead);
+      if (
+        !source ||
+        source.kind !== (target.target.kind === "film" ? "radarr" : "sonarr") ||
+        source.activationId !== target.activationId ||
+        source.baseRevision !== target.sourceRevision
+      )
+        return null;
+      projected.push({ ...target, sourceRevision: source.revision });
+    }
+    visibleTargets = projected;
+  }
   return {
     ...(group ? { group } : {}),
     id,
     status: row.status,
-    canEdit: row.role === "administrator" || row.role === "user",
+    canEdit:
+      !customRead && (row.role === "administrator" || row.role === "user"),
     version: row.version,
     createdAtMs: row.createdAtMs,
     updatedAtMs: row.updatedAtMs,
     criterion: checked.criterion,
     dueOn: checked.dueOn,
-    targets: checked.targets,
+    targets: visibleTargets,
     progress,
   };
+}
+function verifyCustomGoalRead(
+  db: DatabaseSync,
+  actor: string,
+  targets: Bound[],
+  auth: CustomGoalReadAuth,
+) {
+  return targets.every(
+    (t) =>
+      !!binding(db, actor, t, false, auth.customRead) &&
+      ("authorizeRead" in auth
+        ? auth.authorizeRead(actor, t.source, t.sourceRevision) === true
+        : validSession(db, actor, auth.sessionDigest, Date.now())),
+  );
 }
 /** INTERNAL load: includes private binding revisions for the trusted evaluator.
  * Do not expose this object directly in Web/MCP. Every source must still be
@@ -795,7 +938,9 @@ export function loadLibraryQualityGoalUnderLease(
   if (
     !validActor(actor) ||
     !text(id, uuid) ||
-    (!validAuthorization(auth) && !isReadAuthorization(auth))
+    (!validAuthorization(auth) &&
+      !isReadAuthorization(auth) &&
+      !isCustomGoalReadAuth(auth))
   )
     return invalid;
   let db: DatabaseSync | null = null,
@@ -809,9 +954,22 @@ export function loadLibraryQualityGoalUnderLease(
     db.exec(
       "PRAGMA trusted_schema=OFF;PRAGMA foreign_keys=ON;PRAGMA query_only=ON;BEGIN",
     );
-    const value = readOwnedDefinition(db, actor, id, Date.now());
+    const custom = isCustomGoalReadAuth(auth) ? auth : null;
+    const value = readOwnedDefinition(
+      db,
+      actor,
+      id,
+      Date.now(),
+      custom?.customRead,
+    );
     if (!value) return denied;
-    if (isReadAuthorization(auth)) {
+    if (custom) {
+      if (
+        !verifyCustomGoalRead(db, actor, value.targets, custom) ||
+        !verifyCustomGoalRead(db, actor, value.targets, custom)
+      )
+        return denied;
+    } else if (isReadAuthorization(auth)) {
       const verified = () =>
         value.targets.every(
           (row) =>
@@ -819,7 +977,7 @@ export function loadLibraryQualityGoalUnderLease(
             auth.authorizeRead(actor, row.source, row.sourceRevision) === true,
         );
       if (!verified() || !verified()) return denied;
-    } else {
+    } else if (validAuthorization(auth)) {
       first = authorizeAll(db, actor, value.targets, auth, false);
       if (!first) return denied;
       const last = authorizeAll(db, actor, value.targets, auth, false, first);
@@ -828,7 +986,7 @@ export function loadLibraryQualityGoalUnderLease(
       } finally {
         last?.fill(0);
       }
-    }
+    } else return denied;
     db.exec("COMMIT");
     return { state: "loaded" as const, definition: value };
   } catch {
@@ -895,7 +1053,11 @@ export function recordLibraryQualityGoalProgressUnderLease(
   raw: unknown,
   auth: unknown,
 ): LibraryQualityGoalRecordedResult {
-  if (!validActor(actor) || !text(id, uuid) || !validAuthorization(auth))
+  if (
+    !validActor(actor) ||
+    !text(id, uuid) ||
+    !validMutationAuthorization(auth)
+  )
     return invalid;
   let db: DatabaseSync | null = null,
     first: Uint8Array | null = null;
@@ -913,7 +1075,13 @@ export function recordLibraryQualityGoalProgressUnderLease(
       return unavailable;
     db.exec("PRAGMA synchronous=FULL;BEGIN IMMEDIATE");
     const now = Date.now();
-    const value = readOwnedDefinition(db, actor, id, now);
+    const value = readOwnedDefinition(
+      db,
+      actor,
+      id,
+      now,
+      isCustomGoalWriteAuth(auth) ? auth.customRead : undefined,
+    );
     if (!value || value.status !== "active") return denied;
     first = authorizeAll(db, actor, value.targets, auth, true);
     if (!first) return denied;
@@ -997,7 +1165,9 @@ export function listLibraryQualityGoalsUnderLease(
 ): LibraryQualityGoalListedResult {
   if (
     !validActor(actor) ||
-    (!validAuthorization(auth) && !isReadAuthorization(auth)) ||
+    (!validAuthorization(auth) &&
+      !isReadAuthorization(auth) &&
+      !isCustomGoalReadAuth(auth)) ||
     !exact(raw, ["sources", "page"]) ||
     !int(raw.page, 1, 100) ||
     !Array.isArray(raw.sources) ||
@@ -1020,12 +1190,20 @@ export function listLibraryQualityGoalsUnderLease(
       "PRAGMA trusted_schema=OFF;PRAGMA foreign_keys=ON;PRAGMA query_only=ON;BEGIN",
     );
     const now = Date.now();
+    const custom = isCustomGoalReadAuth(auth) ? auth : null;
     const role = db
       .prepare(
-        "SELECT r.key FROM user_accounts u JOIN roles r ON r.key=u.role_key WHERE u.id=? AND u.is_active=1 AND r.is_builtin=1 AND r.key IN ('administrator','user','observer')",
+        "SELECT r.key,r.is_builtin AS builtin FROM user_accounts u JOIN roles r ON r.key=u.role_key WHERE u.id=? AND u.is_active=1",
       )
       .get(actor);
-    if (!role) return denied;
+    if (
+      !role ||
+      (custom
+        ? role.builtin !== 0
+        : role.builtin !== 1 ||
+          !["administrator", "user", "observer"].includes(String(role.key)))
+    )
+      return denied;
     if (
       "sessionDigest" in auth &&
       !validSession(db, actor, auth.sessionDigest, now)
@@ -1042,12 +1220,15 @@ export function listLibraryQualityGoalsUnderLease(
       value: NonNullable<ReturnType<typeof readOwnedDefinition>>,
     ) => {
       if (!value.targets.every((row) => sources.has(row.source))) return false;
+      if (custom)
+        return verifyCustomGoalRead(db!, actor, value.targets, custom);
       if (isReadAuthorization(auth))
         return value.targets.every(
           (row) =>
             !!binding(db!, actor, row, false) &&
             auth.authorizeRead(actor, row.source, row.sourceRevision) === true,
         );
+      if (!validAuthorization(auth)) return false;
       const token = authorizeAll(db!, actor, value.targets, auth, false);
       try {
         return !!token;
@@ -1057,8 +1238,17 @@ export function listLibraryQualityGoalsUnderLease(
     };
     for (const row of rows) {
       if (!text(row.id, uuid)) return unavailable;
-      const value = readOwnedDefinition(db, actor, row.id, now);
-      if (!value) return unavailable;
+      const value = readOwnedDefinition(
+        db,
+        actor,
+        row.id,
+        now,
+        custom?.customRead,
+      );
+      if (!value) {
+        if (custom) continue;
+        return unavailable;
+      }
       if (checked(value)) visible.push(value);
     }
     if (!visible.every(checked)) return denied;
@@ -1072,7 +1262,7 @@ export function listLibraryQualityGoalsUnderLease(
       state: "listed" as const,
       page,
       total: visible.length,
-      canEdit: role.key !== "observer",
+      canEdit: !custom && role.key !== "observer",
       definitions: visible.slice((page - 1) * 20, page * 20),
     };
   } catch {
@@ -1094,7 +1284,7 @@ export function manageLibraryQualityGoalUnderLease(
 ): LibraryQualityGoalManagedResult {
   if (
     !validActor(actor) ||
-    !validAuthorization(auth) ||
+    !validMutationAuthorization(auth) ||
     !exact(raw, ["id", "action", "expectedVersion"]) ||
     !text(raw.id, uuid) ||
     !int(raw.expectedVersion, 1, 2147483646) ||
@@ -1127,10 +1317,12 @@ export function manageLibraryQualityGoalUnderLease(
         "SELECT r.key FROM user_accounts u JOIN roles r ON r.key=u.role_key WHERE u.id=? AND u.is_active=1 AND r.is_builtin=1 AND r.key IN ('administrator','user')",
       )
       .get(actor);
-    if (!role) return denied;
-    const value = readOwnedDefinition(db, actor, id, now);
+    const custom = isCustomGoalWriteAuth(auth) ? auth.customRead : undefined;
+    if (!role && !custom) return denied;
+    const value = readOwnedDefinition(db, actor, id, now, custom);
     if (!value) return denied;
-    const mustBind = action === "resume" || !("sessionDigest" in auth);
+    const mustBind =
+      !!custom || action === "resume" || !("sessionDigest" in auth);
     if (mustBind) {
       first = authorizeAll(db, actor, value.targets, auth, true);
       if (!first) return denied;
@@ -1555,14 +1747,29 @@ export function readLibraryQualityGoalScheduleUnderLease(
   if (
     !validActor(actor) ||
     !text(id, uuid) ||
-    (!validAuthorization(auth) && !isReadAuthorization(auth))
+    (!validAuthorization(auth) &&
+      !isReadAuthorization(auth) &&
+      !isCustomGoalReadAuth(auth))
   )
     return invalid;
   return (
     scheduleRead(canonical, (db): ScheduleResult => {
-      const d = readOwnedDefinition(db, actor, id, Date.now());
+      const custom = isCustomGoalReadAuth(auth) ? auth : null;
+      const d = readOwnedDefinition(
+        db,
+        actor,
+        id,
+        Date.now(),
+        custom?.customRead,
+      );
       if (!d) return denied;
-      if (validAuthorization(auth) && "sessionDigest" in auth) {
+      if (custom) {
+        if (
+          !verifyCustomGoalRead(db, actor, d.targets, custom) ||
+          !verifyCustomGoalRead(db, actor, d.targets, custom)
+        )
+          return denied;
+      } else if (validAuthorization(auth) && "sessionDigest" in auth) {
         if (!validSession(db, actor, auth.sessionDigest, Date.now()))
           return denied;
       } else if (isReadAuthorization(auth)) {
@@ -1908,21 +2115,26 @@ function visibleNoticeGoal(
   auth: LibraryQualityGoalReadAuthorization,
   scope: string[] | null,
 ) {
-  const d = readOwnedDefinition(db, actor, id, Date.now());
+  const custom = isCustomGoalReadAuth(auth) ? auth : null;
+  const d = readOwnedDefinition(db, actor, id, Date.now(), custom?.customRead);
   if (
     !d ||
     !d.targets.every(
       (t) =>
-        !!binding(db, actor, t, false) && (!scope || scope.includes(t.source)),
+        !!binding(db, actor, t, false, custom?.customRead) &&
+        (!scope || scope.includes(t.source)),
     )
   )
     return null;
+  if (custom)
+    return verifyCustomGoalRead(db, actor, d.targets, custom) ? d : null;
   if (isReadAuthorization(auth))
     return d.targets.every(
       (t) => auth.authorizeRead(actor, t.source, t.sourceRevision) === true,
     )
       ? d
       : null;
+  if (!validAuthorization(auth)) return null;
   const first = authorizeAll(db, actor, d.targets, auth, false);
   if (!first) return null;
   first.fill(0);
@@ -1997,7 +2209,9 @@ export function readLibraryQualityGoalNoticePreferenceUnderLease(
   if (
     !validActor(actor) ||
     !text(goalId, uuid) ||
-    (!validAuthorization(auth) && !isReadAuthorization(auth)) ||
+    (!validAuthorization(auth) &&
+      !isReadAuthorization(auth) &&
+      !isCustomGoalReadAuth(auth)) ||
     !noticeScope(scope, auth)
   )
     return invalid;
@@ -2052,7 +2266,9 @@ export function listLibraryQualityGoalNoticesUnderLease(
 ): NoticeResult {
   if (
     !validActor(actor) ||
-    (!validAuthorization(auth) && !isReadAuthorization(auth)) ||
+    (!validAuthorization(auth) &&
+      !isReadAuthorization(auth) &&
+      !isCustomGoalReadAuth(auth)) ||
     !exact(raw, ["page", "sources", "unreadOnly"]) ||
     !int(raw.page, 1, 25) ||
     typeof raw.unreadOnly !== "boolean" ||

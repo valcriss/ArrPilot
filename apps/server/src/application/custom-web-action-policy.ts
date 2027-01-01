@@ -1,0 +1,272 @@
+import type { CustomSourceReadAuthorization } from "@arrpilot/database";
+import {
+  requiredBusinessPermissions,
+  type BusinessPermission,
+} from "@arrpilot/security";
+
+// Explicit read and owner-local preference surface. Every unclassified operation, preview,
+// native mutation, notification/aggregate or administration stays denied for
+// custom roles until its individual permission and source gates are wired.
+export function customWebReadPermissions(
+  input: unknown,
+): readonly BusinessPermission[] | null {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const row = input as Record<string, unknown>;
+  switch (row.action) {
+    case "list":
+      return ["library:read"];
+    case "read":
+      return ["library:read", "health:read"];
+    case "library-statistics":
+      return ["library:read", "statistics:read", "health:read"];
+    case "library-growth":
+      return ["library:read", "statistics:read"];
+    case "health-history":
+      return ["library:read", "health:read"];
+    case "download-observations":
+      return ["library:read", "downloads:read", "history:read"];
+    case "source-diagnostics":
+    case "source-diagnostics-group":
+    case "source-incidents":
+      return [
+        "library:read",
+        "diagnostics:read",
+        "health:read",
+        "downloads:read",
+        "history:read",
+      ];
+    case "diagnostic-report":
+      return [
+        "library:read",
+        "diagnostics:read",
+        "health:read",
+        "downloads:read",
+        "history:read",
+        "supervision:read",
+      ];
+    case "library-overview":
+      return ["library:read", "statistics:read"];
+    case "library-recently-added":
+      return ["library:read", "statistics:read"];
+    case "library-search":
+    case "library-media-versions":
+      return ["library:read", "quality:read"];
+    case "quality-goal-list":
+    case "quality-goal-read":
+    case "quality-goal-schedule":
+    case "quality-goal-notices":
+    case "quality-goal-notice-preference":
+    case "quality-goal-preview-group":
+      return ["library:read", "preferences:read", "quality:read"];
+    case "quality-goal-create":
+    case "quality-goal-refresh":
+    case "quality-goal-manage":
+      return [
+        "library:read",
+        "preferences:read",
+        "preferences:write",
+        "quality:read",
+      ];
+    case "watch-calendar":
+      return ["library:read", "calendar:read", "preferences:read"];
+    case "watch-read":
+    case "watch-series":
+    case "lists-read":
+    case "lists-presence":
+    case "taste-read":
+    case "taste-candidates":
+    case "preference-read":
+      return ["library:read", "preferences:read"];
+    case "watch-save":
+    case "lists-save":
+    case "taste-save":
+    case "preference-save":
+      return ["library:read", "preferences:read", "preferences:write"];
+    case "season-calendar":
+    case "grouped-calendar":
+    case "calendar-overview":
+    case "calendar-export":
+      return ["library:read", "calendar:read"];
+    case "review":
+      switch (row.review) {
+        case "wanted": {
+          const q = row.query as Record<string, unknown> | null;
+          return q?.targetedSearch ? null : ["library:read", "quality:read"];
+        }
+        case "quality":
+          return ["library:read", "quality:read"];
+        case "queue":
+          return ["library:read", "downloads:read"];
+        case "history":
+          return ["library:read", "history:read"];
+        case "download-diagnostics":
+          return [
+            "library:read",
+            "diagnostics:read",
+            "downloads:read",
+            "history:read",
+          ];
+        case "media-evidence":
+          return ["library:read", "quality:read"];
+        case "media-diagnostics":
+          return ["library:read", "diagnostics:read", "quality:read"];
+        case "radarr-collections":
+          return ["library:read"];
+        case "radarr-page": {
+          const q = row.query as Record<string, unknown> | null;
+          return q?.includeStatistics
+            ? ["library:read", "statistics:read", "health:read"]
+            : ["library:read", "health:read"];
+        }
+        case "monitoring-summary":
+          return ["library:read", "quality:read"];
+        default:
+          return null;
+      }
+    default:
+      return null;
+  }
+}
+/** Wanted/monitoring can still be viewed without permission to see one's
+ * local choices; watch status and tastes can be read without local write authority.
+ * Include the optional proof only when the live role has it. */
+export function customWebOptionalReadPermissions(
+  input: unknown,
+  available: readonly BusinessPermission[],
+): readonly BusinessPermission[] {
+  if (
+    !available.includes("preferences:read") ||
+    !input ||
+    typeof input !== "object"
+  )
+    return [];
+  const row = input as Record<string, unknown>;
+  if (
+    (row.action === "watch-read" || row.action === "taste-read") &&
+    customWebRoleAllows(available, ["preferences:write"])
+  )
+    return ["preferences:write"];
+  return row.action === "review" &&
+    (row.review === "wanted" || row.review === "monitoring-summary")
+    ? ["preferences:read"]
+    : [];
+}
+export function customWebRoleAllows(
+  available: readonly BusinessPermission[],
+  required: readonly BusinessPermission[],
+) {
+  return required.every(
+    (permission) =>
+      requiredBusinessPermissions(permission)?.every((item) =>
+        available.includes(item),
+      ) === true,
+  );
+}
+
+/** Only trusted, authenticated Web action classification may carry a custom
+ * role into a native adapter. Production OAuth remains read-only. Distinguish
+ * absent proof (unchanged builtin path) from a refused custom proof. */
+export function customNativeWebProof(
+  proof: CustomSourceReadAuthorization | undefined,
+  channel: "web" | "mcp",
+  sessionDigest: Uint8Array,
+  permission: BusinessPermission,
+) {
+  if (proof === undefined) return undefined;
+  if (
+    channel !== "web" ||
+    "channel" in proof ||
+    !proof.permissions.includes(permission) ||
+    proof.sessionDigest.length !== 32 ||
+    sessionDigest.length !== 32 ||
+    !proof.sessionDigest.every((v, i) => v === sessionDigest[i])
+  )
+    return null;
+  return Object.freeze({
+    channel: "web" as const,
+    roleKey: proof.roleKey,
+    roleRevision: proof.roleRevision,
+    assignmentRevision: proof.assignmentRevision,
+  });
+}
+
+/** Separate journal/transport context. Not part of a raw candidate payload. */
+export function customCommandWebProof(
+  proof: CustomSourceReadAuthorization | undefined,
+  channel: "web" | "mcp",
+  operation: "targeted-search" | "release-grab",
+  sessionDigest?: Uint8Array,
+) {
+  if (proof === undefined) return undefined;
+  if ("channel" in proof) return null;
+  const verified = customNativeWebProof(
+    proof,
+    channel,
+    sessionDigest ?? proof.sessionDigest,
+    operation === "targeted-search" ? "downloads:write" : "release:grab",
+  );
+  return verified
+    ? Object.freeze({
+        ...verified,
+        operation,
+        sessionDigest: proof.sessionDigest,
+      })
+    : null;
+}
+
+type PreferenceWriteGuard = (
+  actor: string,
+  source: string,
+  revision: string,
+) => Uint8Array | null;
+/** Preserve the legacy argument shape for built-in sessions and append the
+ * trusted role proof only for delegated Web/MCP owner-data operations. */
+export function customPreferenceReadArgs(
+  proof: CustomSourceReadAuthorization | undefined,
+): [
+  session?: Uint8Array | undefined,
+  guard?: PreferenceWriteGuard | undefined,
+  custom?: CustomSourceReadAuthorization | undefined,
+] {
+  return proof ? [undefined, undefined, proof] : [];
+}
+export function customPreferenceWriteArgs(
+  guard: PreferenceWriteGuard | undefined,
+  proof: CustomSourceReadAuthorization | undefined,
+): [
+  guard?: PreferenceWriteGuard | undefined,
+  custom?: CustomSourceReadAuthorization | undefined,
+] {
+  return proof ? [guard, proof] : guard ? [guard] : [];
+}
+
+/** Only business read actions already admitted by the production source
+ * policy. These flags are presentation hints; every POST still reauthorizes. */
+export function projectProductionBusinessCapabilities(
+  identity: import("@arrpilot/database").WebBusinessRoleProof,
+  configured: boolean,
+) {
+  const allows = (action: string, review?: string) => {
+    if (!configured) return false;
+    if (identity.kind === "builtin") return true;
+    const required = customWebReadPermissions({
+      action,
+      ...(review ? { review } : {}),
+    });
+    return (
+      required !== null && customWebRoleAllows(identity.permissions, required)
+    );
+  };
+  return {
+    administrator:
+      identity.kind === "builtin" && identity.roleKey === "administrator",
+    configured,
+    sources: allows("list"),
+    catalogue: allows("library-search"),
+    statistics: allows("library-overview"),
+    queue: allows("review", "queue"),
+    calendar: allows("grouped-calendar"),
+    watch: allows("watch-read"),
+    taste: allows("taste-read"),
+  };
+}

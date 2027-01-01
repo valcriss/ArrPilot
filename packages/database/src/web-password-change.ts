@@ -38,7 +38,7 @@ function ownSnapshot(
     )
     .get(actor);
   if (typeof row?.email !== "string") return null;
-  const account = readPasswordRecoverySnapshot(db, row.email);
+  const account = readPasswordRecoverySnapshot(db, row.email, true);
   return account?.id === actor ? { session, account } : null;
 }
 /** Caller holds verified startup lease and provides the admitted session's

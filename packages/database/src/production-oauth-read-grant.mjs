@@ -1,5 +1,10 @@
 import { Buffer } from "node:buffer";
-import { parseProductionOAuthReadScopes } from "@arrpilot/security";
+import { readCustomRoleDefinition } from "./custom-role-store.mjs";
+import { readCurrentCustomObservationAuthority } from "./custom-role-authority.mjs";
+import {
+  parseProductionOAuthReadScopes,
+  requiredBusinessPermissions,
+} from "@arrpilot/security";
 import {
   createHash,
   createHmac,
@@ -13,6 +18,7 @@ import { URL } from "node:url";
 import { isSupportedWalEngine } from "./wal-maintenance.mjs";
 import {
   readLiveSessionAssurance,
+  readAccountMfaState,
   insertGrantAssuranceWithinWriter,
   readLiveGrantAssurance,
 } from "./mfa-policy-store.mjs";
@@ -41,11 +47,45 @@ function clientKind(clientId) {
   return null;
 }
 const activeAccount =
-  "account.is_active=1 AND role.is_builtin=1 AND role.key IN ('administrator','user','observer') AND EXISTS(SELECT 1 FROM account_password_credentials WHERE user_id=account.id)";
+  "account.is_active=1 AND ( (role.is_builtin=1 AND role.key IN ('administrator','user','observer')) OR role.is_builtin=0 ) AND EXISTS(SELECT 1 FROM account_password_credentials WHERE user_id=account.id)";
 const currentSession = `session.revoked_at_ms IS NULL AND session.created_at_ms>0 AND session.last_activity_at_ms>=session.created_at_ms AND session.last_activity_at_ms<=? AND session.absolute_expires_at_ms-session.created_at_ms<=${30 * day} AND session.absolute_expires_at_ms>? AND ?-session.last_activity_at_ms<${day} AND ${activeAccount}`;
 const currentSource =
   "grant_row.level IN ('read','write') AND source.is_enabled=1 AND source.kind IN ('sonarr','radarr') AND EXISTS(SELECT 1 FROM arr_instance_connections WHERE instance_id=source.id) AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts WHERE instance_id=source.id)";
 
+function liveRoleScope(db, actor, scopes) {
+  const row = db
+    .prepare(
+      "SELECT u.role_key AS roleKey,r.is_builtin AS builtin FROM user_accounts u JOIN roles r ON r.key=u.role_key WHERE u.id=? AND u.is_active=1",
+    )
+    .get(actor);
+  if (!row) return null;
+  if (
+    row.builtin === 1 &&
+    ["administrator", "user", "observer"].includes(row.roleKey)
+  )
+    return { kind: "builtin" };
+  if (row.builtin !== 0) return null;
+  const account = readAccountMfaState(db, actor);
+  const role = readCustomRoleDefinition(db, row.roleKey);
+  if (
+    !role ||
+    !account ||
+    account.role !== role.key ||
+    account.roleRevision !== role.revision ||
+    !scopes.every((scope) =>
+      requiredBusinessPermissions(scope)?.every((permission) =>
+        role.permissions.includes(permission),
+      ),
+    )
+  )
+    return null;
+  return {
+    kind: "custom",
+    roleKey: role.key,
+    roleRevision: role.revision,
+    assignmentRevision: account.assignmentRevision,
+  };
+}
 /** Internal durable production library-read consent. Only a verified startup
  * lease may expose it. The provider must already have admitted exact client
  * identity and the selected private source pins before activation. Account and
@@ -208,7 +248,8 @@ export function createProductionOAuthReadGrantStore(
       .get(row.user_id);
     if (
       !present ||
-      !readLiveGrantAssurance(db, row.grant_digest, row.user_id, now)
+      !readLiveGrantAssurance(db, row.grant_digest, row.user_id, now) ||
+      !liveRoleScope(db, row.user_id, ["library:read", ...additionalScopes])
     ) {
       revoke(db, row.grant_digest);
       return null;
@@ -219,6 +260,27 @@ export function createProductionOAuthReadGrantStore(
       )
       .all(row.grant_digest, row.user_id)
       .map((source) => source.id);
+    const role = liveRoleScope(db, row.user_id, [
+      "library:read",
+      ...additionalScopes,
+    ]);
+    if (!role) {
+      revoke(db, row.grant_digest);
+      return null;
+    }
+    if (
+      role.kind === "custom" &&
+      sources.some(
+        (source) =>
+          !readCurrentCustomObservationAuthority(db, row.user_id, source, [
+            "library:read",
+            ...additionalScopes,
+          ]),
+      )
+    ) {
+      revoke(db, row.grant_digest);
+      return null;
+    }
     const keep = new Set(sources);
     for (const { id } of db
       .prepare(
@@ -233,7 +295,7 @@ export function createProductionOAuthReadGrantStore(
       revoke(db, row.grant_digest);
       return null;
     }
-    return { sources, additionalScopes };
+    return { sources, additionalScopes, role };
   }
   const exact = (db, clientId, id) =>
     db
@@ -241,7 +303,7 @@ export function createProductionOAuthReadGrantStore(
         "SELECT * FROM oauth_production_read_grants WHERE grant_digest=? AND issuer_digest=? AND client_digest=?",
       )
       .get(grantDigest(clientId, id), issuerDigest, clientDigest(clientId));
-  function view(row, clientId, grantId, { sources, additionalScopes }) {
+  function view(row, clientId, grantId, { sources, additionalScopes, role }) {
     return Object.freeze({
       id: grantId,
       accountId: row.user_id,
@@ -250,6 +312,16 @@ export function createProductionOAuthReadGrantStore(
       ...(additionalScopes.length ? { additionalScopes } : {}),
       sources: Object.freeze(sources),
       expiresAtMs: row.expires_at_ms,
+      ...(role?.kind === "custom"
+        ? {
+            customRole: Object.freeze({
+              roleKey: role.roleKey,
+              roleRevision: role.roleRevision,
+              assignmentRevision: role.assignmentRevision,
+              grantDigest: row.grant_digest,
+            }),
+          }
+        : {}),
     });
   }
   return Object.freeze({
@@ -309,12 +381,23 @@ export function createProductionOAuthReadGrantStore(
             !readLiveSessionAssurance(db, session.id, accountId, now)
           )
             return false;
+          const role = liveRoleScope(db, accountId, scopes);
+          if (!role) return false;
           const permitted = db.prepare(
             `SELECT source.kind,c.base_url AS baseUrl,c.api_key_envelope AS envelope,c.address,c.activated_at_ms AS activated,c.version,c.activation_id AS activationId FROM arr_instance_grants grant_row JOIN arr_instances source ON source.id=grant_row.instance_id JOIN arr_instance_connections c ON c.instance_id=source.id WHERE grant_row.user_id=? AND grant_row.instance_id=? AND ${currentSource}`,
           );
           for (const source of sources) {
             const row = permitted.get(accountId, source);
-            if (!row) return false;
+            const authority =
+              role.kind === "custom"
+                ? readCurrentCustomObservationAuthority(
+                    db,
+                    accountId,
+                    source,
+                    scopes,
+                  )
+                : null;
+            if (!row || (role.kind === "custom" && !authority)) return false;
             const revision = createHash("sha256")
               .update(
                 JSON.stringify([
@@ -326,6 +409,14 @@ export function createProductionOAuthReadGrantStore(
                   String(row.activated),
                   row.version,
                   row.activationId,
+                  ...(role.kind === "custom"
+                    ? [
+                        role.roleKey,
+                        role.roleRevision,
+                        role.assignmentRevision,
+                        authority.grantRevision,
+                      ]
+                    : []),
                 ]),
               )
               .digest("hex");
@@ -487,7 +578,8 @@ export function createProductionOAuthReadGrantStore(
             `SELECT 1 FROM user_accounts account JOIN roles role ON role.key=account.role_key WHERE account.id=? AND ${activeAccount}`,
           )
           .get(accountId);
-        if (!account) return null;
+        if (!account || !liveRoleScope(db, accountId, ["library:read"]))
+          return null;
         const items = [];
         const rows = db
           .prepare(

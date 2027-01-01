@@ -1,3 +1,5 @@
+import { customNativeWebProof } from "./custom-web-action-policy.js";
+import type { CustomSourceReadAuthorization } from "@arrpilot/database";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { acquireStartupDatabase } from "@arrpilot/database";
@@ -104,6 +106,7 @@ type Store = Pick<
   | "runArrEpisodeMonitoringLedger"
 >;
 type Permission = Readonly<{
+  customRead?: CustomSourceReadAuthorization | undefined;
   signal: AbortSignal;
   stillSignedIn: () => Promise<boolean>;
 }>;
@@ -230,6 +233,13 @@ export function createActiveEpisodeMonitoringExecution(
       !(await cap.permission.stillSignedIn())
     )
       return denied;
+    const customWrite = customNativeWebProof(
+      cap.permission.customRead,
+      cap.channel,
+      cap.sessionDigest,
+      "series:monitor",
+    );
+    if (customWrite === null) return denied;
     const pin = approval.find(sourceId);
     if (!pin) return denied;
     const digest = Buffer.from(pin.keySha256, "hex"),
@@ -244,6 +254,7 @@ export function createActiveEpisodeMonitoringExecution(
           digest,
           token,
           openEnvelope,
+          ...(customWrite ? ([customWrite] as const) : []),
         );
       const binding = await current();
       if (
@@ -287,6 +298,7 @@ export function createActiveEpisodeMonitoringExecution(
               binding.revision,
               binding.activationId,
               binding.writeEpoch,
+              ...(customWrite ? ([customWrite] as const) : []),
             );
       const native = {
         kind: "Sonarr" as const,

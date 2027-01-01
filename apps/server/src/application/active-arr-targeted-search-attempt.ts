@@ -1,5 +1,8 @@
 import { z } from "zod";
-import type { acquireStartupDatabase } from "@arrpilot/database";
+import type {
+  acquireStartupDatabase,
+  CustomCommandWebProof,
+} from "@arrpilot/database";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
 import { createCommandLedgerCoordinator } from "./command-ledger-coordinator.js";
@@ -31,6 +34,7 @@ const attempt = z
   })
   .refine((q) => !q.batch || q.batch.reference !== q.operationId);
 type Authorization = Readonly<{
+  customCommand?: CustomCommandWebProof;
   signal: AbortSignal;
   /** Trusted caller revalidates the explicit execution confirmation, exact
    * session/grant, source write approval epoch, and fresh target eligibility.
@@ -60,6 +64,24 @@ export function createActiveArrTargetedSearchAttempt({
     const q = attempt.safeParse(raw);
     if (!q.success || !actor || !permission || permission.signal.aborted)
       return notSubmitted;
+    const supplied = permission.customCommand;
+    const custom = supplied
+      ? Object.freeze({
+          ...supplied,
+          sourceId: q.data.sourceId,
+          expectedEpoch: q.data.writeEpoch,
+        })
+      : undefined;
+    if (
+      custom &&
+      (q.data.channel !== "web" ||
+        custom.operation !== "targeted-search" ||
+        (supplied?.sourceId !== undefined &&
+          supplied.sourceId !== q.data.sourceId) ||
+        (supplied?.expectedEpoch !== undefined &&
+          supplied.expectedEpoch !== q.data.writeEpoch))
+    )
+      return notSubmitted;
     const pin = approval.find(q.data.sourceId);
     if (!pin) return notSubmitted;
     const digest = Buffer.from(pin.keySha256, "hex");
@@ -73,6 +95,7 @@ export function createActiveArrTargetedSearchAttempt({
           pin.address,
           digest,
           openEnvelope,
+          ...(custom ? ([custom] as const) : []),
         );
       const authorized = async () =>
         !permission.signal.aborted &&
@@ -117,6 +140,7 @@ export function createActiveArrTargetedSearchAttempt({
                 openEnvelope,
                 snapshot.revision,
                 snapshot.writeEpoch,
+                ...(custom ? ([custom] as const) : []),
               ),
       })(
         {
@@ -144,6 +168,7 @@ export function createActiveArrTargetedSearchAttempt({
         store,
         canContinue,
         transport,
+        custom,
       )(actor, {
         sourceId: q.data.sourceId,
         operationId: q.data.operationId,

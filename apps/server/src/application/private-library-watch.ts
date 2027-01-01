@@ -1,3 +1,4 @@
+import { customPreferenceReadArgs } from "./custom-web-action-policy.js";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import { readWebSessionDigest } from "@arrpilot/security";
 import { createPrivateRead } from "./private-arr-draft-inspection.js";
@@ -69,10 +70,15 @@ export function createPrivateLibraryWatch(
         permission,
         async (_r, _i, permit, revision) =>
           (await permit.canContinue())
-            ? options.store.runLibraryWatchStatus(actor, "read", {
-                ...q.data,
-                revision,
-              })
+            ? options.store.runLibraryWatchStatus(
+                actor,
+                "read",
+                {
+                  ...q.data,
+                  revision,
+                },
+                ...customPreferenceReadArgs(permission.customRead),
+              )
             : null,
       );
       if (
@@ -120,6 +126,9 @@ export function createPrivateLibraryWatch(
             { ...params, revision: observed.value.revision },
             digest ?? undefined,
             guard,
+            ...(permission.customRead
+              ? ([permission.customRead] as const)
+              : []),
           ),
         );
         return out.success && matchesWatchEntry(out.data, q.data)
@@ -155,6 +164,7 @@ export function createPrivateLibraryWatch(
               actor,
               "read-series",
               args,
+              ...customPreferenceReadArgs(permission.customRead),
             );
             if (
               before.state !== "series" ||
@@ -198,6 +208,7 @@ export function createPrivateLibraryWatch(
               actor,
               "read-series",
               args,
+              ...customPreferenceReadArgs(permission.customRead),
             );
             if (
               after.state !== "series" ||

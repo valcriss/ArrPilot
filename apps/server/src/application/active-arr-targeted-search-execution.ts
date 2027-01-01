@@ -1,3 +1,4 @@
+import { customCommandWebProof } from "./custom-web-action-policy.js";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
@@ -69,6 +70,12 @@ export function createTargetedSearchExecution({
       !query.data.selection?.[0]
     )
       return denied;
+    const custom = customCommandWebProof(
+      permission.customRead,
+      channel,
+      "targeted-search",
+    );
+    if (custom === null) return denied;
     const pin = approval.find(query.data.source);
     if (!pin) return denied;
     const digest = Buffer.from(pin.keySha256, "hex");
@@ -82,6 +89,7 @@ export function createTargetedSearchExecution({
           pin.address,
           digest,
           openEnvelope,
+          ...(custom ? ([custom] as const) : []),
         );
       const binding = await writeBinding();
       if (
@@ -144,6 +152,7 @@ export function createTargetedSearchExecution({
         {
           signal: permission.signal,
           stillAuthorized: guard,
+          ...(custom ? { customCommand: custom } : {}),
           beforeDispatch: async () => {
             if (!(await guard())) return false;
             // Re-observe with the now-reserved own command as the sole allowed

@@ -25,3 +25,12 @@ export type {
   ProductionOAuthReadScope,
   ProductionOAuthAdditionalReadScope,
 } from "./production-oauth-read-scopes.mjs";
+export {
+  businessPermissions,
+  requiredBusinessPermissions,
+  validateCustomBusinessRole,
+  isBuiltinInstallationAdministrator,
+  isKnownBuiltinBusinessRole,
+  customBusinessOperationAllowed,
+} from "./business-role-policy.mjs";
+export type { BusinessPermission } from "./business-role-policy.mjs";

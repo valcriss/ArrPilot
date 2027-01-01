@@ -21,11 +21,99 @@ model Role {
   key       String        @id
   isBuiltin Boolean       @map("is_builtin")
   users     UserAccount[]
+  customDefinition CustomRoleDefinition?
 
   @@map("roles")
 }
 
+model CustomNativeApprovalRevision {
+  userId String @map("user_id")
+  instanceId String @map("instance_id")
+  operation String
+  writeEpoch String? @map("write_epoch")
+  roleKey String @map("role_key")
+  roleRevision Int @map("role_revision")
+  assignmentRevision Int @map("assignment_revision")
+  grantRevision String @map("grant_revision")
+  activationId String @map("activation_id")
+  pinRevision String @map("pin_revision")
+  revision String
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([userId,instanceId,operation])
+  @@map("custom_native_approval_revisions")
+}
+model CustomNativeApprovalEvent {
+  id String @id
+  actorId String @map("actor_id")
+  targetId String @map("target_id")
+  roleKey String @map("role_key")
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  operation String
+  enabled Int
+  observedAtMs BigInt @map("observed_at_ms")
+  @@index([observedAtMs(sort:Desc),id],map:"custom_native_approval_events_at_idx")
+  @@map("custom_native_approval_events")
+}
+model CustomSourceGrantRevision {
+  userId String @map("user_id")
+  instanceId String @map("instance_id")
+  revision String
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([userId,instanceId])
+  @@map("custom_source_grant_revisions")
+}
+
+model CustomSourceGrantEvent {
+  id String @id
+  actorId String @map("actor_id")
+  targetId String @map("target_id")
+  roleKey String @map("role_key")
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  beforeLevel String @map("before_level")
+  afterLevel String @map("after_level")
+  observedAtMs BigInt @map("observed_at_ms")
+  @@index([observedAtMs(sort:Desc),id],map:"custom_source_grant_events_at_idx")
+  @@map("custom_source_grant_events")
+}
+
+model CustomRoleAdminEvent {
+  id String @id
+  actorId String @map("actor_id")
+  targetId String? @map("target_id")
+  action String
+  roleKey String @map("role_key")
+  previousRoleKey String? @map("previous_role_key")
+  roleRevision Int? @map("role_revision")
+  observedAtMs BigInt @map("observed_at_ms")
+  @@index([observedAtMs(sort:Desc),id],map:"custom_role_admin_events_at_idx")
+  @@map("custom_role_admin_events")
+}
+
+model CustomRoleDefinition {
+  roleKey String @id @map("role_key")
+  revision Int
+  permissionsJson String @map("permissions_json")
+  updatedAtMs BigInt @map("updated_at_ms")
+  role Role @relation(fields: [roleKey], references: [key], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("custom_role_definitions")
+}
+
+model AccountRoleAssignmentRevision {
+  userId String @id @map("user_id")
+  revision Int
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@map("account_role_assignment_revisions")
+}
+
 model UserAccount {
+  sourceGrantRevisions CustomSourceGrantRevision[]
+  nativeApprovalRevisions CustomNativeApprovalRevision[]
+  roleAssignment AccountRoleAssignmentRevision?
   mfaPolicyEvents MfaPolicyEvent[]
   offlineInvitations OfflineAccountInvitation[]
   receivedPasswordReset PasswordResetLink? @relation("PasswordResetTarget")
@@ -135,6 +223,8 @@ model TotpFactor {
 }
 
 model ArrInstance {
+  sourceGrantRevisions CustomSourceGrantRevision[]
+  nativeApprovalRevisions CustomNativeApprovalRevision[]
   id                       String                       @id
   kind                     String
   name                     String
@@ -1787,6 +1877,8 @@ model PasswordResetEvent {
 }
 
 model AccountRecoveryCode {
+  roleRevision Int? @map("role_revision")
+  assignmentRevision Int @default(1) @map("assignment_revision")
   digest String @id
   userId String @map("user_id")
   roleKey String @map("role_key")
@@ -1839,6 +1931,7 @@ model WebSessionSecurityEvidence {
   factorId            String? @map("factor_id")
   factorConfirmedAtMs BigInt? @map("factor_confirmed_at_ms")
   policyRevision      Int @map("policy_revision")
+  roleRevision        Int? @map("role_revision")
   session WebSession @relation(fields:[sessionId,userId],references:[id,userId],onDelete:Cascade,onUpdate:Restrict)
   @@index([userId,assurance,sessionId],map:"web_session_security_owner_idx")
   @@map("web_session_security_evidence")
@@ -1852,6 +1945,7 @@ model ProductionOAuthSecurityEvidence {
   factorId            String? @map("factor_id")
   factorConfirmedAtMs BigInt? @map("factor_confirmed_at_ms")
   policyRevision      Int @map("policy_revision")
+  roleRevision        Int? @map("role_revision")
   grant OAuthProductionReadGrant @relation(fields:[grantDigest,userId],references:[grantDigest,userId],onDelete:Cascade,onUpdate:Restrict)
   @@index([userId,assurance,grantDigest],map:"production_oauth_security_owner_idx")
   @@map("production_oauth_security_evidence")

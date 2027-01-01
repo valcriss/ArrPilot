@@ -1,3 +1,4 @@
+import { customPreferenceWriteArgs } from "./custom-web-action-policy.js";
 import { z } from "zod";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import { readWebSessionDigest } from "@arrpilot/security";
@@ -196,7 +197,10 @@ export function createPrivatePersonalMediaPreference(
             : {}),
         },
         digest ?? undefined,
-        ...(authorizeOAuthWrite ? ([authorizeOAuthWrite] as const) : []),
+        ...customPreferenceWriteArgs(
+          authorizeOAuthWrite,
+          permission.customRead,
+        ),
       );
       if (
         !saving &&

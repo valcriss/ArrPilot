@@ -1,0 +1,318 @@
+import { test, expect } from "vitest";
+import {
+  customWebReadPermissions,
+  customWebRoleAllows,
+} from "./custom-web-action-policy.js";
+test("custom Web action policy allows only the explicitly wired operation and permission dependencies", () => {
+  expect(customWebReadPermissions({ action: "list" })).toEqual([
+    "library:read",
+  ]);
+  expect(customWebReadPermissions({ action: "read" })).toEqual([
+    "library:read",
+    "health:read",
+  ]);
+  expect(
+    customWebReadPermissions({ action: "review", review: "queue" }),
+  ).toEqual(["library:read", "downloads:read"]);
+  expect(
+    customWebRoleAllows(["library:read", "downloads:read"], ["downloads:read"]),
+  ).toBe(true);
+  expect(customWebRoleAllows(["downloads:read"], ["downloads:read"])).toBe(
+    false,
+  );
+  for (const payload of [
+    { action: "activate" },
+    { action: "disable" },
+    { action: "targeted-search-execute" },
+    { action: "review", review: "wanted", query: { targetedSearch: true } },
+    { action: "review", review: "releases" },
+    { action: "unknown" },
+    null,
+  ])
+    expect(customWebReadPermissions(payload)).toBeNull();
+});
+
+test("aggregate and stored reports have their own permissions; no mutation or unknown action inherits library authority", () => {
+  for (const [action, required] of [
+    ["library-growth", ["library:read", "statistics:read"]],
+    ["health-history", ["library:read", "health:read"]],
+    [
+      "download-observations",
+      ["library:read", "downloads:read", "history:read"],
+    ],
+    [
+      "source-diagnostics",
+      [
+        "library:read",
+        "diagnostics:read",
+        "health:read",
+        "downloads:read",
+        "history:read",
+      ],
+    ],
+    ["calendar-export", ["library:read", "calendar:read"]],
+    ["season-calendar", ["library:read", "calendar:read"]],
+    ["quality-goal-read", ["library:read", "preferences:read", "quality:read"]],
+    ["library-media-versions", ["library:read", "quality:read"]],
+  ])
+    expect(customWebReadPermissions({ action })).toEqual(required);
+  for (const review of [
+    "quality",
+    "wanted",
+    "history",
+    "download-diagnostics",
+    "media-evidence",
+    "media-diagnostics",
+    "radarr-collections",
+    "monitoring-summary",
+    "radarr-page",
+  ])
+    expect(
+      customWebReadPermissions({ action: "review", review, query: {} }),
+    ).not.toBeNull();
+  expect(
+    customWebReadPermissions({
+      action: "review",
+      review: "radarr-page",
+      query: { includeStatistics: true },
+    }),
+  ).toContain("statistics:read");
+  expect(
+    customWebReadPermissions({
+      action: "review",
+      review: "radarr-page",
+      query: {},
+    }),
+  ).not.toContain("statistics:read");
+  for (const bad of [
+    [],
+    {},
+    null,
+    { action: "release-grab-execute" },
+    { action: "dashboard-layout-save" },
+    { action: "notification-mark" },
+  ])
+    expect(customWebReadPermissions(bad)).toBeNull();
+});
+
+test("native custom proof is Web-only and requires exact session and classified permission", async () => {
+  const { customNativeWebProof } =
+    await import("./custom-web-action-policy.js");
+  const digest = Buffer.alloc(32, 5),
+    proof = {
+      sessionDigest: digest,
+      roleKey: "custom:family",
+      roleRevision: 1,
+      assignmentRevision: 2,
+      permissions: ["library:read", "media:search", "media:add"] as const,
+    };
+  expect(
+    customNativeWebProof(undefined, "web", digest, "media:add"),
+  ).toBeUndefined();
+  expect(customNativeWebProof(proof, "web", digest, "media:add")).toEqual({
+    channel: "web",
+    roleKey: proof.roleKey,
+    roleRevision: 1,
+    assignmentRevision: 2,
+  });
+  expect(customNativeWebProof(proof, "mcp", digest, "media:add")).toBeNull();
+  expect(
+    customNativeWebProof(proof, "web", digest, "downloads:write"),
+  ).toBeNull();
+  expect(
+    customNativeWebProof(proof, "web", Buffer.alloc(32, 1), "media:add"),
+  ).toBeNull();
+  expect(
+    customNativeWebProof(
+      {
+        channel: "mcp",
+        grantDigest: "a".repeat(64),
+        roleKey: proof.roleKey,
+        roleRevision: 1,
+        assignmentRevision: 2,
+        permissions: proof.permissions,
+        scopes: ["library:read"],
+      },
+      "web",
+      digest,
+      "media:add",
+    ),
+  ).toBeNull();
+});
+
+test("personal data is classified independently of native writes and the command proof cannot be sourced from MCP", async () => {
+  const {
+    customCommandWebProof,
+    customPreferenceReadArgs,
+    customPreferenceWriteArgs,
+    customWebOptionalReadPermissions,
+  } = await import("./custom-web-action-policy.js");
+  for (const a of [
+    "watch-read",
+    "watch-series",
+    "lists-read",
+    "lists-presence",
+    "taste-read",
+    "taste-candidates",
+    "preference-read",
+  ])
+    expect(customWebReadPermissions({ action: a })).toEqual([
+      "library:read",
+      "preferences:read",
+    ]);
+  for (const a of ["watch-save", "lists-save", "taste-save", "preference-save"])
+    expect(customWebReadPermissions({ action: a })).toEqual([
+      "library:read",
+      "preferences:read",
+      "preferences:write",
+    ]);
+  expect(customWebReadPermissions({ action: "watch-calendar" })).toEqual([
+    "library:read",
+    "calendar:read",
+    "preferences:read",
+  ]);
+  expect(
+    customWebOptionalReadPermissions({ action: "review", review: "wanted" }, [
+      "library:read",
+    ]).length,
+  ).toBe(0);
+  expect(
+    customWebOptionalReadPermissions({ action: "review", review: "wanted" }, [
+      "preferences:read",
+    ]),
+  ).toEqual(["preferences:read"]);
+  expect(
+    customWebOptionalReadPermissions({ action: "watch-read" }, [
+      "library:read",
+      "preferences:read",
+    ]),
+  ).toEqual([]);
+  expect(
+    customWebOptionalReadPermissions({ action: "watch-read" }, [
+      "library:read",
+      "preferences:read",
+      "preferences:write",
+    ]),
+  ).toEqual(["preferences:write"]);
+  expect(
+    customWebOptionalReadPermissions({ action: "watch-read" }, [
+      "preferences:read",
+      "preferences:write",
+    ]),
+  ).toEqual([]);
+  expect(
+    customWebOptionalReadPermissions({ action: "taste-read" }, [
+      "library:read",
+      "preferences:read",
+    ]),
+  ).toEqual([]);
+  expect(
+    customWebOptionalReadPermissions({ action: "taste-read" }, [
+      "library:read",
+      "preferences:read",
+      "preferences:write",
+    ]),
+  ).toEqual(["preferences:write"]);
+  const digest = Buffer.alloc(32, 5),
+    proof = {
+      sessionDigest: digest,
+      roleKey: "custom:family",
+      roleRevision: 1,
+      assignmentRevision: 2,
+      permissions: [
+        "library:read",
+        "preferences:read",
+        "releases:search",
+        "downloads:write",
+      ] as const,
+    };
+  expect(customCommandWebProof(proof, "mcp", "targeted-search")).toBeNull();
+  expect(customCommandWebProof(proof, "web", "release-grab")).toBeNull();
+  expect(customCommandWebProof(proof, "web", "targeted-search")).toMatchObject({
+    channel: "web",
+    operation: "targeted-search",
+    roleKey: proof.roleKey,
+    sessionDigest: digest,
+  });
+  expect(customPreferenceReadArgs(undefined)).toEqual([]);
+  expect(customPreferenceReadArgs(proof)).toEqual([
+    undefined,
+    undefined,
+    proof,
+  ]);
+  expect(customPreferenceWriteArgs(undefined, proof)).toEqual([
+    undefined,
+    proof,
+  ]);
+});
+
+test("production business capability hints expose no administrator or native mutation rights to custom users", async () => {
+  const { projectProductionBusinessCapabilities } =
+    await import("./custom-web-action-policy.js");
+  const role = {
+    kind: "custom" as const,
+    roleKey: "custom:reader",
+    roleRevision: 1,
+    assignmentRevision: 3,
+    permissions: ["library:read"] as const,
+  };
+  expect(projectProductionBusinessCapabilities(role, true)).toEqual({
+    administrator: false,
+    configured: true,
+    sources: true,
+    catalogue: false,
+    statistics: false,
+    queue: false,
+    calendar: false,
+    watch: false,
+    taste: false,
+  });
+  expect(
+    projectProductionBusinessCapabilities(
+      { ...role, permissions: ["library:read", "quality:read"] },
+      true,
+    ),
+  ).toEqual({
+    administrator: false,
+    configured: true,
+    sources: true,
+    catalogue: true,
+    statistics: false,
+    queue: false,
+    calendar: false,
+    watch: false,
+    taste: false,
+  });
+  expect(
+    projectProductionBusinessCapabilities(
+      { kind: "builtin", roleKey: "administrator" },
+      false,
+    ),
+  ).toEqual({
+    administrator: true,
+    configured: false,
+    sources: false,
+    catalogue: false,
+    statistics: false,
+    queue: false,
+    calendar: false,
+    watch: false,
+    taste: false,
+  });
+  expect(
+    projectProductionBusinessCapabilities(
+      { kind: "builtin", roleKey: "observer" },
+      true,
+    ).administrator,
+  ).toBe(false);
+});
+
+test("queue and grouped calendar are independently classified for business readers", () => {
+  expect(
+    customWebReadPermissions({ action: "review", review: "queue" }),
+  ).toEqual(["library:read", "downloads:read"]);
+  expect(customWebReadPermissions({ action: "grouped-calendar" })).toEqual([
+    "library:read",
+    "calendar:read",
+  ]);
+});

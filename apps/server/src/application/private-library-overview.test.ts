@@ -402,3 +402,76 @@ test("configured cutoff requires unchanged native profiles around catalogue and 
   ).toBeNull();
   expect(mocks.profiles).toHaveBeenCalledTimes(count);
 });
+
+test("catalogue continuation is bound to the exact source stamp and rejects a replaced authority before native observation", async () => {
+  let stamp = "initial-role-and-grant-revision";
+  mocks.withActive.mockReset().mockImplementation(async (_a, _s, _p, fn) => {
+    const value = await fn(
+      {},
+      { kind: "Radarr" },
+      { canContinue: async () => true },
+      stamp,
+    );
+    return value === null
+      ? { state: "unavailable" }
+      : { state: "available", value };
+  });
+  mocks.status.mockReset().mockResolvedValue({ state: "reachable" });
+  mocks.stream.mockReset().mockResolvedValue({
+    state: "movies-streamed",
+    movies: [
+      {
+        id: 7,
+        title: "First",
+        year: 2026,
+        canonicalId: 42,
+        monitored: true,
+        hasFile: true,
+      },
+      {
+        id: 8,
+        title: "Second",
+        year: 2026,
+        canonicalId: 43,
+        monitored: true,
+        hasFile: false,
+      },
+    ],
+  });
+  const p = {
+    signal: new AbortController().signal,
+    stillSignedIn: async () => true,
+    readRestriction: async () => new Set([one]),
+    customRead: {
+      sessionDigest: Buffer.alloc(32, 1),
+      roleKey: "custom:reader",
+      roleRevision: 1,
+      assignmentRevision: 1,
+      permissions: ["library:read", "quality:read"] as const,
+    },
+  };
+  const read = createPrivateLibrarySearch(
+    {} as Parameters<typeof createPrivateLibrarySearch>[0],
+  );
+  const query = { sources: [one], pageSize: 1 };
+  const first = await read("actor", query, p);
+  expect(first).toMatchObject({ total: 2, rows: [{ nativeId: 7 }] });
+  if (!first?.nextCursor) throw Error("fixture cursor not issued");
+  const continuation = { ...query, cursor: first.nextCursor };
+  expect(await read("actor", continuation, p)).toMatchObject({
+    offset: 1,
+    rows: [{ nativeId: 8 }],
+  });
+  const calls = mocks.status.mock.calls.length;
+  stamp = "renamed-or-regranted-source-authority";
+  expect(await read("actor", continuation, p)).toBeNull();
+  expect(mocks.status.mock.calls.length).toBe(calls);
+  stamp = "initial-role-and-grant-revision";
+  expect(
+    await read("actor", continuation, {
+      ...p,
+      customRead: { ...p.customRead, sessionDigest: Buffer.alloc(32, 2) },
+    }),
+  ).toBeNull();
+  expect(mocks.status.mock.calls.length).toBe(calls);
+});

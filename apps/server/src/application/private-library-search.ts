@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import {
   audioChannels,
@@ -870,10 +870,9 @@ export function createPrivateLibrarySearch(
   ) => {
     const checked = privateLibrarySearchInput.safeParse(input);
     if (!checked.success || !scopedIds(checked.data)) return null;
-    const q = checked.data,
-      fingerprint = JSON.stringify({ ...q, cursor: undefined });
-    const offset = q.cursor ? cursors.read(actor, fingerprint, q.cursor) : 0;
-    if (offset === null) return null;
+    const q = checked.data;
+    let fingerprint = "",
+      offset = 0;
     return read(
       actor,
       q.sources,
@@ -884,6 +883,39 @@ export function createPrivateLibrarySearch(
         ),
       true,
       q.filters.configuredCutoffId !== undefined,
+      (revisions) => {
+        // Bind continuation to the current source authority, including the
+        // exact custom source grant revision. A stale cursor cannot even
+        // start a catalogue observation after revocation/re-grant.
+        fingerprint = JSON.stringify({
+          ...q,
+          cursor: undefined,
+          sourceStamps: q.sources.map((id) => [id, revisions.get(id)]),
+          ...(p.customRead
+            ? {
+                role: [
+                  p.customRead.roleKey,
+                  p.customRead.roleRevision,
+                  p.customRead.assignmentRevision,
+                  "channel" in p.customRead
+                    ? ["mcp", p.customRead.grantDigest]
+                    : [
+                        "web",
+                        createHash("sha256")
+                          .update(p.customRead.sessionDigest)
+                          .digest("hex"),
+                      ],
+                ],
+              }
+            : {}),
+        });
+        const position = q.cursor
+          ? cursors.read(actor, fingerprint, q.cursor)
+          : 0;
+        if (position === null) return false;
+        offset = position;
+        return true;
+      },
     );
   };
 }

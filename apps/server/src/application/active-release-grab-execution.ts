@@ -1,3 +1,5 @@
+import { customCommandWebProof } from "./custom-web-action-policy.js";
+import type { CustomSourceReadAuthorization } from "@arrpilot/database";
 import { createCommandLedgerCoordinator } from "./command-ledger-coordinator.js";
 import { createVerifiedReleaseGrabTransport } from "./verified-release-grab-transport.js";
 import {
@@ -17,6 +19,7 @@ type Store = Pick<
   "runArrCommandLedger" | "readReleaseGrabAccess" | "readActiveReleaseGrabKey"
 >;
 type Cap = Readonly<{
+  customRead?: CustomSourceReadAuthorization | undefined;
   actor: string;
   channel: "web" | "mcp";
   sessionDigest: Uint8Array;
@@ -72,6 +75,20 @@ export function createActiveReleaseGrabExecution({
     } catch {
       return notSubmitted;
     }
+    const delegated = customCommandWebProof(
+      cap.customRead,
+      cap.channel,
+      "release-grab",
+      cap.sessionDigest,
+    );
+    if (delegated === null) return notSubmitted;
+    const custom = delegated
+      ? Object.freeze({
+          ...delegated,
+          sourceId: selection.sourceId,
+          expectedEpoch: cap.writeEpoch,
+        })
+      : undefined;
     const pin = approval.find(selection.sourceId);
     if (!pin) return notSubmitted;
     const token = new Uint8Array(cap.sessionDigest),
@@ -89,6 +106,7 @@ export function createActiveReleaseGrabExecution({
         cap.actor,
         selection.sourceId,
         token,
+        ...(custom ? ([custom] as const) : []),
       );
       return (
         !!grant?.enabled &&
@@ -137,6 +155,7 @@ export function createActiveReleaseGrabExecution({
                 cap.activationId,
                 cap.writeEpoch,
                 token,
+                ...(custom ? ([custom] as const) : []),
               ),
       })(
         {
@@ -152,6 +171,7 @@ export function createActiveReleaseGrabExecution({
         store,
         authorized,
         transport,
+        custom,
       );
       attempted = true;
       return await coordinator(cap.actor, {

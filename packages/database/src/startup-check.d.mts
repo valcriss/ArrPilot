@@ -684,14 +684,14 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       readonly manageLibraryQualityGoal: (
         actor: unknown,
         input: unknown,
-        authorization: import("./library-quality-goals-types.js").LibraryQualityGoalAuthorization,
+        authorization: import("./library-quality-goals-types.js").LibraryQualityGoalMutationAuthorization,
       ) => Promise<
         import("./library-quality-goals-types.js").LibraryQualityGoalManagedResult
       >;
       readonly createLibraryQualityGoal: (
         actor: unknown,
         input: unknown,
-        authorization: import("./library-quality-goals-types.js").LibraryQualityGoalAuthorization,
+        authorization: import("./library-quality-goals-types.js").LibraryQualityGoalMutationAuthorization,
       ) => Promise<
         import("./library-quality-goals-types.js").LibraryQualityGoalCreatedResult
       >;
@@ -706,7 +706,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         actor: unknown,
         id: unknown,
         input: unknown,
-        authorization: import("./library-quality-goals-types.js").LibraryQualityGoalAuthorization,
+        authorization: import("./library-quality-goals-types.js").LibraryQualityGoalMutationAuthorization,
       ) => Promise<
         import("./library-quality-goals-types.js").LibraryQualityGoalRecordedResult
       >;
@@ -720,6 +720,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           source: string,
           revision: string,
         ) => Uint8Array | null,
+        customRead?: import("./web-business-role-contract.mjs").CustomSourceReadAuthorization,
       ) => Promise<
         import("./library-watch-status-types.js").LibraryWatchResult
       >;
@@ -733,6 +734,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           source: string,
           revision: string,
         ) => Uint8Array | null,
+        customRead?: import("./web-business-role-contract.mjs").CustomSourceReadAuthorization,
       ) => Promise<
         import("./library-personal-list-types.js").LibraryListResult
       >;
@@ -746,6 +748,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           source: string,
           revision: string,
         ) => Uint8Array | null,
+        customRead?: import("./web-business-role-contract.mjs").CustomSourceReadAuthorization,
       ) => Promise<import("./library-taste-types.js").LibraryTasteResult>;
       readonly runCalendarSubscription: (
         actor: unknown,
@@ -765,6 +768,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           source: string,
           revision: string,
         ) => Uint8Array | null,
+        customRead?: import("./web-business-role-contract.mjs").CustomSourceReadAuthorization,
       ) => Promise<PersonalMediaPreferenceResult>;
       readonly activateArrConnection: (
         actor: string,
@@ -789,6 +793,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           encoded: string,
           context: SecretEnvelopeContext,
         ) => Buffer | null,
+        customRead?: import("./web-business-role-contract.mjs").CustomSourceReadAuthorization,
       ) => Promise<PrivateArrDraftBinding | null>;
       readonly readActiveArrKey: (
         actor: unknown,
@@ -801,6 +806,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           context: SecretEnvelopeContext,
         ) => Buffer | null,
         revision: unknown,
+        customRead?: import("./web-business-role-contract.mjs").CustomSourceReadAuthorization,
       ) => Promise<Buffer | null>;
       /** Internal write-specific active permit. Never substitute a read binding.
        * The application must additionally verify confirmation and write authorization. */
@@ -814,6 +820,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           encoded: string,
           context: SecretEnvelopeContext,
         ) => Buffer | null,
+        custom?: import("./custom-native-authority.mjs").CustomCommandWebProof,
       ) => Promise<ActiveArrWriteBinding | null>;
       readonly readActiveArrWriteKey: (
         actor: unknown,
@@ -827,6 +834,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         ) => Buffer | null,
         revision: unknown,
         writeEpoch: unknown,
+        custom?: import("./custom-native-authority.mjs").CustomCommandWebProof,
       ) => Promise<Buffer | null>;
 
       readonly readActiveMovieAdditionBinding: (
@@ -840,6 +848,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           encoded: string,
           context: SecretEnvelopeContext,
         ) => Buffer | null,
+        customWrite?: import("./custom-native-authority.mjs").CustomNativeWebProof,
       ) => Promise<ActiveMovieAdditionBinding | null>;
       readonly readActiveMovieAdditionKey: (
         actor: unknown,
@@ -855,6 +864,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         revision: unknown,
         activationId: unknown,
         writeEpoch: unknown,
+        customWrite?: import("./custom-native-authority.mjs").CustomNativeWebProof,
       ) => Promise<Buffer | null>;
       readonly readActiveSeriesAdditionBinding: (
         actor: unknown,
@@ -867,6 +877,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           encoded: string,
           context: SecretEnvelopeContext,
         ) => Buffer | null,
+        customWrite?: import("./custom-native-authority.mjs").CustomNativeWebProof,
       ) => Promise<ActiveSeriesAdditionBinding | null>;
       readonly readActiveSeriesAdditionKey: (
         actor: unknown,
@@ -882,6 +893,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         revision: unknown,
         activationId: unknown,
         writeEpoch: unknown,
+        customWrite?: import("./custom-native-authority.mjs").CustomNativeWebProof,
       ) => Promise<Buffer | null>;
       readonly readActiveEpisodeMonitoringBinding: (
         actor: unknown,
@@ -894,6 +906,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           encoded: string,
           context: SecretEnvelopeContext,
         ) => Buffer | null,
+        customWrite?: import("./custom-native-authority.mjs").CustomNativeWebProof,
       ) => Promise<ActiveEpisodeMonitoringBinding | null>;
       readonly readActiveEpisodeMonitoringKey: (
         actor: unknown,
@@ -909,6 +922,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         revision: unknown,
         activationId: unknown,
         writeEpoch: unknown,
+        customWrite?: import("./custom-native-authority.mjs").CustomNativeWebProof,
       ) => Promise<Buffer | null>;
       readonly readActiveMovieMonitoringBinding: (
         actor: unknown,
@@ -921,6 +935,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           encoded: string,
           context: SecretEnvelopeContext,
         ) => Buffer | null,
+        customWrite?: import("./custom-native-authority.mjs").CustomNativeWebProof,
       ) => Promise<ActiveMovieMonitoringBinding | null>;
       readonly readActiveMovieMonitoringKey: (
         actor: unknown,
@@ -936,6 +951,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         revision: unknown,
         activationId: unknown,
         writeEpoch: unknown,
+        customWrite?: import("./custom-native-authority.mjs").CustomNativeWebProof,
       ) => Promise<Buffer | null>;
       readonly readActiveSeriesMonitoringPolicyBinding: (
         actor: unknown,
@@ -948,6 +964,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           encoded: string,
           context: SecretEnvelopeContext,
         ) => Buffer | null,
+        customWrite?: import("./custom-native-authority.mjs").CustomNativeWebProof,
       ) => Promise<ActiveSeriesMonitoringPolicyBinding | null>;
       readonly readActiveSeriesMonitoringPolicyKey: (
         actor: unknown,
@@ -963,6 +980,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         revision: unknown,
         activationId: unknown,
         writeEpoch: unknown,
+        customWrite?: import("./custom-native-authority.mjs").CustomNativeWebProof,
       ) => Promise<Buffer | null>;
       readonly readActiveSeasonMonitoringPolicyBinding: (
         actor: unknown,
@@ -975,6 +993,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           encoded: string,
           context: SecretEnvelopeContext,
         ) => Buffer | null,
+        customWrite?: import("./custom-native-authority.mjs").CustomNativeWebProof,
       ) => Promise<ActiveSeasonMonitoringPolicyBinding | null>;
       readonly readActiveSeasonMonitoringPolicyKey: (
         actor: unknown,
@@ -990,6 +1009,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         revision: unknown,
         activationId: unknown,
         writeEpoch: unknown,
+        customWrite?: import("./custom-native-authority.mjs").CustomNativeWebProof,
       ) => Promise<Buffer | null>;
       readonly readSchedulerReceipt: (
         operationId: string,
@@ -1131,6 +1151,30 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         | import("./offline-invitation-redemption-contract.mjs").OfflineInvitationRedemption
         | null
       >;
+      readonly readWebRoleAdministrationSnapshot: (
+        actor: string,
+        digest: Uint8Array,
+        page: number,
+      ) => Promise<
+        | import("./web-custom-role-admin-contract.mjs").CustomRoleAdminSnapshot
+        | null
+      >;
+      readonly administerWebCustomRole: (
+        actor: string,
+        digest: Uint8Array,
+        command: unknown,
+        password: unknown,
+        code: unknown,
+        confirmed: unknown,
+        open: (
+          envelope: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        signal: AbortSignal,
+      ) => Promise<
+        | import("./web-custom-role-admin-contract.mjs").CustomRoleAdminResult
+        | null
+      >;
       readonly readWebAdminInvitations: (
         actor: string,
         digest: Uint8Array,
@@ -1172,6 +1216,12 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         ) => Buffer | null,
         signal: AbortSignal,
       ) => Promise<import("./mfa-policy-contract.mjs").MfaPolicyChange | null>;
+      readonly readWebBusinessRoleProof: (
+        actor: string,
+        digest: Uint8Array,
+      ) => Promise<
+        import("./web-business-role-contract.mjs").WebBusinessRoleProof | null
+      >;
       readonly readOwnMfaView: (
         actor: string,
         digest: Uint8Array,
@@ -1550,6 +1600,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         actor: string,
         id: string,
         sessionDigest: Uint8Array,
+        custom?: import("./custom-native-authority.mjs").CustomCommandWebProof,
       ) => Promise<{
         id: string;
         revision: string;
@@ -1577,6 +1628,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         activationId: string,
         writeEpoch: string,
         sessionDigest: Uint8Array,
+        custom?: import("./custom-native-authority.mjs").CustomCommandWebProof,
       ) => Promise<Buffer | null>;
       readonly readTargetedSearchAccess: (
         actor: string,
@@ -1597,6 +1649,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           encoded: string,
           context: SecretEnvelopeContext,
         ) => Buffer | null,
+        customRead?: import("./web-business-role-contract.mjs").CustomSourceReadAuthorization,
       ) => Promise<PrivateArrDraftBinding | null>;
       /** Transport-only key material for the exact private approval and current revision. */
       readonly readApprovedArrDraftKey: (
@@ -1609,6 +1662,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           context: SecretEnvelopeContext,
         ) => Buffer | null,
         revision: unknown,
+        customRead?: import("./web-business-role-contract.mjs").CustomSourceReadAuthorization,
       ) => Promise<Buffer | null>;
       /** Isolated recipe only: exact disabled draft and explicit read grant. */
       readonly readFixtureGrantedDraftBinding: (
@@ -1665,6 +1719,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         actorId: unknown,
         action: CommandLedgerAction,
         candidate: unknown,
+        custom?: import("./custom-native-authority.mjs").CustomCommandWebProof,
       ) => Promise<CommandLedgerResult>;
       /** Internal TMDB addition journal. Separate source grant and exact confirmed review required upstream; no transport is accepted. */
       readonly runArrMovieAdditionLedger: (

@@ -1,5 +1,7 @@
+import { readPreferenceSourceBinding } from "./web-business-role.js";
+import type { CustomSourceReadAuthorization } from "./web-business-role-contract.mjs";
 import { readLiveSessionAssurance } from "./mfa-policy-store.mjs";
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { isSupportedWalEngine } from "./wal-maintenance.mjs";
@@ -160,6 +162,7 @@ export function runLibraryPersonalListUnderLease(
     source: string,
     revision: string,
   ) => Uint8Array | null,
+  customRead?: CustomSourceReadAuthorization,
 ): LibraryListResult {
   if (
     typeof action !== "string" ||
@@ -253,30 +256,19 @@ export function runLibraryPersonalListUnderLease(
       db.exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE");
     } else db.exec("PRAGMA query_only=ON; BEGIN");
     const now = Date.now();
-    const binding = db
-      .prepare(
-        `SELECT i.kind,c.base_url AS baseUrl,c.api_key_envelope AS envelope,c.address,c.activated_at_ms AS activated,c.version,c.activation_id AS activationId,r.key AS role
-  FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id JOIN arr_instance_grants g ON g.instance_id=i.id JOIN user_accounts u ON u.id=g.user_id JOIN roles r ON r.key=u.role_key
-  WHERE i.id=? AND i.is_enabled=1 AND u.id=? AND u.is_active=1 AND r.is_builtin=1 AND r.key IN ('administrator','user','observer') AND g.level IN ('read','write') AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id) LIMIT 1`,
-      )
-      .get(source, actor);
+    const binding = readPreferenceSourceBinding(
+      db,
+      actor,
+      source,
+      revision,
+      saving,
+      customRead,
+      sessionDigest,
+      authorizeOAuthWrite !== undefined,
+      now,
+    );
     if (!binding) return denied;
-    const stamp = createHash("sha256")
-      .update(
-        JSON.stringify([
-          source,
-          binding.kind,
-          binding.baseUrl,
-          binding.envelope,
-          binding.address,
-          String(binding.activated),
-          binding.version,
-          binding.activationId,
-        ]),
-      )
-      .digest("hex");
-    if (stamp !== revision) return denied;
-    const canWrite = binding.role !== "observer";
+    const canWrite = binding.canEdit;
     if (saving) {
       if (!canWrite) return denied;
       first = authorizeOAuthWrite?.(actor, source, revision) ?? null;

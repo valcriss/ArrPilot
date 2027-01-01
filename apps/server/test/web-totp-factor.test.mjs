@@ -1087,7 +1087,9 @@ test("recovery proof shares the attempt budget and is bound to the existing acco
   const clock = Date.now();
   withDb((db) => {
     for (const item of [first, second])
-      db.prepare("INSERT INTO account_recovery_codes VALUES(?,?,?,?,?,?)").run(
+      db.prepare(
+        "INSERT INTO account_recovery_codes(digest,user_id,role_key,factor_id,credential_at_ms,created_at_ms) VALUES(?,?,?,?,?,?)",
+      ).run(
         item.digest,
         admin.id,
         "administrator",
@@ -1186,7 +1188,9 @@ test("recovery session writer rejects stale account, clocks and cancellation wit
   };
   withDb((db) =>
     db
-      .prepare("INSERT INTO account_recovery_codes VALUES(?,?,?,?,?,?)")
+      .prepare(
+        "INSERT INTO account_recovery_codes(digest,user_id,role_key,factor_id,credential_at_ms,created_at_ms) VALUES(?,?,?,?,?,?)",
+      )
       .run(
         item.digest,
         admin.id,
@@ -1289,7 +1293,9 @@ test("only an explicit password proof option grants a thirty-day Web session wit
   );
   withDb((db) => {
     for (const item of [a, b])
-      db.prepare("INSERT INTO account_recovery_codes VALUES(?,?,?,?,?,?)").run(
+      db.prepare(
+        "INSERT INTO account_recovery_codes(digest,user_id,role_key,factor_id,credential_at_ms,created_at_ms) VALUES(?,?,?,?,?,?)",
+      ).run(
         item.digest,
         admin.id,
         "administrator",

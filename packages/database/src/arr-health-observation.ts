@@ -1,3 +1,5 @@
+import { readCurrentCustomObservationAuthority } from "./custom-role-authority.mjs";
+import type { BusinessPermission } from "@arrpilot/security";
 import {
   readSourceNotifications,
   readSourceDigest,
@@ -340,6 +342,7 @@ export function readVisibleActivation(
   db: DatabaseSync,
   actor: string,
   source: string,
+  businessPermissions?: readonly BusinessPermission[],
 ) {
   const r = db
     .prepare(
@@ -352,9 +355,21 @@ export function readVisibleActivation(
     AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id)`,
     )
     .get(source, actor);
-  return typeof r?.activationId === "string" &&
+  if (
+    typeof r?.activationId === "string" &&
     activationPattern.test(r.activationId)
-    ? r.activationId
+  )
+    return r.activationId;
+  if (!businessPermissions) return null;
+  const custom = readCurrentCustomObservationAuthority(
+    db,
+    actor,
+    source,
+    businessPermissions,
+  );
+  return typeof custom?.activationId === "string" &&
+    activationPattern.test(custom.activationId)
+    ? custom.activationId
     : null;
 }
 export function readHealthHistoryUnderLease(
@@ -395,7 +410,7 @@ export function readHealthHistorySnapshot(
       (!Number.isSafeInteger(trendPage) || trendPage < 1 || trendPage > 13))
   )
     return null;
-  const activation = readVisibleActivation(db, actor, source);
+  const activation = readVisibleActivation(db, actor, source, ["health:read"]);
   if (!activation) return null;
   const long = days === 30 || days === 365;
   const statistics = long

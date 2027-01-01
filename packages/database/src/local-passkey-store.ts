@@ -136,7 +136,7 @@ function ownAccount(
     )
     .get(actor);
   if (typeof row?.email !== "string") return null;
-  const account = readPasswordRecoverySnapshot(db, row.email);
+  const account = readPasswordRecoverySnapshot(db, row.email, true);
   return account?.id === actor ? { session, account } : null;
 }
 /** An internal snapshot only. Never return account credential hash/envelope,
@@ -309,6 +309,8 @@ export type PasswordBinding = Readonly<{
   userId: string;
   emailNormalized: string;
   roleKey: string;
+  roleRevision?: number | null;
+  assignmentRevision?: number;
   passwordHash: string;
   updatedAtMs: bigint;
 }>;
@@ -316,10 +318,13 @@ function matchPasswordBinding(
   db: DatabaseSync,
   b: PasswordBinding,
 ): PasswordRecoverySnapshot | null {
-  const a = readPasswordRecoverySnapshot(db, b.emailNormalized);
+  const a = readPasswordRecoverySnapshot(db, b.emailNormalized, true);
   return a &&
     a.id === b.userId &&
     a.role === b.roleKey &&
+    a.roleRevision === (b.roleRevision ?? null) &&
+    (!(a.roleRevision !== null || b.assignmentRevision !== undefined) ||
+      a.assignmentRevision === b.assignmentRevision) &&
     a.hash === b.passwordHash &&
     BigInt(a.credentialAt) === b.updatedAtMs
     ? a
@@ -423,7 +428,15 @@ export function commitPasskeyWebSession(
           now,
           now + lifetime,
         );
-        if (!insertSessionAssuranceWithinWriter(db, sessionId, a.id, "mfa"))
+        if (
+          !insertSessionAssuranceWithinWriter(
+            db,
+            sessionId,
+            a.id,
+            "mfa",
+            a.roleRevision,
+          )
+        )
           throw Error("PASSKEY_ROLLBACK");
         recordAccountSecurityNotification(db, a.id, "passkey-used", now);
         if (!isLive()) throw Error("PASSKEY_ROLLBACK");

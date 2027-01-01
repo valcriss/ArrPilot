@@ -14,7 +14,7 @@ import {
 } from "./arr-active-connection.js";
 import { authenticatingWebSessionId } from "./local-web-session-management.js";
 import { readMfaPolicy } from "./mfa-policy-store.mjs";
-import { signInDisposition, type MfaRole } from "./mfa-policy-model.mjs";
+import { signInDisposition, validMfaRoleBinding } from "./mfa-policy-model.mjs";
 import {
   readPasswordRecoverySnapshot,
   matchesPasswordRecoverySnapshot,
@@ -23,8 +23,6 @@ import { recordAccountSecurityNotification } from "./local-account-security-even
 type Open = (encoded: string, context: SecretEnvelopeContext) => Buffer | null;
 const time = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
-const validRole = (v: unknown): v is MfaRole =>
-  v === "administrator" || v === "user" || v === "observer";
 function removableSnapshot(
   db: DatabaseSync,
   actor: string,
@@ -39,15 +37,16 @@ function removableSnapshot(
     )
     .get(actor);
   if (typeof row?.email !== "string") return null;
-  const account = readPasswordRecoverySnapshot(db, row.email),
+  const account = readPasswordRecoverySnapshot(db, row.email, true),
     policy = readMfaPolicy(db);
   if (
     account?.id !== actor ||
     !policy ||
-    !validRole(account.role) ||
+    !validMfaRoleBinding(account.role, account.roleRevision) ||
     signInDisposition({
       policy: policy.mode,
       role: account.role,
+      roleRevision: account.roleRevision,
       factor: "missing",
       active: true,
     }) !== "password-only-permitted"

@@ -364,6 +364,9 @@ export function projectLibraryOverview(
 }
 type Options = Parameters<typeof createPrivateRead>[0];
 type Permission = {
+  customRead?: Parameters<
+    ReturnType<typeof createPrivateRead>
+  >[2]["customRead"];
   signal: AbortSignal;
   stillSignedIn: () => Promise<boolean>;
   readRestriction?: () => Promise<ReadonlySet<string> | null>;
@@ -381,6 +384,7 @@ export function createPrivateLibraryGroupRead(options: Options) {
     ) => T | null,
     includeVersions = false,
     includeConfiguredCutoff = false,
+    admitSnapshot?: (revisions: ReadonlyMap<string, string>) => boolean,
   ) => {
     const checked =
       privateLibraryOverviewInput.shape.sources.safeParse(sources);
@@ -411,6 +415,7 @@ export function createPrivateLibraryGroupRead(options: Options) {
         if (stamp.state !== "available") return null;
         snapshots.set(source, stamp.value);
       }
+      if (admitSnapshot && !admitSnapshot(snapshots)) return null;
       for (const source of q.sources) {
         const current = await active(
           actor,

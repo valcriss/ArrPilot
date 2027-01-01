@@ -210,7 +210,9 @@ export function readLibraryDailyGrowthUnderLease(
   )
     return null;
   return read(file, (db) => {
-    const activation = readVisibleActivation(db, actor, source);
+    const activation = readVisibleActivation(db, actor, source, [
+      "statistics:read",
+    ]);
     if (!activation) return null;
     const through = libraryDayStart(now),
       from = libraryMonthsBefore(now, months);

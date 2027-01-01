@@ -1,3 +1,8 @@
+import {
+  readCustomNativeWriteAuthority,
+  readCustomNativeReceiptAuthority,
+  customNativeRevisionSuffix,
+} from "./custom-native-authority.mjs";
 import { readLiveSessionAssurance } from "./mfa-policy-store.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -180,8 +185,22 @@ function active(
   now,
   grant = true,
   requireGate = true,
+  channel,
 ) {
-  if (!admin(db, actor, token, now) || (requireGate && !gate(db))) return null;
+  if (requireGate && !gate(db)) return null;
+  const isAdmin = admin(db, actor, token, now);
+  const custom =
+    !isAdmin && grant && channel === "web"
+      ? readCustomNativeWriteAuthority(db, {
+          actorId: actor,
+          sessionDigest: token,
+          sourceId: instanceId,
+          operation: "movie-monitoring",
+          channel,
+          now,
+        })
+      : null;
+  if (!isAdmin && !custom) return null;
   const base = `SELECT i.id,c.activation_id,c.version,c.address,c.base_url,c.api_key_envelope,c.activated_at_ms${grant ? ",a.write_epoch" : ""} FROM arr_instances i JOIN arr_instance_connections c ON c.instance_id=i.id JOIN arr_instance_grants g ON g.instance_id=i.id AND g.user_id=? ${grant ? "JOIN arr_movie_monitoring_grants a ON a.user_id=g.user_id AND a.instance_id=g.instance_id AND a.activation_id=c.activation_id" : ""} WHERE i.id=? AND i.kind='radarr' AND c.version='7.0.3.10918' AND i.is_enabled=1 AND g.level IN ('read','write') AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id)`;
   const r = db.prepare(base).get(actor, instanceId);
   return r && uuid(r.activation_id) && (!grant || uuid(r.write_epoch))
@@ -198,13 +217,14 @@ function active(
             String(r.activated_at_ms),
             r.version,
             r.activation_id,
+            ...(custom ? customNativeRevisionSuffix(custom) : []),
           ]),
         ),
       }
     : null;
 }
 function current(db, actor, token, i, now) {
-  const a = active(db, actor, token, i.source, now);
+  const a = active(db, actor, token, i.source, now, true, true, i.channel);
   return (
     a &&
     a.activationId === i.activationId &&
@@ -655,11 +675,23 @@ export function readMovieMonitoringReceiptUnderLease(
 ) {
   if (!actorId(actor) || !session(token) || !uuid(operationId)) return denied;
   return read(file, (db) => {
-    if (!admin(db, actor, token, Date.now())) return denied;
-    const r = select(db, operationId);
-    return r?.creator_id === actor
-      ? { state: "observed", receipt: receipt(r) }
-      : denied;
+    const now = Date.now(),
+      r = select(db, operationId);
+    if (r?.creator_id !== actor) return denied;
+    if (
+      !admin(db, actor, token, now) &&
+      !readCustomNativeReceiptAuthority(db, {
+        actorId: actor,
+        sessionDigest: token,
+        sourceId: r.instance_id,
+        operation: "movie-monitoring",
+        channel: r.channel,
+        expectedActivation: r.activation_id,
+        now,
+      })
+    )
+      return denied;
+    return { state: "observed", receipt: receipt(r) };
   });
 }
 /** Owner's audit history, bounded keyset pagination. No source keys, paths,

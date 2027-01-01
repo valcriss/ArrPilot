@@ -1,5 +1,6 @@
 /** Explicit production admission for the tested read-only Arr connection
- * lifecycle and catalogue. All unlisted actions (including upstream writes,
+ * lifecycle, catalogue and owner-local declarations/preferences. Unlisted
+ * actions (including upstream writes,
  * command reconciliation, notification delivery and grants) remain refused.
  * Activation/disable only change the local connection state and require the
  * existing live session proof inside the database transaction. */
@@ -22,10 +23,16 @@ const actions = new Set([
   "library-growth",
   "health-history",
   "calendar-overview",
+  "grouped-calendar",
   "calendar-export",
   "season-calendar",
   "system-mcp-statistics",
   "notification-overview",
+  // Account-owned preferences, not native media changes.
+  "watch-read",
+  "watch-save",
+  "taste-read",
+  "taste-save",
 ]);
 // Metadata reads only. Release search and preparation are intentionally not
 // included until their production-specific external request budgets qualify.
@@ -66,6 +73,8 @@ export function productionSourceSelectorsAdmitted(
     return (
       (!Object.hasOwn(value, "draftId") || allowed(value.draftId)) &&
       (!Object.hasOwn(value, "source") || allowed(value.source)) &&
+      (!Object.hasOwn(value, "sonarrSource") || allowed(value.sonarrSource)) &&
+      (!Object.hasOwn(value, "radarrSource") || allowed(value.radarrSource)) &&
       (!Object.hasOwn(value, "sources") ||
         (Array.isArray(value.sources) &&
           value.sources.length <= 16 &&
@@ -73,11 +82,38 @@ export function productionSourceSelectorsAdmitted(
     );
   }
   if (!selectors(root)) return false;
-  if (!Object.hasOwn(root, "query")) return true;
-  return (
-    !!root.query &&
-    typeof root.query === "object" &&
-    !Array.isArray(root.query) &&
-    selectors(root.query as Record<string, unknown>)
-  );
+  if (!Object.hasOwn(root, "query")) return root.action !== "grouped-calendar";
+  if (
+    !root.query ||
+    typeof root.query !== "object" ||
+    Array.isArray(root.query)
+  )
+    return false;
+  const query = root.query as Record<string, unknown>;
+  if (root.action === "grouped-calendar") {
+    // This one qualified read accepts typed selections, not bare IDs. Do
+    // not broaden the legacy generic selector or admit nested unpinned IDs.
+    const { sources, ...rest } = query;
+    if (!Array.isArray(sources) || sources.length < 1 || sources.length > 4)
+      return false;
+    const ids = new Set<string>();
+    for (const value of sources) {
+      if (!value || typeof value !== "object" || Array.isArray(value))
+        return false;
+      const row = value as Record<string, unknown>;
+      if (
+        Object.keys(row).length !== 2 ||
+        !Object.hasOwn(row, "source") ||
+        !Object.hasOwn(row, "kind") ||
+        typeof row.source !== "string" ||
+        (row.kind !== "radarr" && row.kind !== "sonarr") ||
+        !approved(row.source) ||
+        ids.has(row.source)
+      )
+        return false;
+      ids.add(row.source);
+    }
+    return selectors(rest);
+  }
+  return selectors(query);
 }

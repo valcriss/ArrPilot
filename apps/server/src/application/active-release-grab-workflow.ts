@@ -1,3 +1,5 @@
+import { customCommandWebProof } from "./custom-web-action-policy.js";
+import type { CustomSourceReadAuthorization } from "@arrpilot/database";
 import { privateCommandReceipt } from "./private-command-journal.js";
 import { z } from "zod";
 import type { ReleaseEvidenceFingerprints } from "./private-release-evidence-fingerprint.js";
@@ -24,8 +26,18 @@ type Store = Pick<
     { status: "verified" }
   >,
   "readReleaseGrabAccess" | "readActiveReleaseGrabKey" | "runArrCommandLedger"
->;
+> &
+  Partial<
+    Pick<
+      Extract<
+        Awaited<ReturnType<typeof acquireStartupDatabase>>,
+        { status: "verified" }
+      >,
+      "readActiveArrBinding"
+    >
+  >;
 type Cap = Readonly<{
+  customRead?: CustomSourceReadAuthorization | undefined;
   actor: string;
   scope: string;
   channel: "web" | "mcp";
@@ -84,6 +96,13 @@ export function createActiveReleaseGrabWorkflow({
     )
       return denied;
     const input = parsed.data;
+    const custom = customCommandWebProof(
+      cap.customRead,
+      cap.channel,
+      "release-grab",
+      cap.sessionDigest,
+    );
+    if (custom === null) return denied;
     const token = new Uint8Array(cap.sessionDigest);
     try {
       const authorized = async () =>
@@ -92,11 +111,13 @@ export function createActiveReleaseGrabWorkflow({
         (await cap.stillSignedIn()) &&
         (await cap.stillChannelAuthorized(input.source)) &&
         !cap.signal.aborted;
-      if (!(await authorized()) || !approval.find(input.source)) return denied;
+      const pin = approval.find(input.source);
+      if (!(await authorized()) || !pin) return denied;
       const snapshot = await store.readReleaseGrabAccess(
         cap.actor,
         input.source,
         token,
+        ...(custom ? ([custom] as const) : []),
       );
       if (
         !snapshot?.enabled ||
@@ -107,13 +128,42 @@ export function createActiveReleaseGrabWorkflow({
       )
         return denied;
       const epoch = snapshot.writeEpoch;
+      const readRevision = async () => {
+        if (!custom) return snapshot.revision;
+        if (!store.readActiveArrBinding) return null;
+        const digest = Buffer.from(pin.keySha256, "hex");
+        try {
+          return (
+            (
+              await store.readActiveArrBinding(
+                cap.actor,
+                input.source,
+                pin.baseUrl,
+                pin.address,
+                digest,
+                openEnvelope,
+                cap.customRead,
+              )
+            )?.revision ?? null
+          );
+        } finally {
+          digest.fill(0);
+        }
+      };
+      const initialReadRevision = await readRevision();
+      if (!initialReadRevision) return denied;
       const authorize = async (revision: string) => {
-        if (snapshot.revision !== revision || !(await authorized()))
+        if (
+          initialReadRevision !== revision ||
+          !(await authorized()) ||
+          (await readRevision()) !== initialReadRevision
+        )
           return false;
         const now = await store.readReleaseGrabAccess(
           cap.actor,
           input.source,
           token,
+          ...(custom ? ([custom] as const) : []),
         );
         return (
           now?.enabled === true &&
@@ -137,6 +187,7 @@ export function createActiveReleaseGrabWorkflow({
           selectionScope: cap.scope,
           signal: cap.signal,
           stillSignedIn: cap.stillSignedIn,
+          ...(cap.customRead ? { customRead: cap.customRead } : {}),
         },
         { confirmedByUser: true, authorize },
         async (selection, stillCurrent, revision) => {
@@ -151,7 +202,8 @@ export function createActiveReleaseGrabWorkflow({
               actor: cap.actor,
               channel: cap.channel,
               sessionDigest: token,
-              revision,
+              revision: snapshot.revision,
+              ...(cap.customRead ? { customRead: cap.customRead } : {}),
               activationId: snapshot.activationId,
               writeEpoch: epoch,
               signal: cap.signal,

@@ -1,3 +1,8 @@
+import {
+  customCommandWebProof,
+  customNativeWebProof,
+} from "./custom-web-action-policy.js";
+import { customPreferenceReadArgs } from "./custom-web-action-policy.js";
 import { matchesLookupPage } from "./private-lookup-pagination.js";
 import { createActiveWatchCalendar } from "./active-watch-calendar.js";
 import { privateWatchCalendarInput } from "./private-watch-calendar.js";
@@ -1023,13 +1028,29 @@ export function activeArrBindingStore({
 }): Store {
   return {
     ...store,
-    readPrivateArrDraftBinding: (actor, id, url, digest, open) => {
+    readPrivateArrDraftBinding: (actor, id, url, digest, open, customRead) => {
       const pin = typeof id === "string" ? approval.find(id) : null;
       return pin
-        ? store.readActiveArrBinding(actor, id, url, pin.address, digest, open)
+        ? store.readActiveArrBinding(
+            actor,
+            id,
+            url,
+            pin.address,
+            digest,
+            open,
+            ...(customRead ? ([customRead] as const) : []),
+          )
         : Promise.resolve(null);
     },
-    readApprovedArrDraftKey: (actor, id, url, digest, open, revision) => {
+    readApprovedArrDraftKey: (
+      actor,
+      id,
+      url,
+      digest,
+      open,
+      revision,
+      customRead,
+    ) => {
       const pin = typeof id === "string" ? approval.find(id) : null;
       return pin
         ? store.readActiveArrKey(
@@ -1040,6 +1061,7 @@ export function activeArrBindingStore({
             digest,
             open,
             revision,
+            ...(customRead ? ([customRead] as const) : []),
           )
         : Promise.resolve(null);
     },
@@ -1356,24 +1378,58 @@ export function createActiveArrConnections(
     const scoped = {
       ...permission,
       selectionScope: scope,
-      planPreferences: true as const,
+      ...(!permission.customRead ||
+      permission.customRead.permissions.includes("preferences:read")
+        ? { planPreferences: true as const }
+        : {}),
     };
     // All these readers are constructed with activeArrBindingStore, which
     // verifies the current activation, grant, mounted address and key. Each
     // validates admission again before returning; do not fall back to drafts.
     switch (input.review) {
       case "wanted": {
-        const writeAccess = input.query.targetedSearch
-          ? await store.readTargetedSearchAccess(actor, input.draftId)
-          : null;
+        const writeAccess =
+          input.query.targetedSearch && !permission.customRead
+            ? await store.readTargetedSearchAccess(actor, input.draftId)
+            : null;
+        let customEpoch: string | undefined;
+        if (input.query.targetedSearch && permission.customRead) {
+          const custom = customCommandWebProof(
+              permission.customRead,
+              "web",
+              "targeted-search",
+            ),
+            pin = approval.find(input.draftId);
+          if (custom && pin) {
+            const digest = Buffer.from(pin.keySha256, "hex");
+            try {
+              customEpoch = (
+                await store.readActiveArrWriteBinding(
+                  actor,
+                  input.draftId,
+                  pin.baseUrl,
+                  pin.address,
+                  digest,
+                  options.openEnvelope,
+                  custom,
+                )
+              )?.writeEpoch;
+            } finally {
+              digest.fill(0);
+            }
+          }
+        }
+
         const out = privateWantedOutput.safeParse(
           await activeReader.inspectWanted(actor, input.query, {
             ...scoped,
-            ...(writeAccess?.enabled &&
-            writeAccess.revision === bindingRevision &&
-            writeAccess.writeEpoch
-              ? { planWriteEpoch: writeAccess.writeEpoch }
-              : {}),
+            ...(customEpoch
+              ? { planWriteEpoch: customEpoch }
+              : writeAccess?.enabled &&
+                  writeAccess.revision === bindingRevision &&
+                  writeAccess.writeEpoch
+                ? { planWriteEpoch: writeAccess.writeEpoch }
+                : {}),
           }),
         );
         if (!out.success || !matchesPrivateWantedPage(out.data, input.query))
@@ -1403,11 +1459,16 @@ export function createActiveArrConnections(
                   },
                 ],
         );
-        const local = await store.runPersonalMediaPreference(actor, "page", {
-          source: input.draftId,
-          revision: bindingRevision,
-          targets,
-        });
+        const local = await store.runPersonalMediaPreference(
+          actor,
+          "page",
+          {
+            source: input.draftId,
+            revision: bindingRevision,
+            targets,
+          },
+          ...customPreferenceReadArgs(permission.customRead),
+        );
         const personalPreferences =
           local.state === "page" &&
           local.entries.length === targets.length &&
@@ -1631,6 +1692,9 @@ export function createActiveArrConnections(
             scope,
             channel: "web",
             sessionDigest: digest,
+            ...(permission.customRead
+              ? { customRead: permission.customRead }
+              : {}),
             signal: permission.signal,
             stillSignedIn: permission.stillSignedIn,
             stillChannelAuthorized: async (source) =>
@@ -2128,6 +2192,23 @@ export function createActiveArrConnections(
       if (!digest) return { state: "denied" as const };
       try {
         const authorization = { sessionDigest: digest };
+        const custom = permission.customRead;
+        const isLocalWrite =
+          input.action === "quality-goal-create" ||
+          input.action === "quality-goal-refresh" ||
+          input.action === "quality-goal-manage";
+        if (
+          isLocalWrite &&
+          custom &&
+          ("channel" in custom ||
+            !customNativeWebProof(custom, "web", digest, "preferences:write") ||
+            !custom.permissions.includes("quality:read"))
+        )
+          return { state: "denied" as const };
+        const mutationAuthorization =
+          isLocalWrite && custom && "sessionDigest" in custom
+            ? { ...authorization, customRead: custom }
+            : authorization;
         const result =
           input.action === "quality-goal-notices"
             ? await qualityGoals.notices(
@@ -2189,7 +2270,7 @@ export function createActiveArrConnections(
                                 actor,
                                 input.query,
                                 permission,
-                                authorization,
+                                mutationAuthorization,
                               )
                             : input.action === "quality-goal-list"
                               ? await qualityGoals.list(
@@ -2210,13 +2291,13 @@ export function createActiveArrConnections(
                                       actor,
                                       input.query,
                                       permission,
-                                      authorization,
+                                      mutationAuthorization,
                                     )
                                   : await qualityGoals.manage(
                                       actor,
                                       input.query,
                                       permission,
-                                      authorization,
+                                      mutationAuthorization,
                                     );
         return result.state === "unavailable" || result.state === "not-visible"
           ? { state: "denied" as const }
@@ -3319,6 +3400,7 @@ export function createActiveArrConnections(
             pin.address,
             digest,
             options.openEnvelope,
+            ...(guarded.customRead ? ([guarded.customRead] as const) : []),
           );
         const initial = await binding();
         if (

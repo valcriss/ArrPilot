@@ -7,6 +7,7 @@ import {
   totpSecretBytes,
   type SecretEnvelopeContext,
 } from "@arrpilot/security";
+import { roleIdentity, selectPersistedRole } from "./prisma-role-binding.js";
 import { PrismaClient } from "./generated/prisma/client.js";
 import { recoveryCodeDigest } from "./account-recovery-code-token.js";
 import { accountSecurityStatements } from "./local-account-security-events.js";
@@ -286,6 +287,8 @@ type LoginCredential = Readonly<{
   userId: string;
   emailNormalized: string;
   roleKey: string;
+  roleRevision?: number | null;
+  assignmentRevision?: number;
   passwordHash: string;
   updatedAtMs: bigint;
 }>;
@@ -309,6 +312,10 @@ export async function createWebTotpSessionUnderStartupLease(
   const lifetimeMs = prolonged ? extendedSessionMs : defaultSessionMs;
   const { userId, emailNormalized, roleKey, passwordHash, updatedAtMs } =
     credential;
+  const expectedRoleRevision = credential.roleRevision ?? null;
+  const assignmentRevision = credential.assignmentRevision;
+  if (expectedRoleRevision !== null && assignmentRevision === undefined)
+    return null;
   if (!validIdentifier(userId) || !validCode(code)) return null;
   try {
     return await runScoped(() =>
@@ -321,9 +328,39 @@ export async function createWebTotpSessionUnderStartupLease(
               isActive: true,
               emailNormalized,
               roleKey,
+              ...(credential.assignmentRevision !== undefined
+                ? {
+                    roleAssignment: {
+                      is: { revision: credential.assignmentRevision },
+                    },
+                  }
+                : {}),
+              role: {
+                is: {
+                  isBuiltin: expectedRoleRevision === null,
+                  ...(expectedRoleRevision === null
+                    ? {}
+                    : {
+                        customDefinition: {
+                          is: { revision: expectedRoleRevision },
+                        },
+                      }),
+                },
+              },
               passwordCredential: { is: { passwordHash, updatedAtMs } },
             },
           };
+          const roleRow = await tx.userAccount.findFirst({
+            where: owner.is,
+            select: { role: { select: selectPersistedRole } },
+          });
+          const identity = roleIdentity(roleRow?.role);
+          if (
+            !identity ||
+            identity.roleKey !== roleKey ||
+            identity.roleRevision !== expectedRoleRevision
+          )
+            return null;
           const factor = await tx.totpFactor.findFirst({
             where: { userId, confirmedAtMs: { not: null }, user: owner },
             select: {
@@ -370,7 +407,6 @@ export async function createWebTotpSessionUnderStartupLease(
             !["all", "administrator", "optional"].includes(policy.mode) ||
             !Number.isSafeInteger(policy.revision) ||
             policy.revision < 1 ||
-            !["administrator", "user", "observer"].includes(roleKey) ||
             !isLive()
           )
             return null;
@@ -408,6 +444,7 @@ export async function createWebTotpSessionUnderStartupLease(
                 sessionId,
                 userId,
                 roleKey,
+                roleRevision: expectedRoleRevision,
                 credentialAtMs: updatedAtMs,
                 assurance: "mfa",
                 factorId: factor.id,
@@ -447,7 +484,14 @@ export async function createWebRecoveryCodeSessionUnderStartupLease(
   const digest = recoveryCodeDigest(code);
   const { userId, emailNormalized, roleKey, passwordHash, updatedAtMs } =
     credential;
-  if (!digest || !validIdentifier(userId)) return null;
+  const expectedRoleRevision = credential.roleRevision ?? null;
+  if (
+    !digest ||
+    !validIdentifier(userId) ||
+    (expectedRoleRevision !== null &&
+      credential.assignmentRevision === undefined)
+  )
+    return null;
   try {
     return await runScoped(() =>
       withExistingDatabase(canonical, false, (db) =>
@@ -459,10 +503,46 @@ export async function createWebRecoveryCodeSessionUnderStartupLease(
               isActive: true,
               emailNormalized,
               roleKey,
-              role: { is: { isBuiltin: true } },
+              ...(credential.assignmentRevision !== undefined
+                ? {
+                    roleAssignment: {
+                      is: { revision: credential.assignmentRevision },
+                    },
+                  }
+                : {}),
+              role: {
+                is: {
+                  isBuiltin: expectedRoleRevision === null,
+                  ...(expectedRoleRevision === null
+                    ? {}
+                    : {
+                        customDefinition: {
+                          is: { revision: expectedRoleRevision },
+                        },
+                      }),
+                },
+              },
               passwordCredential: { is: { passwordHash, updatedAtMs } },
             },
           };
+          const roleRow = await tx.userAccount.findFirst({
+            where: owner.is,
+            select: {
+              role: { select: selectPersistedRole },
+              roleAssignment: { select: { revision: true } },
+            },
+          });
+          const identity = roleIdentity(roleRow?.role);
+          const assignmentRevision = roleRow?.roleAssignment?.revision;
+          if (
+            !identity ||
+            identity.roleKey !== roleKey ||
+            identity.roleRevision !== expectedRoleRevision ||
+            assignmentRevision === undefined ||
+            (credential.assignmentRevision !== undefined &&
+              credential.assignmentRevision !== assignmentRevision)
+          )
+            return null;
           const factor = await tx.totpFactor.findFirst({
             where: {
               userId,
@@ -491,7 +571,6 @@ export async function createWebRecoveryCodeSessionUnderStartupLease(
             !["all", "administrator", "optional"].includes(policy.mode) ||
             !Number.isSafeInteger(policy.revision) ||
             policy.revision < 1 ||
-            !["administrator", "user", "observer"].includes(roleKey) ||
             !isLive()
           )
             return null;
@@ -500,6 +579,8 @@ export async function createWebRecoveryCodeSessionUnderStartupLease(
               digest,
               userId,
               roleKey,
+              roleRevision: expectedRoleRevision,
+              assignmentRevision,
               factorId: factor.id,
               credentialAtMs: updatedAtMs,
               createdAtMs: { lte: BigInt(clock) },
@@ -528,6 +609,7 @@ export async function createWebRecoveryCodeSessionUnderStartupLease(
                 sessionId,
                 userId,
                 roleKey,
+                roleRevision: expectedRoleRevision,
                 credentialAtMs: updatedAtMs,
                 assurance: "mfa",
                 factorId: factor.id,

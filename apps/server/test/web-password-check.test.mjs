@@ -554,13 +554,16 @@ test("cancelled or expired web verification cannot issue a proof after SQLite wo
       file,
       async (read) => {
         reads += 1;
-        if (reads === 3) clock = 120_000;
+        // The atomic login snapshot now reads credentials, role and assignment
+        // together. Advance at the second (post-password) SQLite snapshot, not
+        // a superseded third role-only query.
+        if (reads === 2) clock = 120_000;
         return read();
       },
       () => clock,
     );
     assert.equal(await registry.issue(attempt, email, input.password), null);
-    assert.equal(reads, 3);
+    assert.equal(reads, 2);
     const cancelled = {};
     const result = registry.issue(cancelled, email, input.password);
     registry.cancel(cancelled);

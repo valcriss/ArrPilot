@@ -1,3 +1,5 @@
+import { customPreferenceReadArgs } from "./custom-web-action-policy.js";
+import { customCommandWebProof } from "./custom-web-action-policy.js";
 import { createPrivateLookupPages } from "./private-lookup-pagination.js";
 import {
   privateGroupedCalendarInput,
@@ -152,6 +154,7 @@ type Store = Pick<
   >;
 
 type Permission = Readonly<{
+  customRead?: Parameters<Store["readPrivateArrDraftBinding"]>[5];
   signal: AbortSignal;
   selectionScope?: string;
   includeLibraryMetadata?: true;
@@ -220,6 +223,7 @@ export function createPrivateRead({
           selected.baseUrl,
           digest,
           openEnvelope,
+          ...(permission.customRead ? ([permission.customRead] as const) : []),
         );
       const snapshot = await binding();
       if (snapshot === null) return { state: "draft-changed" } as const;
@@ -255,6 +259,9 @@ export function createPrivateRead({
                 digest,
                 openEnvelope,
                 snapshot.revision,
+                ...(permission.customRead
+                  ? ([permission.customRead] as const)
+                  : []),
               ),
       };
       const input = {
@@ -647,11 +654,16 @@ export function createPrivateArrDraftInspection(
         const preferences =
           selection.candidates.length === 0
             ? { state: "page", entries: [] }
-            : await options.store.runPersonalMediaPreference(actor, "page", {
-                source: q.source,
-                revision,
-                targets: selection.candidates.map((c) => c.target),
-              });
+            : await options.store.runPersonalMediaPreference(
+                actor,
+                "page",
+                {
+                  source: q.source,
+                  revision,
+                  targets: selection.candidates.map((c) => c.target),
+                },
+                ...customPreferenceReadArgs(permission.customRead),
+              );
         if (!(await permit.canContinue())) return null;
         return {
           ...output,
@@ -827,6 +839,29 @@ export function createPrivateArrDraftInspection(
     )
       return null;
     const q = checked.data;
+    const strict =
+      options.productionPlainHttpRead === true ||
+      sources.some((s) => s.permission.customRead !== undefined);
+    const expected = new Map<string, string>();
+    // Production and delegated role requests must authorize every selected
+    // source before opening even the first read channel. Distinguish an
+    // upstream outage (partial) from a lost source/role grant (deny).
+    if (strict) {
+      for (const source of sources) {
+        const stamp = await withDraft(
+          actor,
+          source.id,
+          source.permission,
+          async (_read, input, permit, revision) =>
+            input.kind.toLowerCase() === source.kind &&
+            (await permit.canContinue())
+              ? revision
+              : null,
+        );
+        if (stamp.state !== "available") return null;
+        expected.set(source.id, stamp.value);
+      }
+    }
     const readings = [];
     // The local startup lease does not permit overlapping operations.
     for (const s of sources) {
@@ -842,6 +877,18 @@ export function createPrivateArrDraftInspection(
         readings.push({ source: s, kind: "radarr" as const, value });
       }
     }
+    if (
+      strict &&
+      readings.some(
+        (r) =>
+          r.value === null ||
+          r.value.state === "not-approved" ||
+          r.value.state === "draft-changed" ||
+          (r.value.state === "available" &&
+            r.value.value.revision !== expected.get(r.source.id)),
+      )
+    )
+      return null;
     const observed: SelectedGroupedCalendarObservation[] = [];
     const revisions = new Map<string, string>();
     for (const r of readings) {
@@ -886,6 +933,13 @@ export function createPrivateArrDraftInspection(
           kind: s.kind,
           observation: { state: "unavailable" },
         };
+      }
+    }
+    if (strict) {
+      for (const source of sources) {
+        const stamp = expected.get(source.id);
+        if (!stamp || !(await agendaBindingCurrent(actor, source, stamp)))
+          return null;
       }
     }
     return { query: q, observed, revisions };
@@ -1736,11 +1790,20 @@ export function createPrivateArrDraftInspection(
           const targets = query.data.selection;
           // The local journal probe is read-only and owner-only; it never
           // substitutes for the atomic no-duplicate check at dispatch.
-          const journal = await options.store.runArrCommandLedger?.(
-            actor,
-            "preflight",
-            { sourceId: query.data.source, targets },
+          const custom = customCommandWebProof(
+            permission.customRead,
+            "web",
+            "targeted-search",
           );
+          const journal =
+            custom === null
+              ? null
+              : await options.store.runArrCommandLedger?.(
+                  actor,
+                  "preflight",
+                  { sourceId: query.data.source, targets },
+                  ...(custom ? ([custom] as const) : []),
+                );
           if (!(await permit.canContinue())) return null;
           const conflicts =
             journal?.state === "preflight" &&
@@ -1777,6 +1840,7 @@ export function createPrivateArrDraftInspection(
                     revision,
                     targets: visible.map((v) => v.target),
                   },
+                  ...customPreferenceReadArgs(permission.customRead),
                 );
               if (!(await permit.canContinue())) return null;
               const valid =
