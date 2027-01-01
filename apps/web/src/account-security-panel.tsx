@@ -31,6 +31,12 @@ const labels = {
     "Codes de secours renouvelés",
     "Recovery codes regenerated",
   ],
+  "passkey-enrolled": ["Clé d’accès ajoutée", "Passkey enrolled"],
+  "passkey-revoked": ["Clé d’accès révoquée", "Passkey revoked"],
+  "passkey-used": [
+    "Connexion avec une clé d’accès",
+    "Signed in with a passkey",
+  ],
   "password-changed-web": [
     "Mot de passe modifié ; sessions et autorisations MCP révoquées",
     "Password changed; sessions and MCP grants revoked",

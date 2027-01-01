@@ -76,3 +76,8 @@ export {
   defaultDashboardWidgets,
   normalizeDashboardWidgets,
 } from "./dashboard-layout-types.js";
+
+export async function createPasskeyRelyingParty(origin) {
+  const { relyingParty } = await import("./webauthn-proof.js");
+  return relyingParty(origin);
+}

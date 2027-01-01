@@ -19,8 +19,9 @@
     "prisma": "7.10.1"
   },
   "dependencies": {
-    "@prisma/client": "7.10.1",
+    "@arrpilot/security": "workspace:*",
     "@prisma/adapter-better-sqlite3": "7.10.1",
-    "@arrpilot/security": "workspace:*"
+    "@prisma/client": "7.10.1",
+    "@simplewebauthn/server": "14.2.1"
   }
 }

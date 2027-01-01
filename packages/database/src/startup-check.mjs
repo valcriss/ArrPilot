@@ -1727,6 +1727,140 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      countOwnWebRecoveryCodes: (actor, digest) => {
+        if (!(digest instanceof Uint8Array) || digest.byteLength !== 32)
+          return Promise.resolve(null);
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { readOwnRecoveryCodeCountUnderLease } =
+              await import("./web-recovery-codes.js");
+            return readOwnRecoveryCodeCountUnderLease(
+              lease.database,
+              actor,
+              key,
+            );
+          })
+          .catch(() => null)
+          .finally(() => key.fill(0));
+      },
+      generateOwnWebRecoveryCodes: (
+        actor,
+        digest,
+        password,
+        code,
+        confirmed,
+        open,
+        signal,
+      ) => {
+        if (
+          !(digest instanceof Uint8Array) ||
+          digest.byteLength !== 32 ||
+          !(signal instanceof globalThis.AbortSignal)
+        )
+          return Promise.resolve(null);
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { generateOwnWebRecoveryCodesUnderLease } =
+              await import("./web-recovery-codes.js");
+            return generateOwnWebRecoveryCodesUnderLease(
+              lease.database,
+              actor,
+              key,
+              password,
+              code,
+              confirmed,
+              open,
+              signal,
+            );
+          })
+          .catch(() => null)
+          .finally(() => key.fill(0));
+      },
+      prepareOwnWebPasskeyEnrollment: async (
+        actor,
+        digest,
+        password,
+        code,
+        open,
+        rp,
+        signal,
+      ) => {
+        if (
+          !(digest instanceof Uint8Array) ||
+          digest.byteLength !== 32 ||
+          !(signal instanceof globalThis.AbortSignal)
+        )
+          return null;
+        const key = new Uint8Array(digest);
+        try {
+          const { prepareOwnPasskeyEnrollmentUnderLease } =
+            await import("./web-passkey-enrollment.js");
+          return await prepareOwnPasskeyEnrollmentUnderLease(
+            lease.database,
+            actor,
+            key,
+            password,
+            code,
+            open,
+            rp,
+            scope.run,
+            signal,
+          );
+        } catch {
+          return null;
+        } finally {
+          key.fill(0);
+        }
+      },
+      revokeOwnWebPasskey: (
+        actor,
+        digest,
+        recordId,
+        password,
+        code,
+        open,
+        signal,
+      ) => {
+        if (
+          !(digest instanceof Uint8Array) ||
+          digest.byteLength !== 32 ||
+          !(signal instanceof globalThis.AbortSignal)
+        )
+          return Promise.resolve(false);
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { revokeOwnPasskeyUnderLease } =
+              await import("./web-passkey-enrollment.js");
+            return revokeOwnPasskeyUnderLease(
+              lease.database,
+              actor,
+              key,
+              recordId,
+              password,
+              code,
+              open,
+              signal,
+            );
+          })
+          .catch(() => false)
+          .finally(() => key.fill(0));
+      },
+      listOwnWebPasskeys: (actor, digest) => {
+        if (!(digest instanceof Uint8Array) || digest.byteLength !== 32)
+          return Promise.resolve(null);
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { listOwnPasskeysUnderLease } =
+              await import("./local-passkey-store.js");
+            return listOwnPasskeysUnderLease(lease.database, actor, key);
+          })
+          .catch(() => null)
+          .finally(() => key.fill(0));
+      },
       changeOwnWebPassword: (
         actor,
         digest,
@@ -2787,6 +2921,14 @@ export async function acquireStartupDatabase(databasePath) {
       recheckWebLoginPasswordProof: (attempt, proof) =>
         getLoginProofs()
           .then((proofs) => proofs.recheck(attempt, proof))
+          .catch(() => null),
+      beginWebLoginPasskey: (attempt, proof, rp) =>
+        getLoginProofs()
+          .then((proofs) => proofs.beginPasskey(attempt, proof, rp))
+          .catch(() => null),
+      completeWebLoginPasskey: (attempt, proof, response) =>
+        getLoginProofs()
+          .then((proofs) => proofs.completePasskey(attempt, proof, response))
           .catch(() => null),
       completeWebLoginTotp: (attempt, proof, code, openEnvelope) =>
         getLoginProofs()

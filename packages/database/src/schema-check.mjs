@@ -2395,7 +2395,7 @@ export function assertDatabaseSchema(databasePath) {
       );
     }
     const securityNoticeMigration = manifest.get(
-      "20261231033000_web_password_change_notice",
+      "20261231044800_account_passkeys",
     );
     requireSchema(securityNoticeMigration, "DATABASE_SCHEMA_LAYOUT");
     for (const name of [
@@ -2499,6 +2499,26 @@ export function assertDatabaseSchema(databasePath) {
     }
     db.prepare(
       "SELECT digest,user_id,role_key,factor_id,credential_at_ms,created_at_ms FROM account_recovery_codes LIMIT 0",
+    );
+    const passkeyMigration = manifest.get("20261231044800_account_passkeys");
+    requireSchema(passkeyMigration, "DATABASE_SCHEMA_LAYOUT");
+    for (const name of [
+      "account_passkey_handles",
+      "account_passkey_credentials",
+      "account_passkey_credentials_owner_idx",
+    ]) {
+      const found = db
+        .prepare("SELECT sql FROM sqlite_schema WHERE name=?")
+        .get(name)?.sql;
+      requireSchema(
+        typeof found === "string" &&
+          passkeyMigration.sql.includes(found.trim() + ";"),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    db.prepare("SELECT user_id,handle FROM account_passkey_handles LIMIT 0");
+    db.prepare(
+      "SELECT id,user_id,credential_id,public_key,counter,device_type,backed_up,transports_json,created_at_ms,last_used_at_ms,revoked_at_ms FROM account_passkey_credentials LIMIT 0",
     );
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
     db.prepare(

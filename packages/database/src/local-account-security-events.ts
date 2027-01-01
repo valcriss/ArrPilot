@@ -11,6 +11,9 @@ export const accountSecurityCodes = [
   "password-reset-local",
   "password-reset-link",
   "recovery-codes-generated",
+  "passkey-enrolled",
+  "passkey-revoked",
+  "passkey-used",
   "password-changed-web",
   "recovery-code-used",
 ] as const;

@@ -365,6 +365,9 @@ export async function openOfflineAdminTotpRotation(
               "DELETE FROM oauth_production_read_sources WHERE user_id=?",
             ).run(before.userId);
             db.prepare(
+              "UPDATE account_passkey_credentials SET revoked_at_ms=MAX(?,created_at_ms,COALESCE(last_used_at_ms,created_at_ms)) WHERE user_id=? AND revoked_at_ms IS NULL",
+            ).run(now, before.userId);
+            db.prepare(
               "DELETE FROM account_recovery_codes WHERE user_id=?",
             ).run(before.userId);
             db.prepare(

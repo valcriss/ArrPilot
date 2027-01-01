@@ -154,6 +154,7 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
           "20261231004500_password_reset_links",
           "20261231011500_account_recovery_codes",
           "20261231033000_web_password_change_notice",
+          "20261231044800_account_passkeys",
         ],
       );
       assert.deepEqual(readSettings(rerun), {
@@ -245,6 +246,136 @@ test("Web password-change notice migration preserves existing owner history and 
       3,
     );
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    db.close();
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+test("passkey migration preserves account security events and bounds new public credential records", async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), "arrpilot-passkeys-schema-"));
+  const file = join(sandbox, "fixture.db"),
+    root = new URL("../prisma/migrations/", import.meta.url),
+    name = "20261231044800_account_passkeys";
+  const db = new DatabaseSync(file, { allowExtension: false });
+  try {
+    db.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL");
+    const migrations = readdirSync(root, { withFileTypes: true })
+      .filter((x) => x.isDirectory())
+      .map((x) => x.name)
+      .sort();
+    assert.ok(migrations.includes(name));
+    for (const migration of migrations.filter((x) => x < name))
+      db.exec(
+        readFileSync(new URL(migration + "/migration.sql", root), "utf8"),
+      );
+    db.exec(
+      "INSERT INTO user_accounts VALUES('fixture-owner','owner@fixture.invalid',1,'administrator',CURRENT_TIMESTAMP)",
+    );
+    const id = "a0000000-0000-4000-8000-000000000001";
+    db.prepare(
+      "INSERT INTO arr_account_security_notifications VALUES(?,?,?,?)",
+    ).run(id, "fixture-owner", "password-changed-web", 1800000000000);
+    const before = {
+      ...db.prepare("SELECT * FROM arr_account_security_notifications").get(),
+    };
+    db.exec(readFileSync(new URL(name + "/migration.sql", root), "utf8"));
+    assert.deepEqual(
+      {
+        ...db.prepare("SELECT * FROM arr_account_security_notifications").get(),
+      },
+      before,
+    );
+    for (const [index, code] of [
+      "passkey-enrolled",
+      "passkey-used",
+      "passkey-revoked",
+    ].entries())
+      db.prepare(
+        "INSERT INTO arr_account_security_notifications VALUES(?,?,?,?)",
+      ).run(
+        "a0000000-0000-4000-8000-00000000000" + (index + 2),
+        "fixture-owner",
+        code,
+        1800000000000 + index,
+      );
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            "INSERT INTO arr_account_security_notifications VALUES(?,?,?,?)",
+          )
+          .run(
+            "a0000000-0000-4000-8000-000000000005",
+            "fixture-owner",
+            "unknown-event",
+            1800000000000,
+          ),
+      /CHECK constraint failed/,
+    );
+    const handle = "A".repeat(43),
+      credential = "a0000000-0000-4000-8000-000000000006";
+    db.prepare("INSERT INTO account_passkey_handles VALUES(?,?)").run(
+      "fixture-owner",
+      handle,
+    );
+    const insert = db.prepare(
+      "INSERT INTO account_passkey_credentials VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+    );
+    insert.run(
+      credential,
+      "fixture-owner",
+      "AA",
+      new Uint8Array(32),
+      0,
+      "singleDevice",
+      0,
+      "[]",
+      1800000000000,
+      null,
+      null,
+    );
+    assert.throws(
+      () =>
+        db.prepare("UPDATE account_passkey_credentials SET counter=-1").run(),
+      /CHECK constraint failed/,
+    );
+    assert.throws(
+      () =>
+        db
+          .prepare("UPDATE account_passkey_credentials SET counter=4294967296")
+          .run(),
+      /CHECK constraint failed/,
+    );
+    assert.throws(
+      () =>
+        db.prepare("UPDATE account_passkey_credentials SET backed_up=1").run(),
+      /CHECK constraint failed/,
+    );
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            "UPDATE account_passkey_credentials SET transports_json='{}'",
+          )
+          .run(),
+      /CHECK constraint failed/,
+    );
+    assert.throws(
+      () =>
+        db
+          .prepare("UPDATE account_passkey_credentials SET revoked_at_ms=1")
+          .run(),
+      /CHECK constraint failed/,
+    );
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+    db.prepare("DELETE FROM account_passkey_handles WHERE user_id=?").run(
+      "fixture-owner",
+    );
+    assert.equal(
+      db.prepare("SELECT count(*) AS n FROM account_passkey_credentials").get()
+        .n,
+      0,
+    );
   } finally {
     db.close();
     await rm(sandbox, { recursive: true, force: true });

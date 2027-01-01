@@ -5,6 +5,7 @@ import { assembleProductionWebRuntime } from "./assemble-production-web-runtime.
 
 const mock = vi.hoisted(() => ({
   acquire: vi.fn(),
+  rp: vi.fn(),
   preflight: vi.fn(),
   page: vi.fn(),
   login: vi.fn(),
@@ -13,7 +14,10 @@ const mock = vi.hoisted(() => ({
   approval: vi.fn(),
   active: vi.fn(),
 }));
-vi.mock("@arrpilot/database", () => ({ acquireStartupDatabase: mock.acquire }));
+vi.mock("@arrpilot/database", () => ({
+  acquireStartupDatabase: mock.acquire,
+  createPasskeyRelyingParty: mock.rp,
+}));
 vi.mock("../infrastructure/private-arr-approval-file.js", () => ({
   readPrivateArrApprovalFile: mock.approval,
 }));
@@ -61,6 +65,9 @@ const lease = {
   readAccountSecurityNotifications: vi.fn(),
   readLocalAccountDirectory: vi.fn(),
   readLocalWebSessions: vi.fn(),
+  listOwnWebPasskeys: vi.fn(),
+  prepareOwnWebPasskeyEnrollment: vi.fn(),
+  revokeOwnWebPasskey: vi.fn(),
   touchLocalWebSession: vi.fn(),
   revokeLocalWebSessions: vi.fn(),
   createWebInvitationRedemption: vi.fn(),
@@ -74,11 +81,14 @@ const login = {
   beginBrowser: vi.fn(),
   cancelBrowser: vi.fn(),
   completeBrowser: vi.fn(),
+  beginPasskeyBrowser: vi.fn(),
+  completePasskeyBrowser: vi.fn(),
   close: vi.fn(async () => {}),
 };
 beforeEach(() => {
   vi.resetAllMocks();
   mock.acquire.mockResolvedValue(lease);
+  mock.rp.mockResolvedValue({ origin, rpID: "arrpilot.example.com" });
   mock.preflight.mockResolvedValue({
     origin,
     databaseFile: "/fixture/database",
@@ -461,6 +471,133 @@ test("production cookie lifetime comes only from the actual live persisted sessi
     ).toBe(true);
   } finally {
     wall.mockRestore();
+    await runtime.close();
+  }
+});
+
+test("production passkey assembly binds configured RP and invalidates only the changed owner's cached session hints", async () => {
+  const runtime = await assembleProductionWebRuntime(env);
+  try {
+    expect(mock.rp).toHaveBeenCalledExactlyOnceWith(origin);
+    const options = mock.routes.mock.calls[0]![0] as Parameters<
+      typeof createLocalWebLoginRoutes
+    >[0];
+    const other = "ws1_" + Buffer.alloc(32, 10).toString("base64url"),
+      peer = "203.0.113.12",
+      digest = Buffer.alloc(32, 2),
+      signal = new AbortController().signal;
+    expect(options.page?.html).toContain("data-private-web-passkeys");
+    mock.resolve
+      .mockResolvedValueOnce({ userId: "admin" })
+      .mockResolvedValueOnce({ userId: "other" });
+    expect(await options.resolveSession(token)).toEqual({ userId: "admin" });
+    expect(await options.resolveSession(other)).toEqual({ userId: "other" });
+    lease.listOwnWebPasskeys.mockResolvedValueOnce({ items: [] });
+    expect(await options.passkeyManagement!.list("admin", digest)).toEqual({
+      items: [],
+    });
+    expect(lease.listOwnWebPasskeys).toHaveBeenCalledWith("admin", digest);
+    const regOptions = { challenge: "fixture" },
+      ceremony = {
+        options: regOptions,
+        complete: vi.fn(async () => true),
+        close: vi.fn(),
+      };
+    lease.prepareOwnWebPasskeyEnrollment.mockResolvedValueOnce(ceremony);
+    const prepared = await options.passkeyManagement!.begin(
+      peer,
+      "admin",
+      digest,
+      "A fictitious current password",
+      "123456",
+      signal,
+    );
+    if (!prepared) throw Error("fixture prepared");
+    expect(prepared.options).toEqual(regOptions);
+    const registration = {
+      id: "AA",
+      rawId: "AA",
+      type: "public-key" as const,
+      response: { clientDataJSON: "AA", attestationObject: "AA" },
+      clientExtensionResults: {},
+    };
+    expect(
+      await options.passkeyManagement!.complete(
+        peer,
+        "admin",
+        digest,
+        prepared.token,
+        registration,
+        signal,
+      ),
+    ).toBe(true);
+    expect(options.isSessionIssued!(token)).toBe(false);
+    expect(options.isSessionIssued!(other)).toBe(true);
+    mock.resolve.mockResolvedValueOnce({ userId: "admin" });
+    expect(await options.resolveSession(token)).toEqual({ userId: "admin" });
+    lease.revokeOwnWebPasskey
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    const id = "a0000000-0000-4000-8000-000000000001";
+    expect(
+      await options.passkeyManagement!.revoke(
+        peer,
+        "admin",
+        digest,
+        id,
+        "A fictitious current password",
+        "123456",
+        signal,
+      ),
+    ).toBe(false);
+    expect(options.isSessionIssued!(token)).toBe(true);
+    expect(
+      await options.passkeyManagement!.revoke(
+        peer,
+        "admin",
+        digest,
+        id,
+        "A fictitious current password",
+        "123456",
+        signal,
+      ),
+    ).toBe(true);
+    expect(options.isSessionIssued!(token)).toBe(false);
+    expect(options.isSessionIssued!(other)).toBe(true);
+    login.beginPasskeyBrowser.mockResolvedValueOnce({ challenge: "fixture" });
+    expect(await options.login.beginPasskeyBrowser!(peer, "challenge")).toEqual(
+      { challenge: "fixture" },
+    );
+    expect(login.beginPasskeyBrowser).toHaveBeenCalledWith(peer, "challenge", {
+      origin,
+      rpID: "arrpilot.example.com",
+    });
+    lease.readLocalReadiness.mockResolvedValueOnce(false);
+    expect(
+      await options.login.beginPasskeyBrowser!(peer, "challenge"),
+    ).toBeNull();
+    const assertion = {
+      id: "AA",
+      rawId: "AA",
+      type: "public-key" as const,
+      response: {
+        clientDataJSON: "AA",
+        authenticatorData: "AA",
+        signature: "AA",
+      },
+      clientExtensionResults: {},
+    };
+    login.completePasskeyBrowser
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ token });
+    expect(
+      await options.login.completePasskeyBrowser!(peer, "challenge", assertion),
+    ).toBeNull();
+    expect(
+      await options.login.completePasskeyBrowser!(peer, "challenge", assertion),
+    ).toEqual({ token });
+    expect(options.isSessionIssued!(token)).toBe(true);
+  } finally {
     await runtime.close();
   }
 });

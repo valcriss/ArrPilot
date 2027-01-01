@@ -5,7 +5,10 @@ import type { assembleProductionOAuthRuntime } from "./assemble-production-oauth
 import { productionSourceSelectorsAdmitted } from "./production-source-action-policy.js";
 import { readPrivateArrApprovalFile } from "../infrastructure/private-arr-approval-file.js";
 import { Buffer } from "node:buffer";
-import { acquireStartupDatabase } from "@arrpilot/database";
+import {
+  acquireStartupDatabase,
+  createPasskeyRelyingParty,
+} from "@arrpilot/database";
 import { readWebSessionDigest } from "@arrpilot/security";
 import { readProductionWebRuntimeConfig } from "../cli/production-web-runtime-config.js";
 import { admitProductionInstallation } from "../cli/production-installation-preflight.js";
@@ -16,6 +19,8 @@ import { hasActiveWebSession } from "./web-session-lifetime.js";
 import { resolveWebSession } from "./resolve-web-session.js";
 import { createWebInvitationEnrollment } from "./web-invitation-enrollment.js";
 import { createWebInvitationRoutes } from "../http/web-invitation-routes.js";
+import { createWebRecoveryCodeManagement } from "./web-recovery-code-management.js";
+import { createWebPasskeyManagement } from "./web-passkey-management.js";
 import { createWebPasswordChange } from "./web-password-change.js";
 import { createWebPasswordReset } from "./web-password-reset.js";
 import { createWebPasswordResetRoutes } from "../http/web-password-reset-routes.js";
@@ -65,6 +70,9 @@ export async function assembleProductionWebRuntime(
   const lease = acquired;
   let login: ReturnType<typeof createPrivateWebLogin> | undefined;
   let invitations: ReturnType<typeof createWebInvitationEnrollment> | undefined;
+  let webRecoveryCodes:
+    ReturnType<typeof createWebRecoveryCodeManagement> | undefined;
+  let passkeyManager: ReturnType<typeof createWebPasskeyManagement> | undefined;
   let passwordChange: ReturnType<typeof createWebPasswordChange> | undefined;
   let passwordReset: ReturnType<typeof createWebPasswordReset> | undefined;
   let oauth:
@@ -89,6 +97,8 @@ export async function assembleProductionWebRuntime(
       try {
         oauth?.close();
         await observationLoop?.close();
+        webRecoveryCodes?.close();
+        passkeyManager?.close();
         passwordChange?.close();
         passwordReset?.close();
         await invitations?.close();
@@ -159,6 +169,24 @@ export async function assembleProductionWebRuntime(
       invitations,
     );
 
+    const rp = await createPasskeyRelyingParty(config.origin);
+    webRecoveryCodes = createWebRecoveryCodeManagement(
+      lease,
+      vault.open,
+      (operation) =>
+        operations.run(null, async () =>
+          (await administratorReady()) ? operation() : null,
+        ),
+    );
+    passkeyManager = createWebPasskeyManagement(
+      lease,
+      vault.open,
+      rp,
+      (operation) =>
+        operations.run(null, async () =>
+          (await administratorReady()) ? operation() : null,
+        ),
+    );
     passwordChange = createWebPasswordChange(lease, vault.open, (operation) =>
       operations.run(null, async () =>
         (await administratorReady()) ? operation() : null,
@@ -250,6 +278,50 @@ export async function assembleProductionWebRuntime(
         operations.run(null, () =>
           lease.readAccountSecurityNotifications(actor, digest),
         ),
+      webRecoveryCodeManagement: {
+        count: (actor, digest) =>
+          operations.run(null, () =>
+            lease.countOwnWebRecoveryCodes(actor, digest),
+          ),
+        generate: (...args) => webRecoveryCodes!.generate(...args),
+      },
+      passkeyManagement: {
+        list: (actor, digest) =>
+          operations.run(null, () => lease.listOwnWebPasskeys(actor, digest)),
+        begin: (...args) => passkeyManager!.begin(...args),
+        cancel: (...args) => passkeyManager!.cancel(...args),
+        complete: async (peer, actor, digest, token, response, signal) => {
+          const accepted = await passkeyManager!.complete(
+            peer,
+            actor,
+            digest,
+            token,
+            response,
+            signal,
+          );
+          if (accepted)
+            for (const [key, owner] of verifiedSessions)
+              if (owner === actor || owner === null)
+                verifiedSessions.delete(key);
+          return accepted;
+        },
+        revoke: async (peer, actor, digest, id, password, code, signal) => {
+          const accepted = await passkeyManager!.revoke(
+            peer,
+            actor,
+            digest,
+            id,
+            password,
+            code,
+            signal,
+          );
+          if (accepted)
+            for (const [key, owner] of verifiedSessions)
+              if (owner === actor || owner === null)
+                verifiedSessions.delete(key);
+          return accepted;
+        },
+      },
       changeOwnWebPassword: async (
         peer,
         actor,
@@ -343,6 +415,22 @@ export async function assembleProductionWebRuntime(
             );
             return session && remember(session.token) ? session : null;
           }),
+        beginPasskeyBrowser: (peer, challenge) =>
+          operations.run(null, async () =>
+            (await administratorReady())
+              ? credentials.beginPasskeyBrowser(peer, challenge, rp)
+              : null,
+          ),
+        completePasskeyBrowser: (peer, challenge, response) =>
+          operations.run(null, async () => {
+            if (!(await administratorReady())) return null;
+            const session = await credentials.completePasskeyBrowser(
+              peer,
+              challenge,
+              response,
+            );
+            return session && remember(session.token) ? session : null;
+          }),
         completeRecoveryBrowser: (peer, challenge, code) =>
           operations.run(null, async () => {
             if (!(await administratorReady())) return null;
@@ -379,7 +467,7 @@ export async function assembleProductionWebRuntime(
         ...page,
         html: page.html.replace(
           "data-packaged-preview>",
-          "data-packaged-preview data-private-account-security data-private-web-sessions data-private-web-session-activity data-private-web-password-change data-private-account-directory data-private-source-setup" +
+          "data-packaged-preview data-private-account-security data-private-web-sessions data-private-web-session-activity data-private-web-password-change data-private-web-passkeys data-private-web-recovery-codes data-private-account-directory data-private-source-setup" +
             (oauth ? " data-production-oauth-grants" : "") +
             ">",
         ),

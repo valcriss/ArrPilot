@@ -32,6 +32,18 @@ import {
 } from "./account-recovery-codes.js";
 
 import { changeOwnWebPasswordUnderLease } from "./web-password-change.js";
+import { relyingParty } from "./webauthn-proof.js";
+import { fixtureAuthenticator } from "../test/webauthn-test-fixture.mjs";
+import {
+  prepareOwnPasskeyEnrollmentUnderLease,
+  revokeOwnPasskeyUnderLease,
+} from "./web-passkey-enrollment.js";
+import { listOwnPasskeysUnderLease } from "./local-passkey-store.js";
+import { beginPasskeyLoginUnderLease } from "./web-passkey-login.js";
+import {
+  generateOwnWebRecoveryCodesUnderLease,
+  readOwnRecoveryCodeCountUnderLease,
+} from "./web-recovery-codes.js";
 const at = 1800000000000;
 const admin = "fixture-admin",
   email = "admin@fixture.invalid",
@@ -1472,4 +1484,446 @@ test("new password plus a genuinely fresh TOTP step creates a new Web session af
       vault.open,
     ),
   ).toEqual({ token: expect.stringMatching(/^ws1_/u) });
+});
+
+const passkeyRp = relyingParty("https://arrpilot.example.com");
+async function preparePasskey(
+  f: ReturnType<typeof fixture>,
+  passwordValue = password,
+  digest = ownWebDigest,
+) {
+  return prepareOwnPasskeyEnrollmentUnderLease(
+    f.file,
+    admin,
+    digest,
+    passwordValue,
+    codeAt(42, f.now()),
+    vault.open,
+    passkeyRp,
+    async (op) => op(),
+    f.signal.signal,
+    f.now,
+    () => 1,
+  );
+}
+test("owner enrolls real verified passkey with recent password/TOTP and protected session", async () => {
+  const f = fixture();
+  addOwnWebSession(f);
+  const before = snapshot(f.file);
+  expect(await preparePasskey(f, "Incorrect fixture passphrase")).toBeNull();
+  expect(await preparePasskey(f, password, Buffer.alloc(32, 99))).toBeNull();
+  const ceremony = await preparePasskey(f);
+  if (!ceremony) throw Error("fixture enrollment");
+  const auth = fixtureAuthenticator(passkeyRp.origin, passkeyRp.rpID);
+  expect(ceremony.options.authenticatorSelection?.userVerification).toBe(
+    "required",
+  );
+  expect(
+    await ceremony.complete(auth.registration(ceremony.options.challenge)),
+  ).toBe(true);
+  expect(
+    await ceremony.complete(auth.registration(ceremony.options.challenge)),
+  ).toBe(false);
+  const after = snapshot(f.file);
+  expect(after.accounts).toEqual(before.accounts);
+  expect(after.rights).toEqual(before.rights);
+  expect(
+    after.sessions
+      .filter((x) => x.user_id === admin)
+      .every((x) => x.revoked_at_ms !== null),
+  ).toBe(true);
+  expect(after.sessions.filter((x) => x.user_id === other)).toEqual(
+    before.sessions.filter((x) => x.user_id === other),
+  );
+  expect(after.events).toContainEqual({
+    user_id: admin,
+    code: "passkey-enrolled",
+    observed_at_ms: at,
+  });
+  expect(listOwnPasskeysUnderLease(f.file, admin, ownWebDigest, at)).toBeNull();
+  const otherCookie = Buffer.alloc(32, 76),
+    newCookie = Buffer.alloc(32, 77);
+  dbWork(f.file, (db) => {
+    const insert = db.prepare(
+      "INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)",
+    );
+    insert.run(
+      "f0000000-0000-4000-8000-000000000076",
+      other,
+      otherCookie,
+      at - 1000,
+      at - 500,
+      at + 60000,
+    );
+    insert.run(
+      "f0000000-0000-4000-8000-000000000077",
+      admin,
+      newCookie,
+      at - 1000,
+      at - 500,
+      at + 60000,
+    );
+  });
+  const list = listOwnPasskeysUnderLease(f.file, admin, newCookie, at);
+  expect(list?.items).toHaveLength(1);
+  expect(JSON.stringify(list)).not.toContain(auth.id);
+  expect(JSON.stringify(list)).not.toMatch(
+    /publicKey|credentialId|digest|handle/i,
+  );
+  expect(listOwnPasskeysUnderLease(f.file, other, otherCookie, at)).toEqual({
+    items: [],
+  });
+  const id = list!.items[0]!.id;
+  f.advance(30000);
+  expect(
+    await revokeOwnPasskeyUnderLease(
+      f.file,
+      other,
+      otherCookie,
+      id,
+      password,
+      codeAt(43, f.now()),
+      vault.open,
+      f.signal.signal,
+      f.now,
+      () => 1,
+    ),
+  ).toBe(false);
+  expect(
+    await revokeOwnPasskeyUnderLease(
+      f.file,
+      admin,
+      newCookie,
+      id,
+      password,
+      codeAt(42, f.now()),
+      vault.open,
+      f.signal.signal,
+      f.now,
+      () => 1,
+    ),
+  ).toBe(true);
+  expect(snapshot(f.file).events).toContainEqual({
+    user_id: admin,
+    code: "passkey-revoked",
+    observed_at_ms: f.now(),
+  });
+  expect(
+    dbWork(
+      f.file,
+      (db) =>
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM account_passkey_credentials WHERE revoked_at_ms IS NULL",
+          )
+          .get()?.n,
+    ),
+  ).toBe(0);
+});
+test("passkey attestation rejection or cancellation consumes neither TOTP nor session", async () => {
+  const f = fixture();
+  addOwnWebSession(f);
+  const before = snapshot(f.file);
+  const ceremony = await preparePasskey(f);
+  if (!ceremony) throw Error("fixture enrollment");
+  const auth = fixtureAuthenticator(passkeyRp.origin, passkeyRp.rpID);
+  expect(
+    await ceremony.complete(
+      auth.registration(ceremony.options.challenge, { fmt: "packed" }),
+    ),
+  ).toBe(false);
+  expect(snapshot(f.file)).toEqual(before);
+  const c = await preparePasskey(f);
+  if (!c) throw Error("fixture enrollment");
+  c.close();
+  expect(await c.complete(auth.registration(c.options.challenge))).toBe(false);
+  expect(snapshot(f.file)).toEqual(before);
+});
+test("passkey insert failure rolls back verified TOTP and owner revocations", async () => {
+  const f = fixture();
+  addOwnWebSession(f);
+  const before = snapshot(f.file);
+  const ceremony = await preparePasskey(f);
+  if (!ceremony) throw Error("fixture enrollment");
+  dbWork(f.file, (db) =>
+    db.exec(
+      "CREATE TRIGGER fixture_abort_passkey BEFORE INSERT ON account_passkey_credentials BEGIN SELECT RAISE(ABORT,'fixture');END",
+    ),
+  );
+  const auth = fixtureAuthenticator(passkeyRp.origin, passkeyRp.rpID);
+  expect(
+    await ceremony.complete(auth.registration(ceremony.options.challenge)),
+  ).toBe(false);
+  expect(snapshot(f.file)).toEqual(before);
+  expect(
+    dbWork(
+      f.file,
+      (db) =>
+        db.prepare("SELECT count(*) AS n FROM account_passkey_handles").get()
+          ?.n,
+    ),
+  ).toBe(0);
+});
+test("restoration previews and discards all archived passkeys and opaque user handles", async () => {
+  const f = fixture();
+  addOwnWebSession(f);
+  const c = await preparePasskey(f);
+  if (!c) throw Error("fixture enrollment");
+  const auth = fixtureAuthenticator(passkeyRp.origin, passkeyRp.rpID);
+  expect(await c.complete(auth.registration(c.options.challenge))).toBe(true);
+  const archive = join(root, "passkey-archive-" + n + ".db"),
+    restored = join(root, "passkey-restored-" + n + ".db");
+  await backupLocalInstallation(f.file, archive);
+  expect(
+    previewRestoreImpact(archive, "fixture", "plain", "keys-verified").reset,
+  ).toMatchObject({ passkeysInvalidated: 1 });
+  await restoreLocalInstallation(archive, restored, { now: f.now });
+  const counts = (file: string) =>
+    dbWork(file, (db) => ({
+      keys: db
+        .prepare("SELECT count(*) AS n FROM account_passkey_credentials")
+        .get()?.n,
+      handles: db
+        .prepare("SELECT count(*) AS n FROM account_passkey_handles")
+        .get()?.n,
+    }));
+  expect(counts(restored)).toEqual({ keys: 0, handles: 0 });
+  expect(counts(archive)).toEqual({ keys: 1, handles: 1 });
+  expect(counts(f.file)).toEqual({ keys: 1, handles: 1 });
+});
+
+test.each([
+  [
+    "account disabled",
+    "UPDATE user_accounts SET is_active=0 WHERE id='fixture-admin'",
+  ],
+  [
+    "factor changed",
+    "UPDATE totp_factors SET confirmed_at_ms=confirmed_at_ms+1 WHERE user_id='fixture-admin'",
+  ],
+  [
+    "password binding changed",
+    "UPDATE account_password_credentials SET updated_at_ms=updated_at_ms+1 WHERE user_id='fixture-admin'",
+  ],
+  [
+    "credential revoked",
+    "UPDATE account_passkey_credentials SET revoked_at_ms=created_at_ms WHERE user_id='fixture-admin'",
+  ],
+  [
+    "credential counter advanced",
+    "UPDATE account_passkey_credentials SET counter=1 WHERE user_id='fixture-admin'",
+  ],
+] as const)(
+  "passkey assertion fails atomically if %s after challenge admission",
+  async (_label, sql) => {
+    const f = fixture();
+    addOwnWebSession(f);
+    const c = await preparePasskey(f);
+    if (!c) throw Error("fixture enrollment");
+    const auth = fixtureAuthenticator(passkeyRp.origin, passkeyRp.rpID);
+    expect(await c.complete(auth.registration(c.options.challenge))).toBe(true);
+    const binding = dbWork(f.file, (db) => {
+      const row = db
+        .prepare(
+          "SELECT u.id,u.email_normalized,u.role_key,p.password_hash,p.updated_at_ms FROM user_accounts u JOIN account_password_credentials p ON p.user_id=u.id WHERE u.id=?",
+        )
+        .get(admin);
+      if (
+        !row ||
+        typeof row.id !== "string" ||
+        typeof row.email_normalized !== "string" ||
+        typeof row.role_key !== "string" ||
+        typeof row.password_hash !== "string" ||
+        typeof row.updated_at_ms !== "number"
+      )
+        throw Error("fixture binding");
+      return {
+        userId: row.id,
+        emailNormalized: row.email_normalized,
+        roleKey: row.role_key,
+        passwordHash: row.password_hash,
+        updatedAtMs: BigInt(row.updated_at_ms),
+      };
+    });
+    const challenge = await beginPasskeyLoginUnderLease(
+      f.file,
+      async (op) => op(),
+      binding,
+      passkeyRp,
+      false,
+      () => true,
+      f.now,
+    );
+    if (!challenge) throw Error("fixture challenge");
+    dbWork(f.file, (db) => db.exec(sql));
+    const before = snapshot(f.file);
+    expect(
+      await challenge.complete(auth.assertion(challenge.options.challenge, 2)),
+    ).toBeNull();
+    expect(snapshot(f.file)).toEqual(before);
+  },
+);
+
+const generateWebCodes = (
+  f: ReturnType<typeof fixture>,
+  overrides: Partial<{
+    actor: string;
+    digest: Uint8Array;
+    password: unknown;
+    code: unknown;
+    confirmed: unknown;
+    signal: AbortSignal;
+  }> = {},
+) =>
+  generateOwnWebRecoveryCodesUnderLease(
+    f.file,
+    overrides.actor ?? admin,
+    overrides.digest ?? ownWebDigest,
+    overrides.password ?? password,
+    overrides.code ?? codeAt(42, f.now()),
+    overrides.confirmed ?? true,
+    vault.open,
+    overrides.signal ?? f.signal.signal,
+    f.now,
+    () => 1,
+  );
+test("Web recovery code regeneration binds exactly to owner, TOTP and current active session", async () => {
+  const f = fixture();
+  addOwnWebSession(f);
+  expect(
+    readOwnRecoveryCodeCountUnderLease(f.file, admin, ownWebDigest, at),
+  ).toEqual({ remaining: 0 });
+  expect(
+    readOwnRecoveryCodeCountUnderLease(f.file, other, ownWebDigest, at),
+  ).toBeNull();
+  const before = snapshot(f.file);
+  const c = new AbortController();
+  c.abort();
+  for (const options of [
+    { confirmed: false },
+    { digest: Buffer.alloc(32, 99) },
+    { actor: other },
+    { signal: c.signal },
+    { code: "invalid" },
+  ])
+    expect(await generateWebCodes(f, options)).toBeNull();
+  expect(snapshot(f.file)).toEqual(before);
+  const codes = await generateWebCodes(f);
+  if (!codes) throw Error("fixture generation");
+  expect(codes).toHaveLength(10);
+  expect(
+    readOwnRecoveryCodeCountUnderLease(f.file, admin, ownWebDigest, at),
+  ).toEqual({ remaining: 10 });
+  expect(JSON.stringify(recoveryRows(f.file))).not.toContain(codes[0]);
+  const after = snapshot(f.file);
+  expect(after.sessions).toEqual(before.sessions);
+  expect(after.credentials).toEqual(before.credentials);
+  expect(after.rights).toEqual(before.rights);
+  expect(after.events).toContainEqual({
+    user_id: admin,
+    code: "recovery-codes-generated",
+    observed_at_ms: at,
+  });
+  expect(await generateWebCodes(f)).toBeNull();
+  expect(
+    recoveryRows(f.file)
+      .map((row) => row.digest)
+      .sort(),
+  ).toEqual(codes.map(recoveryCodeDigest).sort());
+});
+test("Web regeneration replaces only the owner's old codes and the newest set admits login", async () => {
+  const f = fixture(),
+    otherCodes = await generateCodes(f);
+  if (!otherCodes) throw Error("fixture other codes");
+  addOwnWebSession(f);
+  const old = await generateWebCodes(f);
+  if (!old) throw Error("fixture codes");
+  f.advance(30000);
+  const newest = await generateWebCodes(f);
+  if (!newest) throw Error("fixture replacement");
+  expect(newest.every((c) => !old.includes(c))).toBe(true);
+  expect(
+    recoveryRows(f.file)
+      .filter((row) => row.user_id === other)
+      .map((row) => row.digest)
+      .sort(),
+  ).toEqual(otherCodes.map(recoveryCodeDigest).sort());
+  await withOnlineReset(f, async (lease) => {
+    const attempt = {},
+      proof = await lease.issueWebLoginPasswordProof(attempt, email, password);
+    if (!proof) throw Error("fixture proof");
+    expect(
+      await lease.completeWebLoginRecoveryCode(attempt, proof, old[0]),
+    ).toBeNull();
+    expect(
+      await lease.completeWebLoginRecoveryCode(attempt, proof, newest[0]),
+    ).toEqual({ token: expect.stringMatching(/^ws1_/u) });
+  });
+  expect(
+    readOwnRecoveryCodeCountUnderLease(f.file, admin, ownWebDigest, f.now()),
+  ).toEqual({ remaining: 9 });
+});
+test("Web regeneration rolls back codes and TOTP if the owner event cannot commit", async () => {
+  const f = fixture();
+  addOwnWebSession(f);
+  const before = snapshot(f.file);
+  dbWork(f.file, (db) =>
+    db.exec(
+      "CREATE TRIGGER fixture_abort_web_codes BEFORE INSERT ON arr_account_security_notifications WHEN NEW.code='recovery-codes-generated' BEGIN SELECT RAISE(ABORT,'fixture');END",
+    ),
+  );
+  expect(await generateWebCodes(f)).toBeNull();
+  expect(snapshot(f.file)).toEqual(before);
+  expect(recoveryRows(f.file)).toEqual([]);
+});
+test("Web recovery code lease refuses wrong password, revoked session and missing confirmation", async () => {
+  const f = fixture();
+  addOwnWebSession(f);
+  await withOnlineReset(f, async (lease) => {
+    expect(await lease.countOwnWebRecoveryCodes(admin, ownWebDigest)).toEqual({
+      remaining: 0,
+    });
+    expect(
+      await lease.generateOwnWebRecoveryCodes(
+        admin,
+        ownWebDigest,
+        "Fictitious incorrect password",
+        codeAt(42, f.now()),
+        true,
+        vault.open,
+        f.signal.signal,
+      ),
+    ).toBeNull();
+    expect(
+      await lease.generateOwnWebRecoveryCodes(
+        admin,
+        ownWebDigest,
+        password,
+        codeAt(42, f.now()),
+        false,
+        vault.open,
+        f.signal.signal,
+      ),
+    ).toBeNull();
+    dbWork(f.file, (db) =>
+      db
+        .prepare("UPDATE web_sessions SET revoked_at_ms=? WHERE id=?")
+        .run(at, ownWebSessionId),
+    );
+    expect(
+      await lease.countOwnWebRecoveryCodes(admin, ownWebDigest),
+    ).toBeNull();
+    expect(
+      await lease.generateOwnWebRecoveryCodes(
+        admin,
+        ownWebDigest,
+        password,
+        codeAt(42, f.now()),
+        true,
+        vault.open,
+        f.signal.signal,
+      ),
+    ).toBeNull();
+  });
+  expect(recoveryRows(f.file)).toEqual([]);
 });
