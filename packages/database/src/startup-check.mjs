@@ -1695,6 +1695,19 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      readLocalAccountDirectory: (actor, digest, page) =>
+        scope
+          .run(async () => {
+            const { readLocalAccountDirectoryUnderLease } =
+              await import("./local-account-directory.js");
+            return readLocalAccountDirectoryUnderLease(
+              lease.database,
+              actor,
+              digest,
+              page,
+            );
+          })
+          .catch(() => null),
       maintainNotificationRetention: () =>
         scope
           .run(async () => {

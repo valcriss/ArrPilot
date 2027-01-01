@@ -1115,6 +1115,14 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         | import("./local-account-security-events.js").AccountSecurityHistory
         | null
       >;
+      readonly readLocalAccountDirectory: (
+        actor: string,
+        digest: Uint8Array,
+        page: number,
+      ) => Promise<
+        | import("./local-account-directory-contract.mjs").LocalAccountDirectory
+        | null
+      >;
       readonly maintainNotificationRetention: () => Promise<number | null>;
       readonly recordSecurityNotification: (
         code: import("./local-notification-types.js").SecurityNotificationCode,

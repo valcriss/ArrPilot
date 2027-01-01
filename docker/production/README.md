@@ -95,6 +95,14 @@ instructions relatives au token, à l'authenticator et à la vérification sont
 
 Uniquement pour un administrateur actif dont le mot de passe actuel et la clé d’installation privée restent disponibles. Arrêter le runtime et sauvegarder selon le guide opérateur. Utiliser le même Compose, le même volume de données et le même montage de clé privée que pour `totp-terminal`, avec la commande distincte `totp-rotate-terminal` dans le terminal interactif de l'opérateur (aucun argument contenant un secret). Confirmer explicitement l'opération et utiliser le nouveau code affiché par l'authentificateur. Le facteur précédent reste en place jusqu'à cette validation ; le succès révoque les sessions Web/grants OAuth concernés. Ne pas relancer l'initialiseur, supprimer la base, modifier les secrets ou réactiver une ancienne session.
 
+### Gestion locale des comptes
+
+Avec le runtime arrêté, le même montage de la clé privée et le volume existant, les commandes opérateur interactives `account-create-terminal` et `account-disable-terminal` permettent de créer un compte confirmé ou de désactiver un autre compte. L'administrateur doit prouver le mot de passe et le TOTP actuels ; le destinataire du nouveau compte enregistre en privé son mot de passe et son authentificateur. Aucun droit source implicite, aucun secret en argument, aucun accès possible via MCP. La désactivation cible un autre compte et révoque ses sessions/grants OAuth. Aucune suppression, invitation distante ou interface Web d'administration des comptes n'est livrée par ce parcours.
+
+### Récupération locale du mot de passe
+
+Runtime arrêté, même montage privé de la clé et volume existant, commande opérateur `password-reset-terminal`. Le compte actif prouve son authentificateur TOTP confirmé et choisit un nouveau mot de passe en privé. Confirmation explicite, preuve locale brève, révocation des sessions et grants OAuth du compte. Aucun argument secret, aucun facteur retiré, aucune route distante, pas de réactivation d'un compte désactivé. Ne jamais régénérer la clé ni relancer l'initialiseur pour récupérer un mot de passe.
+
 ### Proxy HTTPS (qualification, sans routage automatique)
 
 - **Proxy sur l'hôte** : le Compose publie uniquement `127.0.0.1:8080` par

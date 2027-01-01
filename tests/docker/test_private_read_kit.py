@@ -840,6 +840,26 @@ class PrivateReadLauncher(unittest.TestCase):
         self.assertIn("--no-deps",argv)
         self.assertNotIn("--publish",argv)
 
+    def test_account_admin_requires_stopped_project_and_only_private_key(self):
+        for step,command in (("create-account","account-create-terminal"),("disable-account","account-disable-terminal"),("reset-password","password-reset-terminal")):
+            with self.subTest(step=step):
+                self.exec.reset_mock()
+                with self.assertRaisesRegex(self.launcher.Refused,"clé"):
+                    self.invoke(step)
+                self.found,self.running=self.volume,"running-fixture"
+                with self.assertRaisesRegex(self.launcher.Refused,"Arrête"):
+                    self.invoke(step,key=str(self.key))
+                self.exec.assert_not_called()
+                self.running=""
+                with self.assertRaisesRegex(self.launcher.Refused,"pas utilisés"):
+                    self.invoke(step,key=str(self.key),approvals=str(self.approvals))
+                with patch.object(self.launcher.sys.stdin,"isatty",return_value=True):
+                    self.invoke(step,key=str(self.key))
+                argv=self.exec.call_args.args[1]
+                self.assertEqual(argv[-2:],["operator",command])
+                self.assertIn(f"{self.key}:/run/arrpilot-key:ro",argv)
+                self.assertNotIn("--publish",argv)
+
     def test_check_mounts_uses_verified_image_and_no_network_or_project_volume(self):
         with patch.object(self.launcher.sys.stdin, "isatty", return_value=False):
             with contextlib.redirect_stdout(io.StringIO()) as output:

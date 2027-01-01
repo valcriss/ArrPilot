@@ -1693,3 +1693,14 @@ model OAuthProductionReadSource {
   @@index([sourceId],map:"oauth_production_read_sources_source_idx")
   @@map("oauth_production_read_sources")
 }
+
+model OfflineAccountAdminEvent {
+  id String @id
+  actorId String @map("actor_id")
+  targetId String @map("target_id")
+  action String
+  targetRole String @map("target_role")
+  observedAtMs BigInt @map("observed_at_ms")
+  @@index([observedAtMs],map:"offline_account_admin_events_at_idx")
+  @@map("offline_account_admin_events")
+}

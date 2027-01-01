@@ -379,6 +379,10 @@ arr rotate-totp --key /chemin/prive/installation.key
 
 La confirmation explicite et le code du nouvel authentificateur sont demandés dans le terminal privé. Le facteur précédent n’est pas modifié en cas d’annulation avant commit. Le remplacement confirmé invalide les sessions Web et les grants OAuth de ce compte ; utilise un code frais à la connexion suivante. Il ne faut pas relancer `init` ni régénérer la clé. Cette opération ne récupère pas un mot de passe ou une clé perdus.
 
+Pour créer ou désactiver un autre compte sur le volume existant, le même opérateur local peut utiliser `arr create-account --key /chemin/prive/installation.key` ou `arr disable-account --key /chemin/prive/installation.key`. Le projet doit être arrêté ; mot de passe et code TOTP actuels d'un administrateur sont nécessaires. Le destinataire du nouveau compte choisit son mot de passe et enregistre son authentificateur en privé. Aucun accès aux sources n'est attribué par défaut. La désactivation révoque les sessions/grants OAuth de la cible et protège le dernier administrateur. Pas d'inscription publique.
+
+Pour récupérer localement le mot de passe d'un compte actif avec son authentificateur confirmé et la clé d'installation existante, arrêter le projet et utiliser `arr reset-password --key /chemin/prive/installation.key` dans le terminal privé. Le nouveau mot de passe et le code ne sont jamais fournis en argument. La confirmation consomme le code, révoque les sessions et grants OAuth de ce compte et conserve le facteur et les droits source. En cas d'authentificateur ou de clé perdus, cette voie ne suffit pas.
+
 ## Enregistrer deux brouillons puis autoriser leur lecture
 
 Le serveur ordinaire doit rester arrêté. Ouvre la session privée :

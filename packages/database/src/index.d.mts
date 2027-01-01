@@ -42,6 +42,20 @@ export function openOfflineAdminTotpRotation(
   import("./offline-admin-totp-rotation-contract.mjs").OfflineAdminTotpRotation
 >;
 
+export function openOfflineAccountAdministration(
+  databaseFile: string,
+  signal: AbortSignal,
+): Promise<
+  import("./offline-account-admin-contract.mjs").OfflineAccountAdministration
+>;
+
+export function openOfflinePasswordRecovery(
+  databaseFile: string,
+  signal: AbortSignal,
+): Promise<
+  import("./offline-password-recovery-contract.mjs").OfflinePasswordRecovery
+>;
+
 export type LocalInstallationInspection = Readonly<{
   database:
     | "missing"

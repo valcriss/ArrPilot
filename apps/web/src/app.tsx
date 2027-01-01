@@ -1,4 +1,5 @@
 import { ProductionOAuthGrantsPanel } from "./production-oauth-grants-panel";
+import { AccountDirectoryPanel } from "./account-directory-panel";
 import { AccountSecurityPanel } from "./account-security-panel";
 import { DemoEpisodeBatchProvider } from "./demo-episode-batch-review";
 import { DemoMonitoringSimulations } from "./demo-monitoring-simulations";
@@ -166,6 +167,7 @@ export function App({
   oauthFixture = false,
   packagedPreview = false,
   privateAccountSecurity = false,
+  privateAccountDirectory = false,
   privateSourceSetup = false,
   privateMcpCatalogue = false,
   productionOAuthGrants = false,
@@ -185,6 +187,7 @@ export function App({
   oauthFixture?: boolean;
   packagedPreview?: boolean;
   privateAccountSecurity?: boolean;
+  privateAccountDirectory?: boolean;
   privateSourceSetup?: boolean;
   privateMcpCatalogue?: boolean;
   productionOAuthGrants?: boolean;
@@ -504,6 +507,9 @@ export function App({
             <Panel title={t("imports")} note={t("noDownloads")}>
               {queueRows}
             </Panel>
+          )}
+          {page === "instances" && privateAccountDirectory && (
+            <AccountDirectoryPanel locale={locale} />
           )}
           {page === "instances" && instanceDraftFixture && (
             <DemoInstallationDiagnosticsPanel t={t} />

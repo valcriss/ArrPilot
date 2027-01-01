@@ -13,6 +13,9 @@ const terminalOperation =
   (args[0] === "bootstrap-terminal" ||
     args[0] === "totp-terminal" ||
     args[0] === "totp-rotate-terminal" ||
+    args[0] === "account-create-terminal" ||
+    args[0] === "account-disable-terminal" ||
+    args[0] === "password-reset-terminal" ||
     args[0] === "notification-seal");
 const interactiveOperation =
   terminalOperation ||

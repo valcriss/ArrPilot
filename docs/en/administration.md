@@ -18,6 +18,20 @@ For an **existing active administrator with a confirmed TOTP factor**, stop the 
 
 The old factor stays confirmed until the new code is accepted. Cancellation or rejection before commit does not replace the factor or revoke access. Success atomically replaces the factor and revokes that account's Web sessions and OAuth grants; account records and instance grants remain unchanged. The confirmation code is consumed: use a fresh code on the next sign-in. If the operation is interrupted ambiguously, verify the state before retrying. This path is not available via Web or MCP, does not disable MFA, and cannot recover a lost password or encryption key. Do not record the URI, password or codes. The personal security history records enrollment of the newly confirmed factor.
 
+## Local account creation and deactivation
+
+With an existing installation stopped, use `node apps/server/dist/local-admin.js account-create-terminal` or `node apps/server/dist/local-admin.js account-disable-terminal` in a private terminal with the existing installation key. The active administrator must prove both the current password and a fresh TOTP code; the proof is consumed with the atomic account transition. There is no public registration or MCP account-management route.
+
+For creation, explicitly choose administrator, user or observer. The recipient should enter their own password and enroll their own authenticator privately: the current login path requires confirmed TOTP for new accounts. Creation commits only after the new code is proven, with no implicit role or source grants. Grants are assigned separately. Deactivation cannot target the administering account itself and guards the last active administrator; target sessions and OAuth grants are invalidated, stored source rights confer no access to an inactive account. Both operations record a durable actor ID, target ID, role and timestamp without email or secrets. Remote invitations, Web account administration, deletion and optional MFA policy are not implemented by this local path.
+
+### Read-only account directory
+
+In the Web Instances section, the account directory appears only for an active administrator session with confirmed MFA. It shows normalized identities, roles, active/disabled accounts and second-factor status in pages of 50, without hashes, internal IDs, tokens, secrets or source grants. Non-administrator and revoked sessions receive no rows. Creation and deactivation remain private terminal operations, with no MCP route or public registration.
+
+## Local password recovery
+
+With the installation stopped, an active account holder with a built-in role (administrator, user, observer) can replace their own password using `node apps/server/dist/local-admin.js password-reset-terminal` in a private host terminal with the existing installation key and their already-confirmed authenticator. A fresh TOTP code and explicit confirmation are required; the local proof expires after two minutes. The existing Argon2id profile hashes the new password. Success consumes the code, revokes the account's Web sessions and OAuth grants, and records a personal security event. The confirmed factor, roles, and source permissions remain unchanged, as do other accounts. Use a fresh code on the next sign-in. This cannot recover a lost authenticator or installation key, activate a disabled account, issue a remote reset link, or provide Web/MCP account administration. Verify state after an ambiguous interruption. Never place passwords or codes in command arguments or logs.
+
 ## Test sources
 
 Create Sonarr and Radarr drafts independently. Save the private HTTPS address and key in each draft, not in chat or logs. Stop the listener and create the exact private approval file described in the [private source recipe](https://github.com/valcriss/ArrPilot/blob/main/docs/local-private-read.md). The actual key is not included in that file; the fingerprint, pinned address and URL must match. If using a test CA, configure its public certificate and keep TLS verification enabled.

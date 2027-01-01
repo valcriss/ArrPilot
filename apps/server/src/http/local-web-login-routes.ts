@@ -785,6 +785,11 @@ export function createLocalWebLoginRoutes(
       actor: string,
       digest: Uint8Array,
     ) => Promise<unknown>;
+    readLocalAccountDirectory?: (
+      actor: string,
+      digest: Uint8Array,
+      page: number,
+    ) => Promise<unknown>;
     privateMetrics?: Readonly<{
       authorize: (rawHeaders: readonly string[]) => boolean;
       read: () => Promise<string | null>;
@@ -1092,6 +1097,7 @@ export function createLocalWebLoginRoutes(
     privateMetrics,
     privateReadiness,
     readAccountSecurityNotifications,
+    readLocalAccountDirectory,
     port,
     login,
     resolveSession,
@@ -1174,6 +1180,7 @@ export function createLocalWebLoginRoutes(
       "isSessionIssued",
       "privateReadiness",
       "readAccountSecurityNotifications",
+      "readLocalAccountDirectory",
       "privateSourceSetup",
       "activeConnections",
       "privateDraftAddition",
@@ -1419,6 +1426,86 @@ export function createLocalWebLoginRoutes(
         (request.url ?? "").startsWith("/api/v1/local/calendar-feed/")
       )
         return reply(response, 404);
+      if (
+        request.url === "/api/v1/admin/accounts" ||
+        request.url?.startsWith("/api/v1/admin/accounts?")
+      ) {
+        if (
+          request.method !== "GET" ||
+          !readLocalAccountDirectory ||
+          !isSessionIssued
+        )
+          return reply(response, 404);
+        const path =
+          /^\/api\/v1\/admin\/accounts(?:\?page=([1-9]\d{0,3}))?$/u.exec(
+            request.url,
+          );
+        if (!path) return reply(response, 400);
+        const page = Number(path[1] ?? "1");
+        const token = cookies.read("session", request.rawHeaders);
+        if (!token || (!trustedEdge && !isSessionIssued(token)))
+          return reply(response, 401);
+        const session = await resolveSession(token);
+        if (!session || !isSessionIssued(token)) return reply(response, 401);
+        const digest = readWebSessionDigest(token);
+        if (!digest) return reply(response, 401);
+        let result: unknown;
+        try {
+          result = await readLocalAccountDirectory(
+            session.userId,
+            digest,
+            page,
+          );
+        } finally {
+          digest.fill(0);
+        }
+        if (
+          !isSessionIssued(token) ||
+          (await resolveSession(token))?.userId !== session.userId ||
+          !isSessionIssued(token)
+        )
+          return reply(response, 401);
+        if (result === null) return reply(response, 403);
+        const directorySchema = z
+          .strictObject({
+            page: z.int().min(1).max(9999),
+            total: z.int().positive(),
+            items: z
+              .array(
+                z.strictObject({
+                  email: z
+                    .string()
+                    .min(3)
+                    .max(254)
+                    .refine(
+                      (v) =>
+                        v === v.toLowerCase() &&
+                        !/\p{C}/u.test(v) &&
+                        /^[^\s@]+@[^\s@]+$/u.test(v),
+                    ),
+                  role: z.string().regex(/^[a-zA-Z0-9._:-]{1,64}$/u),
+                  builtinRole: z.boolean(),
+                  active: z.boolean(),
+                  mfa: z.enum(["confirmed", "pending", "missing"]),
+                  self: z.boolean(),
+                }),
+              )
+              .max(50),
+          })
+          .refine(
+            (v) =>
+              v.page === page &&
+              v.items.length ===
+                Math.min(50, Math.max(0, v.total - (page - 1) * 50)) &&
+              new Set(v.items.map((row) => row.email)).size ===
+                v.items.length &&
+              v.items.filter((row) => row.self).length <= 1,
+          );
+        const checked = directorySchema.safeParse(result);
+        return checked.success
+          ? reply(response, 200, undefined, checked.data)
+          : reply(response, 503);
+      }
       if (request.url === "/api/v1/private/account-security") {
         if (
           request.method !== "GET" ||
@@ -1463,6 +1550,7 @@ export function createLocalWebLoginRoutes(
                     "arr-write-grant-revoked",
                     "arr-source-grant-revoked",
                     "oauth-refresh-replay",
+                    "password-reset-local",
                   ]),
                   observedAtMs: z.int().positive(),
                 }),

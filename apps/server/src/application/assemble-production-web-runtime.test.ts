@@ -59,6 +59,7 @@ const lease = {
   readLocalReadiness: vi.fn(async () => true),
   readWebSession: vi.fn(),
   readAccountSecurityNotifications: vi.fn(),
+  readLocalAccountDirectory: vi.fn(),
   revokeOwnWebSession: vi.fn(async () => true),
   listArrDrafts: vi.fn(),
   listActiveArrSources: vi.fn(),
@@ -142,6 +143,7 @@ test("qualified assembly uses current session authorization, redacted draft proj
   expect(result.releaseReady).toBe(false);
   expect(await options.privateReadiness!()).toBe(false);
   expect(options.page?.html).toContain("data-private-account-security");
+  expect(options.page?.html).toContain("data-private-account-directory");
   expect(options.isSessionIssued!(token)).toBe(false);
   expect(await options.resolveSession(token)).toEqual({ userId: "admin" });
   expect(options.isSessionIssued!(token)).toBe(true);

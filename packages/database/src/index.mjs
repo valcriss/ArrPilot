@@ -20,6 +20,20 @@ export async function openOfflineAdminTotpRotation(databaseFile, signal) {
   return open(databaseFile, signal);
 }
 
+/** Host-only account management, independently acquiring maintenance admission. */
+export async function openOfflineAccountAdministration(databaseFile, signal) {
+  const { openOfflineAccountAdministration: open } =
+    await import("./offline-account-admin.js");
+  return open(databaseFile, signal);
+}
+
+/** Local host-only recovery; not an HTTP or MCP authentication route. */
+export async function openOfflinePasswordRecovery(databaseFile, signal) {
+  const { openOfflinePasswordRecovery: open } =
+    await import("./offline-password-recovery.js");
+  return open(databaseFile, signal);
+}
+
 export { inspectLocalInstallation } from "./installation-inspection.mjs";
 
 export {

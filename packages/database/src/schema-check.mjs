@@ -2394,10 +2394,10 @@ export function assertDatabaseSchema(databasePath) {
         "DATABASE_SCHEMA_LAYOUT",
       );
     }
-    const replayNoticeMigration = manifest.get(
-      "20261230001000_oauth_replay_notice",
+    const securityNoticeMigration = manifest.get(
+      "20261230230000_offline_password_recovery_notice",
     );
-    requireSchema(replayNoticeMigration, "DATABASE_SCHEMA_LAYOUT");
+    requireSchema(securityNoticeMigration, "DATABASE_SCHEMA_LAYOUT");
     for (const name of [
       "arr_account_security_notifications",
       "arr_account_security_mfa_confirmed",
@@ -2407,10 +2407,30 @@ export function assertDatabaseSchema(databasePath) {
         .get(name)?.sql;
       requireSchema(
         typeof found === "string" &&
-          replayNoticeMigration.sql.includes(found.trim() + ";"),
+          securityNoticeMigration.sql.includes(found.trim() + ";"),
         "DATABASE_SCHEMA_LAYOUT",
       );
     }
+    const accountAdminMigration = manifest.get(
+      "20261230220000_offline_account_admin_events",
+    );
+    requireSchema(accountAdminMigration, "DATABASE_SCHEMA_LAYOUT");
+    for (const name of [
+      "offline_account_admin_events",
+      "offline_account_admin_events_at_idx",
+    ]) {
+      const found = db
+        .prepare("SELECT sql FROM sqlite_schema WHERE name=?")
+        .get(name)?.sql;
+      requireSchema(
+        typeof found === "string" &&
+          accountAdminMigration.sql.includes(found.trim() + ";"),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    db.prepare(
+      "SELECT id,actor_id,target_id,action,target_role,observed_at_ms FROM offline_account_admin_events LIMIT 0",
+    );
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
     db.prepare(
       "SELECT id, token_digest, expires_at_ms, completed_at_ms FROM bootstrap_state LIMIT 0",

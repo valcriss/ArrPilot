@@ -19,6 +19,7 @@ const service = vi.hoisted(() => ({
   release: vi.fn(),
   retention: vi.fn(),
   accountSecurity: vi.fn(),
+  accountDirectory: vi.fn(),
   close: vi.fn(),
   begin: vi.fn(),
   cancel: vi.fn(),
@@ -55,6 +56,7 @@ beforeEach(() => {
     readAccountSecurityNotifications: service.accountSecurity.mockResolvedValue(
       { count: 0, truncated: false, items: [] },
     ),
+    readLocalAccountDirectory: service.accountDirectory.mockResolvedValue(null),
     readWebSession: vi.fn(),
   });
   service.login.mockReturnValue({
@@ -162,6 +164,68 @@ test("accepts only sessions issued by its own authenticated preview and releases
     const malformed = await draw(securityPath, cookie);
     expect(malformed.status).toBe(503);
     expect(await malformed.text()).not.toContain("must not escape");
+    const directoryPath = "/api/v1/admin/accounts?page=1";
+    expect(
+      (await draw(directoryPath, "arrpilot-dev-session=" + old.token)).status,
+    ).toBe(401);
+    expect(service.accountDirectory).not.toHaveBeenCalled();
+    expect((await draw(directoryPath, cookie)).status).toBe(403);
+    service.accountDirectory.mockResolvedValueOnce({
+      page: 1,
+      total: 1,
+      items: [
+        {
+          email: "admin@fixture.invalid",
+          role: "administrator",
+          builtinRole: true,
+          active: true,
+          mfa: "confirmed",
+          self: true,
+        },
+      ],
+    });
+    const accountList = await draw(directoryPath, cookie);
+    expect(accountList.status).toBe(200);
+    expect(await accountList.json()).toEqual({
+      page: 1,
+      total: 1,
+      items: [
+        {
+          email: "admin@fixture.invalid",
+          role: "administrator",
+          builtinRole: true,
+          active: true,
+          mfa: "confirmed",
+          self: true,
+        },
+      ],
+    });
+    expect(service.accountDirectory).toHaveBeenCalledWith(
+      "fixture-account",
+      expect.any(Uint8Array),
+      1,
+    );
+    service.accountDirectory.mockResolvedValueOnce({
+      page: 1,
+      total: 1,
+      items: [
+        {
+          email: "admin@fixture.invalid",
+          role: "administrator",
+          builtinRole: true,
+          active: true,
+          mfa: "confirmed",
+          self: true,
+          hash: "must not escape",
+        },
+      ],
+    });
+    const malformedDirectory = await draw(directoryPath, cookie);
+    expect(malformedDirectory.status).toBe(503);
+    expect(await malformedDirectory.text()).not.toContain("must not escape");
+    expect((await draw("/api/v1/admin/accounts?page=0", cookie)).status).toBe(
+      400,
+    );
   } finally {
     control.abort();
     expect(await task).toBe(0);
