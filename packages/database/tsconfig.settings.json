@@ -25,6 +25,7 @@
     "src/offline-account-admin.ts",
     "src/offline-password-recovery.ts",
     "src/local-account-directory.ts",
+    "src/offline-invitation-redemption.ts",
     "src/monitoring-automation-authority.mjs"
   ]
 }

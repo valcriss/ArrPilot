@@ -16,6 +16,11 @@ const terminalOperation =
     args[0] === "account-create-terminal" ||
     args[0] === "account-disable-terminal" ||
     args[0] === "password-reset-terminal" ||
+    args[0] === "invitation-issue-terminal" ||
+    args[0] === "invitation-cancel-terminal" ||
+    args[0] === "password-reset-issue-terminal" ||
+    args[0] === "password-reset-cancel-terminal" ||
+    args[0] === "invitation-accept-terminal" ||
     args[0] === "notification-seal");
 const interactiveOperation =
   terminalOperation ||

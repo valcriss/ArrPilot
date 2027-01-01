@@ -1551,6 +1551,7 @@ export function createLocalWebLoginRoutes(
                     "arr-source-grant-revoked",
                     "oauth-refresh-replay",
                     "password-reset-local",
+                    "password-reset-link",
                   ]),
                   observedAtMs: z.int().positive(),
                 }),

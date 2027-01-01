@@ -4,7 +4,7 @@ import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { beforeAll, afterAll, expect, test } from "vitest";
+import { beforeAll, afterAll, expect, test, vi } from "vitest";
 import {
   createSecretEnvelope,
   hashPassword,
@@ -15,6 +15,17 @@ import { enableDatabaseWal } from "./wal-maintenance.mjs";
 import { acquireDatabaseMaintenance } from "./maintenance-lock.mjs";
 import { openOfflinePasswordRecovery } from "./offline-password-recovery.js";
 import { createWebLoginPasswordProofs } from "./web-password-factor.js";
+import { openOfflineAccountAdministration } from "./offline-account-admin.js";
+import { acquireStartupDatabase } from "./startup-check.mjs";
+import {
+  passwordResetDigest,
+  passwordResetLifetimeMs,
+} from "./password-reset-links.js";
+import {
+  backupLocalInstallation,
+  restoreLocalInstallation,
+} from "./local-recovery.mjs";
+import { previewRestoreImpact } from "./local-recovery-impact.mjs";
 
 const at = 1800000000000;
 const admin = "fixture-admin",
@@ -83,6 +94,14 @@ function fixture() {
       mono += ms;
       wall += ms;
     },
+    now: () => wall,
+    admin: () =>
+      openOfflineAccountAdministration(
+        file,
+        signal.signal,
+        () => wall,
+        () => mono,
+      ),
     open: () =>
       openOfflinePasswordRecovery(
         file,
@@ -279,22 +298,27 @@ test("confirmation, cancellation, expiry, an unchanged password and stale bindin
     await d.close();
   }
 });
-test.each([
+const recoveryAccounts = [
   [admin, email, 42],
   [other, otherEmail, 43],
-] as const)(
+] as const;
+async function performLocalRecovery(address: string, byte: number) {
+  const f = fixture(),
+    before = snapshot(f.file),
+    c = await f.open();
+  try {
+    expect(await c.begin(address, codeAt(byte, at), vault.open)).toBe(true);
+    expect(await c.replace(newPassword)).toBe(true);
+    expect(await c.replace(password)).toBe(false);
+  } finally {
+    await c.close();
+  }
+  return { f, before };
+}
+test.each(recoveryAccounts)(
   "confirmed account %s resets its own password without changing source rights or another account",
   async (id, address, byte) => {
-    const f = fixture(),
-      before = snapshot(f.file),
-      c = await f.open();
-    try {
-      expect(await c.begin(address, codeAt(byte, at), vault.open)).toBe(true);
-      expect(await c.replace(newPassword)).toBe(true);
-      expect(await c.replace(password)).toBe(false);
-    } finally {
-      await c.close();
-    }
+    const { f, before } = await performLocalRecovery(address, byte);
     const after = snapshot(f.file);
     expect(after.accounts).toEqual(before.accounts);
     expect(after.rights).toEqual(before.rights);
@@ -338,6 +362,12 @@ test.each([
     } finally {
       await next.close();
     }
+  },
+);
+test.each(recoveryAccounts)(
+  "after local reset %s rejects the old password and accepts fresh login",
+  async (_id, address, byte) => {
+    const { f } = await performLocalRecovery(address, byte);
     const lock = await acquireDatabaseMaintenance(f.file);
     try {
       const proofs = createWebLoginPasswordProofs(
@@ -409,4 +439,412 @@ test("disabled or unconfirmed identities and abort cannot use the local recovery
     await c.close();
   }
   expect(snapshot(f.file)).toEqual(before);
+});
+
+async function issueReset(f: ReturnType<typeof fixture>, target = otherEmail) {
+  const c = await f.admin();
+  try {
+    expect(
+      await c.begin(email, password, codeAt(42, f.now()), vault.open),
+    ).toBe(true);
+    return await c.issuePasswordReset(target);
+  } finally {
+    await c.close();
+  }
+}
+function resetState(file: string) {
+  return dbWork(file, (db) => ({
+    links: db
+      .prepare("SELECT * FROM password_reset_links ORDER BY target_id")
+      .all(),
+    quota: db
+      .prepare(
+        "SELECT target_id,kind,observed_at_ms FROM password_reset_quota ORDER BY observed_at_ms,rowid",
+      )
+      .all(),
+    audit: db
+      .prepare(
+        "SELECT reset_id,actor_id,target_id,action,observed_at_ms FROM password_reset_events ORDER BY observed_at_ms,rowid",
+      )
+      .all(),
+  }));
+}
+async function withOnlineReset<T>(
+  f: ReturnType<typeof fixture>,
+  work: (
+    lease: Extract<
+      Awaited<ReturnType<typeof acquireStartupDatabase>>,
+      { status: "verified" }
+    >,
+  ) => Promise<T>,
+) {
+  const clock = vi.spyOn(Date, "now").mockImplementation(f.now);
+  try {
+    const lease = await acquireStartupDatabase(f.file);
+    if (lease.status !== "verified")
+      throw Error("fixture startup lease unavailable");
+    try {
+      return await work(lease);
+    } finally {
+      await lease.release();
+    }
+  } finally {
+    clock.mockRestore();
+  }
+}
+test("a confirmed administrator issues only a random hashed thirty-minute reset for an existing MFA account", async () => {
+  const f = fixture(),
+    before = snapshot(f.file);
+  const issued = await issueReset(f);
+  if (!issued) throw Error("fixture issuance");
+  expect(issued.token).toMatch(/^apr1_[A-Za-z0-9_-]{43}$/u);
+  expect(issued.expiresAtMs).toBe(at + passwordResetLifetimeMs);
+  expect(passwordResetDigest(issued.token)).toMatch(/^[a-f0-9]{64}$/u);
+  expect(passwordResetDigest(issued.token + "\n")).toBeNull();
+  const after = snapshot(f.file);
+  for (const key of [
+    "accounts",
+    "credentials",
+    "sessions",
+    "prod",
+    "legacy",
+    "rights",
+    "events",
+  ] as const)
+    expect(after[key]).toEqual(before[key]);
+  expect(after.factors.find((x) => x.user_id === other)).toEqual(
+    before.factors.find((x) => x.user_id === other),
+  );
+  const evidence = resetState(f.file);
+  expect(evidence.links).toEqual([
+    expect.objectContaining({
+      target_id: other,
+      issuer_id: admin,
+      target_role: "observer",
+      token_digest: passwordResetDigest(issued.token),
+      created_at_ms: at,
+      expires_at_ms: issued.expiresAtMs,
+    }),
+  ]);
+  expect(evidence.quota).toEqual([
+    { target_id: other, kind: "issued", observed_at_ms: at },
+  ]);
+  expect(evidence.audit).toEqual([
+    {
+      reset_id: evidence.links[0]!.id,
+      actor_id: admin,
+      target_id: other,
+      action: "issued",
+      observed_at_ms: at,
+    },
+  ]);
+  expect(JSON.stringify(evidence)).not.toContain(issued.token);
+  expect(JSON.stringify(evidence.audit)).not.toContain(otherEmail);
+});
+test("a valid reset link plus the recipient's authenticator replaces only its credential and revokes its sessions and grants", async () => {
+  const f = fixture(),
+    issued = await issueReset(f);
+  if (!issued) throw Error("fixture issuance");
+  const before = snapshot(f.file);
+  await withOnlineReset(f, async (lease) => {
+    expect(
+      await lease.redeemWebPasswordReset(
+        issued.token,
+        newPassword,
+        codeAt(43, at),
+        vault.open,
+        f.signal.signal,
+      ),
+    ).toBe(true);
+    expect(
+      await lease.redeemWebPasswordReset(
+        issued.token,
+        password,
+        codeAt(43, at),
+        vault.open,
+        f.signal.signal,
+      ),
+    ).toBe(false);
+  });
+  const after = snapshot(f.file);
+  expect(after.accounts).toEqual(before.accounts);
+  expect(after.rights).toEqual(before.rights);
+  expect(after.credentials.find((x) => x.user_id === admin)).toEqual(
+    before.credentials.find((x) => x.user_id === admin),
+  );
+  expect(
+    await verifyPassword(
+      newPassword,
+      String(after.credentials.find((x) => x.user_id === other)?.password_hash),
+    ),
+  ).toBe(true);
+  expect(after.factors.find((x) => x.user_id === other)).toEqual({
+    ...before.factors.find((x) => x.user_id === other),
+    last_accepted_step: Math.floor(at / 30000),
+  });
+  expect(after.sessions.find((x) => x.user_id === other)?.revoked_at_ms).toBe(
+    at,
+  );
+  expect(after.sessions.find((x) => x.user_id === admin)).toEqual(
+    before.sessions.find((x) => x.user_id === admin),
+  );
+  expect(after.prod.find((x) => x.user_id === other)?.revoked).toBe(1);
+  expect(after.legacy.find((x) => x.user_id === other)?.revoked).toBe(1);
+  expect(after.prod.find((x) => x.user_id === admin)).toEqual(
+    before.prod.find((x) => x.user_id === admin),
+  );
+  expect(after.events).toEqual([
+    { user_id: other, code: "password-reset-link", observed_at_ms: at },
+  ]);
+  expect(resetState(f.file).links).toEqual([]);
+  expect(resetState(f.file).audit.map((x) => x.action)).toEqual([
+    "issued",
+    "attempted",
+    "redeemed",
+  ]);
+});
+test("a link without the recipient's fresh TOTP cannot change credentials; three attempts are durable across reissue", async () => {
+  const f = fixture(),
+    issued = await issueReset(f);
+  if (!issued) throw Error("fixture issuance");
+  let before = snapshot(f.file);
+  await withOnlineReset(f, async (lease) => {
+    for (let i = 0; i < 3; i++)
+      expect(
+        await lease.redeemWebPasswordReset(
+          issued.token,
+          newPassword,
+          codeAt(43, at - 30000),
+          vault.open,
+          f.signal.signal,
+        ),
+      ).toBe(false);
+    expect(
+      await lease.redeemWebPasswordReset(
+        issued.token,
+        newPassword,
+        codeAt(43, f.now()),
+        vault.open,
+        f.signal.signal,
+      ),
+    ).toBe(false);
+  });
+  expect(snapshot(f.file)).toEqual(before);
+  expect(
+    resetState(f.file).quota.filter((x) => x.kind === "attempted"),
+  ).toHaveLength(3);
+  f.advance(30000);
+  const replacement = await issueReset(f);
+  if (!replacement) throw Error("fixture replacement");
+  before = snapshot(f.file);
+  await withOnlineReset(f, async (lease) => {
+    expect(
+      await lease.redeemWebPasswordReset(
+        replacement.token,
+        newPassword,
+        codeAt(43, f.now()),
+        vault.open,
+        f.signal.signal,
+      ),
+    ).toBe(false);
+  });
+  expect(snapshot(f.file)).toEqual(before);
+  expect(
+    resetState(f.file).quota.filter((x) => x.kind === "attempted"),
+  ).toHaveLength(3);
+});
+test("reissue supersedes a previously issued link while preserving quota history", async () => {
+  const f = fixture(),
+    first = await issueReset(f);
+  if (!first) throw Error("fixture issuance");
+  f.advance(30000);
+  const second = await issueReset(f);
+  if (!second) throw Error("fixture replacement");
+  expect(second.token).not.toBe(first.token);
+  expect(resetState(f.file).links).toHaveLength(1);
+  expect(
+    resetState(f.file).quota.filter((x) => x.kind === "issued"),
+  ).toHaveLength(2);
+  expect(resetState(f.file).audit.map((x) => x.action)).toEqual([
+    "issued",
+    "superseded",
+    "issued",
+  ]);
+  await withOnlineReset(f, async (lease) =>
+    expect(
+      await lease.redeemWebPasswordReset(
+        first.token,
+        newPassword,
+        codeAt(43, f.now()),
+        vault.open,
+        f.signal.signal,
+      ),
+    ).toBe(false),
+  );
+});
+function seedIssuedQuota(f: ReturnType<typeof fixture>, count: number) {
+  dbWork(f.file, (db) => {
+    for (let i = 0; i < count; i++)
+      db.prepare(
+        "INSERT INTO password_reset_quota VALUES(?,?, 'issued',?)",
+      ).run(
+        "00000000-0000-4000-8000-" + (i + 1).toString().padStart(12, "0"),
+        other,
+        at - 60000 - i * 30000,
+      );
+  });
+}
+test("a third issuance succeeds, a fourth is refused without replacing its pending link", async () => {
+  const f = fixture();
+  seedIssuedQuota(f, 2);
+  const third = await issueReset(f);
+  expect(third).not.toBeNull();
+  const prior = resetState(f.file);
+  f.advance(30000);
+  expect(await issueReset(f)).toBeNull();
+  expect(resetState(f.file)).toEqual(prior);
+  expect(prior.quota.filter((x) => x.kind === "issued")).toHaveLength(3);
+});
+test("issuance quota permits an operator after the entire rolling hour elapsed", async () => {
+  const f = fixture();
+  seedIssuedQuota(f, 3);
+  expect(await issueReset(f)).toBeNull();
+  f.advance(3600000);
+  expect(await issueReset(f)).not.toBeNull();
+  expect(
+    resetState(f.file).quota.filter((x) => x.kind === "issued"),
+  ).toHaveLength(1);
+});
+test.each([
+  [
+    "expired",
+    (f: ReturnType<typeof fixture>) => f.advance(passwordResetLifetimeMs),
+  ],
+  [
+    "issuer disabled",
+    (f: ReturnType<typeof fixture>) =>
+      dbWork(f.file, (db) =>
+        db.exec(
+          "UPDATE user_accounts SET is_active=0 WHERE id='fixture-admin'",
+        ),
+      ),
+  ],
+  [
+    "issuer demoted",
+    (f: ReturnType<typeof fixture>) =>
+      dbWork(f.file, (db) =>
+        db.exec(
+          "UPDATE user_accounts SET role_key='user' WHERE id='fixture-admin'",
+        ),
+      ),
+  ],
+  [
+    "target credential changed",
+    (f: ReturnType<typeof fixture>) =>
+      dbWork(f.file, (db) =>
+        db.exec(
+          "UPDATE account_password_credentials SET updated_at_ms=updated_at_ms+1 WHERE user_id='fixture-other'",
+        ),
+      ),
+  ],
+  [
+    "target factor changed",
+    (f: ReturnType<typeof fixture>) =>
+      dbWork(f.file, (db) =>
+        db.exec(
+          "UPDATE totp_factors SET id='changed-factor' WHERE user_id='fixture-other'",
+        ),
+      ),
+  ],
+  [
+    "target disabled",
+    (f: ReturnType<typeof fixture>) =>
+      dbWork(f.file, (db) =>
+        db.exec(
+          "UPDATE user_accounts SET is_active=0 WHERE id='fixture-other'",
+        ),
+      ),
+  ],
+] as const)(
+  "rejects %s before attempting password change",
+  async (_name, modify) => {
+    const f = fixture(),
+      issued = await issueReset(f);
+    if (!issued) throw Error("fixture issuance");
+    modify(f);
+    const before = snapshot(f.file);
+    await withOnlineReset(f, async (lease) => {
+      expect(
+        await lease.redeemWebPasswordReset(
+          issued.token,
+          newPassword,
+          codeAt(43, f.now()),
+          vault.open,
+          f.signal.signal,
+        ),
+      ).toBe(false);
+    });
+    expect(snapshot(f.file)).toEqual(before);
+    expect(
+      resetState(f.file).quota.filter((x) => x.kind === "attempted"),
+    ).toHaveLength(0);
+  },
+);
+test("restoring an archive cannot revive a password reset link cancelled afterwards", async () => {
+  const f = fixture(),
+    issued = await issueReset(f);
+  if (!issued) throw Error("fixture issuance");
+  const archive = join(root, "reset-archive-" + n + ".db"),
+    restored = join(root, "reset-restored-" + n + ".db");
+  await backupLocalInstallation(f.file, archive);
+  expect(
+    previewRestoreImpact(archive, "fixture", "plain", "keys-verified").reset,
+  ).toMatchObject({ passwordResetLinksInvalidated: 1 });
+  f.advance(30000);
+  const op = await f.admin();
+  try {
+    expect(
+      await op.begin(email, password, codeAt(42, f.now()), vault.open),
+    ).toBe(true);
+    expect(await op.cancelPasswordReset(otherEmail)).toBe(true);
+  } finally {
+    await op.close();
+  }
+  expect(resetState(f.file).links).toHaveLength(0);
+  await restoreLocalInstallation(archive, restored, { now: f.now });
+  expect(resetState(restored).links).toHaveLength(0);
+  expect(resetState(archive).links).toHaveLength(1);
+  expect(resetState(restored).quota).toEqual(resetState(archive).quota);
+});
+
+test("a failed security notice rolls back consumption and credential change, keeping only the durable attempt", async () => {
+  const f = fixture(),
+    issued = await issueReset(f);
+  if (!issued) throw Error("fixture issuance");
+  const before = snapshot(f.file);
+  dbWork(f.file, (db) =>
+    db.exec(
+      "CREATE TRIGGER fixture_abort_link_reset BEFORE INSERT ON arr_account_security_notifications WHEN NEW.code='password-reset-link' BEGIN SELECT RAISE(ABORT,'fixture rollback'); END",
+    ),
+  );
+  await withOnlineReset(f, async (lease) => {
+    expect(
+      await lease.redeemWebPasswordReset(
+        issued.token,
+        newPassword,
+        codeAt(43, f.now()),
+        vault.open,
+        f.signal.signal,
+      ),
+    ).toBe(false);
+  });
+  expect(snapshot(f.file)).toEqual(before);
+  expect(resetState(f.file).links).toHaveLength(1);
+  expect(
+    resetState(f.file).quota.filter((x) => x.kind === "attempted"),
+  ).toHaveLength(1);
+  expect(resetState(f.file).audit.map((x) => x.action)).toEqual([
+    "issued",
+    "attempted",
+  ]);
 });

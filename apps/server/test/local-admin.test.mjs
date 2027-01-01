@@ -484,6 +484,11 @@ test("compiled CLI refuses piped stdout without changing the pending proof", asy
     "account-create-terminal",
     "account-disable-terminal",
     "password-reset-terminal",
+    "invitation-issue-terminal",
+    "invitation-cancel-terminal",
+    "invitation-accept-terminal",
+    "password-reset-issue-terminal",
+    "password-reset-cancel-terminal",
   ]) {
     const result = spawnSync(process.execPath, [entry, command], {
       encoding: "utf8",
@@ -1359,4 +1364,277 @@ test("offline password recovery uses a private terminal, rejects cancellation an
   const lease = await acquireStartupDatabase(f.file);
   assert.equal(lease.status, "verified");
   await lease.release();
+});
+
+test("private invitation terminal issues, accepts and cancels single-use invitations without leaking recipient credentials", async (t) => {
+  const f = await localPreviewFixture(t),
+    c = consoleCapture(),
+    target = "invited@fixture.invalid",
+    replacement = "An explicitly fictitious invited passphrase";
+  const issue = ["invitation-issue-terminal"],
+    accept = ["invitation-accept-terminal"],
+    cancel = ["invitation-cancel-terminal"];
+  assert.equal(await runLocalAdmin(accept, f.env, c.io), 2);
+  const operator = (fixture, command, answer, step) => ({
+    ...c.io,
+    prompt: async (label) => {
+      if (label.startsWith("Administrator email")) return fixture.email;
+      if (label.startsWith("Current administrator password"))
+        return fixture.password;
+      if (label.startsWith("Current administrator authenticator"))
+        return localPreviewFixtureCode(step);
+      if (label.startsWith("Target account email")) return target;
+      if (label.startsWith("New account role")) return "observer";
+      if (label.startsWith("Type " + command)) return answer;
+      return null;
+    },
+  });
+  const step = Math.floor(Date.now() / 30000);
+  assert.equal(
+    await runLocalAdmin(issue, f.env, operator(f, "ISSUE", null, step)),
+    1,
+  );
+  assert.equal(
+    await runLocalAdmin(issue, f.env, operator(f, "ISSUE", "ISSUE", step)),
+    0,
+  );
+  const token = c.out.join("").match(/ari1_[A-Za-z0-9_-]{43}/u)?.[0];
+  assert.ok(token);
+  assert.equal(
+    f.withDb(
+      (db) => db.prepare("SELECT count(*) AS n FROM user_accounts").get().n,
+    ),
+    1,
+  );
+  const stored = f.withDb((db) =>
+    db
+      .prepare(
+        "SELECT token_digest,role_key FROM offline_account_invitations WHERE email_normalized=?",
+      )
+      .get(target),
+  );
+  assert.equal(stored.role_key, "observer");
+  assert.match(stored.token_digest, /^[a-f0-9]{64}$/u);
+  assert.notEqual(stored.token_digest, token);
+  const recipient = consoleCapture();
+  let seed = null;
+  function captureSetup(line) {
+    const uri = line.split("\n").find((v) => v.startsWith("otpauth://"));
+    if (!uri) {
+      recipient.out.push(line);
+      return;
+    }
+    const chars = new URL(uri).searchParams.get("secret"),
+      alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    assert.match(chars, /^[A-Z2-7]{32}$/u);
+    seed?.fill(0);
+    seed = Buffer.alloc(20);
+    let carry = 0,
+      bits = 0,
+      offset = 0;
+    for (const char of chars) {
+      carry = (carry << 5) | alphabet.indexOf(char);
+      bits += 5;
+      if (bits >= 8) {
+        bits -= 8;
+        seed[offset++] = (carry >> bits) & 255;
+        carry &= (1 << bits) - 1;
+      }
+    }
+    assert.equal(offset, 20);
+  }
+  function freshCode() {
+    const b = Buffer.alloc(8);
+    b.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+    const mac = createHmac("sha1", seed).update(b).digest();
+    try {
+      return String(
+        (mac.readUInt32BE(mac[mac.length - 1] & 15) & 0x7fffffff) % 1000000,
+      ).padStart(6, "0");
+    } finally {
+      mac.fill(0);
+    }
+  }
+  const receive = (bearer, confirmation) => ({
+    ...recipient.io,
+    stdout: captureSetup,
+    prompt: async (label) => {
+      if (label.startsWith("Invitation token")) return bearer;
+      if (label.startsWith("Type ACCEPT")) return confirmation;
+      if (label.startsWith("New account authenticator")) return freshCode();
+      return replacement;
+    },
+  });
+  try {
+    assert.equal(
+      await runLocalAdmin(accept, f.env, receive("invalid", "ACCEPT")),
+      1,
+    );
+    assert.equal(await runLocalAdmin(accept, f.env, receive(token, null)), 1);
+    assert.equal(
+      await runLocalAdmin(accept, f.env, receive(token, "ACCEPT")),
+      0,
+    );
+    assert.equal(
+      await runLocalAdmin(accept, f.env, receive(token, "ACCEPT")),
+      1,
+    );
+  } finally {
+    seed?.fill(0);
+  }
+  assert.equal(
+    f.withDb(
+      (db) =>
+        db
+          .prepare("SELECT count(*) AS n FROM offline_account_invitations")
+          .get().n,
+    ),
+    0,
+  );
+  assert.equal(
+    f.withDb(
+      (db) =>
+        db
+          .prepare(
+            "SELECT role_key FROM user_accounts WHERE email_normalized=?",
+          )
+          .get(target).role_key,
+    ),
+    "observer",
+  );
+  const output = recipient.out.join("") + recipient.err.join("");
+  assert.ok(!output.includes(token));
+  assert.ok(!output.includes(replacement));
+  assert.ok(!output.includes(f.password));
+  const g = await localPreviewFixture(t),
+    newStep = Math.floor(Date.now() / 30000);
+  // Seed a separate pending invitation for the cancellation command; the
+  // issue/reissue and exact unconsumed TOTP steps are covered in real DB tests.
+  g.withDb((db) => {
+    const credential = db
+      .prepare(
+        "SELECT updated_at_ms FROM account_password_credentials WHERE user_id=?",
+      )
+      .get(g.adminId);
+    const factor = db
+      .prepare("SELECT id FROM totp_factors WHERE user_id=?")
+      .get(g.adminId);
+    const now = Date.now();
+    db.prepare(
+      "INSERT INTO offline_account_invitations VALUES(?,?,?,?,?,?,?,?,?)",
+    ).run(
+      "11111111-1111-4111-8111-111111111111",
+      target,
+      "a".repeat(64),
+      g.adminId,
+      credential.updated_at_ms,
+      factor.id,
+      "observer",
+      now,
+      now + 172800000,
+    );
+  });
+  assert.equal(
+    await runLocalAdmin(
+      cancel,
+      g.env,
+      operator(g, "CANCEL", "CANCEL", newStep),
+    ),
+    0,
+  );
+  assert.equal(
+    g.withDb(
+      (db) =>
+        db
+          .prepare("SELECT count(*) AS n FROM offline_account_invitations")
+          .get().n,
+    ),
+    0,
+  );
+});
+
+test("private password reset issuance and cancellation never mutate credentials or disclose recipient material", async (t) => {
+  const f = await localPreviewFixture(t),
+    c = consoleCapture();
+  const issue = ["password-reset-issue-terminal"],
+    cancel = ["password-reset-cancel-terminal"];
+  const steps = (fixture, command, answer) => ({
+    ...c.io,
+    prompt: async (label) => {
+      if (label.startsWith("Administrator email")) return fixture.email;
+      if (label.startsWith("Current administrator password"))
+        return fixture.password;
+      if (label.startsWith("Current administrator authenticator"))
+        return localPreviewFixtureCode();
+      if (label.startsWith("Target account email")) return fixture.email;
+      if (label.startsWith("Type " + command)) return answer;
+      return null;
+    },
+  });
+  const credential = () =>
+    f.withDb((db) =>
+      db
+        .prepare(
+          "SELECT password_hash,updated_at_ms FROM account_password_credentials WHERE user_id=?",
+        )
+        .get(f.adminId),
+    );
+  const before = credential();
+  assert.equal(await runLocalAdmin(issue, f.env, steps(f, "ISSUE", null)), 1);
+  assert.equal(
+    await runLocalAdmin(issue, f.env, steps(f, "ISSUE", "ISSUE")),
+    0,
+  );
+  const token = c.out.join("").match(/apr1_[A-Za-z0-9_-]{43}/u)?.[0];
+  assert.ok(token);
+  const stored = f.withDb((db) =>
+    db
+      .prepare(
+        "SELECT token_digest,expires_at_ms-created_at_ms AS lifetime FROM password_reset_links WHERE target_id=?",
+      )
+      .get(f.adminId),
+  );
+  assert.match(stored.token_digest, /^[a-f0-9]{64}$/u);
+  assert.notEqual(stored.token_digest, token);
+  assert.equal(stored.lifetime, 1800000);
+  assert.deepEqual(credential(), before);
+  // A separate real fixture avoids reusing the issuer's just-consumed code.
+  const g = await localPreviewFixture(t);
+  g.withDb((db) => {
+    const account = db
+        .prepare(
+          "SELECT c.updated_at_ms,f.id FROM account_password_credentials c JOIN totp_factors f ON c.user_id=f.user_id WHERE c.user_id=?",
+        )
+        .get(g.adminId),
+      now = Date.now();
+    db.prepare(
+      "INSERT INTO password_reset_links VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+    ).run(
+      "22222222-2222-4222-8222-222222222222",
+      g.adminId,
+      "b".repeat(64),
+      g.adminId,
+      account.updated_at_ms,
+      account.id,
+      account.updated_at_ms,
+      account.id,
+      "administrator",
+      now,
+      now + 1800000,
+    );
+  });
+  assert.equal(
+    await runLocalAdmin(cancel, g.env, steps(g, "CANCEL", "CANCEL")),
+    0,
+  );
+  assert.equal(
+    g.withDb(
+      (db) =>
+        db.prepare("SELECT count(*) AS n FROM password_reset_links").get().n,
+    ),
+    0,
+  );
+  const output = c.out.join("") + c.err.join("");
+  assert.ok(!output.includes(f.password));
+  assert.ok(!output.includes(f.email));
 });

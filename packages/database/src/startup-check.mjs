@@ -1695,6 +1695,38 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      redeemWebPasswordReset: (token, password, code, open, signal) =>
+        scope
+          .run(async () => {
+            if (!(signal instanceof globalThis.AbortSignal) || signal.aborted)
+              return false;
+            const { redeemPasswordResetUnderLease } =
+              await import("./password-reset-links.js");
+            return redeemPasswordResetUnderLease(
+              lease.database,
+              token,
+              password,
+              code,
+              open,
+              signal,
+            );
+          })
+          .catch(() => false),
+      createWebInvitationRedemption: (signal) =>
+        scope
+          .run(async () => {
+            if (!(signal instanceof globalThis.AbortSignal) || signal.aborted)
+              return null;
+            const { createInvitationRedemptionUnderLease } =
+              await import("./offline-invitation-redemption.js");
+            return createInvitationRedemptionUnderLease(
+              lease.database,
+              signal,
+              scope.run,
+              async () => {},
+            );
+          })
+          .catch(() => null),
       readLocalAccountDirectory: (actor, digest, page) =>
         scope
           .run(async () => {

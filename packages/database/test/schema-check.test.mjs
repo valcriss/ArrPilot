@@ -96,6 +96,26 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
       "DATABASE_SCHEMA_LAYOUT",
     ],
     [
+      "missing pending password reset links table",
+      "DROP TABLE password_reset_links",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing password reset quota index",
+      "DROP INDEX password_reset_quota_target_idx",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing pending invitations table",
+      "DROP TABLE offline_account_invitations",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing invitations expiry index",
+      "DROP INDEX offline_account_invitations_expiry_idx",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
       "missing account administration audit table",
       "DROP TABLE offline_account_admin_events",
       "DATABASE_SCHEMA_LAYOUT",

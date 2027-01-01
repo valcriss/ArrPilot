@@ -26,6 +26,10 @@ model Role {
 }
 
 model UserAccount {
+  offlineInvitations OfflineAccountInvitation[]
+  receivedPasswordReset PasswordResetLink? @relation("PasswordResetTarget")
+  issuedPasswordResets PasswordResetLink[] @relation("PasswordResetIssuer")
+  passwordResetQuota PasswordResetQuota[]
   incidentAcknowledgements ArrHealthAlertAcknowledgement[]
   downloadIncidentAcknowledgements ArrDownloadIncident[]
   transferConditionAcknowledgements ArrTransferConditionEpisode[]
@@ -1703,4 +1707,74 @@ model OfflineAccountAdminEvent {
   observedAtMs BigInt @map("observed_at_ms")
   @@index([observedAtMs],map:"offline_account_admin_events_at_idx")
   @@map("offline_account_admin_events")
+}
+
+model OfflineAccountInvitation {
+  id                  String      @unique
+  emailNormalized     String      @id @map("email_normalized")
+  tokenDigest         String      @unique @map("token_digest")
+  issuerId            String      @map("issuer_id")
+  issuerCredentialAtMs BigInt     @map("issuer_credential_at_ms")
+  issuerFactorId      String      @map("issuer_factor_id")
+  roleKey             String      @map("role_key")
+  createdAtMs         BigInt      @map("created_at_ms")
+  expiresAtMs         BigInt      @map("expires_at_ms")
+  issuer              UserAccount @relation(fields: [issuerId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@index([expiresAtMs], map: "offline_account_invitations_expiry_idx")
+  @@index([issuerId], map: "offline_account_invitations_issuer_idx")
+  @@map("offline_account_invitations")
+}
+
+model OfflineInvitationEvent {
+  id           String @id
+  invitationId String @map("invitation_id")
+  actorId      String @map("actor_id")
+  action       String
+  roleKey      String @map("role_key")
+  observedAtMs BigInt @map("observed_at_ms")
+
+  @@index([observedAtMs], map: "offline_invitation_events_at_idx")
+  @@map("offline_invitation_events")
+}
+
+model PasswordResetLink {
+  id String @unique
+  targetId String @id @map("target_id")
+  tokenDigest String @unique @map("token_digest")
+  issuerId String @map("issuer_id")
+  issuerCredentialAtMs BigInt @map("issuer_credential_at_ms")
+  issuerFactorId String @map("issuer_factor_id")
+  targetCredentialAtMs BigInt @map("target_credential_at_ms")
+  targetFactorId String @map("target_factor_id")
+  targetRole String @map("target_role")
+  createdAtMs BigInt @map("created_at_ms")
+  expiresAtMs BigInt @map("expires_at_ms")
+  issuer UserAccount @relation("PasswordResetIssuer",fields:[issuerId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  target UserAccount @relation("PasswordResetTarget",fields:[targetId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@index([expiresAtMs],map:"password_reset_links_expiry_idx")
+  @@index([issuerId],map:"password_reset_links_issuer_idx")
+  @@map("password_reset_links")
+}
+
+model PasswordResetQuota {
+  id String @id
+  targetId String @map("target_id")
+  kind String
+  observedAtMs BigInt @map("observed_at_ms")
+  target UserAccount @relation(fields:[targetId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@index([targetId,kind,observedAtMs],map:"password_reset_quota_target_idx")
+  @@index([observedAtMs],map:"password_reset_quota_at_idx")
+  @@map("password_reset_quota")
+}
+
+model PasswordResetEvent {
+  id String @id
+  resetId String @map("reset_id")
+  actorId String @map("actor_id")
+  targetId String @map("target_id")
+  action String
+  observedAtMs BigInt @map("observed_at_ms")
+  @@index([observedAtMs],map:"password_reset_events_at_idx")
+  @@map("password_reset_events")
 }

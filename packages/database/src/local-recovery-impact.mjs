@@ -297,6 +297,25 @@ export function resetRestoredAccess(file, now = Date.now) {
         .get()
     )
       db.exec("DELETE FROM arr_calendar_subscriptions");
+    // A backup may predate issuance cancellation or redemption. Never revive
+    // an invitation bearer, even if its issuing administrator still matches.
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='offline_account_invitations' AND type='table'",
+        )
+        .get()
+    )
+      db.exec("DELETE FROM offline_account_invitations");
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='password_reset_links' AND type='table'",
+        )
+        .get()
+    )
+      db.exec("DELETE FROM password_reset_links");
+
     // Restoring a backup is never allowed to resurrect OAuth credentials,
     // authorization codes, client registrations or the old binding epoch.
     for (const name of [
@@ -578,6 +597,22 @@ export function previewRestoreImpact(file, archive, format, installationKey) {
           : {}),
         ...(oauthReadCount > 0
           ? { oauthReadConsentRecordsInvalidated: oauthReadCount }
+          : {}),
+        ...(db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='password_reset_links' AND type='table'",
+          )
+          .get() && count("password_reset_links") > 0
+          ? { passwordResetLinksInvalidated: count("password_reset_links") }
+          : {}),
+        ...(db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name='offline_account_invitations' AND type='table'",
+          )
+          .get() && count("offline_account_invitations") > 0
+          ? {
+              invitationTokensInvalidated: count("offline_account_invitations"),
+            }
           : {}),
 
         ...(db

@@ -14,7 +14,13 @@ type TerminalIo = Readonly<{
  * and a new user enrolls a confirmed authenticator before account creation.
  * No default source grants or public registration are provided. */
 export async function runLocalAccountAdministration(
-  command: "account-create-terminal" | "account-disable-terminal",
+  command:
+    | "account-create-terminal"
+    | "account-disable-terminal"
+    | "invitation-issue-terminal"
+    | "invitation-cancel-terminal"
+    | "password-reset-issue-terminal"
+    | "password-reset-cancel-terminal",
   file: string,
   env: Readonly<Record<string, string | undefined>>,
   io: TerminalIo,
@@ -82,12 +88,84 @@ export async function runLocalAccountAdministration(
         );
         return 0;
       }
+      if (command === "invitation-cancel-terminal") {
+        io.stdout(
+          "This invalidates the pending invitation for the selected identity without changing any account.\n",
+        );
+        if (
+          (await io.prompt("Type CANCEL to continue: ", signal)) !== "CANCEL" ||
+          signal.aborted
+        )
+          return 1;
+        committed = await ceremony.cancelInvitation(normalized);
+        if (!committed) return 1;
+        io.stdout("Pending invitation cancelled.\n");
+        return 0;
+      }
+      if (command === "password-reset-issue-terminal") {
+        io.stdout(
+          "Issue a single-use 30-minute password reset for this existing account. The recipient must prove their own confirmed authenticator. No password, MFA, session or grant changes now.\n",
+        );
+        if (
+          (await io.prompt("Type ISSUE to continue: ", signal)) !== "ISSUE" ||
+          signal.aborted
+        )
+          return 1;
+        const result = await ceremony.issuePasswordReset(normalized);
+        if (!result) return 1;
+        committed = true;
+        if (signal.aborted) return 1;
+        io.stdout(
+          "Password reset token (private, shown once; deliver securely):\n" +
+            result.token +
+            "\nExpires: " +
+            new Date(result.expiresAtMs).toISOString() +
+            "\n",
+        );
+        return 0;
+      }
+      if (command === "password-reset-cancel-terminal") {
+        io.stdout(
+          "This invalidates the pending password reset without changing credentials or sessions.\n",
+        );
+        if (
+          (await io.prompt("Type CANCEL to continue: ", signal)) !== "CANCEL" ||
+          signal.aborted
+        )
+          return 1;
+        committed = await ceremony.cancelPasswordReset(normalized);
+        if (!committed) return 1;
+        io.stdout("Pending password reset cancelled.\n");
+        return 0;
+      }
       const role = await io.prompt(
         "New account role (administrator, user, observer): ",
         signal,
       );
       if (role !== "administrator" && role !== "user" && role !== "observer")
         return 1;
+      if (command === "invitation-issue-terminal") {
+        io.stdout(
+          "Issue a single-use invitation bound to this identity and role, replacing any previous invitation. No account or source grant is created.\n",
+        );
+        if (
+          (await io.prompt("Type ISSUE to continue: ", signal)) !== "ISSUE" ||
+          signal.aborted
+        )
+          return 1;
+        const invitation = await ceremony.issueInvitation(normalized, role);
+        if (!invitation) return 1;
+        committed = true;
+        if (signal.aborted) return 1;
+        io.stdout(
+          "Invitation token (private, shown once; deliver securely):\n" +
+            invitation.token +
+            "\nExpires: " +
+            new Date(invitation.expiresAtMs).toISOString() +
+            "\n",
+        );
+        return 0;
+      }
       io.stdout(
         "The recipient should enter their own private password and enroll their own authenticator. No source grants are assigned.\n",
       );

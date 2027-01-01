@@ -56,6 +56,13 @@ export function openOfflinePasswordRecovery(
   import("./offline-password-recovery-contract.mjs").OfflinePasswordRecovery
 >;
 
+export function openOfflineInvitationRedemption(
+  databaseFile: string,
+  signal: AbortSignal,
+): Promise<
+  import("./offline-invitation-redemption-contract.mjs").OfflineInvitationRedemption
+>;
+
 export type LocalInstallationInspection = Readonly<{
   database:
     | "missing"

@@ -251,7 +251,10 @@ test("the password recovery notice migration preserves existing personal securit
   );
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, "former.db"),
-    prior = await precedingRelease(dir, migrations.length - 1);
+    prior = await precedingRelease(
+      dir,
+      migrations.indexOf("20261230230000_offline_password_recovery_notice"),
+    );
   applyMigrations(file, prior);
   const before = new DatabaseSync(file);
   try {

@@ -137,3 +137,34 @@ test("admitted service binds challenge and session cookies to a dedicated key", 
     createWebAuthCookies("production", createSecretKey(Buffer.alloc(16, 42))),
   ).toThrow("Invalid web authentication cookie binding");
 });
+
+test("invitation cookie uses Strict and cannot be promoted or decoded as a login credential", () => {
+  const values = createWebAuthCookies(
+    "production",
+    createSecretKey(Buffer.alloc(32, 7)),
+  );
+  const invitation = "wi1_" + payload;
+  const serialized = values.set("invitation", invitation, 120);
+  expect(serialized).toContain(
+    "; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age=120",
+  );
+  const pair = serialized.split(";")[0]!;
+  expect(values.read("invitation", ["Cookie", pair])).toBe(invitation);
+  expect(values.read("challenge", ["Cookie", pair])).toBeNull();
+  expect(values.read("session", ["Cookie", pair])).toBeNull();
+  expect(
+    values.read("invitation", [
+      "Cookie",
+      pair.replace("invitation", "challenge"),
+    ]),
+  ).toBeNull();
+  expect(() => values.set("invitation", challenge, 120)).toThrow(
+    "Invalid web authentication cookie",
+  );
+  expect(() => values.set("invitation", invitation, 121)).toThrow(
+    "Invalid web authentication cookie",
+  );
+  expect(() => values.promote(invitation, 60)).toThrow(
+    "Invalid web authentication cookie",
+  );
+});

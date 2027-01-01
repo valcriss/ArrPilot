@@ -16,7 +16,7 @@ import { openOfflineWalDatabase } from "./offline-admin-totp-rotation.js";
 import { recordAccountSecurityNotification } from "./local-account-security-events.js";
 import type { OfflinePasswordRecovery } from "./offline-password-recovery-contract.mjs";
 
-type Snapshot = Readonly<{
+export type PasswordRecoverySnapshot = Readonly<{
   id: string;
   email: string;
   role: string;
@@ -37,7 +37,10 @@ const time = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 const identifier = (v: unknown): v is string =>
   typeof v === "string" && /^[A-Za-z0-9_-]{1,128}$/u.test(v);
-function read(db: DatabaseSync, email: string): Snapshot | null {
+export function readPasswordRecoverySnapshot(
+  db: DatabaseSync,
+  email: string,
+): PasswordRecoverySnapshot | null {
   const row = db
     .prepare(
       `SELECT u.id,u.email_normalized AS email,u.role_key AS role,c.password_hash AS hash,
@@ -84,7 +87,10 @@ function read(db: DatabaseSync, email: string): Snapshot | null {
     lastStep: row.lastStep,
   };
 }
-function same(a: Snapshot, b: Snapshot | null) {
+export function matchesPasswordRecoverySnapshot(
+  a: PasswordRecoverySnapshot,
+  b: PasswordRecoverySnapshot | null,
+) {
   return (
     b !== null &&
     a.id === b.id &&
@@ -108,6 +114,67 @@ function normalizeIdentity(email: unknown): email is string {
     /^[^\s@]+@[^\s@]+$/u.test(email)
   );
 }
+/** Exact password and factor snapshot verified inside a caller-owned writer.
+ * Revocations and the owner-only event are part of the same transaction. */
+export function replacePasswordWithinWriter(
+  db: DatabaseSync,
+  account: PasswordRecoverySnapshot,
+  step: bigint,
+  next: string,
+  now: number,
+  notice: "password-reset-local" | "password-reset-link",
+) {
+  if (
+    !db.isTransaction ||
+    !matchesPasswordRecoverySnapshot(
+      account,
+      readPasswordRecoverySnapshot(db, account.email),
+    )
+  )
+    return false;
+  const factor = db
+    .prepare(
+      "UPDATE totp_factors SET last_accepted_step=? WHERE id=? AND user_id=? AND secret_envelope=? AND confirmed_at_ms=? AND last_accepted_step=?",
+    )
+    .run(
+      step,
+      account.factor,
+      account.id,
+      account.envelope,
+      account.confirmed,
+      account.lastStep,
+    );
+  if (factor.changes !== 1) return false;
+  const credential = db
+    .prepare(
+      "UPDATE account_password_credentials SET password_hash=?,updated_at_ms=? WHERE user_id=? AND password_hash=? AND updated_at_ms=?",
+    )
+    .run(next, now, account.id, account.hash, account.credentialAt);
+  if (credential.changes !== 1) return false;
+  db.prepare(
+    "UPDATE web_sessions SET revoked_at_ms=MAX(last_activity_at_ms,?) WHERE user_id=? AND revoked_at_ms IS NULL",
+  ).run(now, account.id);
+  db.prepare("UPDATE oauth_read_consents SET revoked=1 WHERE user_id=?").run(
+    account.id,
+  );
+  db.prepare("DELETE FROM oauth_read_consent_sources WHERE user_id=?").run(
+    account.id,
+  );
+  db.prepare(
+    "UPDATE oauth_production_read_grants SET revoked=1 WHERE user_id=?",
+  ).run(account.id);
+  db.prepare("DELETE FROM oauth_production_read_sources WHERE user_id=?").run(
+    account.id,
+  );
+  recordAccountSecurityNotification(db, account.id, notice, now);
+
+  // A new credential invalidates every pending reset issued by or to this account.
+  db.prepare(
+    "DELETE FROM password_reset_links WHERE target_id=? OR issuer_id=?",
+  ).run(account.id, account.id);
+  return true;
+}
+
 /** Local host recovery only: the running service's lease cannot authorize this
  * operation. The existing private key and a fresh code from the account's
  * confirmed factor are required. No unauthenticated Web or MCP reset route,
@@ -130,7 +197,8 @@ export async function openOfflinePasswordRecovery(
   let phase: "new" | "admitted" | "spent" = "new";
   let started = 0,
     closed = false;
-  let authority: { account: Snapshot; step: bigint } | null = null;
+  let authority: { account: PasswordRecoverySnapshot; step: bigint } | null =
+    null;
   const fresh = () => {
     const age = monotonic() - started;
     return (
@@ -156,9 +224,9 @@ export async function openOfflinePasswordRecovery(
       try {
         return await scope.run(() => {
           const db = openOfflineWalDatabase(lease.database, true);
-          let account: Snapshot | null;
+          let account: PasswordRecoverySnapshot | null;
           try {
-            account = read(db, email);
+            account = readPasswordRecoverySnapshot(db, email);
           } finally {
             db.close();
           }
@@ -216,48 +284,25 @@ export async function openOfflinePasswordRecovery(
           const db = openOfflineWalDatabase(lease.database, false);
           try {
             db.exec("BEGIN IMMEDIATE");
-            if (!fresh() || !same(account, read(db, account.email)))
+            if (
+              !fresh() ||
+              !matchesPasswordRecoverySnapshot(
+                account,
+                readPasswordRecoverySnapshot(db, account.email),
+              )
+            )
               return false;
-            const factor = db
-              .prepare(
-                "UPDATE totp_factors SET last_accepted_step=? WHERE id=? AND user_id=? AND secret_envelope=? AND confirmed_at_ms=? AND last_accepted_step=?",
-              )
-              .run(
+            if (
+              !replacePasswordWithinWriter(
+                db,
+                account,
                 step,
-                account.factor,
-                account.id,
-                account.envelope,
-                account.confirmed,
-                account.lastStep,
-              );
-            if (factor.changes !== 1) return false;
-            const credential = db
-              .prepare(
-                "UPDATE account_password_credentials SET password_hash=?,updated_at_ms=? WHERE user_id=? AND password_hash=? AND updated_at_ms=?",
+                next,
+                now,
+                "password-reset-local",
               )
-              .run(next, now, account.id, account.hash, account.credentialAt);
-            if (credential.changes !== 1) return false;
-            db.prepare(
-              "UPDATE web_sessions SET revoked_at_ms=MAX(last_activity_at_ms,?) WHERE user_id=? AND revoked_at_ms IS NULL",
-            ).run(now, account.id);
-            db.prepare(
-              "UPDATE oauth_read_consents SET revoked=1 WHERE user_id=?",
-            ).run(account.id);
-            db.prepare(
-              "DELETE FROM oauth_read_consent_sources WHERE user_id=?",
-            ).run(account.id);
-            db.prepare(
-              "UPDATE oauth_production_read_grants SET revoked=1 WHERE user_id=?",
-            ).run(account.id);
-            db.prepare(
-              "DELETE FROM oauth_production_read_sources WHERE user_id=?",
-            ).run(account.id);
-            recordAccountSecurityNotification(
-              db,
-              account.id,
-              "password-reset-local",
-              now,
-            );
+            )
+              return false;
             if (!fresh()) return false;
             db.exec("COMMIT");
             return true;
