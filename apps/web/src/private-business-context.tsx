@@ -5,6 +5,8 @@ import {
   BusinessCalendar,
   BusinessHistory,
   BusinessDiagnostics,
+  BusinessReceipts,
+  BusinessScopedNotifications,
   BusinessIncidents,
 } from "./private-business-views";
 import { BusinessGoals, BusinessGoalCreate } from "./private-business-goals";
@@ -30,6 +32,10 @@ type Capabilities = {
   statistics: boolean;
   queue: boolean;
   history: boolean;
+  journal: boolean;
+  notificationsHealth: boolean;
+  notificationsDownload: boolean;
+  notificationsCalendar: boolean;
   diagnostics: boolean;
   incidents: boolean;
   calendar: boolean;
@@ -76,6 +82,10 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
       "statistics",
       "queue",
       "history",
+      "journal",
+      "notificationsHealth",
+      "notificationsDownload",
+      "notificationsCalendar",
       "diagnostics",
       "incidents",
       "calendar",
@@ -97,6 +107,10 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
         capabilities.statistics ||
         capabilities.queue ||
         capabilities.history ||
+        capabilities.journal ||
+        capabilities.notificationsHealth ||
+        capabilities.notificationsDownload ||
+        capabilities.notificationsCalendar ||
         capabilities.diagnostics ||
         capabilities.incidents ||
         capabilities.calendar ||
@@ -111,6 +125,10 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
         capabilities.statistics ||
         capabilities.queue ||
         capabilities.history ||
+        capabilities.journal ||
+        capabilities.notificationsHealth ||
+        capabilities.notificationsDownload ||
+        capabilities.notificationsCalendar ||
         capabilities.diagnostics ||
         capabilities.incidents ||
         capabilities.calendar ||
@@ -713,6 +731,18 @@ export function PrivateBusinessPanel({
       {context.capabilities.incidents && context.items.length > 0 && (
         <BusinessIncidents key={state.revision + ":incidents"} {...viewProps} />
       )}
+      {context.capabilities.journal && context.items.length > 0 && (
+        <BusinessReceipts key={state.revision + ":receipts"} {...viewProps} />
+      )}
+      {(context.capabilities.notificationsHealth ||
+        context.capabilities.notificationsDownload ||
+        context.capabilities.notificationsCalendar) &&
+        context.items.length > 0 && (
+          <BusinessScopedNotifications
+            key={state.revision + ":notifications"}
+            {...viewProps}
+          />
+        )}
       {context.capabilities.history && context.items.length > 0 && (
         <BusinessHistory key={state.revision + ":history"} {...viewProps} />
       )}

@@ -264,6 +264,10 @@ test("production business capability hints expose no administrator or native mut
     statistics: false,
     queue: false,
     history: false,
+    journal: false,
+    notificationsHealth: false,
+    notificationsDownload: false,
+    notificationsCalendar: false,
     diagnostics: false,
     incidents: false,
     calendar: false,
@@ -286,6 +290,10 @@ test("production business capability hints expose no administrator or native mut
     statistics: false,
     queue: false,
     history: false,
+    journal: false,
+    notificationsHealth: false,
+    notificationsDownload: false,
+    notificationsCalendar: false,
     diagnostics: false,
     incidents: false,
     calendar: false,
@@ -308,6 +316,10 @@ test("production business capability hints expose no administrator or native mut
     statistics: false,
     queue: false,
     history: false,
+    journal: false,
+    notificationsHealth: false,
+    notificationsDownload: false,
+    notificationsCalendar: false,
     diagnostics: false,
     incidents: false,
     calendar: false,
@@ -423,4 +435,65 @@ test("observation panels have independent history and full diagnostic permission
   expect(
     customWebReadPermissions({ action: "acknowledge-incident" }),
   ).toBeNull();
+});
+
+test("owner receipt and notification reads require their independent dependencies, never inherit write authority", async () => {
+  const { projectProductionBusinessCapabilities } =
+    await import("./custom-web-action-policy.js");
+  expect(customWebReadPermissions({ action: "journal" })).toEqual([
+    "library:read",
+    "history:read",
+    "supervision:read",
+  ]);
+  expect(
+    customWebReadPermissions({
+      action: "source-notification-inbox",
+      category: "health",
+    }),
+  ).toEqual(["library:read", "health:read"]);
+  expect(
+    customWebReadPermissions({
+      action: "source-notification-inbox",
+      category: "download",
+    }),
+  ).toEqual(["library:read", "downloads:read", "history:read"]);
+  expect(
+    customWebReadPermissions({
+      action: "source-notification-inbox",
+      category: "calendar",
+    }),
+  ).toEqual(["library:read", "calendar:read"]);
+  for (const category of ["system", "version", null, undefined])
+    expect(
+      customWebReadPermissions({
+        action: "source-notification-inbox",
+        category,
+      }),
+    ).toBeNull();
+  for (const action of [
+    "command-reconcile",
+    "notification-mark",
+    "notification-preference",
+    "notification-delivery-test",
+  ])
+    expect(customWebReadPermissions({ action })).toBeNull();
+  const role = {
+    kind: "custom" as const,
+    roleKey: "custom:reader",
+    roleRevision: 1,
+    assignmentRevision: 1,
+    permissions: ["library:read", "history:read", "health:read"] as const,
+  };
+  expect(projectProductionBusinessCapabilities(role, true)).toMatchObject({
+    journal: false,
+    notificationsHealth: true,
+    notificationsDownload: false,
+    notificationsCalendar: false,
+  });
+  expect(
+    projectProductionBusinessCapabilities(
+      { ...role, permissions: [...role.permissions, "supervision:read"] },
+      true,
+    ),
+  ).toMatchObject({ journal: true });
 });

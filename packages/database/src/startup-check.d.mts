@@ -1429,6 +1429,18 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       ) => Promise<
         import("./arr-download-types.js").DownloadObservationReport | null
       >;
+      readonly readScopedSourceNotifications: (
+        actor: string,
+        source: string,
+        category: "health" | "download" | "calendar",
+        days: 1 | 7 | 30 | 365,
+        page: number,
+        digest: Uint8Array,
+        custom?: import("./web-business-role-contract.mjs").CustomSourceReadAuthorization,
+      ) => Promise<
+        | import("./local-notification-types.js").ScopedSourceNotificationInbox
+        | null
+      >;
       readonly readSourceIncidents: (
         actor: string,
         source: string,
@@ -1718,6 +1730,12 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       >;
       /** Internal command journal only; caller authenticates scope and confirmation.
        * No adapter, network action, or URL can be supplied. Claim ID stays internal. */
+      readonly readOwnedCommandJournal: (
+        actor: string,
+        candidate: unknown,
+        digest: Uint8Array,
+        custom?: import("./web-business-role-contract.mjs").CustomSourceReadAuthorization,
+      ) => Promise<CommandLedgerResult>;
       readonly runArrCommandLedger: (
         actorId: unknown,
         action: CommandLedgerAction,

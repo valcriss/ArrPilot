@@ -19,6 +19,8 @@ const actions = new Set([
   "source-diagnostics-group",
   "diagnostic-report",
   "source-incidents",
+  "journal",
+  "source-notification-inbox",
   "download-observations",
   "library-growth",
   "health-history",

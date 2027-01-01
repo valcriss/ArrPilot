@@ -1,4 +1,10 @@
 import {
+  scopedNotificationCategory,
+  scopedNotificationDays,
+  scopedNotificationPage,
+  scopedNotificationInbox,
+} from "./private-notifications.js";
+import {
   customCommandWebProof,
   customNativeWebProof,
 } from "./custom-web-action-policy.js";
@@ -680,6 +686,13 @@ export const activeArrInput = z.discriminatedUnion("action", [
     draftId,
     channel: z.enum(["internal", "smtp", "webhook"]),
     mode: z.enum(["individual", "daily", "weekly", "none"]),
+  }),
+  z.strictObject({
+    action: z.literal("source-notification-inbox"),
+    draftId,
+    category: scopedNotificationCategory,
+    days: scopedNotificationDays,
+    page: scopedNotificationPage,
   }),
   z.strictObject({ action: z.literal("source-diagnostics"), draftId }),
   z.strictObject({
@@ -1884,6 +1897,40 @@ export function createActiveArrConnections(
           !permission.signal.aborted &&
           (await permission.stillSignedIn())
           ? { state: "notification-saved" as const }
+          : { state: "denied" as const };
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (input.action === "source-notification-inbox") {
+      if (!options.productionStoredObservationProof)
+        return { state: "denied" as const };
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "denied" as const };
+      try {
+        const raw = await readStoredObservation(
+          actor,
+          input.draftId,
+          permission,
+          () =>
+            store.readScopedSourceNotifications(
+              actor,
+              input.draftId,
+              input.category,
+              input.days,
+              input.page,
+              digest,
+              permission.customRead,
+            ),
+        );
+        const result = scopedNotificationInbox.safeParse(raw);
+        return result.success &&
+          result.data.source === input.draftId &&
+          result.data.category === input.category &&
+          result.data.days === input.days &&
+          result.data.page === input.page &&
+          result.data.observedAtMs <= Date.now()
+          ? { state: "source-notification-inbox" as const, result: result.data }
           : { state: "denied" as const };
       } finally {
         digest.fill(0);
@@ -3540,6 +3587,41 @@ export function createActiveArrConnections(
         )) ?? { state: "denied" as const }
       );
     if (input.action === "journal") {
+      if (options.productionStoredObservationProof) {
+        const digest = readWebSessionDigest(sessionToken);
+        if (!digest) return { state: "denied" as const };
+        try {
+          const result = await readStoredObservation(
+            actor,
+            id,
+            permission,
+            () =>
+              journal(
+                actor,
+                {
+                  source: id,
+                  ...(input.after ? { after: input.after } : {}),
+                  ...(input.operation ? { operation: input.operation } : {}),
+                  ...(input.summaryDays !== undefined
+                    ? { summaryDays: input.summaryDays }
+                    : {}),
+                },
+                permission,
+                {
+                  digest,
+                  ...(permission.customRead
+                    ? { custom: permission.customRead }
+                    : {}),
+                },
+              ),
+          );
+          return result
+            ? { ...result, state: "journal" as const }
+            : { state: "denied" as const };
+        } finally {
+          digest.fill(0);
+        }
+      }
       const pin = approval.find(id);
       if (!pin) return { state: "denied" } as const;
       const digest = Buffer.from(pin.keySha256, "hex");

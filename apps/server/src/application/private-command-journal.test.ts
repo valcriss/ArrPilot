@@ -198,3 +198,47 @@ test("explicit command cohort stats match the operation and window, reject forge
     privateCommandJournalInput.safeParse({ source, summaryDays: 366 }).success,
   ).toBe(false);
 });
+
+test("production owner receipt reads never fall back to the legacy ledger or expose old activation", async () => {
+  type Store = Parameters<typeof createPrivateCommandJournal>[0];
+  const digest = Buffer.alloc(32, 7),
+    legacy = vi.fn(async () => ({
+      state: "listed",
+      next: null,
+      receipts: [row],
+    }));
+  const readOwnedCommandJournal = vi.fn(async () => ({
+    state: "listed",
+    next: null,
+    receipts: [{ ...row, sourceBinding: "current-activation" }],
+  }));
+  const handler = createPrivateCommandJournal({
+    runArrCommandLedger: legacy,
+    readOwnedCommandJournal,
+  } as unknown as Store);
+  expect(
+    await handler("owner", { source }, permission, { digest }),
+  ).toMatchObject({
+    state: "listed",
+    receipts: [{ sourceBinding: "current-activation" }],
+  });
+  expect(readOwnedCommandJournal).toHaveBeenCalledExactlyOnceWith(
+    "owner",
+    { sourceId: source },
+    digest,
+    undefined,
+  );
+  readOwnedCommandJournal.mockResolvedValueOnce({
+    state: "listed",
+    next: null,
+    receipts: [{ ...row, sourceBinding: "changed" }],
+  });
+  expect(await handler("owner", { source }, permission, { digest })).toBeNull();
+  const unavailable = createPrivateCommandJournal({
+    runArrCommandLedger: legacy,
+  } as unknown as Store);
+  expect(
+    await unavailable("owner", { source }, permission, { digest }),
+  ).toBeNull();
+  expect(legacy).not.toHaveBeenCalled();
+});

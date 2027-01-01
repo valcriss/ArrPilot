@@ -776,7 +776,7 @@ function journalSummary(db, q, permission) {
     state,CASE WHEN source_activation_id IS NULL THEN 'unknown' WHEN source_activation_id=? THEN 'current-activation' ELSE 'changed' END AS binding,
     COUNT(*) AS n,SUM(CASE WHEN dispatch_admitted_at_ms IS NOT NULL THEN 1 ELSE 0 END) AS admitted
     FROM arr_command_intents WHERE creator_id=? AND instance_id=? AND target_kind=?
-    AND (? IS NULL OR (channel='web' AND source_activation_id=?))
+    AND (? IS NULL OR source_activation_id=?) AND (?=0 OR channel='web')
     AND created_at_ms>=? AND created_at_ms<=? AND (? IS NULL OR operation=?)
     GROUP BY bucket,state,binding ORDER BY bucket,state,binding`,
     )
@@ -786,8 +786,13 @@ function journalSummary(db, q, permission) {
       q.actor,
       q.sourceId,
       permission.kind === "radarr" ? "film" : "episode",
-      permission.customOperation ? permission.activationId : null,
-      permission.customOperation ? permission.activationId : null,
+      permission.customOperation || permission.currentOnly
+        ? permission.activationId
+        : null,
+      permission.customOperation || permission.currentOnly
+        ? permission.activationId
+        : null,
+      permission.customOperation ? 1 : 0,
       start,
       end,
       q.operation ?? null,
@@ -847,19 +852,24 @@ function list(db, q, permission) {
   // A filtered cursor must identify the last visible receipt of that same
   // operation, not a cursor from another filter/owner/source.
   if (
-    (q.operation || q.batchRef) &&
+    (q.operation || q.batchRef || permission.currentOnly) &&
     after &&
     !db
       .prepare(
-        "SELECT 1 FROM arr_command_intents WHERE id=? AND creator_id=? AND instance_id=? AND target_kind=? AND (? IS NULL OR (channel='web' AND source_activation_id=?)) AND (? IS NULL OR operation=?) AND (? IS NULL OR batch_ref=?) AND created_at_ms=?",
+        "SELECT 1 FROM arr_command_intents WHERE id=? AND creator_id=? AND instance_id=? AND target_kind=? AND (? IS NULL OR source_activation_id=?) AND (?=0 OR channel='web') AND (? IS NULL OR operation=?) AND (? IS NULL OR batch_ref=?) AND created_at_ms=?",
       )
       .get(
         after.operationId,
         q.actor,
         q.sourceId,
         permission.kind === "radarr" ? "film" : "episode",
-        permission.customOperation ? permission.activationId : null,
-        permission.customOperation ? permission.activationId : null,
+        permission.customOperation || permission.currentOnly
+          ? permission.activationId
+          : null,
+        permission.customOperation || permission.currentOnly
+          ? permission.activationId
+          : null,
+        permission.customOperation ? 1 : 0,
         q.operation ?? null,
         q.operation ?? null,
         q.batchRef ?? null,
@@ -871,14 +881,19 @@ function list(db, q, permission) {
   const rows = db
     .prepare(
       `SELECT * FROM arr_command_intents WHERE creator_id=? AND instance_id=? AND target_kind=?
-    AND (? IS NULL OR (channel='web' AND source_activation_id=?)) AND (? IS NULL OR operation=?) AND (? IS NULL OR batch_ref=?) AND (? IS NULL OR (created_at_ms,id) > (?,?)) ORDER BY created_at_ms,id LIMIT 21`,
+    AND (? IS NULL OR source_activation_id=?) AND (?=0 OR channel='web') AND (? IS NULL OR operation=?) AND (? IS NULL OR batch_ref=?) AND (? IS NULL OR (created_at_ms,id) > (?,?)) ORDER BY created_at_ms,id LIMIT 21`,
     )
     .all(
       q.actor,
       q.sourceId,
       permission.kind === "radarr" ? "film" : "episode",
-      permission.customOperation ? permission.activationId : null,
-      permission.customOperation ? permission.activationId : null,
+      permission.customOperation || permission.currentOnly
+        ? permission.activationId
+        : null,
+      permission.customOperation || permission.currentOnly
+        ? permission.activationId
+        : null,
+      permission.customOperation ? 1 : 0,
       q.operation ?? null,
       q.operation ?? null,
       q.batchRef ?? null,
@@ -1274,6 +1289,52 @@ export function runCommandLedgerUnderLease(file, request, customProof) {
         : hidden;
     });
   return dbWrite(file, (db) => mutate(db, request, undefined, customProof));
+}
+/** Production owner journal: only persisted receipts of the current source
+ * activation, across their actual origin channels. Never grant command write
+ * authority merely because the owner can read a receipt. */
+export async function readOwnedCommandJournalUnderLease(
+  file,
+  actor,
+  value,
+  digest,
+  custom,
+) {
+  const request = parseCommandLedgerRequest("list", actor, value);
+  if (!request || !(digest instanceof Uint8Array) || digest.length !== 32)
+    return hidden;
+  const { readWebBusinessRoleProof, readCustomSourceProofUnderSnapshot } =
+    await import("./web-business-role.js");
+  return dbRead(file, (db) => {
+    const identity = readWebBusinessRoleProof(db, actor, digest, Date.now());
+    if (!identity) return hidden;
+    let permission;
+    if (identity.kind === "builtin" && custom === undefined) {
+      permission = allowed(db, actor, request.sourceId, false);
+    } else if (
+      identity.kind === "custom" &&
+      custom &&
+      !("channel" in custom) &&
+      custom.sessionDigest instanceof Uint8Array &&
+      custom.sessionDigest.length === 32 &&
+      custom.sessionDigest.every((v, i) => v === digest[i])
+    ) {
+      const proof = readCustomSourceProofUnderSnapshot(
+        db,
+        actor,
+        request.sourceId,
+        custom,
+        ["library:read", "history:read", "supervision:read"],
+      );
+      if (proof)
+        permission = {
+          kind: proof.authority.kind,
+          activationId: proof.authority.activationId,
+        };
+    }
+    if (!permission || !uuid(permission.activationId)) return hidden;
+    return list(db, request, { ...permission, currentOnly: true });
+  });
 }
 /** Startup never sends or retries a command. A prior reserved intent was not
  * claimed; a prior durable dispatch intent may have reached Arr. */
