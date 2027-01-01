@@ -69,6 +69,17 @@ async function seedRecovery() {
       now,
       now + 15 * 60_000,
     );
+    // The synthetic pre-backup session represents a completed MFA login,
+    // with evidence bound to this exact account, credential and factor.
+    // This is test-only data, never a repair of missing production evidence.
+    assert.equal(
+      db
+        .prepare(
+          "INSERT INTO web_session_security_evidence VALUES (?, ?, 'administrator', 1, 'mfa', 'fixture-factor', 2, 1)",
+        )
+        .run("fixture-old-session", admin).changes,
+      1,
+    );
     db.prepare(
       "INSERT INTO arr_instances VALUES ('fixture-sonarr', 'sonarr', 'Fictitious Sonarr', 1)",
     ).run();
@@ -144,6 +155,12 @@ async function verifyRecovery() {
     );
     assert.equal(
       db.prepare("SELECT count(*) AS n FROM web_sessions").get().n,
+      retained ? 1 : 0,
+    );
+    assert.equal(
+      db
+        .prepare("SELECT count(*) AS n FROM web_session_security_evidence")
+        .get().n,
       retained ? 1 : 0,
     );
     assert.equal(

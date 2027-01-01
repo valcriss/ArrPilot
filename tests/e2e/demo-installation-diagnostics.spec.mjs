@@ -130,7 +130,9 @@ test("installation diagnostics require current administration and clear stale fl
       "demote-fixture-administrator",
       "fixture-administrator-demoted",
     );
-    expect((await page.request.get(api)).status()).toBe(403);
+    // The old administrator session lost its assurance; the independent
+    // authenticated observer above must still receive a scope denial (403).
+    expect((await page.request.get(api)).status()).toBe(401);
     await refresh.click();
     await expect(english).toHaveCount(0);
   } finally {
