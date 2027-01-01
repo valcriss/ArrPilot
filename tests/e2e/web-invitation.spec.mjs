@@ -38,7 +38,6 @@ import { loadExternalSecretEnvelope } from "../../apps/server/dist/infrastructur
 import { assembleProductionWebRuntime } from "../../apps/server/dist/application/assemble-production-web-runtime.js";
 import {
   acquireStartupDatabase,
-  openOfflineAccountAdministration,
   generateOfflineRecoveryCodes,
 } from "../../packages/database/dist/index.mjs";
 import { createWebInvitationEnrollment } from "../../apps/server/dist/application/web-invitation-enrollment.js";
@@ -59,6 +58,9 @@ const fixtureAdminSessionId = "f0000000-0000-4000-8000-000000000001";
 const fixtureOtherSessionId = "f0000000-0000-4000-8000-000000000002";
 import { readWebSessionDigest } from "../../packages/security/src/web-session-token.mjs";
 import { generateRecoveryCodesOffline } from "../../packages/database/dist/account-recovery-codes.js";
+// The public host-only wrapper deliberately does not forward a test clock.
+// Import the real implementation directly for this fixture's synthetic clock.
+import { openOfflineAccountAdministration } from "../../packages/database/dist/offline-account-admin.js";
 import { createWebPasswordChange } from "../../apps/server/dist/application/web-password-change.js";
 import { createWebRecoveryCodeManagement } from "../../apps/server/dist/application/web-recovery-code-management.js";
 import { insertSessionAssuranceWithinWriter } from "../../packages/database/dist/mfa-policy-store.mjs";
