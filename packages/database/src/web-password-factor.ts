@@ -11,6 +11,7 @@ import { PrismaClient } from "./generated/prisma/client.js";
 import {
   insertPendingAdminTotp,
   createWebTotpSessionUnderStartupLease,
+  createWebRecoveryCodeSessionUnderStartupLease,
   confirmPendingAdminTotpUnderStartupLease,
   type PendingTotpMaterial,
 } from "./web-totp-factor.js";
@@ -320,6 +321,7 @@ export function createWebLoginPasswordProofs(
     owner: ReturnType<typeof passwordOwner>;
     credential: CredentialSnapshot;
     roleKey: string;
+    prolonged: boolean;
     totpAttempts?: number;
     completing?: boolean;
   };
@@ -341,7 +343,9 @@ export function createWebLoginPasswordProofs(
       attempt: object,
       normalizedEmail: string | null,
       password: unknown,
+      prolonged = false,
     ): Promise<WebLoginPasswordProof | null> {
+      if (typeof prolonged !== "boolean") return null;
       if (
         typeof attempt !== "object" ||
         attempt === null ||
@@ -379,6 +383,7 @@ export function createWebLoginPasswordProofs(
         owner,
         credential,
         roleKey: account.user.roleKey,
+        prolonged,
       });
       return proof;
     },
@@ -449,6 +454,47 @@ export function createWebLoginPasswordProofs(
           () =>
             entries.get(proof) === entry && active(attempt, entry.startedAt),
           wallNow,
+          entry.prolonged,
+        );
+        if (session !== null) entries.delete(proof);
+        return session;
+      } finally {
+        entry.completing = false;
+      }
+    },
+
+    async completeRecovery(
+      attempt: object,
+      proof: WebLoginPasswordProof,
+      code: unknown,
+    ): Promise<{ token: string } | null> {
+      const entry = entries.get(proof);
+      if (
+        !entry ||
+        entry.attempt !== attempt ||
+        entry.completing ||
+        !active(attempt, entry.startedAt)
+      )
+        return null;
+      // One shared second-factor attempt budget, independent of selected method.
+      const used = entry.totpAttempts ?? 0;
+      if (used >= maxLoginTotpAttempts) return null;
+      entry.totpAttempts = used + 1;
+      entry.completing = true;
+      try {
+        const session = await createWebRecoveryCodeSessionUnderStartupLease(
+          canonical,
+          readScoped,
+          {
+            ...entry.credential,
+            emailNormalized: entry.owner.is.emailNormalized,
+            roleKey: entry.roleKey,
+          },
+          code,
+          () =>
+            entries.get(proof) === entry && active(attempt, entry.startedAt),
+          wallNow,
+          entry.prolonged,
         );
         if (session !== null) entries.delete(proof);
         return session;

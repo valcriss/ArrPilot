@@ -30,6 +30,7 @@ function validToken(kind: Kind, token: unknown): token is string {
 export function createWebAuthCookies(
   mode: Mode = "production",
   bindingKey?: KeyObject,
+  extendedSessions = false,
 ) {
   if (mode !== "production" && mode !== "loopback-development") {
     throw new Error("Invalid web authentication cookie mode");
@@ -42,6 +43,11 @@ export function createWebAuthCookies(
       bindingKey.symmetricKeySize !== 32)
   )
     throw new Error("Invalid web authentication cookie binding");
+  if (
+    typeof extendedSessions !== "boolean" ||
+    (extendedSessions && (!secure || !bindingKey))
+  )
+    throw new Error("Invalid extended session cookie capability");
   function authenticate(kind: Kind, token: string) {
     return createHmac("sha256", bindingKey!)
       .update("arrpilot-web-cookie/v1\0")
@@ -93,7 +99,10 @@ export function createWebAuthCookies(
       !validToken(kind, token) ||
       !Number.isSafeInteger(remainingSeconds) ||
       remainingSeconds < 1 ||
-      remainingSeconds > maxAgeByKind[kind]
+      remainingSeconds >
+        (kind === "session" && extendedSessions
+          ? 30 * 86_400
+          : maxAgeByKind[kind])
     ) {
       throw new Error("Invalid web authentication cookie");
     }

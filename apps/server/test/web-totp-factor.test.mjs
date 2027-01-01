@@ -13,6 +13,7 @@ import {
 import {
   confirmPendingAdminTotpUnderStartupLease,
   consumeWebTotpUnderStartupLease,
+  createWebRecoveryCodeSessionUnderStartupLease,
 } from "../../../packages/database/dist/web-totp-factor.js";
 import { initializeOfflineAdministrator } from "../dist/infrastructure/offline-bootstrap.js";
 import { createPrivateWebLogin } from "../dist/application/private-web-login.js";
@@ -1069,4 +1070,242 @@ test("the opt-in local login gates fixture data until password and TOTP complete
       server.close((error) => (error ? reject(error) : resolve())),
     );
   }
+});
+
+test("recovery proof shares the attempt budget and is bound to the existing account", async (t) => {
+  const { file, vault, withDb, admin, input, step } = await enrolledFixture(t);
+  const { generateRecoveryCodeSet } =
+    await import("../../../packages/database/dist/account-recovery-code-token.js");
+  const [first, second] = generateRecoveryCodeSet();
+  const credential = withDb((db) =>
+    db
+      .prepare(
+        "SELECT password_hash,updated_at_ms FROM account_password_credentials",
+      )
+      .get(),
+  );
+  const clock = Date.now();
+  withDb((db) => {
+    for (const item of [first, second])
+      db.prepare("INSERT INTO account_recovery_codes VALUES(?,?,?,?,?,?)").run(
+        item.digest,
+        admin.id,
+        "administrator",
+        factorId,
+        credential.updated_at_ms,
+        clock,
+      );
+  });
+  const remaining = () =>
+    withDb(
+      (db) =>
+        db.prepare("SELECT count(*) AS n FROM account_recovery_codes").get().n,
+    );
+  let mono = 1,
+    wall = clock;
+  const registry = createWebLoginPasswordProofs(
+    file,
+    (op) => op(),
+    () => mono,
+    () => wall,
+  );
+  const issue = async () => {
+    const attempt = {};
+    const proof = await registry.issue(attempt, loginEmail, input.password);
+    assert.ok(proof);
+    return [attempt, proof];
+  };
+  const incorrect = await issue();
+  assert.equal(
+    await registry.completeRecovery({}, incorrect[1], first.code),
+    null,
+  );
+  assert.equal(
+    await registry.completeRecovery(incorrect[0], {}, first.code),
+    null,
+  );
+  assert.equal(await registry.completeRecovery(...incorrect, "invalid"), null);
+  for (let i = 0; i < 4; i++)
+    assert.equal(
+      await registry.completeTotp(...incorrect, "not-a-code", vault.open),
+      null,
+    );
+  assert.equal(await registry.completeRecovery(...incorrect, first.code), null);
+  const expired = await issue();
+  mono += 120000;
+  assert.equal(await registry.completeRecovery(...expired, first.code), null);
+  const cancelled = await issue();
+  registry.cancel(cancelled[0]);
+  assert.equal(await registry.completeRecovery(...cancelled, first.code), null);
+  const accepted = await issue();
+  assert.equal(remaining(), 2);
+  assert.equal(step(), 1);
+  const results = await Promise.all([
+    registry.completeRecovery(...accepted, first.code),
+    registry.completeRecovery(...accepted, first.code),
+  ]);
+  assert.equal(results.filter(Boolean).length, 1);
+  assert.equal(remaining(), 1);
+  assert.equal(sessionCount(withDb), 1);
+  assert.equal(step(), 1);
+  assert.equal(await registry.completeRecovery(...accepted, second.code), null);
+  const fresh = await issue();
+  assert.equal(await registry.completeRecovery(...fresh, first.code), null);
+  withDb((db) =>
+    db.exec(
+      "CREATE TRIGGER fixture_fail_recovery_session BEFORE INSERT ON web_sessions BEGIN SELECT RAISE(ABORT,'fixture'); END",
+    ),
+  );
+  assert.equal(await registry.completeRecovery(...fresh, second.code), null);
+  assert.equal(remaining(), 1);
+  withDb((db) => db.exec("DROP TRIGGER fixture_fail_recovery_session"));
+  assert.ok(await registry.completeRecovery(...fresh, second.code));
+  assert.equal(remaining(), 0);
+  assert.equal(sessionCount(withDb), 2);
+});
+
+test("recovery session writer rejects stale account, clocks and cancellation without consuming a code", async (t) => {
+  const { file, withDb, admin } = await enrolledFixture(t);
+  const { generateRecoveryCodeSet } =
+    await import("../../../packages/database/dist/account-recovery-code-token.js");
+  const [item] = generateRecoveryCodeSet();
+  const row = withDb((db) =>
+    db
+      .prepare(
+        "SELECT password_hash,updated_at_ms FROM account_password_credentials",
+      )
+      .get(),
+  );
+  const clock = Date.now();
+  const credential = {
+    userId: admin.id,
+    emailNormalized: loginEmail,
+    roleKey: "administrator",
+    passwordHash: row.password_hash,
+    updatedAtMs: BigInt(row.updated_at_ms),
+  };
+  withDb((db) =>
+    db
+      .prepare("INSERT INTO account_recovery_codes VALUES(?,?,?,?,?,?)")
+      .run(
+        item.digest,
+        admin.id,
+        "administrator",
+        factorId,
+        row.updated_at_ms,
+        clock,
+      ),
+  );
+  const remaining = () =>
+    withDb(
+      (db) =>
+        db.prepare("SELECT count(*) AS n FROM account_recovery_codes").get().n,
+    );
+  const run = (
+    changes = {},
+    code = item.code,
+    live = () => true,
+    wall = () => clock,
+    scope = (op) => op(),
+  ) =>
+    createWebRecoveryCodeSessionUnderStartupLease(
+      file,
+      scope,
+      { ...credential, ...changes },
+      code,
+      live,
+      wall,
+    );
+  assert.equal(await run({}, "invalid"), null);
+  assert.equal(await run({ userId: "" }), null);
+  assert.equal(await run({ roleKey: "observer" }), null);
+  assert.equal(await run({ updatedAtMs: credential.updatedAtMs + 1n }), null);
+  assert.equal(await run({}, item.code, () => false), null);
+  for (const time of [NaN, 0, 1, Number.MAX_SAFE_INTEGER, clock - 1])
+    assert.equal(
+      await run(
+        {},
+        item.code,
+        () => true,
+        () => time,
+      ),
+      null,
+    );
+  for (const limit of [1, 2, 3]) {
+    let calls = 0;
+    assert.equal(await run({}, item.code, () => ++calls <= limit), null);
+    assert.equal(remaining(), 1);
+    assert.equal(sessionCount(withDb), 0);
+  }
+  assert.equal(
+    await run(
+      {},
+      item.code,
+      () => true,
+      () => clock,
+      () => {
+        throw Error("fixture unavailable");
+      },
+    ),
+    null,
+  );
+  assert.ok(await run());
+  assert.equal(remaining(), 0);
+  assert.equal(sessionCount(withDb), 1);
+});
+
+test("only an explicit password proof option grants a thirty-day Web session with either factor", async (t) => {
+  const { file, vault, withDb, admin, input } = await enrolledFixture(t);
+  const registry = createWebLoginPasswordProofs(
+    file,
+    (op) => op(),
+    () => 1,
+    now,
+  );
+  const attempt = {};
+  assert.equal(
+    await registry.issue({}, loginEmail, input.password, "true"),
+    null,
+  );
+  const proof = await registry.issue(attempt, loginEmail, input.password, true);
+  assert.ok(proof);
+  assert.ok(await registry.completeTotp(attempt, proof, "359152", vault.open));
+  const day = 86400000;
+  const rows = () =>
+    withDb((db) =>
+      db
+        .prepare(
+          "SELECT absolute_expires_at_ms-created_at_ms AS duration FROM web_sessions ORDER BY duration",
+        )
+        .all()
+        .map((row) => row.duration),
+    );
+  assert.deepEqual(rows(), [30 * day]);
+  const { generateRecoveryCodeSet } =
+    await import("../../../packages/database/dist/account-recovery-code-token.js");
+  const [a, b] = generateRecoveryCodeSet();
+  const cred = withDb((db) =>
+    db.prepare("SELECT updated_at_ms FROM account_password_credentials").get(),
+  );
+  withDb((db) => {
+    for (const item of [a, b])
+      db.prepare("INSERT INTO account_recovery_codes VALUES(?,?,?,?,?,?)").run(
+        item.digest,
+        admin.id,
+        "administrator",
+        factorId,
+        cred.updated_at_ms,
+        60000,
+      );
+  });
+  for (const [item, prolonged] of [
+    [a, true],
+    [b, false],
+  ]) {
+    const handle = {},
+      p = await registry.issue(handle, loginEmail, input.password, prolonged);
+    assert.ok(p);
+    assert.ok(await registry.completeRecovery(handle, p, item.code));
+  }
+  assert.deepEqual(rows(), [day, 30 * day, 30 * day]);
 });

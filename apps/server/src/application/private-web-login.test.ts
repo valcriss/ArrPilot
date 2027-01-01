@@ -241,3 +241,92 @@ test("security threshold records the factor alone, not identity or secret; passw
   ]);
   await service.close();
 });
+
+test("recovery code uses the same opaque password challenge and consumes it on success", async () => {
+  const store = {
+    ...fixture(),
+    completeWebLoginRecoveryCode: vi.fn<
+      NonNullable<Store["completeWebLoginRecoveryCode"]>
+    >(async () => valid),
+  };
+  const service = createPrivateWebLogin(store, () => null, { now: () => 1 });
+  const code = "arc1_" + "A".repeat(22);
+  expect(
+    await service.completeRecoveryBrowser(input.peerIp, "invalid", code),
+  ).toBeNull();
+  expect(store.completeWebLoginRecoveryCode).not.toHaveBeenCalled();
+  const admitted = await service.beginBrowser(input);
+  if (!admitted) throw Error("fixture");
+  const attempt = store.issueWebLoginPasswordProof.mock.calls[0]![0];
+  expect(
+    await service.completeRecoveryBrowser(input.peerIp, admitted.token, code),
+  ).toEqual(valid);
+  expect(store.completeWebLoginRecoveryCode).toHaveBeenCalledExactlyOnceWith(
+    attempt,
+    proof,
+    code,
+  );
+  expect(
+    await service.completeBrowser(input.peerIp, admitted.token, "123456"),
+  ).toBeNull();
+  expect(
+    await service.completeRecoveryBrowser(input.peerIp, admitted.token, code),
+  ).toBeNull();
+  expect(store.completeWebLoginTotp).not.toHaveBeenCalled();
+  await service.close();
+});
+test("failed recovery code also throttles TOTP for the same identity", async () => {
+  const store = {
+    ...fixture(),
+    completeWebLoginRecoveryCode: vi.fn<
+      NonNullable<Store["completeWebLoginRecoveryCode"]>
+    >(async () => null),
+  };
+  const service = createPrivateWebLogin(store, () => null, {
+    maxFailures: 1,
+    now: () => 1,
+  });
+  const a = await service.beginBrowser(input),
+    b = await service.beginBrowser(input);
+  if (!a || !b) throw Error("fixture");
+  expect(
+    await service.completeRecoveryBrowser(
+      input.peerIp,
+      a.token,
+      "arc1_" + "A".repeat(22),
+    ),
+  ).toBeNull();
+  expect(
+    await service.completeBrowser("192.0.2.11", b.token, "123456"),
+  ).toBeNull();
+  expect(store.completeWebLoginRecoveryCode).toHaveBeenCalledOnce();
+  expect(store.completeWebLoginTotp).not.toHaveBeenCalled();
+  await service.close();
+});
+
+test("duration is selected at the password proof and cannot be changed by factor completion", async () => {
+  const store = fixture(),
+    open = () => null;
+  const service = createPrivateWebLogin(store, open, { now: () => 1 });
+  expect(
+    await service.begin({ ...input, prolonged: "true" as never }),
+  ).toBeNull();
+  const attempt = await service.begin({ ...input, prolonged: true });
+  if (!attempt) throw Error("fixture");
+  expect(store.issueWebLoginPasswordProof).toHaveBeenCalledExactlyOnceWith(
+    attempt,
+    "admin@example.test",
+    input.password,
+    true,
+  );
+  expect(await service.complete(input.peerIp, attempt, "123456")).toEqual(
+    valid,
+  );
+  expect(store.completeWebLoginTotp).toHaveBeenCalledExactlyOnceWith(
+    attempt,
+    proof,
+    "123456",
+    open,
+  );
+  await service.close();
+});

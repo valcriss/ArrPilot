@@ -20,6 +20,7 @@ type BrowserAdmissionOptions =
       origin: string;
       proxyAddresses: readonly string[];
       cookieBindingKey?: KeyObject;
+      extendedSessions?: boolean;
     }>;
 
 function browserHeaders(request: BrowserRequest) {
@@ -143,7 +144,11 @@ export function createWebBrowserAdmission(options: BrowserAdmissionOptions) {
   }
   return Object.freeze({
     origin,
-    cookies: createWebAuthCookies("production", options.cookieBindingKey),
+    cookies: createWebAuthCookies(
+      "production",
+      options.cookieBindingKey,
+      options.extendedSessions ?? false,
+    ),
     admitsRequest,
     mutationClient: (request: BrowserRequest) =>
       admitsRequest(request) ? mutationClient(request) : null,

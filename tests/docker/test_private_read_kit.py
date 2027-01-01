@@ -841,7 +841,7 @@ class PrivateReadLauncher(unittest.TestCase):
         self.assertNotIn("--publish",argv)
 
     def test_account_admin_requires_stopped_project_and_only_private_key(self):
-        for step,command in (("create-account","account-create-terminal"),("disable-account","account-disable-terminal"),("reset-password","password-reset-terminal"),("issue-invitation","invitation-issue-terminal"),("cancel-invitation","invitation-cancel-terminal"),("issue-password-reset","password-reset-issue-terminal"),("cancel-password-reset","password-reset-cancel-terminal"),("accept-invitation","invitation-accept-terminal")):
+        for step,command in (("create-account","account-create-terminal"),("disable-account","account-disable-terminal"),("reset-password","password-reset-terminal"),("issue-invitation","invitation-issue-terminal"),("cancel-invitation","invitation-cancel-terminal"),("issue-password-reset","password-reset-issue-terminal"),("cancel-password-reset","password-reset-cancel-terminal"),("recovery-codes","recovery-codes-terminal"),("accept-invitation","invitation-accept-terminal")):
             with self.subTest(step=step):
                 self.exec.reset_mock()
                 with self.assertRaisesRegex(self.launcher.Refused,"clé"):

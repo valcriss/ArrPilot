@@ -20,6 +20,7 @@ const terminalOperation =
     args[0] === "invitation-cancel-terminal" ||
     args[0] === "password-reset-issue-terminal" ||
     args[0] === "password-reset-cancel-terminal" ||
+    args[0] === "recovery-codes-terminal" ||
     args[0] === "invitation-accept-terminal" ||
     args[0] === "notification-seal");
 const interactiveOperation =

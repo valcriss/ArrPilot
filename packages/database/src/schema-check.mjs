@@ -2395,7 +2395,7 @@ export function assertDatabaseSchema(databasePath) {
       );
     }
     const securityNoticeMigration = manifest.get(
-      "20261231004500_password_reset_links",
+      "20261231011500_account_recovery_codes",
     );
     requireSchema(securityNoticeMigration, "DATABASE_SCHEMA_LAYOUT");
     for (const name of [
@@ -2454,6 +2454,10 @@ export function assertDatabaseSchema(databasePath) {
     db.prepare(
       "SELECT id,email_normalized,token_digest,issuer_id,issuer_credential_at_ms,issuer_factor_id,role_key,created_at_ms,expires_at_ms FROM offline_account_invitations LIMIT 0",
     );
+    const resetLinksMigration = manifest.get(
+      "20261231004500_password_reset_links",
+    );
+    requireSchema(resetLinksMigration, "DATABASE_SCHEMA_LAYOUT");
     for (const name of [
       "password_reset_links",
       "password_reset_links_expiry_idx",
@@ -2469,12 +2473,28 @@ export function assertDatabaseSchema(databasePath) {
         .get(name)?.sql;
       requireSchema(
         typeof found === "string" &&
-          securityNoticeMigration.sql.includes(found.trim() + ";"),
+          resetLinksMigration.sql.includes(found.trim() + ";"),
         "DATABASE_SCHEMA_LAYOUT",
       );
     }
     db.prepare(
       "SELECT id,target_id,token_digest,issuer_id,issuer_credential_at_ms,issuer_factor_id,target_credential_at_ms,target_factor_id,target_role,created_at_ms,expires_at_ms FROM password_reset_links LIMIT 0",
+    );
+    for (const name of [
+      "account_recovery_codes",
+      "account_recovery_codes_user_idx",
+    ]) {
+      const found = db
+        .prepare("SELECT sql FROM sqlite_schema WHERE name=?")
+        .get(name)?.sql;
+      requireSchema(
+        typeof found === "string" &&
+          securityNoticeMigration.sql.includes(found.trim() + ";"),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    db.prepare(
+      "SELECT digest,user_id,role_key,factor_id,credential_at_ms,created_at_ms FROM account_recovery_codes LIMIT 0",
     );
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
     db.prepare(

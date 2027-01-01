@@ -8,6 +8,8 @@ import {
   type SecretEnvelopeContext,
 } from "@arrpilot/security";
 import { PrismaClient } from "./generated/prisma/client.js";
+import { recoveryCodeDigest } from "./account-recovery-code-token.js";
+import { accountSecurityStatements } from "./local-account-security-events.js";
 
 type RunScoped = <T>(operation: () => Promise<T>) => Promise<T>;
 type OpenEnvelope = (
@@ -289,6 +291,7 @@ type LoginCredential = Readonly<{
 }>;
 
 const defaultSessionMs = 24 * 60 * 60 * 1_000;
+const extendedSessionMs = 30 * defaultSessionMs;
 
 /** Only the proof registry supplies the credential and live-attempt guard.
  * Persist a fresh digest and consume the verified TOTP step atomically. */
@@ -300,7 +303,10 @@ export async function createWebTotpSessionUnderStartupLease(
   openEnvelope: OpenEnvelope,
   isLive: () => boolean,
   now: () => number,
+  prolonged = false,
 ): Promise<{ token: string } | null> {
+  if (typeof prolonged !== "boolean") return null;
+  const lifetimeMs = prolonged ? extendedSessionMs : defaultSessionMs;
   const { userId, emailNormalized, roleKey, passwordHash, updatedAtMs } =
     credential;
   if (!validIdentifier(userId) || !validCode(code)) return null;
@@ -347,7 +353,7 @@ export async function createWebTotpSessionUnderStartupLease(
             if (
               !Number.isSafeInteger(clock) ||
               clock <= 0 ||
-              clock > Number.MAX_SAFE_INTEGER - defaultSessionMs ||
+              clock > Number.MAX_SAFE_INTEGER - lifetimeMs ||
               BigInt(clock) < factor.confirmedAtMs
             )
               return null;
@@ -381,7 +387,7 @@ export async function createWebTotpSessionUnderStartupLease(
                 tokenDigest: persistedDigest,
                 createdAtMs: BigInt(clock),
                 lastActivityAtMs: BigInt(clock),
-                absoluteExpiresAtMs: BigInt(clock + defaultSessionMs),
+                absoluteExpiresAtMs: BigInt(clock + lifetimeMs),
               },
             });
             if (!isLive()) throw new Error("Login attempt ended");
@@ -394,6 +400,106 @@ export async function createWebTotpSessionUnderStartupLease(
     );
   } catch {
     // Infrastructure failures and rejected credentials have the same result.
+    return null;
+  }
+}
+
+/** Only the password-proof registry can supply the proved credential and
+ * live-attempt guard. A recovery code is an alternative second factor, not
+ * authority to reset, remove or enroll a factor. Consumption and the regular
+ * session are atomic, including the owner-only event. */
+export async function createWebRecoveryCodeSessionUnderStartupLease(
+  canonical: string,
+  runScoped: RunScoped,
+  credential: LoginCredential,
+  code: unknown,
+  isLive: () => boolean,
+  now: () => number,
+  prolonged = false,
+): Promise<{ token: string } | null> {
+  if (typeof prolonged !== "boolean") return null;
+  const lifetimeMs = prolonged ? extendedSessionMs : defaultSessionMs;
+  const digest = recoveryCodeDigest(code);
+  const { userId, emailNormalized, roleKey, passwordHash, updatedAtMs } =
+    credential;
+  if (!digest || !validIdentifier(userId)) return null;
+  try {
+    return await runScoped(() =>
+      withExistingDatabase(canonical, false, (db) =>
+        db.$transaction(async (tx) => {
+          if (!isLive()) return null;
+          const owner = {
+            is: {
+              id: userId,
+              isActive: true,
+              emailNormalized,
+              roleKey,
+              role: { is: { isBuiltin: true } },
+              passwordCredential: { is: { passwordHash, updatedAtMs } },
+            },
+          };
+          const factor = await tx.totpFactor.findFirst({
+            where: {
+              userId,
+              confirmedAtMs: { not: null },
+              lastAcceptedStep: { not: null },
+              user: owner,
+            },
+            select: { id: true, confirmedAtMs: true },
+          });
+          const clock = now();
+          if (
+            !factor ||
+            factor.confirmedAtMs === null ||
+            !Number.isSafeInteger(clock) ||
+            clock <= 0 ||
+            clock > Number.MAX_SAFE_INTEGER - lifetimeMs ||
+            BigInt(clock) < factor.confirmedAtMs ||
+            !isLive()
+          )
+            return null;
+          const used = await tx.accountRecoveryCode.deleteMany({
+            where: {
+              digest,
+              userId,
+              roleKey,
+              factorId: factor.id,
+              credentialAtMs: updatedAtMs,
+              createdAtMs: { lte: BigInt(clock) },
+              user: owner,
+            },
+          });
+          if (used.count !== 1) return null;
+          if (!isLive()) throw Error("Login attempt ended");
+          const session = createWebSessionToken(),
+            persistedDigest = new Uint8Array(session.digest);
+          session.digest.fill(0);
+          try {
+            await tx.webSession.create({
+              data: {
+                id: randomUUID(),
+                userId,
+                tokenDigest: persistedDigest,
+                createdAtMs: BigInt(clock),
+                lastActivityAtMs: BigInt(clock),
+                absoluteExpiresAtMs: BigInt(clock + lifetimeMs),
+              },
+            });
+            for (const { sql, params } of accountSecurityStatements(
+              userId,
+              "recovery-code-used",
+              clock,
+            ))
+              await tx.$executeRawUnsafe(sql, ...params);
+            if (!isLive()) throw Error("Login attempt ended");
+            return { token: session.token };
+          } finally {
+            persistedDigest.fill(0);
+          }
+        }),
+      ),
+    );
+  } catch {
     return null;
   }
 }

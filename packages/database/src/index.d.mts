@@ -63,6 +63,18 @@ export function openOfflineInvitationRedemption(
   import("./offline-invitation-redemption-contract.mjs").OfflineInvitationRedemption
 >;
 
+export function generateOfflineRecoveryCodes(
+  databaseFile: string,
+  email: string | null,
+  password: unknown,
+  code: unknown,
+  open: (
+    envelope: string,
+    context: import("@arrpilot/security").SecretEnvelopeContext,
+  ) => import("node:buffer").Buffer | null,
+  signal: AbortSignal,
+): Promise<readonly string[] | null>;
+
 export type LocalInstallationInspection = Readonly<{
   database:
     | "missing"

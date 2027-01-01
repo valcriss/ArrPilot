@@ -30,6 +30,7 @@ model UserAccount {
   receivedPasswordReset PasswordResetLink? @relation("PasswordResetTarget")
   issuedPasswordResets PasswordResetLink[] @relation("PasswordResetIssuer")
   passwordResetQuota PasswordResetQuota[]
+  recoveryCodes AccountRecoveryCode[]
   incidentAcknowledgements ArrHealthAlertAcknowledgement[]
   downloadIncidentAcknowledgements ArrDownloadIncident[]
   transferConditionAcknowledgements ArrTransferConditionEpisode[]
@@ -1777,4 +1778,16 @@ model PasswordResetEvent {
   observedAtMs BigInt @map("observed_at_ms")
   @@index([observedAtMs],map:"password_reset_events_at_idx")
   @@map("password_reset_events")
+}
+
+model AccountRecoveryCode {
+  digest String @id
+  userId String @map("user_id")
+  roleKey String @map("role_key")
+  factorId String @map("factor_id")
+  credentialAtMs BigInt @map("credential_at_ms")
+  createdAtMs BigInt @map("created_at_ms")
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@index([userId],map:"account_recovery_codes_user_idx")
+  @@map("account_recovery_codes")
 }

@@ -1,5 +1,7 @@
 import { ProductionOAuthGrantsPanel } from "./production-oauth-grants-panel";
 import { AccountDirectoryPanel } from "./account-directory-panel";
+import { useWebSessionActivity } from "./session-activity";
+import { WebSessionPanel } from "./web-session-panel";
 import { AccountSecurityPanel } from "./account-security-panel";
 import { DemoEpisodeBatchProvider } from "./demo-episode-batch-review";
 import { DemoMonitoringSimulations } from "./demo-monitoring-simulations";
@@ -166,6 +168,8 @@ export function App({
   instanceDraftFixture = false,
   oauthFixture = false,
   packagedPreview = false,
+  privateWebSessionActivity = false,
+  privateWebSessions = false,
   privateAccountSecurity = false,
   privateAccountDirectory = false,
   privateSourceSetup = false,
@@ -186,12 +190,15 @@ export function App({
   instanceDraftFixture?: boolean;
   oauthFixture?: boolean;
   packagedPreview?: boolean;
+  privateWebSessionActivity?: boolean;
+  privateWebSessions?: boolean;
   privateAccountSecurity?: boolean;
   privateAccountDirectory?: boolean;
   privateSourceSetup?: boolean;
   privateMcpCatalogue?: boolean;
   productionOAuthGrants?: boolean;
 }) {
+  useWebSessionActivity(privateWebSessionActivity);
   const [locale, setLocale] = useState(readLocale);
   const t = copyFor(locale);
   useEffect(() => {
@@ -493,6 +500,9 @@ export function App({
                 </div>
               </div>
             </>
+          )}
+          {page === "overview" && privateWebSessions && (
+            <WebSessionPanel locale={locale} />
           )}
           {page === "overview" && privateAccountSecurity && (
             <AccountSecurityPanel locale={locale} />

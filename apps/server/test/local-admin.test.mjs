@@ -489,6 +489,7 @@ test("compiled CLI refuses piped stdout without changing the pending proof", asy
     "invitation-accept-terminal",
     "password-reset-issue-terminal",
     "password-reset-cancel-terminal",
+    "recovery-codes-terminal",
   ]) {
     const result = spawnSync(process.execPath, [entry, command], {
       encoding: "utf8",
@@ -1635,6 +1636,40 @@ test("private password reset issuance and cancellation never mutate credentials 
     0,
   );
   const output = c.out.join("") + c.err.join("");
+  assert.ok(!output.includes(f.password));
+  assert.ok(!output.includes(f.email));
+});
+
+test("private recovery-code terminal generates ten codes only after own password and fresh MFA proof", async (t) => {
+  const f = await localPreviewFixture(t),
+    c = consoleCapture();
+  const cmd = ["recovery-codes-terminal"];
+  const operator = (answer) => ({
+    ...c.io,
+    prompt: async (label) => {
+      if (label.startsWith("Your account email")) return f.email;
+      if (label.startsWith("Current account password")) return f.password;
+      if (label.startsWith("Current authenticator code"))
+        return localPreviewFixtureCode();
+      if (label.startsWith("Type GENERATE")) return answer;
+      return null;
+    },
+  });
+  assert.equal(await runLocalAdmin(cmd, f.env, operator(null)), 1);
+  assert.equal(await runLocalAdmin(cmd, f.env, operator("GENERATE")), 0);
+  const output = c.out.join("");
+  const codes = output.match(/arc1_[A-Za-z0-9_-]{22}/gu) ?? [];
+  assert.equal(codes.length, 10);
+  assert.equal(new Set(codes).size, 10);
+  const rows = f.withDb((db) =>
+    db.prepare("SELECT digest,user_id FROM account_recovery_codes").all(),
+  );
+  assert.equal(rows.length, 10);
+  for (const row of rows) {
+    assert.match(row.digest, /^[a-f0-9]{64}$/u);
+    assert.equal(row.user_id, f.adminId);
+  }
+  assert.ok(codes.every((code) => !JSON.stringify(rows).includes(code)));
   assert.ok(!output.includes(f.password));
   assert.ok(!output.includes(f.email));
 });

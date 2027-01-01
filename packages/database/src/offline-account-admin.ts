@@ -679,6 +679,9 @@ export async function openOfflineAccountAdministration(
               .run(target.id, target.role);
             if (changed.changes !== 1) return false;
             revoke(db, target.id, now);
+            db.prepare(
+              "DELETE FROM account_recovery_codes WHERE user_id=?",
+            ).run(target.id);
             if (
               !invalidateDisabledAccountResetLinksWithinWriter(
                 db,

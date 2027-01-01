@@ -342,6 +342,10 @@ import {
   localWebLoginPage,
   localWebLoginPagePolicy,
   productionWebLoginPage,
+  productionExtendedWebLoginPage,
+  productionExtendedOAuthLoginPage,
+  productionWebRecoveryLoginPage,
+  productionOAuthRecoveryLoginPage,
   productionOAuthLoginPage,
 } from "./local-web-login-page.js";
 import {
@@ -384,7 +388,10 @@ import { admitsProductionSourceAction } from "../application/production-source-a
 type Login = Pick<
   ReturnType<typeof createPrivateWebLogin>,
   "beginBrowser" | "completeBrowser" | "cancelBrowser"
->;
+> &
+  Partial<
+    Pick<ReturnType<typeof createPrivateWebLogin>, "completeRecoveryBrowser">
+  >;
 
 type PrivateDraftInspection = ReturnType<
   typeof createPrivateArrDraftInspection
@@ -412,6 +419,7 @@ type LocalPrivateDraftInspection = ((
 
 const start = "/api/v1/demo/login/password";
 const confirm = "/api/v1/demo/login/totp";
+const recovery = "/api/v1/demo/login/recovery";
 const status = "/api/v1/demo/session";
 const mcpConnectionCheckPath = "/api/v1/demo/mcp/connection-check";
 const oauthConsentPath = "/api/v1/demo/mcp/oauth-consent";
@@ -467,7 +475,16 @@ const passwordInput = z.strictObject({
   email: z.string().max(254),
   password: z.string().max(256),
 });
+const prolongedPasswordInput = passwordInput.extend({
+  prolonged: z.boolean().optional(),
+});
 const totpInput = z.strictObject({ code: z.string().regex(/^[0-9]{6}$/u) });
+const recoveryInput = z.strictObject({
+  code: z
+    .string()
+    .length(27)
+    .regex(/^arc1_[A-Za-z0-9_-]{21}[AQgw]$/u),
+});
 const digestPreferenceInput = z.unknown().transform((input, ctx) => {
   const preference = readDemoDigestPreference(input);
   if (preference !== null) return preference;
@@ -785,6 +802,21 @@ export function createLocalWebLoginRoutes(
       actor: string,
       digest: Uint8Array,
     ) => Promise<unknown>;
+    readSessionCookieLifetime?: (token: string) => Promise<number | null>;
+    touchLocalWebSession?: (
+      actor: string,
+      digest: Uint8Array,
+    ) => Promise<boolean>;
+    readLocalWebSessions?: (
+      actor: string,
+      digest: Uint8Array,
+      page: number,
+    ) => Promise<unknown>;
+    revokeLocalWebSessions?: (
+      actor: string,
+      digest: Uint8Array,
+      target: Readonly<{ id: string }> | Readonly<{ all: true }>,
+    ) => Promise<unknown>;
     readLocalAccountDirectory?: (
       actor: string,
       digest: Uint8Array,
@@ -1097,6 +1129,9 @@ export function createLocalWebLoginRoutes(
     privateMetrics,
     privateReadiness,
     readAccountSecurityNotifications,
+    touchLocalWebSession,
+    readLocalWebSessions,
+    revokeLocalWebSessions,
     readLocalAccountDirectory,
     port,
     login,
@@ -1180,6 +1215,10 @@ export function createLocalWebLoginRoutes(
       "isSessionIssued",
       "privateReadiness",
       "readAccountSecurityNotifications",
+      "readSessionCookieLifetime",
+      "touchLocalWebSession",
+      "readLocalWebSessions",
+      "revokeLocalWebSessions",
       "readLocalAccountDirectory",
       "privateSourceSetup",
       "activeConnections",
@@ -1203,7 +1242,11 @@ export function createLocalWebLoginRoutes(
   }
   const transport = createWebBrowserAdmission(
     trustedEdge
-      ? { kind: "trusted-https-edge", ...trustedEdge }
+      ? {
+          kind: "trusted-https-edge",
+          ...trustedEdge,
+          extendedSessions: !!options.readSessionCookieLifetime,
+        }
       : { kind: "loopback", port, privateLoginNavigation: !!privateMcpConsent },
   );
   // Health probes from the container itself have exactly two non-sensitive
@@ -1211,10 +1254,24 @@ export function createLocalWebLoginRoutes(
   const localHealth = trustedEdge
     ? createWebBrowserAdmission({ kind: "loopback", port })
     : undefined;
+  const recoveryEnabled =
+    !!trustedEdge && typeof login.completeRecoveryBrowser === "function";
+  const extendedEnabled =
+    !!trustedEdge &&
+    recoveryEnabled &&
+    typeof options.readSessionCookieLifetime === "function";
   const loginPage = trustedEdge
-    ? options.productionOAuthLoginNavigation
-      ? productionOAuthLoginPage
-      : productionWebLoginPage
+    ? extendedEnabled
+      ? options.productionOAuthLoginNavigation
+        ? productionExtendedOAuthLoginPage
+        : productionExtendedWebLoginPage
+      : options.productionOAuthLoginNavigation
+        ? recoveryEnabled
+          ? productionOAuthRecoveryLoginPage
+          : productionOAuthLoginPage
+        : recoveryEnabled
+          ? productionWebRecoveryLoginPage
+          : productionWebLoginPage
     : { html: localWebLoginPage, policy: localWebLoginPagePolicy };
   const { origin: webOrigin, cookies } = transport;
   const memberPreviews = new Map<string, FixtureDraftPreview>();
@@ -1323,6 +1380,12 @@ export function createLocalWebLoginRoutes(
         ([start, confirm, "/api/v1/session/logout"].includes(
           request.url ?? "",
         ) ||
+          (request.url === "/api/v1/private/web-session/activity" &&
+            !!touchLocalWebSession) ||
+          (request.url === "/api/v1/private/web-sessions/revoke" &&
+            !!revokeLocalWebSessions &&
+            !!readLocalWebSessions) ||
+          (recoveryEnabled && request.url === recovery) ||
           (request.url === localArrDraftApiPath &&
             drafts?.createBound !== undefined) ||
           (!!activeConnections &&
@@ -1506,6 +1569,156 @@ export function createLocalWebLoginRoutes(
           ? reply(response, 200, undefined, checked.data)
           : reply(response, 503);
       }
+      if (
+        request.url === "/api/v1/private/web-sessions" ||
+        request.url?.startsWith("/api/v1/private/web-sessions?") ||
+        request.url === "/api/v1/private/web-sessions/revoke"
+      ) {
+        if (
+          !trustedEdge ||
+          !readLocalWebSessions ||
+          !revokeLocalWebSessions ||
+          !isSessionIssued
+        )
+          return reply(response, 404);
+        const revocation =
+          request.url === "/api/v1/private/web-sessions/revoke";
+        if (
+          revocation
+            ? request.method !== "POST" || !allowsMutation(request)
+            : request.method !== "GET"
+        )
+          return reply(response, 403);
+        const path =
+          /^\/api\/v1\/private\/web-sessions(?:\?page=([1-9]\d{0,3}))?$/u.exec(
+            request.url,
+          );
+        if (!revocation && !path) return reply(response, 400);
+        const token = cookies.read("session", request.rawHeaders);
+        if (!token) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (!session || !isSessionIssued(token)) return reply(response, 401);
+        const digest = readWebSessionDigest(token);
+        if (!digest) return reply(response, 401);
+        try {
+          if (revocation) {
+            const body = await readBoundedLocalJson(
+              request.rawHeaders,
+              request,
+              maxBody,
+              z.union([
+                z.strictObject({ id: z.uuid() }),
+                z.strictObject({ all: z.literal(true) }),
+              ]),
+            );
+            if (body.kind !== "ok")
+              return reply(response, bodyStatus(body.kind));
+            if (response.destroyed) return;
+            const result = await revokeLocalWebSessions(
+              session.userId,
+              digest,
+              body.value,
+            );
+            const checked = z
+              .strictObject({
+                current: z.boolean(),
+                changed: z.int().nonnegative(),
+              })
+              .refine((v) =>
+                "all" in body.value
+                  ? v.current && v.changed >= 1
+                  : v.changed <= 1 && (!v.current || v.changed === 1),
+              )
+              .safeParse(result);
+            if (!checked.success) return reply(response, 503);
+            return reply(
+              response,
+              200,
+              checked.data.current
+                ? [cookies.expire("session"), cookies.expire("challenge")]
+                : undefined,
+              checked.data,
+            );
+          }
+          const page = Number(path?.[1] ?? "1");
+          const result = await readLocalWebSessions(
+            session.userId,
+            digest,
+            page,
+          );
+          if (
+            (await resolveSession(token))?.userId !== session.userId ||
+            !isSessionIssued(token)
+          )
+            return reply(response, 401);
+          const schema = z
+            .strictObject({
+              page: z.int().min(1).max(9999),
+              total: z.int().positive(),
+              items: z
+                .array(
+                  z
+                    .strictObject({
+                      id: z.uuid(),
+                      createdAtMs: z.int().positive(),
+                      lastActivityAtMs: z.int().positive(),
+                      absoluteExpiresAtMs: z.int().positive(),
+                      current: z.boolean(),
+                    })
+                    .refine(
+                      (v) =>
+                        v.lastActivityAtMs >= v.createdAtMs &&
+                        v.absoluteExpiresAtMs > v.lastActivityAtMs,
+                    ),
+                )
+                .max(30),
+            })
+            .refine(
+              (v) =>
+                v.page === page &&
+                v.items.length ===
+                  Math.min(30, Math.max(0, v.total - (page - 1) * 30)) &&
+                new Set(v.items.map((i) => i.id)).size === v.items.length &&
+                v.items.filter((i) => i.current).length ===
+                  (page === 1 ? 1 : 0) &&
+                (page !== 1 || v.items[0]?.current === true),
+            );
+          const checked = schema.safeParse(result);
+          return checked.success
+            ? reply(response, 200, undefined, checked.data)
+            : reply(response, 503);
+        } finally {
+          digest.fill(0);
+        }
+      }
+      if (request.url === "/api/v1/private/web-session/activity") {
+        if (!trustedEdge || !touchLocalWebSession || !isSessionIssued)
+          return reply(response, 404);
+        if (request.method !== "POST" || !allowsMutation(request))
+          return reply(response, 403);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          maxBody,
+          z.strictObject({}),
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const token = cookies.read("session", request.rawHeaders);
+        if (!token) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (!session || !isSessionIssued(token)) return reply(response, 401);
+        const digest = readWebSessionDigest(token);
+        if (!digest) return reply(response, 401);
+        try {
+          return reply(
+            response,
+            (await touchLocalWebSession(session.userId, digest)) ? 204 : 401,
+          );
+        } finally {
+          digest.fill(0);
+        }
+      }
       if (request.url === "/api/v1/private/account-security") {
         if (
           request.method !== "GET" ||
@@ -1552,6 +1765,8 @@ export function createLocalWebLoginRoutes(
                     "oauth-refresh-replay",
                     "password-reset-local",
                     "password-reset-link",
+                    "recovery-codes-generated",
+                    "recovery-code-used",
                   ]),
                   observedAtMs: z.int().positive(),
                 }),
@@ -4615,7 +4830,9 @@ export function createLocalWebLoginRoutes(
       }
       if (
         request.method !== "POST" ||
-        (request.url !== start && request.url !== confirm)
+        (request.url !== start &&
+          request.url !== confirm &&
+          !(recoveryEnabled && request.url === recovery))
       )
         return reply(response, 404);
       const admittedClient = transport.mutationClient(request);
@@ -4626,7 +4843,7 @@ export function createLocalWebLoginRoutes(
           request.rawHeaders,
           request,
           maxBody,
-          passwordInput,
+          extendedEnabled ? prolongedPasswordInput : passwordInput,
         );
         if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
         if (response.destroyed) return;
@@ -4653,18 +4870,32 @@ export function createLocalWebLoginRoutes(
         request.rawHeaders,
         request,
         maxBody,
-        totpInput,
+        request.url === recovery ? recoveryInput : totpInput,
       );
       if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
       if (response.destroyed) return;
-      const session = await login.completeBrowser(
-        admittedClient,
-        token,
-        body.value.code,
-      );
+      const session =
+        request.url === recovery
+          ? await login.completeRecoveryBrowser!(
+              admittedClient,
+              token,
+              body.value.code,
+            )
+          : await login.completeBrowser(admittedClient, token, body.value.code);
       if (session === null) return reply(response, 401);
-      // The demo cookie is deliberately shorter than server-side absolute expiry.
-      return reply(response, 204, cookies.promote(session.token, 900));
+      // Production uses the actual committed session's remaining absolute
+      // lifetime. Local rehearsals retain the historical 15-minute cookie.
+      const remaining = extendedEnabled
+        ? await options.readSessionCookieLifetime!(session.token)
+        : 900;
+      if (
+        remaining === null ||
+        !Number.isSafeInteger(remaining) ||
+        remaining < 1 ||
+        remaining > 30 * 86400
+      )
+        return reply(response, 503, cookies.expire("challenge"));
+      return reply(response, 204, cookies.promote(session.token, remaining));
     } catch {
       return reply(response, 503);
     }

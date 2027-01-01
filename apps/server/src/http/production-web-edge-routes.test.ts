@@ -288,3 +288,147 @@ test("trusted edge gates every Web request except exact local health probes and 
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("production session activity is separately admitted and the cookie uses only persisted lifetime", async () => {
+  let routes: ReturnType<typeof createLocalWebLoginRoutes>;
+  const server = createServer((req, res) => void routes(req, res)).listen(
+    0,
+    "127.0.0.1",
+  );
+  try {
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error("fixture");
+    const port = address.port;
+    const touch = vi.fn(async () => true),
+      lifetime = vi.fn<() => Promise<number | null>>(async () => 2591999);
+    const begin = vi.fn(async () => ({
+      token: challenge,
+      remainingSeconds: 90,
+    }));
+    let active = true;
+    routes = createLocalWebLoginRoutes({
+      port,
+      trustedEdge,
+      login: {
+        beginBrowser: begin,
+        completeBrowser: async () => ({ token }),
+        completeRecoveryBrowser: async () => ({ token }),
+        cancelBrowser: async () => {},
+      },
+      resolveSession: async (supplied) =>
+        active && supplied === token ? { userId: "owner" } : null,
+      isSessionIssued: () => true,
+      revokeSession: async () => true,
+      readSessionCookieLifetime: lifetime,
+      touchLocalWebSession: touch,
+    });
+    function send(
+      path: string,
+      body?: unknown,
+      cookie?: string,
+      requestOrigin = origin,
+    ) {
+      const payload = body === undefined ? undefined : JSON.stringify(body);
+      return new Promise<{ status: number; cookies: string[] }>(
+        (resolve, reject) => {
+          const req = request(
+            {
+              host: "127.0.0.1",
+              port,
+              path,
+              method: payload === undefined ? "GET" : "POST",
+              headers: {
+                Host: "arrpilot.example.com",
+                "X-Forwarded-Proto": "https",
+                "X-Forwarded-For": "203.0.113.12",
+                ...(payload !== undefined
+                  ? {
+                      "Content-Type": "application/json",
+                      "Content-Length": Buffer.byteLength(payload),
+                      Origin: requestOrigin,
+                      "Sec-Fetch-Site": "same-origin",
+                    }
+                  : {}),
+                ...(cookie ? { Cookie: cookie } : {}),
+              },
+            },
+            (res) => {
+              res.resume();
+              res.on("end", () =>
+                resolve({
+                  status: res.statusCode!,
+                  cookies: res.headers["set-cookie"] ?? [],
+                }),
+              );
+            },
+          );
+          req.on("error", reject);
+          req.end(payload);
+        },
+      );
+    }
+    const p = await send("/api/v1/demo/login/password", {
+      email: "fixture@example.invalid",
+      password: "A fictitious passphrase",
+      prolonged: true,
+    });
+    expect(p.status).toBe(204);
+    expect(begin).toHaveBeenCalledWith({
+      peerIp: "203.0.113.12",
+      email: "fixture@example.invalid",
+      password: "A fictitious passphrase",
+      prolonged: true,
+    });
+    const boundChallenge = p.cookies[0]!.split(";")[0]!;
+    const completed = await send(
+      "/api/v1/demo/login/totp",
+      { code: "123456" },
+      boundChallenge,
+    );
+    expect(completed.status).toBe(204);
+    expect(completed.cookies.some((c) => c.includes("Max-Age=2591999"))).toBe(
+      true,
+    );
+    const auth = completed.cookies
+      .find((c) => c.startsWith("__Host-arrpilot-session="))!
+      .split(";")[0]!;
+    const activity = "/api/v1/private/web-session/activity";
+    expect((await send(activity, {}, undefined)).status).toBe(401);
+    expect(
+      (await send(activity, {}, auth, "https://wrong.invalid")).status,
+    ).toBe(403);
+    expect((await send(activity, undefined, auth)).status).toBe(403);
+    expect((await send(activity, { unexpected: true }, auth)).status).toBe(400);
+    expect(touch).not.toHaveBeenCalled();
+    expect((await send(activity, {}, auth)).status).toBe(204);
+    expect(touch).toHaveBeenCalledOnce();
+    touch.mockResolvedValueOnce(false);
+    expect((await send(activity, {}, auth)).status).toBe(401);
+    active = false;
+    expect((await send(activity, {}, auth)).status).toBe(401);
+    lifetime.mockResolvedValueOnce(null);
+    expect(
+      (
+        await send(
+          "/api/v1/demo/login/totp",
+          { code: "123456" },
+          boundChallenge,
+        )
+      ).status,
+    ).toBe(503);
+    lifetime.mockResolvedValueOnce(2592001);
+    expect(
+      (
+        await send(
+          "/api/v1/demo/login/totp",
+          { code: "123456" },
+          boundChallenge,
+        )
+      ).status,
+    ).toBe(503);
+    expect(touch).toHaveBeenCalledTimes(2);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

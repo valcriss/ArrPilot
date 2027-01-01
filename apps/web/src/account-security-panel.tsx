@@ -27,6 +27,14 @@ const labels = {
     "Mot de passe réinitialisé par lien sécurisé ; sessions et autorisations MCP révoquées",
     "Password reset by secure link; sessions and MCP grants revoked",
   ],
+  "recovery-codes-generated": [
+    "Codes de secours renouvelés",
+    "Recovery codes regenerated",
+  ],
+  "recovery-code-used": [
+    "Connexion avec un code de secours à usage unique",
+    "Signed in with a single-use recovery code",
+  ],
   "arr-source-grant-revoked": [
     "Droit d’accès Arr retiré",
     "Arr source grant revoked",

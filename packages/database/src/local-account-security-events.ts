@@ -10,6 +10,8 @@ export const accountSecurityCodes = [
   "oauth-refresh-replay",
   "password-reset-local",
   "password-reset-link",
+  "recovery-codes-generated",
+  "recovery-code-used",
 ] as const;
 export type AccountSecurityCode = (typeof accountSecurityCodes)[number];
 export type AccountSecurityHistory = Readonly<{

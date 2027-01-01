@@ -150,6 +150,7 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
           "20261230230000_offline_password_recovery_notice",
           "20261231001500_offline_account_invitations",
           "20261231004500_password_reset_links",
+          "20261231011500_account_recovery_codes",
         ],
       );
       assert.deepEqual(readSettings(rerun), {
