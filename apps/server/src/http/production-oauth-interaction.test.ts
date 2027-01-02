@@ -52,6 +52,7 @@ test("same real browser actor selects only displayed current revision, one-time 
   let signedIn = false,
     actor = "owner",
     revision = "a".repeat(64),
+    monitoringRevision = "c".repeat(64),
     admitted = true,
     time = 1000;
   const browser = {
@@ -68,11 +69,21 @@ test("same real browser actor selects only displayed current revision, one-time 
     transportAdmitted: () => admitted,
     callbackFor: async () => redirect,
     resolveSession: async () => (signedIn ? { userId: actor } : null),
-    readSources: async () => [{ id: source, name: "<unsafe>", revision }],
+    readSources: async () => [
+      {
+        id: source,
+        name: "<unsafe>",
+        revision,
+        ...(requested.includes("monitoring:write")
+          ? { monitoringRevision }
+          : {}),
+      },
+    ],
     grants: { activate, revokeGrant },
     csrfKey: createSecretKey(Buffer.alloc(32, 2)),
     now: () => time,
     enablePreferenceWrite: true,
+    enableMonitoringWrite: true,
   });
   const server = createServer(
     (req, res) =>
@@ -205,6 +216,32 @@ test("same real browser actor selects only displayed current revision, one-time 
     expect((await send(form(csrf))).status).toBe(204);
     expect(activate).toHaveBeenLastCalledWith(
       expect.objectContaining({ scope: requested }),
+    );
+    requested = "library:read monitoring:write";
+    const review = await send();
+    expect(review.status).toBe(200);
+    expect(review.body).toContain("surveillance native");
+    expect(review.body).toContain("monitoring:write");
+    csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(review.body)![1]!;
+    const attempts = activate.mock.calls.length;
+    monitoringRevision = "d".repeat(64);
+    expect((await send(form(csrf))).status).toBe(204);
+    expect(activate.mock.calls.length).toBe(attempts);
+    expect(finished).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      { error: "access_denied" },
+      expect.anything(),
+    );
+    const currentReview = await send();
+    csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(currentReview.body)![1]!;
+    expect((await send(form(csrf))).status).toBe(204);
+    expect(activate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        scope: requested,
+        revisions: { [source]: revision },
+        monitoringRevisions: { [source]: monitoringRevision },
+      }),
     );
     const expired = await send();
     csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(expired.body)![1]!;

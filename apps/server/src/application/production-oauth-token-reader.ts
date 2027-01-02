@@ -19,6 +19,7 @@ export function createProductionOAuthTokenReader({
   readConsent,
   admitsClient,
   enablePreferenceWrite = false,
+  enableMonitoringWrite = false,
   now = Date.now,
 }: Readonly<{
   resource: URL;
@@ -29,6 +30,7 @@ export function createProductionOAuthTokenReader({
   ) => Promise<ProductionReadGrant | null>;
   admitsClient: (clientId: string) => Promise<boolean>;
   enablePreferenceWrite?: boolean;
+  enableMonitoringWrite?: boolean;
   now?: () => number;
 }>) {
   return async (token: string): Promise<AuthInfo | null> => {
@@ -38,6 +40,7 @@ export function createProductionOAuthTokenReader({
         scopes = parseAdmittedProductionScopes(
           record?.scope,
           enablePreferenceWrite,
+          enableMonitoringWrite,
         );
       if (
         !record?.isValid ||
@@ -64,6 +67,7 @@ export function createProductionOAuthTokenReader({
           scopes.join(" "),
           [consent.scope, ...(consent.additionalScopes ?? [])].join(" "),
           enablePreferenceWrite,
+          enableMonitoringWrite,
         )
       )
         return null;

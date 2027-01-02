@@ -1,3 +1,7 @@
+import {
+  registerProductionNativeMonitoringTools,
+  type ProductionNativeMonitoring,
+} from "./production-native-monitoring-tools.js";
 import { matchesLookupPage } from "../application/private-lookup-pagination.js";
 import { productVersion } from "@arrpilot/core";
 import {
@@ -696,6 +700,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readPage: ReadPage;
   productionScopeGating?: true;
   productionPreferenceWrite?: true;
+  productionNativeMonitoring?: ProductionNativeMonitoring;
   readCalendarPage?: ReadPage;
   listInstances?: ReturnType<typeof createProductionMcpInstanceList>;
   readEpisodes?: ReadEpisodes;
@@ -852,6 +857,12 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       !options.readPersonalPreference)
   )
     throw new Error("Production preference-write endpoint unavailable");
+  if (
+    options.productionNativeMonitoring &&
+    (!options.productionScopeGating ||
+      options.originMode !== "trusted-https-edge")
+  )
+    throw new Error("Production native monitoring endpoint unavailable");
   const libraryAppHtml = options.libraryOverview
     ? loadLibraryOverviewApp()
     : null;
@@ -959,6 +970,16 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           options.recordToolObservation,
         );
       registerLocalPrivateCataloguePageTool(server, authInfo, options.readPage);
+      if (
+        authInfo &&
+        options.productionScopeGating &&
+        options.productionNativeMonitoring
+      )
+        registerProductionNativeMonitoringTools(
+          server,
+          authInfo,
+          options.productionNativeMonitoring,
+        );
       const calendarReadError = () => ({
         isError: true as const,
         content: [
@@ -7849,6 +7870,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           options.productionPreferenceWrite === true) &&
         options.writePersonalPreference !== undefined &&
         options.readPersonalPreference !== undefined,
+      enableMonitoringWrite: options.productionNativeMonitoring !== undefined,
       enableTargetedSearch:
         options.executeTargetedSearch !== undefined &&
         options.readPersonalPreference !== undefined,

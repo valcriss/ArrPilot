@@ -58,12 +58,13 @@ export function customMcpReadFromGrant(
   grant: ProductionReadGrant,
 ): CustomMcpSourceReadAuthorization | null {
   const role = checkedRole(grant.customRole);
-  if (!role) return null;
+  const scopes = [grant.scope, ...(grant.additionalScopes ?? [])];
+  if (!role || !scopes.every((scope) => catalog.has(scope))) return null;
   return Object.freeze({
     channel: "mcp",
     ...role,
     permissions: Object.freeze(["library:read"] as const),
-    scopes: Object.freeze([grant.scope, ...(grant.additionalScopes ?? [])]),
+    scopes: Object.freeze(scopes) as readonly BusinessPermission[],
   });
 }
 /** Internal per-operation proof emitted exclusively by the production gate. */

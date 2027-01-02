@@ -1,3 +1,4 @@
+import { isProductionNativeMonitoringAuthority } from "./production-oauth-read-grant.mjs";
 import { captureCustomCommandWebProof } from "./custom-native-authority.mjs";
 import {
   captureMonitoringAutomationWorkerRequest,
@@ -103,6 +104,60 @@ export async function acquireStartupDatabase(databasePath) {
       return block("DATABASE_COMMAND_RECOVERY_UNAVAILABLE");
     }
     const scope = createStartupLeaseScope(lease.release);
+    const readNativeMonitoringMaterial = (
+      operation,
+      actor,
+      id,
+      url,
+      address,
+      keyDigest,
+      credential,
+      open,
+      revision,
+      activationId,
+      writeEpoch,
+    ) => {
+      if (
+        typeof actor !== "string" ||
+        typeof id !== "string" ||
+        typeof url !== "string" ||
+        typeof address !== "string" ||
+        !(keyDigest instanceof Uint8Array) ||
+        keyDigest.byteLength !== 32 ||
+        !isProductionNativeMonitoringAuthority(credential) ||
+        typeof open !== "function" ||
+        (revision === undefined
+          ? activationId !== undefined || writeEpoch !== undefined
+          : typeof revision !== "string" ||
+            typeof activationId !== "string" ||
+            typeof writeEpoch !== "string")
+      )
+        return Promise.resolve(null);
+      const key = new Uint8Array(keyDigest);
+      return scope
+        .run(async () => {
+          const material = await import("./arr-active-connection.js");
+          const read =
+            operation === "movie-monitoring"
+              ? material.readActiveMovieMonitoringMaterialUnderLease
+              : material.readActiveEpisodeMonitoringMaterialUnderLease;
+          return read(
+            lease.database,
+            actor,
+            id,
+            url,
+            address,
+            key,
+            credential,
+            open,
+            revision,
+            activationId,
+            writeEpoch,
+          );
+        })
+        .catch(() => null)
+        .finally(() => key.fill(0));
+    };
     // Capture trusted role/session evidence before the async lease queue. A
     // malformed custom context must never be treated as legacy authorization.
     const runQualityGoal = (authorization, operation) => {
@@ -327,6 +382,10 @@ export async function acquireStartupDatabase(databasePath) {
         return Object.freeze({
           issuer: state.issuer,
           activate: (input) => scope.run(() => state.activate(input)),
+          monitoringConsentRevision: (...args) =>
+            scope.run(() => state.monitoringConsentRevision(...args)),
+          nativeMonitoringAuthority: (...args) =>
+            scope.run(() => state.nativeMonitoringAuthority(...args)),
           preferenceWriteAuthority: (...args) =>
             state.preferenceWriteAuthority(...args),
           preferenceWriteAllowed: (...args) =>
@@ -1217,6 +1276,94 @@ export async function acquireStartupDatabase(databasePath) {
             session.fill(0);
           });
       },
+      readProductionEpisodeMonitoringBinding: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        open,
+      ) =>
+        readNativeMonitoringMaterial(
+          "episode-monitoring",
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          open,
+        ),
+      readProductionEpisodeMonitoringKey: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        open,
+        revision,
+        activationId,
+        writeEpoch,
+      ) =>
+        readNativeMonitoringMaterial(
+          "episode-monitoring",
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          open,
+          revision,
+          activationId,
+          writeEpoch,
+        ),
+      readProductionMovieMonitoringBinding: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        open,
+      ) =>
+        readNativeMonitoringMaterial(
+          "movie-monitoring",
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          open,
+        ),
+      readProductionMovieMonitoringKey: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        open,
+        revision,
+        activationId,
+        writeEpoch,
+      ) =>
+        readNativeMonitoringMaterial(
+          "movie-monitoring",
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          open,
+          revision,
+          activationId,
+          writeEpoch,
+        ),
       readActiveEpisodeMonitoringBinding: (
         actor,
         id,
@@ -3376,7 +3523,9 @@ export async function acquireStartupDatabase(databasePath) {
             runEpisodeMonitoringLedgerUnderLease(lease.database, request),
           )
           .catch(() => ({ state: "unavailable" }))
-          .finally(() => request.token.fill(0));
+          .finally(() => {
+            if (request.token instanceof Uint8Array) request.token.fill(0);
+          });
       },
       runArrMovieMonitoringLedger: (actor, action, value, token) => {
         const request = captureMovieMonitoringRequest(
@@ -3391,7 +3540,9 @@ export async function acquireStartupDatabase(databasePath) {
             runMovieMonitoringLedgerUnderLease(lease.database, request),
           )
           .catch(() => ({ state: "unavailable" }))
-          .finally(() => request.token.fill(0));
+          .finally(() => {
+            if (request.token instanceof Uint8Array) request.token.fill(0);
+          });
       },
       runArrSeriesMonitoringPolicyLedger: (actor, action, value, token) => {
         const request = captureSeriesMonitoringPolicyRequest(

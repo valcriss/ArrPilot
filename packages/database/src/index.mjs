@@ -81,3 +81,10 @@ export async function createPasskeyRelyingParty(origin) {
   const { relyingParty } = await import("./webauthn-proof.js");
   return relyingParty(origin);
 }
+
+// Internal opaque native monitoring credential inspection; never projected to
+// MCP tool responses or exposed as a Web-session credential.
+export {
+  isProductionNativeMonitoringAuthority,
+  productionNativeMonitoringStamp,
+} from "./production-oauth-read-grant.mjs";

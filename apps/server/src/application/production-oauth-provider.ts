@@ -59,6 +59,7 @@ export function createProductionOAuthProviderConfig({
   metadata = createProductionClientMetadataReader(),
   manualClient,
   enablePreferenceWrite = false,
+  enableMonitoringWrite = false,
   now = Date.now,
 }: Readonly<{
   issuer: string;
@@ -68,6 +69,7 @@ export function createProductionOAuthProviderConfig({
   metadata?: Meta;
   manualClient?: Readonly<{ id: string; redirectUri: string }>;
   enablePreferenceWrite?: boolean;
+  enableMonitoringWrite?: boolean;
   now?: () => number;
 }>) {
   const origin = readProductionOrigin(issuer);
@@ -86,6 +88,7 @@ export function createProductionOAuthProviderConfig({
   const registration = createProductionOAuthRegistrationPolicy(
     now,
     enablePreferenceWrite,
+    enableMonitoringWrite,
   );
   async function callbackFor(value: unknown): Promise<string | null> {
     if (manualClient && value === manualClient.id)
@@ -134,11 +137,13 @@ export function createProductionOAuthProviderConfig({
         parseAdmittedProductionScopes(
           value.scope ?? localPrivateOAuthScope,
           enablePreferenceWrite,
+          enableMonitoringWrite,
         ) !== null &&
         productionOAuthGrantScopeSubset(
           value.scope ?? localPrivateOAuthScope,
           [consent.scope, ...(consent.additionalScopes ?? [])].join(" "),
           enablePreferenceWrite,
+          enableMonitoringWrite,
         ) &&
         (await isKnownAccount(value.accountId))
       );
@@ -281,7 +286,9 @@ export function createProductionOAuthProviderConfig({
         ]
       : [],
     responseTypes: ["code"],
-    scopes: [...productionAdmittedScopes(enablePreferenceWrite)],
+    scopes: [
+      ...productionAdmittedScopes(enablePreferenceWrite, enableMonitoringWrite),
+    ],
     pkce: { required: () => true },
     issueRefreshToken: async (
       _context?: unknown,
@@ -374,7 +381,10 @@ export function createProductionOAuthProviderConfig({
           if (requested !== resource.href)
             throw new errors.InvalidTarget("Unknown resource");
           return {
-            scope: productionAdmittedScopes(enablePreferenceWrite).join(" "),
+            scope: productionAdmittedScopes(
+              enablePreferenceWrite,
+              enableMonitoringWrite,
+            ).join(" "),
             audience: resource.href,
             accessTokenFormat: "opaque",
             accessTokenTTL: accessLifetime,

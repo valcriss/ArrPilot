@@ -54,6 +54,8 @@ import {
   loadWantedApp,
 } from "../dist/http/local-mcp-library-app.js";
 import { assembleProductionWebRuntime } from "../dist/application/assemble-production-web-runtime.js";
+import { createLocalVerifiedArrChannel } from "../dist/network/local-verified-arr-channel.js";
+import { createLocalVerifiedMovieMonitoringChannel } from "../dist/network/local-verified-radarr-movie-monitoring-channel.js";
 import { createProductionPrivateHttpArrReadChannel } from "../dist/network/production-private-http-arr-read-channel.js";
 import {
   localPreviewFixture,
@@ -63,10 +65,19 @@ const supported =
   process.platform === "linux" && (process.geteuid?.() ?? 0) > 0;
 const nativeHttp = process.env.ARRPILOT_NATIVE_HTTP_QUALIFICATION === "1";
 const nativeAddress = "192.168.249.17";
-const nativeTls =
+const nativePreferenceTls =
   process.env.ARRPILOT_PRODUCTION_PREFERENCE_WRITE_QUALIFICATION === "1";
+const nativeMonitoringLoopback =
+  process.env.ARRPILOT_PRODUCTION_MONITORING_LOOPBACK_FIXTURE === "1";
+const nativeMonitoringTls =
+  nativeMonitoringLoopback ||
+  process.env.ARRPILOT_PRODUCTION_MONITORING_WRITE_QUALIFICATION === "1";
+const nativeMonitoringQualification =
+  nativeMonitoringTls ||
+  process.env.ARRPILOT_PRODUCTION_MONITORING_CONSENT_QUALIFICATION === "1";
+const nativeTls = nativePreferenceTls || nativeMonitoringTls;
 const preferenceWriteQualification =
-  nativeTls ||
+  nativePreferenceTls ||
   process.env.ARRPILOT_PRODUCTION_PREFERENCE_WRITE_CONSENT_QUALIFICATION ===
     "1";
 const extraScope =
@@ -114,16 +125,18 @@ const requestedScope = [
         ...(releaseSearchScope ? ["releases:search"] : []),
       ]),
   ...(preferenceWriteQualification ? ["preferences:write"] : []),
+  ...(nativeMonitoringQualification ? ["monitoring:write"] : []),
 ].join(" ");
 const advertisedScopes = [
   "library:read",
   ...extraScopes,
   ...(preferenceWriteQualification ? ["preferences:write"] : []),
+  ...(nativeMonitoringQualification ? ["monitoring:write"] : []),
 ];
 
 test(
   "explicit production OAuth Web consent, PKCE, opaque SDK admission, refresh rotation and replay notice on a real TLS edge",
-  { skip: !supported, timeout: 60000 },
+  { skip: !supported, timeout: nativeMonitoringTls ? 160000 : 60000 },
   async (t) => {
     const seed = await localPreviewFixture(t),
       root = await mkdtemp(join(tmpdir(), "arrpilot-production-oauth-"));
@@ -155,10 +168,14 @@ test(
     let acceptedAt = 0;
     const apiKey = "fixture-only-key";
     const address = nativeHttp || nativeTls ? nativeAddress : "192.168.244.1";
-    let sourceUrl = "https://synthetic.invalid/";
+    let sourceUrl = "https://synthetic.invalid/",
+      fixtureNativePort;
     const nativeHits = [];
+    const nativeMonitorWrites = [];
+    let movieMonitored = true,
+      loseMonitoringResponse = false;
     if (nativeHttp || nativeTls) {
-      const handler = (req, res) => {
+      const handler = async (req, res) => {
         nativeHits.push({
           method: req.method,
           path: req.url,
@@ -166,8 +183,37 @@ test(
           host: req.headers.host,
         });
         res.setHeader("Content-Type", "application/json");
-        if (req.method !== "GET" || req.headers["x-api-key"] !== apiKey)
+        if (req.headers["x-api-key"] !== apiKey)
           return res.writeHead(401).end();
+        if (
+          nativeMonitoringQualification &&
+          req.method === "PUT" &&
+          req.url === "/private/api/v3/movie/editor"
+        ) {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const command = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          assert.deepEqual(
+            Object.keys(command).sort(),
+            ["monitored", "moveFiles", "movieIds"].sort(),
+          );
+          assert.deepEqual(command.movieIds, [42]);
+          assert.equal(command.moveFiles, false);
+          assert.equal(typeof command.monitored, "boolean");
+          nativeMonitorWrites.push(command.monitored);
+          movieMonitored = command.monitored;
+          if (loseMonitoringResponse) {
+            loseMonitoringResponse = false;
+            req.socket.destroy();
+            return;
+          }
+          return res.end(
+            JSON.stringify([
+              { id: 42, tmdbId: 12345, monitored: movieMonitored },
+            ]),
+          );
+        }
+        if (req.method !== "GET") return res.writeHead(401).end();
         if (req.url === "/private/api/v3/system/status")
           return res.end(
             JSON.stringify({ appName: "Radarr", version: "7.0.3.10918" }),
@@ -243,7 +289,16 @@ test(
                 tmdbId: 12345,
                 title: "Synthetic private HTTP title",
                 year: 2025,
-                monitored: true,
+                monitored: movieMonitored,
+                ...(nativeMonitoringQualification
+                  ? {
+                      qualityProfileId: 11,
+                      minimumAvailability: "released",
+                      path: "/fictional/movie",
+                      rootFolderPath: "/fictional",
+                      tags: [],
+                    }
+                  : {}),
                 hasFile: false,
               },
             ]),
@@ -392,9 +447,10 @@ test(
         native = createEdge(
           { key: certs.key, cert: certs.cert },
           handler,
-        ).listen(0, address);
+        ).listen(0, nativeMonitoringLoopback ? "127.0.0.1" : address);
       } else native = createBackend(handler).listen(0, address);
       await once(native, "listening");
+      fixtureNativePort = native.address().port;
       t.after(() => new Promise((resolve) => native.close(resolve)));
       sourceUrl = `${nativeTls ? "https" : "http"}://radarr.fixture.invalid:${native.address().port}/private/`;
     }
@@ -510,6 +566,16 @@ test(
           activatedAt,
           activationId,
         );
+        if (nativeMonitoringQualification && id === source)
+          db.prepare(
+            "INSERT INTO arr_movie_monitoring_grants VALUES(?,?,?,?,?)",
+          ).run(
+            seed.adminId,
+            id,
+            activationId,
+            "33333333-3333-4333-8333-333333333333",
+            now,
+          );
         const revision = createHash("sha256")
           .update(
             JSON.stringify([
@@ -702,7 +768,19 @@ test(
             );
           },
         );
-        req.setTimeout(8000, () => req.destroy(new Error("fixture deadline")));
+        // The native coordinator may perform multiple separately bounded TLS
+        // observations. Only the fixture client deadline changes; production
+        // operation budgets remain unchanged.
+        const nativeOperation =
+          nativeMonitoringTls && body?.method === "tools/call";
+        req.setTimeout(nativeOperation ? 100000 : 8000, () =>
+          req.destroy(
+            new Error(
+              "fixture deadline: " +
+                (nativeOperation ? body.params?.name : path.split("?")[0]),
+            ),
+          ),
+        );
         req.on("error", reject);
         req.end(payload);
       });
@@ -722,6 +800,12 @@ test(
       ...(preferenceWriteQualification
         ? { ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE: "1" }
         : {}),
+      ...(nativeMonitoringQualification
+        ? {
+            ARRPILOT_PRODUCTION_NATIVE_MONITORING: "1",
+            ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE: "1",
+          }
+        : {}),
       ...(nativeHttp && extraScope
         ? { ARRPILOT_PRODUCTION_OBSERVATIONS: "1" }
         : {}),
@@ -729,7 +813,37 @@ test(
       ARRPILOT_OAUTH_MANUAL_REDIRECT_URI: callback,
     };
     try {
+      // Local-only fixture: actual TLS to a loopback listener and a projected
+      // synthetic private address. This is intentionally NOT native network
+      // admission evidence; official isolated-network CI uses the real pinned
+      // address and does not inject connectors.
+      const relay = (connect) => async (target, signal) => {
+        assert.equal(target.address, nativeAddress);
+        assert.equal(target.port, fixtureNativePort);
+        assert.equal(target.identity, "radarr.fixture.invalid");
+        const channel = await connect(
+          { ...target, address: "127.0.0.1" },
+          signal,
+        );
+        return {
+          ...channel,
+          peer: () => {
+            const observed = channel.peer();
+            assert.equal(observed.address, "127.0.0.1");
+            assert.equal(observed.tls.authorized, true);
+            return { ...observed, address: nativeAddress };
+          },
+        };
+      };
       runtime = await assembleProductionWebRuntime(env, undefined, {
+        ...(nativeMonitoringLoopback
+          ? {
+              connectPrivateArrRead: relay(createLocalVerifiedArrChannel()),
+              connectPrivateMovieMonitoring: relay(
+                createLocalVerifiedMovieMonitoringChannel(),
+              ),
+            }
+          : {}),
         scheduleObservations(cycle, interval) {
           assert.equal(interval, 60_000);
           assert.equal(collect, undefined);
@@ -965,6 +1079,10 @@ test(
         assert.ok(page.body.includes("preferences:write"));
         assert.ok(page.body.includes("lecture et écriture locale limitée"));
       }
+      if (nativeMonitoringQualification) {
+        assert.ok(page.body.includes("monitoring:write"));
+        assert.ok(page.body.includes("surveillance native"));
+      }
       const csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(page.body)?.[1];
       assert.ok(csrf);
       const bad = await send(interaction.pathname, {
@@ -1044,6 +1162,176 @@ test(
             assert.ok(tools.body.includes(name), name);
           assert.doesNotMatch(tools.body, /"name":"execute_/);
           for (const name of [
+            "inspect_movie_monitoring",
+            "review_movie_monitoring",
+            "set_movie_monitoring",
+            "get_movie_monitoring_receipt",
+            "reconcile_movie_monitoring_receipt",
+            "prepare_movie_monitoring_undo",
+            "undo_movie_monitoring",
+            "review_episode_monitoring",
+            "set_episode_monitoring",
+          ])
+            assert.equal(
+              tools.body.includes(`"name":"${name}"`),
+              nativeMonitoringQualification,
+              name,
+            );
+          for (const name of [
+            "set_movie_monitoring_batch",
+            "set_episode_monitoring_batch",
+            "set_episode_monitoring_mode",
+            "set_series_monitoring_policy",
+            "set_season_monitoring_policy",
+            "get_movie_monitoring_history",
+          ])
+            assert.ok(!tools.body.includes(`"name":"${name}"`), name);
+          if (nativeMonitoringTls) {
+            const call = async (name, args) => {
+              const response = await send("/mcp", {
+                authorization: access.access_token,
+                body: {
+                  jsonrpc: "2.0",
+                  id: 99,
+                  method: "tools/call",
+                  params: { name, arguments: args },
+                },
+                headers: {
+                  Accept: "application/json, text/event-stream",
+                  "MCP-Protocol-Version": "2025-11-25",
+                },
+              });
+              assert.equal(response.status, 200, response.body);
+              const line = response.body
+                .split("\n")
+                .find((line) => line.startsWith("data: "));
+              return line
+                ? JSON.parse(line.slice(6))
+                : JSON.parse(response.body);
+            };
+            const exact = { source, tmdbId: 12345, nativeMovieId: 42 };
+            const inspect = await call("inspect_movie_monitoring", exact);
+            assert.equal(
+              inspect.result?.structuredContent?.monitored,
+              true,
+              JSON.stringify(inspect),
+            );
+            const before = nativeHits.length;
+            const denied = await call("review_movie_monitoring", {
+              ...exact,
+              source: foreign,
+              monitored: false,
+            });
+            assert.ok(
+              denied.result?.isError === true || denied.error,
+              JSON.stringify(denied),
+            );
+            assert.equal(nativeHits.length, before);
+            const review = await call("review_movie_monitoring", {
+              ...exact,
+              monitored: false,
+            });
+            assert.equal(
+              review.result?.structuredContent?.state,
+              "movie-monitoring-review",
+              JSON.stringify(review),
+            );
+            const proof = review.result.structuredContent.proof;
+            assert.equal(nativeMonitorWrites.length, 0);
+            const unconfirmed = await call("set_movie_monitoring", {
+              source,
+              proof,
+            });
+            assert.ok(
+              unconfirmed.result?.isError === true || unconfirmed.error,
+              JSON.stringify(unconfirmed),
+            );
+            assert.equal(nativeMonitorWrites.length, 0);
+            const wrongRoute = await call("undo_movie_monitoring", {
+              source,
+              proof,
+              confirmedByUser: true,
+            });
+            assert.equal(
+              wrongRoute.result?.structuredContent?.state,
+              "not-submitted",
+              JSON.stringify(wrongRoute),
+            );
+            assert.equal(nativeMonitorWrites.length, 0);
+            const set = await call("set_movie_monitoring", {
+              source,
+              proof,
+              confirmedByUser: true,
+            });
+            assert.equal(
+              set.result?.structuredContent?.result?.receipt?.state,
+              "change-observed",
+              JSON.stringify(set),
+            );
+            assert.deepEqual(nativeMonitorWrites, [false]);
+            const replay = await call("set_movie_monitoring", {
+              source,
+              proof,
+              confirmedByUser: true,
+            });
+            assert.equal(
+              replay.result?.structuredContent?.state,
+              "not-submitted",
+              JSON.stringify(replay),
+            );
+            assert.deepEqual(nativeMonitorWrites, [false]);
+            const inverse = await call("prepare_movie_monitoring_undo", {
+              source,
+              operationId: proof,
+            });
+            assert.equal(
+              inverse.result?.structuredContent?.state,
+              "movie-monitoring-undo-review",
+              JSON.stringify(inverse),
+            );
+            const inverseProof = inverse.result.structuredContent.proof;
+            loseMonitoringResponse = true;
+            const lost = await call("undo_movie_monitoring", {
+              source,
+              proof: inverseProof,
+              confirmedByUser: true,
+            });
+            assert.equal(
+              lost.result?.structuredContent?.result?.receipt?.state,
+              "outcome-unknown",
+              JSON.stringify(lost),
+            );
+            assert.deepEqual(nativeMonitorWrites, [false, true]);
+            const receipt = await call("get_movie_monitoring_receipt", {
+              source,
+              operationId: inverseProof,
+            });
+            assert.equal(
+              receipt.result?.structuredContent?.receipt?.state,
+              "outcome-unknown",
+              JSON.stringify(receipt),
+            );
+            const reconciled = await call(
+              "reconcile_movie_monitoring_receipt",
+              { source, operationId: inverseProof },
+            );
+            assert.equal(
+              reconciled.result?.structuredContent?.receipt?.state,
+              "change-observed",
+              JSON.stringify(reconciled),
+            );
+            assert.deepEqual(nativeMonitorWrites, [false, true]);
+            assert.ok(
+              nativeHits
+                .filter((x) => x.method !== "GET")
+                .every(
+                  (x) =>
+                    x.method === "PUT" &&
+                    x.path === "/private/api/v3/movie/editor",
+                ),
+            );
+          }
+          for (const name of [
             "read_local_arr_command_status",
             "diagnose_download",
             "read_local_arr_media_download_evidence",
@@ -1054,7 +1342,17 @@ test(
               extraScope,
               name,
             );
-          assert.doesNotMatch(tools.body, /"name":"reconcile_/);
+          if (nativeMonitoringQualification) {
+            const reconcilers = [
+              ...tools.body.matchAll(/"name":"(reconcile_[^"]+)"/gu),
+            ]
+              .map((match) => match[1])
+              .sort();
+            assert.deepEqual(reconcilers, [
+              "reconcile_episode_monitoring_receipt",
+              "reconcile_movie_monitoring_receipt",
+            ]);
+          } else assert.doesNotMatch(tools.body, /"name":"reconcile_/);
           assert.equal(
             tools.body.includes('"name":"get_monitoring_summary"'),
             supervisionScope,

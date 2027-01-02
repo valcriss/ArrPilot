@@ -1,3 +1,9 @@
+import {
+  copyNativeMonitoringCredential,
+  releaseNativeMonitoringCredential,
+  isMonitoringCredentialForChannel,
+  type NativeMonitoringCredential,
+} from "./native-monitoring-credential.js";
 import type {
   acquireStartupDatabase,
   MovieMonitoringReceipt,
@@ -47,17 +53,20 @@ export function createMovieMonitoringCoordinator(
     currentObservationDigest: string;
   }>,
 ) {
-  return async (actor: string, sessionDigest: Uint8Array, raw: unknown) => {
+  return async (
+    actor: string,
+    credential: NativeMonitoringCredential,
+    raw: unknown,
+  ) => {
     const parsed = movieMonitoringIntent.safeParse(raw);
     if (
       !parsed.success ||
       !actor ||
-      !(sessionDigest instanceof Uint8Array) ||
-      sessionDigest.byteLength !== 32
+      !isMonitoringCredentialForChannel(credential, parsed.data.channel)
     )
       return notSubmitted;
     const intent = parsed.data,
-      token = new Uint8Array(sessionDigest);
+      token = copyNativeMonitoringCredential(credential);
     const allowed = async () => {
       try {
         return await stillAuthorized(intent);
@@ -205,7 +214,7 @@ export function createMovieMonitoringCoordinator(
     } catch {
       return uncertain;
     } finally {
-      token.fill(0);
+      releaseNativeMonitoringCredential(token);
     }
   };
 }

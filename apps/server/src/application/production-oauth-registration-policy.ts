@@ -30,6 +30,7 @@ export const isProductionRegistrationClientId = (
 export function createProductionOAuthRegistrationPolicy(
   now = Date.now,
   enablePreferenceWrite = false,
+  enableMonitoringWrite = false,
 ) {
   const attempts: number[] = [];
   let last = 0;
@@ -49,8 +50,11 @@ export function createProductionOAuthRegistrationPolicy(
       (body.application_type !== undefined &&
         body.application_type !== "web") ||
       (body.scope !== undefined &&
-        parseAdmittedProductionScopes(body.scope, enablePreferenceWrite) ===
-          null)
+        parseAdmittedProductionScopes(
+          body.scope,
+          enablePreferenceWrite,
+          enableMonitoringWrite,
+        ) === null)
     )
       return false;
     return (
