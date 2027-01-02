@@ -1,3 +1,4 @@
+import { assertNativeSonarrPolicyOAuth } from "./native-sonarr-policy-oauth-proof.mjs";
 import {
   seedFictionalPasswordCredential,
   recordFictionalMfaSession,
@@ -66,6 +67,8 @@ export async function assertNativeSonarrSeriesMonitoringPolicy(
     { seriesIds: [seriesId], monitorNewItems: "all", moveFiles: false },
     { seriesIds: [seriesId], monitorNewItems: "none", moveFiles: false },
     { seriesIds: [seriesId], monitored: true, moveFiles: false },
+    { seriesIds: [seriesId], monitorNewItems: "all", moveFiles: false },
+    { seriesIds: [seriesId], monitorNewItems: "none", moveFiles: false },
     { seriesIds: [seriesId], monitorNewItems: "all", moveFiles: false },
     { seriesIds: [seriesId], monitorNewItems: "none", moveFiles: false },
     { seriesIds: [seriesId], monitored: false, moveFiles: false },
@@ -463,6 +466,21 @@ async function durable({
         [review.proof, "change-observed", null],
       ],
     );
+    await assertNativeSonarrPolicyOAuth({
+      lease,
+      execution: exec,
+      actor,
+      sessionDigest: token,
+      source: sourceId,
+      revision: access.revision,
+      seriesId,
+      tvdbId,
+      operation: "series-policy",
+      change: { kind: "future-seasons", monitorNewItems: "all" },
+      undoChange: { kind: "future-seasons", monitorNewItems: "none" },
+      writes,
+    });
+    assert.equal(writes.length, 8);
     const options = () => ({
       store: lease,
       approval,
@@ -513,7 +531,7 @@ async function durable({
     Date.now = () => clock;
     try {
       assert.equal((await worker().cycle()).state, "observed");
-      assert.equal(writes.length, 7);
+      assert.equal(writes.length, 9);
       assert.equal((await worker().cycle()).state, "idle");
       await lease.release();
       lease = await acquireStartupDatabase(databaseFile);
@@ -521,7 +539,7 @@ async function durable({
       clock = readRule().next_check_ms;
       assert.equal((await worker().cycle()).state, "observed");
       assert.equal(readRule().status, "completed");
-      assert.equal(writes.length, 8);
+      assert.equal(writes.length, 10);
       assert.equal((await worker().cycle()).state, "idle");
     } finally {
       Date.now = realClock;
@@ -530,7 +548,7 @@ async function durable({
       "Persistent Sonarr rule: exact native monitoring start/restore, no web session, SQLite reopen, independent observation, no replay or search.\n",
     );
     process.stdout.write(
-      "Durable Sonarr policy: exact MFA grant, real native lost response, SQLite reopen, GET-only reconciliation, explicit inverse, immutable history, no replay.\n",
+      "Durable Sonarr policy: independent Web and production OAuth grant credentials through pinned Sonarr, real native lost response, SQLite reopen, GET-only reconciliation, explicit inverse, immutable history, no replay.\n",
     );
   } finally {
     if (lease?.status === "verified") await lease.release();

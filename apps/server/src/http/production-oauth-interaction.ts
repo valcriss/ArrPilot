@@ -8,6 +8,7 @@ import {
 import { readWebSessionDigest } from "@arrpilot/security";
 import type {
   NativeCommandOperation,
+  NativePolicyOperation,
   ProductionOAuthReadGrantStore,
 } from "@arrpilot/database";
 import type { createLocalPrivateOAuthInteraction } from "./local-private-oauth-interaction.js";
@@ -26,6 +27,7 @@ type Provider = Parameters<
 type CommandRevisions = Readonly<
   Partial<Record<NativeCommandOperation, string>>
 >;
+type PolicyRevisions = Readonly<Partial<Record<NativePolicyOperation, string>>>;
 type Source = Readonly<{
   id: string;
   name: string;
@@ -33,6 +35,7 @@ type Source = Readonly<{
   monitoringRevision?: string;
   additionRevision?: string;
   commandRevisions?: CommandRevisions;
+  policyRevisions?: PolicyRevisions;
 }>;
 type Browser = ReturnType<typeof createWebBrowserAdmission>;
 type Grants = Pick<ProductionOAuthReadGrantStore, "activate" | "revokeGrant">;
@@ -59,6 +62,7 @@ function safeSources(
   monitoring = false,
   addition = false,
   commands: readonly NativeCommandOperation[] = [],
+  policies: readonly NativePolicyOperation[] = [],
 ) {
   if (
     !Array.isArray(input) ||
@@ -89,7 +93,16 @@ function safeSources(
                 typeof row.commandRevisions?.[op] !== "string" ||
                 !/^[0-9a-f]{64}$/u.test(row.commandRevisions[op]!),
             )
-          : row.commandRevisions !== undefined),
+          : row.commandRevisions !== undefined) ||
+        (policies.length
+          ? !row.policyRevisions ||
+            Object.keys(row.policyRevisions).length !== policies.length ||
+            policies.some(
+              (op) =>
+                typeof row.policyRevisions?.[op] !== "string" ||
+                !/^[0-9a-f]{64}$/u.test(row.policyRevisions[op]!),
+            )
+          : row.policyRevisions !== undefined),
     )
   )
     return null;
@@ -101,6 +114,7 @@ function safeSources(
       monitoringRevision,
       additionRevision,
       commandRevisions,
+      policyRevisions,
     }) => ({
       id,
       name,
@@ -111,6 +125,13 @@ function safeSources(
         ? {
             commandRevisions: Object.fromEntries(
               commands.map((op) => [op, commandRevisions[op]!]),
+            ),
+          }
+        : {}),
+      ...(policyRevisions
+        ? {
+            policyRevisions: Object.fromEntries(
+              policies.map((op) => [op, policyRevisions[op]!]),
             ),
           }
         : {}),
@@ -200,6 +221,7 @@ export function createProductionOAuthInteraction({
   enableReleaseGrabWrite = false,
   enableMonitoringBulk = false,
   enableAdditionBulk = false,
+  enablePolicyWrite = false,
   now = Date.now,
 }: Readonly<{
   provider: Provider;
@@ -222,6 +244,7 @@ export function createProductionOAuthInteraction({
   enableReleaseGrabWrite?: boolean;
   enableMonitoringBulk?: boolean;
   enableAdditionBulk?: boolean;
+  enablePolicyWrite?: boolean;
   now?: () => number;
 }>) {
   if (
@@ -244,6 +267,7 @@ export function createProductionOAuthInteraction({
       monitoringRevisions?: Readonly<Record<string, string>>;
       additionRevisions?: Readonly<Record<string, string>>;
       commandRevisions?: Readonly<Record<string, CommandRevisions>>;
+      policyRevisions?: Readonly<Record<string, PolicyRevisions>>;
       expires: number;
     }
   >();
@@ -260,6 +284,7 @@ export function createProductionOAuthInteraction({
     monitoringRevisions: Readonly<Record<string, string>> | undefined,
     additionRevisions: Readonly<Record<string, string>> | undefined,
     commandRevisions: Readonly<Record<string, CommandRevisions>> | undefined,
+    policyRevisions: Readonly<Record<string, PolicyRevisions>> | undefined,
     expires: number,
   ) =>
     createHmac("sha256", csrfKey)
@@ -278,6 +303,7 @@ export function createProductionOAuthInteraction({
             monitoringRevisions?.[id] ?? null,
             additionRevisions?.[id] ?? null,
             commandRevisions?.[id] ?? null,
+            policyRevisions?.[id] ?? null,
           ]),
           expires,
         ]),
@@ -325,6 +351,7 @@ export function createProductionOAuthInteraction({
       enableReleaseGrabWrite,
       enableMonitoringBulk,
       enableAdditionBulk,
+      enablePolicyWrite,
     );
     const scope = requestedScopes?.join(" ");
     const commands: NativeCommandOperation[] = [
@@ -333,6 +360,14 @@ export function createProductionOAuthInteraction({
         : []),
       ...(requestedScopes?.includes("release:grab")
         ? ["release-grab" as const]
+        : []),
+    ];
+    const policies: NativePolicyOperation[] = [
+      ...(requestedScopes?.includes("series:policy")
+        ? ["series-policy" as const]
+        : []),
+      ...(requestedScopes?.includes("season:policy")
+        ? ["season-policy" as const]
         : []),
     ];
     const monitoring = requestedScopes?.includes("monitoring:write") === true;
@@ -379,6 +414,7 @@ export function createProductionOAuthInteraction({
           monitoring,
           addition,
           commands,
+          policies,
         );
         if (!visible) return reply(response, 403);
         if (!pending.has(uid) && pending.size >= 32)
@@ -403,6 +439,11 @@ export function createProductionOAuthInteraction({
               visible.map((row) => [row.id, row.commandRevisions!]),
             )
           : undefined;
+        const policyRevisions = policies.length
+          ? Object.fromEntries(
+              visible.map((row) => [row.id, row.policyRevisions!]),
+            )
+          : undefined;
         const csrf = mac(
           uid,
           session.userId,
@@ -415,6 +456,7 @@ export function createProductionOAuthInteraction({
           monitoringRevisions,
           additionRevisions,
           commandRevisions,
+          policyRevisions,
           expires,
         );
         pending.set(uid, {
@@ -422,6 +464,7 @@ export function createProductionOAuthInteraction({
           ...(monitoringRevisions ? { monitoringRevisions } : {}),
           ...(additionRevisions ? { additionRevisions } : {}),
           ...(commandRevisions ? { commandRevisions } : {}),
+          ...(policyRevisions ? { policyRevisions } : {}),
           actor: session.userId,
           client,
           redirect,
@@ -447,18 +490,20 @@ export function createProductionOAuthInteraction({
           )
           .join("");
         const writing = requestedScopes.includes("preferences:write");
-        const explanation = commands.length
-          ? "Choisissez au plus deux sources HTTPS déjà autorisées pour chacune des commandes natives demandées. Chaque recherche ou saisie de release requiert votre confirmation explicite, peut provoquer un téléchargement et ne doit jamais être relancée automatiquement. Aucune clé API ne sera transmise. Les autres autorisations éventuelles sont décrites ci-dessus. Cet accès est révocable."
-          : addition
-            ? "Choisissez au plus deux sources HTTPS déjà autorisées séparément pour les ajouts natifs. Ce client pourra préparer un ajout exact et le soumettre uniquement après votre confirmation explicite de la destination et du mode. Une recherche peut être déclenchée uniquement si elle figure dans le choix confirmé. Vos clés API ne sont jamais transmises. Cet accès est révocable."
-            : monitoring
-              ? "Choisissez au plus deux sources HTTPS déjà autorisées séparément pour la surveillance native. Ce client pourra préparer puis modifier la surveillance d’un film ou d’un épisode précis seulement après votre confirmation explicite. Aucune recherche ou commande de téléchargement ne sera déclenchée directement, mais une activation peut autoriser des recherches automatiques futures dans Arr. Vos clés API ne sont jamais transmises. Cet accès est révocable." +
-                (writing
-                  ? " Vos préférences locales pourront également être modifiées après confirmation."
-                  : "")
-              : writing
-                ? "Choisissez au plus deux sources HTTPS. Vous autorisez ce client à lire et à modifier vos préférences locales d’un titre ou épisode précis après votre confirmation explicite. Vous pouvez révoquer cet accès. Aucune clé API ni commande d’écriture Arr ne sera transmise."
-                : "Choisissez au plus deux sources. Aucune clé API ni action d’écriture ne sera transmise.";
+        const explanation = policies.length
+          ? "Choisissez au plus deux sources Sonarr HTTPS déjà autorisées séparément pour chaque politique demandée. La surveillance globale, future ou saisonnière ne change qu’après aperçu et confirmation explicite ; aucune recherche ni modification implicite des épisodes. Une activation peut autoriser des recherches automatiques futures dans Arr. Cet accès est révocable, aucune clé API transmise."
+          : commands.length
+            ? "Choisissez au plus deux sources HTTPS déjà autorisées pour chacune des commandes natives demandées. Chaque recherche ou saisie de release requiert votre confirmation explicite, peut provoquer un téléchargement et ne doit jamais être relancée automatiquement. Aucune clé API ne sera transmise. Les autres autorisations éventuelles sont décrites ci-dessus. Cet accès est révocable."
+            : addition
+              ? "Choisissez au plus deux sources HTTPS déjà autorisées séparément pour les ajouts natifs. Ce client pourra préparer un ajout exact et le soumettre uniquement après votre confirmation explicite de la destination et du mode. Une recherche peut être déclenchée uniquement si elle figure dans le choix confirmé. Vos clés API ne sont jamais transmises. Cet accès est révocable."
+              : monitoring
+                ? "Choisissez au plus deux sources HTTPS déjà autorisées séparément pour la surveillance native. Ce client pourra préparer puis modifier la surveillance d’un film ou d’un épisode précis seulement après votre confirmation explicite. Aucune recherche ou commande de téléchargement ne sera déclenchée directement, mais une activation peut autoriser des recherches automatiques futures dans Arr. Vos clés API ne sont jamais transmises. Cet accès est révocable." +
+                  (writing
+                    ? " Vos préférences locales pourront également être modifiées après confirmation."
+                    : "")
+                : writing
+                  ? "Choisissez au plus deux sources HTTPS. Vous autorisez ce client à lire et à modifier vos préférences locales d’un titre ou épisode précis après votre confirmation explicite. Vous pouvez révoquer cet accès. Aucune clé API ni commande d’écriture Arr ne sera transmise."
+                  : "Choisissez au plus deux sources. Aucune clé API ni action d’écriture ne sera transmise.";
         const groupExplanation = requestedScopes.some(
           (value) =>
             value === "monitoring:bulk" ||
@@ -467,7 +512,7 @@ export function createProductionOAuthInteraction({
         )
           ? " Les groupes autorisés nécessitent une confirmation explicite du plan exact et chaque élément est contrôlé séparément. Un résultat ambigu arrête la suite ; aucun élément n’est relancé automatiquement."
           : "";
-        const html = `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Autoriser un client · ArrPilot</title><h1>Autoriser un client MCP</h1><p>${escape(clientName)} (${escape(client)}). Autorisations demandées (${addition || monitoring || commands.length ? "lecture et écritures natives explicitement limitées" : writing ? "lecture et écriture locale limitée" : "lecture seule"}) :</p><ul>${scopeRows}</ul><p>${explanation}${groupExplanation}</p><form method="post" action="${localPrivateInteractionPath + uid}"><input type="hidden" name="csrf" value="${csrf}">${rows || "<p>Aucune source approuvée disponible.</p>"}<button name="decision" value="approve">Autoriser</button> <button name="decision" value="deny">Refuser</button></form></html>`;
+        const html = `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Autoriser un client · ArrPilot</title><h1>Autoriser un client MCP</h1><p>${escape(clientName)} (${escape(client)}). Autorisations demandées (${addition || monitoring || commands.length || policies.length ? "lecture et écritures natives explicitement limitées" : writing ? "lecture et écriture locale limitée" : "lecture seule"}) :</p><ul>${scopeRows}</ul><p>${explanation}${groupExplanation}</p><form method="post" action="${localPrivateInteractionPath + uid}"><input type="hidden" name="csrf" value="${csrf}">${rows || "<p>Aucune source approuvée disponible.</p>"}<button name="decision" value="approve">Autoriser</button> <button name="decision" value="deny">Refuser</button></form></html>`;
         response
           .writeHead(200, {
             ...headers,
@@ -505,6 +550,7 @@ export function createProductionOAuthInteraction({
               row.monitoringRevisions,
               row.additionRevisions,
               row.commandRevisions,
+              row.policyRevisions,
               row.expires,
             ),
           ),
@@ -521,6 +567,7 @@ export function createProductionOAuthInteraction({
         monitoring,
         addition,
         commands,
+        policies,
       );
       if (
         !current ||
@@ -540,6 +587,11 @@ export function createProductionOAuthInteraction({
                   (op) =>
                     source.commandRevisions?.[op] ===
                     row.commandRevisions?.[id]?.[op],
+                ) &&
+                policies.every(
+                  (op) =>
+                    source.policyRevisions?.[op] ===
+                    row.policyRevisions?.[id]?.[op],
                 ),
             ),
         ) ||
@@ -572,6 +624,13 @@ export function createProductionOAuthInteraction({
             revisions: Object.fromEntries(
               form.sources.map((id) => [id, row.revisions[id]!]),
             ),
+            ...(policies.length
+              ? {
+                  policyRevisions: Object.fromEntries(
+                    form.sources.map((id) => [id, row.policyRevisions![id]!]),
+                  ),
+                }
+              : {}),
             ...(commands.length
               ? {
                   commandRevisions: Object.fromEntries(

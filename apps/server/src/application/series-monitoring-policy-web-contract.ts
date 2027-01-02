@@ -7,7 +7,7 @@ import {
   seriesMonitoringPolicyReceiptQuery,
   seriesMonitoringPolicyUndoQuery,
   seriesMonitoringPolicyHistoryQuery,
-} from "./active-series-monitoring-policy-execution.js";
+} from "./sonarr-policy-queries.js";
 const source = seriesMonitoringPolicyInspectQuery.shape.source,
   id = z.int().positive().max(2147483647);
 const identity = { source, seriesId: id, tvdbId: id };

@@ -11,6 +11,10 @@ import {
   type ProductionNativeAddition,
 } from "./production-native-addition-tools.js";
 import {
+  registerProductionNativePolicyTools,
+  type ProductionNativePolicy,
+} from "./production-native-policy-tools.js";
+import {
   registerProductionNativeMonitoringTools,
   type ProductionNativeMonitoring,
 } from "./production-native-monitoring-tools.js";
@@ -713,6 +717,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   productionScopeGating?: true;
   productionPreferenceWrite?: true;
   productionNativeMonitoring?: ProductionNativeMonitoring;
+  productionNativePolicy?: ProductionNativePolicy;
   productionNativeAddition?: ProductionNativeAddition;
   productionNativeCommands?: ProductionNativeCommands;
   productionNativeGroup?: ProductionNativeGroup;
@@ -874,6 +879,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
     throw new Error("Production preference-write endpoint unavailable");
   if (
     (options.productionNativeMonitoring ||
+      options.productionNativePolicy ||
       options.productionNativeAddition ||
       options.productionNativeCommands ||
       options.productionNativeGroup) &&
@@ -1004,6 +1010,16 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           server,
           authInfo,
           options.productionNativeMonitoring,
+        );
+      if (
+        authInfo &&
+        options.productionScopeGating &&
+        options.productionNativePolicy
+      )
+        registerProductionNativePolicyTools(
+          server,
+          authInfo,
+          options.productionNativePolicy,
         );
       if (
         authInfo &&
@@ -7928,6 +7944,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         options.writePersonalPreference !== undefined &&
         options.readPersonalPreference !== undefined,
       enableMonitoringWrite: options.productionNativeMonitoring !== undefined,
+      enablePolicyWrite: options.productionNativePolicy !== undefined,
       enableAdditionWrite: options.productionNativeAddition !== undefined,
       enableTargetedSearchWrite:
         options.productionNativeCommands?.targeted === true,

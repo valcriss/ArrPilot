@@ -503,3 +503,33 @@ test("production MCP groups are independent default-off extensions to admitted s
     }),
   ).toBeNull();
 });
+
+test("native MCP policy is explicit and independent of episode MCP write", () => {
+  const withPolicy = {
+    ...env,
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/approval.json",
+    ARRPILOT_PRODUCTION_MCP: "1",
+    ARRPILOT_PRODUCTION_NATIVE_MONITORING: "1",
+    ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY: "1",
+  };
+  expect(readProductionWebRuntimeConfig(withPolicy)).not.toHaveProperty(
+    "mcpPolicyWriteEnabled",
+  );
+  const optIn = { ...withPolicy, ARRPILOT_PRODUCTION_MCP_POLICY_WRITE: "1" };
+  expect(readProductionWebRuntimeConfig(optIn)).toHaveProperty(
+    "mcpPolicyWriteEnabled",
+    true,
+  );
+  expect(readProductionWebRuntimeConfig(optIn)).not.toHaveProperty(
+    "mcpMonitoringWriteEnabled",
+  );
+  for (const [key, value] of [
+    ["ARRPILOT_PRODUCTION_MCP", "0"],
+    ["ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY", "0"],
+    ["ARRPILOT_PRODUCTION_NATIVE_MONITORING", "0"],
+    ["ARRPILOT_PRODUCTION_MCP_POLICY_WRITE", "yes"],
+  ])
+    expect(
+      readProductionWebRuntimeConfig({ ...optIn, [key!]: value }),
+    ).toBeNull();
+});

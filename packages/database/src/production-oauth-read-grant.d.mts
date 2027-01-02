@@ -13,6 +13,7 @@ export type ProductionOAuthReadGrantOptions = Readonly<{
   enableReleaseGrabWrite?: boolean;
   enableMonitoringBulk?: boolean;
   enableAdditionBulk?: boolean;
+  enablePolicyWrite?: boolean;
 }>;
 export type ProductionReadGrant = Readonly<{
   id: string;
@@ -30,6 +31,8 @@ export type ProductionReadGrant = Readonly<{
     | "monitoring:bulk"
     | "media:bulk"
     | "series:bulk"
+    | "series:policy"
+    | "season:policy"
   )[];
   sources: readonly string[];
   expiresAtMs: number;
@@ -57,6 +60,8 @@ export type ProductionReadGrantList = Readonly<{
       | "monitoring:bulk"
       | "media:bulk"
       | "series:bulk"
+      | "series:policy"
+      | "season:policy"
     )[];
     createdAtMs: number;
     refreshedAtMs: number;
@@ -180,7 +185,51 @@ export function nativeCommandLedgerAttribution(
 export function productionNativeCommandBinding(
   value: unknown,
 ): NativeCommandExactBinding | null;
+export type NativePolicyOperation = "series-policy" | "season-policy";
+export type NativePolicyExactBinding = Readonly<{
+  actor: string;
+  source: string;
+  operation: NativePolicyOperation;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+}>;
+declare const nativePolicyAuthorityMarker: unique symbol;
+export type ProductionNativePolicyAuthority = Readonly<{
+  kind: "production-native-policy";
+  [nativePolicyAuthorityMarker]: true;
+}>;
+export function isProductionNativePolicyAuthority(
+  value: unknown,
+): value is ProductionNativePolicyAuthority;
+export function productionNativePolicyStamp(value: unknown): string | null;
+export function checkProductionNativePolicyAuthority(
+  value: unknown,
+  db: DatabaseSync,
+  exact: NativePolicyExactBinding,
+  now: number,
+): boolean;
+export function nativePolicyLedgerAttribution(
+  value: unknown,
+  exact: NativePolicyExactBinding,
+  intentId: string,
+): Readonly<{ stamp: string; mac: string }> | null;
 export interface ProductionOAuthReadGrantStore {
+  policyConsentRevision(
+    actor: string,
+    source: string,
+    operation: NativePolicyOperation,
+    sessionDigest: Uint8Array,
+  ): Promise<string | null>;
+  nativePolicyAuthority(
+    clientId: string,
+    grantId: string,
+    accountId: string,
+    source: string,
+    operation: NativePolicyOperation,
+    expiresAtSeconds: number,
+    signal: AbortSignal,
+  ): ProductionNativePolicyAuthority | null;
   monitoringConsentRevision(
     actor: string,
     source: string,
@@ -255,6 +304,9 @@ export interface ProductionOAuthReadGrantStore {
       revisions: Readonly<Record<string, string>>;
       monitoringRevisions?: Readonly<Record<string, string>>;
       additionRevisions?: Readonly<Record<string, string>>;
+      policyRevisions?: Readonly<
+        Record<string, Readonly<Partial<Record<NativePolicyOperation, string>>>>
+      >;
       commandRevisions?: Readonly<
         Record<
           string,

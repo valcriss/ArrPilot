@@ -5,6 +5,25 @@ import {
   createActiveArrConnections,
 } from "./active-arr-connection.js";
 import { expect, test, vi } from "vitest";
+const productionPolicyAuth = vi.hoisted(() =>
+  Object.freeze({ kind: "production-native-policy" }),
+);
+const otherPolicyAuth = vi.hoisted(() =>
+  Object.freeze({ kind: "production-native-policy", other: true }),
+);
+vi.mock("@arrpilot/database", async (original) => ({
+  ...(await original<typeof import("@arrpilot/database")>()),
+  isProductionNativePolicyAuthority: (v: unknown) =>
+    v === productionPolicyAuth || v === otherPolicyAuth,
+  productionNativePolicyStamp: (v: unknown) =>
+    v === productionPolicyAuth
+      ? "original-grant"
+      : v === otherPolicyAuth
+        ? "foreign-grant"
+        : null,
+}));
+import type { ProductionNativePolicyCapability } from "./native-policy-credential.js";
+
 import { createWebSessionToken } from "@arrpilot/security";
 import { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
 import { createActiveSeasonMonitoringPolicyAccess } from "./active-season-monitoring-policy-access.js";
@@ -1064,4 +1083,110 @@ test("MCP catalogue binds season policy to exact source, OAuth consent, session 
   } finally {
     cat.consent.close();
   }
+});
+
+test("production season policy proof and material use only the opaque grant, with GET-only reconciliation", async () => {
+  const f = fixture();
+  const cap: ProductionNativePolicyCapability = {
+    actor: "owner",
+    scope: "library:read season:policy",
+    channel: "mcp",
+    productionAuthority:
+      productionPolicyAuth as unknown as ProductionNativePolicyCapability["productionAuthority"],
+    permission: {
+      signal: new AbortController().signal,
+      stillSignedIn: vi.fn(async () => true),
+    },
+  };
+  f.qualify();
+  f.enable();
+  expect(await f.service.prepare(cap, query)).toEqual({
+    state: "not-submitted",
+  });
+  expect(f.exchange).not.toHaveBeenCalled();
+  let live = true;
+  const readBinding = vi.fn<
+    NonNullable<Store["readProductionSeasonMonitoringPolicyBinding"]>
+  >(async (_actor, _id, _url, _address, _digest, credential) =>
+    live && credential === cap.productionAuthority
+      ? {
+          id: source,
+          kind: "sonarr",
+          baseUrl,
+          revision,
+          activationId,
+          writeEpoch,
+        }
+      : null,
+  );
+  const readKey = vi.fn<
+    NonNullable<Store["readProductionSeasonMonitoringPolicyKey"]>
+  >(async (_actor, _id, _url, _address, _digest, credential) =>
+    live && credential === cap.productionAuthority
+      ? Buffer.from("fictional-key")
+      : null,
+  );
+  Object.assign(f.store, {
+    readProductionSeasonMonitoringPolicyBinding: readBinding,
+    readProductionSeasonMonitoringPolicyKey: readKey,
+  });
+  const review = await f.service.prepare(cap, query);
+  expect(review.state).toBe("season-policy-review");
+  if (review.state !== "season-policy-review") throw Error("review");
+  const proof = { source, proof: review.proof };
+  expect(
+    await f.service.execute(
+      {
+        ...cap,
+        productionAuthority:
+          otherPolicyAuth as unknown as ProductionNativePolicyCapability["productionAuthority"],
+      },
+      proof,
+    ),
+  ).toEqual({ state: "not-submitted" });
+  expect(
+    await f.service.execute(
+      { ...f.cap, scope: cap.scope, channel: "mcp" },
+      proof,
+    ),
+  ).toEqual({ state: "not-submitted" });
+  expect(f.dispatch).not.toHaveBeenCalled();
+  f.lose();
+  const uncertain = await f.service.execute(cap, proof);
+  expect(uncertain).toMatchObject({
+    state: "journal-result",
+    result: { receipt: { state: "outcome-unknown", channel: "mcp" } },
+  });
+  expect(f.dispatch).toHaveBeenCalledOnce();
+  const receiptQuery = { source, operationId: review.proof };
+  expect(await f.service.readReceipt(cap, receiptQuery)).toMatchObject({
+    receipt: { state: "outcome-unknown" },
+  });
+  live = false;
+  expect(await f.service.reconcileReceipt(cap, receiptQuery)).toEqual({
+    state: "not-submitted",
+  });
+  live = true;
+  expect(await f.service.reconcileReceipt(cap, receiptQuery)).toMatchObject({
+    receipt: { state: "change-observed" },
+  });
+  expect(f.dispatch).toHaveBeenCalledOnce();
+  expect(await f.service.prepareUndo(cap, receiptQuery)).toMatchObject({
+    state: "season-policy-undo-review",
+  });
+  expect(readBinding).toHaveBeenCalled();
+  expect(readKey).toHaveBeenCalled();
+  expect(
+    f.store.readActiveSeasonMonitoringPolicyBinding,
+  ).not.toHaveBeenCalled();
+  expect(f.store.readActiveSeasonMonitoringPolicyKey).not.toHaveBeenCalled();
+  expect(f.store.readActiveArrBinding).not.toHaveBeenCalled();
+  expect(f.store.readActiveArrKey).not.toHaveBeenCalled();
+  expect(
+    f.run.mock.calls.every((args) => args[3] === cap.productionAuthority),
+  ).toBe(true);
+  vi.mocked(cap.permission.stillSignedIn).mockResolvedValue(false);
+  expect(await f.service.readReceipt(cap, receiptQuery)).toEqual({
+    state: "not-submitted",
+  });
 });

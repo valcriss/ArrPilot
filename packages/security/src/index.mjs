@@ -26,6 +26,8 @@ export {
   productionOAuthMonitoringBulkScope,
   productionOAuthMovieAdditionBulkScope,
   productionOAuthSeriesAdditionBulkScope,
+  productionOAuthSeriesPolicyScope,
+  productionOAuthSeasonPolicyScope,
   parseProductionOAuthGrantScopes,
   productionOAuthGrantScopeSubset,
 } from "./production-oauth-read-scopes.mjs";

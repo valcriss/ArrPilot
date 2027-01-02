@@ -10,6 +10,10 @@ import { test } from "node:test";
 import {
   createProductionOAuthReadGrantStore,
   productionNativeCommandBinding,
+  isProductionNativePolicyAuthority,
+  productionNativePolicyStamp,
+  checkProductionNativePolicyAuthority,
+  nativePolicyLedgerAttribution,
   isProductionNativeCommandAuthority,
   isProductionNativeMonitoringAuthority,
   productionNativeMonitoringStamp,
@@ -163,6 +167,7 @@ async function fixture(t) {
     monitoringRevisions,
     additionRevisions,
     commandRevisions,
+    policyRevisions,
   ) =>
     store.activate({
       clientId,
@@ -174,6 +179,7 @@ async function fixture(t) {
       ...(monitoringRevisions ? { monitoringRevisions } : {}),
       ...(additionRevisions ? { additionRevisions } : {}),
       ...(commandRevisions ? { commandRevisions } : {}),
+      ...(policyRevisions ? { policyRevisions } : {}),
       revisions: Object.fromEntries(
         sources.map((id) => [
           id,
@@ -2362,4 +2368,253 @@ test("group qualifiers bind native authority to the exact grant, family, parent 
   assert.equal(addition("group", group), null);
   disabled.close();
   store.close();
+});
+
+test("production policy grants require exact independent native approvals, MFA, client and operation epochs", async (t) => {
+  t.mock.method(Date, "now", () => start);
+  const f = await fixture(t);
+  const store = f.create({ enablePolicyWrite: true }),
+    disabled = f.create();
+  const activation = "55555555-5555-4555-8555-555555555555";
+  const seriesEpoch = "66666666-6666-4666-8666-666666666666",
+    seasonEpoch = "77777777-7777-4777-8777-777777777777";
+  f.sql((db) => {
+    db.prepare("DELETE FROM arr_instance_connections WHERE instance_id=?").run(
+      sourceA,
+    );
+    db.prepare(
+      "INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)",
+    ).run(
+      sourceA,
+      "https://synthetic.invalid/",
+      "fixture-envelope",
+      "192.168.244.1",
+      "4.0.20.3014",
+      start,
+      activation,
+    );
+    db.prepare("INSERT INTO arr_series_policy_grants VALUES(?,?,?,?,?)").run(
+      "owner",
+      sourceA,
+      activation,
+      seriesEpoch,
+      start,
+    );
+    db.prepare("INSERT INTO arr_season_policy_grants VALUES(?,?,?,?,?)").run(
+      "owner",
+      sourceA,
+      activation,
+      seasonEpoch,
+      start,
+    );
+  });
+  const series = await store.policyConsentRevision(
+      "owner",
+      sourceA,
+      "series-policy",
+      digestA,
+    ),
+    season = await store.policyConsentRevision(
+      "owner",
+      sourceA,
+      "season-policy",
+      digestA,
+    );
+  assert.match(series, /^[a-f0-9]{64}$/u);
+  assert.match(season, /^[a-f0-9]{64}$/u);
+  assert.notEqual(series, season);
+  assert.equal(
+    await store.policyConsentRevision(
+      "owner",
+      sourceB,
+      "series-policy",
+      digestA,
+    ),
+    null,
+  );
+  assert.equal(
+    await store.policyConsentRevision(
+      "other",
+      sourceA,
+      "series-policy",
+      digestOther,
+    ),
+    null,
+  );
+  assert.equal(
+    await disabled.policyConsentRevision(
+      "owner",
+      sourceA,
+      "series-policy",
+      digestA,
+    ),
+    null,
+  );
+  assert.equal(
+    await store.policyConsentRevision(
+      "owner",
+      sourceA,
+      "movie-monitoring",
+      digestA,
+    ),
+    null,
+  );
+  const activate = (id, scope, revisions, client = chatgpt, instance = store) =>
+    f.activate(
+      instance,
+      id,
+      client,
+      [sourceA],
+      digestA,
+      "owner",
+      scope,
+      undefined,
+      undefined,
+      undefined,
+      revisions,
+    );
+  const seriesScope = "library:read series:policy",
+    both = "library:read series:policy season:policy";
+  const seriesRevisions = { [sourceA]: { "series-policy": series } },
+    bothRevisions = {
+      [sourceA]: { "series-policy": series, "season-policy": season },
+    };
+  assert.equal(await activate("missing", seriesScope, undefined), false);
+  assert.equal(
+    await activate("wrong", seriesScope, {
+      [sourceA]: { "series-policy": season },
+    }),
+    false,
+  );
+  assert.equal(await activate("extra", seriesScope, bothRevisions), false);
+  assert.equal(
+    await activate("disabled", both, bothRevisions, chatgpt, disabled),
+    false,
+  );
+  assert.equal(await activate("series", seriesScope, seriesRevisions), true);
+  assert.equal(await activate("both", both, bothRevisions), true);
+  assert.equal(
+    await activate("foreign", both, bothRevisions, registered),
+    true,
+  );
+  assert.equal(await activate("read", "library:read", undefined), true);
+  assert.deepEqual((await store.read(chatgpt, "both")).additionalScopes, [
+    "series:policy",
+    "season:policy",
+  ]);
+  f.sql((db) => {
+    assert.equal(
+      db
+        .prepare("SELECT count(*) AS n FROM arr_episode_monitoring_grants")
+        .get().n,
+      0,
+    );
+    assert.equal(
+      db
+        .prepare("SELECT count(*) AS n FROM oauth_prod_native_policy_bindings")
+        .get().n,
+      5,
+    );
+  });
+  const signal = new globalThis.AbortController(),
+    expiry = Math.floor(start / 1000) + 60;
+  const authority = (grant, operation, client = chatgpt, source = sourceA) =>
+    store.nativePolicyAuthority(
+      client,
+      grant,
+      "owner",
+      source,
+      operation,
+      expiry,
+      signal.signal,
+    );
+  const a = authority("both", "series-policy"),
+    b = authority("both", "season-policy"),
+    foreign = authority("foreign", "series-policy", registered);
+  assert.ok(
+    isProductionNativePolicyAuthority(a) &&
+      isProductionNativePolicyAuthority(b) &&
+      isProductionNativePolicyAuthority(foreign),
+  );
+  assert.equal(isProductionNativeMonitoringAuthority(a), false);
+  assert.equal(isProductionNativeCommandAuthority(a), false);
+  assert.equal(authority("series", "season-policy"), null);
+  assert.equal(authority("read", "series-policy"), null);
+  assert.equal(authority("both", "series-policy", registered), null);
+  assert.equal(authority("both", "series-policy", chatgpt, sourceB), null);
+  assert.notEqual(
+    productionNativePolicyStamp(a),
+    productionNativePolicyStamp(b),
+  );
+  assert.notEqual(
+    productionNativePolicyStamp(a),
+    productionNativePolicyStamp(foreign),
+  );
+  const exact = f.sql((db) => {
+    const row = db
+      .prepare(
+        "SELECT binding_revision AS revision FROM oauth_prod_native_policy_bindings WHERE source_id=? AND operation=? LIMIT 1",
+      )
+      .get(sourceA, "series-policy");
+    return {
+      actor: "owner",
+      source: sourceA,
+      operation: "series-policy",
+      revision: row.revision,
+      activationId: activation,
+      writeEpoch: seriesEpoch,
+    };
+  });
+  const intent = "88888888-8888-4888-8888-888888888888";
+  const original = nativePolicyLedgerAttribution(a, exact, intent);
+  assert.ok(original);
+  assert.equal(nativePolicyLedgerAttribution(b, exact, intent), null);
+  assert.notDeepEqual(
+    nativePolicyLedgerAttribution(foreign, exact, intent),
+    original,
+  );
+  f.sql((db) => {
+    assert.equal(
+      checkProductionNativePolicyAuthority(a, db, exact, start),
+      true,
+    );
+    assert.equal(
+      checkProductionNativePolicyAuthority(b, db, exact, start),
+      false,
+    );
+    assert.equal(
+      checkProductionNativePolicyAuthority(
+        a,
+        db,
+        { ...exact, source: sourceB },
+        start,
+      ),
+      false,
+    );
+  });
+
+  f.sql((db) =>
+    db
+      .prepare("DELETE FROM arr_series_policy_grants WHERE instance_id=?")
+      .run(sourceA),
+  );
+  assert.equal(authority("both", "series-policy"), null);
+  f.sql((db) =>
+    assert.equal(
+      checkProductionNativePolicyAuthority(a, db, exact, start),
+      false,
+    ),
+  );
+  assert.deepEqual(
+    nativePolicyLedgerAttribution(a, exact, intent),
+    original,
+    "original attribution remains only for conservative settlement",
+  );
+  assert.ok(authority("both", "season-policy"));
+  assert.equal(await store.revokeGrant(chatgpt, "both", "owner"), true);
+  assert.equal(authority("both", "season-policy"), null);
+  signal.abort();
+  assert.equal(authority("foreign", "series-policy", registered), null);
+  store.close();
+  disabled.close();
 });

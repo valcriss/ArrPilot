@@ -1,3 +1,4 @@
+import { assertNativeSonarrPolicyOAuth } from "./native-sonarr-policy-oauth-proof.mjs";
 import {
   seedFictionalPasswordCredential,
   recordFictionalMfaSession,
@@ -68,6 +69,8 @@ export async function assertNativeSonarrSeasonMonitoringPolicy(
       payload(1, regular.monitored),
       payload(0, !special.monitored),
       payload(0, special.monitored),
+      payload(1, !regular.monitored),
+      payload(1, regular.monitored),
       payload(1, !regular.monitored),
       payload(1, regular.monitored),
     ],
@@ -470,8 +473,31 @@ async function durable({
         [review.proof, "change-observed", null],
       ],
     );
+    await assertNativeSonarrPolicyOAuth({
+      lease,
+      execution: exec,
+      actor,
+      sessionDigest: token,
+      source: sourceId,
+      revision: access.revision,
+      seriesId,
+      tvdbId,
+      operation: "season-policy",
+      change: {
+        seasonNumber: 1,
+        monitored: !beforeEnabled,
+        includeSpecials: false,
+      },
+      undoChange: {
+        seasonNumber: 1,
+        monitored: beforeEnabled,
+        includeSpecials: false,
+      },
+      writes,
+    });
+    assert.equal(writes.length, 8);
     process.stdout.write(
-      "Durable Sonarr season flag: exact MFA grant, real native lost response, SQLite reopen, GET-only reconciliation, explicit inverse, immutable history, no replay.\n",
+      "Durable Sonarr season flag: independent Web and production OAuth grant credentials through pinned Sonarr, real native lost response, SQLite reopen, GET-only reconciliation, explicit inverse, immutable history, no replay.\n",
     );
   } finally {
     if (lease?.status === "verified") await lease.release();

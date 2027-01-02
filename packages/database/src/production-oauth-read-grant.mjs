@@ -137,6 +137,37 @@ export function checkProductionNativeAdditionAuthority(value, db, exact, now) {
 export function nativeAdditionLedgerAttribution(value, exact, intentId) {
   return nativeAdditionCredential(value)?.attribution(exact, intentId) ?? null;
 }
+const policyOperation = (value) =>
+  value === "series-policy" || value === "season-policy";
+const policyScope = (operation) =>
+  operation === "series-policy"
+    ? "series:policy"
+    : operation === "season-policy"
+      ? "season:policy"
+      : null;
+const policyOperations = (scopes) =>
+  ["series-policy", "season-policy"].filter((op) =>
+    scopes.includes(policyScope(op)),
+  );
+const includesPolicy = (scopes) => policyOperations(scopes).length > 0;
+const nativePolicyCredentials = new WeakMap();
+function nativePolicyCredential(value) {
+  return value && typeof value === "object"
+    ? (nativePolicyCredentials.get(value) ?? null)
+    : null;
+}
+export function isProductionNativePolicyAuthority(value) {
+  return nativePolicyCredential(value) !== null;
+}
+export function productionNativePolicyStamp(value) {
+  return nativePolicyCredential(value)?.stamp ?? null;
+}
+export function checkProductionNativePolicyAuthority(value, db, exact, now) {
+  return nativePolicyCredential(value)?.check(db, exact, now) === true;
+}
+export function nativePolicyLedgerAttribution(value, exact, intentId) {
+  return nativePolicyCredential(value)?.attribution(exact, intentId) ?? null;
+}
 const commandOperation = (value) =>
   value === "targeted-search" || value === "release-grab";
 const commandScope = (operation) =>
@@ -202,7 +233,8 @@ function liveRoleScope(db, actor, scopes) {
       row.roleKey === "observer") ||
       ((scopes.includes("monitoring:write") ||
         includesAddition(scopes) ||
-        includesCommand(scopes)) &&
+        includesCommand(scopes) ||
+        includesPolicy(scopes)) &&
         row.roleKey !== "administrator")
       ? null
       : { kind: "builtin" };
@@ -211,7 +243,8 @@ function liveRoleScope(db, actor, scopes) {
     scopes.includes("preferences:write") ||
     scopes.includes("monitoring:write") ||
     includesAddition(scopes) ||
-    includesCommand(scopes)
+    includesCommand(scopes) ||
+    includesPolicy(scopes)
   )
     return null;
   const account = readAccountMfaState(db, actor);
@@ -255,6 +288,7 @@ export function createProductionOAuthReadGrantStore(
     enableReleaseGrabWrite = false,
     enableMonitoringBulk = false,
     enableAdditionBulk = false,
+    enablePolicyWrite = false,
   },
 ) {
   let url;
@@ -385,6 +419,7 @@ export function createProductionOAuthReadGrantStore(
       enableReleaseGrabWrite,
       enableMonitoringBulk,
       enableAdditionBulk,
+      enablePolicyWrite,
     );
     if (
       !scopes ||
@@ -728,6 +763,105 @@ export function createProductionOAuthReadGrantStore(
       )
     );
   }
+  function readPolicyBinding(db, actor, source, operation) {
+    if (
+      !policyOperation(operation) ||
+      !db
+        .prepare(
+          "SELECT 1 FROM user_accounts u JOIN roles r ON r.key=u.role_key WHERE u.id=? AND u.is_active=1 AND r.key='administrator' AND r.is_builtin=1",
+        )
+        .get(actor) ||
+      db
+        .prepare("SELECT write_hold FROM arr_command_ledger_state WHERE id=1")
+        .get()?.write_hold !== 0
+    )
+      return null;
+    // Both table names are closed constants, never supplied by a caller.
+    const table =
+      operation === "series-policy"
+        ? "arr_series_policy_grants"
+        : "arr_season_policy_grants";
+    const row = db
+      .prepare(
+        `SELECT source.kind,c.base_url AS baseUrl,c.api_key_envelope AS envelope,c.address,c.activated_at_ms AS activated,c.version,c.activation_id AS activationId,p.write_epoch AS writeEpoch
+      FROM arr_instance_grants grant_row JOIN arr_instances source ON source.id=grant_row.instance_id JOIN arr_instance_connections c ON c.instance_id=source.id
+      JOIN ${table} p ON p.user_id=grant_row.user_id AND p.instance_id=source.id AND p.activation_id=c.activation_id
+      WHERE grant_row.user_id=? AND grant_row.instance_id=? AND ${currentSource}`,
+      )
+      .get(actor, source);
+    if (
+      !row ||
+      row.kind !== "sonarr" ||
+      row.version !== "4.0.20.3014" ||
+      typeof row.baseUrl !== "string" ||
+      !row.baseUrl.startsWith("https://") ||
+      !nativeEpoch(row.activationId) ||
+      !nativeEpoch(row.writeEpoch)
+    )
+      return null;
+    return {
+      operation,
+      revision: createHash("sha256")
+        .update(
+          JSON.stringify([
+            source,
+            row.kind,
+            row.baseUrl,
+            row.envelope,
+            row.address,
+            String(row.activated),
+            row.version,
+            row.activationId,
+          ]),
+        )
+        .digest("hex"),
+      activationId: row.activationId,
+      writeEpoch: row.writeEpoch,
+    };
+  }
+  const policyConsentRevision = (actor, sessionId, source, binding) =>
+    digest(
+      "native-policy-consent-review",
+      actor,
+      sessionId,
+      source,
+      binding.operation,
+      binding.revision,
+      binding.activationId,
+      binding.writeEpoch,
+    );
+  const policyBindingMac = (row, source, binding) =>
+    digest(
+      "native-policy-binding",
+      row.grant_digest,
+      row.user_id,
+      row.client_digest,
+      row.approval_session_id,
+      source,
+      binding.operation,
+      binding.revision,
+      binding.activationId,
+      binding.writeEpoch,
+    );
+  function checkedPolicyBinding(db, row, source, binding) {
+    const saved = db
+      .prepare(
+        "SELECT operation,binding_revision AS revision,activation_id AS activationId,write_epoch AS writeEpoch,binding_mac AS mac FROM oauth_prod_native_policy_bindings WHERE grant_digest=? AND source_id=? AND operation=?",
+      )
+      .get(row.grant_digest, source, binding.operation);
+    return (
+      !!saved &&
+      saved.operation === binding.operation &&
+      saved.revision === binding.revision &&
+      saved.activationId === binding.activationId &&
+      saved.writeEpoch === binding.writeEpoch &&
+      reference(saved.mac) &&
+      timingSafeEqual(
+        Buffer.from(policyBindingMac(row, source, binding), "hex"),
+        Buffer.from(saved.mac, "hex"),
+      )
+    );
+  }
   function selected(db, row, now) {
     if (!row || row.revoked !== 0 || row.expires_at_ms <= now) return null;
     const additionalScopes = readScopeSet(db, row);
@@ -917,6 +1051,38 @@ export function createProductionOAuthReadGrantStore(
         secret.fill(0);
       }
     },
+    async policyConsentRevision(actor, source, operation, sessionDigest) {
+      if (
+        !enablePolicyWrite ||
+        !policyOperation(operation) ||
+        !identifier(actor) ||
+        !sourceId(source) ||
+        !(sessionDigest instanceof Uint8Array) ||
+        sessionDigest.length !== 32
+      )
+        return null;
+      const secret = Buffer.from(sessionDigest);
+      try {
+        return operate((db, now) => {
+          const session = db
+            .prepare(
+              `SELECT session.id AS id FROM web_sessions session JOIN user_accounts account ON account.id=session.user_id JOIN roles role ON role.key=account.role_key WHERE session.user_id=? AND session.token_digest=? AND ${currentSession}`,
+            )
+            .get(actor, secret, now, now, now);
+          if (
+            !session ||
+            readLiveSessionAssurance(db, session.id, actor, now) !== "mfa"
+          )
+            return null;
+          const binding = readPolicyBinding(db, actor, source, operation);
+          return binding && binding.operation === operation
+            ? policyConsentRevision(actor, session.id, source, binding)
+            : null;
+        });
+      } finally {
+        secret.fill(0);
+      }
+    },
     async activate({
       clientId,
       grantId,
@@ -927,6 +1093,7 @@ export function createProductionOAuthReadGrantStore(
       monitoringRevisions,
       additionRevisions,
       commandRevisions,
+      policyRevisions,
       scope = "library:read",
     } = {}) {
       const kind = clientKind(clientId),
@@ -939,6 +1106,7 @@ export function createProductionOAuthReadGrantStore(
           enableReleaseGrabWrite,
           enableMonitoringBulk,
           enableAdditionBulk,
+          enablePolicyWrite,
         );
       if (
         !kind ||
@@ -990,7 +1158,27 @@ export function createProductionOAuthReadGrantStore(
                 )
               );
             })
-          : commandRevisions !== undefined)
+          : commandRevisions !== undefined) ||
+        (includesPolicy(scopes)
+          ? !policyRevisions ||
+            typeof policyRevisions !== "object" ||
+            Array.isArray(policyRevisions) ||
+            Object.keys(policyRevisions).length !== sources.length ||
+            sources.some((source) => {
+              const revisions = policyRevisions[source],
+                operations = policyOperations(scopes);
+              return (
+                !revisions ||
+                typeof revisions !== "object" ||
+                Array.isArray(revisions) ||
+                Object.keys(revisions).length !== operations.length ||
+                operations.some(
+                  (op) =>
+                    !Object.hasOwn(revisions, op) || !reference(revisions[op]),
+                )
+              );
+            })
+          : policyRevisions !== undefined)
       )
         return false;
       const secret = Buffer.from(sessionDigest);
@@ -1023,10 +1211,12 @@ export function createProductionOAuthReadGrantStore(
           const nativeBindings = new Map();
           const additionBindings = new Map();
           const commandBindings = [];
+          const policyBindings = [];
           if (
             (scopes.includes("monitoring:write") ||
               includesAddition(scopes) ||
-              includesCommand(scopes)) &&
+              includesCommand(scopes) ||
+              includesPolicy(scopes)) &&
             readLiveSessionAssurance(db, session.id, accountId, now) !== "mfa"
           )
             return false;
@@ -1112,6 +1302,29 @@ export function createProductionOAuthReadGrantStore(
                 )
                   return false;
                 commandBindings.push([source, binding]);
+              }
+          }
+          if (includesPolicy(scopes)) {
+            for (const source of sources)
+              for (const operation of policyOperations(scopes)) {
+                const binding = readPolicyBinding(
+                  db,
+                  accountId,
+                  source,
+                  operation,
+                );
+                if (
+                  !binding ||
+                  binding.revision !== revisions[source] ||
+                  policyConsentRevision(
+                    accountId,
+                    session.id,
+                    source,
+                    binding,
+                  ) !== policyRevisions[source][operation]
+                )
+                  return false;
+                policyBindings.push([source, binding]);
               }
           }
           if (includesAddition(scopes)) {
@@ -1247,6 +1460,27 @@ export function createProductionOAuthReadGrantStore(
                 additionBindingMac(row, source, binding),
               );
             }
+          }
+          if (policyBindings.length) {
+            const row = {
+              grant_digest: id,
+              user_id: accountId,
+              client_digest: clientDigest(clientId),
+              approval_session_id: session.id,
+            };
+            const insertPolicy = db.prepare(
+              "INSERT INTO oauth_prod_native_policy_bindings VALUES(?,?,?,?,?,?,?)",
+            );
+            for (const [source, binding] of policyBindings)
+              insertPolicy.run(
+                id,
+                source,
+                binding.operation,
+                binding.revision,
+                binding.activationId,
+                binding.writeEpoch,
+                policyBindingMac(row, source, binding),
+              );
           }
           if (commandBindings.length) {
             const row = {
@@ -1936,6 +2170,185 @@ export function createProductionOAuthReadGrantStore(
           : null;
       const authority = Object.freeze({ kind: "production-native-command" });
       nativeCommandCredentials.set(authority, {
+        stamp,
+        check,
+        attribution,
+        binding: Object.freeze({
+          actor: accountId,
+          source,
+          ...admitted.binding,
+        }),
+      });
+      return authority;
+    },
+    nativePolicyAuthority(
+      clientId,
+      grantId,
+      accountId,
+      source,
+      operation,
+      expiresAtSeconds,
+      signal,
+    ) {
+      if (
+        !enablePolicyWrite ||
+        closed ||
+        !clientKind(clientId) ||
+        !identifier(grantId) ||
+        !identifier(accountId) ||
+        !sourceId(source) ||
+        !policyOperation(operation) ||
+        !Number.isSafeInteger(expiresAtSeconds) ||
+        expiresAtSeconds <= 0 ||
+        !(signal instanceof globalThis.AbortSignal) ||
+        signal.aborted
+      )
+        return null;
+      const id = grantDigest(clientId, grantId);
+      let admitted;
+      try {
+        admitted = operate((db, now) => {
+          const row = exact(db, clientId, grantId);
+          if (
+            !row ||
+            row.user_id !== accountId ||
+            row.revoked !== 0 ||
+            row.expires_at_ms <= now ||
+            Math.floor(now / 1000) >= expiresAtSeconds ||
+            readLiveGrantAssurance(db, id, accountId, now) !== "mfa"
+          )
+            return null;
+          const scopes = readScopeSet(db, row);
+          if (
+            !scopes?.includes(policyScope(operation)) ||
+            liveRoleScope(db, accountId, ["library:read", ...scopes])?.kind !==
+              "builtin" ||
+            !db
+              .prepare(
+                "SELECT 1 FROM oauth_production_read_sources WHERE grant_digest=? AND user_id=? AND source_id=?",
+              )
+              .get(id, accountId, source)
+          )
+            return null;
+          const binding = readPolicyBinding(db, accountId, source, operation);
+          return binding &&
+            binding.operation === operation &&
+            checkedPolicyBinding(db, row, source, binding)
+            ? {
+                binding,
+                created: row.created_at_ms,
+                session: row.approval_session_id,
+                mac: policyBindingMac(row, source, binding),
+              }
+            : null;
+        });
+      } catch {
+        return null;
+      }
+      if (!admitted || signal.aborted) return null;
+      const stamp = digest(
+        "native-policy-credential",
+        id,
+        accountId,
+        source,
+        operation,
+        admitted.created,
+        admitted.session,
+        admitted.mac,
+      );
+      const exactIdentity = (binding) =>
+        !!binding &&
+        binding.actor === accountId &&
+        binding.source === source &&
+        binding.operation === operation &&
+        reference(binding.revision) &&
+        binding.revision === admitted.binding.revision &&
+        binding.activationId === admitted.binding.activationId &&
+        binding.writeEpoch === admitted.binding.writeEpoch;
+      const check = (db, binding, now) => {
+        if (
+          closed ||
+          signal.aborted ||
+          !exactIdentity(binding) ||
+          !Number.isSafeInteger(now) ||
+          now <= 0 ||
+          Math.floor(now / 1000) >= expiresAtSeconds
+        )
+          return false;
+        try {
+          const high = db
+            .prepare(
+              "SELECT high_water_ms AS t FROM oauth_production_read_clock WHERE singleton=1",
+            )
+            .get()?.t;
+          if (
+            !Number.isSafeInteger(high) ||
+            high < 0 ||
+            Math.floor(Math.max(now, high) / 1000) >= expiresAtSeconds
+          )
+            return false;
+          const time = Math.max(now, high),
+            row = exact(db, clientId, grantId);
+          if (
+            !row ||
+            row.grant_digest !== id ||
+            row.user_id !== accountId ||
+            row.revoked !== 0 ||
+            row.expires_at_ms <= time ||
+            row.created_at_ms > time ||
+            row.created_at_ms !== admitted.created ||
+            row.approval_session_id !== admitted.session ||
+            readLiveGrantAssurance(db, id, accountId, time) !== "mfa"
+          )
+            return false;
+          const scopes = readScopeSet(db, row);
+          if (
+            !scopes?.includes(policyScope(operation)) ||
+            liveRoleScope(db, accountId, ["library:read", ...scopes])?.kind !==
+              "builtin" ||
+            !db
+              .prepare(
+                "SELECT 1 FROM oauth_production_read_sources WHERE grant_digest=? AND user_id=? AND source_id=?",
+              )
+              .get(id, accountId, source)
+          )
+            return false;
+          const live = readPolicyBinding(db, accountId, source, operation);
+          return (
+            !!live &&
+            live.operation === operation &&
+            live.revision === binding.revision &&
+            live.activationId === binding.activationId &&
+            live.writeEpoch === binding.writeEpoch &&
+            checkedPolicyBinding(db, row, source, live) &&
+            !signal.aborted
+          );
+        } catch {
+          return false;
+        }
+      };
+      // Private identity permits a conservative unknown/refused settlement after
+      // revocation, never a new write. The ledger must match this stored MAC
+      // and the already reserved intent/claim; only check() authorizes dispatch.
+      const attribution = (binding, intentId) =>
+        exactIdentity(binding) && nativeEpoch(intentId)
+          ? Object.freeze({
+              stamp,
+              mac: digest(
+                "native-policy-intent",
+                stamp,
+                intentId,
+                accountId,
+                source,
+                operation,
+                binding.revision,
+                binding.activationId,
+                binding.writeEpoch,
+              ),
+            })
+          : null;
+      const authority = Object.freeze({ kind: "production-native-policy" });
+      nativePolicyCredentials.set(authority, {
         stamp,
         check,
         attribution,

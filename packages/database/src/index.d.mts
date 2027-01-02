@@ -209,6 +209,9 @@ export type {
   ProductionNativeAdditionAuthority,
   NativeAdditionOperation,
   ProductionNativeCommandAuthority,
+  ProductionNativePolicyAuthority,
+  NativePolicyOperation,
+  NativePolicyExactBinding,
   NativeCommandOperation,
   NativeCommandExactBinding,
 } from "./production-oauth-read-grant.mjs";
@@ -222,6 +225,10 @@ export {
   productionNativeAdditionGroupBinding,
   productionNativeAdditionStamp,
   isProductionNativeCommandAuthority,
+  isProductionNativePolicyAuthority,
+  productionNativePolicyStamp,
+  checkProductionNativePolicyAuthority,
+  nativePolicyLedgerAttribution,
   productionNativeCommandStamp,
   productionNativeCommandBinding,
 } from "./production-oauth-read-grant.mjs";

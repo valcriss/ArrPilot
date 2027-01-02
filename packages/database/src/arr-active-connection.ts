@@ -20,6 +20,9 @@ import {
   isProductionNativeMonitoringAuthority,
   checkProductionNativeMonitoringAuthority,
   type ProductionNativeMonitoringAuthority,
+  isProductionNativePolicyAuthority,
+  checkProductionNativePolicyAuthority,
+  type ProductionNativePolicyAuthority,
 } from "./production-oauth-read-grant.mjs";
 import { readLiveSessionAssurance } from "./mfa-policy-store.mjs";
 import { recordAccountSecurityNotification } from "./local-account-security-events.js";
@@ -2287,21 +2290,24 @@ export function readActiveSeriesMonitoringPolicyMaterialUnderLease(
   url: string,
   address: string,
   keyDigest: Uint8Array,
-  sessionDigest: Uint8Array,
+  sessionDigest: Uint8Array | ProductionNativePolicyAuthority,
   open: Open,
   revision?: string,
   expectedActivation?: string,
   expectedEpoch?: string,
   customWrite?: CustomNativeWebProof,
 ): ActiveSeriesMonitoringPolicyBinding | Buffer | null {
+  const nativeOAuth = isProductionNativePolicyAuthority(sessionDigest);
   if (
     typeof actor !== "string" ||
     !idPattern.test(id) ||
     !isIP(address) ||
     !(keyDigest instanceof Uint8Array) ||
     keyDigest.length !== 32 ||
-    !(sessionDigest instanceof Uint8Array) ||
-    sessionDigest.length !== 32 ||
+    (nativeOAuth
+      ? customWrite !== undefined
+      : !(sessionDigest instanceof Uint8Array) ||
+        sessionDigest.length !== 32) ||
     typeof open !== "function" ||
     (revision !== undefined &&
       (!revisionPattern.test(revision) ||
@@ -2314,15 +2320,17 @@ export function readActiveSeriesMonitoringPolicyMaterialUnderLease(
   let handed: Buffer | null = null;
   try {
     return read(canonical, (db) => {
-      const roleStamp = nativeMaterialRoleStamp(
-        db,
-        actor,
-        id,
-        sessionDigest,
-        "series-policy",
-        customWrite,
-        expectedEpoch,
-      );
+      const roleStamp = nativeOAuth
+        ? []
+        : nativeMaterialRoleStamp(
+            db,
+            actor,
+            id,
+            sessionDigest,
+            "series-policy",
+            customWrite,
+            expectedEpoch,
+          );
       if (
         roleStamp === null ||
         db
@@ -2357,6 +2365,23 @@ export function readActiveSeriesMonitoringPolicyMaterialUnderLease(
         row.activationId,
         ...roleStamp,
       ]);
+      if (
+        nativeOAuth &&
+        !checkProductionNativePolicyAuthority(
+          sessionDigest,
+          db,
+          {
+            actor,
+            source: id,
+            operation: "series-policy",
+            revision: stamp,
+            activationId: row.activationId,
+            writeEpoch: row.writeEpoch,
+          },
+          Date.now(),
+        )
+      )
+        return null;
       if (
         revision !== undefined &&
         (stamp !== revision ||
@@ -2418,21 +2443,24 @@ export function readActiveSeasonMonitoringPolicyMaterialUnderLease(
   url: string,
   address: string,
   keyDigest: Uint8Array,
-  sessionDigest: Uint8Array,
+  sessionDigest: Uint8Array | ProductionNativePolicyAuthority,
   open: Open,
   revision?: string,
   expectedActivation?: string,
   expectedEpoch?: string,
   customWrite?: CustomNativeWebProof,
 ): ActiveSeasonMonitoringPolicyBinding | Buffer | null {
+  const nativeOAuth = isProductionNativePolicyAuthority(sessionDigest);
   if (
     typeof actor !== "string" ||
     !idPattern.test(id) ||
     !isIP(address) ||
     !(keyDigest instanceof Uint8Array) ||
     keyDigest.length !== 32 ||
-    !(sessionDigest instanceof Uint8Array) ||
-    sessionDigest.length !== 32 ||
+    (nativeOAuth
+      ? customWrite !== undefined
+      : !(sessionDigest instanceof Uint8Array) ||
+        sessionDigest.length !== 32) ||
     typeof open !== "function" ||
     (revision !== undefined &&
       (!revisionPattern.test(revision) ||
@@ -2445,15 +2473,17 @@ export function readActiveSeasonMonitoringPolicyMaterialUnderLease(
   let handed: Buffer | null = null;
   try {
     return read(canonical, (db) => {
-      const roleStamp = nativeMaterialRoleStamp(
-        db,
-        actor,
-        id,
-        sessionDigest,
-        "season-policy",
-        customWrite,
-        expectedEpoch,
-      );
+      const roleStamp = nativeOAuth
+        ? []
+        : nativeMaterialRoleStamp(
+            db,
+            actor,
+            id,
+            sessionDigest,
+            "season-policy",
+            customWrite,
+            expectedEpoch,
+          );
       if (
         roleStamp === null ||
         db
@@ -2488,6 +2518,23 @@ export function readActiveSeasonMonitoringPolicyMaterialUnderLease(
         row.activationId,
         ...roleStamp,
       ]);
+      if (
+        nativeOAuth &&
+        !checkProductionNativePolicyAuthority(
+          sessionDigest,
+          db,
+          {
+            actor,
+            source: id,
+            operation: "season-policy",
+            revision: stamp,
+            activationId: row.activationId,
+            writeEpoch: row.writeEpoch,
+          },
+          Date.now(),
+        )
+      )
+        return null;
       if (
         revision !== undefined &&
         (stamp !== revision ||

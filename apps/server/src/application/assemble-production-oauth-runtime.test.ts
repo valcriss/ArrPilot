@@ -33,6 +33,9 @@ const mock = vi.hoisted(() => ({
   nativeCommandStamp: vi.fn(),
   nativeCommandService: vi.fn(),
   nativeMonitoringStamp: vi.fn(),
+  nativePolicyStamp: vi.fn(),
+  seriesPolicy: vi.fn(),
+  seasonPolicy: vi.fn(),
   movieMonitoringBatch: vi.fn(),
   episodeMonitoringBatch: vi.fn(),
   movieAdditionBatch: vi.fn(),
@@ -109,6 +112,18 @@ vi.mock("./active-series-addition-execution.js", async (original) => ({
 vi.mock("./production-native-command-service.js", () => ({
   createProductionNativeCommandService: mock.nativeCommandService,
 }));
+vi.mock("./active-series-monitoring-policy-execution.js", async (original) => ({
+  ...(await original<
+    typeof import("./active-series-monitoring-policy-execution.js")
+  >()),
+  createActiveSeriesMonitoringPolicyExecution: mock.seriesPolicy,
+}));
+vi.mock("./active-season-monitoring-policy-execution.js", async (original) => ({
+  ...(await original<
+    typeof import("./active-season-monitoring-policy-execution.js")
+  >()),
+  createActiveSeasonMonitoringPolicyExecution: mock.seasonPolicy,
+}));
 vi.mock("./active-movie-monitoring-batch.js", async (original) => ({
   ...(await original<typeof import("./active-movie-monitoring-batch.js")>()),
   createActiveMovieMonitoringBatch: mock.movieMonitoringBatch,
@@ -129,6 +144,7 @@ vi.mock("@arrpilot/database", async (original) => ({
   ...(await original<typeof import("@arrpilot/database")>()),
   productionNativeAdditionStamp: mock.nativeAdditionStamp,
   productionNativeMonitoringStamp: mock.nativeMonitoringStamp,
+  productionNativePolicyStamp: mock.nativePolicyStamp,
   productionNativeCommandStamp: mock.nativeCommandStamp,
 }));
 const origin = "https://arrpilot.example.com",
@@ -138,6 +154,7 @@ async function exerciseProductionOAuth(
   enableAdditionWrite = false,
   enableCommands = false,
   enableGroups = false,
+  enablePolicy = false,
 ) {
   vi.clearAllMocks();
   const key = createSecretKey(Buffer.alloc(32, 8));
@@ -155,6 +172,8 @@ async function exerciseProductionOAuth(
       additionConsentRevision: vi.fn(),
       nativeCommandAuthority: vi.fn(),
       commandConsentRevision: vi.fn(),
+      nativePolicyAuthority: vi.fn(),
+      policyConsentRevision: vi.fn(),
     },
     material = { close: vi.fn(), renewSameKeys: vi.fn(async () => {}) },
     interaction = { handle: vi.fn(async () => {}), close: vi.fn() },
@@ -283,6 +302,23 @@ async function exerciseProductionOAuth(
   );
   mock.nativeCommandService.mockReturnValue(commandRun);
   mock.nativeCommandStamp.mockImplementation((a) => a?.stamp ?? null);
+  const makePolicyExecution = () => ({
+    inspect: vi.fn(async () => ({ state: "not-submitted" })),
+    prepare: vi.fn(async () => ({ state: "not-submitted" })),
+    execute: vi.fn<(...args: unknown[]) => Promise<{ state: string }>>(
+      async () => ({ state: "not-submitted" }),
+    ),
+    readReceipt: vi.fn(async () => ({ state: "not-submitted" })),
+    reconcileReceipt: vi.fn(async () => ({ state: "not-submitted" })),
+    prepareUndo: vi.fn(async () => ({ state: "not-submitted" })),
+    executeUndo: vi.fn(async () => ({ state: "not-submitted" })),
+  });
+  const seriesPolicy = makePolicyExecution(),
+    seasonPolicy = makePolicyExecution();
+  mock.seriesPolicy.mockReturnValue(seriesPolicy);
+  mock.seasonPolicy.mockReturnValue(seasonPolicy);
+  mock.nativePolicyStamp.mockImplementation((a) => a?.stamp ?? null);
+
   const child = {
     batchRef: "aaaaaaaa-bbbb-4ccc-8ddd-000000000001",
     planDigest: "a".repeat(64),
@@ -337,6 +373,7 @@ async function exerciseProductionOAuth(
     enableMonitoringWrite: enableGroups,
     enableMonitoringBulk: enableGroups,
     enableAdditionBulk: enableGroups,
+    enablePolicyWrite: enablePolicy,
     admission: {
       origin,
       proxyAddresses: ["127.0.0.1"],
@@ -1598,6 +1635,133 @@ async function exerciseProductionOAuth(
         ),
       ).toEqual({ state: "not-submitted" });
     } else expect(surface).not.toHaveProperty("productionNativeCommands");
+    if (enablePolicy) {
+      const source = "arr-11111111-1111-4111-8111-111111111111",
+        foreign = "arr-22222222-2222-4222-8222-222222222222",
+        proof = "aaaaaaaa-bbbb-4ccc-8ddd-000000000001";
+      const full = {
+          ...actor,
+          expiresAt: Math.floor(Date.now() / 1000) + 60,
+          scopes: ["library:read", "series:policy", "season:policy"],
+        },
+        seriesOnly = { ...full, scopes: ["library:read", "series:policy"] };
+      const permit = AbortSignal.timeout(10000),
+        authority = { stamp: "policy-exact" };
+      const listSources = mock.interaction.mock.lastCall?.[0].readSources;
+      lease.readWebBusinessRoleProof.mockResolvedValue({
+        kind: "builtin",
+        roleKey: "observer",
+      });
+      expect(
+        await listSources("owner", new Uint8Array(32), full.scopes),
+      ).toBeNull();
+      lease.readWebBusinessRoleProof.mockResolvedValue({
+        kind: "builtin",
+        roleKey: "administrator",
+      });
+      lease.listActiveArrSources.mockResolvedValue([
+        { id: source, name: "Series", kind: "sonarr" },
+      ]);
+      lease.readActiveArrBinding.mockResolvedValue({
+        revision: "a".repeat(64),
+      });
+      pin.mockReturnValue({
+        baseUrl: "https://fixture.invalid/",
+        keySha256: "a".repeat(64),
+        address: "192.168.10.2",
+      });
+      consent.policyConsentRevision.mockImplementation(
+        async (_a, _source, op) =>
+          op === "series-policy" ? "b".repeat(64) : "c".repeat(64),
+      );
+      expect(
+        await listSources("owner", new Uint8Array(32), full.scopes),
+      ).toEqual([
+        {
+          id: source,
+          name: "Series",
+          revision: "a".repeat(64),
+          policyRevisions: {
+            "series-policy": "b".repeat(64),
+            "season-policy": "c".repeat(64),
+          },
+        },
+      ]);
+      consent.policyConsentRevision.mockResolvedValueOnce(null);
+      expect(
+        await listSources("owner", new Uint8Array(32), full.scopes),
+      ).toEqual([]);
+      const grant = {
+        id: "grant",
+        accountId: "owner",
+        clientId: actor.clientId,
+        sources: [source],
+        additionalScopes: full.scopes.slice(1),
+      };
+      const run = surface.productionNativePolicy,
+        input = { source, proof, confirmedByUser: true };
+      readToken.mockResolvedValue(full);
+      consent.read.mockResolvedValue(grant);
+      consent.nativePolicyAuthority.mockResolvedValue(authority);
+      for (const [a, op, q] of [
+        [actor, "series-policy", input],
+        [seriesOnly, "season-policy", input],
+        [full, "series-policy", { ...input, confirmedByUser: false }],
+        [full, "series-policy", { ...input, source: foreign }],
+        [
+          { ...full, extra: { ...full.extra, customRole: {} } },
+          "series-policy",
+          input,
+        ],
+      ] as const)
+        expect(await run(a, op, "execute", q, permit)).toBeNull();
+      expect(seriesPolicy.execute).not.toHaveBeenCalled();
+      expect(seasonPolicy.execute).not.toHaveBeenCalled();
+      expect(
+        await run(full, "series-policy", "execute", input, permit),
+      ).toEqual({ state: "not-submitted" });
+      expect(seriesPolicy.execute).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          actor: "owner",
+          channel: "mcp",
+          productionAuthority: authority,
+          permission: expect.objectContaining({ signal: permit }),
+        }),
+        { source, proof },
+      );
+      expect(seriesPolicy.execute.mock.lastCall?.[0]).not.toHaveProperty(
+        "sessionDigest",
+      );
+      expect(
+        await run(full, "season-policy", "execute", input, permit),
+      ).toEqual({ state: "not-submitted" });
+      expect(seasonPolicy.execute).toHaveBeenCalledOnce();
+      readToken.mockResolvedValueOnce({
+        ...full,
+        scopes: [...full.scopes, "monitoring:write"],
+      });
+      expect(
+        await run(
+          full,
+          "series-policy",
+          "receipt",
+          { source, operationId: proof },
+          permit,
+        ),
+      ).toBeNull();
+      consent.nativePolicyAuthority
+        .mockResolvedValueOnce(authority)
+        .mockResolvedValueOnce({ stamp: "changed" });
+      expect(
+        await run(
+          full,
+          "series-policy",
+          "receipt",
+          { source, operationId: proof },
+          permit,
+        ),
+      ).toBeNull();
+    } else expect(surface).not.toHaveProperty("productionNativePolicy");
     runtime.close();
     expect((await send("/mcp")).res.writeHead).toHaveBeenCalledWith(
       503,
@@ -1625,3 +1789,6 @@ test("native command gates preserve independent scopes, pinned source, original 
 
 test("production native groups revalidate exact OAuth family, token, grant, source and per-child authority", () =>
   exerciseProductionOAuth(false, true, false, true));
+
+test("production series and season policy scopes retain independent live source, token and receipt authority", () =>
+  exerciseProductionOAuth(false, false, false, false, true));

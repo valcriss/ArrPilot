@@ -30,6 +30,7 @@ import {
 import {
   productionNativeCommandStamp,
   type NativeCommandOperation,
+  type NativePolicyOperation,
 } from "@arrpilot/database";
 import type { ProductionNativeCommands } from "../http/production-native-command-tools.js";
 import { createActiveMovieAdditionExecution } from "./active-movie-addition-execution.js";
@@ -45,6 +46,17 @@ import {
   type NativeAdditionOperation,
 } from "@arrpilot/database";
 import type { ProductionNativeAdditionCapability } from "./native-addition-credential.js";
+import { createActiveSeriesMonitoringPolicyExecution } from "./active-series-monitoring-policy-execution.js";
+import { createActiveSeasonMonitoringPolicyExecution } from "./active-season-monitoring-policy-execution.js";
+import {
+  productionPolicyInput,
+  productionPolicyMutates,
+  productionPolicyScopes,
+  type ProductionPolicyAction,
+} from "./production-native-policy-contract.js";
+import type { ProductionNativePolicy } from "../http/production-native-policy-tools.js";
+import { productionNativePolicyStamp } from "@arrpilot/database";
+import type { ProductionNativePolicyCapability } from "./native-policy-credential.js";
 import { createActiveMovieMonitoringExecution } from "./active-movie-monitoring-execution.js";
 import { createActiveEpisodeMonitoringExecution } from "./active-episode-monitoring-execution.js";
 import {
@@ -176,6 +188,7 @@ export async function assembleProductionOAuthRuntime({
   enableReleaseGrabWrite = false,
   enableMonitoringBulk = false,
   enableAdditionBulk = false,
+  enablePolicyWrite = false,
   nativeTargetedConnect,
   nativeReleaseGrabConnect,
   nativeMovieAdditionConnect,
@@ -183,6 +196,8 @@ export async function assembleProductionOAuthRuntime({
   nativeMovieConnect,
   nativeEpisodeConnect,
   nativeReadConnect,
+  nativeSeriesPolicyConnect,
+  nativeSeasonPolicyConnect,
 }: Readonly<{
   admission: Admission;
   lease: Lease;
@@ -198,6 +213,7 @@ export async function assembleProductionOAuthRuntime({
   enableReleaseGrabWrite?: boolean;
   enableMonitoringBulk?: boolean;
   enableAdditionBulk?: boolean;
+  enablePolicyWrite?: boolean;
   nativeTargetedConnect?: NonNullable<
     Parameters<
       typeof createProductionNativeCommandService
@@ -218,6 +234,16 @@ export async function assembleProductionOAuthRuntime({
   nativeEpisodeConnect?: NonNullable<
     Parameters<
       typeof createActiveEpisodeMonitoringExecution
+    >[0]["monitorConnect"]
+  >;
+  nativeSeriesPolicyConnect?: NonNullable<
+    Parameters<
+      typeof createActiveSeriesMonitoringPolicyExecution
+    >[0]["monitorConnect"]
+  >;
+  nativeSeasonPolicyConnect?: NonNullable<
+    Parameters<
+      typeof createActiveSeasonMonitoringPolicyExecution
     >[0]["monitorConnect"]
   >;
   nativeReadConnect?: NonNullable<
@@ -262,6 +288,7 @@ export async function assembleProductionOAuthRuntime({
       ...(enableReleaseGrabWrite ? { enableReleaseGrabWrite: true } : {}),
       ...(enableMonitoringBulk ? { enableMonitoringBulk: true } : {}),
       ...(enableAdditionBulk ? { enableAdditionBulk: true } : {}),
+      ...(enablePolicyWrite ? { enablePolicyWrite: true } : {}),
     });
     const consent = grants;
     const policy = createProductionOAuthProviderConfig({
@@ -275,6 +302,7 @@ export async function assembleProductionOAuthRuntime({
       ...(enableReleaseGrabWrite ? { enableReleaseGrabWrite: true } : {}),
       ...(enableMonitoringBulk ? { enableMonitoringBulk: true } : {}),
       ...(enableAdditionBulk ? { enableAdditionBulk: true } : {}),
+      ...(enablePolicyWrite ? { enablePolicyWrite: true } : {}),
       isKnownAccount: async (actor) => (await consent.list(actor)) !== null,
       ...(manualClient ? { manualClient } : {}),
       ...(metadata ? { metadata } : {}),
@@ -334,6 +362,7 @@ export async function assembleProductionOAuthRuntime({
       ...(enableReleaseGrabWrite ? { enableReleaseGrabWrite: true } : {}),
       ...(enableMonitoringBulk ? { enableMonitoringBulk: true } : {}),
       ...(enableAdditionBulk ? { enableAdditionBulk: true } : {}),
+      ...(enablePolicyWrite ? { enablePolicyWrite: true } : {}),
       async readSources(actor, sessionDigest, requestedScopes) {
         const identity = await lease.readWebBusinessRoleProof(
           actor,
@@ -350,8 +379,20 @@ export async function assembleProductionOAuthRuntime({
             ? ["release-grab" as const]
             : []),
         ];
+        const policies: NativePolicyOperation[] = [
+          ...(requestedScopes.includes("series:policy")
+            ? ["series-policy" as const]
+            : []),
+          ...(requestedScopes.includes("season:policy")
+            ? ["season-policy" as const]
+            : []),
+        ];
         if (
           !identity ||
+          (policies.length > 0 &&
+            (!enablePolicyWrite ||
+              identity.kind !== "builtin" ||
+              identity.roleKey !== "administrator")) ||
           (commands.length > 0 &&
             (identity.kind !== "builtin" ||
               identity.roleKey !== "administrator" ||
@@ -397,7 +438,8 @@ export async function assembleProductionOAuthRuntime({
             (requestedScopes.includes("preferences:write") ||
               requestedScopes.includes("monitoring:write") ||
               addition ||
-              commands.length > 0) &&
+              commands.length > 0 ||
+              policies.length > 0) &&
             (!pin ||
               pin.allowPlainHttp === true ||
               !pin.baseUrl.startsWith("https://"))
@@ -450,6 +492,19 @@ export async function assembleProductionOAuthRuntime({
             if (r) commandRevisions[op] = r;
           }
           if (commands.some((op) => !commandRevisions[op])) continue;
+          const policyRevisions: Partial<
+            Record<NativePolicyOperation, string>
+          > = {};
+          for (const op of policies) {
+            const r = await consent.policyConsentRevision(
+              actor,
+              row.id,
+              op,
+              sessionDigest,
+            );
+            if (r) policyRevisions[op] = r;
+          }
+          if (policies.some((op) => !policyRevisions[op])) continue;
           allowed.push({
             id: row.id,
             name: row.name,
@@ -457,6 +512,7 @@ export async function assembleProductionOAuthRuntime({
             ...(monitoringRevision ? { monitoringRevision } : {}),
             ...(additionRevision ? { additionRevision } : {}),
             ...(commands.length ? { commandRevisions } : {}),
+            ...(policies.length ? { policyRevisions } : {}),
           });
         }
         return allowed.length <= 16 ? allowed : null;
@@ -476,6 +532,7 @@ export async function assembleProductionOAuthRuntime({
       ...(enableReleaseGrabWrite ? { enableReleaseGrabWrite: true } : {}),
       ...(enableMonitoringBulk ? { enableMonitoringBulk: true } : {}),
       ...(enableAdditionBulk ? { enableAdditionBulk: true } : {}),
+      ...(enablePolicyWrite ? { enablePolicyWrite: true } : {}),
     });
     const sourceOptions = {
       approval,
@@ -840,6 +897,97 @@ export async function assembleProductionOAuthRuntime({
       return grant?.accountId === actor &&
         grant.sources.includes(source) &&
         grant.additionalScopes?.includes("monitoring:write") &&
+        !grant.customRole &&
+        !signal.aborted
+        ? {
+            actor,
+            id,
+            expiry,
+            client: fresh.clientId,
+            scope: [...fresh.scopes].sort().join(" "),
+          }
+        : null;
+    };
+    const nativeSeriesPolicy = enablePolicyWrite
+      ? createActiveSeriesMonitoringPolicyExecution({
+          store: lease,
+          approval,
+          openEnvelope: vault.open,
+          nativeQualified: () => !closing && enablePolicyWrite,
+          ...(nativeSeriesPolicyConnect
+            ? { monitorConnect: nativeSeriesPolicyConnect }
+            : {}),
+          ...(nativeReadConnect ? { connect: nativeReadConnect } : {}),
+        })
+      : null;
+    const nativeSeasonPolicy = enablePolicyWrite
+      ? createActiveSeasonMonitoringPolicyExecution({
+          store: lease,
+          approval,
+          openEnvelope: vault.open,
+          nativeQualified: () => !closing && enablePolicyWrite,
+          ...(nativeSeasonPolicyConnect
+            ? { monitorConnect: nativeSeasonPolicyConnect }
+            : {}),
+          ...(nativeReadConnect ? { connect: nativeReadConnect } : {}),
+        })
+      : null;
+    const exactPolicyToken = async (
+      auth: AuthInfo,
+      operation: NativePolicyOperation,
+      source: string,
+      signal: AbortSignal,
+    ) => {
+      if (
+        !enablePolicyWrite ||
+        closing ||
+        signal.aborted ||
+        auth.extra?.["customRole"] ||
+        !productionPolicyScopes(operation).every((scope) =>
+          auth.scopes.includes(scope),
+        )
+      )
+        return null;
+      const pin = approval.find(source);
+      if (
+        !pin ||
+        pin.allowPlainHttp === true ||
+        !pin.baseUrl.startsWith("https://")
+      )
+        return null;
+      const fresh = await readToken(auth.token);
+      if (
+        !fresh ||
+        fresh.extra?.["customRole"] ||
+        fresh.token !== auth.token ||
+        fresh.clientId !== auth.clientId ||
+        fresh.resource?.href !== auth.resource?.href ||
+        fresh.expiresAt !== auth.expiresAt ||
+        fresh.extra?.["accountId"] !== auth.extra?.["accountId"] ||
+        fresh.extra?.["consentId"] !== auth.extra?.["consentId"] ||
+        !productionPolicyScopes(operation).every((scope) =>
+          fresh.scopes.includes(scope),
+        ) ||
+        [...fresh.scopes].sort().join(" ") !==
+          [...auth.scopes].sort().join(" ") ||
+        signal.aborted
+      )
+        return null;
+      const actor = fresh.extra?.["accountId"],
+        id = fresh.extra?.["consentId"],
+        expiry = fresh.expiresAt;
+      if (
+        typeof actor !== "string" ||
+        typeof id !== "string" ||
+        typeof expiry !== "number"
+      )
+        return null;
+      const grant = await readConsent(id, fresh.clientId);
+      return grant?.accountId === actor &&
+        grant.sources.includes(source) &&
+        grant.additionalScopes?.includes(
+          operation === "series-policy" ? "series:policy" : "season:policy",
+        ) &&
         !grant.customRole &&
         !signal.aborted
         ? {
@@ -1259,6 +1407,103 @@ export async function assembleProductionOAuthRuntime({
         return final &&
           productionNativeMonitoringStamp(final) ===
             productionNativeMonitoringStamp(authority)
+          ? result
+          : null;
+      } finally {
+        productionRequests.delete(initial.actor);
+      }
+    };
+    const productionNativePolicy: ProductionNativePolicy = async (
+      auth,
+      operation,
+      action,
+      input,
+      signal,
+    ) => {
+      if (!nativeSeriesPolicy || !nativeSeasonPolicy) return null;
+      const query = productionPolicyInput(operation, action, input);
+      if (!query) return null;
+      const initial = await exactPolicyToken(
+        auth,
+        operation,
+        query.source,
+        signal,
+      );
+      if (
+        !initial ||
+        (productionPolicyMutates(action) && !admitWrite(initial.actor)) ||
+        !(await productionRequests.acquire(initial.actor, signal))
+      )
+        return null;
+      try {
+        const permitted = async () =>
+          !signal.aborted &&
+          !!(await exactPolicyToken(auth, operation, query.source, signal));
+        if (!(await permitted())) return null;
+        const authority = await consent.nativePolicyAuthority(
+          initial.client,
+          initial.id,
+          initial.actor,
+          query.source,
+          operation,
+          initial.expiry,
+          signal,
+        );
+        if (!authority) return null;
+        const cap: ProductionNativePolicyCapability = {
+          actor: initial.actor,
+          scope: initial.scope,
+          channel: "mcp",
+          productionAuthority: authority,
+          permission: { signal, stillSignedIn: permitted },
+        };
+        const execution =
+          operation === "series-policy"
+            ? nativeSeriesPolicy
+            : nativeSeasonPolicy;
+        const execute = async (action: ProductionPolicyAction) => {
+          switch (action) {
+            case "inspect":
+              return execution.inspect(cap, query);
+            case "prepare":
+              return execution.prepare(cap, query);
+            case "receipt":
+              return execution.readReceipt(cap, query);
+            case "reconcile":
+              return execution.reconcileReceipt(cap, query);
+            case "prepareUndo":
+              return execution.prepareUndo(cap, query);
+            case "execute":
+            case "executeUndo": {
+              if (
+                !("confirmedByUser" in query) ||
+                query.confirmedByUser !== true ||
+                !("proof" in query)
+              )
+                return null;
+              const value = { source: query.source, proof: query.proof };
+              if (action === "executeUndo")
+                return operation === "season-policy"
+                  ? nativeSeasonPolicy.executeUndo(cap, value)
+                  : nativeSeriesPolicy.executeUndo(cap, value);
+              return execution.execute(cap, value);
+            }
+          }
+        };
+        const result = await execute(action);
+        if (!(await permitted())) return null;
+        const final = await consent.nativePolicyAuthority(
+          initial.client,
+          initial.id,
+          initial.actor,
+          query.source,
+          operation,
+          initial.expiry,
+          signal,
+        );
+        return final &&
+          productionNativePolicyStamp(final) ===
+            productionNativePolicyStamp(authority)
           ? result
           : null;
       } finally {
@@ -1890,6 +2135,7 @@ export async function assembleProductionOAuthRuntime({
         ? { productionPreferenceWrite: true as const, writePersonalPreference }
         : {}),
       ...(enableMonitoringWrite ? { productionNativeMonitoring } : {}),
+      ...(enablePolicyWrite ? { productionNativePolicy } : {}),
       ...(enableAdditionWrite ? { productionNativeAddition } : {}),
       ...(commandService ? { productionNativeCommands } : {}),
       ...(productionNativeGroup.monitoring || productionNativeGroup.addition
