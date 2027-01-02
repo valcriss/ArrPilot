@@ -1,3 +1,7 @@
+import {
+  productionNativeCommandBinding,
+  type ProductionNativeCommandAuthority,
+} from "@arrpilot/database";
 import { z } from "zod";
 import type { createTargetedSearchExecution } from "./active-arr-targeted-search-execution.js";
 import type { createPrivateCommandObservation } from "./private-command-observation.js";
@@ -15,6 +19,7 @@ type Options = Pick<
 };
 type Permission = {
   signal: AbortSignal;
+  productionCommandAuthority?: ProductionNativeCommandAuthority;
   stillSignedIn: () => Promise<boolean>;
 };
 const terminalStatus = z.enum(["completed", "failed", "aborted", "cancelled"]);
@@ -44,6 +49,27 @@ export function createPrivateCommandReconciliation({
     const denied = { state: "not-reconciled", reason: "not-verified" } as const;
     const query = privateCommandStatusInput.safeParse(raw);
     if (!query.success || permission.signal.aborted) return denied;
+    const native = permission.productionCommandAuthority,
+      proof = productionNativeCommandBinding(native);
+    if (
+      native !== undefined &&
+      (!proof ||
+        proof.actor !== actor ||
+        proof.source !== query.data.source ||
+        proof.operation !== "targeted-search" ||
+        !store.runProductionNativeCommandLedger ||
+        !store.readProductionNativeCommandBinding)
+    )
+      return denied;
+    const call = (action: "read" | "reconcile-targeted", candidate: unknown) =>
+      native
+        ? store.runProductionNativeCommandLedger!(
+            actor,
+            action,
+            candidate,
+            native,
+          )
+        : store.runArrCommandLedger(actor, action, candidate);
     const pin = approval.find(query.data.source);
     if (!pin) return denied;
     const digest = Buffer.from(pin.keySha256, "hex");
@@ -52,16 +78,27 @@ export function createPrivateCommandReconciliation({
       (await permission.stillSignedIn()) &&
       !permission.signal.aborted;
     const binding = () =>
-      store.readActiveArrWriteBinding(
-        actor,
-        query.data.source,
-        pin.baseUrl,
-        pin.address,
-        digest,
-        openEnvelope,
-      );
+      native
+        ? store.readProductionNativeCommandBinding!(
+            actor,
+            query.data.source,
+            pin.baseUrl,
+            pin.address,
+            digest,
+            native,
+            "targeted-search",
+            openEnvelope,
+          )
+        : store.readActiveArrWriteBinding(
+            actor,
+            query.data.source,
+            pin.baseUrl,
+            pin.address,
+            digest,
+            openEnvelope,
+          );
     const read = async () => {
-      const row = await store.runArrCommandLedger(actor, "read", {
+      const row = await call("read", {
         sourceId: query.data.source,
         operationId: query.data.operationId,
       });
@@ -72,6 +109,7 @@ export function createPrivateCommandReconciliation({
         receipt.data.operationId === query.data.operationId &&
         receipt.data.sourceBinding === "current-activation" &&
         receipt.data.operation === "targeted-search" &&
+        (!native || receipt.data.channel === "mcp") &&
         receipt.data.state === "accepted" &&
         receipt.data.nativeCommandId !== null &&
         receipt.data.dispatchAdmittedAt !== null
@@ -114,7 +152,7 @@ export function createPrivateCommandReconciliation({
         !(await allowed())
       )
         return denied;
-      const r = await store.runArrCommandLedger(actor, "reconcile-targeted", {
+      const r = await call("reconcile-targeted", {
         sourceId: query.data.source,
         operationId: query.data.operationId,
         writeEpoch: currentBinding.writeEpoch,

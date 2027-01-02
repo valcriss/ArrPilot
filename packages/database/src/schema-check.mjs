@@ -2487,6 +2487,37 @@ export function assertDatabaseSchema(databasePath) {
         "DATABASE_SCHEMA_LAYOUT",
       );
     }
+    const nativeCommandMigration = manifest.get(
+      "20270102044600_oauth_native_command_bindings",
+    );
+    requireSchema(nativeCommandMigration, "DATABASE_SCHEMA_LAYOUT");
+    const nativeCommandObjects = nativeCommandMigration.sql
+      .split(/\n(?=CREATE |COMMIT;)/u)
+      .filter((part) => part.startsWith("CREATE "));
+    const storedNativeCommandObjects = db
+      .prepare(
+        "SELECT name,sql FROM sqlite_schema WHERE name GLOB 'oauth_prod_native_command_*' AND sql IS NOT NULL",
+      )
+      .all();
+    requireSchema(
+      nativeCommandObjects.length === 6 &&
+        storedNativeCommandObjects.length === 6,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const statement of nativeCommandObjects) {
+      const name = /^CREATE (?:TABLE|TRIGGER) ([a-z0-9_]+)/u.exec(
+        statement,
+      )?.[1];
+      requireSchema(
+        name &&
+          storedNativeCommandObjects.some(
+            (row) =>
+              row.name === name &&
+              row.sql.trim() === statement.trim().replace(/;$/u, ""),
+          ),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
     const securityNoticeMigration = manifest.get(
       "20261231070200_mfa_policy_assurance",
     );

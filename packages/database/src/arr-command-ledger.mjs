@@ -1,3 +1,12 @@
+import {
+  checkProductionNativeCommandAuthority,
+  productionNativeCommandBinding,
+  isProductionNativeCommandAuthority,
+} from "./production-oauth-read-grant.mjs";
+import {
+  attachNativeCommandLedgerCredential,
+  matchesNativeCommandLedgerCredential,
+} from "./native-command-ledger-credential.mjs";
 import { readCustomCommandAuthority } from "./custom-native-authority.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -407,6 +416,40 @@ function customPermission(db, q, proof, write) {
       }
     : null;
 }
+function nativePermission(db, q, credential, row) {
+  const binding = productionNativeCommandBinding(credential);
+  if (
+    !binding ||
+    binding.actor !== q.actor ||
+    binding.source !== q.sourceId ||
+    (q.action === "reserve" &&
+      (q.channel !== "mcp" ||
+        q.batch !== undefined ||
+        q.operation !== binding.operation ||
+        (q.operation === "release-grab" && !q.releaseEvidence))) ||
+    (q.action === "preflight" &&
+      (binding.operation !== "targeted-search" || q.targets.length !== 1)) ||
+    (row && row.operation !== binding.operation) ||
+    !checkProductionNativeCommandAuthority(credential, db, binding, clock())
+  )
+    return null;
+  const permission = allowed(
+    db,
+    q.actor,
+    q.sourceId,
+    binding.operation === "targeted-search",
+  );
+  if (
+    !permission ||
+    permission.role !== "administrator" ||
+    permission.activationId !== binding.activationId ||
+    (binding.operation === "targeted-search"
+      ? permission.targetedEpoch
+      : permission.releaseGrabEpoch) !== binding.writeEpoch
+  )
+    return null;
+  return { ...permission, nativeOperation: binding.operation };
+}
 const releaseApproved = (p) =>
   p?.role === "administrator" || p?.customOperation === "release-grab";
 const customRowMatches = (row, proof) =>
@@ -604,7 +647,7 @@ function transition(
   append(db, row.id, state, reason, origin, t);
   return get(db, row.id);
 }
-function reserve(db, q, permission) {
+function reserve(db, q, permission, nativeCredential) {
   if (
     (q.batch && !uuid(permission.activationId)) ||
     (permission.activationId !== null &&
@@ -628,7 +671,11 @@ function reserve(db, q, permission) {
     return { state: "invalid-target" };
   const existing = get(db, q.operationId);
   if (existing) {
-    if (!owns(existing, q)) return hidden;
+    if (
+      !owns(existing, q) ||
+      !matchesNativeCommandLedgerCredential(db, nativeCredential, existing)
+    )
+      return hidden;
     if (
       permission.customOperation &&
       (existing.source_activation_id !== permission.activationId ||
@@ -719,6 +766,16 @@ function reserve(db, q, permission) {
     q.batch?.size ?? null,
     q.schedulerRunId ?? null,
   );
+  if (
+    nativeCredential !== undefined &&
+    !attachNativeCommandLedgerCredential(
+      db,
+      nativeCredential,
+      get(db, q.operationId),
+      at,
+    )
+  )
+    throw Error("COMMAND_LEDGER_NATIVE_ATTRIBUTION");
   if (q.releaseEvidence) {
     const p = q.releaseEvidence.fingerprint;
     db.prepare(
@@ -965,9 +1022,21 @@ function reconcileTargeted(db, q, row, permission) {
   if (changed.changes !== 1) throw Error("COMMAND_LEDGER_RECONCILIATION");
   return recorded(db, get(db, row.id));
 }
-function mutate(db, q, scheduler, customProof) {
+function mutate(db, q, scheduler, customProof, nativeCredential) {
   const rowForOperation =
     q.action === "reserve" ? null : get(db, q.operationId);
+  if (
+    nativeCredential !== undefined &&
+    (!isProductionNativeCommandAuthority(nativeCredential) ||
+      scheduler !== undefined ||
+      customProof !== undefined)
+  )
+    return hidden;
+  if (
+    rowForOperation &&
+    !matchesNativeCommandLedgerCredential(db, nativeCredential, rowForOperation)
+  )
+    return hidden;
   if (
     customProof !== undefined &&
     (!customProof ||
@@ -1003,14 +1072,16 @@ function mutate(db, q, scheduler, customProof) {
       ? read
       : write;
   const permission =
-    scheduler === undefined
-      ? current
-      : scheduler.authorized &&
-          current &&
-          current.activationId === scheduler.activationId &&
-          current.targetedEpoch === scheduler.writeEpoch
+    nativeCredential !== undefined
+      ? nativePermission(db, q, nativeCredential, rowForOperation)
+      : scheduler === undefined
         ? current
-        : null;
+        : scheduler.authorized &&
+            current &&
+            current.activationId === scheduler.activationId &&
+            current.targetedEpoch === scheduler.writeEpoch
+          ? current
+          : null;
   if (
     q.action === "reserve" &&
     (q.channel === "scheduler") !== (scheduler !== undefined)
@@ -1018,7 +1089,7 @@ function mutate(db, q, scheduler, customProof) {
     return hidden;
 
   if (q.action === "reserve")
-    return permission ? reserve(db, q, permission) : hidden;
+    return permission ? reserve(db, q, permission, nativeCredential) : hidden;
   const row = get(db, q.operationId);
   if (!owns(row, q)) return hidden;
   if (q.action === "reconcile-targeted") {
@@ -1222,8 +1293,20 @@ export function readSchedulerReceiptInSnapshot(
     ? receipt(db, row)
     : null;
 }
-export function runCommandLedgerUnderLease(file, request, customProof) {
+export function runCommandLedgerUnderLease(
+  file,
+  request,
+  customProof,
+  nativeCredential,
+) {
   if (!request) return { state: "invalid" };
+  if (
+    nativeCredential !== undefined &&
+    (!isProductionNativeCommandAuthority(nativeCredential) ||
+      customProof !== undefined ||
+      request.action === "list")
+  )
+    return hidden;
   if (
     ["read", "read-release-evidence", "list", "preflight"].includes(
       request.action,
@@ -1243,14 +1326,21 @@ export function runCommandLedgerUnderLease(file, request, customProof) {
       )
         return hidden;
       const permission =
-        customProof === undefined
-          ? allowed(db, request.actor, request.sourceId, false)
-          : customPermission(
+        nativeCredential !== undefined
+          ? nativePermission(
               db,
               request,
-              customProof,
-              request.action === "preflight",
-            );
+              nativeCredential,
+              request.operationId ? get(db, request.operationId) : null,
+            )
+          : customProof === undefined
+            ? allowed(db, request.actor, request.sourceId, false)
+            : customPermission(
+                db,
+                request,
+                customProof,
+                request.action === "preflight",
+              );
       if (!permission) return hidden;
       if (request.action === "list") return list(db, request, permission);
       if (request.action === "preflight")
@@ -1262,7 +1352,14 @@ export function runCommandLedgerUnderLease(file, request, customProof) {
           row.source_activation_id !== permission.activationId)
       )
         return hidden;
+      if (
+        nativeCredential !== undefined &&
+        !matchesNativeCommandLedgerCredential(db, nativeCredential, row)
+      )
+        return hidden;
       if (request.action === "read-release-evidence") {
+        if (!matchesNativeCommandLedgerCredential(db, nativeCredential, row))
+          return hidden;
         if (
           !owns(row, request) ||
           row.operation !== "release-grab" ||
@@ -1288,7 +1385,9 @@ export function runCommandLedgerUnderLease(file, request, customProof) {
         ? recorded(db, row, "visible")
         : hidden;
     });
-  return dbWrite(file, (db) => mutate(db, request, undefined, customProof));
+  return dbWrite(file, (db) =>
+    mutate(db, request, undefined, customProof, nativeCredential),
+  );
 }
 /** Production owner journal: only persisted receipts of the current source
  * activation, across their actual origin channels. Never grant command write

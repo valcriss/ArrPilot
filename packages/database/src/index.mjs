@@ -89,4 +89,7 @@ export {
   productionNativeMonitoringStamp,
   isProductionNativeAdditionAuthority,
   productionNativeAdditionStamp,
+  isProductionNativeCommandAuthority,
+  productionNativeCommandStamp,
+  productionNativeCommandBinding,
 } from "./production-oauth-read-grant.mjs";

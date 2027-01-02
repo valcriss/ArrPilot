@@ -1,6 +1,7 @@
 import {
   isProductionNativeMonitoringAuthority,
   isProductionNativeAdditionAuthority,
+  isProductionNativeCommandAuthority,
 } from "./production-oauth-read-grant.mjs";
 import { captureCustomCommandWebProof } from "./custom-native-authority.mjs";
 import {
@@ -206,6 +207,58 @@ export async function acquireStartupDatabase(databasePath) {
             address,
             key,
             credential,
+            open,
+            revision,
+            activationId,
+            writeEpoch,
+          );
+        })
+        .catch(() => null)
+        .finally(() => key.fill(0));
+    };
+    const readNativeCommandMaterial = (
+      actor,
+      id,
+      url,
+      address,
+      keyDigest,
+      credential,
+      operation,
+      open,
+      revision,
+      activationId,
+      writeEpoch,
+    ) => {
+      if (
+        typeof actor !== "string" ||
+        typeof id !== "string" ||
+        typeof url !== "string" ||
+        typeof address !== "string" ||
+        !(keyDigest instanceof Uint8Array) ||
+        keyDigest.length !== 32 ||
+        !isProductionNativeCommandAuthority(credential) ||
+        !["targeted-search", "release-grab"].includes(operation) ||
+        typeof open !== "function" ||
+        (revision === undefined
+          ? activationId !== undefined || writeEpoch !== undefined
+          : typeof revision !== "string" ||
+            typeof activationId !== "string" ||
+            typeof writeEpoch !== "string")
+      )
+        return Promise.resolve(null);
+      const key = new Uint8Array(keyDigest);
+      return scope
+        .run(async () => {
+          const material = await import("./arr-active-connection.js");
+          return material.readProductionNativeCommandMaterialUnderLease(
+            lease.database,
+            actor,
+            id,
+            url,
+            address,
+            key,
+            credential,
+            operation,
             open,
             revision,
             activationId,
@@ -447,6 +500,10 @@ export async function acquireStartupDatabase(databasePath) {
             scope.run(() => state.additionConsentRevision(...args)),
           nativeAdditionAuthority: (...args) =>
             scope.run(() => state.nativeAdditionAuthority(...args)),
+          commandConsentRevision: (...args) =>
+            scope.run(() => state.commandConsentRevision(...args)),
+          nativeCommandAuthority: (...args) =>
+            scope.run(() => state.nativeCommandAuthority(...args)),
           preferenceWriteAuthority: (...args) =>
             state.preferenceWriteAuthority(...args),
           preferenceWriteAllowed: (...args) =>
@@ -1420,6 +1477,52 @@ export async function acquireStartupDatabase(databasePath) {
           address,
           keyDigest,
           credential,
+          open,
+          revision,
+          activationId,
+          writeEpoch,
+        ),
+      readProductionNativeCommandBinding: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        operation,
+        open,
+      ) =>
+        readNativeCommandMaterial(
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          operation,
+          open,
+        ),
+      readProductionNativeCommandKey: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        operation,
+        open,
+        revision,
+        activationId,
+        writeEpoch,
+      ) =>
+        readNativeCommandMaterial(
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          operation,
           open,
           revision,
           activationId,
@@ -3575,6 +3678,26 @@ export async function acquireStartupDatabase(databasePath) {
           )
           .catch(() => ({ state: "unavailable" }))
           .finally(() => proof?.sessionDigest.fill(0));
+      },
+      runProductionNativeCommandLedger: (
+        actor,
+        action,
+        candidate,
+        credential,
+      ) => {
+        const captured = parseCommandLedgerRequest(action, actor, candidate);
+        if (!captured || !isProductionNativeCommandAuthority(credential))
+          return Promise.resolve({ state: "invalid" });
+        return scope
+          .run(() =>
+            runCommandLedgerUnderLease(
+              lease.database,
+              captured,
+              undefined,
+              credential,
+            ),
+          )
+          .catch(() => ({ state: "unavailable" }));
       },
       runArrMovieAdditionLedger: (actor, action, value, token) => {
         const request = captureMovieAdditionRequest(

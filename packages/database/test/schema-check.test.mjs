@@ -369,3 +369,34 @@ test("canonical schema refuses a missing or altered custom-role revision and rev
     await rm(fixture, { recursive: true, force: true });
   }
 });
+
+test("canonical schema refuses tampered native command consent and immutable attribution guards", async () => {
+  const fixture = await mkdtemp(
+    join(tmpdir(), "arrpilot-native-command-schema-"),
+  );
+  const file = join(fixture, "fixture.db");
+  try {
+    applyMigrations(file);
+    assertDatabaseSchema(file);
+    const bytes = await readFile(file);
+    for (const sql of [
+      "DROP TRIGGER oauth_prod_native_command_intents_insert_guard",
+      "DROP TRIGGER oauth_prod_native_command_intents_delete_guard",
+      "DROP TRIGGER oauth_prod_native_command_bindings_immutable; CREATE TRIGGER oauth_prod_native_command_bindings_immutable BEFORE UPDATE ON oauth_prod_native_command_bindings BEGIN SELECT 1; END",
+      "DROP TABLE oauth_prod_native_command_intents",
+    ]) {
+      await writeFile(file, bytes);
+      const db = new DatabaseSync(file);
+      try {
+        db.exec(sql);
+      } finally {
+        db.close();
+      }
+      assert.throws(() => assertDatabaseSchema(file), {
+        code: "DATABASE_SCHEMA_LAYOUT",
+      });
+    }
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});

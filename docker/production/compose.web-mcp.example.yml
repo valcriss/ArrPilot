@@ -11,6 +11,8 @@ services:
       # Independent singleton native monitoring; requires ARRPILOT_PRODUCTION_NATIVE_MONITORING=1
       # and separately consented monitoring:write, approved source and explicit confirmation.
       ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE: "${ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE:-0}"
+      ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE: "${ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE:-0}"
+      ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE: "${ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE:-0}"
       ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE: "${ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE:-0}"
       # Optional manual client registration; omit both values to use the exact
       # admitted CIMD document or bounded dynamic registration.

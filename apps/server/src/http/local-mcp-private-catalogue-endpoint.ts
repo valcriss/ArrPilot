@@ -1,4 +1,8 @@
 import {
+  registerProductionNativeCommandTools,
+  type ProductionNativeCommands,
+} from "./production-native-command-tools.js";
+import {
   registerProductionNativeAdditionTools,
   type ProductionNativeAddition,
 } from "./production-native-addition-tools.js";
@@ -706,6 +710,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   productionPreferenceWrite?: true;
   productionNativeMonitoring?: ProductionNativeMonitoring;
   productionNativeAddition?: ProductionNativeAddition;
+  productionNativeCommands?: ProductionNativeCommands;
   readCalendarPage?: ReadPage;
   listInstances?: ReturnType<typeof createProductionMcpInstanceList>;
   readEpisodes?: ReadEpisodes;
@@ -863,7 +868,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   )
     throw new Error("Production preference-write endpoint unavailable");
   if (
-    (options.productionNativeMonitoring || options.productionNativeAddition) &&
+    (options.productionNativeMonitoring ||
+      options.productionNativeAddition ||
+      options.productionNativeCommands) &&
     (!options.productionScopeGating ||
       options.originMode !== "trusted-https-edge")
   )
@@ -994,6 +1001,16 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           server,
           authInfo,
           options.productionNativeAddition,
+        );
+      if (
+        authInfo &&
+        options.productionScopeGating &&
+        options.productionNativeCommands
+      )
+        registerProductionNativeCommandTools(
+          server,
+          authInfo,
+          options.productionNativeCommands,
         );
       const calendarReadError = () => ({
         isError: true as const,
@@ -7889,6 +7906,10 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         options.readPersonalPreference !== undefined,
       enableMonitoringWrite: options.productionNativeMonitoring !== undefined,
       enableAdditionWrite: options.productionNativeAddition !== undefined,
+      enableTargetedSearchWrite:
+        options.productionNativeCommands?.targeted === true,
+      enableReleaseGrabWrite:
+        options.productionNativeCommands?.releaseGrab === true,
       enableTargetedSearch:
         options.executeTargetedSearch !== undefined &&
         options.readPersonalPreference !== undefined,

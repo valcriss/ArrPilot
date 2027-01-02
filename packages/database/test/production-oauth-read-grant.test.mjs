@@ -9,6 +9,8 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
   createProductionOAuthReadGrantStore,
+  productionNativeCommandBinding,
+  isProductionNativeCommandAuthority,
   isProductionNativeMonitoringAuthority,
   productionNativeMonitoringStamp,
   checkProductionNativeMonitoringAuthority,
@@ -155,6 +157,7 @@ async function fixture(t) {
     scope = "library:read",
     monitoringRevisions,
     additionRevisions,
+    commandRevisions,
   ) =>
     store.activate({
       clientId,
@@ -165,6 +168,7 @@ async function fixture(t) {
       sources,
       ...(monitoringRevisions ? { monitoringRevisions } : {}),
       ...(additionRevisions ? { additionRevisions } : {}),
+      ...(commandRevisions ? { commandRevisions } : {}),
       revisions: Object.fromEntries(
         sources.map((id) => [
           id,
@@ -1846,4 +1850,285 @@ test("explicit production native addition consent independently binds both exact
   );
   disabled.close();
   store.close();
+});
+
+test("native command OAuth grants have independent scopes and immutable singleton ledger attribution", async (t) => {
+  const f = await fixture(t);
+  t.mock.method(Date, "now", () => start);
+  const targetEpoch = "22222222-2222-4222-8222-222222222222",
+    releaseEpoch = "33333333-3333-4333-8333-333333333333",
+    activation = "11111111-1111-4111-8111-111111111112";
+  f.sql((db) => {
+    db.prepare(
+      "UPDATE arr_instance_grants SET level='write' WHERE user_id='owner' AND instance_id=?",
+    ).run(sourceB);
+    db.prepare("INSERT INTO arr_targeted_search_grants VALUES(?,?,?,?,?)").run(
+      "owner",
+      sourceB,
+      activation,
+      targetEpoch,
+      start,
+    );
+    db.prepare("INSERT INTO arr_release_grab_grants VALUES(?,?,?,?,?)").run(
+      "owner",
+      sourceB,
+      activation,
+      releaseEpoch,
+      start,
+    );
+  });
+  const store = f.create({
+    enableTargetedSearchWrite: true,
+    enableReleaseGrabWrite: true,
+  });
+  const disabled = f.create();
+  const targetReview = await store.commandConsentRevision(
+    "owner",
+    sourceB,
+    "targeted-search",
+    digestA,
+  );
+  const releaseReview = await store.commandConsentRevision(
+    "owner",
+    sourceB,
+    "release-grab",
+    digestA,
+  );
+  assert.match(targetReview, /^[0-9a-f]{64}$/);
+  assert.match(releaseReview, /^[0-9a-f]{64}$/);
+  assert.notEqual(targetReview, releaseReview);
+  assert.equal(
+    await disabled.commandConsentRevision(
+      "owner",
+      sourceB,
+      "targeted-search",
+      digestA,
+    ),
+    null,
+  );
+  assert.equal(
+    await store.commandConsentRevision(
+      "owner",
+      sourceA,
+      "targeted-search",
+      digestA,
+    ),
+    null,
+  );
+  const scope =
+    "library:read quality:read downloads:read releases:search preferences:read downloads:write release:grab";
+  const reviews = {
+    [sourceB]: {
+      "targeted-search": targetReview,
+      "release-grab": releaseReview,
+    },
+  };
+  const activate = (
+    id,
+    selected = reviews,
+    sources = [sourceB],
+    selectedScope = scope,
+    who = store,
+  ) =>
+    f.activate(
+      who,
+      id,
+      chatgpt,
+      sources,
+      digestA,
+      "owner",
+      selectedScope,
+      undefined,
+      undefined,
+      selected,
+    );
+  assert.equal(
+    await activate("disabled", reviews, [sourceB], scope, disabled),
+    false,
+  );
+  assert.equal(
+    await activate("missing", {
+      [sourceB]: { "targeted-search": targetReview },
+    }),
+    false,
+  );
+  assert.equal(
+    await activate("swapped", {
+      [sourceB]: {
+        "targeted-search": releaseReview,
+        "release-grab": targetReview,
+      },
+    }),
+    false,
+  );
+  assert.equal(await activate("both"), true);
+  assert.equal(await activate("second"), true);
+  assert.equal(
+    await activate(
+      "only-release",
+      { [sourceB]: { "release-grab": releaseReview } },
+      [sourceB],
+      "library:read releases:search release:grab",
+    ),
+    true,
+  );
+  assert.equal(
+    await activate(
+      "wrong-source",
+      { ...reviews, [sourceA]: reviews[sourceB] },
+      [sourceA, sourceB],
+    ),
+    false,
+  );
+
+  const signal = new globalThis.AbortController();
+  const mint = (id, op) =>
+    store.nativeCommandAuthority(
+      chatgpt,
+      id,
+      "owner",
+      sourceB,
+      op,
+      Math.floor(start / 1000) + 60,
+      signal.signal,
+    );
+  const targeted = mint("both", "targeted-search"),
+    release = mint("both", "release-grab"),
+    another = mint("second", "targeted-search");
+  assert.equal(isProductionNativeCommandAuthority(targeted), true);
+  assert.equal(isProductionNativeAdditionAuthority(targeted), false);
+  assert.equal(
+    productionNativeCommandBinding(targeted).writeEpoch,
+    targetEpoch,
+  );
+  assert.equal(
+    productionNativeCommandBinding(release).writeEpoch,
+    releaseEpoch,
+  );
+  const { parseCommandLedgerRequest, runCommandLedgerUnderLease } =
+    await import("../src/arr-command-ledger.mjs");
+  const operationId = "44444444-4444-4444-8444-444444444444";
+  const reserved = {
+    sourceId: sourceB,
+    operationId,
+    operation: "targeted-search",
+    channel: "mcp",
+    target: { kind: "film", movieId: 1, tmdbId: 2 },
+  };
+  const run = (action, value, authority) =>
+    runCommandLedgerUnderLease(
+      f.file,
+      parseCommandLedgerRequest(action, "owner", value),
+      undefined,
+      authority,
+    );
+  assert.equal(run("reserve", reserved, release).state, "not-visible");
+  assert.equal(
+    run("reserve", { ...reserved, channel: "web" }, targeted).state,
+    "not-visible",
+  );
+  assert.equal(run("reserve", reserved, targeted).state, "recorded");
+  assert.equal(run("reserve", reserved, another).state, "not-visible");
+  const id = { sourceId: sourceB, operationId };
+  assert.equal(run("claim", id).state, "not-visible");
+  assert.equal(run("claim", id, another).state, "not-visible");
+  assert.equal(run("cancel", id, release).state, "not-visible");
+  assert.equal(run("read", id, another).state, "not-visible");
+  assert.equal(run("read", id).state, "visible");
+  const claim = run("claim", id, targeted);
+  assert.equal(claim.state, "claimed");
+  assert.equal(
+    run("admit-dispatch", { ...id, claimId: claim.claimId }, targeted).state,
+    "admitted",
+  );
+  await store.revokeGrant(chatgpt, "both", "owner");
+  assert.equal(
+    run(
+      "settle",
+      {
+        ...id,
+        claimId: claim.claimId,
+        outcome: "accepted",
+        nativeCommandId: 1,
+      },
+      another,
+    ).state,
+    "not-visible",
+  );
+  assert.equal(
+    run(
+      "settle",
+      {
+        ...id,
+        claimId: claim.claimId,
+        outcome: "accepted",
+        nativeCommandId: 1,
+      },
+      targeted,
+    ).state,
+    "not-visible",
+  );
+  assert.equal(run("read", id).receipt.state, "outcome-unknown");
+  f.sql((db) =>
+    db
+      .prepare(
+        "DELETE FROM arr_targeted_search_grants WHERE user_id=? AND instance_id=?",
+      )
+      .run("owner", sourceB),
+  );
+  assert.equal(mint("second", "targeted-search"), null);
+  assert.ok(mint("second", "release-grab"));
+  assert.equal(
+    run(
+      "reserve",
+      {
+        ...reserved,
+        operationId: "77777777-7777-4777-8777-777777777777",
+        target: { kind: "film", movieId: 5, tmdbId: 6 },
+      },
+      another,
+    ).state,
+    "not-visible",
+  );
+
+  const releaseOnly = mint("only-release", "release-grab");
+  assert.equal(mint("only-release", "targeted-search"), null);
+  const releaseId = "55555555-5555-4555-8555-555555555555";
+  const grab = {
+    ...reserved,
+    operationId: releaseId,
+    operation: "release-grab",
+    target: { kind: "film", movieId: 3, tmdbId: 4 },
+    releaseEvidence: {
+      activationId: activation,
+      fingerprint: {
+        version: 1,
+        generation: "1".repeat(64),
+        scope: "2".repeat(64),
+        reference: "3".repeat(64),
+      },
+    },
+  };
+  assert.equal(run("reserve", grab, releaseOnly).state, "recorded");
+  assert.equal(
+    run("cancel", { sourceId: sourceB, operationId: releaseId }, another).state,
+    "not-visible",
+  );
+  assert.equal(
+    run("cancel", { sourceId: sourceB, operationId: releaseId }, releaseOnly)
+      .receipt.state,
+    "cancelled-before-dispatch",
+  );
+
+  assert.throws(
+    () =>
+      f.sql((db) =>
+        db
+          .prepare(
+            "DELETE FROM oauth_prod_native_command_intents WHERE intent_id=?",
+          )
+          .run(operationId),
+      ),
+    /IMMUTABLE/,
+  );
 });

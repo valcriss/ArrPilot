@@ -294,3 +294,107 @@ test("explicit production movie and series addition consent is independent of mo
     false,
   );
 });
+
+test("production targeted search and release grab require separate opt-ins and read prerequisites", () => {
+  const target =
+    "library:read quality:read downloads:read releases:search preferences:read downloads:write";
+  const release = "library:read releases:search release:grab";
+  const combined = target + " release:grab";
+  assert.equal(parseProductionOAuthReadScopes(target), null);
+  assert.equal(parseProductionOAuthReadScopes(release), null);
+  assert.equal(parseProductionOAuthGrantScopes(target, true, true, true), null);
+  assert.equal(
+    parseProductionOAuthGrantScopes(release, true, true, true),
+    null,
+  );
+  assert.ok(
+    parseProductionOAuthGrantScopes(target, false, false, false, true, false),
+  );
+  assert.ok(
+    parseProductionOAuthGrantScopes(release, false, false, false, false, true),
+  );
+  assert.equal(
+    parseProductionOAuthGrantScopes(target, false, false, false, false, true),
+    null,
+  );
+  assert.equal(
+    parseProductionOAuthGrantScopes(release, false, false, false, true, false),
+    null,
+  );
+  for (const scope of [
+    "quality:read",
+    "downloads:read",
+    "releases:search",
+    "preferences:read",
+  ])
+    assert.equal(
+      parseProductionOAuthGrantScopes(
+        target.replace(" " + scope, ""),
+        false,
+        false,
+        false,
+        true,
+        true,
+      ),
+      null,
+    );
+  assert.equal(
+    parseProductionOAuthGrantScopes(
+      "library:read release:grab",
+      false,
+      false,
+      false,
+      true,
+      true,
+    ),
+    null,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(
+      target,
+      combined,
+      false,
+      false,
+      false,
+      true,
+      true,
+    ),
+    true,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(
+      release,
+      combined,
+      false,
+      false,
+      false,
+      true,
+      true,
+    ),
+    true,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(
+      target,
+      release,
+      false,
+      false,
+      false,
+      true,
+      true,
+    ),
+    false,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(
+      release,
+      target,
+      false,
+      false,
+      false,
+      true,
+      true,
+    ),
+    false,
+  );
+});

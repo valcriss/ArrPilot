@@ -10,6 +10,10 @@ import { readCustomSourceProofUnderSnapshot } from "./web-business-role.js";
 import { readCustomLibrarySourceIds } from "./custom-role-authority.mjs";
 import type { CustomSourceReadAuthorization } from "./web-business-role-contract.mjs";
 import {
+  productionNativeCommandBinding,
+  checkProductionNativeCommandAuthority,
+  type ProductionNativeCommandAuthority,
+  type NativeCommandOperation,
   isProductionNativeAdditionAuthority,
   checkProductionNativeAdditionAuthority,
   type ProductionNativeAdditionAuthority,
@@ -2516,6 +2520,132 @@ export function readActiveSeasonMonitoringPolicyMaterialUnderLease(
           revision: stamp,
           activationId: row.activationId,
           writeEpoch: row.writeEpoch,
+        });
+      } finally {
+        if (!handed) key.fill(0);
+      }
+    });
+  } catch (e) {
+    (handed as Buffer | null)?.fill(0);
+    throw e;
+  }
+}
+
+export type ProductionNativeCommandMaterial = Readonly<{
+  id: string;
+  kind: "radarr" | "sonarr";
+  baseUrl: string;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+  operation: NativeCommandOperation;
+}>;
+
+/** Exact grant-scoped material. No Web session substitutes for OAuth and no
+ * raw key is opened until the pinned source and the two independent native
+ * command grant identities agree inside the same read snapshot. */
+export function readProductionNativeCommandMaterialUnderLease(
+  canonical: string,
+  actor: string,
+  id: string,
+  url: string,
+  address: string,
+  keyDigest: Uint8Array,
+  credential: ProductionNativeCommandAuthority,
+  operation: NativeCommandOperation,
+  open: Open,
+  revision?: string,
+  activationId?: string,
+  writeEpoch?: string,
+): ProductionNativeCommandMaterial | Buffer | null {
+  const identity = productionNativeCommandBinding(credential);
+  if (
+    !identity ||
+    identity.actor !== actor ||
+    identity.source !== id ||
+    identity.operation !== operation ||
+    !idPattern.test(id) ||
+    !isIP(address) ||
+    !url.startsWith("https://") ||
+    !(keyDigest instanceof Uint8Array) ||
+    keyDigest.length !== 32 ||
+    typeof open !== "function" ||
+    (revision === undefined
+      ? activationId !== undefined || writeEpoch !== undefined
+      : revision !== identity.revision ||
+        activationId !== identity.activationId ||
+        writeEpoch !== identity.writeEpoch)
+  )
+    return null;
+  let handed: Buffer | null = null;
+  try {
+    return read(canonical, (db) => {
+      if (
+        !checkProductionNativeCommandAuthority(
+          credential,
+          db,
+          identity,
+          Date.now(),
+        )
+      )
+        return null;
+      const row = db
+        .prepare(
+          "SELECT i.kind,c.base_url AS baseUrl,c.api_key_envelope AS envelope,c.activated_at_ms AS activated,c.version,c.activation_id AS activationId FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id WHERE i.id=? AND c.base_url=? AND c.address=? AND c.activation_id=?",
+        )
+        .get(id, url, address, identity.activationId);
+      if (
+        !row ||
+        (row.kind !== "radarr" && row.kind !== "sonarr") ||
+        typeof row.baseUrl !== "string" ||
+        typeof row.envelope !== "string" ||
+        hash([
+          id,
+          row.kind,
+          row.baseUrl,
+          row.envelope,
+          address,
+          String(row.activated),
+          row.version,
+          row.activationId,
+        ]) !== identity.revision
+      )
+        return null;
+      const key = open(row.envelope, {
+        purpose: "arr-api-key",
+        ownerId: "arrpilot-instance",
+        recordId: id,
+      });
+      if (!key) return null;
+      try {
+        if (
+          key.length < 1 ||
+          key.length > 256 ||
+          !key.every((b) => b >= 33 && b <= 126) ||
+          !timingSafeEqual(createHash("sha256").update(key).digest(), keyDigest)
+        )
+          return null;
+        if (
+          !checkProductionNativeCommandAuthority(
+            credential,
+            db,
+            identity,
+            Date.now(),
+          )
+        )
+          return null;
+        if (revision !== undefined) {
+          handed = key;
+          return key;
+        }
+        return Object.freeze({
+          id,
+          kind: row.kind,
+          baseUrl: row.baseUrl,
+          revision: identity.revision,
+          activationId: identity.activationId,
+          writeEpoch: identity.writeEpoch,
+          operation,
         });
       } finally {
         if (!handed) key.fill(0);

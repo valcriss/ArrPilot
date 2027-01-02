@@ -1,3 +1,7 @@
+import {
+  productionNativeCommandBinding,
+  type ProductionNativeCommandAuthority,
+} from "@arrpilot/database";
 import { customPreferenceReadArgs } from "./custom-web-action-policy.js";
 import { customCommandWebProof } from "./custom-web-action-policy.js";
 import { createPrivateLookupPages } from "./private-lookup-pagination.js";
@@ -149,12 +153,17 @@ type Store = Pick<
         Awaited<ReturnType<typeof acquireStartupDatabase>>,
         { status: "verified" }
       >,
-      "runArrCommandLedger" | "runPersonalMediaPreference"
+      | "runArrCommandLedger"
+      | "runPersonalMediaPreference"
+      | "runProductionNativeCommandLedger"
+      | "readProductionNativeCommandBinding"
+      | "readProductionNativeCommandKey"
     >
   >;
 
 type Permission = Readonly<{
   customRead?: Parameters<Store["readPrivateArrDraftBinding"]>[5];
+  productionCommandAuthority?: ProductionNativeCommandAuthority;
   signal: AbortSignal;
   selectionScope?: string;
   includeLibraryMetadata?: true;
@@ -203,6 +212,21 @@ export function createPrivateRead({
       | "interactive-preparation" = "standard",
   ) => {
     const selected = approval.find(draftId);
+    const native = permission.productionCommandAuthority;
+    const nativeBinding = productionNativeCommandBinding(native);
+    if (
+      native !== undefined &&
+      (!nativeBinding ||
+        nativeBinding.actor !== actor ||
+        nativeBinding.source !== draftId ||
+        permission.customRead ||
+        !selected ||
+        selected.allowPlainHttp === true ||
+        !selected.baseUrl.startsWith("https://") ||
+        !store.readProductionNativeCommandBinding ||
+        !store.readProductionNativeCommandKey)
+    )
+      return { state: "not-approved" } as const;
     if (selected === null) return { state: "not-approved" } as const;
     const deadline = AbortSignal.timeout(
       budget === "interactive-release"
@@ -217,14 +241,27 @@ export function createPrivateRead({
     const digest = Buffer.from(selected.keySha256, "hex");
     try {
       const binding = () =>
-        store.readPrivateArrDraftBinding(
-          actor,
-          draftId,
-          selected.baseUrl,
-          digest,
-          openEnvelope,
-          ...(permission.customRead ? ([permission.customRead] as const) : []),
-        );
+        nativeBinding && native
+          ? store.readProductionNativeCommandBinding!(
+              actor,
+              draftId,
+              selected.baseUrl,
+              selected.address,
+              digest,
+              native,
+              nativeBinding.operation,
+              openEnvelope,
+            )
+          : store.readPrivateArrDraftBinding(
+              actor,
+              draftId,
+              selected.baseUrl,
+              digest,
+              openEnvelope,
+              ...(permission.customRead
+                ? ([permission.customRead] as const)
+                : []),
+            );
       const snapshot = await binding();
       if (snapshot === null) return { state: "draft-changed" } as const;
       const stillAuthorized = async () =>
@@ -252,17 +289,31 @@ export function createPrivateRead({
         readKey: (id: string, readSignal: AbortSignal) =>
           id !== draftId || readSignal.aborted
             ? Promise.resolve(null)
-            : store.readApprovedArrDraftKey(
-                actor,
-                draftId,
-                selected.baseUrl,
-                digest,
-                openEnvelope,
-                snapshot.revision,
-                ...(permission.customRead
-                  ? ([permission.customRead] as const)
-                  : []),
-              ),
+            : nativeBinding && native
+              ? store.readProductionNativeCommandKey!(
+                  actor,
+                  draftId,
+                  selected.baseUrl,
+                  selected.address,
+                  digest,
+                  native,
+                  nativeBinding.operation,
+                  openEnvelope,
+                  snapshot.revision,
+                  nativeBinding.activationId,
+                  nativeBinding.writeEpoch,
+                )
+              : store.readApprovedArrDraftKey(
+                  actor,
+                  draftId,
+                  selected.baseUrl,
+                  digest,
+                  openEnvelope,
+                  snapshot.revision,
+                  ...(permission.customRead
+                    ? ([permission.customRead] as const)
+                    : []),
+                ),
       };
       const input = {
         kind:
@@ -1471,6 +1522,9 @@ export function createPrivateArrDraftInspection(
     if (
       contract !== "private-web" ||
       optionsForPagedCatalogue.releaseGrabStaging !== true ||
+      (permission.productionCommandAuthority !== undefined &&
+        productionNativeCommandBinding(permission.productionCommandAuthority)
+          ?.operation !== "release-grab") ||
       authority.confirmedByUser !== true ||
       !scope ||
       !query.success ||
@@ -1796,14 +1850,21 @@ export function createPrivateArrDraftInspection(
             "targeted-search",
           );
           const journal =
-            custom === null
-              ? null
-              : await options.store.runArrCommandLedger?.(
+            permission.productionCommandAuthority !== undefined
+              ? await options.store.runProductionNativeCommandLedger?.(
                   actor,
                   "preflight",
                   { sourceId: query.data.source, targets },
-                  ...(custom ? ([custom] as const) : []),
-                );
+                  permission.productionCommandAuthority,
+                )
+              : custom === null
+                ? null
+                : await options.store.runArrCommandLedger?.(
+                    actor,
+                    "preflight",
+                    { sourceId: query.data.source, targets },
+                    ...(custom ? ([custom] as const) : []),
+                  );
           if (!(await permit.canContinue())) return null;
           const conflicts =
             journal?.state === "preflight" &&

@@ -1477,3 +1477,210 @@ test("release grab grant is distinct from general/targeted access; exact epoch, 
     await restoredLease.release();
   }
 });
+
+test("production native command material is exact operation, actor, pin and grant bound", async (t) => {
+  const dir = await mkdtemp(
+    join(tmpdir(), "arrpilot-native-command-material-"),
+  );
+  const file = join(dir, "database.sqlite");
+  const cleanup = [() => rm(dir, { recursive: true, force: true })];
+  t.after(async () => {
+    for (const work of cleanup.reverse()) await work();
+  });
+  applyMigrations(file);
+  await enableDatabaseWal(file);
+  const now = Date.now(),
+    actor = "admin",
+    source = "arr-00000000-0000-0000-0000-000000000022",
+    activation = randomUUID(),
+    targetEpoch = randomUUID(),
+    releaseEpoch = randomUUID();
+  const baseUrl = "https://synthetic.invalid/",
+    address = "192.168.244.1",
+    key = "fictional-key";
+  const digest = createHash("sha256").update(key).digest(),
+    session = Buffer.alloc(32, 23);
+  const envelope = createSecretEnvelope(
+    "fixture",
+    new Map([["fixture", Buffer.alloc(32, 32)]]),
+  );
+  const sealed = envelope.seal(Buffer.from(key), {
+    purpose: "arr-api-key",
+    ownerId: "arrpilot-instance",
+    recordId: source,
+  });
+  const sql = (work) => {
+    const db = new DatabaseSync(file);
+    try {
+      db.exec("PRAGMA foreign_keys=ON");
+      return work(db);
+    } finally {
+      db.close();
+    }
+  };
+  sql((db) => {
+    db.prepare(
+      "INSERT INTO user_accounts VALUES(?,?,1,'administrator',CURRENT_TIMESTAMP)",
+    ).run(actor, "admin@fixture.invalid");
+    seedFictionalPasswordCredential(db, actor, now - 2000);
+    db.prepare("INSERT INTO totp_factors VALUES('factor',?,?,1,2,0)").run(
+      actor,
+      envelope.seal(Buffer.alloc(20, 12), {
+        purpose: "totp",
+        ownerId: actor,
+        recordId: "factor",
+      }),
+    );
+    db.prepare("INSERT INTO web_sessions VALUES('session',?,?,?,?,?,NULL)").run(
+      actor,
+      session,
+      now - 1000,
+      now - 500,
+      now + 60000,
+    );
+    recordFictionalMfaSession(db, actor, "session");
+    db.prepare("INSERT INTO arr_instances VALUES(?,?,?,1)").run(
+      source,
+      "radarr",
+      "Fixture",
+    );
+    db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,?)").run(
+      actor,
+      source,
+      "write",
+    );
+    db.prepare(
+      "INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)",
+    ).run(source, baseUrl, sealed, address, "7.0.3.10918", now, activation);
+    db.prepare("INSERT INTO arr_targeted_search_grants VALUES(?,?,?,?,?)").run(
+      actor,
+      source,
+      activation,
+      targetEpoch,
+      now,
+    );
+    db.prepare("INSERT INTO arr_release_grab_grants VALUES(?,?,?,?,?)").run(
+      actor,
+      source,
+      activation,
+      releaseEpoch,
+      now,
+    );
+  });
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  cleanup.push(() => lease.release());
+  const { createSecretKey } = await import("node:crypto");
+  const consent = await lease.openProductionOAuthReadGrants({
+    issuer: "https://arrpilot.example.com",
+    grantKey: createSecretKey(Buffer.alloc(32, 42)),
+    enableTargetedSearchWrite: true,
+    enableReleaseGrabWrite: true,
+  });
+  cleanup.push(() => consent.close());
+  const targetReview = await consent.commandConsentRevision(
+    actor,
+    source,
+    "targeted-search",
+    session,
+  );
+  const releaseReview = await consent.commandConsentRevision(
+    actor,
+    source,
+    "release-grab",
+    session,
+  );
+  const revision = createHash("sha256")
+    .update(
+      JSON.stringify([
+        source,
+        "radarr",
+        baseUrl,
+        sealed,
+        address,
+        String(now),
+        "7.0.3.10918",
+        activation,
+      ]),
+    )
+    .digest("hex");
+  const client = "https://chatgpt.com/oauth/client.json",
+    grantId = "fixture-grant";
+  assert.equal(
+    await consent.activate({
+      clientId: client,
+      grantId,
+      accountId: actor,
+      sessionDigest: session,
+      sources: [source],
+      revisions: { [source]: revision },
+      commandRevisions: {
+        [source]: {
+          "targeted-search": targetReview,
+          "release-grab": releaseReview,
+        },
+      },
+      scope:
+        "library:read quality:read downloads:read releases:search preferences:read downloads:write release:grab",
+    }),
+    true,
+  );
+  const signal = new globalThis.AbortController();
+  const authority = await consent.nativeCommandAuthority(
+    client,
+    grantId,
+    actor,
+    source,
+    "targeted-search",
+    Math.floor(now / 1000) + 60,
+    signal.signal,
+  );
+  let opened = 0;
+  const open = (...args) => {
+    opened++;
+    return envelope.open(...args);
+  };
+  const get = (
+    operation = "targeted-search",
+    pin = address,
+    credential = authority,
+  ) =>
+    lease.readProductionNativeCommandBinding(
+      actor,
+      source,
+      baseUrl,
+      pin,
+      digest,
+      credential,
+      operation,
+      open,
+    );
+  assert.equal(await get("release-grab"), null);
+  assert.equal(await get("targeted-search", "192.168.244.2"), null);
+  assert.equal(await get("targeted-search", address, session), null);
+  assert.equal(opened, 0);
+  assert.equal((await get()).writeEpoch, targetEpoch);
+  assert.equal(opened, 1);
+  const readKey = () =>
+    lease.readProductionNativeCommandKey(
+      actor,
+      source,
+      baseUrl,
+      address,
+      digest,
+      authority,
+      "targeted-search",
+      open,
+      revision,
+      activation,
+      targetEpoch,
+    );
+  const secret = await readKey();
+  assert.equal(secret.toString(), key);
+  secret.fill(0);
+  await consent.revokeGrant(client, grantId, actor);
+  const count = opened;
+  assert.equal(await get(), null);
+  assert.equal(await readKey(), null);
+  assert.equal(opened, count);
+});

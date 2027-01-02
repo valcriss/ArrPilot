@@ -411,3 +411,45 @@ test("native MCP addition writes are separately opt-in and require MCP, native a
   ])
     expect(readProductionWebRuntimeConfig(candidate)).toBeNull();
 });
+
+test("native MCP command scopes are separately opt-in and require the corresponding native flag", () => {
+  const base = {
+    ...env,
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/approval.json",
+    ARRPILOT_PRODUCTION_MCP: "1",
+    ARRPILOT_PRODUCTION_TARGETED_SEARCH: "1",
+    ARRPILOT_PRODUCTION_RELEASE_GRAB: "1",
+  };
+  expect(
+    readProductionWebRuntimeConfig(base)?.mcpTargetedSearchWriteEnabled,
+  ).toBeUndefined();
+  expect(
+    readProductionWebRuntimeConfig(base)?.mcpReleaseGrabWriteEnabled,
+  ).toBeUndefined();
+  const target = {
+    ...base,
+    ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE: "1",
+  };
+  const grab = { ...base, ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE: "1" };
+  expect(readProductionWebRuntimeConfig(target)).toMatchObject({
+    mcpTargetedSearchWriteEnabled: true,
+  });
+  expect(
+    readProductionWebRuntimeConfig(target)?.mcpReleaseGrabWriteEnabled,
+  ).toBeUndefined();
+  expect(readProductionWebRuntimeConfig(grab)).toMatchObject({
+    mcpReleaseGrabWriteEnabled: true,
+  });
+  expect(
+    readProductionWebRuntimeConfig(grab)?.mcpTargetedSearchWriteEnabled,
+  ).toBeUndefined();
+  for (const candidate of [
+    { ...target, ARRPILOT_PRODUCTION_TARGETED_SEARCH: "0" },
+    { ...grab, ARRPILOT_PRODUCTION_RELEASE_GRAB: "0" },
+    { ...target, ARRPILOT_PRODUCTION_MCP: "0" },
+    { ...grab, ARRPILOT_SOURCE_APPROVAL_FILE: undefined },
+    { ...target, ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE: "true" },
+    { ...grab, ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE: "true" },
+  ])
+    expect(readProductionWebRuntimeConfig(candidate)).toBeNull();
+});

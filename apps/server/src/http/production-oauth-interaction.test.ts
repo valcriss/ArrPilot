@@ -54,8 +54,10 @@ test("same real browser actor selects only displayed current revision, one-time 
     revision = "a".repeat(64),
     monitoringRevision = "c".repeat(64),
     additionRevision: string | undefined = "e".repeat(64),
+    targetRevision = "f".repeat(64),
     admitted = true,
     time = 1000;
+  const grabRevision = "b".repeat(64);
   const browser = {
     origin,
     cookies: { read: () => (signedIn ? token : null) },
@@ -75,6 +77,19 @@ test("same real browser actor selects only displayed current revision, one-time 
         id: source,
         name: "<unsafe>",
         revision,
+        ...(requested.includes("downloads:write") ||
+        requested.includes("release:grab")
+          ? {
+              commandRevisions: {
+                ...(requested.includes("downloads:write")
+                  ? { "targeted-search": targetRevision }
+                  : {}),
+                ...(requested.includes("release:grab")
+                  ? { "release-grab": grabRevision }
+                  : {}),
+              },
+            }
+          : {}),
         ...(requested.includes("monitoring:write")
           ? { monitoringRevision }
           : {}),
@@ -91,6 +106,8 @@ test("same real browser actor selects only displayed current revision, one-time 
     enablePreferenceWrite: true,
     enableMonitoringWrite: true,
     enableAdditionWrite: true,
+    enableTargetedSearchWrite: true,
+    enableReleaseGrabWrite: true,
   });
   const server = createServer(
     (req, res) =>
@@ -290,6 +307,33 @@ test("same real browser actor selects only displayed current revision, one-time 
       expect.objectContaining({
         scope: requested,
         additionRevisions: { [source]: additionRevision },
+      }),
+    );
+    requested =
+      "library:read quality:read downloads:read releases:search preferences:read downloads:write release:grab";
+    const commandPage = await send();
+    expect(commandPage.body).toContain("downloads:write");
+    expect(commandPage.body).toContain("release:grab");
+    csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(commandPage.body)![1]!;
+    targetRevision = "1".repeat(64);
+    expect((await send(form(csrf))).status).toBe(204);
+    expect(finished).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      { error: "access_denied" },
+      expect.anything(),
+    );
+    const newCommandPage = await send();
+    csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(newCommandPage.body)![1]!;
+    expect((await send(form(csrf))).status).toBe(204);
+    expect(activate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        commandRevisions: {
+          [source]: {
+            "targeted-search": targetRevision,
+            "release-grab": grabRevision,
+          },
+        },
       }),
     );
     const expired = await send();

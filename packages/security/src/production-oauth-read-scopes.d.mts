@@ -34,12 +34,16 @@ export type ProductionOAuthGrantScope =
   | "preferences:write"
   | "monitoring:write"
   | "media:add"
-  | "series:add";
+  | "series:add"
+  | "downloads:write"
+  | "release:grab";
 export function parseProductionOAuthGrantScopes(
   value: unknown,
   enablePreferenceWrite?: boolean,
   enableMonitoringWrite?: boolean,
   enableAdditionWrite?: boolean,
+  enableTargetedSearchWrite?: boolean,
+  enableReleaseGrabWrite?: boolean,
 ): readonly ProductionOAuthGrantScope[] | null;
 export function productionOAuthGrantScopeSubset(
   requested: unknown,
@@ -47,4 +51,6 @@ export function productionOAuthGrantScopeSubset(
   enablePreferenceWrite?: boolean,
   enableMonitoringWrite?: boolean,
   enableAdditionWrite?: boolean,
+  enableTargetedSearchWrite?: boolean,
+  enableReleaseGrabWrite?: boolean,
 ): boolean;
