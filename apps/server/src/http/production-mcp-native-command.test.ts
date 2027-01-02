@@ -7,7 +7,7 @@ const source = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1",
   proof = "aaaaaaaa-bbbb-4ccc-8ddd-000000000001";
 test("separately enabled native command tools require exact scopes, singleton and explicit human confirmation", async () => {
   let scopes = ["library:read", "releases:search"];
-  const run = vi.fn(async () => ({ state: "not-submitted" }));
+  const run = vi.fn(async (): Promise<unknown> => ({ state: "not-submitted" }));
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
     resourceOrigin: origin,
     issuer: origin,
@@ -108,6 +108,73 @@ test("separately enabled native command tools require exact scopes, singleton an
         { ...args, confirmedByUser: true },
         expect.any(AbortSignal),
       );
+    }
+    scopes = [...productionCommandScopes("targeted-search")];
+    const target = {
+      kind: "episode",
+      episodeId: 13,
+      seriesId: 12,
+      seasonNumber: 1,
+      episodeNumber: 2,
+    };
+    const at = "2027-01-02T00:00:00.000Z";
+    const receipt = {
+      operationId: proof,
+      sourceId: source,
+      operation: "targeted-search",
+      channel: "mcp",
+      target: {
+        kind: "episode",
+        seriesId: 12,
+        episodeId: 13,
+        seasonNumber: 1,
+        episodeNumber: 2,
+      },
+      state: "accepted",
+      reason: "adapter-accepted",
+      createdAt: at,
+      updatedAt: at,
+      dispatchAdmittedAt: at,
+      nativeCommandId: 14,
+      transfer: "not-checked",
+      file: "not-checked",
+      events: [
+        {
+          sequence: 1,
+          state: "accepted",
+          reason: "adapter-accepted",
+          origin: "adapter",
+          observedAt: at,
+        },
+      ],
+    };
+    const launch = () =>
+      call("tools/call", {
+        name: "launch_targeted_search",
+        arguments: {
+          source,
+          target,
+          page: 1,
+          preparationRef: proof,
+          confirmedByUser: true,
+        },
+      });
+    run.mockResolvedValueOnce({ state: "recorded", receipt });
+    expect((await launch()).result.structuredContent).toEqual({
+      state: "recorded",
+      receipt,
+    });
+    for (const field of [
+      "episodeId",
+      "seriesId",
+      "seasonNumber",
+      "episodeNumber",
+    ]) {
+      run.mockResolvedValueOnce({
+        state: "recorded",
+        receipt: { ...receipt, target: { ...receipt.target, [field]: 99 } },
+      });
+      expect((await launch()).result.isError).toBe(true);
     }
   } finally {
     await endpoint.close();

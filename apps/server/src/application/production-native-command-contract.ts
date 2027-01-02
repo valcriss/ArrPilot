@@ -155,6 +155,27 @@ export const productionCommandInput = (
   const parsed = def?.input.safeParse(input);
   return parsed?.success ? parsed.data : null;
 };
+// Both schemas validate the exact complete identity, but their object key
+// order differs for episodes. Compare canonical parsed coordinates, not wire
+// serialization order; no field may be omitted or altered.
+export function matchesProductionCommandTarget(
+  actual: unknown,
+  expected: unknown,
+) {
+  const a = exactTarget.safeParse(actual),
+    b = exactTarget.safeParse(expected);
+  if (!a.success || !b.success || a.data.kind !== b.data.kind) return false;
+  if (a.data.kind === "film" && b.data.kind === "film")
+    return a.data.movieId === b.data.movieId && a.data.tmdbId === b.data.tmdbId;
+  if (a.data.kind === "episode" && b.data.kind === "episode")
+    return (
+      a.data.seriesId === b.data.seriesId &&
+      a.data.episodeId === b.data.episodeId &&
+      a.data.seasonNumber === b.data.seasonNumber &&
+      a.data.episodeNumber === b.data.episodeNumber
+    );
+  return false;
+}
 export function exactCommandReceipt(
   raw: unknown,
   operation: NativeCommandOperation,

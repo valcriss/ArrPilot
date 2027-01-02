@@ -21,6 +21,7 @@ import {
   productionCommandScopes,
   productionCommandMutates,
   exactCommandReceipt,
+  matchesProductionCommandTarget,
   targetedExecute,
   type ProductionCommandAction,
 } from "../application/production-native-command-contract.js";
@@ -157,14 +158,15 @@ export function registerProductionNativeCommandTools(
                   (!("operationId" in r) ||
                     r.operationId === request.data.preparationRef) &&
                   (!("receipt" in r) ||
-                    JSON.stringify(
+                    matchesProductionCommandTarget(
                       exactCommandReceipt(
                         r.receipt,
                         def.operation,
                         source,
                         request.data.preparationRef,
                       )?.target,
-                    ) === JSON.stringify(request.data.target));
+                      request.data.target,
+                    ));
               }
               // Never project a mismatched receipt or source even if the internal callback returned it.
               if (sourceMatches && idMatches && receiptMatches && exactReview)

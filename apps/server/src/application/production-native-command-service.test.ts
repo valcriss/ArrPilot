@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { createProductionNativeCommandService } from "./production-native-command-service.js";
+import { matchesProductionCommandTarget } from "./production-native-command-contract.js";
 import { createTargetedSearchPlans } from "./private-targeted-search-plan.js";
 import {
   attachPrivateWantedSelection,
@@ -208,6 +209,105 @@ test("native targeted preview and confirmed execution use one grant identity, re
       operationId: ref,
     }),
   ).toBeNull();
+});
+test("strict command target comparison preserves film and episode bounds", () => {
+  const episode = {
+    kind: "episode",
+    episodeId: 14,
+    seriesId: 12,
+    seasonNumber: 0,
+    episodeNumber: 3,
+  };
+  expect(
+    matchesProductionCommandTarget(
+      { tmdbId: target.tmdbId, kind: "film", movieId: target.movieId },
+      target,
+    ),
+  ).toBe(true);
+  expect(
+    matchesProductionCommandTarget({ ...target, movieId: 43 }, target),
+  ).toBe(false);
+  expect(
+    matchesProductionCommandTarget({ ...target, tmdbId: 12346 }, target),
+  ).toBe(false);
+  expect(matchesProductionCommandTarget(episode, target)).toBe(false);
+  expect(
+    matchesProductionCommandTarget({ ...episode, episodeNumber: 0 }, episode),
+  ).toBe(false);
+  expect(
+    matchesProductionCommandTarget(episode, { ...episode, surplus: true }),
+  ).toBe(false);
+  expect(matchesProductionCommandTarget(undefined, episode)).toBe(false);
+});
+test("an accepted Sonarr receipt keeps exact identity despite schema key order", async () => {
+  const f = fixture();
+  const target = {
+    kind: "episode",
+    episodeId: 13,
+    seriesId: 12,
+    seasonNumber: 1,
+    episodeNumber: 2,
+  } as const;
+  const at = "2027-01-02T00:00:00.000Z";
+  // The persisted journal uses seriesId before episodeId, unlike the request.
+  const receipt = {
+    operationId: proof,
+    sourceId: source,
+    operation: "targeted-search",
+    channel: "mcp",
+    target: {
+      kind: "episode",
+      seriesId: 12,
+      episodeId: 13,
+      seasonNumber: 1,
+      episodeNumber: 2,
+    },
+    state: "accepted",
+    reason: "adapter-accepted",
+    createdAt: at,
+    updatedAt: at,
+    dispatchAdmittedAt: at,
+    nativeCommandId: 14,
+    transfer: "not-checked",
+    file: "not-checked",
+    events: [
+      {
+        sequence: 1,
+        state: "accepted",
+        reason: "adapter-accepted",
+        origin: "adapter",
+        observedAt: at,
+      },
+    ],
+  };
+  const args = {
+    source,
+    target,
+    page: 1,
+    preparationRef: proof,
+    confirmedByUser: true,
+  };
+  const result = (value: unknown) => ({
+    state: "journal-result",
+    result: { state: "recorded", receipt: value },
+  });
+  mock.target.mockResolvedValueOnce(result(receipt));
+  expect(await f.service(f.cap, "targeted-search", "execute", args)).toEqual({
+    state: "recorded",
+    receipt,
+  });
+  for (const bad of [
+    { ...receipt, channel: "web" },
+    ...["seriesId", "episodeId", "seasonNumber", "episodeNumber"].map(
+      (key) => ({ ...receipt, target: { ...receipt.target, [key]: 99 } }),
+    ),
+  ]) {
+    mock.target.mockResolvedValueOnce(result(bad));
+    expect(await f.service(f.cap, "targeted-search", "execute", args)).toEqual({
+      state: "needs-reconciliation",
+      operationId: proof,
+    });
+  }
 });
 test("release review cannot execute without grant-bound selection and complete review", async () => {
   const f = fixture(),

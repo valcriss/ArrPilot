@@ -2,7 +2,7 @@ import {
   seedFictionalPasswordCredential,
   recordFictionalMfaSession,
 } from "../test/fictional-mfa-session.mjs";
-import { expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
@@ -619,9 +619,19 @@ test("a startup interruption quarantines an admitted scheduler run and keeps the
   }
 });
 
-test("rolling global quota is reserved atomically across distinct rules, not reset by actor or completion", () => {
-  const f = fixture();
-  try {
+// This correctness stress case performs 50 durable admissions across six
+// rules, with hundreds of real SQLite transactions. It is not a request
+// latency benchmark: retain every assertion, but bound this one case
+// independently of the ordinary 5 s unit-test timeout.
+describe("rolling global quota fixture", () => {
+  let f: ReturnType<typeof fixture>;
+  beforeEach(() => {
+    f = fixture();
+  });
+  afterEach(() => {
+    f.close();
+  });
+  test("rolling global quota is reserved atomically across distinct rules, not reset by actor or completion", () => {
     const rules = Array.from({ length: 6 }, (_, i) =>
       f.rule(
         i % 2 ? "other" : "owner",
@@ -680,9 +690,7 @@ test("rolling global quota is reserved atomically across distinct rules, not res
     ).toMatchObject({ status: "enabled", reason: "quota" });
     f.advance(day);
     expect(claim(f.file, last.r.ruleId, f.obs()).state).toBe("claimed");
-  } finally {
-    f.close();
-  }
+  }, 15_000);
 });
 
 test("provenance migration preserves interactive receipts/events, monotonic event sequences and global conflict index", () => {

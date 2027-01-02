@@ -26,6 +26,7 @@ import {
 } from "./private-arr-release-search.js";
 import {
   exactCommandReceipt,
+  matchesProductionCommandTarget,
   targetedReview,
   targetedExecute,
   releaseReview,
@@ -269,8 +270,10 @@ export function createProductionNativeCommandService({
           );
           if (
             receipt &&
-            JSON.stringify(receipt.target) ===
-              JSON.stringify(execution.data.target)
+            matchesProductionCommandTarget(
+              receipt.target,
+              execution.data.target,
+            )
           )
             return targetedResult.parse({ state: "recorded", receipt });
         }
