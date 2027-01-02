@@ -1,3 +1,5 @@
+import { createLocalVerifiedMovieMonitoringChannel } from "../../apps/server/dist/network/local-verified-radarr-movie-monitoring-channel.js";
+import { createLocalVerifiedEpisodeMonitoringChannel } from "../../apps/server/dist/network/local-verified-sonarr-episode-monitoring-channel.js";
 import { createLocalVerifiedMovieAdditionChannel } from "../../apps/server/dist/network/local-verified-radarr-movie-addition-channel.js";
 import { createLocalVerifiedSeriesAdditionChannel } from "../../apps/server/dist/network/local-verified-sonarr-series-addition-channel.js";
 import { createLocalVerifiedArrChannel } from "../../apps/server/dist/network/local-verified-arr-channel.js";
@@ -147,11 +149,43 @@ function resetCode(at = Date.now()) {
  * and never sends any request to the logical fixture IP. This qualifies the
  * production application/read pipeline, not the physical network routing.
  */
+async function connectFixtureMonitoring(
+  verified,
+  logical,
+  port,
+  identity,
+  target,
+  signal,
+) {
+  if (
+    target.address !== logical ||
+    target.port !== port ||
+    target.identity !== identity ||
+    !target.secure
+  )
+    throw Error("Unexpected synthetic monitoring route");
+  const channel = await verified({ ...target, address: "127.0.0.1" }, signal);
+  return {
+    ...channel,
+    peer() {
+      const observed = channel.peer();
+      if (
+        observed.address !== "127.0.0.1" ||
+        observed.port !== port ||
+        !observed.tls?.authorized ||
+        observed.tls.identity !== identity
+      )
+        throw Error("Unverified synthetic monitoring peer");
+      return { ...observed, address: logical };
+    },
+  };
+}
 async function openMetadataRelay(
   cleanup,
   kind,
   allowWrites = false,
   releaseReview = false,
+  allowMonitoring = false,
 ) {
   const film = kind === "radarr",
     identity = kind + ".metadata.fixture.invalid",
@@ -171,6 +205,46 @@ async function openMetadataRelay(
     registered = new Map();
   let profileLabel = "Fixture profile",
     lose = false;
+  const monitorWrites = [];
+  const seriesFixture = {
+    id: 7,
+    tvdbId: 42000,
+    title: "Fictional series 01",
+    year: 2020,
+    monitored: false,
+    monitorNewItems: "none",
+    qualityProfileId: 11,
+    seriesType: "standard",
+    seasonFolder: true,
+    path: "/fixture/private/series",
+    seasons: [{ seasonNumber: 1, monitored: true }],
+    tags: [],
+    statistics: { episodeFileCount: 1, episodeCount: 2, totalEpisodeCount: 2 },
+  };
+  const episodeFixture = [
+    {
+      id: 91,
+      tvdbId: 42091,
+      seriesId: 7,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      title: "Fictional episode",
+      hasFile: true,
+      episodeFileId: 701,
+      monitored: true,
+    },
+    {
+      id: 92,
+      tvdbId: 42092,
+      seriesId: 7,
+      seasonNumber: 1,
+      episodeNumber: 2,
+      title: "Second synthetic episode",
+      hasFile: false,
+      episodeFileId: 0,
+      monitored: true,
+    },
+  ];
   const media = Array.from({ length: 12 }, (_, i) => ({
     [idKey]: 42000 + i,
     title: "Fictional metadata " + kind + " " + String(i + 1).padStart(2, "0"),
@@ -198,6 +272,52 @@ async function openMetadataRelay(
   }));
   const relay = edgeServer({ key, cert, minVersion: "TLSv1.2" }, (req, res) => {
     const u = new globalThis.URL(req.url, "https://" + identity);
+    if (
+      allowMonitoring &&
+      !film &&
+      req.method === "PUT" &&
+      u.pathname === "/api/v3/episode/monitor" &&
+      !u.search &&
+      req.headers["x-api-key"] === keyValue &&
+      req.headers.host === identity + ":" + relay.address().port
+    ) {
+      let data = "";
+      req.setEncoding("utf8");
+      req.on("data", (chunk) => {
+        data += chunk;
+        if (data.length > 4096) req.destroy();
+      });
+      req.on("end", () => {
+        try {
+          const value = JSON.parse(data);
+          if (
+            Object.keys(value).length !== 2 ||
+            !Array.isArray(value.episodeIds) ||
+            value.episodeIds.length !== 1 ||
+            value.episodeIds[0] !== 91 ||
+            typeof value.monitored !== "boolean"
+          )
+            throw Error("invalid synthetic command");
+          monitorWrites.push(value);
+          episodeFixture[0].monitored = value.monitored;
+          if (lose) {
+            lose = false;
+            res.destroy();
+            return;
+          }
+          res
+            .writeHead(202, {
+              "Content-Type": "application/json",
+              Connection: "close",
+            })
+            .end(JSON.stringify([episodeFixture[0]]));
+        } catch {
+          rejected.push("PUT");
+          res.writeHead(409, { Connection: "close" }).end();
+        }
+      });
+      return;
+    }
     if (
       allowWrites &&
       req.method === "POST" &&
@@ -253,6 +373,27 @@ async function openMetadataRelay(
     let body;
     if (u.pathname === "/api/v3/system/status" && !u.search)
       body = { appName: film ? "Radarr" : "Sonarr", version };
+    else if (
+      allowMonitoring &&
+      !film &&
+      u.pathname === "/api/v3/series/7" &&
+      !u.search
+    )
+      body = seriesFixture;
+    else if (
+      allowMonitoring &&
+      !film &&
+      u.pathname === "/api/v3/series" &&
+      !u.search
+    )
+      body = [seriesFixture];
+    else if (
+      allowMonitoring &&
+      !film &&
+      u.pathname === "/api/v3/episode" &&
+      u.search === "?seriesId=7"
+    )
+      body = episodeFixture;
     else if (
       releaseReview &&
       !film &&
@@ -414,6 +555,16 @@ async function openMetadataRelay(
     hits,
     rejected,
     writes,
+    monitorWrites,
+    connectMonitor: (target, signal) =>
+      connectFixtureMonitoring(
+        createLocalVerifiedEpisodeMonitoringChannel(ca),
+        logicalAddress,
+        port,
+        identity,
+        target,
+        signal,
+      ),
     changeProfile(label) {
       profileLabel = label;
     },
@@ -478,7 +629,7 @@ async function openMetadataRelay(
   };
 }
 
-async function openBusinessCatalogueRelay(cleanup) {
+async function openBusinessCatalogueRelay(cleanup, allowMonitoring = false) {
   const identity = "radarr.fixture.invalid",
     logicalAddress = "192.168.10.2";
   const { key, cert, ca } = await makeFixtureCertificate(
@@ -487,6 +638,7 @@ async function openBusinessCatalogueRelay(cleanup) {
   );
   const hits = [],
     rejected = [];
+  const monitorWrites = [];
   let failed = false,
     releaseHold = null;
   const movies = Array.from({ length: 21 }, (_, i) => ({
@@ -506,6 +658,9 @@ async function openBusinessCatalogueRelay(cleanup) {
       customFormatScore: 20,
     },
     path: "/fixture/private/path",
+    rootFolderPath: "/fixture/private",
+    minimumAvailability: "released",
+    tags: [],
     ...(i === 0 ? { digitalRelease: "2027-01-02T00:00:00Z" } : {}),
   }));
   const history = Array.from({ length: 26 }, (_, i) => ({
@@ -529,6 +684,46 @@ async function openBusinessCatalogueRelay(cleanup) {
   const historyPath =
     /^\/api\/v3\/history\?page=(1|2)&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true(?:&eventType=(1|3|4|6|7|8|9))?$/u;
   const relay = edgeServer({ key, cert, minVersion: "TLSv1.2" }, (req, res) => {
+    if (
+      allowMonitoring &&
+      req.method === "PUT" &&
+      req.url === "/api/v3/movie/editor" &&
+      req.headers["x-api-key"] === "fixture-source-key" &&
+      req.headers.host === identity + ":" + relay.address().port
+    ) {
+      let data = "";
+      req.setEncoding("utf8");
+      req.on("data", (chunk) => {
+        data += chunk;
+        if (data.length > 4096) req.destroy();
+      });
+      req.on("end", () => {
+        try {
+          const value = JSON.parse(data);
+          if (
+            Object.keys(value).length !== 3 ||
+            !Array.isArray(value.movieIds) ||
+            value.movieIds.length !== 1 ||
+            value.movieIds[0] !== 7 ||
+            typeof value.monitored !== "boolean" ||
+            value.moveFiles !== false
+          )
+            throw Error("invalid synthetic monitoring command");
+          monitorWrites.push(value);
+          movies[0].monitored = value.monitored;
+          res
+            .writeHead(200, {
+              "Content-Type": "application/json",
+              Connection: "close",
+            })
+            .end(JSON.stringify([movies[0]]));
+        } catch {
+          rejected.push("PUT");
+          res.writeHead(409, { Connection: "close" }).end();
+        }
+      });
+      return;
+    }
     const allowed =
       req.method === "GET" &&
       (historyPath.test(req.url) ||
@@ -539,6 +734,7 @@ async function openBusinessCatalogueRelay(cleanup) {
           "/api/v3/queue?page=1&pageSize=25",
           "/api/v3/release?movieId=7",
         ].includes(req.url) ||
+        (allowMonitoring && req.url === "/api/v3/movie?tmdbId=42000") ||
         movies.some(
           (m) =>
             req.url === `/api/v3/movie/${m.id}` ||
@@ -583,73 +779,75 @@ async function openBusinessCatalogueRelay(cleanup) {
             Number(historyRequest[1]) * 25,
           ),
         }
-      : req.url === "/api/v3/release?movieId=7"
-        ? Array.from({ length: 12 }, (_, i) => ({
-            approved: i < 11,
-            rejected: i === 11,
-            temporarilyRejected: false,
-            downloadAllowed: i < 11,
-            mappedMovieId: 7,
-            tmdbId: 42000,
-            title: "Fictional release " + String(i + 1).padStart(2, "0"),
-            quality: {
-              quality: { id: 5, name: "Fixture HD", resolution: 1080 },
-            },
-            size: 1024 * (i + 1),
-            protocol: "torrent",
-            age: 2,
-            customFormatScore: i,
-            indexer: "Synthetic indexer",
-            guid: "private-fixture-guid-" + i,
-            downloadUrl: "https://fixture.invalid/private-url",
-            rejections: i === 11 ? ["Sample"] : [],
-          }))
-        : req.url === "/api/v3/system/status"
-          ? { appName: "Radarr", version: "7.0.3.10918" }
-          : req.url === "/api/v3/queue?page=1&pageSize=25"
-            ? {
-                page: 1,
-                pageSize: 25,
-                totalRecords: 1,
-                records: [
-                  {
-                    id: 100,
-                    title: "Fictional transfer",
-                    status: "downloading",
-                    trackedDownloadState: "downloading",
-                    size: 1000,
-                    sizeleft: 250,
-                    protocol: "torrent",
-                  },
-                ],
-              }
-            : req.url === "/api/v3/qualityprofile"
-              ? [
-                  {
-                    id: 11,
-                    name: "Fixture profile",
-                    cutoff: 5,
-                    upgradeAllowed: true,
-                    items: [
-                      {
-                        id: 0,
-                        name: null,
-                        quality: { id: 5, name: "Fixture HD" },
-                        allowed: true,
-                        items: [],
-                      },
-                    ],
-                    minFormatScore: -10,
-                    cutoffFormatScore: 0,
-                    minUpgradeFormatScore: 0,
-                    formatItems: [],
-                  },
-                ]
-              : (movies.find((m) => req.url === `/api/v3/movie/${m.id}`) ??
-                movies.find(
-                  (m) => req.url === `/api/v3/moviefile/${m.movieFileId}`,
-                )?.movieFile ??
-                movies);
+      : allowMonitoring && req.url === "/api/v3/movie?tmdbId=42000"
+        ? [movies[0]]
+        : req.url === "/api/v3/release?movieId=7"
+          ? Array.from({ length: 12 }, (_, i) => ({
+              approved: i < 11,
+              rejected: i === 11,
+              temporarilyRejected: false,
+              downloadAllowed: i < 11,
+              mappedMovieId: 7,
+              tmdbId: 42000,
+              title: "Fictional release " + String(i + 1).padStart(2, "0"),
+              quality: {
+                quality: { id: 5, name: "Fixture HD", resolution: 1080 },
+              },
+              size: 1024 * (i + 1),
+              protocol: "torrent",
+              age: 2,
+              customFormatScore: i,
+              indexer: "Synthetic indexer",
+              guid: "private-fixture-guid-" + i,
+              downloadUrl: "https://fixture.invalid/private-url",
+              rejections: i === 11 ? ["Sample"] : [],
+            }))
+          : req.url === "/api/v3/system/status"
+            ? { appName: "Radarr", version: "7.0.3.10918" }
+            : req.url === "/api/v3/queue?page=1&pageSize=25"
+              ? {
+                  page: 1,
+                  pageSize: 25,
+                  totalRecords: 1,
+                  records: [
+                    {
+                      id: 100,
+                      title: "Fictional transfer",
+                      status: "downloading",
+                      trackedDownloadState: "downloading",
+                      size: 1000,
+                      sizeleft: 250,
+                      protocol: "torrent",
+                    },
+                  ],
+                }
+              : req.url === "/api/v3/qualityprofile"
+                ? [
+                    {
+                      id: 11,
+                      name: "Fixture profile",
+                      cutoff: 5,
+                      upgradeAllowed: true,
+                      items: [
+                        {
+                          id: 0,
+                          name: null,
+                          quality: { id: 5, name: "Fixture HD" },
+                          allowed: true,
+                          items: [],
+                        },
+                      ],
+                      minFormatScore: -10,
+                      cutoffFormatScore: 0,
+                      minUpgradeFormatScore: 0,
+                      formatItems: [],
+                    },
+                  ]
+                : (movies.find((m) => req.url === `/api/v3/movie/${m.id}`) ??
+                  movies.find(
+                    (m) => req.url === `/api/v3/moviefile/${m.movieFileId}`,
+                  )?.movieFile ??
+                  movies);
     const reply = () => {
       if (!res.destroyed)
         res
@@ -676,6 +874,16 @@ async function openBusinessCatalogueRelay(cleanup) {
     url: "https://" + identity + ":" + port + "/",
     hits,
     rejected,
+    monitorWrites,
+    connectMonitor: (target, signal) =>
+      connectFixtureMonitoring(
+        createLocalVerifiedMovieMonitoringChannel(ca),
+        logicalAddress,
+        port,
+        identity,
+        target,
+        signal,
+      ),
     failCatalogue() {
       failed = true;
     },
@@ -739,9 +947,11 @@ async function startFixture(
   const metadataMode =
     customRoleMode === "source-context-metadata" || nativeAdditionMode;
   const releaseReviewMode = customRoleMode === "source-context-release-review";
+  const monitoringMode = customRoleMode === "source-context-native-monitoring";
   const catalogueMode =
     metadataMode ||
     releaseReviewMode ||
+    monitoringMode ||
     customRoleMode === "source-context-catalogue" ||
     customRoleMode === "source-context-observations" ||
     customRoleMode === "source-context-receipts";
@@ -769,15 +979,16 @@ async function startFixture(
       production && catalogueMode
         ? metadataMode
           ? await openMetadataRelay(cleanup, "radarr", nativeAdditionMode)
-          : await openBusinessCatalogueRelay(cleanup)
+          : await openBusinessCatalogueRelay(cleanup, monitoringMode)
         : null;
     const seriesMetadataRelay =
-      production && (metadataMode || releaseReviewMode)
+      production && (metadataMode || releaseReviewMode || monitoringMode)
         ? await openMetadataRelay(
             cleanup,
             "sonarr",
             nativeAdditionMode,
             releaseReviewMode,
+            monitoringMode,
           )
         : null;
     const seed = await localPreviewFixture(
@@ -954,6 +1165,9 @@ async function startFixture(
                     "preferences:read",
                     "preferences:write",
                     ...(releaseReviewMode ? ["releases:search"] : []),
+                    ...(monitoringMode
+                      ? ["movie:monitor", "series:monitor"]
+                      : []),
                     ...(customRoleMode === "source-context-observations"
                       ? ["health:read", "history:read", "diagnostics:read"]
                       : []),
@@ -973,7 +1187,7 @@ async function startFixture(
         db.prepare(
           "INSERT INTO account_password_credentials VALUES(?,?,?)",
         ).run(target, hash, now - 1000);
-        if (nativeAdditionMode) {
+        if (nativeAdditionMode || monitoringMode) {
           const material = Buffer.alloc(20, 43),
             factor = "fixture-native-addition-factor";
           try {
@@ -1049,7 +1263,7 @@ async function startFixture(
           db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,?)").run(
             target,
             source,
-            nativeAdditionMode ? "write" : "read",
+            nativeAdditionMode || monitoringMode ? "write" : "read",
           );
           const foreign = "arr-22222222-2222-4222-8222-222222222222";
           db.prepare("INSERT INTO arr_instances VALUES(?,?,?,1)").run(
@@ -1073,7 +1287,10 @@ async function startFixture(
             "a0000000-0000-4000-8000-000000000002",
           );
         }
-        if ((metadataMode || releaseReviewMode) && seriesMetadataRelay) {
+        if (
+          (metadataMode || releaseReviewMode || monitoringMode) &&
+          seriesMetadataRelay
+        ) {
           const series = "arr-33333333-3333-4333-8333-333333333333";
           db.prepare("INSERT INTO arr_instances VALUES(?,?,?,1)").run(
             series,
@@ -1098,7 +1315,7 @@ async function startFixture(
           db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,?)").run(
             target,
             series,
-            nativeAdditionMode ? "write" : "read",
+            nativeAdditionMode || monitoringMode ? "write" : "read",
           );
           db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'write')").run(
             seed.adminId,
@@ -1317,6 +1534,9 @@ async function startFixture(
           ...(nativeAdditionMode
             ? { ARRPILOT_PRODUCTION_NATIVE_ADDITIONS: "1" }
             : {}),
+          ...(monitoringMode
+            ? { ARRPILOT_PRODUCTION_NATIVE_MONITORING: "1" }
+            : {}),
           ...(customRoleMode === "source-context" || catalogueMode
             ? { ARRPILOT_SOURCE_APPROVAL_FILE: contextApproval }
             : {}),
@@ -1329,6 +1549,14 @@ async function startFixture(
                     connectPrivateMovieAddition: catalogueRelay.connectWrite,
                     connectPrivateSeriesAddition:
                       seriesMetadataRelay.connectWrite,
+                  }
+                : {}),
+              ...(monitoringMode
+                ? {
+                    connectPrivateMovieMonitoring:
+                      catalogueRelay.connectMonitor,
+                    connectPrivateEpisodeMonitoring:
+                      seriesMetadataRelay.connectMonitor,
                   }
                 : {}),
               connectPrivateArrRead: (target, signal) =>
@@ -1662,8 +1890,17 @@ async function startFixture(
           /^(movie|series)-addition-(?:prepare|confirm|receipt|reconcile)$/u.test(
             body.action,
           );
+        // The verified monitoring operation has a 25s observation/admission cycle;
+        // the synthetic bridge must not cut off that existing product deadline.
+        const monitorReview =
+          monitoringMode &&
+          path === "/api/v1/local/active-arr-connections" &&
+          typeof body?.action === "string" &&
+          /^(movie|episode)-monitoring-(?:inspect|prepare|confirm|receipt|reconcile)$/u.test(
+            body.action,
+          );
         req.setTimeout(
-          nativeReview
+          nativeReview || monitorReview
             ? 60000
             : metadataReview
               ? 30000
@@ -4373,6 +4610,8 @@ test("production custom user obtains only business source context, never adminis
       catalogue: false,
       metadataSearch: true,
       releaseSearch: false,
+      nativeMovieMonitoring: false,
+      nativeEpisodeMonitoring: false,
       nativeMovieAddition: false,
       nativeSeriesAddition: false,
       statistics: false,
@@ -7111,6 +7350,360 @@ test("production Web release review denies an otherwise authorized catalogue rea
       expect(JSON.parse(result.body)).toEqual({ state: "denied" });
     else expect([400, 403, 404]).toContain(result.status);
     expect(f.catalogueRelay.hits).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("production singleton monitoring requires independent source approval, exact human confirmation and owner observation", async ({
+  page,
+}) => {
+  test.setTimeout(180000);
+  const f = await startFixture(
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    "source-context-native-monitoring",
+  );
+  try {
+    const movie = "arr-11111111-1111-4111-8111-111111111111",
+      series = "arr-33333333-3333-4333-8333-333333333333",
+      endpoint = "/api/v1/local/active-arr-connections";
+    const sessionCookie = (r) =>
+      r.cookies
+        .find((c) => c.startsWith("__Host-arrpilot-session="))
+        .split(";")[0];
+    const adminBegin = await f.send("/api/v1/demo/login/password", {
+      email: f.adminEmail,
+      password: f.adminPassword,
+    });
+    const adminSigned = await f.send(
+      "/api/v1/demo/login/recovery",
+      { code: f.adminBackupCode },
+      adminBegin.cookies[0].split(";")[0],
+    );
+    expect(adminSigned.status).toBe(204);
+    const adminCookie = sessionCookie(adminSigned),
+      admin = JSON.parse((await f.send(endpoint, undefined, adminCookie)).body);
+    const req = (cookie, csrf, action, source, query) =>
+      f.send(
+        endpoint,
+        { action, draftId: source, ...(query ? { query } : {}) },
+        cookie,
+        { "X-ArrPilot-Csrf": csrf },
+      );
+    expect(admin.capabilities).toMatchObject({
+      nativeMovieMonitoring: true,
+      nativeEpisodeMonitoring: true,
+      nativeMovieAddition: false,
+      nativeSeriesAddition: false,
+    });
+    expect(
+      JSON.parse(
+        (
+          await req(
+            adminCookie,
+            admin.csrf,
+            "movie-monitoring-prepare",
+            movie,
+            {
+              source: movie,
+              nativeMovieId: 7,
+              tmdbId: 42000,
+              monitored: false,
+            },
+          )
+        ).body,
+      ),
+    ).toEqual({ state: "not-submitted" });
+    expect(f.catalogueRelay.monitorWrites).toEqual([]);
+    const setCookie = async (cookie) => {
+      const split = cookie.indexOf("=");
+      await page.context().addCookies([
+        {
+          name: cookie.slice(0, split),
+          value: cookie.slice(split + 1),
+          url: f.origin,
+          httpOnly: true,
+          secure: true,
+          sameSite: "Lax",
+        },
+      ]);
+    };
+    await setCookie(adminCookie);
+    await bridgeProductionBrowser(page, f);
+    await page.goto(f.origin + "/");
+    await page.getByRole("button", { name: "Films", exact: true }).click();
+    await page.getByRole("button", { name: "Consulter", exact: true }).click();
+    const region = page.getByRole("region", {
+      name: "Surveillance exacte: Fictional film 01",
+    });
+    await region
+      .getByRole("button", { name: "Surveillance exacte", exact: true })
+      .click({ timeout: 15000 });
+    await region
+      .getByRole("button", { name: "Vérifier l’autorisation" })
+      .click();
+    await region
+      .getByRole("button", { name: "Préparer l’autorisation" })
+      .click({ timeout: 30000 });
+    expect(f.catalogueRelay.monitorWrites).toEqual([]);
+    await region
+      .getByRole("button", { name: "Confirmer l’autorisation locale" })
+      .click();
+    await region
+      .getByRole("button", { name: "Vérifier la surveillance actuelle" })
+      .click();
+    await expect(
+      region.getByText(
+        "Surveillance configurée: Oui · Surveillance effective: Oui",
+        { exact: true },
+      ),
+    ).toBeVisible({ timeout: 30000 });
+    await region
+      .getByRole("button", { name: "Préparer l’arrêt de la surveillance" })
+      .click();
+    await expect(
+      region.getByRole("region", { name: "Confirmation requise" }),
+    ).toBeVisible({ timeout: 30000 });
+    expect(f.catalogueRelay.monitorWrites).toEqual([]);
+    const movieDispatched = page.waitForResponse(
+      (r) =>
+        r.url().endsWith(endpoint) &&
+        r.request().postDataJSON()?.action === "movie-monitoring-confirm",
+    );
+    await region
+      .getByRole("button", { name: "Confirmer la modification dans Arr" })
+      .click();
+    const movieResult = await (await movieDispatched).json();
+    expect(movieResult).toMatchObject({
+      state: "journal-result",
+      result: {
+        receipt: {
+          state: expect.stringMatching(/^(reported|change-observed)$/u),
+        },
+      },
+    });
+    if (movieResult.result.receipt.state === "reported") {
+      await expect(region.getByText(/Changement signalé par Arr/u)).toBeVisible(
+        { timeout: 30000 },
+      );
+      await region
+        .getByRole("button", { name: "Observer le changement sans renvoyer" })
+        .click();
+    }
+    await expect(region.getByText(/Changement observé/u)).toBeVisible({
+      timeout: 30000,
+    });
+    expect(f.catalogueRelay.monitorWrites).toEqual([
+      { movieIds: [7], monitored: false, moveFiles: false },
+    ]);
+    await region.getByRole("button", { name: "Consulter le reçu" }).click();
+    await expect(region.getByText(/Changement observé/u)).toBeVisible({
+      timeout: 30000,
+    });
+    expect(f.catalogueRelay.monitorWrites).toHaveLength(1);
+    // Custom role's independent source approval is still absent.
+    const begin = await f.send("/api/v1/demo/login/password", {
+      email: "custom-family@fixture.invalid",
+      password: "A fictitious role target password",
+    });
+    const signed = await f.send(
+      "/api/v1/demo/login/totp",
+      { code: resetCode() },
+      begin.cookies[0].split(";")[0],
+    );
+    expect(signed.status).toBe(204);
+    const customCookie = sessionCookie(signed),
+      custom = JSON.parse(
+        (await f.send(endpoint, undefined, customCookie)).body,
+      );
+    expect(custom.capabilities).toMatchObject({
+      administrator: false,
+      nativeMovieMonitoring: true,
+      nativeEpisodeMonitoring: true,
+    });
+    const selection = {
+      source: series,
+      seriesId: 7,
+      tvdbId: 42000,
+      operation: "remove-only",
+      includeSpecials: false,
+      positions: [{ seasonNumber: 1, episodeNumber: 1 }],
+    };
+    expect(
+      JSON.parse(
+        (
+          await req(
+            customCookie,
+            custom.csrf,
+            "episode-monitoring-prepare",
+            series,
+            selection,
+          )
+        ).body,
+      ),
+    ).toEqual({ state: "not-submitted" });
+    const roleEndpoint = "/api/v1/private/admin/roles";
+    const view = JSON.parse(
+      (await f.send(roleEndpoint + "?page=1", undefined, adminCookie)).body,
+    );
+    const target = view.targets.find(
+        (a) => a.email === "custom-family@fixture.invalid",
+      ),
+      pinned = view.sources.find((s) => s.id === series),
+      grant = target.grants.find((g) => g.sourceId === series),
+      approval = target.nativeApprovals.find(
+        (a) => a.sourceId === series && a.operation === "episode-monitoring",
+      );
+    const approved = await f.send(
+      roleEndpoint + "/command",
+      {
+        command: {
+          action: "native-approval",
+          email: target.email,
+          expectedRoleKey: target.roleKey,
+          expectedRoleRevision: target.roleRevision,
+          expectedAssignmentRevision: target.assignmentRevision,
+          sourceId: series,
+          sourceRevision: pinned.revision,
+          expectedGrantRevision: grant.revision,
+          operation: approval.operation,
+          expectedEpoch: approval.epoch,
+          expectedApprovalRevision: approval.revision,
+          enable: true,
+        },
+        password: f.adminPassword,
+        code: localPreviewFixtureCode(),
+        confirmed: true,
+      },
+      adminCookie,
+    );
+    expect(approved.status).toBe(200);
+    const bad = await req(
+      customCookie,
+      custom.csrf,
+      "episode-monitoring-prepare",
+      series,
+      {
+        ...selection,
+        positions: [
+          ...selection.positions,
+          { seasonNumber: 1, episodeNumber: 2 },
+        ],
+      },
+    );
+    expect(bad.status).toBeGreaterThanOrEqual(400);
+    expect(f.seriesMetadataRelay.monitorWrites).toEqual([]);
+    await setCookie(customCookie);
+    await page.goto(f.origin + "/");
+    await page.getByRole("button", { name: "Séries", exact: true }).click();
+    await page.getByRole("button", { name: "Consulter", exact: true }).click();
+    const sonarr = page.getByRole("region", {
+      name: "Surveillance exacte: Fictional series 01",
+    });
+    await sonarr
+      .getByRole("button", { name: "Surveillance exacte", exact: true })
+      .click({ timeout: 15000 });
+    await sonarr
+      .getByRole("button", { name: "Vérifier la surveillance actuelle" })
+      .click();
+    await expect(sonarr.getByText(/La série est désactivée/u)).toBeVisible({
+      timeout: 30000,
+    });
+    await sonarr
+      .getByRole("combobox", { name: "Épisode exact", exact: true })
+      .selectOption({ label: "S1 E1" }, { timeout: 10000 });
+    await expect(
+      sonarr.getByText(
+        "Surveillance configurée: Oui · Surveillance effective: Non",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    const prepared = page.waitForResponse(
+      (r) =>
+        r.url().endsWith(endpoint) &&
+        r.request().postDataJSON()?.action === "episode-monitoring-prepare",
+    );
+    await sonarr
+      .getByRole("button", { name: "Préparer l’arrêt de la surveillance" })
+      .click();
+    const review = await (await prepared).json();
+    expect(review).toMatchObject({
+      state: "episode-monitoring-review",
+      seriesActivationRequested: false,
+      searchRequested: false,
+      seasonFlagsChanged: false,
+      futurePolicyChanged: false,
+    });
+    await expect(
+      sonarr.getByRole("region", { name: "Confirmation requise" }),
+    ).toBeVisible();
+    expect(
+      JSON.parse(
+        (
+          await req(
+            adminCookie,
+            admin.csrf,
+            "episode-monitoring-confirm",
+            series,
+            { source: series, proof: review.proof },
+          )
+        ).body,
+      ),
+    ).toEqual({ state: "not-submitted" });
+    expect(f.seriesMetadataRelay.monitorWrites).toEqual([]);
+    f.seriesMetadataRelay.loseNextResponse();
+    const dispatched = page.waitForResponse(
+      (r) =>
+        r.url().endsWith(endpoint) &&
+        r.request().postDataJSON()?.action === "episode-monitoring-confirm",
+    );
+    await sonarr
+      .getByRole("button", { name: "Confirmer la modification dans Arr" })
+      .click();
+    expect(await (await dispatched).json()).toMatchObject({
+      state: "journal-result",
+      result: { receipt: { state: "outcome-unknown" } },
+    });
+    await expect(
+      sonarr.getByText("Résultat en attente ou incertain", { exact: true }),
+    ).toBeVisible({ timeout: 30000 });
+    expect(f.seriesMetadataRelay.monitorWrites).toEqual([
+      { episodeIds: [91], monitored: false },
+    ]);
+    await sonarr
+      .getByRole("button", { name: "Observer le changement sans renvoyer" })
+      .click();
+    await expect(sonarr.getByText(/Changement observé/u)).toBeVisible({
+      timeout: 30000,
+    });
+    await req(customCookie, custom.csrf, "episode-monitoring-confirm", series, {
+      source: series,
+      proof: review.proof,
+    });
+    expect(f.seriesMetadataRelay.monitorWrites).toHaveLength(1);
+    expect(f.catalogueRelay.rejected).toEqual([]);
+    expect(f.seriesMetadataRelay.rejected).toEqual([]);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth,
+      ),
+    ).toBeLessThanOrEqual(390);
+    const audit = await new AxeBuilder({ page })
+      .include(".business-native-monitor")
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    expect(audit.violations.map((v) => v.id)).toEqual([]);
   } finally {
     await f.close();
   }

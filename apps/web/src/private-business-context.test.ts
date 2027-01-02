@@ -13,6 +13,8 @@ const capabilities = {
   catalogue: true,
   metadataSearch: false,
   releaseSearch: false,
+  nativeMovieMonitoring: false,
+  nativeEpisodeMonitoring: false,
   nativeMovieAddition: false,
   nativeSeriesAddition: false,
   statistics: false,

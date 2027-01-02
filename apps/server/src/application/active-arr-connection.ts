@@ -1,5 +1,7 @@
 import {
   classifyProductionNativeAddition,
+  classifyProductionNativeMonitoring,
+  isSingletonProductionMonitoring,
   isProductionMetadataReview,
 } from "./production-source-action-policy.js";
 import {
@@ -1115,6 +1117,7 @@ export function createActiveArrConnections(
     productionMetadataReviews?: boolean;
     productionReleaseReviews?: boolean;
     productionNativeAdditions?: boolean;
+    productionNativeMonitoring?: boolean;
     monitoringQualityCutoffAvailable?: () => boolean;
     systemHealthRuntime?: Parameters<typeof createPrivateSystemHealth>[1];
     notificationDeliveryConfig?: () => Promise<PrivateNotificationDelivery>;
@@ -1736,6 +1739,13 @@ export function createActiveArrConnections(
       return { state: "denied" } as const;
     const nativeAddition = classifyProductionNativeAddition(input);
     if (nativeAddition && options.productionNativeAdditions === false)
+      return { state: "denied" } as const;
+    if (
+      classifyProductionNativeMonitoring(input) &&
+      (options.productionNativeMonitoring === false ||
+        (options.productionNativeMonitoring === true &&
+          !isSingletonProductionMonitoring(input)))
+    )
       return { state: "denied" } as const;
     if (
       input.action === "movie-addition-availability" ||

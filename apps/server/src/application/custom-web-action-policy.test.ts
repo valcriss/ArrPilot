@@ -263,6 +263,8 @@ test("production business capability hints expose no administrator or native mut
     catalogue: false,
     metadataSearch: false,
     releaseSearch: false,
+    nativeMovieMonitoring: false,
+    nativeEpisodeMonitoring: false,
     nativeMovieAddition: false,
     nativeSeriesAddition: false,
     statistics: false,
@@ -293,6 +295,8 @@ test("production business capability hints expose no administrator or native mut
     catalogue: true,
     metadataSearch: false,
     releaseSearch: false,
+    nativeMovieMonitoring: false,
+    nativeEpisodeMonitoring: false,
     nativeMovieAddition: false,
     nativeSeriesAddition: false,
     statistics: false,
@@ -323,6 +327,8 @@ test("production business capability hints expose no administrator or native mut
     catalogue: false,
     metadataSearch: false,
     releaseSearch: false,
+    nativeMovieMonitoring: false,
+    nativeEpisodeMonitoring: false,
     nativeMovieAddition: false,
     nativeSeriesAddition: false,
     statistics: false,
@@ -703,6 +709,61 @@ test("consultative release permission is distinct from metadata and native comma
   expect(projectProductionBusinessCapabilities(role, true)).toMatchObject({
     releaseSearch: true,
     metadataSearch: false,
+    nativeMovieAddition: false,
+    nativeSeriesAddition: false,
+  });
+});
+
+test("native monitoring permission is independent from addition and releases", async () => {
+  const {
+    productionNativeMonitoringRoleAllows,
+    productionNativeMonitoringPermissions,
+    projectProductionBusinessCapabilities,
+  } = await import("./custom-web-action-policy.js");
+  const role = {
+    kind: "custom" as const,
+    roleKey: "custom:monitor",
+    roleRevision: 1,
+    assignmentRevision: 1,
+    permissions: ["library:read", "quality:read", "movie:monitor"] as const,
+  };
+  expect(
+    productionNativeMonitoringPermissions({
+      action: "episode-monitoring-prepare",
+    }),
+  ).toEqual(["library:read", "series:monitor"]);
+  expect(
+    productionNativeMonitoringRoleAllows(role, {
+      action: "movie-monitoring-prepare",
+    }),
+  ).toBe(true);
+  expect(
+    productionNativeMonitoringRoleAllows(role, {
+      action: "episode-monitoring-prepare",
+    }),
+  ).toBe(false);
+  expect(
+    productionNativeMonitoringRoleAllows(role, {
+      action: "movie-monitoring-access-confirm",
+    }),
+  ).toBe(false);
+  expect(
+    productionNativeMonitoringRoleAllows(
+      { kind: "builtin", roleKey: "observer" },
+      { action: "movie-monitoring-inspect" },
+    ),
+  ).toBe(false);
+  expect(
+    projectProductionBusinessCapabilities(role, true, true, false),
+  ).toMatchObject({
+    nativeMovieMonitoring: false,
+    nativeEpisodeMonitoring: false,
+  });
+  expect(
+    projectProductionBusinessCapabilities(role, true, false, true),
+  ).toMatchObject({
+    nativeMovieMonitoring: true,
+    nativeEpisodeMonitoring: false,
     nativeMovieAddition: false,
     nativeSeriesAddition: false,
   });

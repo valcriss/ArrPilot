@@ -358,8 +358,10 @@ function active(
   if (requireGate && !gate(db)) return null;
   const isAdmin = admin(db, actor, token, now);
   const custom =
-    !isAdmin && grant && channel === "web"
-      ? readCustomNativeWriteAuthority(db, {
+    !isAdmin && channel === "web"
+      ? (grant
+          ? readCustomNativeWriteAuthority
+          : readCustomNativeReceiptAuthority)(db, {
           actorId: actor,
           sessionDigest: token,
           sourceId: instanceId,
@@ -1036,8 +1038,8 @@ export function readEpisodeMonitoringUndoUnderLease(file, actor, token, q) {
   });
 }
 function eligibleObservation(db, actor, token, q, now) {
-  const a = active(db, actor, token, q.source, now, false, false),
-    r = select(db, q.operationId);
+  const r = select(db, q.operationId),
+    a = active(db, actor, token, q.source, now, false, false, r?.channel);
   return a &&
     r &&
     r.instance_id === q.source &&

@@ -138,3 +138,37 @@ test("native additions are closed by default and require explicit opt-in plus pi
     }),
   ).not.toHaveProperty("nativeAdditionsEnabled");
 });
+
+test("native monitoring opt-in is independent and requires pinned source approval", () => {
+  expect(readProductionWebRuntimeConfig(env)).not.toHaveProperty(
+    "nativeMonitoringEnabled",
+  );
+  expect(
+    readProductionWebRuntimeConfig({
+      ...env,
+      ARRPILOT_PRODUCTION_NATIVE_MONITORING: "1",
+    }),
+  ).toBeNull();
+  const source = { ...env, ARRPILOT_SOURCE_APPROVAL_FILE: "/run/sources.json" };
+  expect(
+    readProductionWebRuntimeConfig({
+      ...source,
+      ARRPILOT_PRODUCTION_NATIVE_MONITORING: "true",
+    }),
+  ).toBeNull();
+  const monitor = readProductionWebRuntimeConfig({
+    ...source,
+    ARRPILOT_PRODUCTION_NATIVE_MONITORING: "1",
+  });
+  expect(monitor).toMatchObject({
+    nativeMonitoringEnabled: true,
+    releaseReady: false,
+  });
+  expect(monitor).not.toHaveProperty("nativeAdditionsEnabled");
+  expect(
+    readProductionWebRuntimeConfig({
+      ...source,
+      ARRPILOT_PRODUCTION_NATIVE_MONITORING: "0",
+    }),
+  ).not.toHaveProperty("nativeMonitoringEnabled");
+});
