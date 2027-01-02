@@ -71,8 +71,24 @@ async function open(page, id) {
     unexpected.push("non-static request");
     return route.abort();
   });
-  await page.goto(origin + "/iframe.html?id=" + id + "&viewMode=story");
+  // The built-in Storybook addon runs axe after rendering. This test owns
+  // its independent, awaited WCAG run; let the preview addon use manual
+  // mode only in this test iframe to avoid concurrent scans of one document.
+  // Normal interactive Storybook keeps its automatic accessibility test.
+  await page.goto(
+    origin +
+      "/iframe.html?id=" +
+      id +
+      "&viewMode=story&globals=a11y.manual:!true",
+  );
   await expect(page.locator("#storybook-root .arr-panel")).toBeVisible();
+  // Assert that Storybook actually parsed and applied the boolean URL
+  // override rather than hiding a race with a string or an arbitrary delay.
+  await page.waitForFunction(
+    () =>
+      globalThis.__STORYBOOK_PREVIEW__?.storyStoreValue?.userGlobals?.get()
+        ?.a11y?.manual === true,
+  );
   return unexpected;
 }
 async function check(page, unexpected, label) {
