@@ -89,6 +89,12 @@ export async function assembleProductionWebRuntime(
     connectPrivateEpisodeMonitoring?: ReturnType<
       typeof import("../network/local-verified-sonarr-episode-monitoring-channel.js").createLocalVerifiedEpisodeMonitoringChannel
     >;
+    connectPrivateSeriesMonitoringPolicy?: ReturnType<
+      typeof import("../network/local-verified-sonarr-series-monitoring-policy-channel.js").createLocalVerifiedSeriesMonitoringPolicyChannel
+    >;
+    connectPrivateSeasonMonitoringPolicy?: ReturnType<
+      typeof import("../network/local-verified-sonarr-season-monitoring-policy-channel.js").createLocalVerifiedSeasonMonitoringPolicyChannel
+    >;
   }> = {},
 ) {
   const config = readProductionWebRuntimeConfig(env);
@@ -316,6 +322,8 @@ export async function assembleProductionWebRuntime(
             productionNativeMonitoring: config.nativeMonitoringEnabled === true,
             productionNativeGroupMonitoring:
               config.nativeGroupMonitoringEnabled === true,
+            productionNativePolicyMonitoring:
+              config.nativePolicyMonitoringEnabled === true,
             productionTargetedSearch:
               config.nativeTargetedSearchEnabled === true,
             productionNativeReleaseGrab:
@@ -344,6 +352,18 @@ export async function assembleProductionWebRuntime(
               : {}),
             ...(dependencies.connectPrivateEpisodeMonitoring
               ? { monitorConnect: dependencies.connectPrivateEpisodeMonitoring }
+              : {}),
+            ...(dependencies.connectPrivateSeriesMonitoringPolicy
+              ? {
+                  seriesPolicyConnect:
+                    dependencies.connectPrivateSeriesMonitoringPolicy,
+                }
+              : {}),
+            ...(dependencies.connectPrivateSeasonMonitoringPolicy
+              ? {
+                  seasonPolicyConnect:
+                    dependencies.connectPrivateSeasonMonitoringPolicy,
+                }
               : {}),
             ...(dependencies.connectPrivateArrRead
               ? { connect: dependencies.connectPrivateArrRead }
@@ -422,6 +442,7 @@ export async function assembleProductionWebRuntime(
                         !admitsConfiguredProductionMonitoring(
                           input,
                           config.nativeGroupMonitoringEnabled === true,
+                          config.nativePolicyMonitoringEnabled === true,
                         )
                       : nativeTargeted
                         ? !config.nativeTargetedSearchEnabled ||
@@ -905,6 +926,8 @@ export async function assembleProductionWebRuntime(
       productionNativeMonitoring: config.nativeMonitoringEnabled === true,
       productionNativeGroupMonitoring:
         config.nativeGroupMonitoringEnabled === true,
+      productionNativePolicyMonitoring:
+        config.nativePolicyMonitoringEnabled === true,
       productionTargetedSearch: config.nativeTargetedSearchEnabled === true,
       productionNativeReleaseGrab: config.nativeReleaseGrabEnabled === true,
       async readBusinessCapabilities(actor, digest) {
@@ -918,6 +941,7 @@ export async function assembleProductionWebRuntime(
               config.nativeTargetedSearchEnabled === true,
               config.nativeReleaseGrabEnabled === true,
               config.nativeGroupMonitoringEnabled === true,
+              config.nativePolicyMonitoringEnabled === true,
             )
           : null;
       },

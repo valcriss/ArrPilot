@@ -12,6 +12,36 @@ import {
 } from "./private-arr-release-search.js";
 import { releaseGrabConfirmInput } from "./private-release-grab-web-contract.js";
 import { releaseGrabAccessInput } from "./active-release-grab-access.js";
+import {
+  statusSeriesMonitoringPolicyAccessInput,
+  prepareSeriesMonitoringPolicyAccessInput,
+  confirmSeriesMonitoringPolicyAccessInput,
+} from "./active-series-monitoring-policy-access.js";
+import {
+  inspectSeriesMonitoringPolicyWebInput,
+  prepareSeriesMonitoringPolicyWebInput,
+  executeSeriesMonitoringPolicyWebInput,
+  readSeriesMonitoringPolicyReceiptWebInput,
+  reconcileSeriesMonitoringPolicyReceiptWebInput,
+  prepareSeriesMonitoringPolicyUndoWebInput,
+  executeSeriesMonitoringPolicyUndoWebInput,
+  seriesMonitoringPolicyHistoryWebInput,
+} from "./series-monitoring-policy-web-contract.js";
+import {
+  statusSeasonMonitoringPolicyAccessInput,
+  prepareSeasonMonitoringPolicyAccessInput,
+  confirmSeasonMonitoringPolicyAccessInput,
+} from "./active-season-monitoring-policy-access.js";
+import {
+  inspectSeasonMonitoringPolicyWebInput,
+  prepareSeasonMonitoringPolicyWebInput,
+  executeSeasonMonitoringPolicyWebInput,
+  readSeasonMonitoringPolicyReceiptWebInput,
+  reconcileSeasonMonitoringPolicyReceiptWebInput,
+  prepareSeasonMonitoringPolicyUndoWebInput,
+  executeSeasonMonitoringPolicyUndoWebInput,
+  seasonMonitoringPolicyHistoryWebInput,
+} from "./season-monitoring-policy-web-contract.js";
 
 /** Explicit production admission for the tested read-only Arr connection
  * lifecycle, catalogue and owner-local declarations/preferences. Unlisted
@@ -144,7 +174,100 @@ const nativeMonitoringActions = new Map([
   ["episode-monitoring-confirm", { kind: "episode", administration: false }],
   ["episode-monitoring-receipt", { kind: "episode", administration: false }],
   ["episode-monitoring-reconcile", { kind: "episode", administration: false }],
+  [
+    "series-policy-access-status",
+    { kind: "series-policy", administration: true },
+  ],
+  [
+    "series-policy-access-prepare",
+    { kind: "series-policy", administration: true },
+  ],
+  [
+    "series-policy-access-confirm",
+    { kind: "series-policy", administration: true },
+  ],
+  ["series-policy-inspect", { kind: "series-policy", administration: false }],
+  ["series-policy-prepare", { kind: "series-policy", administration: false }],
+  ["series-policy-confirm", { kind: "series-policy", administration: false }],
+  ["series-policy-receipt", { kind: "series-policy", administration: false }],
+  ["series-policy-reconcile", { kind: "series-policy", administration: false }],
+  [
+    "series-policy-undo-prepare",
+    { kind: "series-policy", administration: false },
+  ],
+  [
+    "series-policy-undo-confirm",
+    { kind: "series-policy", administration: false },
+  ],
+  ["series-policy-history", { kind: "series-policy", administration: false }],
+  [
+    "season-policy-access-status",
+    { kind: "season-policy", administration: true },
+  ],
+  [
+    "season-policy-access-prepare",
+    { kind: "season-policy", administration: true },
+  ],
+  [
+    "season-policy-access-confirm",
+    { kind: "season-policy", administration: true },
+  ],
+  ["season-policy-inspect", { kind: "season-policy", administration: false }],
+  ["season-policy-prepare", { kind: "season-policy", administration: false }],
+  ["season-policy-confirm", { kind: "season-policy", administration: false }],
+  ["season-policy-receipt", { kind: "season-policy", administration: false }],
+  ["season-policy-reconcile", { kind: "season-policy", administration: false }],
+  [
+    "season-policy-undo-prepare",
+    { kind: "season-policy", administration: false },
+  ],
+  [
+    "season-policy-undo-confirm",
+    { kind: "season-policy", administration: false },
+  ],
+  ["season-policy-history", { kind: "season-policy", administration: false }],
 ] as const);
+const nativePolicySchemas = {
+  "series-policy-access-status": statusSeriesMonitoringPolicyAccessInput,
+  "series-policy-access-prepare": prepareSeriesMonitoringPolicyAccessInput,
+  "series-policy-access-confirm": confirmSeriesMonitoringPolicyAccessInput,
+  "series-policy-inspect": inspectSeriesMonitoringPolicyWebInput,
+  "series-policy-prepare": prepareSeriesMonitoringPolicyWebInput,
+  "series-policy-confirm": executeSeriesMonitoringPolicyWebInput,
+  "series-policy-receipt": readSeriesMonitoringPolicyReceiptWebInput,
+  "series-policy-reconcile": reconcileSeriesMonitoringPolicyReceiptWebInput,
+  "series-policy-undo-prepare": prepareSeriesMonitoringPolicyUndoWebInput,
+  "series-policy-undo-confirm": executeSeriesMonitoringPolicyUndoWebInput,
+  "series-policy-history": seriesMonitoringPolicyHistoryWebInput,
+  "season-policy-access-status": statusSeasonMonitoringPolicyAccessInput,
+  "season-policy-access-prepare": prepareSeasonMonitoringPolicyAccessInput,
+  "season-policy-access-confirm": confirmSeasonMonitoringPolicyAccessInput,
+  "season-policy-inspect": inspectSeasonMonitoringPolicyWebInput,
+  "season-policy-prepare": prepareSeasonMonitoringPolicyWebInput,
+  "season-policy-confirm": executeSeasonMonitoringPolicyWebInput,
+  "season-policy-receipt": readSeasonMonitoringPolicyReceiptWebInput,
+  "season-policy-reconcile": reconcileSeasonMonitoringPolicyReceiptWebInput,
+  "season-policy-undo-prepare": prepareSeasonMonitoringPolicyUndoWebInput,
+  "season-policy-undo-confirm": executeSeasonMonitoringPolicyUndoWebInput,
+  "season-policy-history": seasonMonitoringPolicyHistoryWebInput,
+} as const;
+export function isProductionPolicyMonitoring(input: unknown) {
+  return (
+    !!input &&
+    typeof input === "object" &&
+    !Array.isArray(input) &&
+    typeof (input as Record<string, unknown>).action === "string" &&
+    Object.hasOwn(
+      nativePolicySchemas,
+      (input as Record<string, unknown>).action as string,
+    )
+  );
+}
+export function admitsProductionPolicyMonitoring(input: unknown) {
+  if (!isProductionPolicyMonitoring(input)) return false;
+  const action = (input as { action: keyof typeof nativePolicySchemas }).action;
+  return nativePolicySchemas[action].safeParse(input).success;
+}
 export function classifyProductionNativeMonitoring(input: unknown) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const action = (input as Record<string, unknown>).action;
@@ -155,7 +278,11 @@ export function classifyProductionNativeMonitoring(input: unknown) {
     : null;
 }
 export function isSingletonProductionMonitoring(input: unknown) {
-  if (!classifyProductionNativeMonitoring(input)) return false;
+  if (
+    !classifyProductionNativeMonitoring(input) ||
+    isProductionPolicyMonitoring(input)
+  )
+    return false;
   const row = input as Record<string, unknown>;
   if (isProductionMovieMonitoringBatch(input)) return false;
   if (row.action !== "episode-monitoring-prepare") return true;
@@ -221,10 +348,12 @@ export function admitsProductionGroupMonitoring(input: unknown) {
 export function admitsConfiguredProductionMonitoring(
   input: unknown,
   grouped: boolean,
+  policies = false,
 ) {
   return (
     isSingletonProductionMonitoring(input) ||
-    (grouped && admitsProductionGroupMonitoring(input))
+    (grouped && admitsProductionGroupMonitoring(input)) ||
+    (policies && admitsProductionPolicyMonitoring(input))
   );
 }
 
@@ -329,6 +458,7 @@ export function admitsProductionSourceAction(
   nativeTargetedSearchEnabled = false,
   nativeReleaseGrabEnabled = false,
   nativeGroupMonitoringEnabled = false,
+  nativePolicyMonitoringEnabled = false,
 ) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   const value = input as Record<string, unknown>;
@@ -354,7 +484,11 @@ export function admitsProductionSourceAction(
     return (
       !review &&
       nativeMonitoringEnabled &&
-      admitsConfiguredProductionMonitoring(input, nativeGroupMonitoringEnabled)
+      admitsConfiguredProductionMonitoring(
+        input,
+        nativeGroupMonitoringEnabled,
+        nativePolicyMonitoringEnabled,
+      )
     );
   if (!review && value.action === "lists-save") {
     const operation = value.operation;

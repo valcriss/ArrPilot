@@ -313,3 +313,39 @@ test("production personal preference write requires independent opt-in, MCP and 
   ])
     expect(readProductionWebRuntimeConfig(invalid)).toBeNull();
 });
+
+test("explicit Sonarr series/future/season policy is independently off by default and requires qualified monitoring and source approval", () => {
+  const configured = {
+    ...env,
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/sources.json",
+    ARRPILOT_PRODUCTION_NATIVE_MONITORING: "1",
+  };
+  expect(readProductionWebRuntimeConfig(configured)).not.toHaveProperty(
+    "nativePolicyMonitoringEnabled",
+  );
+  expect(
+    readProductionWebRuntimeConfig({
+      ...configured,
+      ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY: "0",
+    }),
+  ).not.toHaveProperty("nativePolicyMonitoringEnabled");
+  expect(
+    readProductionWebRuntimeConfig({
+      ...configured,
+      ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY: "1",
+    }),
+  ).toHaveProperty("nativePolicyMonitoringEnabled", true);
+  expect(
+    readProductionWebRuntimeConfig({
+      ...configured,
+      ARRPILOT_PRODUCTION_NATIVE_MONITORING: "0",
+      ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY: "1",
+    }),
+  ).toBeNull();
+  expect(
+    readProductionWebRuntimeConfig({
+      ...configured,
+      ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY: "yes",
+    }),
+  ).toBeNull();
+});

@@ -25,6 +25,7 @@ const supported = new Set([
   "ARRPILOT_PRODUCTION_NATIVE_ADDITIONS",
   "ARRPILOT_PRODUCTION_NATIVE_MONITORING",
   "ARRPILOT_PRODUCTION_GROUP_MONITORING",
+  "ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY",
   "ARRPILOT_PRODUCTION_TARGETED_SEARCH",
   "ARRPILOT_PRODUCTION_RELEASE_GRAB",
   "ARRPILOT_OAUTH_MANUAL_CLIENT_ID",
@@ -58,6 +59,7 @@ export function readProductionWebRuntimeConfig(env: Env) {
   const nativeAdditions = env.ARRPILOT_PRODUCTION_NATIVE_ADDITIONS;
   const nativeMonitoring = env.ARRPILOT_PRODUCTION_NATIVE_MONITORING;
   const nativeGroupMonitoring = env.ARRPILOT_PRODUCTION_GROUP_MONITORING;
+  const nativePolicyMonitoring = env.ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY;
   const nativeTargetedSearch = env.ARRPILOT_PRODUCTION_TARGETED_SEARCH;
   const nativeReleaseGrab = env.ARRPILOT_PRODUCTION_RELEASE_GRAB;
   const manualId = env.ARRPILOT_OAUTH_MANUAL_CLIENT_ID,
@@ -85,6 +87,11 @@ export function readProductionWebRuntimeConfig(env: Env) {
       nativeGroupMonitoring !== "0" &&
       nativeGroupMonitoring !== "1") ||
     (nativeGroupMonitoring === "1" &&
+      (nativeMonitoring !== "1" || !approvalPath)) ||
+    (nativePolicyMonitoring !== undefined &&
+      nativePolicyMonitoring !== "0" &&
+      nativePolicyMonitoring !== "1") ||
+    (nativePolicyMonitoring === "1" &&
       (nativeMonitoring !== "1" || !approvalPath)) ||
     (nativeTargetedSearch !== undefined &&
       nativeTargetedSearch !== "0" &&
@@ -164,6 +171,9 @@ export function readProductionWebRuntimeConfig(env: Env) {
       : {}),
     ...(nativeGroupMonitoring === "1"
       ? { nativeGroupMonitoringEnabled: true as const }
+      : {}),
+    ...(nativePolicyMonitoring === "1"
+      ? { nativePolicyMonitoringEnabled: true as const }
       : {}),
     ...(nativeTargetedSearch === "1"
       ? { nativeTargetedSearchEnabled: true as const }

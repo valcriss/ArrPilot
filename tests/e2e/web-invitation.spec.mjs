@@ -1,3 +1,5 @@
+import { createLocalVerifiedSeriesMonitoringPolicyChannel } from "../../apps/server/dist/network/local-verified-sonarr-series-monitoring-policy-channel.js";
+import { createLocalVerifiedSeasonMonitoringPolicyChannel } from "../../apps/server/dist/network/local-verified-sonarr-season-monitoring-policy-channel.js";
 import { createLocalVerifiedReleaseGrabChannel } from "../../apps/server/dist/network/local-verified-arr-release-grab-channel.js";
 import { createLocalVerifiedTargetedSearchChannel } from "../../apps/server/dist/network/local-verified-arr-command-channel.js";
 import { createLocalVerifiedMovieMonitoringChannel } from "../../apps/server/dist/network/local-verified-radarr-movie-monitoring-channel.js";
@@ -191,6 +193,7 @@ async function openMetadataRelay(
   allowTargeted = false,
   allowGrab = false,
   allowGroupMonitoring = false,
+  allowPolicyMonitoring = false,
 ) {
   const film = kind === "radarr",
     identity = kind + ".metadata.fixture.invalid",
@@ -211,6 +214,7 @@ async function openMetadataRelay(
   let profileLabel = "Fixture profile",
     lose = false;
   const monitorWrites = [];
+  const policyWrites = [];
   const searchWrites = [];
   const grabWrites = [];
   let grabEvidenceBlocked = false;
@@ -412,6 +416,74 @@ async function openMetadataRelay(
             );
         } catch {
           rejected.push("POST-command");
+          res.writeHead(409, { Connection: "close" }).end();
+        }
+      });
+      return;
+    }
+    if (
+      allowPolicyMonitoring &&
+      !film &&
+      ((req.method === "PUT" && u.pathname === "/api/v3/series/editor") ||
+        (req.method === "POST" && u.pathname === "/api/v3/seasonpass")) &&
+      !u.search &&
+      req.headers["x-api-key"] === keyValue &&
+      req.headers.host === identity + ":" + relay.address().port
+    ) {
+      let data = "";
+      req.setEncoding("utf8");
+      req.on("data", (chunk) => {
+        data += chunk;
+        if (data.length > 4096) req.destroy();
+      });
+      req.on("end", () => {
+        try {
+          const value = JSON.parse(data),
+            series = u.pathname.endsWith("/editor");
+          if (series) {
+            if (
+              Object.keys(value).length !== 3 ||
+              !Array.isArray(value.seriesIds) ||
+              value.seriesIds.length !== 1 ||
+              value.seriesIds[0] !== 7 ||
+              value.moveFiles !== false ||
+              (typeof value.monitored !== "boolean") ===
+                !["all", "none"].includes(value.monitorNewItems)
+            )
+              throw Error("unexpected fixture policy");
+            if (typeof value.monitored === "boolean")
+              seriesFixture.monitored = value.monitored;
+            else seriesFixture.monitorNewItems = value.monitorNewItems;
+          } else {
+            const row = value.series?.[0],
+              season = row?.seasons?.[0];
+            if (
+              Object.keys(value).length !== 1 ||
+              value.series.length !== 1 ||
+              Object.keys(row).length !== 2 ||
+              row.id !== 7 ||
+              row.seasons.length !== 1 ||
+              Object.keys(season).length !== 2 ||
+              season.seasonNumber !== 1 ||
+              typeof season.monitored !== "boolean"
+            )
+              throw Error("unexpected fixture season policy");
+            seriesFixture.seasons[0].monitored = season.monitored;
+          }
+          policyWrites.push({ method: req.method, path: u.pathname, value });
+          if (lose) {
+            lose = false;
+            res.destroy();
+            return;
+          }
+          res
+            .writeHead(202, {
+              "Content-Type": "application/json",
+              Connection: "close",
+            })
+            .end(JSON.stringify(series ? [seriesFixture] : {}));
+        } catch {
+          rejected.push("PUT-policy");
           res.writeHead(409, { Connection: "close" }).end();
         }
       });
@@ -810,6 +882,25 @@ async function openMetadataRelay(
     rejected,
     writes,
     monitorWrites,
+    policyWrites,
+    connectSeriesPolicy: (target, signal) =>
+      connectFixtureMonitoring(
+        createLocalVerifiedSeriesMonitoringPolicyChannel(ca),
+        logicalAddress,
+        port,
+        identity,
+        target,
+        signal,
+      ),
+    connectSeasonPolicy: (target, signal) =>
+      connectFixtureMonitoring(
+        createLocalVerifiedSeasonMonitoringPolicyChannel(ca),
+        logicalAddress,
+        port,
+        identity,
+        target,
+        signal,
+      ),
     searchWrites,
     grabWrites,
     setGrabEvidenceBlocked(value) {
@@ -1239,9 +1330,12 @@ async function startFixture(
   const releaseReviewMode = customRoleMode === "source-context-release-review";
   const groupMonitoringMode =
     customRoleMode === "source-context-group-monitoring";
+  const policyMonitoringMode =
+    customRoleMode === "source-context-policy-monitoring";
   const monitoringMode =
     customRoleMode === "source-context-native-monitoring" ||
-    groupMonitoringMode;
+    groupMonitoringMode ||
+    policyMonitoringMode;
   const targetedMode = customRoleMode === "source-context-targeted-search";
   const grabMode = customRoleMode === "source-context-native-release-grab";
   const wantedPreferenceMode =
@@ -1312,6 +1406,7 @@ async function startFixture(
             targetedMode || grabMode,
             grabMode,
             groupMonitoringMode,
+            policyMonitoringMode,
           )
         : null;
     const seed = await localPreviewFixture(
@@ -1876,6 +1971,9 @@ async function startFixture(
           ...(groupMonitoringMode
             ? { ARRPILOT_PRODUCTION_GROUP_MONITORING: "1" }
             : {}),
+          ...(policyMonitoringMode
+            ? { ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY: "1" }
+            : {}),
           ...(targetedMode ? { ARRPILOT_PRODUCTION_TARGETED_SEARCH: "1" } : {}),
           ...(grabMode ? { ARRPILOT_PRODUCTION_RELEASE_GRAB: "1" } : {}),
           ...(customRoleMode === "source-context" || catalogueMode
@@ -1898,6 +1996,14 @@ async function startFixture(
                       catalogueRelay.connectMonitor,
                     connectPrivateEpisodeMonitoring:
                       seriesMetadataRelay.connectMonitor,
+                  }
+                : {}),
+              ...(policyMonitoringMode
+                ? {
+                    connectPrivateSeriesMonitoringPolicy:
+                      seriesMetadataRelay.connectSeriesPolicy,
+                    connectPrivateSeasonMonitoringPolicy:
+                      seriesMetadataRelay.connectSeasonPolicy,
                   }
                 : {}),
               ...(targetedMode
@@ -2253,9 +2359,13 @@ async function startFixture(
           monitoringMode &&
           path === "/api/v1/local/active-arr-connections" &&
           typeof body?.action === "string" &&
-          /^(movie|episode)-monitoring-(?:inspect|prepare|confirm|receipt|reconcile|batch-prepare|batch-confirm|batch-cancel|batch-receipts)$/u.test(
+          (/^(movie|episode)-monitoring-(?:inspect|prepare|confirm|receipt|reconcile|batch-prepare|batch-confirm|batch-cancel|batch-receipts)$/u.test(
             body.action,
-          );
+          ) ||
+            (policyMonitoringMode &&
+              /^(series|season)-policy-(?:inspect|prepare|confirm|receipt|reconcile|history|undo-prepare|undo-confirm)$/u.test(
+                body.action,
+              )));
         req.setTimeout(
           nativeReview ||
             monitorReview ||
@@ -9288,6 +9398,342 @@ test("production grouped exact monitoring requires separate opt-in, source-bound
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
       .analyze();
     expect(audit.violations).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("production Sonarr global future and season policies use separate permissions and exact confirmed native flags", async ({
+  page,
+}) => {
+  test.setTimeout(240000);
+  const f = await startFixture(
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    "source-context-policy-monitoring",
+  );
+  try {
+    const endpoint = "/api/v1/local/active-arr-connections";
+    const first = await f.send("/api/v1/demo/login/password", {
+      email: f.adminEmail,
+      password: f.adminPassword,
+    });
+    const sign = await f.send(
+      "/api/v1/demo/login/recovery",
+      { code: f.adminBackupCode },
+      first.cookies[0].split(";")[0],
+    );
+    expect(sign.status).toBe(204);
+    const cookie = sign.cookies
+        .find((c) => c.startsWith("__Host-arrpilot-session="))
+        .split(";")[0],
+      split = cookie.indexOf("=");
+    const context = JSON.parse(
+      (await f.send(endpoint, undefined, cookie)).body,
+    );
+    expect(context.capabilities.nativePolicyMonitoring).toBe(true);
+    await page.context().addCookies([
+      {
+        name: cookie.slice(0, split),
+        value: cookie.slice(split + 1),
+        url: f.origin,
+        httpOnly: true,
+        secure: true,
+        sameSite: "Lax",
+      },
+    ]);
+    await bridgeProductionBrowser(page, f);
+    await page.goto(f.origin + "/");
+    await page.getByRole("button", { name: "Séries", exact: true }).click();
+    await page.getByRole("button", { name: "Consulter", exact: true }).click();
+    const panel = page.getByRole("region", {
+      name: "Politiques de surveillance: Fictional series 01",
+    });
+    await panel
+      .getByRole("button", { name: /Série, saisons et futures saisons/ })
+      .click();
+    const click = (name) =>
+      panel.getByRole("button", { name, exact: true }).click();
+    const relay = f.seriesMetadataRelay;
+    async function permission() {
+      await click("Vérifier l’autorisation indépendante");
+      await click("Préparer l’autorisation");
+      await click("Confirmer l’autorisation locale");
+      await click("Vérifier l’autorisation indépendante");
+      await expect(
+        panel.getByRole("status").filter({ hasText: "Autorisée" }),
+      ).toBeVisible();
+    }
+    async function set(activate) {
+      await click("Inspecter l’état exact");
+      await click(
+        activate ? "Préparer l’activation" : "Préparer la désactivation",
+      );
+      await expect(
+        panel.getByText("Confirmation explicite requise", { exact: true }),
+      ).toBeVisible();
+      const observedResponse = page.waitForResponse(
+        (r) =>
+          r.url().endsWith(endpoint) &&
+          r.request().postDataJSON()?.action?.endsWith("policy-confirm"),
+        { timeout: 60000 },
+      );
+      await click("Confirmer la modification dans Arr");
+      const response = await observedResponse;
+      const raw = await response.json();
+      expect(
+        raw,
+        JSON.stringify({
+          status: response.status(),
+          result: raw,
+          writes: relay.policyWrites,
+          rejected: relay.rejected,
+        }),
+      ).toMatchObject({
+        state: "journal-result",
+        result: {
+          receipt: {
+            state: expect.stringMatching(/^(reported|change-observed)$/),
+          },
+        },
+      });
+      await expect(
+        panel.getByRole("button", { name: "Consulter le reçu", exact: true }),
+      ).toBeVisible();
+      await expect(
+        panel.getByText(
+          /Changement signalé par Arr|Changement observé, sans preuve causale/,
+        ),
+      ).toBeVisible();
+    }
+    await permission();
+    expect(relay.policyWrites).toEqual([]);
+    await set(true);
+    expect(relay.policyWrites).toEqual([
+      {
+        method: "PUT",
+        path: "/api/v3/series/editor",
+        value: { seriesIds: [7], monitored: true, moveFiles: false },
+      },
+    ]);
+    await panel.getByLabel("Périmètre").selectOption("future-seasons");
+    await set(true);
+    expect(relay.policyWrites[1]).toEqual({
+      method: "PUT",
+      path: "/api/v3/series/editor",
+      value: { seriesIds: [7], monitorNewItems: "all", moveFiles: false },
+    });
+    await panel.getByLabel("Périmètre").selectOption("season");
+    await permission();
+    await set(false);
+    expect(relay.policyWrites[2]).toEqual({
+      method: "POST",
+      path: "/api/v3/seasonpass",
+      value: {
+        series: [{ id: 7, seasons: [{ seasonNumber: 1, monitored: false }] }],
+      },
+    });
+    await click("Préparer l’annulation du drapeau");
+    await expect(
+      panel.getByText("Confirmation explicite requise", { exact: true }),
+    ).toBeVisible();
+    expect(relay.policyWrites).toHaveLength(3);
+    const undoResponse = page.waitForResponse(
+      (r) =>
+        r.url().endsWith(endpoint) &&
+        r.request().postDataJSON()?.action === "season-policy-undo-confirm",
+      { timeout: 60000 },
+    );
+    await click("Confirmer la modification dans Arr");
+    const undoResult = await (await undoResponse).json();
+    expect(
+      undoResult,
+      JSON.stringify({
+        result: undoResult,
+        writes: relay.policyWrites,
+        rejected: relay.rejected,
+      }),
+    ).toMatchObject({
+      state: "journal-result",
+      result: {
+        receipt: {
+          state: expect.stringMatching(/^(reported|change-observed)$/),
+        },
+      },
+    });
+    await expect(
+      panel.getByText(
+        /Changement signalé par Arr|Changement observé, sans preuve causale/,
+      ),
+    ).toBeVisible();
+    expect(relay.policyWrites[3]).toEqual({
+      method: "POST",
+      path: "/api/v3/seasonpass",
+      value: {
+        series: [{ id: 7, seasons: [{ seasonNumber: 1, monitored: true }] }],
+      },
+    });
+    expect(relay.monitorWrites).toEqual([]);
+    expect(relay.searchWrites).toEqual([]);
+    expect(relay.rejected).toEqual([]);
+    expect(
+      await page.evaluate(
+        () =>
+          globalThis.document.documentElement.scrollWidth <=
+          globalThis.window.innerWidth,
+      ),
+    ).toBe(true);
+    const accessibility = await new AxeBuilder({ page })
+      .include("section.business-native-monitor")
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    expect(accessibility.violations).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("production policy API exact review and receipt with isolated native TLS", async () => {
+  const f = await startFixture(
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    "source-context-policy-monitoring",
+  );
+  try {
+    const endpoint = "/api/v1/local/active-arr-connections",
+      source = "arr-33333333-3333-4333-8333-333333333333";
+    const first = await f.send("/api/v1/demo/login/password", {
+      email: f.adminEmail,
+      password: f.adminPassword,
+    });
+    const sign = await f.send(
+      "/api/v1/demo/login/recovery",
+      { code: f.adminBackupCode },
+      first.cookies[0].split(";")[0],
+    );
+    expect(sign.status).toBe(204);
+    const cookie = sign.cookies
+      .find((c) => c.startsWith("__Host-arrpilot-session="))
+      .split(";")[0];
+    const context = JSON.parse(
+      (await f.send(endpoint, undefined, cookie)).body,
+    );
+    const call = async (action, parts = {}) => {
+      const response = await f.send(
+        endpoint,
+        { action, draftId: source, ...parts },
+        cookie,
+        { "X-ArrPilot-Csrf": context.csrf },
+      );
+      expect(response.status, response.body).toBe(200);
+      return JSON.parse(response.body);
+    };
+    const exact = { source, seriesId: 7, tvdbId: 42000 };
+    expect(
+      await call("series-policy-prepare", {
+        query: { ...exact, change: { kind: "series", monitored: true } },
+      }),
+    ).toEqual({ state: "not-submitted" });
+    expect(f.seriesMetadataRelay.policyWrites).toEqual([]);
+    const access = await call("series-policy-access-prepare", { enable: true });
+    expect(access.state).toBe("series-policy-access-preview");
+    expect(
+      await call("series-policy-access-confirm", {
+        enable: true,
+        proof: access.proof,
+      }),
+    ).toMatchObject({ state: "series-policy-access-changed", enabled: true });
+    const preview = await call("series-policy-prepare", {
+      query: {
+        source,
+        seriesId: 7,
+        tvdbId: 42000,
+        change: { kind: "series", monitored: true },
+      },
+    });
+    expect(preview.state).toBe("series-policy-review");
+    expect(f.seriesMetadataRelay.policyWrites).toEqual([]);
+    const result = await call("series-policy-confirm", {
+      query: { source, proof: preview.proof },
+    });
+    expect(
+      result,
+      JSON.stringify({
+        result,
+        writes: f.seriesMetadataRelay.policyWrites,
+        rejected: f.seriesMetadataRelay.rejected,
+        hits: f.seriesMetadataRelay.hits.slice(-10),
+      }),
+    ).toMatchObject({
+      state: "journal-result",
+      result: {
+        receipt: {
+          state: expect.stringMatching(/^(reported|change-observed)$/),
+        },
+      },
+    });
+    expect(f.seriesMetadataRelay.policyWrites).toHaveLength(1);
+    const next = await call("series-policy-prepare", {
+      query: { ...exact, change: { kind: "series", monitored: false } },
+    });
+    expect(next.state).toBe("series-policy-review");
+    f.seriesMetadataRelay.loseNextResponse();
+    const uncertain = await call("series-policy-confirm", {
+      query: { source, proof: next.proof },
+    });
+    expect(uncertain).toMatchObject({
+      state: "journal-result",
+      result: {
+        receipt: { state: "outcome-unknown", operationId: next.proof },
+      },
+    });
+    expect(f.seriesMetadataRelay.policyWrites).toHaveLength(2);
+    await call("series-policy-confirm", {
+      query: { source, proof: next.proof },
+    });
+    expect(f.seriesMetadataRelay.policyWrites).toHaveLength(2);
+    const resolved = await call("series-policy-reconcile", {
+      query: { source, operationId: next.proof },
+    });
+    expect(resolved).toMatchObject({
+      state: "series-policy-receipt",
+      receipt: { state: "change-observed", operationId: next.proof },
+    });
+    expect(f.seriesMetadataRelay.policyWrites).toHaveLength(2);
+    const revoke = await call("series-policy-access-prepare", {
+      enable: false,
+    });
+    expect(revoke.state).toBe("series-policy-access-preview");
+    expect(
+      await call("series-policy-access-confirm", {
+        enable: false,
+        proof: revoke.proof,
+      }),
+    ).toMatchObject({ state: "series-policy-access-changed", enabled: false });
+    expect(
+      await call("series-policy-prepare", {
+        query: { ...exact, change: { kind: "series", monitored: true } },
+      }),
+    ).toEqual({ state: "not-submitted" });
+    expect(f.seriesMetadataRelay.policyWrites).toHaveLength(2);
   } finally {
     await f.close();
   }

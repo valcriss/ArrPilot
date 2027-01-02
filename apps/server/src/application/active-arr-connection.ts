@@ -1132,6 +1132,7 @@ export function createActiveArrConnections(
     productionNativeAdditions?: boolean;
     productionNativeMonitoring?: boolean;
     productionNativeGroupMonitoring?: boolean;
+    productionNativePolicyMonitoring?: boolean;
     productionTargetedSearch?: boolean;
     productionNativeReleaseGrab?: boolean;
     monitoringQualityCutoffAvailable?: () => boolean;
@@ -1243,7 +1244,9 @@ export function createActiveArrConnections(
     ...(options.seriesPolicyConnect
       ? { monitorConnect: options.seriesPolicyConnect }
       : {}),
-    nativeQualified: () => true,
+    nativeQualified: () =>
+      options.productionNativeMonitoring === undefined ||
+      options.productionNativePolicyMonitoring === true,
   };
   const seriesPolicyMonitorAccess =
     createActiveSeriesMonitoringPolicyAccess(seriesPolicyOptions);
@@ -1258,7 +1261,9 @@ export function createActiveArrConnections(
     ...(options.seasonPolicyConnect
       ? { monitorConnect: options.seasonPolicyConnect }
       : {}),
-    nativeQualified: () => true,
+    nativeQualified: () =>
+      options.productionNativeMonitoring === undefined ||
+      options.productionNativePolicyMonitoring === true,
   };
   const seasonPolicyMonitorAccess =
     createActiveSeasonMonitoringPolicyAccess(seasonPolicyOptions);
@@ -1879,6 +1884,7 @@ export function createActiveArrConnections(
           !admitsConfiguredProductionMonitoring(
             input,
             options.productionNativeGroupMonitoring === true,
+            options.productionNativePolicyMonitoring === true,
           )))
     )
       return { state: "denied" } as const;
